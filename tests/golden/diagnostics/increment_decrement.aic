@@ -1,0 +1,7 @@
+fn main() -> Int {
+    let mut up = 0;
+    let mut down = 5;
+    up++;
+    down--;
+    up + down
+}

@@ -1,0 +1,3 @@
+E1325 2:5 `var` is not a keyword: declare a mutable binding with `let mut`
+  help: write `let mut name = value;` (or `let` when it never changes)
+  fix: "var" -> "let mut"

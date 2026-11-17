@@ -1,0 +1,10 @@
+fn main() -> Int {
+    let n = 2;
+    if n == 1 {
+        10
+    } elif n == 2 {
+        20
+    } else {
+        30
+    }
+}

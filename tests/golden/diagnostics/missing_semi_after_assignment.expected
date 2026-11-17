@@ -1,0 +1,4 @@
+E1062 4:14 expected ';' after assignment
+  fix: "" -> ";"
+E1062 6:10 expected ';' after assignment
+  fix: "" -> ";"

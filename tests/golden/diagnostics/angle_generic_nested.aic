@@ -1,0 +1,7 @@
+fn f(m: Map<String, Vec<Vec<Int>>>) -> Int {
+    0
+}
+
+fn main() -> Int {
+    0
+}

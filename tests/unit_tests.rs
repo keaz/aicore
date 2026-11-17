@@ -1005,7 +1005,7 @@ fn main() -> Int {
     let out = check(&ir, &res, "unit.aic");
     assert!(
         out.diagnostics.iter().any(|d| {
-            d.code == "E1214"
+            d.code == "E1370"
                 && d.message.contains("object-safe")
                 && d.message.contains("trait generics")
         }),
@@ -1040,7 +1040,7 @@ fn main() -> Int {
     let out = check(&ir, &res, "unit.aic");
     assert!(
         out.diagnostics.iter().any(|d| {
-            d.code == "E1214"
+            d.code == "E1370"
                 && d.message.contains("object-safe")
                 && d.message.contains("return type")
         }),
@@ -9446,12 +9446,19 @@ fn main() -> Int {
     .expect("write main");
 
     let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
+    // The parser recovers after each bad `let`, so both are reported.
     assert!(
-        out.diagnostics.len() >= 3,
+        out.diagnostics.iter().filter(|d| d.code == "E1041").count() >= 2,
         "expected multiple diagnostics, got {:#?}",
         out.diagnostics
     );
-    assert!(out.diagnostics.iter().any(|d| d.code == "E1041"));
+    // Semantic errors on the partial program would be cascades; only the
+    // syntax errors are reported.
+    assert!(
+        out.diagnostics.iter().all(|d| d.code.as_str() < "E1100"),
+        "{:#?}",
+        out.diagnostics
+    );
 }
 
 #[test]

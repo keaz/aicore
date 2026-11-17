@@ -1,0 +1,7 @@
+fn main() -> Int {
+    let mut total = 0;
+    for (i in 0..3) {
+        total += i;
+    }
+    total
+}

@@ -124,6 +124,12 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
     timings.load_ms = elapsed_ms(load_started);
     let mut diagnostics = Vec::new();
     diagnostics.append(&mut load.diagnostics);
+    // Lexer, parser and package errors leave a partial program. Semantic
+    // errors on it are mostly cascades of the syntax error (an `E1202` for a
+    // body cut short, an `E1208` for `format` in `format!(..)`), so only the
+    // loading diagnostics are reported until the source parses.
+    let load_diagnostic_count = diagnostics.len();
+    let load_failed = has_errors(&diagnostics);
 
     let mut ast = if let Some(ast) = load.program {
         ast
@@ -262,6 +268,9 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
     ));
     timings.verify_ms = elapsed_ms(verify_started);
 
+    if load_failed {
+        diagnostics.truncate(load_diagnostic_count);
+    }
     sort_diagnostics(&mut diagnostics);
 
     let attrs = BTreeMap::from([

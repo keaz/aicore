@@ -1,0 +1,6 @@
+E1044 8:20 expected '=>' in match arm
+  help: match arms use '=>', not '->'
+  fix: "->" -> "=>"
+E1044 9:22 expected '=>' in match arm
+  help: match arms use '=>', not '->'
+  fix: "->" -> "=>"

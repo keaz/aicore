@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 
 const SAFE_FIX_CODES: &[&str] = &[
-    "E1033", "E1034", "E1041", "E1062", "E1208", "E1218", "E1228", "E2001", "E2005", "E2009",
-    "E6004", "E6006",
+    "E1006", "E1033", "E1034", "E1041", "E1044", "E1062", "E1208", "E1218", "E1228", "E1322",
+    "E1323", "E1324", "E1325", "E1326", "E2001", "E2005", "E2009", "E6004", "E6006",
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 

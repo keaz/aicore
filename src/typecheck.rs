@@ -1825,6 +1825,22 @@ impl<'a> Checker<'a> {
         args: &[ir::Expr],
         locals: &BTreeMap<String, String>,
     ) {
+        if let Some(local_ty) = locals.get(rendered_path) {
+            // `x(2)` where `x` is a local that is not a function value.
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1218",
+                    format!(
+                        "cannot call '{}': it is a local binding of type '{}', not a function",
+                        rendered_path, local_ty
+                    ),
+                    self.file,
+                    callee.span,
+                )
+                .with_help("only functions and values of type `Fn(..) -> ..` can be called"),
+            );
+            return;
+        }
         let mut diag = Diagnostic::error(
             "E1218",
             format!("unknown callable '{}'", rendered_path),
@@ -10118,15 +10134,27 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
     ) -> bool {
         let Some((resolved_trait_name, trait_info)) = self.lookup_trait_info(trait_name) else {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1212",
-                    format!("unknown trait '{}' in dyn type", trait_name),
-                    self.file,
-                    span,
-                )
-                .with_help("declare the trait or import the correct module"),
+            let diag = Diagnostic::error(
+                "E1228",
+                format!("unknown trait '{}' in dyn type", trait_name),
+                self.file,
+                span,
             );
+            let unqualified = Self::unqualified_name(trait_name);
+            let diag = match crate::suggest::closest_name(
+                unqualified,
+                self.resolution
+                    .traits
+                    .keys()
+                    .map(|name| Self::unqualified_name(name)),
+            ) {
+                Some(suggested) => {
+                    let range = self.identifier_range_in(span, unqualified, true);
+                    Self::with_did_you_mean(diag, unqualified, &suggested, range)
+                }
+                None => diag.with_help("declare the trait or import the correct module"),
+            };
+            self.diagnostics.push(diag);
             return false;
         };
 
@@ -10134,7 +10162,7 @@ impl<'a> Checker<'a> {
         if !trait_info.generics.is_empty() {
             self.diagnostics.push(
                 Diagnostic::error(
-                    "E1214",
+                    "E1370",
                     format!(
                         "trait '{}' is not object-safe for dyn usage: trait generics are not supported",
                         resolved_trait_name
@@ -10151,7 +10179,7 @@ impl<'a> Checker<'a> {
             if !method_sig.generics.is_empty() {
                 self.diagnostics.push(
                     Diagnostic::error(
-                        "E1214",
+                        "E1370",
                         format!(
                             "trait '{}.{}' is not object-safe: generic methods are not supported for dyn dispatch",
                             resolved_trait_name, method_name
@@ -10166,7 +10194,7 @@ impl<'a> Checker<'a> {
             if method_sig.mutable_receiver {
                 self.diagnostics.push(
                     Diagnostic::error(
-                        "E1214",
+                        "E1370",
                         format!(
                             "trait '{}.{}' is not object-safe: `&mut self` methods are not supported for dyn dispatch",
                             resolved_trait_name, method_name
@@ -10194,7 +10222,7 @@ impl<'a> Checker<'a> {
             if param_types.is_empty() || self.normalize_type(&param_types[0]) != "Self" {
                 self.diagnostics.push(
                     Diagnostic::error(
-                        "E1214",
+                        "E1370",
                         format!(
                             "trait '{}.{}' is not object-safe: first parameter must be receiver `Self`",
                             resolved_trait_name, method_name
@@ -10211,7 +10239,7 @@ impl<'a> Checker<'a> {
                 if type_uses_self(param_ty) {
                     self.diagnostics.push(
                         Diagnostic::error(
-                            "E1214",
+                            "E1370",
                             format!(
                                 "trait '{}.{}' is not object-safe: `Self` may only appear in receiver position",
                                 resolved_trait_name, method_name
@@ -10233,7 +10261,7 @@ impl<'a> Checker<'a> {
             if type_uses_self(&ret_ty) {
                 self.diagnostics.push(
                     Diagnostic::error(
-                        "E1214",
+                        "E1370",
                         format!(
                             "trait '{}.{}' is not object-safe: `Self` may not appear in return type",
                             resolved_trait_name, method_name
@@ -18895,7 +18923,7 @@ fn main() -> Int {
             // `&mut self` methods are not function values.
             (format!("{methods} fn main() -> Int {{ let f = C::bump; 0 }}"), "E1303"),
             // Traits with `&mut self` methods are not dyn-compatible.
-            ("trait D { fn hit(&mut self) -> Int; } fn use_dyn(x: dyn D) -> Int { 0 } fn main() -> Int { 0 }".to_string(), "E1214"),
+            ("trait D { fn hit(&mut self) -> Int; } fn use_dyn(x: dyn D) -> Int { 0 } fn main() -> Int { 0 }".to_string(), "E1370"),
         ];
         for (src, code) in cases {
             let codes = error_codes(&src);

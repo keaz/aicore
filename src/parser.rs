@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use crate::ast::*;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::lexer::{lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, Token, TokenKind};
 use crate::span::Span;
 
@@ -286,6 +286,9 @@ struct Parser<'a> {
     steps: Cell<usize>,
     step_budget: usize,
     stuck_at: Cell<usize>,
+    /// Byte offsets of `>` characters still to be consumed from a `>>` or
+    /// `>>>` token that closed nested `<..>` type arguments (E1323).
+    pending_angle_closes: Vec<usize>,
 }
 
 enum ReturnInBlock {
@@ -340,6 +343,7 @@ impl<'a> Parser<'a> {
             steps: Cell::new(0),
             step_budget,
             stuck_at: Cell::new(0),
+            pending_angle_closes: Vec::new(),
         }
     }
 
@@ -937,11 +941,7 @@ impl<'a> Parser<'a> {
             "expected '(' after function name",
         )?;
         let params = self.parse_params(allow_self_receiver)?;
-        self.expect(
-            |k| matches!(k, TokenKind::Arrow),
-            "E1006",
-            "expected '->' with function return type",
-        )?;
+        self.expect_return_arrow("expected '->' with function return type")?;
         let ret_type = self.parse_type()?;
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
@@ -1044,11 +1044,7 @@ impl<'a> Parser<'a> {
             "expected '(' after function name",
         )?;
         let params = self.parse_params(false)?;
-        self.expect(
-            |k| matches!(k, TokenKind::Arrow),
-            "E1006",
-            "expected '->' with function return type",
-        )?;
+        self.expect_return_arrow("expected '->' with function return type")?;
         let ret_type = self.parse_type()?;
         let signature_end = self.previous_span().end;
 
@@ -1160,11 +1156,7 @@ impl<'a> Parser<'a> {
             "expected '(' after function name",
         )?;
         let params = self.parse_params(false)?;
-        self.expect(
-            |k| matches!(k, TokenKind::Arrow),
-            "E1006",
-            "expected '->' with function return type",
-        )?;
+        self.expect_return_arrow("expected '->' with function return type")?;
         let ret_type = self.parse_type()?;
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
@@ -1542,13 +1534,9 @@ impl<'a> Parser<'a> {
         let (name, _) = self.expect_ident("E1053", "expected trait name")?;
         let generics = self.parse_generics();
         if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
-            let end = self
-                .expect(
-                    |k| matches!(k, TokenKind::Semi),
-                    "E1054",
-                    "expected ';' after trait declaration",
-                )?
-                .end;
+            // Marker trait: `trait Name[T];`.
+            let end = self.current_span().end;
+            self.bump();
             return Some(TraitDef {
                 name,
                 visibility,
@@ -1636,7 +1624,10 @@ impl<'a> Parser<'a> {
     fn parse_impl(&mut self, attrs: Vec<Attribute>, visibility: Visibility) -> Option<ImplDef> {
         let start = self.current_span().start;
         self.bump(); // impl
-        let head_ty = self.parse_type()?;
+        let mut head_ty = self.parse_type()?;
+        if self.at_kind(|k| matches!(k, TokenKind::KwFor)) {
+            head_ty = self.recover_impl_trait_for(head_ty)?;
+        }
         if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
             self.bump();
             let mut methods = Vec::new();
@@ -2042,11 +2033,7 @@ impl<'a> Parser<'a> {
             "expected '(' after method name",
         )?;
         let params = self.parse_params(true)?;
-        self.expect(
-            |k| matches!(k, TokenKind::Arrow),
-            "E1006",
-            "expected '->' with method return type",
-        )?;
+        self.expect_return_arrow("expected '->' with method return type")?;
         let ret_type = self.parse_type()?;
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
@@ -2366,7 +2353,54 @@ impl<'a> Parser<'a> {
         }
 
         let mut args = Vec::new();
-        if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
+        if self.at_kind(|k| matches!(k, TokenKind::Lt)) {
+            // `Option<Int>`: generic arguments use square brackets. Parse
+            // the angle form so one error covers the whole type.
+            let open = self.current_span();
+            self.bump();
+            while !self
+                .at_kind(|k| matches!(k, TokenKind::Gt | TokenKind::RShift | TokenKind::URShift))
+                && self.pending_angle_closes.is_empty()
+            {
+                args.push(self.parse_type()?);
+                if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            let Some(close) = self.expect_angle_close() else {
+                self.diagnostics.push(Diagnostic::error(
+                    "E1323",
+                    "generic arguments use square brackets, not '<..>'",
+                    self.file,
+                    open,
+                ));
+                return None;
+            };
+            end = close + 1;
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1323",
+                    format!("generic arguments use square brackets: write `{full_name}[..]`, not `{full_name}<..>`"),
+                    self.file,
+                    Span::new(open.start, end),
+                )
+                .with_help("AICore writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`")
+                .with_fix(SuggestedFix {
+                    message: "replace '<' with '['".to_string(),
+                    replacement: Some("[".to_string()),
+                    start: Some(open.start),
+                    end: Some(open.end),
+                })
+                .with_fix(SuggestedFix {
+                    message: "replace '>' with ']'".to_string(),
+                    replacement: Some("]".to_string()),
+                    start: Some(close),
+                    end: Some(close + 1),
+                }),
+            );
+        } else if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
             self.bump();
             while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
                 let arg = self.parse_type()?;
@@ -2415,6 +2449,11 @@ impl<'a> Parser<'a> {
         let mut tail = None;
 
         while !self.at_kind(|k| matches!(k, TokenKind::RBrace | TokenKind::Eof)) {
+            if let Some(stmt) = self.recover_increment_stmt() {
+                stmts.push(stmt);
+                continue;
+            }
+            self.recover_var_keyword();
             if self.at_kind(|k| matches!(k, TokenKind::KwLet)) {
                 match self.parse_let_stmt() {
                     Some(parsed) => stmts.extend(parsed),
@@ -2522,7 +2561,9 @@ impl<'a> Parser<'a> {
             self.bump();
             span.end
         } else {
-            let span = self.current_span();
+            // Point at the end of the binding, where the `;` belongs, not
+            // at the next token (often on the next line).
+            let span = Span::new(expr.span.end, expr.span.end);
             self.diagnostics.push(
                 Diagnostic::error("E1033", "expected ';' after let binding", self.file, span)
                     .with_fix(crate::diagnostics::SuggestedFix {
@@ -2572,11 +2613,11 @@ impl<'a> Parser<'a> {
             self.bump();
             span.end
         } else {
-            let span = self.current_span();
             let at = else_block
                 .as_ref()
                 .map(|block| block.span.end)
                 .unwrap_or(expr.span.end);
+            let span = Span::new(at, at);
             self.diagnostics.push(
                 Diagnostic::error("E1033", "expected ';' after let binding", self.file, span)
                     .with_fix(crate::diagnostics::SuggestedFix {
@@ -2933,7 +2974,7 @@ impl<'a> Parser<'a> {
             self.bump();
             span.end
         } else {
-            let span = self.current_span();
+            let span = Span::new(expr.span.end, expr.span.end);
             self.diagnostics.push(
                 Diagnostic::error("E1062", "expected ';' after assignment", self.file, span)
                     .with_fix(crate::diagnostics::SuggestedFix {
@@ -3959,6 +4000,15 @@ impl<'a> Parser<'a> {
                     full_name.push_str(&segment);
                     end = seg_span.end;
                 }
+                if self.at_kind(|k| matches!(k, TokenKind::Bang))
+                    && matches!(
+                        self.peek(1).map(|token| &token.kind),
+                        Some(TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace)
+                    )
+                    && self.current_span().start == end
+                {
+                    self.report_macro_call(&full_name)?;
+                }
                 // `Enum::Variant { .. }` builds a struct-like variant; right
                 // after an `if`/`while` condition or `match` scrutinee the
                 // `{` starts the following block instead.
@@ -4026,6 +4076,23 @@ impl<'a> Parser<'a> {
         }
         let cond = self.parse_expr_before_block()?;
         let then_block = self.parse_block()?;
+        if self.recover_elif_keyword() {
+            // `elif` now reads as `if`: parse it as `else if`.
+            let nested = self.parse_if_expr()?;
+            let end = nested.span.end;
+            return Some(Expr {
+                kind: ExprKind::If {
+                    cond: Box::new(cond),
+                    then_block,
+                    else_block: Block {
+                        span: nested.span,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(nested)),
+                    },
+                },
+                span: Span::new(start, end),
+            });
+        }
         if !self.at_kind(|k| matches!(k, TokenKind::KwElse)) {
             // `if cond { ... }` without `else`: the missing branch is an
             // empty block, so the `if` has type `()`.
@@ -4070,6 +4137,16 @@ impl<'a> Parser<'a> {
     fn parse_for_expr(&mut self) -> Option<Expr> {
         let start = self.current_span().start;
         self.bump(); // for
+        let open_paren = if self.at_kind(|k| matches!(k, TokenKind::LParen))
+            && matches!(self.peek(1).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+            && matches!(self.peek(2).map(|t| &t.kind), Some(TokenKind::KwIn))
+        {
+            let span = self.current_span();
+            self.bump();
+            Some(span)
+        } else {
+            None
+        };
         let (binding, _) = self.expect_ident("E1031", "expected loop binding name after `for`")?;
         self.expect(
             |k| matches!(k, TokenKind::KwIn),
@@ -4078,6 +4155,34 @@ impl<'a> Parser<'a> {
         )?;
 
         let iterable = self.parse_expr_without_struct_literals()?;
+        if let Some(open) = open_paren {
+            let close = self.expect(
+                |k| matches!(k, TokenKind::RParen),
+                "E1326",
+                "expected ')' to close the parenthesized `for` header",
+            )?;
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1326",
+                    "a `for` header takes no parentheses: write `for x in items { .. }`",
+                    self.file,
+                    Span::new(open.start, close.end),
+                )
+                .with_help("remove the parentheses around `x in items`")
+                .with_fix(SuggestedFix {
+                    message: "remove '('".to_string(),
+                    replacement: Some(String::new()),
+                    start: Some(open.start),
+                    end: Some(open.end),
+                })
+                .with_fix(SuggestedFix {
+                    message: "remove ')'".to_string(),
+                    replacement: Some(String::new()),
+                    start: Some(close.start),
+                    end: Some(close.end),
+                }),
+            );
+        }
         let body = self.parse_block()?;
         // `for i in a..b` and `for i in a..=b` count directly; other
         // iterables (including `Range` values) use the iterator protocol.
@@ -5221,11 +5326,32 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            self.expect(
-                |k| matches!(k, TokenKind::FatArrow),
-                "E1044",
-                "expected '=>' in match arm",
-            )?;
+            if self.at_kind(|k| matches!(k, TokenKind::Arrow | TokenKind::Colon)) {
+                // `P -> body` or `P: body`: report, fix and keep parsing.
+                let span = self.current_span();
+                let found = if self.at_kind(|k| matches!(k, TokenKind::Arrow)) {
+                    "->"
+                } else {
+                    ":"
+                };
+                self.diagnostics.push(
+                    Diagnostic::error("E1044", "expected '=>' in match arm", self.file, span)
+                        .with_help(format!("match arms use '=>', not '{found}'"))
+                        .with_fix(SuggestedFix {
+                            message: format!("replace '{found}' with '=>'"),
+                            replacement: Some("=>".to_string()),
+                            start: Some(span.start),
+                            end: Some(span.end),
+                        }),
+                );
+                self.bump();
+            } else {
+                self.expect(
+                    |k| matches!(k, TokenKind::FatArrow),
+                    "E1044",
+                    "expected '=>' in match arm",
+                )?;
+            }
             let body = self.parse_expr()?;
             let arm_span = Span::new(arm_start, body.span.end);
             arms.push(MatchArm {
@@ -5872,6 +5998,295 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `->` before a return type. `fn f(): Int` (a `:` as in TypeScript or
+    /// Python) and `fn f() Int` get a fix and parsing goes on as if `->`
+    /// were there.
+    fn expect_return_arrow(&mut self, message: &str) -> Option<Span> {
+        if self.at_kind(|k| matches!(k, TokenKind::Arrow)) {
+            let span = self.current_span();
+            self.bump();
+            return Some(span);
+        }
+        let span = self.current_span();
+        let (fix, consume) = match &self.current().kind {
+            TokenKind::Colon => (
+                SuggestedFix {
+                    message: "replace ':' with '->'".to_string(),
+                    replacement: Some("->".to_string()),
+                    start: Some(span.start),
+                    end: Some(span.end),
+                },
+                true,
+            ),
+            TokenKind::Ident(_) | TokenKind::LParen => (
+                SuggestedFix {
+                    message: "insert '->' before the return type".to_string(),
+                    replacement: Some("-> ".to_string()),
+                    start: Some(span.start),
+                    end: Some(span.start),
+                },
+                false,
+            ),
+            _ => {
+                self.diagnostics
+                    .push(Diagnostic::error("E1006", message, self.file, span));
+                return None;
+            }
+        };
+        self.diagnostics.push(
+            Diagnostic::error("E1006", message, self.file, span)
+                .with_help("write the return type after '->': `fn name(..) -> Int`")
+                .with_fix(fix),
+        );
+        if consume {
+            self.bump();
+        }
+        Some(span)
+    }
+
+    /// `x++;` or `x--;` (C, Java, JavaScript): reports E1325 with a fix to
+    /// `x += 1;` / `x -= 1;` and returns that assignment.
+    fn recover_increment_stmt(&mut self) -> Option<Stmt> {
+        let TokenKind::Ident(name) = self.current().kind.clone() else {
+            return None;
+        };
+        let target_span = self.current_span();
+        let (first, second) = (self.peek(1)?.clone(), self.peek(2)?.clone());
+        let op = match (&first.kind, &second.kind) {
+            (TokenKind::Plus, TokenKind::Plus) => BinOp::Add,
+            (TokenKind::Minus, TokenKind::Minus) => BinOp::Sub,
+            _ => return None,
+        };
+        let adjacent = first.span.start == target_span.end && second.span.start == first.span.end;
+        let ends_stmt = matches!(
+            self.peek(3).map(|t| &t.kind),
+            Some(TokenKind::Semi | TokenKind::RBrace)
+        );
+        if !adjacent || !ends_stmt {
+            return None;
+        }
+        let (written, replacement) = match op {
+            BinOp::Add => ("++", " += 1"),
+            _ => ("--", " -= 1"),
+        };
+        let op_span = Span::new(first.span.start, second.span.end);
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1325",
+                format!("`{name}{written}` is not supported: write `{name}{replacement}`"),
+                self.file,
+                Span::new(target_span.start, op_span.end),
+            )
+            .with_help("AICore has no increment or decrement operators")
+            .with_fix(SuggestedFix {
+                message: format!("replace '{written}' with '{}'", replacement.trim()),
+                replacement: Some(replacement.to_string()),
+                start: Some(op_span.start),
+                end: Some(op_span.end),
+            }),
+        );
+        self.bump(); // name
+        self.bump(); // first
+        self.bump(); // second
+        let mut end = op_span.end;
+        if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
+            end = self.current_span().end;
+            self.bump();
+        }
+        Some(Stmt::Assign {
+            target: name,
+            path: Vec::new(),
+            op: Some(op),
+            expr: Expr {
+                kind: ExprKind::Int(1, None),
+                span: op_span,
+            },
+            span: Span::new(target_span.start, end),
+        })
+    }
+
+    /// `var x = ..` (JavaScript, Kotlin, Swift): reports E1325 with a fix to
+    /// `let mut x = ..` and rewrites the tokens so the `let` parses.
+    fn recover_var_keyword(&mut self) {
+        let is_var = matches!(&self.current().kind, TokenKind::Ident(name) if name == "var")
+            && matches!(self.peek(1).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+            && matches!(
+                self.peek(2).map(|t| &t.kind),
+                Some(TokenKind::Eq | TokenKind::Colon)
+            );
+        if !is_var || self.budget_exhausted() {
+            return;
+        }
+        let span = self.current_span();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1325",
+                "`var` is not a keyword: declare a mutable binding with `let mut`",
+                self.file,
+                span,
+            )
+            .with_help("write `let mut name = value;` (or `let` when it never changes)")
+            .with_fix(SuggestedFix {
+                message: "replace 'var' with 'let mut'".to_string(),
+                replacement: Some("let mut".to_string()),
+                start: Some(span.start),
+                end: Some(span.end),
+            }),
+        );
+        self.tokens[self.index].kind = TokenKind::KwLet;
+        self.tokens.insert(
+            self.index + 1,
+            Token {
+                kind: TokenKind::KwMut,
+                span: Span::new(span.end, span.end),
+            },
+        );
+    }
+
+    /// `elif` (Python) after an `if` block: reports E1325 with a fix to
+    /// `else if` and turns the token into `if`. Returns true when it did.
+    fn recover_elif_keyword(&mut self) -> bool {
+        let is_elif = matches!(&self.current().kind, TokenKind::Ident(name) if name == "elif" || name == "elsif" || name == "elseif")
+            // `elif = 1;` or `elif.x` after an `if` statement is a binding.
+            && !matches!(
+                self.peek(1).map(|t| &t.kind),
+                Some(TokenKind::Eq | TokenKind::Semi | TokenKind::Dot | TokenKind::LParen)
+            );
+        if !is_elif || self.budget_exhausted() {
+            return false;
+        }
+        let span = self.current_span();
+        let written = match &self.current().kind {
+            TokenKind::Ident(name) => name.clone(),
+            _ => unreachable!(),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1325",
+                format!("`{written}` is not a keyword: write `else if`"),
+                self.file,
+                span,
+            )
+            .with_fix(SuggestedFix {
+                message: format!("replace '{written}' with 'else if'"),
+                replacement: Some("else if".to_string()),
+                start: Some(span.start),
+                end: Some(span.end),
+            }),
+        );
+        self.tokens[self.index].kind = TokenKind::KwIf;
+        true
+    }
+
+    /// `impl Trait for Type` (Rust): AICore writes `impl Trait[Type]`.
+    /// Reports E1324 with a fix and returns the corrected head type, so the
+    /// block parses as a trait implementation.
+    fn recover_impl_trait_for(&mut self, trait_ty: TypeExpr) -> Option<TypeExpr> {
+        let for_span = self.current_span();
+        self.bump(); // for
+        let target = self.parse_type()?;
+        let TypeKind::Named { name, args } = &trait_ty.kind else {
+            self.diagnostics.push(Diagnostic::error(
+                "E1324",
+                "trait implementations are written `impl Trait[Type] { .. }`, not `impl Trait for Type`",
+                self.file,
+                Span::new(trait_ty.span.start, target.span.end),
+            ));
+            return None;
+        };
+        let target_text = render_type_expr(&target);
+        let mut diag = Diagnostic::error(
+            "E1324",
+            format!(
+                "trait implementations are written `impl {name}[{target_text}] {{ .. }}`, not `impl {name} for {target_text}`"
+            ),
+            self.file,
+            Span::new(for_span.start, target.span.end),
+        )
+        .with_help("put the implementing type in the trait's type arguments");
+        let mut corrected_args = args.clone();
+        if args.is_empty() {
+            diag = diag.with_fix(SuggestedFix {
+                message: format!("write `impl {name}[{target_text}]`"),
+                replacement: Some(format!("[{target_text}]")),
+                start: Some(trait_ty.span.end),
+                end: Some(target.span.end),
+            });
+        }
+        corrected_args.insert(0, target.clone());
+        self.diagnostics.push(diag);
+        Some(TypeExpr {
+            kind: TypeKind::Named {
+                name: name.clone(),
+                args: corrected_args,
+            },
+            span: Span::new(trait_ty.span.start, target.span.end),
+        })
+    }
+
+    /// A Rust-style macro call `name!(..)` after the path `name`. AICore has
+    /// no macros: reports E1322 with a fix that drops the `!` and parses the
+    /// rest as an ordinary call. `name![..]` and `name!{..}` are reported
+    /// without a fix.
+    fn report_macro_call(&mut self, name: &str) -> Option<()> {
+        let bang = self.current_span();
+        let next = self.peek(1).map(|token| token.kind.clone());
+        let mut diag = Diagnostic::error(
+            "E1322",
+            format!("`{name}!` is a macro call, and AICore has no macros"),
+            self.file,
+            bang,
+        );
+        diag = match name {
+            "println" | "print" | "eprintln" | "eprint" => diag.with_help(format!(
+                "call a function instead: `{name}_str(s)` or `{name}_int(n)` from std.io; build text with string interpolation f\"x = {{x}}\"",
+            ).replace("eprintln_", "eprint_")),
+            "format" => diag.with_help(
+                "build text with string interpolation: f\"x = {x}\", or `string.format(template, args)` from std.string",
+            ),
+            "vec" => diag.with_help("build a vector with `vec.vec_of(x)` and `vec.push(..)` from std.vec"),
+            "assert" | "assert_eq" | "assert_ne" | "panic" => diag.with_help(format!(
+                "call the function `{name}(..)` without `!`"
+            )),
+            _ => diag.with_help(format!("call the function `{name}(..)` without `!`")),
+        };
+        if matches!(next, Some(TokenKind::LParen)) {
+            diag = diag.with_fix(SuggestedFix {
+                message: "remove the '!'".to_string(),
+                replacement: Some(String::new()),
+                start: Some(bang.start),
+                end: Some(bang.end),
+            });
+            self.diagnostics.push(diag);
+            self.bump(); // !
+            return Some(());
+        }
+        self.diagnostics.push(diag);
+        None
+    }
+
+    /// Closes `<..>` type arguments: `>` closes one level; `>>` and `>>>`
+    /// close two and three, so the extra closers are queued in
+    /// `pending_angle_closes` by byte offset.
+    fn expect_angle_close(&mut self) -> Option<usize> {
+        if let Some(offset) = self.pending_angle_closes.pop() {
+            return Some(offset);
+        }
+        let span = self.current_span();
+        let width = match self.current().kind {
+            TokenKind::Gt => 1,
+            TokenKind::RShift => 2,
+            TokenKind::URShift => 3,
+            _ => return None,
+        };
+        self.bump();
+        // Inner levels close first: the last character closes the outermost.
+        for offset in (span.start + 1..span.start + width).rev() {
+            self.pending_angle_closes.push(offset);
+        }
+        Some(span.start)
+    }
+
     fn expect_ident(&mut self, code: &str, message: &str) -> Option<(String, Span)> {
         let token = self.current().clone();
         match token.kind {
@@ -5946,6 +6361,43 @@ impl<'a> Parser<'a> {
         if self.index < self.tokens.len().saturating_sub(1) {
             self.index += 1;
         }
+    }
+}
+
+/// Source form of a parsed type, for fixes that move a type to another
+/// place (`impl Show for Point` -> `impl Show[Point]`).
+fn render_type_expr(ty: &TypeExpr) -> String {
+    match &ty.kind {
+        TypeKind::Unit => "()".to_string(),
+        TypeKind::Hole => "_".to_string(),
+        TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        TypeKind::Named { name, args } if name == TUPLE_INTERNAL_NAME => format!(
+            "({})",
+            args.iter()
+                .map(render_type_expr)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        TypeKind::Named { name, args } if name == "Fn" && !args.is_empty() => {
+            let (ret, params) = args.split_last().expect("non-empty");
+            format!(
+                "Fn({}) -> {}",
+                params
+                    .iter()
+                    .map(render_type_expr)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                render_type_expr(ret)
+            )
+        }
+        TypeKind::Named { name, args } if args.is_empty() => name.clone(),
+        TypeKind::Named { name, args } => format!(
+            "{name}[{}]",
+            args.iter()
+                .map(render_type_expr)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 

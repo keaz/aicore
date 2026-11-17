@@ -1,0 +1,4 @@
+fn main() -> Int {
+    var count = 1;
+    count
+}

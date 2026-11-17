@@ -122,6 +122,12 @@ Recent core-language additions:
 - `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object or `Async` value.
 - `E1320`: integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals and whose result does not fit its type (`let b: UInt8 = 200 + 100;`). At run time the same overflow traps (see `docs/reference/integer-arithmetic.md`); a `const` initializer or field default reports `E1317` instead.
 - `E1321`: misuse of an integer overflow-policy method (`wrapping_*`, `checked_*`, `saturating_*`): a float receiver, an operand of another integer type, a method that does not exist (`wrapping_div`, `wrapping_rem`, `saturating_div`, `saturating_rem`), or `saturating_neg` on an unsigned type.
+- `E1322`: a Rust-style macro call `name!(..)` (`println!`, `format!`, `vec!`, `assert!`). AICore has no macros; the fix removes the `!` and the help names the std function to call.
+- `E1323`: type arguments in angle brackets (`Option<Int>`, `Map<String, Vec<Int>>`). The fix rewrites each `<`/`>` pair to `[`/`]`; nested closers (`>>`, `>>>`) are split.
+- `E1324`: `impl Trait for Type` (Rust). AICore writes `impl Trait[Type] { .. }`; the fix moves the type into the brackets.
+- `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`).
+- `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
+- `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the concrete type.
 - `E1259`: generic bound names an unknown trait or a trait whose arity is not 1.
@@ -275,6 +281,12 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1319` | JSON serialization of a type that contains a function, `dyn` or `Async` value. | Serialize plain data; keep closures and handles out of encoded types. |
 | `E1320` | Integer arithmetic on literals always overflows its type. | Use a wider type, or an explicit `wrapping_*`, `checked_*` or `saturating_*` method. |
 | `E1321` | Invalid integer overflow-policy method call. | Call it on an integer, with an operand of the same type; use `checked_div` / `checked_rem` for division. |
+| `E1322` | Macro call `name!(..)`. | Call the function without `!` (`println!` -> `println_str`, `format!` -> `f"..{x}.."` interpolation). |
+| `E1323` | Type arguments in `<..>`. | Write `Vec[Int]`, `Option[T]`, `Map[K, V]`. |
+| `E1324` | `impl Trait for Type`. | Write `impl Trait[Type] { .. }`. |
+| `E1325` | `var`, `elif` or `x++` from another language. | Use `let mut`, `else if`, `x += 1`. |
+| `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
+| `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Local variable is never used. | Prefix with `_` to mark intentional non-use, or remove the binding. |

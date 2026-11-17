@@ -1,0 +1,2 @@
+E1322 2:16 `vec!` is a macro call, and AICore has no macros
+  help: build a vector with `vec.vec_of(x)` and `vec.push(..)` from std.vec

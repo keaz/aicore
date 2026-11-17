@@ -320,7 +320,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1363`-`E1364` | [#484] concurrency payloads (4.9) |
 | `E1365`-`E1366` | [#485] error conversion (4.8) |
 | `E1367`-`E1369` | [#494] refinement types and newtypes (5.4) |
-| `E1370`-`E1399` | unassigned |
+| `E1370` | [#466] parse errors (2.2): `dyn` object safety, split from `E1214` |
+| `E1371`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |

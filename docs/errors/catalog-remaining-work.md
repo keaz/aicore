@@ -69,17 +69,16 @@ These `package` rows name the command that produces the code, but no test assert
 gets "lexing/parsing front-end diagnostic"). The catalog now has a precise description per code;
 consider generating `aic explain` summaries from it, or adding per-code text.
 
-## 7. Smaller compiler findings
+## 7. Smaller compiler findings (done)
 
-Found while writing triggers; none blocks the catalog.
+Settled in Wave 2, item 2.2 (#466):
 
-- `E1212` is also reported for an unknown trait in a `dyn` type (`src/typecheck.rs`, around the
-  `dyn` resolution); that is a name-resolution failure and probably belongs to `E1228`.
-- `E1214` is also reported for every `dyn` object-safety violation, which is not an argument type
-  mismatch; consider a dedicated code.
-- `E1209`: the "callee path cannot be empty" branch looks unreachable; `x(2)` on a non-function
-  local reports `E1218`.
-- `E1054` at `src/parser.rs` (first of its two sites, the `expect ';'` right after checking for
-  `;`) is a dead branch.
-- `E1092` is reported twice for one argument (parser and `src/typecheck.rs`), plus `E1213`.
-- `E1253` only fires for `Null`/`NULL`; lowercase `null` is rejected by the parser as `E1051`.
+- An unknown trait in a `dyn` type reports `E1228` with a "did you mean" hint instead of `E1212`.
+- `dyn` object-safety violations have their own code, `E1370`, instead of `E1214`.
+- `E1209`: the "callee path cannot be empty" branch stays as an internal backstop; `x(2)` on a
+  non-function local reports `E1218` with "it is a local binding of type 'Int', not a function".
+- `E1054`: the dead `expect ';'` branch after a marker trait's `;` was removed.
+- `E1092` is reported once: a file with syntax errors no longer runs the type checker, so the
+  parser's `E1092` is not repeated by `src/typecheck.rs` (or followed by `E1213`).
+- `E1253` stays as documented: lowercase `null` is the keyword `KwNull`, reported by the parser
+  as `E1051`; other casings are identifiers and report `E1253`.

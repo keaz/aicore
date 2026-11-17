@@ -1,0 +1,11 @@
+enum Light {
+    Red,
+    Green,
+}
+
+fn main() -> Int {
+    match Light::Red {
+        Light::Red -> 1,
+        Light::Green -> 2,
+    }
+}

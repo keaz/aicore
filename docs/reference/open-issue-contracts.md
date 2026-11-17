@@ -130,7 +130,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Missing required trait methods and trait signature mismatches emit deterministic diagnostics.
-  - Object-safety failures for invalid dyn usage emit deterministic diagnostics (including `E1214` paths).
+  - Object-safety failures for invalid dyn usage emit deterministic diagnostics (`E1370`).
 - Target behavior:
   - Preserve current diagnostics while extending dyn coverage; avoid changing stable bound-failure behavior.
 

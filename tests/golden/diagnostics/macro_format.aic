@@ -1,0 +1,4 @@
+fn main() -> Int {
+    let s = format!("{}", 1);
+    0
+}

@@ -1,0 +1,2 @@
+E1325 5:7 `elif` is not a keyword: write `else if`
+  fix: "elif" -> "else if"

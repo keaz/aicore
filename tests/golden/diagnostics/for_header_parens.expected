@@ -1,0 +1,4 @@
+E1326 3:9 a `for` header takes no parentheses: write `for x in items { .. }`
+  help: remove the parentheses around `x in items`
+  fix: "(" -> ""
+  fix: ")" -> ""

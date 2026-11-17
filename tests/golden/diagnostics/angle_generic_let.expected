@@ -1,0 +1,4 @@
+E1323 2:18 generic arguments use square brackets: write `Option[..]`, not `Option<..>`
+  help: AICore writes type arguments as `Vec[Int]`, `Map[String, Int]`, `Option[T]`
+  fix: "<" -> "["
+  fix: ">" -> "]"

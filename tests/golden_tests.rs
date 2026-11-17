@@ -212,3 +212,75 @@ fn golden_case36_tuple_structs() {
 fn golden_case37_strings() {
     run_golden_case("case37_strings.aic");
 }
+
+/// Parse diagnostics for common mistakes (`tests/golden/diagnostics/*.aic`).
+/// Each case has a `.expected` file with the code, position, message, help
+/// and fixes of every diagnostic. Applying the fixes must give a program
+/// that parses without diagnostics. Set `AIC_BLESS=1` to rewrite the
+/// expected files.
+#[test]
+fn golden_parse_diagnostics_for_common_mistakes() {
+    let dir = Path::new("tests/golden/diagnostics");
+    let mut cases = fs::read_dir(dir)
+        .expect("read diagnostics dir")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "aic"))
+        .collect::<Vec<_>>();
+    cases.sort();
+    assert!(!cases.is_empty());
+    let bless = std::env::var_os("AIC_BLESS").is_some();
+    for case in cases {
+        let source = fs::read_to_string(&case).expect("read case");
+        let file = case.file_name().unwrap().to_string_lossy().to_string();
+        let (_, diags) = parse(&source, &file);
+        assert!(!diags.is_empty(), "{file}: expected diagnostics");
+        let mut rendered = String::new();
+        let mut edits = Vec::new();
+        for diag in &diags {
+            let span = &diag.spans[0];
+            let (line, col) = aicore::diagnostics::offset_to_line_col(&source, span.start);
+            rendered.push_str(&format!(
+                "{} {}:{} {}\n",
+                diag.code, line, col, diag.message
+            ));
+            for help in &diag.help {
+                rendered.push_str(&format!("  help: {help}\n"));
+            }
+            for fix in &diag.suggested_fixes {
+                let (Some(start), Some(end), Some(replacement)) =
+                    (fix.start, fix.end, fix.replacement.as_ref())
+                else {
+                    continue;
+                };
+                rendered.push_str(&format!(
+                    "  fix: {:?} -> {:?}\n",
+                    &source[start..end],
+                    replacement
+                ));
+                edits.push(aicore::diag_fixes::FixEdit {
+                    file: file.clone(),
+                    start,
+                    end,
+                    replacement: replacement.clone(),
+                    message: fix.message.clone(),
+                });
+            }
+        }
+        let expected_path = case.with_extension("expected");
+        if bless {
+            fs::write(&expected_path, &rendered).expect("write expected");
+        } else {
+            let expected = fs::read_to_string(&expected_path)
+                .unwrap_or_else(|_| panic!("missing {}", expected_path.display()));
+            assert_eq!(rendered, expected, "diagnostics changed for {file}");
+        }
+        if !edits.is_empty() {
+            let fixed = aicore::diag_fixes::apply_text_edits(&source, &edits).expect("apply");
+            let (_, after) = parse(&fixed, &file);
+            assert!(
+                after.is_empty(),
+                "{file}: fixes leave diagnostics:\n{fixed}\n{after:#?}"
+            );
+        }
+    }
+}

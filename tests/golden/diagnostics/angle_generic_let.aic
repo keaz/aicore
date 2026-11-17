@@ -1,0 +1,4 @@
+fn main() -> Int {
+    let o: Option<Int> = None;
+    0
+}

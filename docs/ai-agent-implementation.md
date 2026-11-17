@@ -548,6 +548,8 @@ Diagnostics:
   - command: `aic diag apply-fixes <path> [--dry-run] [--json] [--offline]`
   - "did you mean" suggestions (`E1208`, `E1218`, `E1228`) come from `src/suggest.rs`: `closest_name` (edit distance, limit 1/2/3 by name length, ties broken by name) over the checker's symbol tables, and the std alias tables `std_callable_alias`/`std_method_alias` for names guessed from other languages. Each suggestion carries a span-exact replacement fix plus an `import` insertion when the std module is missing (`Checker::with_import_fix`).
   - a `let` whose initializer has the bare type `<?>` after an earlier error no longer adds `E1204`; the original error is the only report.
+- Parse recovery for mistakes carried over from other languages (`src/parser.rs`): `name!(..)` macro calls (`E1322`), `Option<Int>` type arguments (`E1323`, `>>`/`>>>` split through `Parser::pending_angle_closes`), `impl Trait for Type` (`E1324`, parsed as `impl Trait[Type]`), `var`/`elif`/`x++` (`E1325`, tokens rewritten so parsing continues), `for (x in xs)` (`E1326`), `P -> body` match arms (`E1044`) and `fn f(): Int` (`E1006`). Each carries a fix that `aic diag apply-fixes` applies; `tests/golden/diagnostics/*.aic` pins message, position and fix and checks that the fixed source parses.
+- A file with lexer, parser or package errors is not type checked: `driver::run_frontend` reports only the loading diagnostics, so cascades of a syntax error (`E1202` for a body cut short, `E1208` for `format` in `format!`) never appear. Missing-`;` errors (`E1033`, `E1062`) point at the end of the statement, where the `;` belongs.
 - Effect suggestion engine:
   - analyzer in `src/suggest_effects.rs`
   - command: `aic suggest-effects <path> [--offline]`

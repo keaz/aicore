@@ -1,0 +1,6 @@
+E1325 4:5 `up++` is not supported: write `up += 1`
+  help: AICore has no increment or decrement operators
+  fix: "++" -> " += 1"
+E1325 5:5 `down--` is not supported: write `down -= 1`
+  help: AICore has no increment or decrement operators
+  fix: "--" -> " -= 1"

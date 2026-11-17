@@ -1,0 +1,17 @@
+trait Show[T] {
+    fn show(self: T) -> Int;
+}
+
+struct Point {
+    x: Int,
+}
+
+impl Show for Point {
+    fn show(self: Point) -> Int {
+        self.x
+    }
+}
+
+fn main() -> Int {
+    0
+}
