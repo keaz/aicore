@@ -8841,3 +8841,113 @@ fn repl_supports_compound_assignment() {
     assert!(text.contains("x = 126 : Int"), "stdout:\n{text}");
     assert!(text.contains("x = 1 : Int"), "stdout:\n{text}");
 }
+
+#[test]
+fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
+    let dir = tempdir().expect("tempdir");
+    let source_path = dir.path().join("guesses.aic");
+    fs::write(
+        &source_path,
+        concat!(
+            "struct Person { name: String, age: Int }\n",
+            "\n",
+            "fn main() -> Int effects { io } capabilities { io } {\n",
+            "    let p = Person { name: \"a\", age: 3 };\n",
+            "    let countr = 1;\n",
+            "    let x = p.agee;\n",
+            "    let y = count;\n",
+            "    let s = \"abc\".to_uppercase();\n",
+            "    let t = x.to_string();\n",
+            "    println(s);\n",
+            "    println(t);\n",
+            "    x + y + countr\n",
+            "}\n",
+        ),
+    )
+    .expect("write source");
+    let path = source_path.to_string_lossy().to_string();
+
+    let check = run_aic(&["check", &path, "--json"]);
+    let diagnostics: Value = serde_json::from_slice(&check.stdout).expect("check json");
+    let diagnostics = diagnostics.as_array().expect("diagnostics array");
+    let help_for = |message: &str| -> Vec<String> {
+        diagnostics
+            .iter()
+            .find(|diag| diag["message"] == message)
+            .unwrap_or_else(|| panic!("missing '{message}' in {diagnostics:#?}"))["help"]
+            .as_array()
+            .expect("help")
+            .iter()
+            .map(|h| h.as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert!(help_for("struct 'Person' has no field 'agee'").contains(&"did you mean 'age'?".into()));
+    assert!(help_for("unknown symbol 'count'").contains(&"did you mean 'countr'?".into()));
+    assert!(
+        help_for("unknown method 'String.to_uppercase' for receiver type 'String'")
+            .contains(&"did you mean 'to_upper'?".into())
+    );
+    assert!(help_for("unknown callable 'println'").contains(&"did you mean 'println_str'?".into()));
+    // `let t = x.to_string()` depends on `x`, so it is reported after the
+    // first round of fixes, not as a cascade of the field error.
+    assert!(!diagnostics.iter().any(|diag| diag["code"] == "E1204"));
+
+    for _ in 0..3 {
+        let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
+        let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
+        assert!(
+            json["conflicts"].as_array().expect("conflicts").is_empty(),
+            "{json:#}"
+        );
+        if run_aic(&["check", &path]).status.success() {
+            break;
+        }
+    }
+    let rewritten = fs::read_to_string(&source_path).expect("read rewritten");
+    let check = run_aic(&["check", &path]);
+    assert!(
+        check.status.success(),
+        "fixed source still fails:\n{rewritten}\n{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+    for expected in [
+        "import std.io;\nimport std.string;\n",
+        "let x = p.age;",
+        "let y = countr;",
+        "\"abc\".to_upper()",
+        "int_to_string(x)",
+        "println_str(s);",
+    ] {
+        assert!(
+            rewritten.contains(expected),
+            "missing {expected:?} in:\n{rewritten}"
+        );
+    }
+}
+
+#[test]
+fn did_you_mean_fix_for_vec_new_imports_std_vec() {
+    let dir = tempdir().expect("tempdir");
+    let source_path = dir.path().join("vec_new.aic");
+    fs::write(
+        &source_path,
+        "fn main() -> Int {\n    let v: Vec[Int] = Vec::new();\n    0\n}\n",
+    )
+    .expect("write source");
+    let path = source_path.to_string_lossy().to_string();
+    let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
+    let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
+    assert!(
+        json["conflicts"].as_array().expect("conflicts").is_empty(),
+        "{json:#}"
+    );
+    let rewritten = fs::read_to_string(&source_path).expect("read rewritten");
+    assert!(rewritten.contains("vec.new_vec()"), "{rewritten}");
+    assert!(rewritten.starts_with("import std.vec;\n"), "{rewritten}");
+    let check = run_aic(&["check", &path]);
+    assert!(
+        check.status.success(),
+        "{rewritten}\n{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+}

@@ -49,6 +49,7 @@ pub mod semantic_diff;
 pub mod session;
 pub mod span;
 pub mod std_policy;
+pub mod suggest;
 pub mod suggest_contracts;
 pub mod suggest_effects;
 pub mod symbol_query;

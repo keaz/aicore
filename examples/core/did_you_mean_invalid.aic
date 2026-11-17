@@ -1,0 +1,19 @@
+// Misspelled and guessed names. `aic check` reports each one with a
+// "did you mean" help line, and `aic diag apply-fixes` rewrites the file:
+// `p.agee` -> `p.age`, `count` -> `countr`, `to_uppercase` -> `to_upper`,
+// `println` -> `println_str`, and it adds `import std.io;` and
+// `import std.string;`.
+struct Person {
+    name: String,
+    age: Int,
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let p = Person {name: "Ada", age: 36};
+    let countr = 1;
+    let years = p.agee;
+    let total = count + years;
+    let loud = p.name.to_uppercase();
+    println(loud);
+    total
+}

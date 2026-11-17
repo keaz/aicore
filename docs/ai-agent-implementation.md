@@ -546,6 +546,8 @@ Diagnostics:
 - Autofix engine:
   - planner/applicator in `src/diag_fixes.rs`
   - command: `aic diag apply-fixes <path> [--dry-run] [--json] [--offline]`
+  - "did you mean" suggestions (`E1208`, `E1218`, `E1228`) come from `src/suggest.rs`: `closest_name` (edit distance, limit 1/2/3 by name length, ties broken by name) over the checker's symbol tables, and the std alias tables `std_callable_alias`/`std_method_alias` for names guessed from other languages. Each suggestion carries a span-exact replacement fix plus an `import` insertion when the std module is missing (`Checker::with_import_fix`).
+  - a `let` whose initializer has the bare type `<?>` after an earlier error no longer adds `E1204`; the original error is the only report.
 - Effect suggestion engine:
   - analyzer in `src/suggest_effects.rs`
   - command: `aic suggest-effects <path> [--offline]`

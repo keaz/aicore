@@ -13,6 +13,7 @@ examples/agent/fixable_imports.aic E1033 # input for the agent fix protocol (mis
 examples/core/closure_capture_mutation_invalid.aic E1289 # shows the closure capture mutation error
 examples/core/const_evaluation_invalid.aic E1317 # shows const evaluation errors
 examples/core/constant_overflow_invalid.aic E1320 # shows literal arithmetic that always overflows
+examples/core/did_you_mean_invalid.aic E1208,E1218,E1228 # shows did-you-mean suggestions and their fixes
 examples/core/extern_effects_pure_caller_invalid.aic E2001,E2009 # shows a pure function calling an extern that declares io
 examples/core/intrinsic_declaration_invalid_body.aic E1093 # shows an intrinsic declaration with a body
 examples/core/match_missing_witness_invalid.aic E1247 # shows the non-exhaustive match witness
@@ -55,5 +56,5 @@ examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003,E1041,E1202,E12
 examples/ops/migration_v1_to_v2/src/main.aic E1051,E1204,E6001 # pre-migration source for `aic migrate` (uses null)
 examples/verify/intrinsics/invalid_bindings.aic E1228,E1315 # `aic verify-intrinsics` negative fixture
 examples/verify/intrinsics/valid_bindings.aic E1228 # `aic verify-intrinsics` fixture; declarations only, std error types not imported
-examples/vscode/call_hierarchy_workspace/main.aic E1208,E1228,E1229 # VS Code call hierarchy fixture with fully qualified cross-file calls
-examples/vscode/call_hierarchy_workspace/runner.aic E1208,E1228,E1229 # VS Code call hierarchy fixture with fully qualified cross-file calls
+examples/vscode/call_hierarchy_workspace/main.aic E1208 # VS Code call hierarchy fixture with fully qualified cross-file calls
+examples/vscode/call_hierarchy_workspace/runner.aic E1208 # VS Code call hierarchy fixture with fully qualified cross-file calls

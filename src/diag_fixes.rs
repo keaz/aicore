@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 
 const SAFE_FIX_CODES: &[&str] = &[
-    "E1033", "E1034", "E1041", "E1062", "E2001", "E2005", "E2009", "E6004", "E6006",
+    "E1033", "E1034", "E1041", "E1062", "E1208", "E1218", "E1228", "E2001", "E2005", "E2009",
+    "E6004", "E6006",
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 
@@ -98,6 +99,9 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
                 && candidate.start == candidate.end
         }) {
             if try_merge_effect_and_capability_insert(existing, &candidate) {
+                continue;
+            }
+            if try_merge_import_insert(existing, &candidate) {
                 continue;
             }
         }
@@ -269,6 +273,49 @@ fn ranges_conflict(start_a: usize, end_a: usize, start_b: usize, end_b: usize) -
     start_a < end_b && start_b < end_a
 }
 
+/// Lines of an inserted import block (`import a;\nimport b;\n`), and
+/// whether it starts with a newline. `None` for any other replacement.
+fn import_insert_lines(replacement: &str) -> Option<(bool, Vec<String>)> {
+    let leading_newline = replacement.starts_with('\n');
+    let lines = replacement
+        .trim_matches('\n')
+        .split('\n')
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let all_imports = !lines.is_empty()
+        && lines
+            .iter()
+            .all(|line| line.starts_with("import ") && line.ends_with(';'));
+    all_imports.then_some((leading_newline, lines))
+}
+
+/// Several fixes may insert an `import` at the same offset (one per missing
+/// module). Merges them into one insertion with each import once.
+fn try_merge_import_insert(existing: &mut CandidateEdit, candidate: &CandidateEdit) -> bool {
+    let (Some((existing_newline, mut lines)), Some((candidate_newline, candidate_lines))) = (
+        import_insert_lines(&existing.replacement),
+        import_insert_lines(&candidate.replacement),
+    ) else {
+        return false;
+    };
+    for line in candidate_lines {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    existing.replacement = format!(
+        "{}{}\n",
+        if existing_newline || candidate_newline {
+            "\n"
+        } else {
+            ""
+        },
+        lines.join("\n")
+    );
+    existing.message = format!("add {}", lines.join(" "));
+    true
+}
+
 fn try_merge_effect_and_capability_insert(
     existing: &mut CandidateEdit,
     candidate: &CandidateEdit,
@@ -366,6 +413,29 @@ mod tests {
                 end: Some(end),
             },
         )
+    }
+
+    #[test]
+    fn import_insertions_at_one_offset_merge_without_duplicates() {
+        let diagnostics = vec![
+            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
+            make_diag("E1228", "a.aic", 0, 0, Some("import std.string;\n")),
+            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
+            make_diag("E1218", "a.aic", 5, 9, Some("println_str")),
+        ];
+        let plan = collect_safe_fix_plan(&diagnostics);
+        assert!(plan.conflicts.is_empty(), "{:#?}", plan.conflicts);
+        assert_eq!(plan.applied_edits.len(), 2);
+        assert_eq!(
+            plan.applied_edits[0].replacement,
+            "import std.io;\nimport std.string;\n"
+        );
+        // A non-import insertion at the same offset still conflicts.
+        let diagnostics = vec![
+            make_diag("E1218", "a.aic", 0, 0, Some("import std.io;\n")),
+            make_diag("E1062", "a.aic", 0, 0, Some(";")),
+        ];
+        assert_eq!(collect_safe_fix_plan(&diagnostics).conflicts.len(), 1);
     }
 
     #[test]

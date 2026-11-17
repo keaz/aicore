@@ -1699,6 +1699,332 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Byte range of `name` as a whole identifier inside `region` of the
+    /// current file: the first occurrence, or the last one when `last`.
+    fn identifier_range_in(
+        &self,
+        region: crate::span::Span,
+        name: &str,
+        last: bool,
+    ) -> Option<(usize, usize)> {
+        let source = self.source.as_deref()?;
+        let text = source.get(region.start..region.end.min(source.len()))?;
+        let is_ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let mut found = None;
+        for (offset, _) in text.match_indices(name) {
+            let before_ok = text[..offset]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !is_ident(ch));
+            let after_ok = text[offset + name.len()..]
+                .chars()
+                .next()
+                .is_none_or(|ch| !is_ident(ch));
+            if before_ok && after_ok {
+                found = Some((region.start + offset, region.start + offset + name.len()));
+                if !last {
+                    break;
+                }
+            }
+        }
+        found
+    }
+
+    /// Source text of `span` in the current file.
+    fn span_text(&self, span: crate::span::Span) -> Option<&str> {
+        self.source.as_deref()?.get(span.start..span.end)
+    }
+
+    /// Adds "did you mean" help to `diag` and, when `range` locates the
+    /// misspelled text in the current file, a fix that replaces it.
+    fn with_did_you_mean(
+        diag: Diagnostic,
+        wrong: &str,
+        suggested: &str,
+        range: Option<(usize, usize)>,
+    ) -> Diagnostic {
+        let mut diag = diag.with_help(format!("did you mean '{}'?", suggested));
+        if let Some((start, end)) = range {
+            diag = diag.with_fix(SuggestedFix {
+                message: format!("replace '{}' with '{}'", wrong, suggested),
+                replacement: Some(suggested.to_string()),
+                start: Some(start),
+                end: Some(end),
+            });
+        }
+        diag
+    }
+
+    /// Byte offset where a new `import` line goes in the current file:
+    /// after the last `import` line, else after the `module` line, else at
+    /// the start of the file.
+    fn import_insertion_offset(&self) -> Option<usize> {
+        let source = self.source.as_deref()?;
+        let mut offset = 0usize;
+        let mut after_module = None;
+        let mut after_import = None;
+        for line in source.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("import ") {
+                after_import = Some(offset + line.len());
+            } else if trimmed.starts_with("module ") && after_import.is_none() {
+                after_module = Some(offset + line.len());
+            }
+            offset += line.len();
+        }
+        Some(after_import.or(after_module).unwrap_or(0))
+    }
+
+    /// When `module` is not imported in the current scope, adds help and a
+    /// fix that inserts `import <module>;`.
+    fn with_import_fix(&self, diag: Diagnostic, module: &str) -> Diagnostic {
+        if self.module_is_imported_in_current_scope(module) {
+            return diag;
+        }
+        let diag = diag.with_help(format!("add `import {};`", module));
+        let Some(offset) = self.import_insertion_offset() else {
+            return diag;
+        };
+        let source = self.source.as_deref().unwrap_or("");
+        // A file that does not end in a newline needs one before the import.
+        let needs_newline = offset > 0 && !source[..offset].ends_with('\n');
+        diag.with_fix(SuggestedFix {
+            message: format!("add `import {};`", module),
+            replacement: Some(format!(
+                "{}import {};\n",
+                if needs_newline { "\n" } else { "" },
+                module
+            )),
+            start: Some(offset),
+            end: Some(offset),
+        })
+    }
+
+    /// Type of a call argument when it can be read without checking it: a
+    /// literal or a local variable. Used to choose between `println_str`
+    /// and `println_int` in suggestions.
+    fn shallow_expr_type(expr: &ir::Expr, locals: &BTreeMap<String, String>) -> Option<String> {
+        match &expr.kind {
+            ir::ExprKind::Int(_, None) => Some("Int".to_string()),
+            ir::ExprKind::Float(_, None) => Some("Float".to_string()),
+            ir::ExprKind::Bool(_) => Some("Bool".to_string()),
+            ir::ExprKind::String(_) | ir::ExprKind::TemplateLiteral { .. } => {
+                Some("String".to_string())
+            }
+            ir::ExprKind::Var(name) => locals.get(name).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Reports E1218 for an unknown call target, with a std alias
+    /// (`println` -> `println_str`) or the closest visible function name.
+    fn report_unknown_callable(
+        &mut self,
+        rendered_path: &str,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        locals: &BTreeMap<String, String>,
+    ) {
+        let mut diag = Diagnostic::error(
+            "E1218",
+            format!("unknown callable '{}'", rendered_path),
+            self.file,
+            callee.span,
+        );
+        let written = self
+            .span_text(callee.span)
+            .map(|text| text.to_string())
+            .filter(|text| text.replace("::", ".") == rendered_path.replace("::", "."));
+        let callee_range = written
+            .as_ref()
+            .map(|_| (callee.span.start, callee.span.end));
+        let arg_type = args
+            .first()
+            .and_then(|arg| Self::shallow_expr_type(arg, locals));
+        let alias = written
+            .as_deref()
+            .and_then(|text| crate::suggest::std_callable_alias(text, arg_type.as_deref()))
+            .or_else(|| crate::suggest::std_callable_alias(rendered_path, arg_type.as_deref()));
+        if let Some(alias) = alias {
+            diag = Self::with_did_you_mean(
+                diag,
+                written.as_deref().unwrap_or(rendered_path),
+                alias.replacement,
+                callee_range,
+            );
+            if let Some(module) = alias.module {
+                diag = self.with_import_fix(diag, module);
+            }
+            self.diagnostics.push(diag);
+            return;
+        }
+        if !rendered_path.contains('.') {
+            let mut candidates = self
+                .resolution
+                .visible_functions
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !name.starts_with("aic_") && !name.contains("::"))
+                .collect::<BTreeSet<_>>();
+            for (name, ty) in locals {
+                if parse_fn_type(ty).is_some() {
+                    candidates.insert(name.as_str());
+                }
+            }
+            if let Some(suggested) = crate::suggest::closest_name(rendered_path, candidates) {
+                diag = Self::with_did_you_mean(diag, rendered_path, &suggested, callee_range);
+            }
+        }
+        self.diagnostics.push(diag);
+    }
+
+    /// Reports E1208 for an unknown variable, suggesting the closest local,
+    /// constant or visible function.
+    fn report_unknown_symbol(
+        &mut self,
+        name: &str,
+        span: crate::span::Span,
+        locals: &BTreeMap<String, String>,
+    ) {
+        let diag = Diagnostic::error(
+            "E1208",
+            format!("unknown symbol '{}'", name),
+            self.file,
+            span,
+        );
+        let candidates = locals
+            .keys()
+            .map(String::as_str)
+            .chain(self.const_types.keys().map(String::as_str))
+            .chain(
+                self.resolution
+                    .visible_functions
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|candidate| {
+                        !candidate.starts_with("aic_") && !candidate.contains("::")
+                    }),
+            )
+            .collect::<BTreeSet<_>>();
+        let diag = match crate::suggest::closest_name(name, candidates) {
+            Some(suggested) => {
+                let range = self.identifier_range_in(span, name, false);
+                Self::with_did_you_mean(diag, name, &suggested, range)
+            }
+            None => diag,
+        };
+        self.diagnostics.push(diag);
+    }
+
+    /// Reports E1228 for an unknown method, with a std alias
+    /// (`to_uppercase` -> `to_upper`, `n.to_string()` ->
+    /// `int_to_string(n)`) or the closest method of the receiver type.
+    fn report_unknown_method(
+        &mut self,
+        base: &ir::Expr,
+        field: &str,
+        args: &[ir::Expr],
+        receiver_ty: &str,
+        call_expr: &ir::Expr,
+    ) {
+        // The receiver's own error was already reported.
+        if receiver_ty == "<?>" && self.error_count() > 0 {
+            return;
+        }
+        let receiver_base = base_type_name(receiver_ty).to_string();
+        let mut diag = Diagnostic::error(
+            "E1228",
+            format!(
+                "unknown method '{}.{}' for receiver type '{}'",
+                receiver_base, field, receiver_ty
+            ),
+            self.file,
+            call_expr.span,
+        );
+        let method_region = crate::span::Span::new(base.span.end, call_expr.span.end);
+        let method_range = self.identifier_range_in(method_region, field, false);
+        let std_module = match receiver_base.as_str() {
+            "Vec" => Some("std.vec"),
+            "Map" => Some("std.map"),
+            "Set" => Some("std.set"),
+            "String" => Some("std.string"),
+            "Bytes" => Some("std.bytes"),
+            "Deque" => Some("std.deque"),
+            _ => None,
+        };
+        match crate::suggest::std_method_alias(&receiver_base, field) {
+            Some(crate::suggest::StdMethodAlias::Method(replacement, module)) => {
+                diag = Self::with_did_you_mean(diag, field, replacement, method_range);
+                if let Some(module) = module.or(std_module) {
+                    diag = self.with_import_fix(diag, module);
+                }
+                self.diagnostics.push(diag);
+                return;
+            }
+            Some(crate::suggest::StdMethodAlias::Function(function, module)) => {
+                diag = diag.with_help(format!(
+                    "'{}' has no method '{}'; call `{}(..)` instead",
+                    receiver_base, field, function
+                ));
+                if let (true, Some(receiver_text)) = (args.is_empty(), self.span_text(base.span)) {
+                    let replacement = format!("{}({})", function, receiver_text);
+                    diag = diag.with_fix(SuggestedFix {
+                        message: format!("replace the method call with `{}`", replacement),
+                        replacement: Some(replacement),
+                        start: Some(call_expr.span.start),
+                        end: Some(call_expr.span.end),
+                    });
+                }
+                if let Some(module) = module {
+                    diag = self.with_import_fix(diag, module);
+                }
+                self.diagnostics.push(diag);
+                return;
+            }
+            Some(crate::suggest::StdMethodAlias::Help(help)) => {
+                self.diagnostics.push(diag.with_help(help));
+                return;
+            }
+            None => {}
+        }
+        let prefix = format!("{}::", receiver_base);
+        let mut candidates = self
+            .functions
+            .keys()
+            .filter_map(|key| key.strip_prefix(prefix.as_str()))
+            .map(str::to_string)
+            .collect::<BTreeSet<_>>();
+        if let Some(module) = std_module {
+            if self.module_is_imported_in_current_scope(module) {
+                let alias = module.rsplit('.').next().unwrap_or(module);
+                let module_prefix = format!("{alias}_");
+                for ((fn_module, name), sig) in &self.module_functions {
+                    if fn_module != module || name.starts_with("aic_") {
+                        continue;
+                    }
+                    let takes_receiver = sig.params.first().is_some_and(|param| {
+                        base_type_name(&self.normalize_type(param)) == receiver_base
+                    });
+                    if takes_receiver {
+                        let method = name.strip_prefix(&module_prefix).unwrap_or(name);
+                        candidates.insert(method.to_string());
+                    }
+                }
+            }
+        }
+        match crate::suggest::closest_name(field, candidates.iter().map(String::as_str)) {
+            Some(suggested) => {
+                diag = Self::with_did_you_mean(diag, field, &suggested, method_range);
+            }
+            None => {
+                diag = diag.with_help(
+                    "define an inherent method or add a trait bound that declares this method",
+                );
+            }
+        }
+        self.diagnostics.push(diag);
+    }
+
     fn closest_type_name(&self, name: &str) -> Option<String> {
         if let Some(mapped) = foreign_primitive_type_name(name) {
             return Some(mapped.to_string());
@@ -5682,7 +6008,11 @@ impl<'a> Checker<'a> {
                             diverges = true;
                             expr_ty = "()".to_string();
                         }
-                        if contains_unresolved_type(&expr_ty) {
+                        // A bare `<?>` comes from an error already reported
+                        // (in this initializer or in a binding it uses);
+                        // E1204 would only repeat it.
+                        let init_failed = expr_ty == "<?>" && self.error_count() > 0;
+                        if contains_unresolved_type(&expr_ty) && !init_failed {
                             pending_unresolved_lets.push((name.clone(), *span));
                         }
                         self.check_struct_let_pattern(name, &expr_ty, *span);
@@ -5698,12 +6028,7 @@ impl<'a> Checker<'a> {
                     span,
                 } => {
                     let Some(root_ty) = scope.get(target).cloned() else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1208",
-                            format!("unknown symbol '{}'", target),
-                            self.file,
-                            *span,
-                        ));
+                        self.report_unknown_symbol(target, *span, &scope);
                         continue;
                     };
                     let target_ty = if path.is_empty() {
@@ -6418,12 +6743,7 @@ impl<'a> Checker<'a> {
                     self.expr_rewrites.insert(expr.node, init);
                     return ty;
                 }
-                self.diagnostics.push(Diagnostic::error(
-                    "E1208",
-                    format!("unknown symbol '{}'", name),
-                    self.file,
-                    expr.span,
-                ));
+                self.report_unknown_symbol(name, expr.span, locals);
                 "<?>".to_string()
             }
             ir::ExprKind::Call {
@@ -6805,12 +7125,29 @@ impl<'a> Checker<'a> {
                         .map(|s| s.contains(&name))
                         .unwrap_or(false);
                     if !has_symbol {
-                        self.diagnostics.push(Diagnostic::error(
+                        let mut diag = Diagnostic::error(
                             "E1218",
                             format!("unknown callable '{}'", rendered_path),
                             self.file,
                             callee.span,
-                        ));
+                        );
+                        let exported = self
+                            .resolution
+                            .module_functions
+                            .get(&module)
+                            .map(|names| {
+                                names
+                                    .iter()
+                                    .map(String::as_str)
+                                    .filter(|candidate| !candidate.starts_with("aic_"))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        if let Some(suggested) = crate::suggest::closest_name(&name, exported) {
+                            let range = self.identifier_range_in(callee.span, &name, true);
+                            diag = Self::with_did_you_mean(diag, &name, &suggested, range);
+                        }
+                        self.diagnostics.push(diag);
                         return "<?>".to_string();
                     }
 
@@ -7822,12 +8159,7 @@ impl<'a> Checker<'a> {
                     }
                 }
 
-                self.diagnostics.push(Diagnostic::error(
-                    "E1218",
-                    format!("unknown callable '{}'", rendered_path),
-                    self.file,
-                    callee.span,
-                ));
+                self.report_unknown_callable(&rendered_path, callee, args, locals);
                 "<?>".to_string()
             }
             ir::ExprKind::Closure {
@@ -9191,7 +9523,7 @@ impl<'a> Checker<'a> {
                 );
                 return "<?>".to_string();
             }
-            self.diagnostics.push(Diagnostic::error(
+            let mut diag = Diagnostic::error(
                 "E1228",
                 format!(
                     "struct '{}' has no field '{}'",
@@ -9200,7 +9532,18 @@ impl<'a> Checker<'a> {
                 ),
                 self.file,
                 span,
-            ));
+            );
+            if let Some(suggested) =
+                crate::suggest::closest_name(field, info.fields.keys().map(String::as_str))
+            {
+                let range = self.identifier_range_in(span, field, true);
+                diag = Self::with_did_you_mean(diag, field, &suggested, range);
+            }
+            self.diagnostics.push(diag);
+            return "<?>".to_string();
+        }
+        // The base's own error was already reported.
+        if base_ty == "<?>" && self.error_count() > 0 {
             return "<?>".to_string();
         }
         self.diagnostics.push(Diagnostic::error(
@@ -9670,20 +10013,7 @@ impl<'a> Checker<'a> {
         ) {
             return ty;
         }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E1228",
-                format!(
-                    "unknown method '{}.{}' for receiver type '{}'",
-                    base_type_name(&receiver_ty),
-                    field,
-                    receiver_ty
-                ),
-                self.file,
-                call_expr.span,
-            )
-            .with_help("define an inherent method or add a trait bound that declares this method"),
-        );
+        self.report_unknown_method(base, field, args, &receiver_ty, call_expr);
         "<?>".to_string()
     }
 
@@ -10499,6 +10829,21 @@ impl<'a> Checker<'a> {
     }
 
     fn check_binary(&mut self, op: BinOp, lhs: &str, rhs: &str, span: crate::span::Span) -> String {
+        // An operand whose own error was already reported has type `<?>`;
+        // a second error here would only repeat it.
+        if (lhs == "<?>" || rhs == "<?>") && self.error_count() > 0 {
+            return match op {
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::And
+                | BinOp::Or => "Bool".to_string(),
+                _ => "<?>".to_string(),
+            };
+        }
         let lhs_norm = self.normalize_type(lhs);
         let rhs_norm = self.normalize_type(rhs);
         let lhs_int = parse_integer_kind(&lhs_norm);

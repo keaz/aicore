@@ -835,6 +835,7 @@ aic diag apply-fixes <file-or-workspace> --warn-unused --json
 - Conflicts are reported in `conflicts[]` and produce non-zero exit.
 - `--warn-unused` extends fix planning with unused-import and unused-variable safe edits.
 - Missing declared effects diagnostics (`E2001`, `E2005`) include deterministic suggested fixes that add/update function `effects { ... }` declarations.
+- "Did you mean" fixes: an unknown variable (`E1208`), call target (`E1218`), field or method (`E1228`) gets a fix that replaces the name with the closest visible name (edit distance) or with the std name for a common guess (`println` -> `println_str`/`println_int`, `Vec::new` -> `vec.new_vec`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`). When the replacement lives in a std module that is not imported, a second edit inserts `import <module>;` after the last import. Imports inserted at the same offset are merged into one edit. The suggestion rules are in `src/suggest.rs`.
 
 Incremental daemon API:
 
