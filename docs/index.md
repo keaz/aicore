@@ -4,7 +4,8 @@ Start here if you want the shortest path to the right docs.
 
 ## Paths
 
-- Project overview and setup: [README](../README.md)
+- Project overview, setup and feature status: [README](../README.md) ([status matrix](../README.md#status))
+- Language reference: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [effects](reference/effects.md), [memory](reference/memory.md)
 - Standard library and IO: [Std API index](std-api/index.md), [IO API reference](io-api-reference.md), [IO cookbook](io-cookbook.md)
 - Runnable examples: [examples/README.md](../examples/README.md)
 - Documentation examples and workflows: [docs/examples/README.md](examples/README.md)
@@ -18,6 +19,7 @@ Start here if you want the shortest path to the right docs.
 
 - `reference/` for language reference material
 - `adr/` for architecture decision records
+- `archive/` for early analysis documents kept for history; they are out of date
 - `agent-tooling/` for protocol and workflow docs
 - `examples/` for workflow-oriented example docs
 - `verification-quality/` for gate and release runbooks
