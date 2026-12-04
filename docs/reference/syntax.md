@@ -172,3 +172,22 @@ highest
 - Template strings `f"x = {x}"` and `$"x = {x}"` interpolate expressions. `{{`, `}}`, `\{` and `\}` are literal braces.
 - Line comments use `//` and run to end-of-line. Block comments are written `/* ... */`, may span lines and nest (`/* a /* b */ c */` is one comment); an unclosed block comment is `E0002`. `aic fmt` keeps every comment: a block comment between statements or items stays where it is, and one inside an expression moves to its own line before that statement.
 - Integer literals are decimal, hexadecimal (`0xFF`), binary (`0b1010`) or octal (`0o755`); `_` separates digits anywhere after the first digit or the prefix (`1_000_000`, `0b1010_0101`, `1_000_i64`, `1_000.5`). A digit that the base does not allow (`0b102`) or a prefix without digits (`0x_`) is `E0003`. `aic fmt` writes literals back as written.
+
+### Syntax from other languages
+
+The parser recognizes common syntax from Rust, C, Python and similar languages and reports a targeted error with a machine-applicable fix (`aic diag apply-fixes`):
+
+| You write | Code | Write instead |
+|---|---|---|
+| `println!("x")`, `format!(..)`, `vec![..]` | `E1322` | the std function without `!` (`println_str("x")`, `f"..{x}.."`) |
+| `Option<Int>`, `Map<String, Vec<Int>>` | `E1323` | `Option[Int]`, `Map[String, Vec[Int]]` |
+| `impl Show for Point { .. }` | `E1324` | `impl Show[Point] { .. }` |
+| `var x = 1;`, `elif`, `x++;` | `E1325` | `let mut x = 1;`, `else if`, `x += 1;` |
+| `for (x in items) { .. }` | `E1326` | `for x in items { .. }` |
+
+```aic error=E1325
+fn count() -> Int {
+    var x = 1;
+    x
+}
+```
