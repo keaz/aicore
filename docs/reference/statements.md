@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Memory](./memory.md), [Contracts](./contracts.md)
 
-This page documents statement grammar and block-level typing rules.
+This page documents statement grammar and block-level typing rules. The `aic` CLI implements them in `src/parser.rs` (grammar), `src/typecheck.rs` (typing) and `src/contracts.rs` (runtime assertion lowering).
 
 ## Grammar
 
@@ -14,14 +14,14 @@ stmt           = let_stmt | assign_stmt | return_stmt | expr_stmt | assert_stmt 
 let_stmt       = "let" "mut"? ident (":" type)? "=" expr ";"
                | "let" let_pattern (":" type)? "=" expr ";"
                | "let" "mut"? pattern "=" expr "else" block ";" ;
-let_pattern    = tuple_pattern | struct_pattern ;   (* irrefutable: bindings, `_`, tuples, structs *)
+let_pattern    = tuple_pattern | struct_pattern ;   (* irrefutable: bindings and `_` inside tuples and structs *)
 assign_stmt    = place assign_op expr ";" ;
 place          = ident place_step* ;
 place_step     = "." (ident | int_lit) | "[" expr "]" ;
 assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "%="
                | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" ;
 return_stmt    = "return" expr? ";" ;
-expr_stmt      = expr ";" ;
+expr_stmt      = expr ";" ;   (* the ";" may be left out after an expression that ends in a block *)
 assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surface syntax *)
 ```
 
@@ -34,18 +34,18 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - are immutable by default
   - require `mut` for later reassignment
   - may include explicit type annotation; otherwise type is inferred from initializer
-- Let inference failures that remain unresolved are rejected and require explicit annotations.
-- Destructuring `let` takes an irrefutable pattern: bindings, `_`, tuples and struct patterns (`let Point { x, y: py, .. } = p;`). The struct name must match the value's type (`E1245`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`.
-- `let PATTERN = expr else { ... };` binds the pattern's names when it matches; otherwise the `else` block runs and must diverge (`E1302`). With `let mut` every binding is mutable.
+- Let inference failures that remain unresolved are rejected (`E1204`, for example `let v = [];`) and require explicit annotations.
+- Destructuring `let` takes an irrefutable tuple or struct pattern, whose parts are bindings, `_` or nested tuple and struct patterns (`let (a, _) = t;`, `let Point { x, y: py, .. } = p;`). The struct name must match the value's type (`E1245`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`. `let _ = e;` on its own and `let mut (a, b) = t;` are not accepted (`E1031`).
+- `let PATTERN = expr else { ... };` binds the pattern's names when it matches; otherwise the `else` block runs and must diverge (`E1302`). With `let mut` every binding is mutable. It takes no type annotation (`E1031`).
 - Assignment (`name = expr;`):
-  - target must already exist in scope
-  - target must be mutable
-  - assigned value type must be compatible with the target binding type
+  - target must already exist in scope (`E1208`)
+  - target must be mutable (`E1266`)
+  - assigned value type must match the target binding type (`E1269`)
 - Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), or any mix (`items[i].qty = 4`):
   - the root binding must be `let mut`, or `self` in a `&mut self` method (`E1266` otherwise)
   - each step must exist on the value's type: fields on structs, numeric elements on tuples, `Int` indexes on `Vec` (`E1228`, `E1297`)
   - the assigned value must match the place's type (`E1269`)
-  - the root must not be borrowed (`E1265`) or moved (`E1277`); a closure cannot assign through a captured variable (`E1289`)
+  - the root must not be borrowed (`E1265`) or moved by `let q = p;` (`E1277`, see [Memory](./memory.md)); a closure cannot assign through a captured variable (`E1289`)
   - writes through `Ref`/`RefMut` values are rejected (`E1298`)
   - order: index expressions left to right, then the right-hand side, then the store
   - a `Vec` element write copies the buffer first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
@@ -67,6 +67,39 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 - `return expr` directly before a block's closing `}` may omit the `;`; it is then the block's tail expression (see `return_expr` in [Expressions](./expressions.md)).
 - Statements after a diverging statement (`return ...;`, `panic(...);`, `break;`, `continue;`) are unreachable, and a block that ends with one has the bottom type, so it satisfies any expected type.
 - Expression statements evaluate side effects and discard values. An expression that ends in a block (`if`, `match`, `while`, `loop`, `for`, `{ ... }`, `unsafe { ... }`) needs no `;` when more statements follow; directly before the closing `}` it is the block's tail.
-- Runtime assertions are represented as `Stmt::Assert` in IR after contract lowering and must type-check as `Bool`.
-- Missing statement semicolons are parser errors with deterministic autofix hints for `let`, assignment, and `return`.
+- Runtime assertions are represented as `Stmt::Assert` in IR after contract lowering and must type-check as `Bool` (`E1206`). They are not user syntax: `assert(x)` in source is an unknown callable (`E1218`).
+- Missing statement semicolons are parser errors with deterministic autofix hints (insert `;`) for `let` (`E1033`), assignment (`E1062`), and `return` (`E1034`).
 - Scope is lexical; nested blocks create nested binding scopes.
+
+## Examples
+
+Place assignment, compound assignment on a `Vec` element, a destructuring `let`, and `let ... else`. `main` returns `0` (`4 + 0 - 1 - 3`):
+
+```aic
+import std.vec;
+
+struct Item { qty: Int }
+
+fn first_or(o: Option[Int]) -> Int {
+    let Some(v) = o else { return -1; };
+    v
+}
+
+fn main() -> Int {
+    let mut items: Vec[Item] = [Item { qty: 1 }, Item { qty: 2 }];
+    items[1].qty = 4;
+    items[0].qty -= 1;
+    let (a, _) = (items[1].qty, 0);
+    a + items[0].qty + first_or(None) - 3
+}
+```
+
+Assignment needs `let mut`:
+
+```aic error=E1266
+fn main() -> Int {
+    let total = 1;
+    total = 2;
+    total
+}
+```

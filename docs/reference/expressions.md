@@ -2,7 +2,7 @@
 
 See also: [Statements](./statements.md), [Pattern Matching](./pattern-matching.md), [Effects](./effects.md), [Memory](./memory.md)
 
-This page covers expression grammar and typing/effect rules implemented by `compiler/aic/libs/parser/src/main.aic` and `compiler/aic/libs/typecheck/src/main.aic`.
+This page covers expression grammar and typing/effect rules. The `aic` CLI implements them in `src/parser.rs` (grammar and desugaring), `src/typecheck.rs` (typing) and `src/effects.rs` (effects), with code generation in `src/codegen/`.
 
 ## Grammar
 
@@ -32,13 +32,13 @@ unary_expr     = closure_expr
                | "~" unary_expr
                | postfix_expr ;
 
-closure_expr   = "|" closure_params? "|" ("->" type block | block | expr) ;
+closure_expr   = ("|" closure_params? "|" | "||") ("->" type block | block | expr) ;
 closure_params = closure_param ("," closure_param)* ","? ;
 closure_param  = ident (":" type)? ;
 
-postfix_expr   = primary_expr (call_suffix | field_suffix | index_suffix | try_suffix)* ;
+postfix_expr   = primary_expr (type_args? call_suffix | field_suffix | index_suffix | try_suffix)* ;
+type_args      = "::" "[" type ("," type)* "]" ;   (* explicit generic arguments: `id::[Int](x)` *)
 index_suffix   = "[" expr "]" ;
-list_literal   = "[" (expr ("," expr)* ","?)? "]" ;
 call_suffix    = "(" arg_list? ")" ;
 arg_list       = call_arg ("," call_arg)* ","? ;
 call_arg       = ident ":" expr | expr ;
@@ -46,14 +46,17 @@ field_suffix   = "." ident | "." int ;
 try_suffix     = "?" ;
 
 primary_expr   = literal
-               | ident
+               | path
                | struct_init
                | "(" expr ")"
                | "(" ")"
+               | tuple_expr
+               | list_literal
                | if_expr
                | labeled_loop
                | while_expr
                | loop_expr
+               | for_expr
                | break_expr
                | continue_expr
                | return_expr
@@ -61,24 +64,30 @@ primary_expr   = literal
                | unsafe_block
                | block_expr ;
 
-if_expr        = "if" expr block ("else" (block | if_expr))? ;
+path           = ident ("::" ident)* ;               (* `x`, `Color::Red`, `C::get` *)
+tuple_expr     = "(" expr "," (expr ("," expr)*)? ","? ")" ;   (* `(x,)` is a one-element tuple *)
+list_literal   = "[" (expr ("," expr)* ","?)? "]" ;
+if_expr        = "if" ("let" pattern "=")? expr block ("else" (block | if_expr))? ;
 block_expr     = block ;
 labeled_loop   = label ":" (while_expr | loop_expr | for_expr) ;
 label          = "'" ident ;
-while_expr     = "while" expr block ;
+while_expr     = "while" ("let" pattern "=")? expr block ;
 loop_expr      = "loop" block ;
+for_expr       = "for" ident "in" expr block ;     (* the `in` expression cannot be a bare struct literal *)
 break_expr     = "break" label? expr? ;
 continue_expr  = "continue" label? ;
 return_expr    = "return" expr? ;
-match_expr     = "match" expr "{" match_arm ("," match_arm)* ","? "}" ;
+match_expr     = "match" expr "{" match_arm ("," match_arm)* ","? "}" ;   (* the "," may be left out after an arm whose body is a block *)
 match_arm      = pattern ("if" expr)? "=>" expr ;
 unsafe_block   = "unsafe" block ;
 
-struct_init    = ident "{" struct_field ("," struct_field)* ","? "}" ;
+struct_init    = path "{" (struct_field ("," struct_field)* ","?)? "}" ;   (* also `Enum::Variant { .. }` *)
 struct_field   = ident ":" expr ;
 
-literal        = int | float | string | "true" | "false" ;
-int            = decimal_int | hex_int | binary_int | octal_int ;
+literal        = int | float | string | template_string | char | "true" | "false" ;
+template_string = "f" string ;                      (* `f"{x}"` interpolation *)
+int            = (decimal_int | hex_int | binary_int | octal_int) int_suffix? ;
+int_suffix     = "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" ;
 decimal_int    = digit (digit | "_")* ;
 hex_int        = ("0x" | "0X") (hexdigit | "_")+ ;   (* at least one digit *)
 binary_int     = ("0b" | "0B") ("0" | "1" | "_")+ ;
@@ -94,8 +103,8 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - interpolation `f"{x}"` shows `String`, integer (every width, unsigned values in full), float, `Bool` and `Char` values; other types are `E1204` (showing user types needs the core `Display` trait, TRAIT-T5)
   - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
 - Arithmetic:
-  - `+ - * /` require matching numeric operands (`Int` with `Int`, or `Float` with `Float`)
-  - `%` requires `Int` operands
+  - `+ - * /` require two operands of the same numeric type: the same integer type (width and signedness: `Int8 + Int16` is rejected), or the same float type (`E1230` otherwise)
+  - `%` requires two operands of the same integer type, of any width (`E1230` for floats)
   - Integer `+`, `-`, `*`, unary `-` and their compound forms panic with `integer_overflow{op:<add|sub|mul|neg>,type:<T>}: <T> <operation> overflows` when the result does not fit the type; literal-only operations that always overflow are `E1320`. `x.wrapping_add(y)`, `x.checked_add(y)` (`Option[T]`), `x.saturating_add(y)` and the `sub`/`mul`/`neg` (and `checked_div`/`checked_rem`) variants choose another policy (misuse is `E1321`). Details, the checks the compiler removes, and shifts: [Integer Arithmetic and Overflow](./integer-arithmetic.md).
   - Integer division and remainder are defined on every platform and for every integer width:
     - `/` truncates toward zero; `%` has the sign of the dividend (`-7 / 2 == -3`, `-7 % 2 == -1`)
@@ -104,18 +113,19 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
     - the checks are skipped when the divisor is a non-zero literal (the overflow check also needs a literal other than `-1`), or a parameter that the function's `requires` proves non-zero (`b != 0`, `b > 0`, `b >= 1`, `b < 0`, ...) and that the body never rebinds or assigns. `requires b > 0` also rules out `-1`; `requires b != 0` keeps the overflow check.
   - Float division follows IEEE 754 (division by zero yields an infinity or NaN, no panic).
 - Bitwise:
-  - `& | ^ << >> >>>` require `Int` operands and produce `Int`
-  - `>>` is arithmetic right-shift, `>>>` is logical right-shift
-  - unary `~` requires `Int` and produces `Int`
-- Comparison operators (`< <= > >=`) require matching numeric operands and return `Bool`.
-- Equality operators (`== !=`) require compatible operand types and return `Bool`.
-- Logical operators (`&& ||`) require `Bool` operands.
-- `if` requires a `Bool` condition and both branches must resolve to compatible result types.
-- `while` requires a `Bool` condition. Its expression type is unit unless broken with typed flow.
-- `loop` and `break` are typed together: all breaks in one loop must agree on one break type.
-- `continue` and `break` are valid only inside loop contexts.
+  - `& | ^` require two operands of the same integer type (any width) and produce that type; `Bool` and float operands are `E1230`. Shift operands are described in [Integer Arithmetic and Overflow](./integer-arithmetic.md).
+  - `>>` is arithmetic right-shift, `>>>` is logical right-shift (`-16 >> 2` is `-4`, `-16 >>> 60` is `15`)
+  - unary `~` requires an integer and produces the same type (`E1222` otherwise)
+- Comparison operators (`< <= > >=`) require two operands of the same integer, float, `Char` or `String` type and return `Bool` (`E1232` otherwise).
+- Equality operators (`== !=`) require two operands of the same type (`E1231`) and return `Bool`. They work on integers, floats, `Bool`, `Char` and `String`; other types (structs, enums, tuples, `Option`, `Vec`, `()`) have no equality yet (`E1291`): compare their fields instead.
+- Logical operators (`&& ||`) require `Bool` operands (`E1233`).
+- `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`).
+  - Known gap: when the first branch is a variant whose other type parameter it does not fix (`if c { Err("bad") } else { Ok(1) }`, or the same in `match` arms), `aic check` passes but the build fails (`E5007` for `if`, `E5016` for `match`). Annotate the binding (`let r: Result[Int, String] = if c { .. } else { .. };`) to build it.
+- `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`).
+- `loop` and `break` are typed together: all breaks in one loop must agree on one break type (`E1274`).
+- `continue` and `break` are valid only inside loops (`E1276`, `E1275`).
 - Loop labels: `'name: while ...`, `'name: loop ...` and `'name: for ...` name a loop. `break 'name` leaves that loop and `continue 'name` starts its next iteration (the next element for `for`, the condition for `while`), from any depth of nested loops. `break 'name value` gives a labeled `loop` its value, and it is typed together with the loop's other breaks (`E1274` on a mismatch). `while` and `for` loops have type `()`, so a break with a value cannot target them (`E1274`). A label that no enclosing loop has is `E1307`; a nested loop may not reuse an enclosing loop's label (`E1308`); a label not followed by `while`, `loop` or `for`, or without its `:`, is `E1306`. Labels do not reach into closures (`E1275`/`E1276`). Without a label, `break` and `continue` apply to the innermost loop. `'a'` is still a character literal: a quote followed by a name and no closing quote is a label.
-- `if let PATTERN = expr { ... } else { ... }` runs the first block with the pattern's bindings when it matches, otherwise the `else` block (optional, as for `if`; `else if` and `else if let` chain). `while let PATTERN = expr { ... }` repeats while the pattern matches; `break` and `continue` work as in `loop`. A pattern that always matches is reported (`E1251`). Both are written back unchanged by `aic fmt`.
+- `if let PATTERN = expr { ... } else { ... }` runs the first block with the pattern's bindings when it matches, otherwise the `else` block (optional, as for `if`; `else if` and `else if let` chain). `while let PATTERN = expr { ... }` repeats while the pattern matches; `break` and `continue` work as in `loop`. A pattern that always matches is reported (`E1251`). `aic fmt` keeps the `if let` and `while let` forms.
 - Indexing `base[index]` reads one element and panics with `index_out_of_bounds{op:index}` when it does not exist. It works on `Vec[T]` (`Int` index, element `T`), `Map[K, V]` (key `K`, value `V`; a missing key panics), `String` (`Int` character index, one-character `String`) and `Bytes` (`Int` byte index, `UInt8`). The operation comes from the type's std module, which must be imported (`E1304`). Use `vec.get`, `map.get`, `string.char_at` or `bytes.byte_at` for an `Option`/`Result` instead of a panic. Assignment `v[i] = x` is described in [Statements](./statements.md). There is no `Slice[T]` type (it is reported as unknown, `E1228`); use `Vec[T]`.
 - Numeric casts `x as T` convert between numeric types only when every value of the source type is kept exactly: integer widening that keeps the sign (`Int8` to `Int16`, `UInt8` to `Int16`, `UInt32` to `UInt64`), integers of 16 bits or fewer to `Float32`, integers of 32 bits or fewer to `Float64`, and `Float32` to `Float64`. Every other pair, and any non-numeric type, is `E1305`, whose help names the method to use. `as` binds tighter than the binary operators and looser than the unary ones (`-x as Int64` is `(-x) as Int64`; `a * b as Int` is `a * (b as Int)`). `as` is a contextual keyword, so it is still usable as a name.
 - Numeric conversion methods state what happens to values that do not fit. They exist on every integer and float type, with a target suffix `int`, `isize`, `usize`, `i8`..`i128`, `u8`..`u128`, `f32` or `f64`:
@@ -125,15 +135,15 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - `x.to_f32()` / `x.to_f64()` round to the nearest float; `Float64` values beyond the `Float32` range become infinities, and NaN stays NaN.
   - A float converted to an integer truncates toward zero (`3.9.saturating_to_i8()` is `3`, `(-0.5).checked_to_u8()` is `Some(0)`).
   - Methods that do not exist for a target (`to_int`, `checked_to_f64`, `wrapping_to_` from or to a float) are `E1305`; an unknown suffix is an unknown method (`E1228`). `aic fmt` writes casts and conversion methods back unchanged.
-- Ranges: `a..b` (end excluded) and `a..=b` (end included) are `Range[T]` values of an integer or `Char` type (`E1311` otherwise), defined in `std.range` (which must be imported, `E1304`). A range binds looser than every other operator: `a + 1..b * 2` is `(a + 1)..(b * 2)`. `for i in a..b` and `for i in a..=b` count directly (an inclusive range up to the type's maximum ends without overflow); `for i in r` iterates a `Range[Int]` value. `std.range` provides `range_contains`, `range_len`, `range_is_empty` and the `Range` fields `start`, `end` and `inclusive`.
+- Ranges: `a..b` (end excluded) and `a..=b` (end included) are `Range[T]` values of an integer or `Char` type (`E1311` otherwise), defined in `std.range` (which must be imported for a range value, `E1304`). A range binds looser than every other operator: `a + 1..b * 2` is `(a + 1)..(b * 2)`. `for i in a..b` and `for i in a..=b` with the range in the loop head count directly and need no import (an inclusive range up to the type's maximum ends without overflow); a `Char` range there is not supported yet (`E1230`). `for i in r` iterates a `Range[Int]` value; range values of other element types are not iterable yet (see [Iterators](./iterators.md)). `std.range` provides `range_contains`, `range_len`, `range_is_empty` and the `Range` fields `start`, `end` and `inclusive`.
 - Slicing: `v[a..b]`, `v[a..=b]`, `v[a..]`, `v[..b]`, `v[..=b]` and `v[..]` take a part of a `Vec`, a `String` (character indexes) or `Bytes`; a `Range[Int]` value works too (`v[r]`). Bounds outside `0..=len`, or a start after the end, panic with `index_out_of_bounds{op:index}`; `range.slice_vec` / `slice_string` / `slice_bytes` return an `Option` instead. Slicing needs `import std.range`. The open forms (`a..`, `..b`, `..`) are only allowed as slice indexes (`E1311`).
-- List literals `[a, b, c]` build a `Vec` (needs `import std.vec`); `[]` needs a known element type (`let empty: Vec[Int] = [];`).
+- List literals `[a, b, c]` build a `Vec` (needs `import std.vec`, `E1304`); `[]` needs a known element type (`let empty: Vec[Int] = [];`; `let v = [];` is `E1204`).
 - Method syntax on std collections: when a `Vec`, `Map`, `Set`, `String`, `Bytes` or `Deque` value has no inherent method of that name, `value.f(args)` calls the std module function `f(value, args)`, or `<module>_f` (`v.len()` is `vec.vec_len(v)`, `v.push(x)` is `vec.push(v, x)`). The module must be imported.
 - Enum variants as values: a unit variant is written bare (`Red`, `None`) or qualified (`Color::Red`, `Option::None`); a payload variant is called (`Color::Blue(3)`, `Option::Some(x)`, `Result::Ok(v)`). A bare name that more than one visible enum declares needs a typed context or a qualifier (`E2104`). Local bindings shadow variant names. The legacy `None()` spelling is accepted, and `aic fmt` prints it as `None`.
 - Block expressions (`{ stmts; tail }`) open a new scope; bindings declared inside end with the block. The block's value is its tail expression, or `()` without one: `let x = { let a = 1; a + 1 };`.
 - `if cond { ... }` without `else` has type `()`: the branch's value must be `()` (end it with `;` to discard a value). Otherwise `E1220` reports "`if` without `else` has type '()'".
-- Expressions that end in a block (`if`, `match`, `while`, `loop`, `for`, `{ ... }`, `unsafe { ... }`) can be statements without a trailing `;`; `aic fmt` keeps the `;` form.
-- Diverging expressions: `return`, `break`, `continue`, `panic(...)`, a `loop` without `break`, and a block whose statements end with one of them never produce a value. Their type is the bottom type (written `!` in diagnostics), which is compatible with every type:
+- Expressions that end in a block (`if`, `match`, `while`, `loop`, `for`, `{ ... }`, `unsafe { ... }`) can be statements without a trailing `;`; `aic fmt` writes them with the `;`.
+- Diverging expressions: `return`, `break`, `continue`, `panic(...)`, a `loop` without `break`, and a block whose statements end with one of them never produce a value. `panic` needs `effects { panic }`, and a `loop` that never exits needs `effects { diverge }` (`E2001`, see [Effects](./effects.md)). Their type is the bottom type (written `!` in diagnostics), which is compatible with every type:
   - an `if` branch or `match` arm that diverges does not constrain the type of the other branches (`if x > 0 { x } else { return 0 }` has type `Int`)
   - `let v = match opt { Some(n) => n, None => return 0 };` binds `v: Int`
   - `if c { break v } else { continue }` is valid inside a loop
@@ -154,13 +164,54 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - named arguments can be supplied in any order and are matched by parameter name
   - unknown named arguments report `E1213` and include nearest-name suggestions
 - Method calls are parsed as postfix field access followed by `(...)` and resolve during type checking.
-- Call resolution rejects ambiguous unqualified names when multiple modules export the same symbol.
-- Calls to `unsafe fn` or `extern` declarations require an explicit unsafe boundary (`unsafe fn` context or `unsafe { ... }`).
-- `await` is valid only inside `async fn` and requires `Async[T]`.
-- Postfix `?` works on `Result[T, E]` (the enclosing function or closure returns `Result[_, E]`) and on `Option[T]` (it returns `Option[_]`); on `Err`/`None` it returns that value early. See [Option and Result](../std-api/option-result.md).
-- Struct literals require all fields exactly once; missing, duplicate, and unknown fields are diagnostics.
-- Field access requires a struct type and a declared field.
-- Tuple values use the same parentheses form as grouping expressions: one element groups, two or more elements build a tuple.
-- Tuple field access uses numeric indices (`.0`, `.1`, ...).
-- Match guards must have type `Bool`.
-- Effectful calls contribute to effect usage; in contract contexts, any effectful call is rejected.
+- Call resolution rejects ambiguous unqualified names when multiple modules export the same symbol (`E2104`; see [Modules](./modules.md)).
+- Calls to `unsafe fn` or `extern` declarations require an explicit unsafe boundary (`unsafe fn` context or `unsafe { ... }`); a call without one is `E2122`.
+- `await` is valid only inside `async fn` (`E1256`) and requires `Async[T]` (`E1257`).
+- Postfix `?` works on `Result[T, E]` (the enclosing function or closure returns `Result[_, E]`) and on `Option[T]` (it returns `Option[_]`); on `Err`/`None` it returns that value early. Using it in a function or closure with another return type is `E1261`. See [Option and Result](../std-api/option-result.md).
+- Struct literals set every field exactly once, except fields declared with a default (`port: Int = 80`), which may be left out: a missing field is `E1227`, a duplicate field `E1254`, an unknown field `E1225`. Every field is written `name: expr`; there is no shorthand `P { x }` and no `..base` update syntax.
+- Field access requires a struct type (`E1229`) and a declared field (`E1228`).
+- Tuple values use the same parentheses form as grouping expressions: `(x)` groups, `(x,)` is a one-element tuple, and two or more elements build a tuple.
+- Tuple field access uses numeric indices (`.0`, `.1`, ...); an index past the last element is `E1228`.
+- Match guards must have type `Bool` (`E1270`).
+- Effectful calls contribute to effect usage; in contract contexts, any effectful call is rejected (`E2002`).
+
+## Examples
+
+A labeled `loop` with a value, a diverging `match` arm, and a closure that captures by value. `main` returns `0` (`5 + 0 + 1 - 6`):
+
+```aic
+fn first_square_over(limit: Int) -> Int {
+    let found = 'search: loop {
+        for x in 0..100 {
+            if x * x > limit {
+                break 'search x;
+            }
+        }
+        break 'search -1;
+    };
+    found
+}
+
+fn or_zero(opt: Option[Int]) -> Int {
+    let v = match opt { Some(n) => n, None => return 0 };
+    v + 1
+}
+
+fn main() -> Int {
+    let mut n = 1;
+    let add = |d: Int| -> Int { n + d };
+    n = 5;
+    // closures capture by value: add(0) is 1, not 5
+    first_square_over(20) + or_zero(None) + add(0) - 6
+}
+```
+
+Structs have no `==` yet; compare their fields:
+
+```aic error=E1291
+struct P { x: Int }
+
+fn same(a: P, b: P) -> Bool {
+    a == b
+}
+```

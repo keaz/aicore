@@ -2,7 +2,7 @@
 
 See also: [Syntax](./syntax.md), [Expressions](./expressions.md), [Architecture](../architecture.md)
 
-This page documents module/import behavior from package loading, resolution, and call visibility checks.
+This page documents module/import behavior from package loading, resolution, and call visibility checks. The `aic` CLI implements them in `src/package_loader.rs` (entry and import loading), `src/toolchain.rs` (std roots), `src/resolver.rs` (namespaces, visibility, aliases) and `src/typecheck.rs` (call resolution).
 
 ## Grammar
 
@@ -11,8 +11,10 @@ module_decl      = "module" module_path ";" ;
 import_decl      = "import" module_path ";" ;
 module_path      = ident ("." ident)* ;
 
-qualified_call   = module_path "." ident "(" arg_list? ")" ;
+qualified_call   = module_ref "." ident "(" arg_list? ")" ;
+module_ref       = module_path | ident ;   (* the full path `util.math`, or its last segment `math` *)
 unqualified_call = ident "(" arg_list? ")" ;
+visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `struct`, `enum`, `trait`, `impl` *)
 ```
 
 ## Semantics and Rules
@@ -21,46 +23,80 @@ unqualified_call = ident "(" arg_list? ")" ;
   - file input path, or
   - directory input resolved to `aic.toml` main entry, else `src/main.aic`
 - The project root is the nearest ancestor directory of the entry file that contains `aic.toml`. Without a manifest it is the entry file's own directory.
+  - Known limitation: the ancestor search walks the entry path as written. With a relative path that does not start at the project directory, such as the default `aic check` (`src/main.aic`), `aic check src/main.aic` or `aic check main.aic` run inside `src/`, the project root is not found, so imports that need the project index (below) fail with `E2100`. Pass the project directory (`aic check .`), a path that starts with `./` from the project directory (`./src/main.aic`), or an absolute path.
 - The loader parses only what the entry needs. It never walks the project directory up front, so checking a single file costs the same in a large or cluttered directory (for example `/tmp`) as in an empty one, regardless of path form or working directory.
-- Non-entry imported modules must declare `module ...;`.
+- Non-entry imported modules must declare `module ...;` (`E2101`).
 - Import resolution order (first match wins):
   - modules already loaded, and modules declared by resolved package dependencies
   - for `std.*` imports, the std roots (first match wins):
     - `AIC_STD_ROOT` when set
     - project-local `std/` (legacy override)
-    - bundled std shipped with the CLI binary
-    - global toolchain std (`~/.aic/toolchains/<aic-version>/std`) installed via `aic setup`
+    - bundled std: the `std/` directory of the source tree the `aic` binary was built from
+    - global toolchain std (`$AIC_HOME/toolchains/<aic-version>/std`, `AIC_HOME` defaulting to `~/.aic`) installed via `aic setup`
   - for other imports, the conventional file `<root>/a/b.aic` or `<root>/src/a/b.aic` for `import a.b;`, when that file declares `module a.b;`
   - otherwise the loader indexes the project root once, parsing every `.aic` file below it, and resolves the import by its `module` declaration. The index skips hidden directories (`.git`, `.aic-cache`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
-  - finally, the conventional file path even if its `module` declaration differs.
+  - finally, the conventional file path even if its `module` declaration differs. That file is loaded, but its items belong to the module it declares, which the import does not name, so they are not reachable through this import.
+- Only files under a std root may declare `module std.*;` (`E1314`).
 - Errors in files that are never imported (syntax errors, invalid UTF-8) do not affect the check.
 - Duplicate module declarations for the same module path are rejected with `E2105` when that module is imported. Duplicates of modules nobody imports are not reported. The entry file may declare the same module as another file (for example the copy `aic test` checks); the entry shadows the other declaration.
-- Import cycles are detected and reported deterministically.
+- Import cycles are detected and reported deterministically (`E2103`, for example `import cycle detected: cy.a -> cy.b -> cy.a`).
 - Resolver keeps separate namespaces:
   - value namespace: functions
   - type namespace: structs/enums/traits
   - module namespace: import aliases/full module paths
-- Within one module and namespace, duplicate declarations are rejected.
-- Trait impl coherence is checked per trait + concrete type-argument tuple.
+- Within one module and namespace, duplicate declarations are rejected (`E1100`).
+- Trait impl coherence is checked per trait + concrete type-argument tuple: a second `impl T[A]` is `E1105`.
+- Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. `pub(crate)` is not limited to the package today: it behaves like `pub`, also for items of dependency packages. Std modules are exempt.
 - Direct-import visibility:
   - entry module sees symbols from itself plus directly imported modules
   - transitive imports are not re-exported automatically
-- Qualified module calls must reference directly imported modules.
+- Qualified module calls must reference directly imported modules, by full path (`util.math.f()`) or by last segment (`math.f()`). A qualifier that names no directly imported module is an unknown symbol (`E1208`).
 - Unqualified function names resolve with a fixed shadowing order, so user code can reuse names that std also defines (`count`, `size`, `len`, `get`, ...):
   1. a function defined in the current module
   2. a function from an imported user or package (non-std) module
   3. a function from an imported std module
   If more than one candidate remains at the winning level (for example two imported user modules both define `size`, or `std.vec` and `std.map` both provide `get` and the program defines none), the call is ambiguous (`E2104`); qualify it as `module.name(...)`. The same order applies to a function used as a value (`apply(count, 1)`). Code generation lowers the call to the function the checker picked, with that function's own signature, so a user `first(v: Vec[Int]) -> Int` next to std `first[T](v: Vec[T]) -> Option[T]` builds and runs the user function; this holds when both functions are generic too.
 - Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body.
-- Unqualified callable names become diagnostics when ambiguous across imported modules.
-- Import tail alias collisions are tracked; ambiguous aliases are rejected and require explicit full qualification.
+- Unqualified callable names become diagnostics when ambiguous across imported modules (`E2104`).
+- Two imports with the same last segment (`import a.util; import b.util;`) are rejected with `E2104` at the import, even when every call uses the full path (`a.util.f()`). Rename one of the modules.
+
+## Example
+
+A project with an `aic.toml` (`main = "src/main.aic"`) and two files. Run it with `aic run .` from the project directory:
+
+```aic fragment
+// src/util/math.aic
+module util.math;
+
+pub fn triple(x: Int) -> Int { x * 3 }
+fn helper(x: Int) -> Int { x }
+```
+
+```aic fragment
+// src/main.aic
+import util.math;
+
+fn main() -> Int {
+    math.triple(2) + triple(1) - 9
+}
+```
+
+`main` returns `0`. Calling `math.helper(1)` from `src/main.aic` is `E2102`, because `helper` is not `pub`.
+
+An import that no file provides is `E2100`:
+
+```aic error=E2100
+import missing.part;
+
+fn main() -> Int { 0 }
+```
 
 ## Diagnostic mapping
 
 - `E2100`: import cannot be resolved
 - `E2101`: non-entry module missing `module` declaration
-- `E2102`: symbol/module not visible without explicit import or qualification
+- `E2102`: symbol not visible: a private item of another module, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
-- `E2104`: ambiguous import alias or callable
+- `E2104`: ambiguous import alias, callable, or enum variant
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
