@@ -3377,23 +3377,10 @@ impl<'a> Generator<'a> {
     pub(super) fn parse_type_repr(&mut self, repr: &str, span: crate::span::Span) -> Option<LType> {
         let normalized = self.normalize_type_repr(repr, span)?;
         let repr = normalized.trim();
+        if let Some(numeric) = numeric_primitive_type(repr) {
+            return Some(numeric);
+        }
         match repr {
-            "Int" => return Some(LType::Int),
-            "ISize" => return Some(LType::ISize),
-            "USize" | "UInt" => return Some(LType::USize),
-            "Int8" => return Some(LType::Int8),
-            "Int16" => return Some(LType::Int16),
-            "Int32" => return Some(LType::Int32),
-            "Int64" => return Some(LType::Int64),
-            "Int128" => return Some(LType::Int128),
-            "UInt8" => return Some(LType::UInt8),
-            "UInt16" => return Some(LType::UInt16),
-            "UInt32" => return Some(LType::UInt32),
-            "UInt64" => return Some(LType::UInt64),
-            "UInt128" => return Some(LType::UInt128),
-            "Float32" => return Some(LType::Float32),
-            "Float64" => return Some(LType::Float64),
-            "Float" => return Some(LType::Float),
             "Bool" => return Some(LType::Bool),
             "Char" => return Some(LType::Char),
             "String" => return Some(LType::String),

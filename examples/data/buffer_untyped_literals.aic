@@ -1,0 +1,69 @@
+module examples.data.buffer_untyped_literals;
+
+import std.buffer;
+import std.io;
+
+// An untyped integer literal passed to a fixed-width `std.buffer` parameter
+// takes the parameter's type: `buf_write_u8(buf, 1)` writes a `UInt8` and
+// `buf_write_i16_be(buf, -2)` an `Int16`, with no `u8` / `i16` suffix and no
+// annotated local. `aic check` rejects a literal outside the parameter's
+// range (`buf_write_u8(buf, 256)` is E1204). A narrower integer value
+// widens into a wider parameter, as it does for a user function.
+
+fn u8_or(v: Result[UInt8, BufferError]) -> Int {
+    match v {
+        Ok(x) => x,
+        Err(_) => -1,
+    }
+}
+
+fn i16_or(v: Result[Int16, BufferError]) -> Int {
+    match v {
+        Ok(x) => x,
+        Err(_) => -1,
+    }
+}
+
+fn u16_or(v: Result[UInt16, BufferError]) -> Int {
+    match v {
+        Ok(x) => x,
+        Err(_) => -1,
+    }
+}
+
+fn u32_or(v: Result[UInt32, BufferError]) -> Int {
+    match v {
+        Ok(x) => x,
+        Err(_) => -1,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let buf = buffer.new_buffer(32);
+
+    // A frame header: version byte, signed delta, a length placeholder.
+    let version = buffer.buf_write_u8(buf, 1);
+    let delta = buffer.buf_write_i16_be(buf, -2);
+    let length = buffer.buf_write_u32_be(buf, 0);
+
+    // A narrower value widens into the `UInt16` parameter.
+    let flags: UInt8 = 7;
+    let flag_word = buffer.buf_write_u16_le(buf, flags);
+
+    // Back-patch the length at offset 3 once the frame is complete.
+    let frame_len = buffer.buf_position(buf);
+    let patch = buffer.buf_patch_u32_be(buf, 3, 9);
+
+    let seek = buffer.buf_seek(buf, 0);
+    let read_version = u8_or(buffer.buf_read_u8(buf));
+    let read_delta = i16_or(buffer.buf_read_i16_be(buf));
+    let read_length = u32_or(buffer.buf_read_u32_be(buf));
+    let read_flags = u16_or(buffer.buf_read_u16_le(buf));
+
+    if read_version == 1 && read_delta == -2 && read_length == frame_len && read_flags == 7 {
+        print_int(42);
+    } else {
+        print_int(0);
+    };
+    0
+}

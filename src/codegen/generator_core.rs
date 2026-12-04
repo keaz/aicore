@@ -87,6 +87,8 @@ impl<'a> Generator<'a> {
             generated_dyn_wrappers: BTreeSet::new(),
             call_sig_overrides: Vec::new(),
             type_module_stack: Vec::new(),
+            builtin_call_arg_types: BTreeMap::new(),
+            generic_fn_numeric_params: BTreeMap::new(),
         }
     }
 
@@ -967,6 +969,24 @@ impl<'a> Generator<'a> {
         self.fn_names_by_symbol
             .insert(func.symbol, func.name.clone());
         if !func.generics.is_empty() {
+            // A generic function has no signature here, but a parameter
+            // spelled as a numeric primitive (`index: Int` in `vec.get`) has
+            // the same type in every instance.
+            let numeric_params = func
+                .params
+                .iter()
+                .map(|param| {
+                    let repr = self.type_map.get(&param.ty)?.trim();
+                    if func.generics.iter().any(|generic| generic.name == repr) {
+                        return None;
+                    }
+                    numeric_primitive_type(repr)
+                })
+                .collect::<Vec<_>>();
+            if numeric_params.iter().any(Option::is_some) {
+                self.generic_fn_numeric_params
+                    .insert(func.symbol, numeric_params);
+            }
             return;
         }
         let params = func
@@ -4732,6 +4752,11 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        if expected_ty.is_none() {
+            if let Some(param_ty) = self.builtin_call_arg_types.remove(&expr.node) {
+                return self.gen_builtin_call_arg(expr, &param_ty, fctx);
+            }
+        }
         // The checker records the type of expressions (such as a generic
         // constructor nested in another generic call) that cannot be derived
         // here from the surrounding code.
@@ -4852,7 +4877,14 @@ impl<'a> Generator<'a> {
                 }
             }
             ir::ExprKind::Unary { op, expr: inner } => {
-                let value = self.gen_expr(inner, fctx)?;
+                // A signed or float expected type reaches the operand of
+                // `-`, so `-2` and `-1.5` take the type of the context
+                // (`Int16`, `Float32`), as the checker types them, instead of
+                // `Int` or `Float`.
+                let operand_expected = expected_ty.filter(|ty| {
+                    matches!(op, UnaryOp::Neg) && (is_signed_integer_type(ty) || is_float_type(ty))
+                });
+                let value = self.gen_expr_with_expected(inner, operand_expected, fctx)?;
                 match (op, value.ty.clone()) {
                     (UnaryOp::Neg, ty) if is_signed_integer_type(&ty) => {
                         // `-128i8` is the literal `MIN`, not the negation of
@@ -5764,7 +5796,113 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// A call that the checker resolved to a user (non-std) function must
+    /// reach that function, even when std lowers a builtin with the same
+    /// bare name (`size`, `get`, `count`, ...). This holds for qualified
+    /// calls too: `codec.encode(p)` into a user module named `codec` is
+    /// not `json.encode`.
+    fn call_resolves_to_user_function(&self, call_symbol: Option<ir::SymbolId>) -> bool {
+        call_symbol
+            .and_then(|symbol| self.function_modules_by_symbol.get(&symbol))
+            .map(|module| module != "std" && !module.starts_with("std."))
+            .unwrap_or(false)
+    }
+
     pub(super) fn gen_call(
+        &mut self,
+        call_path: &[String],
+        args: &[ir::Expr],
+        call_symbol: Option<ir::SymbolId>,
+        span: crate::span::Span,
+        expected_ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let recorded = self.record_builtin_call_arg_types(call_path, args, call_symbol);
+        let value = self.gen_call_lowered(call_path, args, call_symbol, span, expected_ty, fctx);
+        for node in recorded {
+            self.builtin_call_arg_types.remove(&node);
+        }
+        value
+    }
+
+    /// Records the numeric parameter type of each argument of a call that
+    /// may lower to a builtin, for `gen_expr_with_expected`. Builtin
+    /// lowerings generate their arguments without an expected type: without
+    /// this, an untyped literal passed to a fixed-width parameter
+    /// (`buffer.buf_write_u8(buf, 1)`) was lowered as `Int` and rejected with
+    /// `E5011`, and so was a narrower integer the checker widens into the
+    /// parameter (`UInt8` for `UInt16`). Returns the nodes it recorded.
+    fn record_builtin_call_arg_types(
+        &mut self,
+        call_path: &[String],
+        args: &[ir::Expr],
+        call_symbol: Option<ir::SymbolId>,
+    ) -> Vec<ir::NodeId> {
+        if self.call_resolves_to_user_function(call_symbol) {
+            return Vec::new();
+        }
+        let Some(name) = call_path.last() else {
+            return Vec::new();
+        };
+        // A resolved generic callee has no signature: its bare name must not
+        // pick up another function's (`vec.get` is not `map.get`).
+        let params = match call_symbol {
+            Some(symbol) => self
+                .fn_sigs_by_symbol
+                .get(&symbol)
+                .map(|sig| sig.params.iter().cloned().map(Some).collect::<Vec<_>>())
+                .or_else(|| self.generic_fn_numeric_params.get(&symbol).cloned()),
+            None => self
+                .fn_sig(name)
+                .map(|sig| sig.params.iter().cloned().map(Some).collect::<Vec<_>>()),
+        };
+        let Some(params) = params else {
+            return Vec::new();
+        };
+        if params.len() != args.len() {
+            return Vec::new();
+        }
+        let mut recorded = Vec::new();
+        for (arg, param) in args.iter().zip(params) {
+            let Some(param) = param else {
+                continue;
+            };
+            if !(is_integral_type(&param) || is_float_type(&param))
+                || self.builtin_call_arg_types.contains_key(&arg.node)
+            {
+                continue;
+            }
+            self.builtin_call_arg_types.insert(arg.node, param);
+            recorded.push(arg.node);
+        }
+        recorded
+    }
+
+    /// Lowers an argument of a builtin call as `gen_call` lowers the
+    /// argument of a user call: the parameter type is the expected type
+    /// (unless the checker recorded the argument's own type), and an integer
+    /// that widens losslessly into the parameter is converted, as the
+    /// checker's widening rule for values allows. Any other value is
+    /// returned unchanged, so the builtin still reports a real mismatch.
+    fn gen_builtin_call_arg(
+        &mut self,
+        expr: &ir::Expr,
+        param_ty: &LType,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let expected = if self.program.expr_type_hints.contains_key(&expr.node) {
+            None
+        } else {
+            Some(param_ty)
+        };
+        let value = self.gen_expr_with_expected(expr, expected, fctx)?;
+        if value.ty == *param_ty || !integer_value_widens_losslessly(param_ty, &value.ty) {
+            return Some(value);
+        }
+        self.coerce_value_to_expected(value, param_ty, expr.span, fctx)
+    }
+
+    fn gen_call_lowered(
         &mut self,
         call_path: &[String],
         args: &[ir::Expr],
@@ -5782,15 +5920,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        // A call that the checker resolved to a user (non-std) function must
-        // reach that function, even when std lowers a builtin with the same
-        // bare name (`size`, `get`, `count`, ...). This holds for qualified
-        // calls too: `codec.encode(p)` into a user module named `codec` is
-        // not `json.encode`.
-        let resolves_to_user_function = call_symbol
-            .and_then(|symbol| self.function_modules_by_symbol.get(&symbol))
-            .map(|module| module != "std" && !module.starts_with("std."))
-            .unwrap_or(false);
+        let resolves_to_user_function = self.call_resolves_to_user_function(call_symbol);
         let exact_sig = call_symbol.and_then(|symbol| self.fn_sigs_by_symbol.get(&symbol).cloned());
         let builtin_name = if resolves_to_user_function {
             ""

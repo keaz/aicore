@@ -444,3 +444,105 @@ fn integer_values_widen_where_the_type_argument_is_fixed() {
         );
     }
 }
+
+#[test]
+fn literals_and_narrow_integers_at_builtin_calls_build() {
+    // #509: builtin lowerings (std wrappers and intrinsics that code
+    // generation lowers directly) generated their arguments without the
+    // parameter type. An untyped literal passed to a fixed-width parameter
+    // was lowered as `Int`, and a narrower integer the checker widens was
+    // passed as is; both failed with E5011 after a clean `aic check`.
+    let buffer_cases = [
+        // The program from the issue.
+        "let r = buffer.buf_write_u8(buf, 1);",
+        "let r = buffer.buf_write_u8(buf, 255);",
+        "let r = buffer.buf_write_i16_be(buf, -2);",
+        "let r = buffer.buf_write_i16_le(buf, -32768);",
+        "let r = buffer.buf_write_u16_be(buf, 65535);",
+        "let r = buffer.buf_write_u16_le(buf, 1);",
+        "let r = buffer.buf_write_i32_be(buf, -2147483648);",
+        "let r = buffer.buf_write_i32_le(buf, 7);",
+        "let r = buffer.buf_write_u32_be(buf, 4294967295);",
+        "let r = buffer.buf_write_u32_le(buf, 7);",
+        "let r = buffer.buf_write_i64_be(buf, -5);",
+        "let r = buffer.buf_write_i64_le(buf, 7);",
+        "let r = buffer.buf_write_u64_be(buf, 7);",
+        "let r = buffer.buf_write_u64_le(buf, 7);",
+        "let r = buffer.buf_write_u8(buf, 1 + 2);",
+        "let r = buffer.buf_write_u8(buf, (1));",
+        "let r = buffer.buf_patch_u16_be(buf, 0, 513);",
+        "let r = buffer.buf_patch_u16_le(buf, 0, 513);",
+        "let r = buffer.buf_patch_u32_be(buf, 0, 7);",
+        "let r = buffer.buf_patch_u32_le(buf, 0, 7);",
+        "let r = buffer.buf_patch_u64_be(buf, 0, 7);",
+        "let r = buffer.buf_patch_u64_le(buf, 0, 7);",
+        "let small: UInt8 = 7;\n    let r = buffer.buf_write_u16_be(buf, small);",
+        "let small: Int8 = -7;\n    let r = buffer.buf_write_i64_le(buf, small);",
+        "let cap: UInt16 = 8;\n    let other = buffer.new_buffer(cap);",
+        "let r = buf_write_u32_be(buf, 7);",
+    ];
+    let mut sources = buffer_cases
+        .iter()
+        .map(|body| {
+            format!(
+                "import std.buffer;\nfn main() -> Int {{\n    let buf = buffer.new_buffer(16);\n    {body}\n    0\n}}\n"
+            )
+        })
+        .collect::<Vec<_>>();
+    sources.extend([
+        "import std.io;\nfn main() -> Int effects { io } capabilities { io } {\n    let small: UInt8 = 9;\n    print_int(small);\n    0\n}\n".to_string(),
+        "import std.string;\nfn main() -> Int {\n    let n: UInt8 = 3;\n    string.len(string.repeat(\"ab\", n))\n}\n".to_string(),
+        "import std.vec;\nfn main() -> Int {\n    let v: Vec[Int] = vec.push(vec.new_vec(), 5);\n    let i: UInt8 = 0;\n    match vec.get(v, i) { Some(x) => x, None => 0 }\n}\n".to_string(),
+    ]);
+    for source in sources {
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn literals_out_of_range_for_builtin_parameters_fail_check() {
+    // #509: the literal still takes its range from the parameter, and an
+    // `Int` value does not narrow into a fixed-width parameter.
+    let cases = [
+        ("let r = buffer.buf_write_u8(buf, 256);", "E1204"),
+        ("let r = buffer.buf_write_u8(buf, -1);", "E1204"),
+        ("let r = buffer.buf_write_i16_be(buf, 32768);", "E1204"),
+        ("let r = buffer.buf_write_i16_le(buf, -32769);", "E1204"),
+        ("let r = buffer.buf_write_u16_le(buf, -1);", "E1204"),
+        ("let r = buffer.buf_write_u32_be(buf, 4294967296);", "E1204"),
+        ("let r = buffer.buf_write_i32_le(buf, 2147483648);", "E1204"),
+        ("let r = buffer.buf_write_u64_le(buf, -1);", "E1204"),
+        ("let r = buffer.buf_patch_u16_be(buf, 0, 65536);", "E1204"),
+        ("let r = buffer.buf_patch_u32_le(buf, 0, -1);", "E1204"),
+        (
+            "let x = 1;\n    let r = buffer.buf_write_u8(buf, x);",
+            "E1214",
+        ),
+        (
+            "let x: Int32 = 1;\n    let r = buffer.buf_write_u16_be(buf, x);",
+            "E1214",
+        ),
+    ];
+    for (body, code) in cases {
+        let source = format!(
+            "import std.buffer;\nfn main() -> Int {{\n    let buf = buffer.new_buffer(16);\n    {body}\n    0\n}}\n"
+        );
+        let (front, _path, _dir) = frontend_for_source(&source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

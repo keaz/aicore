@@ -22386,3 +22386,179 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert_eq!(stdout, "201\n200\n-3\n200\n256\n201\n1200\n997\n");
 }
+
+#[test]
+fn exec_untyped_literals_reach_fixed_width_buffer_writers() {
+    // #509: builtin lowerings generated their arguments without the
+    // parameter type, so an untyped literal passed to a `std.buffer` writer
+    // was lowered as `Int` and `aic build` failed with E5011 although
+    // `aic check` passed. Every writer width and byte order gets a literal
+    // (with the range limits and negative values), and the first write is
+    // the program from the issue.
+    let src = r#"
+import std.io;
+import std.buffer;
+
+fn u8_or(v: Result[UInt8, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn i16_or(v: Result[Int16, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn u16_or(v: Result[UInt16, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn i32_or(v: Result[Int32, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn u32_or(v: Result[UInt32, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn i64_or(v: Result[Int64, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn u64_is(v: Result[UInt64, BufferError], want: UInt64) -> Int {
+    match v { Ok(x) => if x == want { 1 } else { 0 }, Err(_) => -1 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let buf = buffer.new_buffer(128);
+    let r = buffer.buf_write_u8(buf, 1);
+    let w1 = buffer.buf_write_u8(buf, 255);
+    let w2 = buffer.buf_write_i16_be(buf, -32768);
+    let w3 = buffer.buf_write_i16_le(buf, 32767);
+    let w4 = buffer.buf_write_u16_be(buf, 65535);
+    let w5 = buffer.buf_write_u16_le(buf, 258);
+    let w6 = buffer.buf_write_i32_be(buf, -2147483648);
+    let w7 = buffer.buf_write_i32_le(buf, -100000);
+    let w8 = buffer.buf_write_u32_be(buf, 4294967295);
+    let w9 = buffer.buf_write_u32_le(buf, 4000000000);
+    let w10 = buffer.buf_write_i64_be(buf, -5);
+    let w11 = buffer.buf_write_i64_le(buf, 9223372036854775807);
+    let w12 = buffer.buf_write_u64_be(buf, 1 + 2);
+    let w13 = buffer.buf_write_u64_le(buf, (40));
+    let w14 = buffer.buf_write_u8(buf, 6 * 7);
+    let seek = buffer.buf_seek(buf, 0);
+    print_int(u8_or(buffer.buf_read_u8(buf)));
+    print_int(u8_or(buffer.buf_read_u8(buf)));
+    print_int(i16_or(buffer.buf_read_i16_be(buf)));
+    print_int(i16_or(buffer.buf_read_i16_le(buf)));
+    print_int(u16_or(buffer.buf_read_u16_be(buf)));
+    print_int(u16_or(buffer.buf_read_u16_le(buf)));
+    print_int(i32_or(buffer.buf_read_i32_be(buf)));
+    print_int(i32_or(buffer.buf_read_i32_le(buf)));
+    print_int(u32_or(buffer.buf_read_u32_be(buf)));
+    print_int(u32_or(buffer.buf_read_u32_le(buf)));
+    print_int(i64_or(buffer.buf_read_i64_be(buf)));
+    print_int(i64_or(buffer.buf_read_i64_le(buf)));
+    print_int(u64_is(buffer.buf_read_u64_be(buf), 3u64));
+    print_int(u64_is(buffer.buf_read_u64_le(buf), 40u64));
+    print_int(u8_or(buffer.buf_read_u8(buf)));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "1\n255\n-32768\n32767\n65535\n258\n-2147483648\n-100000\n4294967295\n4000000000\n-5\n9223372036854775807\n1\n1\n42\n"
+    );
+}
+
+#[test]
+fn exec_untyped_literals_reach_buffer_patch_writers() {
+    // #509: the `buf_patch_*` family takes an `Int` offset and a fixed-width
+    // value; an untyped literal value failed with E5011 in `aic build`.
+    let src = r#"
+import std.io;
+import std.buffer;
+
+fn u16_or(v: Result[UInt16, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn u32_or(v: Result[UInt32, BufferError]) -> Int { match v { Ok(x) => x, Err(_) => -1 } }
+fn u64_is(v: Result[UInt64, BufferError], want: UInt64) -> Int {
+    match v { Ok(x) => if x == want { 1 } else { 0 }, Err(_) => -1 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let buf = buffer.new_buffer(64);
+    let zero16: UInt16 = 0;
+    let zero32: UInt32 = 0;
+    let zero64: UInt64 = 0;
+    let a = buffer.buf_write_u16_be(buf, zero16);
+    let b = buffer.buf_write_u16_le(buf, zero16);
+    let c = buffer.buf_write_u32_be(buf, zero32);
+    let d = buffer.buf_write_u32_le(buf, zero32);
+    let e = buffer.buf_write_u64_be(buf, zero64);
+    let f = buffer.buf_write_u64_le(buf, zero64);
+    let p1 = buffer.buf_patch_u16_be(buf, 0, 513);
+    let p2 = buffer.buf_patch_u16_le(buf, 2, 65535);
+    let p3 = buffer.buf_patch_u32_be(buf, 4, 4294967295);
+    let p4 = buffer.buf_patch_u32_le(buf, 8, 16909060);
+    let p5 = buffer.buf_patch_u64_be(buf, 12, 7);
+    let p6 = buffer.buf_patch_u64_le(buf, 20, 255 + 1);
+    let seek = buffer.buf_seek(buf, 0);
+    print_int(u16_or(buffer.buf_read_u16_be(buf)));
+    print_int(u16_or(buffer.buf_read_u16_le(buf)));
+    print_int(u32_or(buffer.buf_read_u32_be(buf)));
+    print_int(u32_or(buffer.buf_read_u32_le(buf)));
+    print_int(u64_is(buffer.buf_read_u64_be(buf), 7u64));
+    print_int(u64_is(buffer.buf_read_u64_le(buf), 256u64));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "513\n65535\n4294967295\n16909060\n1\n1\n");
+}
+
+#[test]
+fn exec_narrow_integers_widen_into_builtin_parameters() {
+    // #509: an integer the checker widens into a parameter (`UInt8` for a
+    // `UInt16` or `Int` parameter) was passed to builtin lowerings as is and
+    // rejected with E5011 (`print_int expects Int`, `repeat expects
+    // (String, Int)`, `get expects Int index`, `new_buffer expects Int`).
+    // Builtin call arguments now widen as user call arguments do, also at a
+    // generic std function's fixed `Int` parameter (`vec.get`).
+    let src = r#"
+import std.io;
+import std.buffer;
+import std.string;
+import std.vec;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let byte: UInt8 = 7;
+    let short: Int8 = -3;
+    let cap: UInt16 = 16;
+    let idx: UInt8 = 1;
+    print_int(byte);
+    print_int(short);
+    print_str(string.repeat("ab", byte));
+    print_str("\n");
+    let v: Vec[Int] = vec.push(vec.push(vec.new_vec(), 10), 20);
+    print_int(match vec.get(v, idx) { Some(x) => x, None => -1 });
+    let buf = buffer.new_buffer(cap);
+    let w1 = buffer.buf_write_u16_be(buf, byte);
+    let w2 = buffer.buf_write_i32_le(buf, short);
+    let seek = buffer.buf_seek(buf, 0);
+    print_int(match buffer.buf_read_u16_be(buf) { Ok(x) => x, Err(_) => -1 });
+    print_int(match buffer.buf_read_i32_le(buf) { Ok(x) => x, Err(_) => -1 });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "7\n-3\nababababababab\n20\n7\n-3\n");
+}
+
+#[test]
+fn exec_untyped_literals_reach_fixed_width_std_wrappers() {
+    // #509 audit: the other std functions with a fixed-width parameter
+    // (`bytes.find_byte`'s `UInt8`, `http.status_reason`'s `UInt16`,
+    // `env.exit`'s `Int32`) run as std code and take an untyped literal.
+    let src = r#"
+import std.io;
+import std.bytes;
+import std.env;
+import std.http;
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let data = bytes.from_string("abc");
+    print_int(match bytes.find_byte(data, 99) { Some(i) => i, None => -1 });
+    print_str(match http.status_reason(404) { Ok(text) => text, Err(_) => "err" });
+    print_str("\n");
+    env.exit(3);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 3, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "2\nNot Found\n");
+}

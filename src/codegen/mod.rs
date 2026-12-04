@@ -3691,6 +3691,14 @@ struct Generator<'a> {
     generated_dyn_wrappers: BTreeSet<String>,
     call_sig_overrides: Vec<CallSigOverride>,
     type_module_stack: Vec<String>,
+    /// Numeric parameter types of the arguments of the call being lowered,
+    /// by argument node, while a builtin lowering may consume them. An
+    /// argument generated without an expected type takes its parameter's
+    /// type, as the argument of a user call does (see `gen_call`).
+    builtin_call_arg_types: BTreeMap<ir::NodeId, LType>,
+    /// For each generic function, the parameters whose declared type is a
+    /// numeric primitive (`index: Int`), which every instance shares.
+    generic_fn_numeric_params: BTreeMap<ir::SymbolId, Vec<Option<LType>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -4478,6 +4486,29 @@ fn float_common_type(lhs: &LType, rhs: &LType) -> Option<LType> {
 
 fn is_integral_type(ty: &LType) -> bool {
     integer_width_bits(ty).is_some()
+}
+
+/// The integer or float type a type name spells, without alias resolution.
+fn numeric_primitive_type(repr: &str) -> Option<LType> {
+    Some(match repr {
+        "Int" => LType::Int,
+        "ISize" => LType::ISize,
+        "USize" | "UInt" => LType::USize,
+        "Int8" => LType::Int8,
+        "Int16" => LType::Int16,
+        "Int32" => LType::Int32,
+        "Int64" => LType::Int64,
+        "Int128" => LType::Int128,
+        "UInt8" => LType::UInt8,
+        "UInt16" => LType::UInt16,
+        "UInt32" => LType::UInt32,
+        "UInt64" => LType::UInt64,
+        "UInt128" => LType::UInt128,
+        "Float32" => LType::Float32,
+        "Float64" => LType::Float64,
+        "Float" => LType::Float,
+        _ => return None,
+    })
 }
 
 fn is_signed_integer_type(ty: &LType) -> bool {

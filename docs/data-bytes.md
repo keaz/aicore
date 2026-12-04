@@ -56,7 +56,7 @@ fn boundary_payload() -> Bytes {
 }
 ```
 
-The `u8` suffix (`255u8`) states the element type. A plain literal (`vec.push(raw, 255)`) also builds here, because `raw` is declared `Vec[UInt8]`.
+The `u8` suffix (`255u8`) states the element type. A plain literal (`vec.push(raw, 255)`) also builds here, because `raw` is declared `Vec[UInt8]`. A plain literal passed to a `UInt8` parameter takes that type too (`bytes.find_byte(data, 10)`, `buffer.buf_write_u8(buf, 255)`), and one out of range is `E1204`.
 
 ## Filesystem byte APIs
 
