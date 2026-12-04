@@ -1121,6 +1121,11 @@ impl<'a> Generator<'a> {
             "seed" | "aic_rand_seed_intrinsic" => "seed",
             "random_int" | "aic_rand_int_intrinsic" => "random_int",
             "random_range" | "aic_rand_range_intrinsic" => "random_range",
+            // The secure functions are lowered by intrinsic name only: the
+            // `std.rand` wrappers are ordinary functions around them.
+            "aic_rand_secure_bytes_intrinsic" => "secure_bytes",
+            "aic_rand_secure_int_intrinsic" => "secure_int",
+            "aic_rand_secure_range_intrinsic" => "secure_range",
             _ => return None,
         };
 
@@ -1133,6 +1138,19 @@ impl<'a> Generator<'a> {
             }
             "random_range" if self.sig_matches_shape(name, &["Int", "Int"], "Int") => {
                 Some(self.gen_rand_range_call(name, args, span, fctx))
+            }
+            "secure_bytes"
+                if self.sig_matches_shape(name, &["Int"], "Result[Bytes, RandError]") =>
+            {
+                Some(self.gen_rand_secure_bytes_call(name, args, span, fctx))
+            }
+            "secure_int" if self.sig_matches_shape(name, &[], "Result[Int, RandError]") => {
+                Some(self.gen_rand_secure_int_call(name, args, span, fctx))
+            }
+            "secure_range"
+                if self.sig_matches_shape(name, &["Int", "Int"], "Result[Int, RandError]") =>
+            {
+                Some(self.gen_rand_secure_range_call(name, args, span, fctx))
             }
             _ => None,
         }
@@ -1986,6 +2004,192 @@ impl<'a> Generator<'a> {
         ));
         Some(Value {
             ty: LType::Int,
+            repr: Some(reg),
+        })
+    }
+
+    fn int_args(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        count: usize,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Vec<String>> {
+        if args.len() != count {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                format!("{name} expects {count} Int argument(s)"),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let mut reprs = Vec::with_capacity(count);
+        for arg in args {
+            let value = self.gen_expr(arg, fctx)?;
+            if value.ty != LType::Int {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5011",
+                    format!("{name} expects Int arguments"),
+                    self.file,
+                    arg.span,
+                ));
+                return None;
+            }
+            reprs.push(value.repr.unwrap_or_else(|| "0".to_string()));
+        }
+        Some(reprs)
+    }
+
+    fn rand_result_type(&mut self, name: &str, span: crate::span::Span) -> Option<LType> {
+        let ret = self.fn_sig(name).map(|sig| sig.ret.clone());
+        if ret.is_none() {
+            self.diagnostics.push(Diagnostic::error(
+                "E5012",
+                format!("unknown function '{name}' in codegen"),
+                self.file,
+                span,
+            ));
+        }
+        ret
+    }
+
+    pub(super) fn gen_rand_secure_bytes_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let ints = self.int_args(name, args, 1, span, fctx)?;
+        let count = &ints[0];
+        let out_ptr_slot = self.new_temp();
+        let out_len_slot = self.new_temp();
+        fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
+        fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {} = call i64 @aic_rt_rand_secure_bytes(i64 {}, i8** {}, i64* {})",
+            err, count, out_ptr_slot, out_len_slot
+        ));
+        let raw = self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)?;
+        let result_ty = self.rand_result_type(name, span)?;
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
+        let ok_payload =
+            self.build_bytes_value_from_data(&ok_ty, raw, "secure_bytes", span, fctx)?;
+        self.wrap_rand_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    pub(super) fn gen_rand_secure_int_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        self.int_args(name, args, 0, span, fctx)?;
+        let out_slot = self.new_temp();
+        fctx.lines.push(format!("  {} = alloca i64", out_slot));
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {} = call i64 @aic_rt_rand_secure_int(i64* {})",
+            err, out_slot
+        ));
+        self.finish_rand_int_result(name, &out_slot, &err, span, fctx)
+    }
+
+    pub(super) fn gen_rand_secure_range_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let ints = self.int_args(name, args, 2, span, fctx)?;
+        let (min_inclusive, max_exclusive) = (&ints[0], &ints[1]);
+        let out_slot = self.new_temp();
+        fctx.lines.push(format!("  {} = alloca i64", out_slot));
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {} = call i64 @aic_rt_rand_secure_range(i64 {}, i64 {}, i64* {})",
+            err, min_inclusive, max_exclusive, out_slot
+        ));
+        self.finish_rand_int_result(name, &out_slot, &err, span, fctx)
+    }
+
+    fn finish_rand_int_result(
+        &mut self,
+        name: &str,
+        out_slot: &str,
+        err: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let value = self.new_temp();
+        fctx.lines
+            .push(format!("  {} = load i64, i64* {}", value, out_slot));
+        let result_ty = self.rand_result_type(name, span)?;
+        let ok_payload = Value {
+            ty: LType::Int,
+            repr: Some(value),
+        };
+        self.wrap_rand_result(&result_ty, ok_payload, err, span, fctx)
+    }
+
+    /// Builds `Result[T, RandError]` from a runtime error code (0 is `Ok`).
+    fn wrap_rand_result(
+        &mut self,
+        result_ty: &LType,
+        ok_payload: Value,
+        err_code: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(result_ty, span)?;
+        if ok_payload.ty != ok_ty {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!(
+                    "rand builtin ok payload expects '{}', found '{}'",
+                    render_type(&ok_ty),
+                    render_type(&ok_payload.ty)
+                ),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
+        let err_payload = self.build_error_from_code(
+            &err_ty,
+            "RandError",
+            "rand",
+            &[(1, "InvalidInput"), (2, "Unavailable"), (3, "Internal")],
+            "Internal",
+            err_code,
+            span,
+            fctx,
+        )?;
+        let err_value =
+            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
+        let reg = self.new_temp();
+        let is_ok = self.new_temp();
+        fctx.lines
+            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
+        let ty = llvm_type(result_ty);
+        fctx.lines.push(format!(
+            "  {} = select i1 {}, {} {}, {} {}",
+            reg,
+            is_ok,
+            ty,
+            ok_value.repr.unwrap_or_else(|| default_value(result_ty)),
+            ty,
+            err_value.repr.unwrap_or_else(|| default_value(result_ty)),
+        ));
+        Some(Value {
+            ty: result_ty.clone(),
             repr: Some(reg),
         })
     }

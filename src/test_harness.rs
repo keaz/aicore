@@ -35,6 +35,66 @@ pub struct HarnessCase {
     pub file: String,
     pub passed: bool,
     pub details: String,
+    /// The report of a failed `std.testing` assertion, read from the test's
+    /// panic output (see `parse_assertion_failure`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assertion: Option<AssertionFailure>,
+}
+
+/// A failed `std.testing` assertion. The module panics with
+///
+/// ```text
+/// assertion failed: <assertion>
+///   left: <value>
+///   right: <value>
+///   message: <text>
+/// ```
+///
+/// where `left` and `right` are present for `assert_eq` and `assert_ne`, and
+/// `message` when one was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssertionFailure {
+    /// `assert`, `assert_eq`, `assert_ne` or `fail`.
+    pub assertion: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Reads the first `std.testing` assertion report in a test's output.
+pub fn parse_assertion_failure(output: &str) -> Option<AssertionFailure> {
+    const HEAD: &str = "assertion failed: ";
+    let mut lines = output.lines();
+    let assertion = lines.by_ref().find_map(|line| {
+        let start = line.find(HEAD)?;
+        let name = line[start + HEAD.len()..].trim();
+        (!name.is_empty() && !name.contains(char::is_whitespace)).then(|| name.to_string())
+    })?;
+    let mut failure = AssertionFailure {
+        assertion,
+        left: None,
+        right: None,
+        message: None,
+    };
+    for line in lines {
+        let Some(field) = line.strip_prefix("  ") else {
+            break;
+        };
+        let Some((key, value)) = field.split_once(": ") else {
+            break;
+        };
+        let slot = match key {
+            "left" => &mut failure.left,
+            "right" => &mut failure.right,
+            "message" => &mut failure.message,
+            _ => break,
+        };
+        *slot = Some(value.to_string());
+    }
+    Some(failure)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +180,7 @@ pub fn run_harness_with_golden_mode(
             file: file.to_string_lossy().to_string(),
             passed,
             details,
+            assertion: None,
         });
     }
 
@@ -382,6 +443,44 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 
 #[cfg(test)]
 mod tests {
+    use super::{parse_assertion_failure, AssertionFailure};
+
+    #[test]
+    fn parses_assertion_reports_from_panic_output() {
+        let output = "stdout:\n\nstderr:\nAICore panic: assertion failed: assert_eq\n  left: \"a\\nb\"\n  right: \"c\"\n  message: names differ\nstack backtrace:\n  0: frame\n";
+        assert_eq!(
+            parse_assertion_failure(output),
+            Some(AssertionFailure {
+                assertion: "assert_eq".to_string(),
+                left: Some("\"a\\nb\"".to_string()),
+                right: Some("\"c\"".to_string()),
+                message: Some("names differ".to_string()),
+            })
+        );
+        let located = "AICore panic at 4:5: assertion failed: assert\n";
+        assert_eq!(
+            parse_assertion_failure(located),
+            Some(AssertionFailure {
+                assertion: "assert".to_string(),
+                left: None,
+                right: None,
+                message: None,
+            })
+        );
+    }
+
+    #[test]
+    fn ignores_output_without_an_assertion_report() {
+        assert_eq!(
+            parse_assertion_failure("AICore panic: index out of bounds\n"),
+            None
+        );
+        assert_eq!(
+            parse_assertion_failure("assertion failed: two words\n"),
+            None
+        );
+        assert_eq!(parse_assertion_failure(""), None);
+    }
     use std::fs;
 
     use tempfile::tempdir;

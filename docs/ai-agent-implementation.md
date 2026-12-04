@@ -187,7 +187,7 @@ In `compiler/aic/libs/backend_llvm/src/main.aic`:
 
 Current std set under `std/`:
 
-- `io`, `fs`, `env`, `config`, `path`, `proc`, `net`, `time`, `rand`, `crypto`, `json`, `url`, `http`, `regex`, `concurrent`, `string`, `vec`, `option`, `result`
+- `io`, `fs`, `env`, `args`, `config`, `path`, `proc`, `net`, `time`, `rand`, `crypto`, `json`, `url`, `http`, `regex`, `concurrent`, `string`, `vec`, `option`, `result`, `testing`
 
 Notes:
 
@@ -1374,6 +1374,22 @@ per-run `ARTIFACT_DIR` (`mktemp -d`, removed by an `EXIT` trap); use
 `"$EXAMPLE_OUT"`, `"$EXAMPLE_ERR"`, or a path under `"$ARTIFACT_DIR"` for new
 checks, never a fixed `/tmp/...` path, so concurrent runs from different
 worktrees stay isolated.
+
+## Std Essentials: Secure Random, Arguments, Assertions (REL-T7, #498)
+
+- `std.rand` gains `secure_bytes`, `secure_int` and `secure_range` (`Result[_, RandError]`, `effects { rand }`). Their intrinsics (`aic_rand_secure_*_intrinsic`) are bound in `INTRINSIC_BINDING_EXPECTATIONS` to `aic_rt_rand_secure_bytes` / `_int` / `_range`, lowered in `src/codegen/generator_io.rs` (`gen_rand_secure_*_call`, `wrap_rand_result`; error codes 1/2/3 map to `InvalidInput` / `Unavailable` / `Internal`). The runtime (`src/codegen/runtime/part01.c`) reads the OS generator through `aic_rt_os_random_fill`: `BCryptGenRandom` (Windows, linked with `-lbcrypt`), `getrandom` (Linux, `/dev/urandom` on `ENOSYS`), `getentropy` (macOS, FreeBSD, OpenBSD), `/dev/urandom` elsewhere. There is no PRNG fallback, and the test seeds do not apply. `aic_rt_crypto_fill_random` (behind `crypto.random_bytes`) now uses the same function; it used to fall back to the seeded PRNG, and always used it on Windows.
+- `std.args` (`std/args.aic`) is plain AICore over `std.env.args()`: builder functions produce an `ArgParser`, `parse` / `parse_env` return `ParsedArgs` or a structured `ArgsError { kind, name, value, message }`, and `help_text` / `error_text` render the help. See `docs/std-api/args.md`.
+- `std.testing` (`std/testing.aic`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for every type that has `==` (integer and float types, `Bool`, `Char`, `String`). The report format is documented in `docs/std-api/testing.md`.
+- Test runners: `attr_test_runner::imports_std_testing` makes the attribute and property runners skip their `assert*` renaming and helper injection for files that import `std.testing`. `test_harness::parse_assertion_failure` reads the report from a failed test's output into `HarnessCase.assertion` (`aic test --json`).
+- Compiler fixes found on the way:
+  - Trait-bound method calls (`v.show()` with `T: Show`) failed with `E1228` in any file with a `module` line: `find_trait_bound_method` looked the current function up by its `module::name` key in the bare-name map. It now uses `fn_sig_for_key` and `lookup_trait_info`.
+  - `Char` receivers were missing from codegen's `method_receiver_type_name` (`E5012` for `impl Trait[Char]` methods).
+  - `Ok(())` and any `()` payload built by `gen_variant_constructor` emitted a `void` slot that clang rejected; unit payloads now use the `i8 0` slot the other variant builders use.
+  - A resource local (`Map`, `Set`, file handle, ...) moved into a returned struct or enum (`Holder { m: m }`, `Ok(Holder { m: m })`) was closed at function exit, so the caller got an empty map. Tail and `return` move-marking now runs when the returned type contains such a resource (`type_contains_explicit_drop`), not only when it is one.
+  - Panics inside functions of other modules printed a line and column of the entry file. `span_line_col` now returns `0, 0` outside the entry file's functions, so the runtime prints `AICore panic: <message>`.
+- Known gap (not fixed here): codegen does not share the type of one `if` / `match` branch with the others, so `match r { Ok(a) => f(a), Err(e) => Err(e) }` or `if c { Some(x) } else { None }` without an annotated `let` can fail codegen (`E5016` / `E5007`) although `aic check` accepts it. `std.args` and `examples/io/cli_flags.aic` annotate those `let`s.
+- Tests: `tests/std_essentials_tests.rs`; unit tests for the report parser in `src/test_harness.rs`.
+- Examples: `examples/io/cli_flags.aic`, `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `aic check`.
 
 ## Std Types Need Their Module (E1313)
 

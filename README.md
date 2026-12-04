@@ -426,7 +426,8 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking and protocols: `std.net`, `std.http`, `std.http_server`, `std.tls`, `std.router`
 - Collections and text: `std.string`, `std.regex`, `std.json`, `std.vec`, `std.map`, `std.set`, `std.deque`
-- Runtime and utility: `std.concurrent`, `std.time`, `std.rand`, `std.env`, `std.proc`, `std.log`, `std.config`, `std.signal`, `std.retry`, `std.option`, `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.pool`, `std.char`, `std.url`, `std.error_context`
+- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.log`, `std.config`, `std.signal`, `std.retry`, `std.option`, `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.pool`, `std.char`, `std.url`, `std.error_context`
+- Testing: `std.testing` (`assert`, `assert_eq`, `assert_ne` with structured failure reports)
 - Security and integrity: `std.crypto`, `std.secure_errors`
 
 ---

@@ -906,12 +906,20 @@ fn seed(seed_value: Int) -> () effects { rand }
 fn random_int() -> Int effects { rand }
 fn random_bool() -> Bool effects { rand }
 fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }
+
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }
+fn secure_int() -> Result[Int, RandError] effects { rand }
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }
 ```
 
 Notes:
 
 - `seed(...)` makes sequences deterministic.
 - `random_range(a, b)` returns `a` when `b <= a`.
+- `random_*` are pseudo-random and must not be used for secrets. `secure_*`
+  read the operating system's cryptographically secure generator, cannot be
+  seeded, and return `RandError` (`InvalidInput`, `Unavailable`, `Internal`)
+  instead of falling back. See `docs/io-runtime/net-time-rand.md`.
 
 ## `std.retry`
 
@@ -1139,6 +1147,7 @@ Notes:
 
 - Hash/HMAC/encode/decode functions are pure and deterministic.
 - `random_bytes` is the only `std.crypto` API requiring `effects { rand }`.
+- `random_bytes` reads the operating system's secure generator (the same source as `std.rand.secure_bytes`) and never falls back to the pseudo-random generator; it returns empty `Bytes` when the source fails. Use `rand.secure_bytes` to get the error instead.
 - `secure_eq` is byte-oriented and intended for secret comparisons.
 - `hex_decode`, `base64_decode`, and `pbkdf2_sha256` return typed `CryptoError` variants instead of panicking.
 - Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.aic`.

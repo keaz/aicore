@@ -26,6 +26,7 @@
 #include <process.h>
 #include <mstcpip.h>
 #include <windows.h>
+#include <bcrypt.h>
 #else
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -48,6 +49,10 @@
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/epoll.h>
+#include <sys/random.h>
+#endif
+#ifdef __APPLE__
+#include <sys/random.h>
 #endif
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #include <sys/event.h>
@@ -5762,6 +5767,155 @@ int64_t aic_rt_rand_range(int64_t min_inclusive, int64_t max_exclusive) {
     return min_inclusive + (int64_t)offset;
 }
 
+// Error codes of the `std.rand` secure functions; they match `RandError`.
+#define AIC_RT_RAND_ERR_INVALID_INPUT 1
+#define AIC_RT_RAND_ERR_UNAVAILABLE 2
+#define AIC_RT_RAND_ERR_INTERNAL 3
+
+// Fills `out` with `len` bytes from the operating system's cryptographically
+// secure generator: BCryptGenRandom on Windows, getrandom on Linux (with
+// /dev/urandom when the kernel has no getrandom), getentropy on macOS,
+// FreeBSD and OpenBSD, and /dev/urandom elsewhere. Returns 1 on success and 0
+// when the source is unavailable or fails. It never falls back to the seeded
+// PRNG, and AIC_TEST_SEED / AIC_TEST_MODE do not affect it.
+static int aic_rt_os_random_fill(unsigned char* out, size_t len) {
+    if (len == 0) {
+        return 1;
+    }
+    if (out == NULL) {
+        return 0;
+    }
+#ifdef _WIN32
+    size_t off = 0;
+    while (off < len) {
+        size_t remaining = len - off;
+        ULONG chunk = remaining > 0x40000000UL ? 0x40000000UL : (ULONG)remaining;
+        if (!BCRYPT_SUCCESS(BCryptGenRandom(
+                NULL, (PUCHAR)(out + off), chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) {
+            return 0;
+        }
+        off += (size_t)chunk;
+    }
+    return 1;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
+    size_t off = 0;
+    while (off < len) {
+        size_t chunk = len - off > 256 ? 256 : len - off;
+        if (getentropy(out + off, chunk) != 0) {
+            return 0;
+        }
+        off += chunk;
+    }
+    return 1;
+#else
+#ifdef __linux__
+    {
+        size_t off = 0;
+        int use_device = 0;
+        while (off < len) {
+            ssize_t n = getrandom(out + off, len - off, 0);
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                if (errno == ENOSYS) {
+                    use_device = 1;
+                    break;
+                }
+                return 0;
+            }
+            off += (size_t)n;
+        }
+        if (!use_device) {
+            return 1;
+        }
+    }
+#endif
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0) {
+        return 0;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, out + got, len - got);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        got += (size_t)n;
+    }
+    close(fd);
+    return got == len ? 1 : 0;
+#endif
+}
+
+int64_t aic_rt_rand_secure_bytes(int64_t count, char** out_ptr, int64_t* out_len) {
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    if (out_ptr == NULL || out_len == NULL || count < 0) {
+        return AIC_RT_RAND_ERR_INVALID_INPUT;
+    }
+    if ((uint64_t)count >= (uint64_t)SIZE_MAX) {
+        return AIC_RT_RAND_ERR_INVALID_INPUT;
+    }
+    size_t n = (size_t)count;
+    unsigned char* out = (unsigned char*)malloc(n + 1);
+    if (out == NULL) {
+        return AIC_RT_RAND_ERR_INTERNAL;
+    }
+    if (!aic_rt_os_random_fill(out, n)) {
+        free(out);
+        return AIC_RT_RAND_ERR_UNAVAILABLE;
+    }
+    out[n] = '\0';
+    *out_ptr = (char*)out;
+    *out_len = count;
+    return 0;
+}
+
+int64_t aic_rt_rand_secure_int(int64_t* out_value) {
+    if (out_value == NULL) {
+        return AIC_RT_RAND_ERR_INVALID_INPUT;
+    }
+    *out_value = 0;
+    uint64_t raw = 0;
+    if (!aic_rt_os_random_fill((unsigned char*)&raw, sizeof(raw))) {
+        return AIC_RT_RAND_ERR_UNAVAILABLE;
+    }
+    *out_value = (int64_t)raw;
+    return 0;
+}
+
+// Uniform over [min_inclusive, max_exclusive) without modulo bias: draws that
+// fall in the incomplete last block of 2^64 are rejected.
+int64_t aic_rt_rand_secure_range(int64_t min_inclusive, int64_t max_exclusive, int64_t* out_value) {
+    if (out_value == NULL) {
+        return AIC_RT_RAND_ERR_INVALID_INPUT;
+    }
+    *out_value = 0;
+    if (max_exclusive <= min_inclusive) {
+        return AIC_RT_RAND_ERR_INVALID_INPUT;
+    }
+    uint64_t span = (uint64_t)max_exclusive - (uint64_t)min_inclusive;
+    uint64_t threshold = (0 - span) % span;
+    for (;;) {
+        uint64_t raw = 0;
+        if (!aic_rt_os_random_fill((unsigned char*)&raw, sizeof(raw))) {
+            return AIC_RT_RAND_ERR_UNAVAILABLE;
+        }
+        if (raw >= threshold) {
+            *out_value = (int64_t)((uint64_t)min_inclusive + raw % span);
+            return 0;
+        }
+    }
+}
+
 typedef struct {
     uint32_t state[4];
     uint64_t bitlen;
@@ -6265,41 +6419,10 @@ static int aic_rt_crypto_pbkdf2_sha256_bytes(
     return 1;
 }
 
+// `crypto.random_bytes` reads the operating system's generator only. It used to
+// fall back to the seeded PRNG (always on Windows), which is not secure.
 static int aic_rt_crypto_fill_random(unsigned char* out, size_t len) {
-    if (out == NULL && len > 0) {
-        return 0;
-    }
-    if (len == 0) {
-        return 1;
-    }
-#ifdef _WIN32
-    aic_rt_rand_ensure_seeded();
-    for (size_t i = 0; i < len; ++i) {
-        out[i] = (unsigned char)(aic_rt_rand_step() & 0xFFU);
-    }
-    return 1;
-#else
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd >= 0) {
-        size_t off = 0;
-        while (off < len) {
-            ssize_t n = read(fd, out + off, len - off);
-            if (n <= 0) {
-                break;
-            }
-            off += (size_t)n;
-        }
-        close(fd);
-        if (off == len) {
-            return 1;
-        }
-    }
-    aic_rt_rand_ensure_seeded();
-    for (size_t i = 0; i < len; ++i) {
-        out[i] = (unsigned char)(aic_rt_rand_step() & 0xFFU);
-    }
-    return 1;
-#endif
+    return aic_rt_os_random_fill(out, len);
 }
 
 void aic_rt_crypto_md5(

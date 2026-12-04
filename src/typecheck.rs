@@ -10973,10 +10973,12 @@ impl<'a> Checker<'a> {
     ) -> Option<(String, FunctionInfo, BTreeMap<String, String>)> {
         let receiver_base = base_type_name(receiver_ty);
         let current = self.current_function.as_ref()?;
-        let current_sig = self.functions.get(current)?;
+        // In a file with a `module` line the key is `module::name`, which
+        // `self.functions` (bare names) does not hold.
+        let current_sig = self.fn_sig_for_key(current)?;
         let bounds = current_sig.generic_bounds.get(receiver_base)?;
         for bound_trait in bounds {
-            let Some(trait_info) = self.resolution.traits.get(bound_trait) else {
+            let Some((_, trait_info)) = self.lookup_trait_info(bound_trait) else {
                 continue;
             };
             let Some(method) = trait_info.methods.get(method_name) else {

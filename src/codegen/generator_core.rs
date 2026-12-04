@@ -282,7 +282,10 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_signal_wait(i64*)\n\n");
         text.push_str("declare void @aic_rt_rand_seed(i64)\n");
         text.push_str("declare i64 @aic_rt_rand_next()\n");
-        text.push_str("declare i64 @aic_rt_rand_range(i64, i64)\n\n");
+        text.push_str("declare i64 @aic_rt_rand_range(i64, i64)\n");
+        text.push_str("declare i64 @aic_rt_rand_secure_bytes(i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_rand_secure_int(i64*)\n");
+        text.push_str("declare i64 @aic_rt_rand_secure_range(i64, i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_conc_spawn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_named(i64, i64, i8*, i64, i64, i64*)\n");
@@ -2839,7 +2842,7 @@ impl<'a> Generator<'a> {
                     None
                 } else {
                     if let Some(expected_tail) = expected_tail {
-                        if self.type_needs_explicit_drop(expected_tail) {
+                        if self.type_contains_explicit_drop(expected_tail) {
                             self.mark_moved_resource_locals_in_expr(expr, fctx);
                         }
                     }
@@ -4282,6 +4285,28 @@ impl<'a> Generator<'a> {
             || resource_drop_action_for_type(ty).is_some()
     }
 
+    /// Whether a value of `ty` holds a value that needs an explicit drop:
+    /// `ty` itself, or a struct field or enum payload, at any depth. A
+    /// returned `Holder { m }` or `Ok(Holder { m })` moves the `Map` local
+    /// `m` out of the function, so `m` must not be closed at scope exit.
+    pub(super) fn type_contains_explicit_drop(&self, ty: &LType) -> bool {
+        if self.type_needs_explicit_drop(ty) {
+            return true;
+        }
+        match ty {
+            LType::Struct(layout) => layout
+                .fields
+                .iter()
+                .any(|field| self.type_contains_explicit_drop(&field.ty)),
+            LType::Enum(layout) => layout
+                .variants
+                .iter()
+                .filter_map(|variant| variant.payload.as_ref())
+                .any(|payload| self.type_contains_explicit_drop(payload)),
+            _ => false,
+        }
+    }
+
     pub(super) fn drop_impl_method_for_type(&self, ty: &LType) -> Option<String> {
         let ty_repr = render_type(ty);
         self.drop_impl_methods.get(&ty_repr).cloned()
@@ -5081,7 +5106,7 @@ impl<'a> Generator<'a> {
     ) {
         if let Some(expr) = expr {
             let ret_hint = fctx.ret_ty.clone();
-            if self.type_needs_explicit_drop(&ret_hint) {
+            if self.type_contains_explicit_drop(&ret_hint) {
                 self.mark_moved_resource_locals_in_expr(expr, fctx);
             }
             if self.try_emit_musttail_return(expr, fctx) {
@@ -6334,6 +6359,7 @@ impl<'a> Generator<'a> {
             LType::Float64 => Some("Float64".to_string()),
             LType::Float => Some("Float".to_string()),
             LType::Bool => Some("Bool".to_string()),
+            LType::Char => Some("Char".to_string()),
             LType::String => Some("String".to_string()),
             LType::Unit => Some("()".to_string()),
             LType::DynTrait(trait_name) => Some(format!("dyn {}", trait_name)),

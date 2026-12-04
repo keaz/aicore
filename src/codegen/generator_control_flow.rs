@@ -793,6 +793,12 @@ impl<'a> Generator<'a> {
             } else {
                 ("i8".to_string(), "0".to_string())
             };
+            // A `()` payload (`Ok(())` in `Result[(), E]`) has an `i8` slot,
+            // as in `build_enum_variant`; `llvm_type(())` is `void`.
+            let (slot_ty, slot_repr) = match &variant.payload {
+                Some(LType::Unit) => ("i8".to_string(), "0".to_string()),
+                _ => (slot_ty, slot_repr),
+            };
 
             let reg = self.new_temp();
             fctx.lines.push(format!(
@@ -3731,11 +3737,29 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn span_line_col(&self, span: crate::span::Span) -> (u64, u64) {
+        // Spans are byte offsets into the file of the function being
+        // generated, and the source map is the entry file's. A function from
+        // another module (std, or another file of the package) has no line
+        // here, so it reports none instead of a wrong one.
+        if !self.generating_entry_file_function() {
+            return (0, 0);
+        }
         if let Some(source_map) = &self.source_map {
             source_map.line_col(span.start)
         } else {
             (0, 0)
         }
+    }
+
+    fn generating_entry_file_function(&self) -> bool {
+        let Some(module) = self.current_type_module() else {
+            return true;
+        };
+        let entry = self
+            .resolution
+            .and_then(|resolution| resolution.entry_module.as_deref())
+            .unwrap_or("<root>");
+        module == entry || module == "<root>"
     }
 
     pub(super) fn emit_panic_call(

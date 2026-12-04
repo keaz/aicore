@@ -358,7 +358,10 @@ run_pass=(
   "examples/io/env_config.aic"
   "examples/io/subprocess_pipeline.aic"
   "examples/io/ffi_string_view_return_demo"
+  "examples/io/cli_flags.aic"
   "examples/crypto/pg_scram_auth.aic"
+  "examples/crypto/secure_token.aic"
+  "examples/test/std_testing_asserts.aic"
   "examples/data/bitwise_protocol.aic"
   "examples/data/binary_protocol.aic"
   "examples/data/bytes_random_access.aic"
@@ -951,6 +954,18 @@ case "$MODE" in
     expect_run_value "examples/io/tls_connect.aic" "42"
     expect_run_value "examples/io/tls_async_submit_wait.aic" "42"
     expect_run_value "examples/io/retry_with_jitter.aic" "42"
+expect_run_value "examples/io/cli_flags.aic" "hihi"
+expect_run_value "examples/crypto/secure_token.aic" "secure token ok"
+cli_flags_out="$("${AIC[@]}" run "examples/io/cli_flags.aic" -- -u -n 3 --word ab x y | tr -d '\r' | tail -n 1)"
+if [[ "$cli_flags_out" != "ABABAB X Y" ]]; then
+  echo "unexpected output for examples/io/cli_flags.aic with flags: got '$cli_flags_out'" >&2
+  exit 1
+fi
+if "${AIC[@]}" run "examples/io/cli_flags.aic" -- --times >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  echo "expected examples/io/cli_flags.aic to reject a flag without its value" >&2
+  exit 1
+fi
+grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/io/worker_pool.aic" "42"
     expect_run_value "examples/io/connection_pool.aic" "42"
     expect_run_value "examples/io/channel_slot_reuse.aic" "42"
@@ -1179,6 +1194,10 @@ case "$MODE" in
     python3 -m json.tool "$ARTIFACT_DIR/mock_rand_time_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/mock_rand_time_report.json"
     grep -q '"total": 1' "$ARTIFACT_DIR/mock_rand_time_report.json"
+    "${AIC[@]}" test "examples/test" --filter "std_testing" --json >"$ARTIFACT_DIR/std_testing_report.json"
+    python3 -m json.tool "$ARTIFACT_DIR/std_testing_report.json" >/dev/null
+    grep -q '"failed": 0' "$ARTIFACT_DIR/std_testing_report.json"
+    grep -q '"total": 2' "$ARTIFACT_DIR/std_testing_report.json"
     if "${AIC[@]}" test "examples/test" --filter "replay_failure" --seed 777 --json >"$ARTIFACT_DIR/replay_failure_report.json"; then
       echo "expected replay_failure example to fail but passed" >&2
       exit 1

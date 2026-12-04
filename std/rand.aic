@@ -1,10 +1,32 @@
-/// The `std.rand` module provides standard-library `rand` APIs.
+/// The `std.rand` module provides pseudo-random numbers (`random_int`,
+/// `random_range`, `seed`) and secure random values from the operating
+/// system's cryptographically secure generator (`secure_bytes`, `secure_int`,
+/// `secure_range`).
+///
+/// The pseudo-random functions are fast and reproducible (`seed`,
+/// `AIC_TEST_SEED`), and must not be used for keys, tokens or passwords. The
+/// secure functions read the operating system's generator on every call; they
+/// cannot be seeded and are not reproducible.
 ///
 /// ## Example
 /// ```aic
 /// import std.rand;
 /// ```
 module std.rand;
+
+import std.bytes;
+import std.result;
+
+/// Why a secure random function failed.
+enum RandError {
+    /// An argument is out of range: a negative byte count, or
+    /// `max_exclusive <= min_inclusive`.
+    InvalidInput,
+    /// The operating system's secure random source is unavailable or failed.
+    Unavailable,
+    /// Memory for the result could not be allocated.
+    Internal,
+}
 
 /// `aic_rand_seed_intrinsic` in `std.rand`.
 ///
@@ -66,4 +88,101 @@ fn random_bool() -> Bool effects { rand } {
 /// Return pseudo-random Int in [min_inclusive, max_exclusive).
 fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } {
     aic_rand_range_intrinsic(min_inclusive, max_exclusive)
+}
+
+/// `aic_rand_secure_bytes_intrinsic` in `std.rand`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.rand` and call `secure_bytes(count)` instead.
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `InvalidInput` for a negative count, `Unavailable` when the OS source fails,
+/// `Internal` when memory cannot be allocated.
+intrinsic fn aic_rand_secure_bytes_intrinsic(count: Int) -> Result[Bytes, RandError] effects { rand };
+
+/// `aic_rand_secure_int_intrinsic` in `std.rand`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.rand` and call `secure_int()` instead.
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `Unavailable` when the OS source fails.
+intrinsic fn aic_rand_secure_int_intrinsic() -> Result[Int, RandError] effects { rand };
+
+/// `aic_rand_secure_range_intrinsic` in `std.rand`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.rand` and call `secure_range(min_inclusive, max_exclusive)` instead.
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `InvalidInput` when `max_exclusive <= min_inclusive`, `Unavailable` when the
+/// OS source fails.
+intrinsic fn aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand };
+
+/// Return `count` bytes from the operating system's cryptographically secure
+/// generator. Use it for keys, nonces, salts and session tokens.
+///
+/// ## Example
+/// ```aic
+/// // let key = secure_bytes(32)?;
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `InvalidInput` for a negative count, `Unavailable` when the OS source fails,
+/// `Internal` when memory cannot be allocated. `secure_bytes(0)` is empty.
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } {
+    aic_rand_secure_bytes_intrinsic(count)
+}
+
+/// Return a secure random `Int`. Every value of `Int`, negative ones included,
+/// is equally likely.
+///
+/// ## Example
+/// ```aic
+/// // let id = secure_int()?;
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `Unavailable` when the OS source fails.
+fn secure_int() -> Result[Int, RandError] effects { rand } {
+    aic_rand_secure_int_intrinsic()
+}
+
+/// Return a secure random `Int` in `[min_inclusive, max_exclusive)`. Every
+/// value in the range is equally likely (no modulo bias).
+///
+/// ## Example
+/// ```aic
+/// // let die = secure_range(1, 7)?;
+/// ```
+///
+/// ## Effects
+/// `rand`.
+///
+/// ## Errors
+/// `InvalidInput` when `max_exclusive <= min_inclusive`, `Unavailable` when the
+/// OS source fails.
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } {
+    aic_rand_secure_range_intrinsic(min_inclusive, max_exclusive)
 }

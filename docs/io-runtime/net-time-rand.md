@@ -233,13 +233,42 @@ fn sleep_until(deadline_ms: Int) -> () effects { time }
 ### API
 
 ```aic
+enum RandError { InvalidInput, Unavailable, Internal }
+
+// Pseudo-random: fast, seedable, reproducible. Not for secrets.
 fn seed(seed_value: Int) -> () effects { rand }
 fn random_int() -> Int effects { rand }
 fn random_bool() -> Bool effects { rand }
 fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }
+
+// Secure: the operating system's cryptographically secure generator.
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }
+fn secure_int() -> Result[Int, RandError] effects { rand }
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }
 ```
 
-### Runtime Behavior
+### Secure functions
+
+Use `secure_bytes`, `secure_int` and `secure_range` for keys, nonces, salts,
+session tokens and anything an attacker must not predict.
+
+- The source is the operating system: `BCryptGenRandom` on Windows,
+  `getrandom` on Linux (`/dev/urandom` on kernels without it), `getentropy` on
+  macOS, FreeBSD and OpenBSD, and `/dev/urandom` on other Unix systems.
+- They never fall back to the pseudo-random generator. When the source fails
+  they return `Err(Unavailable)`.
+- They cannot be seeded: `seed`, `AIC_TEST_SEED` and `AIC_TEST_MODE` do not
+  affect them, so their values are not reproducible under `aic test`.
+- `secure_bytes(0)` is empty; a negative count is `Err(InvalidInput)`;
+  `Err(Internal)` means the result could not be allocated.
+- `secure_int()` is uniform over every `Int` value, negative values included.
+- `secure_range(a, b)` is uniform over `[a, b)` with no modulo bias (draws
+  from the incomplete last block of 2^64 are rejected); `b <= a` is
+  `Err(InvalidInput)`.
+- `std.crypto.random_bytes` reads the same source. It returns empty `Bytes` when
+  the source fails; use `secure_bytes` to see the error.
+
+### Runtime Behavior (pseudo-random functions)
 
 - Seeded runs are deterministic for reproducible workflows.
 - `random_range(a, a)` returns `a`.
@@ -251,7 +280,8 @@ fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }
 
 ### Example
 
-- `examples/io/retry_with_jitter.aic`
+- `examples/io/retry_with_jitter.aic` (pseudo-random jitter)
+- `examples/crypto/secure_token.aic` (secure token and dice roll)
 
 ## `std.retry` (`effects { time, rand }` for `retry`, `effects { time }` for `with_timeout`)
 

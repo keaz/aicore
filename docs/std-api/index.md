@@ -185,6 +185,8 @@ fn main() -> Result[String, FsError] effects { fs } capabilities { fs } {
 ## Related docs
 
 - `docs/std-api/option-result.md`: Option/Result combinators, `?`, and why there is no `unwrap` yet
+- `docs/std-api/args.md`: `std.args` command-line flags, positionals and help text
+- `docs/std-api/testing.md`: `std.testing` assertions and their failure report
 - `docs/data-bytes.md`
 - `docs/std-api/tls.md`
 - `docs/std-api/machine-readable.md`

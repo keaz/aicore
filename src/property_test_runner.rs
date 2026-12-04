@@ -183,11 +183,17 @@ pub fn run_property_tests(
             report.failed += 1;
         }
 
+        let assertion = if passed {
+            None
+        } else {
+            crate::test_harness::parse_assertion_failure(&details)
+        };
         report.cases.push(HarnessCase {
             category: PROPERTY_CATEGORY.to_string(),
             file: format!("{}::{}", case.file.to_string_lossy(), case.name),
             passed,
             details,
+            assertion,
         });
     }
 
@@ -890,7 +896,14 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
     let with_io_import = ensure_import(&with_effects, "import std.io;");
     let with_env_import = ensure_import(&with_io_import, "import std.env;");
     let with_json_import = ensure_import(&with_env_import, "import std.json;");
-    let rewritten = rewrite_assert_calls(&with_json_import);
+    // A file that imports `std.testing` uses its assertions (see
+    // `attr_test_runner::imports_std_testing`).
+    let uses_std_testing = crate::attr_test_runner::imports_std_testing(&with_json_import);
+    let (rewritten, helpers) = if uses_std_testing {
+        (with_json_import, "")
+    } else {
+        (rewrite_assert_calls(&with_json_import), ASSERT_HELPERS)
+    };
     let stem = sanitize_identifier(&case.name);
     let struct_name = format!("PropertyArgs{stem}");
     let run_name = format!("property_run_{}", stem.to_ascii_lowercase());
@@ -913,7 +926,7 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
     Ok(format!(
         "{}\n{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
         rewritten,
-        ASSERT_HELPERS,
+        helpers,
         struct_name,
         struct_fields,
         exec_name,

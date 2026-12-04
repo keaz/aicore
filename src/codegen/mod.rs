@@ -1643,6 +1643,30 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_rand_secure_bytes_intrinsic",
+        runtime_symbol: "aic_rt_rand_secure_bytes",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int"],
+            ret: "Result[Bytes, RandError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_rand_secure_int_intrinsic",
+        runtime_symbol: "aic_rt_rand_secure_int",
+        signatures: &[IntrinsicSignatureShape {
+            params: &[],
+            ret: "Result[Int, RandError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_rand_secure_range_intrinsic",
+        runtime_symbol: "aic_rt_rand_secure_range",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Int"],
+            ret: "Result[Int, RandError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_crypto_secure_eq_intrinsic",
         runtime_symbol: "aic_rt_crypto_secure_eq",
         signatures: &[IntrinsicSignatureShape {
@@ -2513,7 +2537,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 }
                 append_link_options(&mut command, &options.link);
                 if target_is_windows(options.target_triple.as_deref()) {
-                    command.arg("-lws2_32");
+                    // bcrypt: BCryptGenRandom backs the OS random source.
+                    command.arg("-lws2_32").arg("-lbcrypt");
                 }
                 if target_is_macos(options.target_triple.as_deref()) {
                     command.arg("-Wl,-stack_size,0x4000000");

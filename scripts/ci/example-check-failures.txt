@@ -48,7 +48,6 @@ examples/e7/property_framework/properties.aic E1218 # checked by `aic test examp
 examples/e7/scaffold_examples/tests/generated_tests.aic E1218 # checked by `aic test examples/e7/scaffold_examples`
 examples/e7/task_cli_tooling/tests/generated/boundary_validate_task_index.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
 examples/e7/task_cli_tooling/tests/task_cli_tests.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
-examples/e7/test_framework/tests.aic E1218 # checked by `aic test examples/e7/test_framework`
 examples/test/mock_io.aic E1218 # `aic test` mock I/O demonstration
 examples/test/mock_isolation_violation.aic E1218 # `aic test` mock isolation failure demonstration
 examples/test/replay_failure.aic E1218 # `aic test` replay failure demonstration

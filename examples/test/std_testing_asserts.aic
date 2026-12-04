@@ -1,0 +1,22 @@
+module examples.test.std_testing_asserts;
+
+import std.string;
+import std.testing;
+
+fn slugify(title: String) -> String {
+    string.to_lower(string.replace(string.trim(title), " ", "-"))
+}
+
+#[test]
+fn test_slugify_lowercases_and_joins_words() -> () effects { panic } {
+    assert_eq(slugify("  Hello World "), "hello-world");
+    assert_eq_msg(string.char_count(slugify("A B")), 3, "two letters and a dash");
+    assert_ne(slugify("a"), slugify("b"));
+    assert(string.starts_with(slugify("Release Notes"), "release"));
+}
+
+#[test]
+#[should_panic]
+fn test_std_testing_reports_mismatches() -> () effects { panic } {
+    assert_eq_msg(slugify("Two  Spaces"), "two-spaces", "spaces are not collapsed");
+}

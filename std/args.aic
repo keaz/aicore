@@ -1,0 +1,677 @@
+/// The `std.args` module parses command-line arguments into typed flags and
+/// positional arguments, and generates the help text.
+///
+/// Declare the arguments with the builder functions, then parse:
+///
+/// ```aic
+/// import std.args;
+///
+/// fn options() -> ArgParser {
+///     let p = parser("greet", "Print a greeting.");
+///     let p = flag_bool(p, "loud", "l", "Print in upper case");
+///     let p = flag_int(p, "times", "n", "How often to greet", 1);
+///     positional(p, "name", "Who to greet")
+/// }
+/// ```
+///
+/// `parse(options(), argv)` returns `ParsedArgs`; read it with `get_bool`,
+/// `get_int`, `get_string`, `get_positional` and `rest_values`.
+///
+/// Command-line forms:
+/// - `--name value`, `--name=value`, `-s value` and `-s=value` set a flag
+///   that takes a value; the value may start with `-` (`--offset -5`).
+/// - `--name` and `-s` set a `Bool` flag; `--name=true` and `--name=false`
+///   are accepted too.
+/// - `--help` and `-h` stop parsing with `HelpRequested`; the names `help`
+///   and `h` are reserved.
+/// - `--` ends the flags: every later argument is positional.
+/// - `-` alone, and an argument that starts with `-` and a digit (`-3`), is
+///   positional.
+/// - Short flags cannot be combined (`-ab` is `UnknownFlag`), and a flag
+///   given twice keeps its last value.
+module std.args;
+
+import std.env;
+import std.map;
+import std.string;
+import std.vec;
+
+/// The type of value a flag holds.
+enum FlagKind {
+    /// A `Bool` flag: present is `true`, absent is `false`.
+    BoolFlag,
+    /// An `Int` flag with a value.
+    IntFlag,
+    /// A `String` flag with a value.
+    StringFlag,
+}
+
+/// One declared flag.
+struct FlagSpec {
+    /// Long name, used as `--name`.
+    name: String,
+    /// One-character short name, used as `-s`, or `""` for none.
+    short: String,
+    help: String,
+    kind: FlagKind,
+    /// The value when the flag is not given, as text (`"false"` for a
+    /// `Bool` flag, `""` for a required flag).
+    default_text: String,
+    required: Bool,
+}
+
+/// One declared positional argument. Declared positionals are required and
+/// are matched in declaration order.
+struct PositionalSpec {
+    name: String,
+    help: String,
+}
+
+/// A description of a program's arguments.
+struct ArgParser {
+    program: String,
+    about: String,
+    flags: Vec[FlagSpec],
+    positionals: Vec[PositionalSpec],
+    /// Name of the trailing positionals (`rest`), or `""` when extra
+    /// positionals are an error.
+    rest_name: String,
+    rest_help: String,
+}
+
+/// What went wrong while parsing or reading arguments.
+enum ArgsErrorKind {
+    /// `--help` or `-h` was given; print `help_text` and exit successfully.
+    HelpRequested,
+    /// A flag that was not declared.
+    UnknownFlag,
+    /// A flag that takes a value is the last argument.
+    MissingValue,
+    /// A value that does not fit the flag's type.
+    InvalidValue,
+    /// A required flag or positional argument is missing.
+    MissingRequired,
+    /// More positional arguments than declared, and no `rest`.
+    UnexpectedArgument,
+    /// The declarations are invalid: an empty or duplicate name, a short
+    /// name that is not one character, or the reserved `help` / `h`.
+    InvalidDeclaration,
+    /// A getter named a flag or positional that was not declared.
+    UndeclaredName,
+    /// A getter of another type than the flag's (`get_int` on a `Bool` flag).
+    WrongKind,
+}
+
+/// An argument error, with the flag or argument it concerns, the offending
+/// text when there is one, and a one-line message for the user.
+struct ArgsError {
+    kind: ArgsErrorKind,
+    name: String,
+    value: String,
+    message: String,
+}
+
+/// The result of a successful `parse`.
+struct ParsedArgs {
+    flags: Vec[FlagSpec],
+    /// Value text of every declared flag: the given value or the default.
+    values: Map[String, String],
+    /// Long names of the flags given on the command line.
+    given: Vec[String],
+    /// Values of the declared positionals, by name.
+    positional_values: Map[String, String],
+    /// Positionals after the declared ones (only with `rest`).
+    rest: Vec[String],
+}
+
+/// Start a description of `program`'s arguments; `about` is the first
+/// paragraph of the help text (`""` for none).
+fn parser(program: String, about: String) -> ArgParser {
+    ArgParser {
+        program: program,
+        about: about,
+        flags: vec.new_vec(),
+        positionals: vec.new_vec(),
+        rest_name: "",
+        rest_help: "",
+    }
+}
+
+/// `p` with `spec` appended to its flags.
+fn add_flag(p: ArgParser, spec: FlagSpec) -> ArgParser {
+    let mut next = p;
+    next.flags = vec.push(next.flags, spec);
+    next
+}
+
+/// Declare a `Bool` flag (`--name`, `-short`); it is `false` unless given.
+/// Pass `""` as `short` for no short name.
+fn flag_bool(p: ArgParser, name: String, short: String, help: String) -> ArgParser {
+    add_flag(p, FlagSpec {
+        name: name,
+        short: short,
+        help: help,
+        kind: BoolFlag,
+        default_text: "false",
+        required: false,
+    })
+}
+
+/// Declare an `Int` flag with a default value.
+fn flag_int(p: ArgParser, name: String, short: String, help: String, default_value: Int) -> ArgParser {
+    add_flag(p, FlagSpec {
+        name: name,
+        short: short,
+        help: help,
+        kind: IntFlag,
+        default_text: string.int_to_string(default_value),
+        required: false,
+    })
+}
+
+/// Declare a `String` flag with a default value.
+fn flag_string(p: ArgParser, name: String, short: String, help: String, default_value: String) -> ArgParser {
+    add_flag(p, FlagSpec {
+        name: name,
+        short: short,
+        help: help,
+        kind: StringFlag,
+        default_text: default_value,
+        required: false,
+    })
+}
+
+/// Declare an `Int` flag that must be given.
+fn required_int(p: ArgParser, name: String, short: String, help: String) -> ArgParser {
+    add_flag(p, FlagSpec {
+        name: name,
+        short: short,
+        help: help,
+        kind: IntFlag,
+        default_text: "",
+        required: true,
+    })
+}
+
+/// Declare a `String` flag that must be given.
+fn required_string(p: ArgParser, name: String, short: String, help: String) -> ArgParser {
+    add_flag(p, FlagSpec {
+        name: name,
+        short: short,
+        help: help,
+        kind: StringFlag,
+        default_text: "",
+        required: true,
+    })
+}
+
+/// Declare a required positional argument; positionals are matched in the
+/// order they are declared.
+fn positional(p: ArgParser, name: String, help: String) -> ArgParser {
+    let mut next = p;
+    next.positionals = vec.push(next.positionals, PositionalSpec { name: name, help: help });
+    next
+}
+
+/// Accept any number of positionals after the declared ones; read them with
+/// `rest_values`. Without `rest`, an extra positional is `UnexpectedArgument`.
+fn rest(p: ArgParser, name: String, help: String) -> ArgParser {
+    let mut next = p;
+    next.rest_name = name;
+    next.rest_help = help;
+    next
+}
+
+/// Build an `ArgsError`.
+fn args_error(kind: ArgsErrorKind, name: String, value: String, message: String) -> ArgsError {
+    ArgsError {
+        kind: kind,
+        name: name,
+        value: value,
+        message: message,
+    }
+}
+
+/// The flag declared with long name `name`.
+fn find_long(flags: Vec[FlagSpec], name: String) -> Option[FlagSpec] {
+    let mut index = 0;
+    while index < vec.vec_len(flags) {
+        let spec = flags[index];
+        if spec.name == name {
+            return Some(spec);
+        }
+        index = index + 1;
+    }
+    None
+}
+
+/// The flag declared with short name `short`.
+fn find_short(flags: Vec[FlagSpec], short: String) -> Option[FlagSpec] {
+    let mut index = 0;
+    while index < vec.vec_len(flags) {
+        let spec = flags[index];
+        if !string.is_empty(spec.short) && spec.short == short {
+            return Some(spec);
+        }
+        index = index + 1;
+    }
+    None
+}
+
+/// An `InvalidDeclaration` error for `name`.
+fn invalid_declaration(name: String, message: String) -> ArgsError {
+    args_error(InvalidDeclaration, name, "", message)
+}
+
+/// Check the declarations: names are non-empty and unique, short names are
+/// one character and unique, and `help` / `h` are not declared.
+fn validate(p: ArgParser) -> Result[(), ArgsError] {
+    let mut seen: Vec[String] = vec.new_vec();
+    let mut shorts: Vec[String] = vec.new_vec();
+    let mut index = 0;
+    while index < vec.vec_len(p.flags) {
+        let spec = p.flags[index];
+        if string.is_empty(spec.name) || string.starts_with(spec.name, "-") {
+            return Err(invalid_declaration(spec.name, f"flag name '{spec.name}' must be non-empty and written without dashes"));
+        }
+        if spec.name == "help" {
+            return Err(invalid_declaration(spec.name, "the flag name 'help' is reserved for --help"));
+        }
+        if vec.contains(seen, spec.name) {
+            return Err(invalid_declaration(spec.name, f"the name '{spec.name}' is declared twice"));
+        }
+        seen = vec.push(seen, spec.name);
+        if !string.is_empty(spec.short) {
+            if string.char_count(spec.short) != 1 || spec.short == "-" {
+                return Err(invalid_declaration(spec.name, f"short name '{spec.short}' of --{spec.name} must be one character"));
+            }
+            if spec.short == "h" {
+                return Err(invalid_declaration(spec.name, "the short name 'h' is reserved for -h"));
+            }
+            if vec.contains(shorts, spec.short) {
+                return Err(invalid_declaration(spec.name, f"the short name '{spec.short}' is declared twice"));
+            }
+            shorts = vec.push(shorts, spec.short);
+        }
+        index = index + 1;
+    }
+    let mut position = 0;
+    while position < vec.vec_len(p.positionals) {
+        let spec = p.positionals[position];
+        if string.is_empty(spec.name) {
+            return Err(invalid_declaration(spec.name, "positional argument names must be non-empty"));
+        }
+        if vec.contains(seen, spec.name) {
+            return Err(invalid_declaration(spec.name, f"the name '{spec.name}' is declared twice"));
+        }
+        seen = vec.push(seen, spec.name);
+        position = position + 1;
+    }
+    if !string.is_empty(p.rest_name) && vec.contains(seen, p.rest_name) {
+        return Err(invalid_declaration(p.rest_name, f"the name '{p.rest_name}' is declared twice"));
+    }
+    Ok(())
+}
+
+/// Whether `text` is one ASCII digit.
+fn is_digit(text: String) -> Bool {
+    string.contains("0123456789", text)
+}
+
+/// Whether `arg` is a flag rather than a positional value.
+fn is_flag(arg: String) -> Bool {
+    if !string.starts_with(arg, "-") || string.char_count(arg) < 2 {
+        return false;
+    }
+    let second = string.substring(arg, 1, 2);
+    !is_digit(second)
+}
+
+/// Accept `true` or `false` as the value of a `Bool` flag.
+fn parse_bool_text(spec: FlagSpec, text: String) -> Result[String, ArgsError] {
+    if text == "true" || text == "false" {
+        Ok(text)
+    } else {
+        Err(args_error(InvalidValue, spec.name, text, f"--{spec.name} expects true or false, found '{text}'"))
+    }
+}
+
+/// Check that `text` fits the type of the flag `spec`.
+fn check_value(spec: FlagSpec, text: String) -> Result[String, ArgsError] {
+    match spec.kind {
+        IntFlag => match string.parse_int(text) {
+            Ok(_) => Ok(text),
+            Err(_) => Err(args_error(InvalidValue, spec.name, text, f"--{spec.name} expects an integer, found '{text}'")),
+        },
+        _ => Ok(text),
+    }
+}
+
+/// Parse `argv` (the arguments after the program name) against `p`.
+fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError] {
+    match validate(p) {
+        Ok(_) => (),
+        Err(err) => return Err(err),
+    };
+    let mut values: Map[String, String] = map.new_map();
+    let mut flag_index = 0;
+    while flag_index < vec.vec_len(p.flags) {
+        let spec = p.flags[flag_index];
+        if !spec.required {
+            values = map.insert(values, spec.name, spec.default_text);
+        }
+        flag_index = flag_index + 1;
+    }
+
+    let mut given: Vec[String] = vec.new_vec();
+    let mut loose: Vec[String] = vec.new_vec();
+    let mut only_positionals = false;
+    let count = vec.vec_len(argv);
+    let mut index = 0;
+    while index < count {
+        let arg = argv[index];
+        index = index + 1;
+        if only_positionals || !is_flag(arg) {
+            loose = vec.push(loose, arg);
+            continue;
+        }
+        if arg == "--" {
+            only_positionals = true;
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            return Err(args_error(HelpRequested, "help", "", "help requested"));
+        }
+        let is_long = string.starts_with(arg, "--");
+        let body = if is_long {
+            string.substring(arg, 2, string.char_count(arg))
+        } else {
+            string.substring(arg, 1, string.char_count(arg))
+        };
+        let parts = match string.split_first(body, "=") {
+            Some(pair) => pair,
+            None => vec.vec_of(body),
+        };
+        let key = parts[0];
+        let has_inline = vec.vec_len(parts) > 1;
+        let inline = if has_inline { parts[1] } else { "" };
+        let found: Option[FlagSpec] = if is_long {
+            find_long(p.flags, key)
+        } else if string.char_count(key) == 1 {
+            find_short(p.flags, key)
+        } else {
+            None
+        };
+        let spec = match found {
+            Some(spec) => spec,
+            None => return Err(args_error(UnknownFlag, arg, "", f"unknown flag '{arg}'")),
+        };
+        let checked: Result[String, ArgsError] = match spec.kind {
+            BoolFlag => if has_inline {
+                parse_bool_text(spec, inline)
+            } else {
+                Ok("true")
+            },
+            _ => if has_inline {
+                check_value(spec, inline)
+            } else if index < count {
+                let next = argv[index];
+                index = index + 1;
+                check_value(spec, next)
+            } else {
+                Err(args_error(MissingValue, spec.name, "", f"--{spec.name} needs a value"))
+            },
+        };
+        let text = match checked {
+            Ok(text) => text,
+            Err(err) => return Err(err),
+        };
+        values = map.insert(values, spec.name, text);
+        if !vec.contains(given, spec.name) {
+            given = vec.push(given, spec.name);
+        }
+    }
+
+    let mut required_index = 0;
+    while required_index < vec.vec_len(p.flags) {
+        let spec = p.flags[required_index];
+        if spec.required && !vec.contains(given, spec.name) {
+            return Err(args_error(MissingRequired, spec.name, "", f"missing required flag --{spec.name}"));
+        }
+        required_index = required_index + 1;
+    }
+
+    let declared = vec.vec_len(p.positionals);
+    let mut positional_values: Map[String, String] = map.new_map();
+    let mut position = 0;
+    while position < declared {
+        let spec = p.positionals[position];
+        if position >= vec.vec_len(loose) {
+            return Err(args_error(MissingRequired, spec.name, "", f"missing argument <{spec.name}>"));
+        }
+        positional_values = map.insert(positional_values, spec.name, loose[position]);
+        position = position + 1;
+    }
+    let extra = vec.slice(loose, declared, vec.vec_len(loose));
+    if vec.vec_len(extra) > 0 && string.is_empty(p.rest_name) {
+        let first = extra[0];
+        return Err(args_error(UnexpectedArgument, first, first, f"unexpected argument '{first}'"));
+    }
+
+    Ok(ParsedArgs {
+        flags: p.flags,
+        values: values,
+        given: given,
+        positional_values: positional_values,
+        rest: extra,
+    })
+}
+
+/// Parse the program's own command line (`std.env.args()` without the
+/// program name).
+fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } {
+    let all = env.args();
+    let argv = if vec.vec_len(all) > 0 {
+        vec.slice(all, 1, vec.vec_len(all))
+    } else {
+        all
+    };
+    parse(p, argv)
+}
+
+/// The value text of flag `name`, checking that the flag is declared
+/// with the type `kind` (named `kind_name` in the error).
+fn flag_text(a: ParsedArgs, name: String, kind: FlagKind, kind_name: String) -> Result[String, ArgsError] {
+    let spec = match find_long(a.flags, name) {
+        Some(spec) => spec,
+        None => return Err(args_error(UndeclaredName, name, "", f"no flag named --{name} was declared")),
+    };
+    let actual = type_name(spec.kind);
+    if actual != kind_name {
+        return Err(args_error(WrongKind, name, "", f"--{name} is a {actual} flag, not {kind_name}"));
+    }
+    match map.get(a.values, name) {
+        Some(text) => Ok(text),
+        None => Err(args_error(MissingRequired, name, "", f"missing required flag --{name}")),
+    }
+}
+
+/// The value of a `Bool` flag.
+fn get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError] {
+    match flag_text(a, name, BoolFlag, "Bool") {
+        Ok(text) => Ok(text == "true"),
+        Err(err) => Err(err),
+    }
+}
+
+/// The value of an `Int` flag.
+fn get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError] {
+    match flag_text(a, name, IntFlag, "Int") {
+        Ok(text) => match string.parse_int(text) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(args_error(InvalidValue, name, text, f"--{name} expects an integer, found '{text}'")),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+/// The value of a `String` flag.
+fn get_string(a: ParsedArgs, name: String) -> Result[String, ArgsError] {
+    flag_text(a, name, StringFlag, "String")
+}
+
+/// Whether the flag was given on the command line (rather than defaulted).
+fn is_given(a: ParsedArgs, name: String) -> Bool {
+    vec.contains(a.given, name)
+}
+
+/// The value of a declared positional argument.
+fn get_positional(a: ParsedArgs, name: String) -> Result[String, ArgsError] {
+    match map.get(a.positional_values, name) {
+        Some(value) => Ok(value),
+        None => Err(args_error(UndeclaredName, name, "", f"no positional argument named <{name}> was declared")),
+    }
+}
+
+/// The positionals after the declared ones (empty without `rest`).
+fn rest_values(a: ParsedArgs) -> Vec[String] {
+    a.rest
+}
+
+/// The type name of a flag kind: `Bool`, `Int` or `String`.
+fn type_name(kind: FlagKind) -> String {
+    match kind {
+        BoolFlag => "Bool",
+        IntFlag => "Int",
+        StringFlag => "String",
+    }
+}
+
+/// The value placeholder shown in the help text: ` <int>`, ` <string>`, or
+/// nothing for a `Bool` flag.
+fn value_label(kind: FlagKind) -> String {
+    match kind {
+        BoolFlag => "",
+        IntFlag => " <int>",
+        StringFlag => " <string>",
+    }
+}
+
+/// The usage line: `usage: <program> [options] <a> <b> [rest...]`.
+fn usage_line(p: ArgParser) -> String {
+    let mut line = f"usage: {p.program} [options]";
+    let mut index = 0;
+    while index < vec.vec_len(p.positionals) {
+        let spec = p.positionals[index];
+        line = line + f" <{spec.name}>";
+        index = index + 1;
+    }
+    if !string.is_empty(p.rest_name) {
+        line = line + f" [{p.rest_name}...]";
+    }
+    line
+}
+
+/// `text` padded with spaces to `width` characters.
+fn pad(text: String, width: Int) -> String {
+    let missing = width - string.char_count(text);
+    if missing > 0 {
+        text + string.repeat(" ", missing)
+    } else {
+        text
+    }
+}
+
+/// The left column of a flag's help line: `-s, --name <type>`.
+fn flag_left(spec: FlagSpec) -> String {
+    let short = if string.is_empty(spec.short) {
+        "    "
+    } else {
+        f"-{spec.short}, "
+    };
+    short + f"--{spec.name}" + value_label(spec.kind)
+}
+
+/// The note after a flag's help: its default or `(required)`.
+fn flag_note(spec: FlagSpec) -> String {
+    if spec.required {
+        " (required)"
+    } else {
+        match spec.kind {
+            BoolFlag => "",
+            IntFlag => f" (default: {spec.default_text})",
+            StringFlag => if string.is_empty(spec.default_text) {
+                ""
+            } else {
+                f" (default: \"{spec.default_text}\")"
+            },
+        }
+    }
+}
+
+/// The help text: the usage line, the `about` paragraph, the arguments and
+/// the options, with their help aligned in one column.
+fn help_text(p: ArgParser) -> String {
+    let mut lefts: Vec[String] = vec.new_vec();
+    let mut index = 0;
+    while index < vec.vec_len(p.positionals) {
+        let spec = p.positionals[index];
+        lefts = vec.push(lefts, f"<{spec.name}>");
+        index = index + 1;
+    }
+    if !string.is_empty(p.rest_name) {
+        lefts = vec.push(lefts, f"[{p.rest_name}...]");
+    }
+    index = 0;
+    while index < vec.vec_len(p.flags) {
+        lefts = vec.push(lefts, flag_left(p.flags[index]));
+        index = index + 1;
+    }
+    let help_left = "-h, --help";
+    let mut width = string.char_count(help_left);
+    index = 0;
+    while index < vec.vec_len(lefts) {
+        let size = string.char_count(lefts[index]);
+        if size > width {
+            width = size;
+        }
+        index = index + 1;
+    }
+    width = width + 2;
+
+    let mut text = usage_line(p) + "\n";
+    if !string.is_empty(p.about) {
+        text = text + "\n" + p.about + "\n";
+    }
+    let declared = vec.vec_len(p.positionals);
+    if declared > 0 || !string.is_empty(p.rest_name) {
+        text = text + "\narguments:\n";
+        index = 0;
+        while index < declared {
+            let spec = p.positionals[index];
+            text = text + "  " + pad(lefts[index], width) + spec.help + "\n";
+            index = index + 1;
+        }
+        if !string.is_empty(p.rest_name) {
+            text = text + "  " + pad(lefts[declared], width) + p.rest_help + "\n";
+        }
+    }
+    text = text + "\noptions:\n";
+    let first_flag = if string.is_empty(p.rest_name) { declared } else { declared + 1 };
+    index = 0;
+    while index < vec.vec_len(p.flags) {
+        let spec = p.flags[index];
+        text = text + "  " + pad(lefts[first_flag + index], width) + spec.help + flag_note(spec) + "\n";
+        index = index + 1;
+    }
+    text + "  " + pad(help_left, width) + "Print this help\n"
+}
+
+/// The text to print for a parse error: the message, the usage line, and a
+/// pointer to `--help`. For `HelpRequested` it is the help text.
+fn error_text(p: ArgParser, err: ArgsError) -> String {
+    match err.kind {
+        HelpRequested => help_text(p),
+        _ => f"error: {err.message}\n" + usage_line(p) + f"\nrun '{p.program} --help' for more information\n",
+    }
+}

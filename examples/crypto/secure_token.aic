@@ -1,0 +1,39 @@
+module examples.crypto.secure_token;
+
+import std.bytes;
+import std.crypto;
+import std.io;
+import std.rand;
+import std.string;
+
+fn token(byte_count: Int) -> Result[String, RandError] effects { rand } capabilities { rand } {
+    let raw = secure_bytes(byte_count)?;
+    Ok(crypto.hex_encode(raw))
+}
+
+fn main() -> Int effects { io, rand } capabilities { io, rand } {
+    let session = match token(32) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    let other = match token(32) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    let die = match secure_range(1, 7) {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    let rejected = match secure_range(3, 3) {
+        Ok(_) => false,
+        Err(InvalidInput) => true,
+        Err(_) => false,
+    };
+    let ok = string.len(session) == 64 && session != other && die >= 1 && die <= 6 && rejected;
+    print_str(if ok {
+        "secure token ok\n"
+    } else {
+        "secure token failed\n"
+    });
+    0
+}

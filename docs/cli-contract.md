@@ -278,6 +278,17 @@ Replay contract:
 - Replay artifacts are written to `.aic-replay/<replay_id>.json`.
 - `aic test --replay <id-or-artifact>` re-runs with captured deterministic context.
 
+Assertion contract:
+
+- Each case in `aic test --json` has `category`, `file`, `passed` and `details`.
+- A failed attribute or property test whose output holds a `std.testing`
+  report also has an `assertion` object: `assertion` (`assert`, `assert_eq`,
+  `assert_ne` or `fail`) and, when present in the report, `left`, `right` and
+  `message`. Passed cases and other failures have no `assertion` field.
+- A test file that imports `std.testing` runs its assertions from that module;
+  other test files keep the runner's built-in `assert` / `assert_eq` /
+  `assert_ne` helpers. See `docs/std-api/testing.md`.
+
 Workspace note:
 
 - `aic build <workspace-root>` keeps existing workspace artifact behavior.

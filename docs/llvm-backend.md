@@ -295,6 +295,11 @@ Runtime panic output includes location when available, for example:
 
 - `AICore panic at 4:11: <message>`
 
+The location is a line and column of the entry file, so it is only passed for
+panics inside functions of the entry file. A panic inside a function of another
+module (std, or another file of the package) passes `0, 0` and prints
+`AICore panic: <message>`; `std.testing` assertions report this way.
+
 ## Debug Metadata Mode (E5-T6)
 
 Use `--debug-info` on `aic build` to enable debug metadata emission and `clang -g` compilation.

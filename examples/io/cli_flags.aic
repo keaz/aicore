@@ -1,0 +1,55 @@
+module examples.io.cli_flags;
+
+import std.args;
+import std.io;
+import std.string;
+
+fn options() -> ArgParser {
+    let p = parser("cli_flags", "Repeat a word, optionally in upper case.");
+    let p = flag_bool(p, "upper", "u", "Print in upper case");
+    let p = flag_int(p, "times", "n", "How often to repeat the word", 2);
+    let p = flag_string(p, "word", "w", "The word to repeat", "hi");
+    rest(p, "extra", "More words to append")
+}
+
+fn render(a: ParsedArgs) -> Result[String, ArgsError] {
+    let upper = get_bool(a, "upper")?;
+    let times = get_int(a, "times")?;
+    let word = get_string(a, "word")?;
+    let words = string.join(rest_values(a), " ");
+    let base = string.repeat(word, times);
+    let line = if string.is_empty(words) {
+        base
+    } else {
+        base + " " + words
+    };
+    Ok(if upper {
+        string.to_upper(line)
+    } else {
+        line
+    })
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let p = options();
+    let parsed: Result[String, ArgsError] = match parse_env(p) {
+        Ok(a) => render(a),
+        Err(err) => Err(err),
+    };
+    match parsed {
+        Ok(line) => {
+            print_str(line + "\n");
+            0
+        },
+        Err(err) => match err.kind {
+            HelpRequested => {
+                print_str(help_text(p));
+                0
+            },
+            _ => {
+                eprint_str(error_text(p, err));
+                2
+            },
+        },
+    }
+}

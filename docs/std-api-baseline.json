@@ -2,6 +2,216 @@
   "schema_version": 1,
   "symbols": [
     {
+      "module": "std.args",
+      "kind": "enum",
+      "signature": "ArgsErrorKind { HelpRequested, UnknownFlag, MissingValue, InvalidValue, MissingRequired, UnexpectedArgument, InvalidDeclaration, UndeclaredName, WrongKind }"
+    },
+    {
+      "module": "std.args",
+      "kind": "enum",
+      "signature": "FlagKind { BoolFlag, IntFlag, StringFlag }"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "add_flag(p: ArgParser, spec: FlagSpec) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "args_error(kind: ArgsErrorKind, name: String, value: String, message: String) -> ArgsError"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "check_value(spec: FlagSpec, text: String) -> Result[String, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "error_text(p: ArgParser, err: ArgsError) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "find_long(flags: Vec[FlagSpec], name: String) -> Option[FlagSpec]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "find_short(flags: Vec[FlagSpec], short: String) -> Option[FlagSpec]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_bool(p: ArgParser, name: String, short: String, help: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_int(p: ArgParser, name: String, short: String, help: String, default_value: Int) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_left(spec: FlagSpec) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_note(spec: FlagSpec) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_string(p: ArgParser, name: String, short: String, help: String, default_value: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "flag_text(a: ParsedArgs, name: String, kind: FlagKind, kind_name: String) -> Result[String, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "get_positional(a: ParsedArgs, name: String) -> Result[String, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "get_string(a: ParsedArgs, name: String) -> Result[String, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "help_text(p: ArgParser) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "invalid_declaration(name: String, message: String) -> ArgsError"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "is_digit(text: String) -> Bool"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "is_flag(arg: String) -> Bool"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "is_given(a: ParsedArgs, name: String) -> Bool"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "pad(text: String, width: Int) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "parse_bool_text(spec: FlagSpec, text: String) -> Result[String, ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env }"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "parser(program: String, about: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "positional(p: ArgParser, name: String, help: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "required_int(p: ArgParser, name: String, short: String, help: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "required_string(p: ArgParser, name: String, short: String, help: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "rest(p: ArgParser, name: String, help: String) -> ArgParser"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "rest_values(a: ParsedArgs) -> Vec[String]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "type_name(kind: FlagKind) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "usage_line(p: ArgParser) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "validate(p: ArgParser) -> Result[(), ArgsError]"
+    },
+    {
+      "module": "std.args",
+      "kind": "fn",
+      "signature": "value_label(kind: FlagKind) -> String"
+    },
+    {
+      "module": "std.args",
+      "kind": "struct",
+      "signature": "ArgParser { program: String, about: String, flags: Vec[FlagSpec], positionals: Vec[PositionalSpec], rest_name: String, rest_help: String }"
+    },
+    {
+      "module": "std.args",
+      "kind": "struct",
+      "signature": "ArgsError { kind: ArgsErrorKind, name: String, value: String, message: String }"
+    },
+    {
+      "module": "std.args",
+      "kind": "struct",
+      "signature": "FlagSpec { name: String, short: String, help: String, kind: FlagKind, default_text: String, required: Bool }"
+    },
+    {
+      "module": "std.args",
+      "kind": "struct",
+      "signature": "ParsedArgs { flags: Vec[FlagSpec], values: Map[String, String], given: Vec[String], positional_values: Map[String, String], rest: Vec[String] }"
+    },
+    {
+      "module": "std.args",
+      "kind": "struct",
+      "signature": "PositionalSpec { name: String, help: String }"
+    },
+    {
       "module": "std.buffer",
       "kind": "enum",
       "signature": "BufferError { Underflow, Overflow, InvalidUtf8, InvalidInput }"
@@ -6019,6 +6229,11 @@
     {
       "module": "std.pool",
       "kind": "fn",
+      "signature": "pool_state_reclaim[T](state: PoolState[T], lease: Int, destroy: Fn[T, ()]) -> PoolState[T]"
+    },
+    {
+      "module": "std.pool",
+      "kind": "fn",
       "signature": "pool_state_release[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]"
     },
     {
@@ -6298,6 +6513,11 @@
     },
     {
       "module": "std.rand",
+      "kind": "enum",
+      "signature": "RandError { InvalidInput, Unavailable, Internal }"
+    },
+    {
+      "module": "std.rand",
       "kind": "fn",
       "signature": "aic_rand_int_intrinsic() -> Int effects { rand }"
     },
@@ -6305,6 +6525,21 @@
       "module": "std.rand",
       "kind": "fn",
       "signature": "aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "aic_rand_secure_bytes_intrinsic(count: Int) -> Result[Bytes, RandError] effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "aic_rand_secure_int_intrinsic() -> Result[Int, RandError] effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }"
     },
     {
       "module": "std.rand",
@@ -6325,6 +6560,21 @@
       "module": "std.rand",
       "kind": "fn",
       "signature": "random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "secure_int() -> Result[Int, RandError] effects { rand }"
+    },
+    {
+      "module": "std.rand",
+      "kind": "fn",
+      "signature": "secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }"
     },
     {
       "module": "std.rand",
@@ -7065,6 +7315,151 @@
       "module": "std.string",
       "kind": "struct",
       "signature": "Bytes { data: String }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert(condition: Bool) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert_msg(condition: Bool, message: String) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "assertion_report(assertion: String, has_values: Bool, left: String, right: String, message: String) -> String"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "escape_text(text: String) -> String"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "fail(message: String) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Bool];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Char];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Float32];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Float64];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Float];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[ISize];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int128];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int16];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int32];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int64];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int8];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[Int];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[String];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[UInt128];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[UInt16];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[UInt32];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[UInt64];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[UInt8];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "AssertValue[USize];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "trait",
+      "signature": "AssertValue[T];"
     },
     {
       "module": "std.time",

@@ -1,0 +1,249 @@
+/// The `std.testing` module provides assertions for tests: `assert`,
+/// `assert_eq`, `assert_ne`, their `_msg` forms with a message, and `fail`.
+///
+/// A failed assertion panics (effect `panic`) with a structured report. The
+/// first line names the assertion; each further line is `  <field>: <value>`:
+///
+/// ```text
+/// assertion failed: assert_eq
+///   left: 3
+///   right: 4
+///   message: totals differ
+/// ```
+///
+/// `left` and `right` are present for `assert_eq` and `assert_ne`; `message`
+/// is present when a non-empty message was given. Strings are shown in double
+/// quotes and characters in single quotes, with `\`, `"`, `'`, newline,
+/// carriage return and tab escaped, so every field stays on one line.
+///
+/// `assert_eq` and `assert_ne` take any type that supports `==`: the integer
+/// and float types, `Bool`, `Char` and `String`. Compare other values field by
+/// field, or test a `match` with `assert`.
+///
+/// ## Example
+/// ```aic
+/// import std.testing;
+///
+/// fn check_sum() -> () effects { panic } {
+///     assert_eq(1 + 2, 3);
+///     assert_ne_msg("a", "b", "names must differ");
+/// }
+/// ```
+module std.testing;
+
+import std.io;
+import std.string;
+
+/// Values an assertion can print. Every type that supports `==` has an
+/// implementation here.
+trait AssertValue[T] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: T) -> String;
+}
+
+impl AssertValue[Int] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int8] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int8) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int16] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int16) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Int128] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Int128) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt8] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt8) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt16] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt16) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[UInt128] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: UInt128) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[ISize] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: ISize) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Float] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Float) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Float32] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Float32) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Float64] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Float64) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Bool] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Bool) -> String {
+        f"{self}"
+    }
+}
+
+impl AssertValue[Char] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: Char) -> String {
+        "'" + string.replace(escape_text(f"{self}"), "'", "\\'") + "'"
+    }
+}
+
+impl AssertValue[String] {
+    /// The value as an assertion report shows it.
+    fn assert_text(self: String) -> String {
+        "\"" + string.replace(escape_text(self), "\"", "\\\"") + "\""
+    }
+}
+
+/// Escape `\`, newline, carriage return and tab so a value fits on one
+/// report line. Quotes are escaped by the `String` and `Char` printers.
+fn escape_text(text: String) -> String {
+    let slashes = string.replace(text, "\\", "\\\\");
+    let newlines = string.replace(string.replace(slashes, "\n", "\\n"), "\r", "\\r");
+    string.replace(newlines, "\t", "\\t")
+}
+
+/// The report of a failed assertion, as printed by the assertions:
+/// `assertion failed: <assertion>`, then `  left: ..` and `  right: ..` when
+/// `has_values`, then `  message: ..` when `message` is not empty.
+fn assertion_report(assertion: String, has_values: Bool, left: String, right: String, message: String) -> String {
+    let head = f"assertion failed: {assertion}";
+    let values = if has_values {
+        f"\n  left: {left}\n  right: {right}"
+    } else {
+        ""
+    };
+    let shown = escape_text(message);
+    let note = if string.is_empty(message) {
+        ""
+    } else {
+        f"\n  message: {shown}"
+    };
+    head + values + note
+}
+
+/// Panic with a structured report unless `condition` is true.
+fn assert(condition: Bool) -> () effects { panic } {
+    if !condition {
+        panic(assertion_report("assert", false, "", "", ""));
+    }
+}
+
+/// Like `assert`, with `message` in the report.
+fn assert_msg(condition: Bool, message: String) -> () effects { panic } {
+    if !condition {
+        panic(assertion_report("assert", false, "", "", message));
+    }
+}
+
+/// Panic with a report showing both values unless `left == right`.
+fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic } {
+    if left != right {
+        panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), ""));
+    }
+}
+
+/// Like `assert_eq`, with `message` in the report.
+fn assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
+    if left != right {
+        panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), message));
+    }
+}
+
+/// Panic with a report showing both values when `left == right`.
+fn assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic } {
+    if left == right {
+        panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), ""));
+    }
+}
+
+/// Like `assert_ne`, with `message` in the report.
+fn assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
+    if left == right {
+        panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), message));
+    }
+}
+
+/// Fail unconditionally, for a branch a test must not reach.
+fn fail(message: String) -> () effects { panic } {
+    panic(assertion_report("fail", false, "", "", message));
+}

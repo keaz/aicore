@@ -147,11 +147,17 @@ pub fn run_attribute_tests(
             report.failed += 1;
         }
 
+        let assertion = if passed {
+            None
+        } else {
+            crate::test_harness::parse_assertion_failure(&details)
+        };
         report.cases.push(HarnessCase {
             category: ATTRIBUTE_CATEGORY.to_string(),
             file: format!("{}::{}", case.file.to_string_lossy(), case.name),
             passed,
             details,
+            assertion,
         });
     }
 
@@ -352,12 +358,26 @@ fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<St
 
     let patched = add_io_effect_to_test_fns(&stripped, &test_names)?;
     let with_import = ensure_std_io_import(&patched);
-    let rewritten = rewrite_assert_calls(&with_import);
+    let (body, helpers) = if imports_std_testing(&with_import) {
+        (with_import, "")
+    } else {
+        (rewrite_assert_calls(&with_import), ASSERT_HELPERS)
+    };
 
     Ok(format!(
         "{}\n{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
-        rewritten, ASSERT_HELPERS, test_name
+        body, helpers, test_name
     ))
+}
+
+/// Whether a test file imports `std.testing`. Its `assert`, `assert_eq` and
+/// `assert_ne` then come from that module, which prints structured reports,
+/// so the runner neither renames the calls nor injects its own helpers.
+pub(crate) fn imports_std_testing(source: &str) -> bool {
+    source.lines().any(|line| {
+        let line = line.trim();
+        line == "import std.testing;" || line.starts_with("import std.testing ")
+    })
 }
 
 fn strip_test_attributes(source: &str) -> String {

@@ -4,19 +4,38 @@ Use `aic test` to run fixture categories plus source-local attribute/property te
 
 ## Attribute tests
 
+Import `std.testing` for `assert`, `assert_eq`, `assert_ne`, their `_msg`
+forms and `fail`. Declare `effects { panic }` so the file also passes
+`aic check`:
+
 ```aic
+import std.testing;
+
 #[test]
-fn test_addition() -> () {
+fn test_addition() -> () effects { panic } {
     assert_eq(1 + 1, 2);
     assert(true);
 }
 
 #[test]
 #[should_panic]
-fn test_division_by_zero() -> () {
+fn test_division_by_zero() -> () effects { panic } {
     assert_eq(1, 2);
 }
 ```
+
+A failed `std.testing` assertion prints a structured report, and
+`aic test --json` copies its fields into the case's `assertion` object:
+
+```text
+AICore panic: assertion failed: assert_eq
+  left: 1
+  right: 2
+```
+
+See `docs/std-api/testing.md`. Files that do not import `std.testing` still
+get the runner's built-in `assert` / `assert_eq` / `assert_ne` (no values in
+the report, and `aic check` reports `E1218` for them).
 
 ## Property tests
 
@@ -63,6 +82,7 @@ fn test_mock_reader() -> () effects { io } {
 cargo run --quiet --bin aic -- test examples/e7/test_framework --json
 cargo run --quiet --bin aic -- test examples/e7/property_framework --seed 123 --json
 cargo run --quiet --bin aic -- test examples/test --seed 123 --json
+cargo run --quiet --bin aic -- test examples/test --filter std_testing --json
 ```
 
 ## Run filtered subset
