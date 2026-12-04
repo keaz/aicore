@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Pattern Matching](./pattern-matching.md)
 
-This page documents generic syntax and inference/coherence behavior from resolver and type checker passes.
+This page documents generic syntax and inference/coherence behavior. Impl coherence is checked in `src/resolver.rs`, bounds and inference in `src/typecheck.rs`, and instantiation names come from `src/mangle.rs`.
 
 ## Grammar
 
@@ -26,7 +26,7 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 
 ## Semantics and Rules
 
-- Generic parameters are supported on functions, structs, enums, and traits.
+- Generic parameters are supported on functions, structs, enums, and traits. Bounds are checked only on function and method parameters: a bound written on a struct or enum parameter (`struct S[T: Show]`) is parsed but not checked yet, so an unknown trait or a type without the impl is accepted there.
 - Type arguments use square-bracket syntax (`Name[T]`).
 - Generic method declarations are supported inside both inherent impl blocks and trait impl blocks.
 - Function and trait-method declarations support `where` clauses, and inline bounds are equivalent to the same constraints written in `where`.
@@ -38,21 +38,61 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
   - an argument is checked against its parameter type with the callee's generic parameters replaced by what is already known, never by the callee's type-variable names
   - a generic struct literal or generic call used directly as an argument is inferred from its own fields or arguments (`unbox(Box { value: 41 })`)
   - an argument whose type is still incomplete after all arguments were checked is checked again once the sibling arguments have fixed the bindings, so generic constructors need no annotation: `vec.push(vec.new_vec(), 5)` is `Vec[Int]`
-- If generic inference is incomplete, checker reports inference failure and requests stronger type context.
+- If generic inference is incomplete, checker reports inference failure and requests stronger type context (`E1204` for a `let`, `E1212` for a call).
+- Known gap: a `let` whose generic type is fixed only by a later statement passes `aic check` but fails `aic build`. `let v = vec.new_vec(); let w = vec.push(v, 42);` is accepted by the checker, and code generation reports `E5012` and `E5001`. Annotate the binding (`let v: Vec[Int] = vec.new_vec();`) or pass the constructor directly (`vec.push(vec.new_vec(), 42)`). A generic call whose result is discarded and whose type parameter nothing fixes (`mk();` for `fn mk[T]() -> Option[T]`) has the same gap (`E5012` in `aic build`).
 - Explicit type arguments: `f::[Int](x)`, `pair::[Int, Bool](1, true)`, `vec.new_vec::[Int]()`, `x.map_or::[Int, Int](0, f)`, `Some::[Int](5)`, `Ok::[Int, String](1)`, `Filled::[Int](5)`. They give the callee's generic parameters in declaration order (for a method, all of the method's generic parameters, including the ones its receiver fixes) and take precedence over inference, so arguments are checked against them (`E1214` on a mismatch). A wrong count, type arguments on a non-generic callee, on trait-bound or built-in methods, an empty list, or `::[..]` without call arguments is `E1312`. `::[` is used instead of `f[Int](x)` because `f[Int]` already means indexing.
 - Trait bounds on generic params are validated:
-  - bound traits must exist
-  - bound arity must match current bound syntax model
-  - concrete substitutions must have matching `impl Trait[ConcreteType];`
-- Resolver enforces impl coherence for identical `(trait, type-argument tuple)` combinations.
-- Inherent impl targets are named types (`struct` or `enum`) and can expose generic behavior through method-level generics.
+  - bound traits must exist (`E1259`)
+  - a bound `T: Show` needs a trait with exactly one type parameter, which stands for the implementing type: `trait Show[T] { fn show(self: T) -> Int; }` (`E1259` for other arities). A trait without type parameters, the kind `dyn` needs, cannot be a bound, and a trait with a type parameter cannot be used as `dyn` (`E1370`)
+  - concrete substitutions must have matching `impl Trait[ConcreteType];` (`E1258`)
+- Known gap: a trait method call on a bounded value (`x.show()`) type-checks only when the function's type parameter has the same name as the trait's type parameter. With `trait Show[T]`, `fn f[T: Show](x: T)` works, but `fn f[X: Show](x: X)` fails with `E1214` (`receiver for 'Show::show' expected 'T', found 'X'`). For the same reason one function cannot call `show` on two different type parameters bounded by `Show`.
+- Resolver enforces impl coherence for identical `(trait, type-argument tuple)` combinations (`E1105`).
+- Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise) and can expose generic behavior through method-level generics: `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`.
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
-- Traits do not support associated types (`E1084`), associated constants (`E1085`) or default method bodies (`E1098`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`) and implement every method body in the `impl` block.
+- Traits do not support associated types (`E1084`), associated constants (`E1085`) or default method bodies (`E1098`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`) and implement every method body in the `impl` block. Default bodies are roadmap Wave 4, item 4.2 ([#477](https://github.com/keaz/aicore/issues/477)); associated types and constants are item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
 - Built-in constructor behavior participates in generic inference:
   - `Some(v)` => `Option[T]`
   - `None` => `Option[<?>]` until constrained
   - `Ok(v)` / `Err(e)` => `Result[T, E]` forms with partial inference until constrained
-- Generic function values cannot be used as first-class values without specialization.
+- Generic function values cannot be used as first-class values without specialization (`E1282`): `let f: Fn(Int) -> Int = id;` fails for `fn id[T](x: T) -> T`. Wrap the call in a closure with concrete types: `|x: Int| -> Int { id(x) }`.
 - Concrete generic instantiations are recorded in IR metadata (`generic_instantiations`) with deterministic mangled keys.
-- Generic functions that share a bare name across modules (a user `first[T]` and std `first[T]`) are recorded as separate instantiations; their mangled keys include the function symbol (`fn_first__s<symbol>_Int`).
-- Mangling collisions for distinct instantiations are rejected.
+- Mangled keys escape each component and join the type arguments with `_S`: `pair[Int, Bool]` is `fn_pair_SInt_SBool`. Generic functions that share a bare name across modules (a user `first[T]` and a `first[T]` in another module) are recorded as separate instantiations; their keys include the function symbol as `#<symbol>`, escaped as `_x23_` (`fn_first_x23_1_SInt`).
+- Mangling is injective, so distinct instantiations never share a name. `E1255` (mangling collision) remains only as an internal backstop.
+
+## Example
+
+A bound trait takes the implementing type as its type parameter, and the bounded function parameter uses the same name (`T`):
+
+```aic
+import std.vec;
+
+trait Score[T] {
+    fn score(self: T) -> Int;
+}
+
+struct Meter { value: Int }
+
+impl Score[Meter] {
+    fn score(self: Meter) -> Int { self.value }
+}
+
+impl Score[Int] {
+    fn score(self: Int) -> Int { self }
+}
+
+struct Box[T] { value: T }
+
+fn unbox[T](b: Box[T]) -> T { b.value }
+
+fn eval[T: Score](x: T) -> Int { x.score() }
+
+fn eval_where[T](x: T) -> Int where T: Score { x.score() + 1 }
+
+fn pair[A, B](a: A, b: B) -> (A, B) { (a, b) }
+
+fn main() -> Int {
+    let items = vec.push(vec.new_vec(), 5);
+    let p = pair::[Int, Bool](1, true);
+    eval(Meter { value: 41 }) + eval_where(unbox(Box { value: 2 })) + vec.vec_len(items) + p.0
+}
+```

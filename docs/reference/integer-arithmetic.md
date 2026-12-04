@@ -6,6 +6,10 @@ Integer arithmetic in AICore never wraps silently. An operation whose exact
 result does not fit its type stops the program with a structured panic, unless
 the code asks for another overflow policy with a method.
 
+The checks are generated in `src/codegen/generator_arith.rs`, the checks the
+compiler removes are decided in `src/codegen/overflow_facts.rs`, and the
+compile-time rules (`E1320`, `E1321`) are in `src/typecheck.rs`.
+
 ## Checked operators (the default)
 
 `+`, `-`, `*` and unary `-` on every integer type (`Int`, `Int8`..`Int128`,
@@ -24,8 +28,11 @@ The panic message has the form
 `integer_overflow{op:<add|sub|mul|neg>,type:<T>}: <T> <addition|subtraction|multiplication|negation> overflows`.
 It is printed as `AICore panic at <line>:<column>: <message>` on standard error,
 and the process exits with a non-zero status. Division follows the same model:
-`MIN / -1` panics with `integer_overflow{op:div,type:<T>}`, and a zero divisor
-panics with `division_by_zero` (see [Expressions](./expressions.md)).
+`MIN / -1` panics with `integer_overflow{op:div,type:<T>}: <T> division
+overflows (<MIN> / -1)`, and a zero divisor panics with
+`division_by_zero{op:<div|rem>,type:<T>}: integer division by zero` (or
+`integer remainder by zero` for `%`; see [Expressions](./expressions.md)).
+`MIN % -1` does not panic: the result is `0`.
 
 A negated integer literal is a constant, not a negation at run time: `-128i8`
 is `Int8`'s minimum and does not trap, although `128i8` alone does not fit.
@@ -35,7 +42,15 @@ evaluates the operation, and a result that does not fit is the compile-time
 error `E1320` (`let b: UInt8 = 200 + 100;`). The evaluation is exact on every
 width, so a `UInt128` product above `Int128`'s maximum that fits `UInt128`
 (range `0..=340282366920938463463374607431768211455`) is accepted. A `const`
-initializer or struct field default that overflows is `E1317` instead.
+initializer or struct field default that overflows is `E1317` instead. A
+literal division by zero (`5 / 0`) is not caught by `aic check`; it panics at
+run time.
+
+Known gap: an unsigned literal above `Int64`'s maximum
+(`9223372036854775807`) is rejected with `E0004` for `UInt64`, `USize` and
+`UInt` (`18446744073709551615u64` does not compile), although `UInt128`
+literals use the full range. Compute such values instead, for example
+`0u64.wrapping_sub(1)` for `UInt64`'s maximum.
 
 ## Explicit overflow policies
 
@@ -68,6 +83,15 @@ not overflow), an operand of another integer type, `wrapping_div` /
 `wrapping_rem` / `saturating_div` / `saturating_rem` (use `checked_div` /
 `checked_rem` or the operator), or `saturating_neg` on an unsigned type. A wrong
 number of arguments is `E1213`.
+
+```aic error=E1320,E1321
+fn main() -> Int {
+    let b: UInt8 = 200 + 100;
+    let small: Int8 = 5i8;
+    let mixed = small.wrapping_add(1i16);
+    0
+}
+```
 
 ## Checks the compiler removes
 

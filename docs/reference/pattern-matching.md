@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Types](./types.md), [Generics](./generics.md)
 
-This page describes `match` patterns and coverage rules implemented in `compiler/aic/libs/parser/src/main.aic` and `compiler/aic/libs/typecheck/src/main.aic`.
+This page describes `match` patterns and coverage rules. The parser is `src/parser.rs` (`parse_match_expr`, `parse_pattern`), the type rules are in `src/typecheck.rs`, exhaustiveness and reachability are in `src/match_usefulness.rs`, and code generation is `src/codegen/generator_match.rs`.
 
 ## Grammar
 
@@ -21,8 +21,10 @@ pattern_atom    = "_"
                | "true"
                | "false"
                | "(" ")"
+               | "(" pattern ")"                    (* grouping *)
                | tuple_pattern
-               | variant_pattern ;
+               | variant_pattern
+               | struct_pattern ;
 
 literal_pattern = "-"? int | "-"? float | char | string ;
 range_pattern   = range_bound "..=" range_bound    (* both ends included *)
@@ -35,12 +37,48 @@ tuple_pattern   = "(" pattern ("," pattern)+ ","? ")" ;
 variant_pattern = variant_path "(" pattern ("," pattern)* ","? ")"
                | variant_path ;
 variant_path    = ident ("::" ident)? ;   (* `Red`, `Color::Red`, `Option::Some` *)
+struct_pattern  = variant_path "{" (field_pattern ("," field_pattern)* ","?)? (".." ","?)? "}" ;
+field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *)
+```
+
+A whole example that `aic check` and `aic build` accept:
+
+```aic
+enum Shape {
+    Rect(Int, Int),
+    Move { x: Int, y: Int },
+    Empty,
+}
+
+fn describe(s: Shape) -> Int {
+    match s {
+        Rect(w, 0) | Rect(0, w) => w,
+        Rect(w, h) => w * h,
+        Shape::Move { x: 0, y } => y,
+        Move { x, .. } => x,
+        Empty => 0,
+    }
+}
+
+fn bucket(level: UInt8) -> Int {
+    match level {
+        0 => 0,
+        n @ 1..=9 => n as Int,
+        10..=99 => 10,
+        100.. => 100,
+    }
+}
+
+fn main() -> Int {
+    describe(Shape::Move { x: 1, y: 2 }) + bucket(42u8)
+}
 ```
 
 ## Semantics and Rules
 
 - Multi-field variants (`Rect(Int, Int)`) are built and matched with one argument per field: `Shape::Rect(2, 3)`, `Rect(w, h) =>`. Their payload is the tuple `(Int, Int)`, so `Rect((w, h))` means the same.
-- Struct-like variants (`Move { x: Int, y: Int }`) are built and matched like structs: `Shape::Move { x: 1, y: 2 }`, `Move { x, .. } =>`, `Shape::Move { x: 0, y } =>`. The fields live in a payload struct named `Enum__Variant` that the compiler generates; diagnostics name the variant (`Shape::Move`). JSON serde (`std.json` `encode`/`decode_with`) encodes the payload as an object.
+- Struct-like variants (`Move { x: Int, y: Int }`) are built and matched like structs: `Shape::Move { x: 1, y: 2 }`, `Move { x, .. } =>`, `Shape::Move { x: 0, y } =>`. The fields live in a payload struct named `Enum__Variant` that the compiler generates. Diagnostics on a constructor name the variant (`missing field 'Shape::Move.y'`), but diagnostics on a struct pattern still name the payload struct (`unknown field 'Shape__Move.z' in struct pattern`). JSON serde (`std.json` `encode`/`decode_with`) encodes the payload as an object (`{"tag":1,"value":{"x":1,"y":2}}`).
+- A struct pattern names every field or ends with `..`; a missing field is `E1245` (`non-exhaustive struct pattern`), and so is an unknown field.
 - Arm bodies can be block expressions with statements: `Err(e) => { log(e); return 0; }`.
 - Scrutinee expression is typed first; each arm pattern must be compatible with that scrutinee type.
 - Exhaustiveness and reachability use the usefulness algorithm of Maranget ("Warnings for pattern matching") over the whole pattern, not only the top-level constructor. Nested payloads, tuples, struct fields, literals, wildcards, bindings, and or-patterns are all taken into account:
@@ -49,31 +87,48 @@ variant_path    = ident ("::" ident)? ;   (* `Red`, `Color::Red`, `Option::Some`
   - `Some(1)` followed by `Some(_)` is reachable
 - Types with finitely many values: `Bool`, `()`, `Option[T]`, `Result[T, E]`, declared enums, tuples and structs of such types.
 - Integer and `Char` patterns are value ranges over the type's values: a literal (`5`, `-3`, `'a'`) is a one-value range, and `lo..=hi`, `lo..hi`, `lo..` and `..=hi` cover the values between their bounds. Arms are split at every range boundary, so ranges that together cover the type are exhaustive (`0..=127 | 128..=255` for `UInt8`, `..=-1`, `0`, `1..` for any signed type, `'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` for `Char`), an arm inside earlier ranges is unreachable, and a missing value is reported as the uncovered range (`101..=199`; adjacent gaps are merged).
-- Range pattern rules: bounds are integer literals (an optional `-`) for an integer scrutinee or char literals for `Char`, both of the same kind (`E1310` otherwise, also for `..hi` without `=` and `..=` without an end). Each bound must fit the scrutinee type (`E1234`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
+- Range pattern rules: bounds are integer literals (an optional `-`) or char literals, both of the same kind (`E1310` otherwise, also for `..hi` without `=`, for `..=` without an end, and for float bounds). An integer range needs an integer scrutinee (`E1234`) and a char range needs a `Char` scrutinee (`E1245`). Each bound must fit the scrutinee type (`E1234`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
 - Float literal patterns (`0.0`, `-1.5`) compare with `==` against `Float32`/`Float64` values (`E1245` for other scrutinees); NaN matches no literal. Floats are covered only by a `_` or binding arm.
 - `name @ pattern` binds the whole matched value to `name` and also matches `pattern`, whose own bindings apply too: `x @ 1..=9 => x`, `whole @ Some(_) => whole`. In a plain `let`, `let pair @ (a, b) = expr;` binds `pair`, `a` and `b`.
 - Types with infinitely many values and no ranges (`String`, floats, generic parameters) are covered only by a `_` or binding arm.
 - Binding rules:
-  - each variable name may be bound only once per pattern tree
+  - each variable name may be bound only once per pattern tree (`(a, a)` is `E1252`)
   - bound variable types are derived from the scrutinee and variant payload structure
 - Or-pattern rules (`p1 | p2 | ...`):
-  - each alternative must bind the same set of variable names
-  - each shared binding name must resolve to compatible types across alternatives
+  - each alternative must bind the same set of variable names (`E1271`)
+  - each shared binding name must resolve to compatible types across alternatives (`E1272`)
 - Guard rules:
-  - guard expression must type-check as `Bool`
+  - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage
-- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches, and the suggested fix inserts one arm per witness:
+- A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`aic diag apply-fixes` applies it):
   - `E1246` for `Bool`, `E1247` for `Option`, `E1248` for `Result`, `E1249` for declared enums
   - `E1290` for every other type (tuples, structs, integers, strings, chars)
-  - when every missing value is a whole variant (`Blue`, `Some(_)`), the message names the variants; otherwise it shows the witness patterns (`Some(Blue)`, `(Red, false)`, `_`)
+  - when every missing value is a whole variant (`Blue`, `Some(_)`), the message names the variants (``missing variant `Some` ``); otherwise it shows the witness patterns (`Some(Blue)`, `(Red, false)`, `_`)
+
+  ```aic error=E1247
+  enum Color { Red, Green, Blue }
+
+  fn code(c: Option[Color]) -> Int {
+      match c {
+          Some(Red) => 1,
+          Some(Green) => 2,
+          None => 0,
+      }
+  }
+
+  fn main() -> Int { code(None) }
+  ```
+
+  The error is ``non-exhaustive match: missing pattern `Some(Blue)` ``.
 - An arm is unreachable (`E1251`) when every value it matches is already matched by an earlier unguarded arm.
 - Tuple patterns destructure by position and use the same comma-based shape as tuple literals.
 - Variant disambiguation at parse time:
   - identifier with payload syntax `Name(...)` is variant pattern
-  - bare uppercase identifier is treated as zero-arg variant pattern
+  - bare uppercase identifier is treated as zero-arg variant pattern, also on a scrutinee that is not an enum (`X` on an `Int` is `E1245`)
   - bare lowercase identifier is treated as variable-binding pattern
   - a qualified path `Enum::Variant` (or `Option::Some`, `Result::Err`) is always a variant pattern; the enum must be the scrutinee's type (`E1245`)
-- Code generation lowers every pattern the checker accepts, so `aic check` and `aic build` agree on matches:
+- Code generation lowers every pattern the checker accepts, so `aic check` and `aic build` agree on the patterns of a match. One known gap is in arm bodies, not patterns: code generation does not pass one arm's type to the others, so a `let` without a type annotation whose arms are `Some(..)` and `None` (or `Ok(..)` and `Err(e)`) can fail `aic build` with `E5016` (`E5007` for `if`) although `aic check` accepts it. This happens with a struct payload, as in `let r = match o { Some(t) => Some(Thing { name: t.name }), None => None };`. Annotate the `let` (`let r: Option[Thing] = ...`) or return the match directly from a function with that return type.
+- Pattern lowering details:
   - integer literals of every width and char literals compare with `icmp`; strings compare by content
   - enum variants test the tag; variant payloads, tuple elements, and struct fields are matched recursively to any depth (`Some(Some(Some(7)))`, `Rect((w, 0))`, `Pixel { lit: true, color: Red, level }`)
   - or-patterns, bindings at any depth, and guards are supported everywhere; a guard that fails falls through to the next arm

@@ -12,7 +12,7 @@ This page is an AI-agent-facing contract for residual follow-up work in language
   - `#138` `[TYPE-T3] Generic type constraints and where clauses` (closed)
   - `#139` `[TYPE-T4] Improved type inference` (closed)
 
-The sections below intentionally separate `Current behavior` from `Target behavior`. `Target behavior` captures remaining follow-up work and future-proofing notes, not evidence that the historical epics above are still open.
+The sections below intentionally separate `Current behavior` from `Target behavior`. `Target behavior` captures remaining follow-up work and future-proofing notes, not evidence that the historical epics above are still open. Work that is scheduled is tracked by the roadmap issues named in each section (see `docs/prod-readiness/execution-plan.md`). `Current behavior` was last checked against the Rust compiler (`src/parser.rs`, `src/typecheck.rs`, `src/codegen/`) on 2026-12-04.
 
 ## Issue #128: Tuple types
 
@@ -21,26 +21,28 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Tuple type syntax, tuple literals, tuple destructuring in `let`/`match`, and numeric projection (`.0`, `.1`, ...) are implemented.
   - Grouping `(<expr>)` and unit `()` behavior remains unchanged.
-  - Parser currently rejects tuple-wide mutable destructuring (`let mut (a, b) = ...`) and requires mutability at binding level.
+  - The parser rejects tuple-wide mutable destructuring (`let mut (a, b) = ...`, `E1031`). A pattern cannot mark one binding mutable either (`let (mut a, b) = ...` is `E1048`), so copy the binding into a `let mut` to change it.
+  - One-element tuples are written `(T,)` and `(x,)`.
 - Target behavior:
-  - Complete tuple-pattern parity in all lowering paths where tuple branches are still limited.
-  - Clarify long-term surface policy for tuple-wide mutable destructuring.
+  - Clarify long-term surface policy for tuple-wide and per-binding mutable destructuring.
 
 ### Type/effect/borrow behavior
 
 - Current behavior:
   - Tuple constructor/projection typing and tuple-pattern arity checks are implemented in the type checker.
   - Tuple values and projected elements participate in existing borrow/mutability checks.
+  - Code generation lowers every tuple pattern the checker accepts, nested to any depth (see [Pattern Matching](./pattern-matching.md)).
+  - Known gap: a tuple with a `()` element (`((), 2)`) passes `aic check` and fails `aic build` (see [Types](./types.md)).
 - Target behavior:
-  - Extend tuple codegen coverage for remaining tuple-pattern edge cases without regressing deterministic typing/borrow behavior.
+  - Lower `()` tuple elements without regressing deterministic typing/borrow behavior.
 
 ### Expected diagnostics
 
 - Current behavior:
-  - Tuple index out-of-range, non-tuple projection, and tuple-pattern arity mismatch produce deterministic diagnostics.
+  - Tuple index out-of-range (`t.2` on a pair, `E1228`), non-tuple projection (`x.0` on an `Int`, `E1229`), and tuple-pattern arity mismatch (`E1242`) produce deterministic diagnostics.
   - Invalid tuple syntax continues to use deterministic parser diagnostics.
 - Target behavior:
-  - Preserve current diagnostics while closing remaining tuple-pattern lowering gaps.
+  - Preserve current diagnostics.
 
 ### Minimal test matrix template
 
@@ -55,8 +57,9 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 ### Agent implementation checklist
 
-- [ ] Add/extend execution coverage for tuple-pattern branches that still have codegen limits.
+- [x] Add execution coverage for tuple-pattern branches (`exec_tuple_types_destructure_match_and_field_access`, `exec_match_lowers_tuple_and_literal_payloads_three_levels_deep`).
 - [ ] Confirm and document tuple-wide mutable-destructuring policy (`let mut (...)` vs per-binding `mut`).
+- [ ] Lower `()` tuple elements, struct fields, parameters and locals in code generation.
 - [ ] Keep tuple diagnostics and reference pages aligned with runtime behavior.
 
 ## Issue #130: Struct methods and method-call syntax
@@ -65,7 +68,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Inherent impl blocks (`impl Type { ... }`) and impl methods are parsed and lowered.
-  - Method call syntax (`value.method(...)`) and associated call syntax (`Type::name(...)`) resolve in type checking/codegen.
+  - Method call syntax (`value.method(...)`) and associated call syntax (`Type::name(...)`) resolve in type checking/codegen. An instance method can also be called as `Type::name(value)`.
   - Receiver spellings `self`, `self: Type`, `&self`, and `&mut self` are accepted in method signatures.
 - Target behavior:
   - Preserve deterministic method/associated-call resolution while tightening remaining receiver-form semantics.
@@ -83,7 +86,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Expected diagnostics
 
 - Current behavior:
-  - Unknown method and arity/type mismatch paths produce deterministic method diagnostics.
+  - Unknown method (`E1228`) and arity/type mismatch (`E1213`, `E1214`) paths produce deterministic method diagnostics. Calling an associated function with method syntax (`u.make()` for `fn make() -> User`) reports `E1213` (the receiver counts as an extra argument).
   - Invalid receiver signatures are diagnosed during parse/typecheck stages.
 - Target behavior:
   - If receiver-reference semantics diverge, add dedicated mutability-mismatch diagnostics without changing existing deterministic failure behavior.
@@ -111,8 +114,9 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Traits can declare methods, and trait impl blocks can provide method bodies.
-  - Trait-bound generic method invocation (`x.method()`) is supported for static dispatch.
-  - `dyn Trait` syntax is supported for object-safe trait method dispatch.
+  - Trait-bound generic method invocation (`x.method()`) is supported for static dispatch. The bound trait takes the implementing type as its one type parameter (`trait Display[T] { fn to_string(self: T) -> String; }`).
+  - Known gap: the bounded type parameter must have the same name as the trait's type parameter (`fn show[T: Display](x: T)`); another name fails with `E1214` (see [Generics](./generics.md)).
+  - `dyn Trait` syntax is supported for object-safe trait method dispatch. A `dyn` trait has no type parameters, so one trait cannot be both a generic bound and a `dyn` type.
 - Target behavior:
   - Expand dyn dispatch coverage where needed without weakening current object-safety guarantees.
   - Keep marker-trait and method-trait behavior coherent under one deterministic resolution model.
@@ -140,7 +144,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 | --- | --- | --- |
 | Trait with method signatures | `trait Display { fn to_string(self) -> String; }` | Parses and lowers |
 | Valid trait impl | `impl Display[User] { fn to_string(self: User) -> String { ... } }` | Signature checks pass |
-| Generic bound call | `fn show[T: Display](x: T) -> String { x.to_string() }` | Resolves and type-checks |
+| Generic bound call | `trait Show[T] { fn show(self: T) -> String; }` and `fn f[T: Show](x: T) -> String { x.show() }` | Resolves and type-checks (a bound on the parameterless `Display` is `E1259`) |
 | Signature mismatch | wrong return/effects/receiver | Deterministic trait mismatch diagnostic |
 | Missing method | impl omits required method | Deterministic missing-method diagnostic |
 | Optional dyn dispatch | `dyn Display` call path | Works or emits explicit object-safety diagnostic |
@@ -149,6 +153,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - [ ] Add integration coverage for additional dyn-dispatch shapes only after object-safety rules are specified.
 - [ ] Keep trait-method/dyn diagnostics examples in sync with parser/typechecker behavior.
+- [ ] Resolve trait-bound method calls independently of the type parameter's name.
 - [ ] Expand docs to capture any newly supported object-safe forms.
 
 ## Issue #137: Borrow checker completeness
@@ -165,9 +170,10 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Borrow checks are local and lexical with deterministic diagnostics (`E1263`-`E1269`).
   - Checks cover mutable-vs-shared aliasing and assignment-while-borrowed for local bindings.
-  - Move semantics, use-after-move checks, and cross-function borrow lifetime reasoning are incomplete.
-- Target behavior:
-  - Add move tracking and reject use-after-move.
+  - Move tracking covers moves by `let` (`let y = x;` then `x.value` is `E1277`; moving a borrowed binding is `E1278`). Moves into function arguments, fields and across control-flow joins are not tracked yet: `let y = id(x); x.value` passes `aic check`.
+  - Cross-function borrow lifetime reasoning is not implemented.
+- Target behavior (roadmap Wave 3: moves are item 3.2, [#471](https://github.com/keaz/aicore/issues/471); references and flow-sensitive borrows are item 3.4, [#472](https://github.com/keaz/aicore/issues/472)):
+  - Extend move tracking to calls, fields and control-flow joins, and reject use-after-move there.
   - Extend borrow reasoning through function calls, return paths, and struct-field projections.
   - Reject aliased mutable borrows and illegal shared/mutable overlap across control-flow joins.
   - Define and enforce deterministic drop/destructor ordering guarantees for checked ownership transitions.
@@ -181,8 +187,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
   - `E1278` reports moves attempted while an overlapping borrow is active.
 - Target behavior:
   - Keep existing code meanings stable.
-  - Add dedicated diagnostics for:
-    - use-after-move
+  - Extend `E1277`/`E1278` to the new move paths, and add dedicated diagnostics (codes `E1327`-`E1336` are reserved for #471 and #472) for:
     - moving out of borrowed content
     - escaping borrowed references beyond valid lifetime/scope
     - invalid borrow across function boundary or return
@@ -201,8 +206,8 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 ### Agent implementation checklist
 
-- [ ] Introduce move-state tracking in semantic analysis.
-- [ ] Extend borrow state model across call boundaries and CFG merges.
+- [x] Introduce move-state tracking in semantic analysis (`let` moves: `E1277`, `E1278`).
+- [ ] Extend move tracking and the borrow state model across call boundaries and CFG merges (#471, #472).
 - [ ] Add field-level/aggregate ownership interaction checks.
 - [ ] Preserve existing error-code behavior and add registered codes for new violations.
 - [ ] Expand compile-fail fixtures to cover every violation class.
@@ -216,6 +221,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
   - Inline trait bounds on generics are available, including multi-bounds (`T: A + B`).
   - Function and trait-method `where` clauses are implemented (including multi-bound forms).
   - Inline and `where` bounds can be mixed on the same declaration.
+  - `where` is not accepted on `struct`, `enum` or `impl` declarations (`E1011` on a struct, `E1016` on an enum, `E1058` on an impl). Inline bounds on struct and enum parameters (`struct S[T: A]`) are parsed but not checked yet: an unknown trait or a type without the impl is accepted.
 - Target behavior:
   - Extend `where`-clause support to additional declaration forms only if/when that scope is explicitly adopted.
   - Keep inline and `where` syntaxes semantically equivalent.
@@ -223,7 +229,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Type/effect/borrow behavior
 
 - Current behavior:
-  - Bound checks rely on explicit trait impl lookup; missing bound yields deterministic errors (for example `E1258`).
+  - Bound checks rely on explicit trait impl lookup; missing bound yields deterministic errors (for example `E1258`; an unknown bound trait is `E1259`).
   - Multiple bounds are conjunctive (`T: A + B` requires both).
   - Constraint syntax location (inline vs `where`) does not change effect or borrow semantics.
 - Target behavior:
@@ -233,7 +239,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Invalid/missing trait bounds use existing deterministic trait-bound diagnostics.
-  - Malformed `where` syntax fails deterministically in parser/type phases.
+  - Malformed `where` syntax fails deterministically in parser/type phases (`where T:` without a trait is `E1059`).
 - Target behavior:
   - If new `where` forms are added, keep diagnostics deterministic and consistent with existing bound-failure messages.
 
@@ -251,6 +257,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Agent implementation checklist
 
 - [ ] Decide and document whether `where` clauses should expand beyond function declarations.
+- [ ] Check bounds on struct and enum type parameters, or reject them.
 - [ ] Maintain parser/typecheck tests for mixed inline+`where` bounds and malformed-clause paths.
 - [ ] Keep generics reference docs aligned with the implemented `where` surface.
 
@@ -259,7 +266,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Syntax form
 
 - Current behavior:
-  - Function signatures and most closure signatures require explicit types.
+  - Function signatures require explicit types. Closure parameter types are inferred from an expected `Fn(...)` type: `apply(|x| x + 1, 1)` for `fn apply(f: Fn(Int) -> Int, x: Int)`, or `let h: Fn(Int) -> Int = |z| z * 3;`. Without such a type a parameter needs an annotation (`E1280`).
 - Target behavior:
   - Keep function signatures explicit by design.
   - Expand local inference in expression/block scopes without changing signature explicitness.
@@ -267,12 +274,11 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Type/effect/borrow behavior
 
 - Current behavior:
-  - Local `let` inference and generic-argument inference from direct call arguments are supported.
-  - Inference failures produce deterministic errors (`E1204`, `E1212`); closure params without explicit types currently fail (`E1280`).
-  - Inference does not use later usage chains such as container operations (`new_vec(); push(...)`) to complete unknowns.
+  - Local `let` inference and generic-argument inference from direct call arguments and from the expected type (`let o: Option[Int] = mk();`) are supported. A generic constructor passed directly as an argument is inferred from its sibling arguments (`vec.push(vec.new_vec(), 42)`).
+  - Inference failures produce deterministic errors (`E1204`, `E1212`); closure params without an explicit type or an expected `Fn` type fail (`E1280`).
+  - Known gap: the checker also completes a `let` from a later use (`let v = vec.new_vec(); let w = vec.push(v, 42);` passes `aic check`), but code generation does not, and `aic build` fails with `E5012`/`E5001`. Annotate such a `let` until this is fixed.
 - Target behavior:
-  - Infer closure parameter types from expected function context when available.
-  - Infer generic type arguments from constrained local usage within bounded local scope.
+  - Make code generation use the types the checker infers from later uses, or reject those programs in `aic check`.
   - Improve `Option`/`Result` contextual inference in match/branch contexts.
   - Never guess on ambiguity: unresolved or conflicting constraints must emit clear diagnostics.
   - Borrow/effect checks run on finalized inferred types and retain existing safety guarantees.
@@ -293,8 +299,8 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 | Case | Source sketch | Expected |
 | --- | --- | --- |
-| Closure context inference | closure passed to typed `Fn(...) -> ...` callee | Parameter types inferred |
-| Generic usage inference | `let v = new_vec(); push(v, 42);` | Concrete `Vec[Int]` inferred |
+| Closure context inference | closure passed to typed `Fn(...) -> ...` callee | Parameter types inferred (implemented) |
+| Generic usage inference | `let v = new_vec(); push(v, 42);` | Concrete `Vec[Int]` inferred by `aic check` and `aic build` (check only today) |
 | Option/Result context | pattern/match-driven inference | Correct variant typing |
 | Ambiguous case | insufficient constraints | Explicit deterministic diagnostic |
 | Conflicting constraints | incompatible later uses | Conflict diagnostic |
@@ -303,7 +309,8 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Agent implementation checklist
 
 - [ ] Define inference boundary rules (what is local, what is out-of-scope).
-- [ ] Extend constraint collection/solving for closure and usage-driven inference.
+- [x] Infer closure parameter types from an expected `Fn` type.
+- [ ] Make usage-driven inference reach code generation (check/build parity).
 - [ ] Preserve deterministic ordering in solver decisions and diagnostics.
 - [ ] Validate inferred types before effect/borrow analysis; reject unresolved outputs.
 - [ ] Add focused unit tests for each inference class and ambiguity path.
