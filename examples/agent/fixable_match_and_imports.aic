@@ -1,0 +1,27 @@
+module agent.fixable_match;
+
+// Input for `aic diag apply-fixes`: one run adds `import std.io;` and
+// `import std.vec;` (E1300, E1313), inserts the missing `Some(Blue)` and
+// `Some(Green)` arms as `unreachable(..)` calls (E1247), and declares
+// `panic` on `shade` and its caller `main`. The result passes `aic check`.
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+fn keep(items: Vec[Color]) -> Vec[Color] {
+    items
+}
+
+fn shade(c: Option[Color]) -> Int {
+    match c {
+        Some(Red) => 1,
+        None => 0,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(shade(Some(Red)));
+    0
+}

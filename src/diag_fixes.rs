@@ -3,11 +3,12 @@ use std::fs;
 
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{Diagnostic, Severity, SuggestedFix};
 
 const SAFE_FIX_CODES: &[&str] = &[
-    "E1006", "E1033", "E1034", "E1041", "E1044", "E1062", "E1208", "E1218", "E1228", "E1322",
-    "E1323", "E1324", "E1325", "E1326", "E2001", "E2005", "E2009", "E6004", "E6006",
+    "E1006", "E1033", "E1034", "E1041", "E1044", "E1062", "E1208", "E1218", "E1228", "E1246",
+    "E1247", "E1248", "E1249", "E1290", "E1300", "E1301", "E1304", "E1313", "E1322", "E1323",
+    "E1324", "E1325", "E1326", "E2001", "E2005", "E2009", "E2102", "E6004", "E6006",
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 
@@ -20,15 +21,43 @@ pub struct FixEdit {
     pub message: String,
 }
 
+/// Why `apply-fixes` left a diagnostic unfixed.
+pub const SKIP_NO_FIX: &str = "no-fix";
+pub const SKIP_UNSAFE_FIX: &str = "unsafe-fix";
+pub const SKIP_CONFLICT: &str = "conflict";
+
+/// An error or warning that a fix run does not fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedFix {
+    pub code: String,
+    pub message: String,
+    pub file: Option<String>,
+    pub start: Option<usize>,
+    pub end: Option<usize>,
+    /// `no-fix`: the diagnostic has no machine-applicable fix (none, or one
+    /// without a source range). `unsafe-fix`: its code is not on the list
+    /// of fixes that `apply-fixes` applies. `conflict`: its edits overlap
+    /// another fix, so the run wrote nothing.
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixResponse {
     pub protocol_version: String,
     pub phase: String,
     pub mode: String,
+    /// False when an edit conflicts, or when the input has errors and the
+    /// run applies no edit.
     pub ok: bool,
     pub files_changed: Vec<String>,
     pub applied_edits: Vec<FixEdit>,
     pub conflicts: Vec<FixEdit>,
+    /// Edits written (`apply`) or that `apply` would write (`dry-run`).
+    /// Zero when a conflict stops the run.
+    pub applied_count: usize,
+    /// Number of entries in `skipped`.
+    pub skipped_count: usize,
+    pub skipped: Vec<SkippedFix>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -40,18 +69,23 @@ struct CandidateEdit {
     replacement: String,
     message: String,
     code: String,
+    /// Index of the diagnostic the edit comes from.
+    diagnostic: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixPlan {
     pub applied_edits: Vec<FixEdit>,
     pub conflicts: Vec<FixEdit>,
+    /// Errors and warnings that the planned edits do not fix.
+    pub skipped: Vec<SkippedFix>,
 }
 
 pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
     let mut candidates = diagnostics
         .iter()
-        .flat_map(|diag| {
+        .enumerate()
+        .flat_map(|(index, diag)| {
             let Some(primary_span) = diag.spans.first() else {
                 return Vec::new();
             };
@@ -61,11 +95,12 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
             diag.suggested_fixes
                 .iter()
                 .filter_map(|fix| {
-                    candidate_fix_from_diagnostic(primary_span.file.as_str(), diag, fix)
+                    candidate_fix_from_diagnostic(primary_span.file.as_str(), index, diag, fix)
                 })
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
+    let mut conflicted = BTreeSet::new();
 
     candidates.sort_by(|a, b| {
         a.file
@@ -111,6 +146,7 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
                 && ranges_conflict(existing.start, existing.end, candidate.start, candidate.end)
         });
         if let Some(existing) = conflict_with {
+            conflicted.insert(candidate.diagnostic);
             conflicts.push(FixEdit {
                 file: candidate.file,
                 start: candidate.start,
@@ -137,14 +173,82 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
         })
         .collect::<Vec<_>>();
 
+    let skipped = diagnostics
+        .iter()
+        .enumerate()
+        .filter(|(_, diag)| !matches!(diag.severity, Severity::Note))
+        .filter_map(|(index, diag)| {
+            let reason =
+                if conflicted.contains(&index) {
+                    SKIP_CONFLICT
+                } else if !diag.suggested_fixes.iter().any(|fix| {
+                    fix.start.is_some() && fix.end.is_some() && fix.replacement.is_some()
+                }) {
+                    SKIP_NO_FIX
+                } else if !SAFE_FIX_CODES.contains(&diag.code.as_str()) {
+                    SKIP_UNSAFE_FIX
+                } else {
+                    return None;
+                };
+            Some(skipped_fix(diag, reason))
+        })
+        .collect();
+
     FixPlan {
         applied_edits,
         conflicts,
+        skipped,
+    }
+}
+
+fn skipped_fix(diag: &Diagnostic, reason: &str) -> SkippedFix {
+    let span = diag.spans.first();
+    SkippedFix {
+        code: diag.code.clone(),
+        message: diag.message.clone(),
+        file: span.map(|span| span.file.clone()),
+        start: span.map(|span| span.start),
+        end: span.map(|span| span.end),
+        reason: reason.to_string(),
     }
 }
 
 pub fn apply_safe_fixes(diagnostics: &[Diagnostic], dry_run: bool) -> anyhow::Result<FixResponse> {
-    let plan = collect_safe_fix_plan(diagnostics);
+    let mut plan = collect_safe_fix_plan(diagnostics);
+    let blocked = !plan.conflicts.is_empty();
+    if blocked {
+        // A conflict stops the whole run, so the planned edits are not
+        // written either: their diagnostics stay unfixed.
+        let listed = plan
+            .skipped
+            .iter()
+            .map(|skip| {
+                (
+                    skip.code.clone(),
+                    skip.start,
+                    skip.end,
+                    skip.message.clone(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        for diag in diagnostics
+            .iter()
+            .filter(|diag| !matches!(diag.severity, Severity::Note))
+        {
+            let skip = skipped_fix(diag, SKIP_CONFLICT);
+            let key = (
+                skip.code.clone(),
+                skip.start,
+                skip.end,
+                skip.message.clone(),
+            );
+            if !listed.contains(&key) {
+                plan.skipped.push(skip);
+            }
+        }
+    }
+    let applied_count = if blocked { 0 } else { plan.applied_edits.len() };
+    let has_errors = diagnostics.iter().any(Diagnostic::is_error);
 
     let files_changed = if dry_run || !plan.conflicts.is_empty() {
         let mut files = plan
@@ -168,10 +272,13 @@ pub fn apply_safe_fixes(diagnostics: &[Diagnostic], dry_run: bool) -> anyhow::Re
         } else {
             "apply".to_string()
         },
-        ok: plan.conflicts.is_empty(),
+        ok: !blocked && (applied_count > 0 || !has_errors),
         files_changed,
         applied_edits: plan.applied_edits,
         conflicts: plan.conflicts,
+        applied_count,
+        skipped_count: plan.skipped.len(),
+        skipped: plan.skipped,
         diagnostics: diagnostics.to_vec(),
     })
 }
@@ -239,6 +346,7 @@ fn apply_edits_to_files(edits: &[FixEdit]) -> anyhow::Result<Vec<String>> {
 
 fn candidate_fix_from_diagnostic(
     file: &str,
+    diagnostic: usize,
     diag: &Diagnostic,
     fix: &SuggestedFix,
 ) -> Option<CandidateEdit> {
@@ -257,6 +365,7 @@ fn candidate_fix_from_diagnostic(
         replacement,
         message: fix.message.clone(),
         code: diag.code.clone(),
+        diagnostic,
     })
 }
 
@@ -396,7 +505,10 @@ fn extract_named_clause(text: &str, keyword: &str) -> Option<String> {
 mod tests {
     use crate::{diagnostics::SuggestedFix, span::Span};
 
-    use super::{apply_safe_fixes, apply_text_edits, collect_safe_fix_plan, FixEdit};
+    use super::{
+        apply_safe_fixes, apply_text_edits, collect_safe_fix_plan, FixEdit, SKIP_CONFLICT,
+        SKIP_NO_FIX, SKIP_UNSAFE_FIX,
+    };
 
     fn make_diag(
         code: &str,
@@ -570,5 +682,109 @@ mod tests {
 
         let rewritten = std::fs::read_to_string(&file).expect("read rewritten");
         assert!(rewritten.contains("let x = 1;"));
+    }
+
+    #[test]
+    fn dry_run_counts_applied_and_skipped_diagnostics() {
+        let diagnostics = vec![
+            make_diag("E1033", "main.aic", 10, 10, Some(";")),
+            // An error without a fix, one whose code is not safe to apply,
+            // and a note (never counted).
+            crate::diagnostics::Diagnostic::error("E1214", "no fix", "main.aic", Span::new(20, 25)),
+            make_diag("E2100", "main.aic", 30, 30, Some("x")),
+            {
+                let mut note = crate::diagnostics::Diagnostic::warning(
+                    "E4003",
+                    "residual",
+                    "main.aic",
+                    Span::new(1, 2),
+                );
+                note.severity = crate::diagnostics::Severity::Note;
+                note
+            },
+        ];
+        let response = apply_safe_fixes(&diagnostics, true).expect("dry run");
+        assert!(response.ok);
+        assert_eq!(response.applied_count, 1);
+        assert_eq!(response.skipped_count, 2);
+        let reasons = response
+            .skipped
+            .iter()
+            .map(|skip| (skip.code.as_str(), skip.reason.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            reasons,
+            vec![("E1214", SKIP_NO_FIX), ("E2100", SKIP_UNSAFE_FIX)]
+        );
+        assert_eq!(response.skipped[0].start, Some(20));
+        assert_eq!(response.skipped[0].file.as_deref(), Some("main.aic"));
+    }
+
+    #[test]
+    fn run_that_applies_nothing_to_erroneous_input_is_not_ok() {
+        let diagnostics = vec![crate::diagnostics::Diagnostic::error(
+            "E1214",
+            "no fix",
+            "main.aic",
+            Span::new(3, 4),
+        )];
+        let response = apply_safe_fixes(&diagnostics, true).expect("dry run");
+        assert!(!response.ok);
+        assert_eq!(response.applied_count, 0);
+        assert_eq!(response.skipped_count, 1);
+        assert_eq!(response.skipped[0].reason, SKIP_NO_FIX);
+
+        // A fix without a source range is not machine-applicable.
+        let rangeless = vec![crate::diagnostics::Diagnostic::error(
+            "E1247",
+            "missing arm",
+            "main.aic",
+            Span::new(3, 4),
+        )
+        .with_fix(SuggestedFix {
+            message: "insert arm".to_string(),
+            replacement: Some("None => 0,".to_string()),
+            start: None,
+            end: None,
+        })];
+        let response = apply_safe_fixes(&rangeless, true).expect("dry run");
+        assert!(!response.ok);
+        assert_eq!(response.skipped[0].reason, SKIP_NO_FIX);
+    }
+
+    #[test]
+    fn clean_or_warning_only_input_is_ok_without_edits() {
+        let response = apply_safe_fixes(&[], true).expect("dry run");
+        assert!(response.ok);
+        assert_eq!((response.applied_count, response.skipped_count), (0, 0));
+
+        let warnings = vec![crate::diagnostics::Diagnostic::warning(
+            "E6001",
+            "deprecated",
+            "main.aic",
+            Span::new(0, 1),
+        )];
+        let response = apply_safe_fixes(&warnings, true).expect("dry run");
+        assert!(response.ok);
+        assert_eq!(response.applied_count, 0);
+        assert_eq!(response.skipped_count, 1);
+    }
+
+    #[test]
+    fn conflict_stops_the_run_and_marks_every_diagnostic_skipped() {
+        let diagnostics = vec![
+            make_diag("E1033", "main.aic", 10, 14, Some("a")),
+            make_diag("E1034", "main.aic", 12, 16, Some("b")),
+            make_diag("E1041", "main.aic", 40, 40, Some(";")),
+        ];
+        let response = apply_safe_fixes(&diagnostics, true).expect("dry run");
+        assert!(!response.ok);
+        assert_eq!(response.conflicts.len(), 1);
+        assert_eq!(response.applied_count, 0);
+        assert_eq!(response.skipped_count, 3);
+        assert!(response
+            .skipped
+            .iter()
+            .all(|skip| skip.reason == SKIP_CONFLICT));
     }
 }

@@ -19,6 +19,8 @@ Triage failures quickly with machine-readable diagnostics and deterministic reme
    - `aic suggest-effects <file>`
    - `aic diag apply-fixes <file> --json`
    - `aic check <file> --json`
+   - Missing imports (`E1300`, `E1301`, `E1304`, `E1313`, `E2102`) and non-exhaustive matches (`E1246`-`E1249`, `E1290`) are fixed in the same pass: the match fix adds `unreachable(..)` arms and declares `panic` where needed. Replace those calls with real handling afterwards.
+   - Read `applied_count` and `skipped[]`: each skipped entry names a diagnostic to fix by hand. `ok: false` with `applied_count: 0` means the pass could fix nothing.
 5. For test failures, capture and replay:
    - `aic test <path> --json` (read `.replay.replay_id` + `.replay.artifact_path` on failures)
    - `aic test <path> --replay <id|artifact> --json`

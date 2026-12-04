@@ -921,6 +921,18 @@ impl<'a> Generator<'a> {
                 ret: LType::Unit,
             },
         );
+        self.fn_sigs.insert(
+            crate::typecheck::UNREACHABLE_BUILTIN.to_string(),
+            FnSig {
+                is_extern: false,
+                extern_symbol: None,
+                extern_abi: None,
+                is_intrinsic: false,
+                intrinsic_abi: None,
+                params: vec![LType::String],
+                ret: LType::Unit,
+            },
+        );
     }
 
     pub(super) fn collect_function_sig_item<'b>(
@@ -5915,7 +5927,10 @@ impl<'a> Generator<'a> {
             });
         }
 
-        if builtin_name == "panic" || name == "aic_io_panic_intrinsic" {
+        if builtin_name == "panic"
+            || builtin_name == crate::typecheck::UNREACHABLE_BUILTIN
+            || name == "aic_io_panic_intrinsic"
+        {
             if args.len() != 1 {
                 self.diagnostics.push(Diagnostic::error(
                     "E5010",

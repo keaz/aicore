@@ -31,7 +31,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 | Harness fixture generation | `aic testgen --strategy <strategy> --for <selector> --project . --json` | Strategy-specific fixture artifacts emitted deterministically | Adjust selector/strategy pair or simplify unsupported contracts/invariants |
 | Checkpoint safety rail | `aic checkpoint create --project . --json` then `aic checkpoint diff <id> [--to <id>] --project . --json` | Stable checkpoint id plus deterministic file/hash/semantic diff summary | Use `aic checkpoint restore <id> --project . --json` to revert checkpointed files; corruption returns non-zero with no partial restore |
 | Multi-agent coordination gate | `aic session conflicts <plan.json> --project . --json` then `aic session merge <plan.json> --project . --json` | Conflict-free plan plus merge validation with no frontend errors | Acquire/reclaim the required symbol locks, use state-lock timeout metadata (`pid`/`host`/`alive`) when recovery is needed, fix `conflicts[]`/`diagnostics[]`, and re-run |
-| Safe autofix planning | `aic diag apply-fixes <entry> --dry-run --json` | `ok: true` with deterministic edit plan | Resolve conflicts manually, re-run dry-run |
+| Safe autofix planning | `aic diag apply-fixes <entry> --dry-run --json` | `ok: true` with deterministic edit plan (`applied_count` edits; `skipped[]` lists what stays unfixed) | Resolve conflicts manually; fix each `skipped[]` entry by hand (`ok: false` with `applied_count: 0` means nothing could be fixed automatically), re-run dry-run |
 | Structured patch planning | `aic patch --preview <patch.json> --json` | `ok: true`, non-empty `applied_edits[]`/`previews[]` | Resolve reported `conflicts[]`, re-run preview; keep request shape aligned with `docs/agent-tooling/patch-authoring.md` |
 | Canonical source shape | `aic fmt <entry> --check` | Exit `0` | Run `aic fmt <entry>`, re-check |
 | Semantic compatibility gate | `aic diff --semantic <old> <new> --fail-on-breaking` | Exit `0`, `summary.breaking == 0` | Inspect `changes[]`, adjust API/contracts/effects |
@@ -51,7 +51,7 @@ These are the command outputs automation should parse directly:
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `diagnostics`) |
 | `aic suggest --partial` | Ranked symbol candidate JSON (`candidate_count`, `candidates[]`) |
-| `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`) |
+| `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
 | `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`) |
 | `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`); failures report original spec-file spans and remediation hints on stderr |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |

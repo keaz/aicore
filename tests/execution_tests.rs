@@ -21326,3 +21326,42 @@ fn main() -> Int effects { io } capabilities { io } {
         "hello, world\n1\n99\n56\nC:\\temp\\new|she said \"hi\"\nroses \"are\" red\n  violets\tblue|\n42 18446744073709551615 -128 -170141183460469231731687303715884105728\n2.5 0.5 true é hello, world\n4\n"
     );
 }
+
+#[test]
+fn exec_unreachable_arm_panics_with_its_message() {
+    // DIAG-T2 (#465): `unreachable(msg)` needs no import, fits any arm type
+    // and panics with `msg` when reached.
+    let src = r#"
+import std.io;
+
+enum Color { Red, Green, Blue }
+
+fn code(c: Color) -> Int effects { panic } {
+    match c {
+        Red => 1,
+        Green => 2,
+        Blue => unreachable("unhandled pattern: Blue"),
+    }
+}
+
+fn name(c: Color) -> String effects { panic } {
+    match c {
+        Red => "red",
+        _ => unreachable("only red has a name"),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(code(Red));
+    print_int(code(Green));
+    print_str(name(Red));
+    print_int(code(Blue));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    // `print_str` adds no newline.
+    assert_eq!(stdout, "1\n2\nred");
+    assert_ne!(code, 0);
+    assert!(stderr.contains("unhandled pattern: Blue"), "{stderr}");
+}

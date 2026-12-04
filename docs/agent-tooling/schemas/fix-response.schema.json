@@ -12,6 +12,9 @@
     "files_changed",
     "applied_edits",
     "conflicts",
+    "applied_count",
+    "skipped_count",
+    "skipped",
     "diagnostics"
   ],
   "properties": {
@@ -29,7 +32,8 @@
       ]
     },
     "ok": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "False when an edit conflicts, or when the input has errors and the run applies no edit."
     },
     "files_changed": {
       "type": "array",
@@ -47,6 +51,23 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/edit"
+      }
+    },
+    "applied_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Edits written in apply mode, or that apply mode would write in dry-run mode. Zero when a conflict stops the run."
+    },
+    "skipped_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of entries in `skipped`."
+    },
+    "skipped": {
+      "type": "array",
+      "description": "Errors and warnings that this run does not fix.",
+      "items": {
+        "$ref": "#/$defs/skipped"
       }
     },
     "diagnostics": {
@@ -84,6 +105,55 @@
         },
         "message": {
           "type": "string"
+        }
+      }
+    },
+    "skipped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "file",
+        "start",
+        "end",
+        "reason"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "end": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "no-fix",
+            "unsafe-fix",
+            "conflict"
+          ],
+          "description": "`no-fix`: the diagnostic has no machine-applicable fix. `unsafe-fix`: its code is not on the list of fixes that apply-fixes applies. `conflict`: its edits overlap another fix, so the run wrote nothing."
         }
       }
     },

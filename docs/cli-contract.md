@@ -832,10 +832,15 @@ aic diag apply-fixes <file-or-workspace> --warn-unused --json
 
 - Dry-run mode computes deterministic edit plans without writing files.
 - Apply mode writes only non-conflicting safe edits.
-- Conflicts are reported in `conflicts[]` and produce non-zero exit.
+- Conflicts are reported in `conflicts[]` and produce non-zero exit. A conflict stops the run: no file is written.
+- `applied_count` is the number of edits written (apply) or that apply would write (dry-run); it is `0` when a conflict stops the run. `skipped[]` lists every error and warning the run does not fix, with `skipped_count` entries, each with `code`, `message`, `file`, `start`, `end` and a `reason`: `no-fix` (no machine-applicable fix), `unsafe-fix` (the code's fixes are not applied automatically) or `conflict`. Notes are not listed.
+- `ok` is `false` when an edit conflicts, or when the input has errors and the run applies no edit; the exit code is then `1`. Clean or warning-only input with nothing to apply is `ok: true`.
+- The text form prints `diag apply-fixes (mode=<mode>): <applied> applied, <skipped> skipped, <conflicts> conflicts`, one `apply` line per edit, and one `skip <code> (<reason>): <message>` line per skipped diagnostic on stderr.
 - `--warn-unused` extends fix planning with unused-import and unused-variable safe edits.
 - Missing declared effects diagnostics (`E2001`, `E2005`) include deterministic suggested fixes that add/update function `effects { ... }` declarations.
 - "Did you mean" fixes: an unknown variable (`E1208`), call target (`E1218`), field or method (`E1228`) gets a fix that replaces the name with the closest visible name (edit distance) or with the std name for a common guess (`println` -> `println_str`/`println_int`, `Vec::new` -> `vec.new_vec`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`). When the replacement lives in a std module that is not imported, a second edit inserts `import <module>;` after the last import. Imports inserted at the same offset are merged into one edit. The suggestion rules are in `src/suggest.rs`.
+- Missing imports: `E1300` (IO call without `std.io`), `E1301` (`len` without `std.string`), `E1304` (indexing, slicing, range or list literal without its std module), `E1313` (std type without its module) and `E2102` (a module that is not directly imported, or a function that exactly one module defines) carry a fix that inserts `import <module>;` after the last import.
+- Non-exhaustive matches (`E1246`-`E1249`, `E1290`): the fix adds one `<pattern> => unreachable("unhandled pattern: <pattern>")` arm per missing witness pattern before the closing brace, keeping the arms' indentation (one line per arm) or the one-line layout, and adds the comma the last arm lacks. Range bounds at the end of a type's domain stay open (`..=-1`, `2..`). Because `unreachable` has the `panic` effect, further edits declare `panic` on the function and every caller that does not declare it; other effect fixes for those functions (`E2001`, `E2005`) become the same edit, so one run yields code that passes `aic check`. No fix is offered inside a `total fn`. Replace the `unreachable` calls with real handling.
 
 Incremental daemon API:
 

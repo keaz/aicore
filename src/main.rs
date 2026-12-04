@@ -1971,9 +1971,10 @@ fn run_cli() -> anyhow::Result<i32> {
                     println!("{}", serde_json::to_string_pretty(&response)?);
                 } else {
                     println!(
-                        "diag apply-fixes (mode={}): {} planned edits, {} conflicts",
+                        "diag apply-fixes (mode={}): {} applied, {} skipped, {} conflicts",
                         response.mode,
-                        response.applied_edits.len(),
+                        response.applied_count,
+                        response.skipped_count,
                         response.conflicts.len()
                     );
                     for edit in &response.applied_edits {
@@ -1987,6 +1988,9 @@ fn run_cli() -> anyhow::Result<i32> {
                             "  conflict {}:{}..{} {}",
                             conflict.file, conflict.start, conflict.end, conflict.message
                         );
+                    }
+                    for skip in &response.skipped {
+                        eprintln!("  skip {} ({}): {}", skip.code, skip.reason, skip.message);
                     }
                 }
                 if response.ok {

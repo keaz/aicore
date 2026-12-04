@@ -268,13 +268,25 @@ fn tuple_arity(ty: &str) -> Option<usize> {
     Some(count)
 }
 
-/// Renders a witness pattern for diagnostics and fixes.
+/// Renders a witness pattern for diagnostics, with every range closed
+/// (`-9223372036854775808..=-1`).
 pub fn render(pat: &Pat, ty: &str, types: &dyn PatternTypes) -> String {
+    render_with(pat, ty, types, false)
+}
+
+/// Renders a witness pattern as source for a match arm. A range bound at
+/// the end of the type's domain is left open (`..=-1`, `2..`), because the
+/// smallest `Int` cannot be written as a literal.
+pub fn render_pattern(pat: &Pat, ty: &str, types: &dyn PatternTypes) -> String {
+    render_with(pat, ty, types, true)
+}
+
+fn render_with(pat: &Pat, ty: &str, types: &dyn PatternTypes, open_bounds: bool) -> String {
     match pat {
         Pat::Wild => "_".to_string(),
         Pat::Or(alternatives) => alternatives
             .iter()
-            .map(|alternative| render(alternative, ty, types))
+            .map(|alternative| render_with(alternative, ty, types, open_bounds))
             .collect::<Vec<_>>()
             .join(" | "),
         Pat::Ctor(ctor, args) => {
@@ -282,7 +294,7 @@ pub fn render(pat: &Pat, ty: &str, types: &dyn PatternTypes) -> String {
             let rendered_args = args
                 .iter()
                 .zip(fields.iter().chain(std::iter::repeat(&"<?>".to_string())))
-                .map(|(arg, field_ty)| render(arg, field_ty, types))
+                .map(|(arg, field_ty)| render_with(arg, field_ty, types, open_bounds))
                 .collect::<Vec<_>>();
             match ctor {
                 Ctor::Variant(name) if rendered_args.is_empty() => name.clone(),
@@ -310,11 +322,22 @@ pub fn render(pat: &Pat, ty: &str, types: &dyn PatternTypes) -> String {
                 }
                 Ctor::Literal(text) => text.clone(),
                 Ctor::Range(lo, hi) if lo == hi => types.render_int(ty, *lo),
-                Ctor::Range(lo, hi) => format!(
-                    "{}..={}",
-                    types.render_int(ty, *lo),
-                    types.render_int(ty, *hi)
-                ),
+                Ctor::Range(lo, hi) => {
+                    let (min, max) = types
+                        .int_domain(ty)
+                        .and_then(|domain| Some((domain.first()?.0, domain.last()?.1)))
+                        .unwrap_or((i128::MIN, i128::MAX));
+                    match (open_bounds && *lo == min, open_bounds && *hi == max) {
+                        (true, true) => "_".to_string(),
+                        (true, false) => format!("..={}", types.render_int(ty, *hi)),
+                        (false, true) => format!("{}..", types.render_int(ty, *lo)),
+                        (false, false) => format!(
+                            "{}..={}",
+                            types.render_int(ty, *lo),
+                            types.render_int(ty, *hi)
+                        ),
+                    }
+                }
             }
         }
     }

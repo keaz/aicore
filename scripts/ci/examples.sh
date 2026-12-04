@@ -214,6 +214,7 @@ check_pass=(
   "examples/core/intrinsic_declaration_demo.aic"
   "examples/core/extern_effects.aic"
   "examples/core/total_functions.aic"
+  "examples/core/unreachable_arms.aic"
   "examples/core/intrinsic_std_wrapper_migration.aic"
   "examples/core/named_function_arguments.aic"
   "examples/core/struct_methods.aic"
@@ -245,6 +246,7 @@ fmt_check_pass=(
   "examples/core/extern_effects.aic"
   "examples/core/total_functions.aic"
   "examples/core/total_functions_invalid.aic"
+  "examples/core/unreachable_arms.aic"
 )
 # Files whose formatted copy must stay valid, keep every comment, and be a
 # fixed point of `aic fmt` (the checked-in file itself is not rewritten).
@@ -1055,6 +1057,7 @@ case "$MODE" in
     expect_run_value "examples/core/struct_defaults.aic" "9094"
     expect_run_value "examples/core/extern_effects.aic" "42"
     expect_run_value "examples/core/total_functions.aic" "42"
+    expect_run_value "examples/core/unreachable_arms.aic" "42"
     expect_run_value "examples/core/visibility_modifiers_demo" "42"
     expect_run_value "examples/core/tuple_types.aic" "42"
     expect_run_value "examples/core/named_function_arguments.aic" "42"

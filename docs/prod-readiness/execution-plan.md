@@ -234,8 +234,11 @@ Notes:
 | 2.1 | [#464] | Code on `origin/main` (`e8cb7af`); issue not closed yet. |
 | 2.2 | [#466] | Code on `origin/main` (`f40dc32`); issue not closed yet. |
 | 2.3 | [#487] | Implemented on local `main`, not pushed (2026-12-04); see the note below. |
+| 2.4 | [#465] | Implemented on local `main`, not pushed (2026-12-04); see the note below. |
 
 - **2.3** `panic` and `diverge` are effects without a capability: `std.io.panic` needs `effects { panic }` instead of `io`, and a `loop`/`while true` that nothing leaves needs `effects { diverge }`. `total fn` (contextual keyword, `E1371` where it cannot apply) must return for every input: no `panic`/`diverge` callee (`E2012`), only `total` callees and constructors (`E2013`), only `for i in a..b` loops and no recursion (`E2014`, recursion needs `decreases` from [#490]), and no operation that can trap (`E2015`: unproven overflow or division, indexing, run-time contract checks). Closure-free `Option`/`Result` methods are `total`. `unwrap`/`expect` are not added: they need caller-location panics, a follow-up. Docs: `docs/reference/effects.md`; example `examples/core/total_functions.aic`.
+
+- **2.4** `aic diag apply-fixes` now fixes missing imports (`E1300`, `E1301`, `E1304`, `E1313`, unambiguous `E2102`) and non-exhaustive matches (`E1246`-`E1249`, `E1290`) in one run: the match fix inserts one `<witness> => unreachable("unhandled pattern: ..")` arm per missing pattern and declares `panic` on the function and every caller, merged with the other effect fixes for those functions. No fix inside a `total fn`. `unreachable(msg)` is a builtin (`!`, `effects { panic }`, no import). The response adds `applied_count`, `skipped_count` and `skipped[]` (`no-fix`, `unsafe-fix`, `conflict`); `ok` is false on a conflict or when errors remain and nothing applied. No new diagnostic codes. Example `examples/core/unreachable_arms.aic`, fix input `examples/agent/fixable_match_and_imports.aic`.
 
 ## Wave 3: Memory
 

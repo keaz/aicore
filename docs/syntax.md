@@ -182,7 +182,8 @@ Pattern disambiguation:
 Exhaustiveness and diagnostics:
 - `Option`, `Result`, and user enums are exhaustiveness-checked.
 - Missing-variant diagnostics use the form `non-exhaustive match: missing variant \`Err\``.
-- Diagnostics include an autofix snippet with missing arms (for example `Err(_) => todo(),`).
+- Diagnostics include a machine-applicable fix that adds the missing arms, each calling the `unreachable(msg)` builtin (for example `Err(_) => unreachable("unhandled pattern: Err(_)"),`), and declares the `panic` effect where needed. `aic diag apply-fixes` applies it.
+- `unreachable(msg)` needs no import. It never returns, so it fits any arm type, and it panics with `msg` when it runs. It has the `panic` effect.
 
 Example:
 ```aic

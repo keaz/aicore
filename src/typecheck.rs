@@ -13,6 +13,10 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// compatible with every type, so a diverging branch never constrains the
 /// type of the other branch.
 const NEVER_TYPE: &str = "!";
+/// Builtin that panics with its message and never returns (`! effects { panic }`).
+pub(crate) const UNREACHABLE_BUILTIN: &str = "unreachable";
+/// Codes of non-exhaustive `match` diagnostics.
+const MATCH_EXHAUSTIVENESS_CODES: &[&str] = &["E1246", "E1247", "E1248", "E1249", "E1290"];
 const FIXED_WIDTH_INTEGER_PRIMITIVES: [&str; 13] = [
     "Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128",
     "ISize", "USize", "UInt",
@@ -331,6 +335,14 @@ struct Checker<'a> {
     call_graph: BTreeMap<String, Vec<CallEdge>>,
     function_spans: BTreeMap<String, FunctionSpanInfo>,
     current_function: Option<String>,
+    /// Spans of non-exhaustive `match` diagnostics in the current function
+    /// whose fix inserts `unreachable(..)` arms.
+    pending_match_arm_fixes: Vec<crate::span::Span>,
+    /// Those arms panic. For each match in a function that does not declare
+    /// `panic`: the function key, file and span of the match diagnostic.
+    /// `add_match_arm_effect_fixes` declares `panic` on the function and its
+    /// callers.
+    match_arm_panic_sites: Vec<(String, String, crate::span::Span)>,
     current_module: Option<String>,
     current_function_is_async: bool,
     current_function_is_unsafe: bool,
@@ -949,6 +961,26 @@ impl<'a> Checker<'a> {
                 generic_bounds: BTreeMap::new(),
             },
         );
+        // `unreachable(msg)` needs no import: it panics with `msg` and never
+        // returns, so it fits any expected type.
+        functions.insert(
+            UNREACHABLE_BUILTIN.to_string(),
+            FnSig {
+                symbol: None,
+                is_async: false,
+                is_unsafe: false,
+                is_extern: false,
+                extern_abi: None,
+                params: vec!["String".to_string()],
+                param_names: vec!["message".to_string()],
+                mutable_receiver: false,
+                ret: NEVER_TYPE.to_string(),
+                effects: BTreeSet::from(["panic".to_string()]),
+                capabilities: BTreeSet::new(),
+                generic_params: Vec::new(),
+                generic_bounds: BTreeMap::new(),
+            },
+        );
         let entry_source = std::fs::read_to_string(file).ok();
         let mut source_cache = BTreeMap::new();
         source_cache.insert(file.to_string(), entry_source.clone());
@@ -974,6 +1006,8 @@ impl<'a> Checker<'a> {
             let_binding_types: BTreeMap::new(),
             function_spans: BTreeMap::new(),
             current_function: None,
+            pending_match_arm_fixes: Vec::new(),
+            match_arm_panic_sites: Vec::new(),
             current_module: None,
             current_function_is_async: false,
             current_function_is_unsafe: false,
@@ -1103,6 +1137,7 @@ impl<'a> Checker<'a> {
         self.check_transitive_effects();
         self.check_capability_authority();
         self.check_total_recursion();
+        self.add_match_arm_effect_fixes();
     }
 
     /// Struct and enum declarations that contain themselves, directly or
@@ -1343,18 +1378,18 @@ impl<'a> Checker<'a> {
         {
             return true;
         }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E1313",
-                format!(
-                    "type '{}' is defined in module '{}', which is not imported",
-                    base, module
-                ),
-                self.file,
-                span,
-            )
-            .with_help(format!("add `import {};` at the top of the file", module)),
-        );
+        let diagnostic = Diagnostic::error(
+            "E1313",
+            format!(
+                "type '{}' is defined in module '{}', which is not imported",
+                base, module
+            ),
+            self.file,
+            span,
+        )
+        .with_help(format!("add `import {};` at the top of the file", module));
+        let diagnostic = self.with_missing_import_fix(diagnostic, module);
+        self.diagnostics.push(diagnostic);
         true
     }
 
@@ -1833,13 +1868,20 @@ impl<'a> Checker<'a> {
             return diag;
         }
         let diag = diag.with_help(format!("add `import {};`", module));
-        let Some(offset) = self.import_insertion_offset() else {
-            return diag;
-        };
+        match self.import_fix(module) {
+            Some(fix) => diag.with_fix(fix),
+            None => diag,
+        }
+    }
+
+    /// A fix that inserts `import <module>;` after the file's last import
+    /// (or its `module` line). `None` when the source is not available.
+    fn import_fix(&self, module: &str) -> Option<SuggestedFix> {
+        let offset = self.import_insertion_offset()?;
         let source = self.source.as_deref().unwrap_or("");
         // A file that does not end in a newline needs one before the import.
         let needs_newline = offset > 0 && !source[..offset].ends_with('\n');
-        diag.with_fix(SuggestedFix {
+        Some(SuggestedFix {
             message: format!("add `import {};`", module),
             replacement: Some(format!(
                 "{}import {};\n",
@@ -1849,6 +1891,15 @@ impl<'a> Checker<'a> {
             start: Some(offset),
             end: Some(offset),
         })
+    }
+
+    /// Adds the `import <module>;` fix to a diagnostic about a missing
+    /// import. The diagnostic already carries its own help text.
+    fn with_missing_import_fix(&self, diag: Diagnostic, module: &str) -> Diagnostic {
+        match self.import_fix(module) {
+            Some(fix) => diag.with_fix(fix),
+            None => diag,
+        }
     }
 
     /// Type of a call argument when it can be read without checking it: a
@@ -2971,6 +3022,7 @@ impl<'a> Checker<'a> {
         );
         let previous_ret = self.current_function_ret_type.clone();
         let previous_unsafe_depth = self.unsafe_depth;
+        let previous_match_arm_fixes = std::mem::take(&mut self.pending_match_arm_fixes);
         self.enforce_import_visibility = self.should_enforce_import_visibility(func.symbol);
         self.current_module = self
             .function_module_by_symbol
@@ -3178,6 +3230,10 @@ impl<'a> Checker<'a> {
             false,
         );
         self.total = previous_total;
+        let match_arm_fixes =
+            std::mem::replace(&mut self.pending_match_arm_fixes, previous_match_arm_fixes);
+        // Inserted `unreachable(..)` arms need the `panic` effect.
+        let arms_need_panic = !match_arm_fixes.is_empty() && !declared_effects.contains("panic");
         if contains_unresolved_type(&ret_type) {
             self.observe_fn_return_hole(&func.name, &body_ty);
         }
@@ -3240,6 +3296,16 @@ impl<'a> Checker<'a> {
             }
 
             self.diagnostics.push(diagnostic);
+        }
+
+        if arms_need_panic {
+            for span in match_arm_fixes {
+                self.match_arm_panic_sites.push((
+                    current_function_key.clone(),
+                    self.file.to_string(),
+                    span,
+                ));
+            }
         }
 
         self.effect_usage
@@ -4379,7 +4445,10 @@ impl<'a> Checker<'a> {
             });
         }
 
+        // `effects { .. }` comes before `capabilities`, `requires` and
+        // `ensures`.
         let insertion_before = [
+            Self::find_keyword(signature, "capabilities"),
             Self::find_keyword(signature, "requires"),
             Self::find_keyword(signature, "ensures"),
         ]
@@ -4389,7 +4458,12 @@ impl<'a> Checker<'a> {
         let (insert_rel, replacement) = if let Some(rel) = insertion_before {
             (rel, format!("effects {{ {} }} ", effects_text))
         } else {
-            (signature.len(), format!(" effects {{ {} }}", effects_text))
+            // Insert after the return type, before the space that precedes
+            // the body: `-> Int effects { io } {`.
+            (
+                Self::clause_insertion_offset(signature),
+                format!(" effects {{ {} }}", effects_text),
+            )
         };
         let insert = function_span.start + insert_rel;
         Some(SuggestedFix {
@@ -4478,7 +4552,7 @@ impl<'a> Checker<'a> {
             (rel, format!("capabilities {{ {} }} ", capabilities_text))
         } else {
             (
-                signature.len(),
+                Self::clause_insertion_offset(signature),
                 format!(" capabilities {{ {} }}", capabilities_text),
             )
         };
@@ -4562,6 +4636,20 @@ impl<'a> Checker<'a> {
             return Some((idx, close + 1));
         }
         None
+    }
+
+    /// Offset in `signature` (the text from `fn` to the body's `{`) where a
+    /// trailing `effects`/`capabilities` clause goes: after the last
+    /// non-space character, unless that line ends in a `//` comment, which
+    /// would swallow the clause; then before the body.
+    fn clause_insertion_offset(signature: &str) -> usize {
+        let trimmed = signature.trim_end();
+        let last_line = trimmed.rsplit('\n').next().unwrap_or(trimmed);
+        if last_line.contains("//") {
+            signature.len()
+        } else {
+            trimmed.len()
+        }
     }
 
     fn find_keyword(signature: &str, keyword: &str) -> Option<usize> {
@@ -7257,15 +7345,15 @@ impl<'a> Checker<'a> {
                     };
 
                     if !self.module_is_imported_in_current_scope(&module) {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E2102",
-                                format!("module '{}' is not directly imported", module),
-                                self.file,
-                                callee.span,
-                            )
-                            .with_help(format!("add `import {};`", module)),
-                        );
+                        let diagnostic = Diagnostic::error(
+                            "E2102",
+                            format!("module '{}' is not directly imported", module),
+                            self.file,
+                            callee.span,
+                        )
+                        .with_help(format!("add `import {};`", module));
+                        let diagnostic = self.with_missing_import_fix(diagnostic, &module);
+                        self.diagnostics.push(diagnostic);
                         return "<?>".to_string();
                     }
 
@@ -7369,18 +7457,23 @@ impl<'a> Checker<'a> {
                                 .first()
                                 .cloned()
                                 .unwrap_or_else(|| "module.path".to_string());
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E2102",
-                                    format!(
-                                        "symbol '{}' is not available without an explicit import",
-                                        name
-                                    ),
-                                    self.file,
-                                    callee.span,
-                                )
-                                .with_help(format!("add `import {};`", import_hint)),
-                            );
+                            let mut diagnostic = Diagnostic::error(
+                                "E2102",
+                                format!(
+                                    "symbol '{}' is not available without an explicit import",
+                                    name
+                                ),
+                                self.file,
+                                callee.span,
+                            )
+                            .with_help(format!("add `import {};`", import_hint));
+                            // Only one module defines it: importing that
+                            // module is the fix. With several, the choice
+                            // is the author's.
+                            if let [module] = modules.as_slice() {
+                                diagnostic = self.with_missing_import_fix(diagnostic, module);
+                            }
+                            self.diagnostics.push(diagnostic);
                             return "<?>".to_string();
                         }
                     }
@@ -7562,30 +7655,30 @@ impl<'a> Checker<'a> {
                             || resolved_name == "panic")
                     {
                         if !self.imports_for_current_module().contains("std.io") {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E1300",
-                                    "std.io import required to call IO functions",
-                                    self.file,
-                                    expr.span,
-                                )
-                                .with_help("add `import std.io;`"),
-                            );
+                            let diagnostic = Diagnostic::error(
+                                "E1300",
+                                "std.io import required to call IO functions",
+                                self.file,
+                                expr.span,
+                            )
+                            .with_help("add `import std.io;`");
+                            let diagnostic = self.with_missing_import_fix(diagnostic, "std.io");
+                            self.diagnostics.push(diagnostic);
                         }
                     }
                     if resolved_name == "len"
                         && resolves_to_std
                         && !self.imports_for_current_module().contains("std.string")
                     {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E1301",
-                                "std.string import required to call len",
-                                self.file,
-                                expr.span,
-                            )
-                            .with_help("add `import std.string;`"),
-                        );
+                        let diagnostic = Diagnostic::error(
+                            "E1301",
+                            "std.string import required to call len",
+                            self.file,
+                            expr.span,
+                        )
+                        .with_help("add `import std.string;`");
+                        let diagnostic = self.with_missing_import_fix(diagnostic, "std.string");
+                        self.diagnostics.push(diagnostic);
                     }
 
                     if (sig.is_extern || sig.is_unsafe)
@@ -8823,7 +8916,13 @@ impl<'a> Checker<'a> {
                     arm_types.push(body_ty);
                 }
 
-                self.report_missing_match_patterns(expr.span, &match_ty, &covered);
+                self.report_missing_match_patterns(
+                    expr.span,
+                    scrutinee.span,
+                    arms,
+                    &match_ty,
+                    &covered,
+                );
 
                 // Arms that diverge (`return`, `break`, `panic(...)`) do not
                 // constrain the match type.
@@ -12163,6 +12262,8 @@ impl<'a> Checker<'a> {
     fn report_missing_match_patterns(
         &mut self,
         span: crate::span::Span,
+        scrutinee_span: crate::span::Span,
+        arms: &[ir::MatchArm],
         ty: &str,
         covered: &[Vec<match_usefulness::Pat>],
     ) {
@@ -12221,8 +12322,20 @@ impl<'a> Checker<'a> {
             (code, message, help)
         };
         let mut diagnostic = Diagnostic::error(code, message, self.file, span).with_help(help);
-        if let Some(fix) = Self::missing_patterns_fix(&witnesses) {
+        let mut arm_patterns = missing
+            .iter()
+            .map(|row| match_usefulness::render_pattern(&row[0], ty, self))
+            .collect::<Vec<_>>();
+        // The smallest `Int` has no literal form; one `_` arm covers the rest.
+        if arm_patterns
+            .iter()
+            .any(|pattern| pattern.contains(&i64::MIN.unsigned_abs().to_string()))
+        {
+            arm_patterns = vec!["_".to_string()];
+        }
+        if let Some(fix) = self.missing_match_arms_fix(span, scrutinee_span, arms, &arm_patterns) {
             diagnostic = diagnostic.with_fix(fix);
+            self.pending_match_arm_fixes.push(span);
         }
         self.diagnostics.push(diagnostic);
     }
@@ -12240,24 +12353,228 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn missing_patterns_fix(witnesses: &[String]) -> Option<SuggestedFix> {
-        if witnesses.is_empty() {
+    /// A fix that adds one `<witness> => unreachable("...")` arm per missing
+    /// pattern before the closing brace of the `match` at `span`. The edit
+    /// starts at the end of the last arm so that it can add the comma that
+    /// arm lacks. `None` when the source text at `span` is not a `match`
+    /// (a desugared `if let`, `while let` or `let ... else`), inside a
+    /// `total` function (an arm that panics cannot make it total), or
+    /// outside a function.
+    fn missing_match_arms_fix(
+        &self,
+        span: crate::span::Span,
+        scrutinee_span: crate::span::Span,
+        arms: &[ir::MatchArm],
+        witnesses: &[String],
+    ) -> Option<SuggestedFix> {
+        if witnesses.is_empty() || self.total.is_some() || self.current_function.is_none() {
             return None;
         }
-        let arms = witnesses
+        let source = self.source.as_deref()?;
+        if span.start >= span.end
+            || span.end > source.len()
+            || !source.is_char_boundary(span.start)
+            || !source.is_char_boundary(span.end)
+        {
+            return None;
+        }
+        let text = &source[span.start..span.end];
+        if !text.starts_with("match") || !text.ends_with('}') {
+            return None;
+        }
+        let close = span.end - 1;
+        // End of the last arm, or just after the opening brace.
+        let after_arms = match arms
             .iter()
-            .map(|witness| format!("{witness} => todo(),"))
+            .map(|arm| arm.span.end.max(arm.body.span.end))
+            .max()
+        {
+            Some(end) => end,
+            None => {
+                let from = scrutinee_span.end.clamp(span.start, close);
+                from + source[from..close].find('{')? + 1
+            }
+        };
+        if after_arms > close || !source.is_char_boundary(after_arms) {
+            return None;
+        }
+        let tail = &source[after_arms..close];
+        let needs_comma = !arms.is_empty() && !tail.trim_start().starts_with(',');
+        let new_arms = witnesses
+            .iter()
+            .map(|witness| {
+                let message = format!("unhandled pattern: {witness}")
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                format!("{witness} => {UNREACHABLE_BUILTIN}(\"{message}\")")
+            })
             .collect::<Vec<_>>();
+
+        let close_line_start = source[..close].rfind('\n').map_or(0, |idx| idx + 1);
+        let brace_on_own_line =
+            close_line_start >= after_arms && source[close_line_start..close].trim().is_empty();
+        let mut replacement = String::new();
+        let end = if tail.contains('\n') && brace_on_own_line {
+            // One arm per line, indented like the last arm.
+            let indent = match arms.last() {
+                Some(arm) => line_indent(source, arm.span.start),
+                None => format!("{}    ", &source[close_line_start..close]),
+            };
+            if needs_comma {
+                replacement.push(',');
+            }
+            replacement.push_str(&source[after_arms..close_line_start]);
+            for arm in &new_arms {
+                replacement.push_str(&indent);
+                replacement.push_str(arm);
+                replacement.push_str(",\n");
+            }
+            close_line_start
+        } else {
+            let kept = tail.trim_end();
+            if kept.contains("//") {
+                // A line comment would swallow the inserted arms.
+                return None;
+            }
+            replacement.push_str(kept);
+            if needs_comma {
+                replacement.push(',');
+            }
+            replacement.push(' ');
+            replacement.push_str(&new_arms.join(", "));
+            replacement.push(' ');
+            close
+        };
         Some(SuggestedFix {
-            message: if arms.len() == 1 {
-                "insert missing match arm".to_string()
+            message: if new_arms.len() == 1 {
+                "add the missing match arm (it calls `unreachable`; replace the call with real handling)"
+                    .to_string()
             } else {
-                "insert missing match arms".to_string()
+                "add the missing match arms (they call `unreachable`; replace the calls with real handling)"
+                    .to_string()
             },
-            replacement: Some(arms.join("\n")),
-            start: None,
-            end: None,
+            replacement: Some(replacement),
+            start: Some(after_arms),
+            end: Some(end),
         })
+    }
+
+    /// Inserted `unreachable(..)` arms need the `panic` effect, and so does
+    /// every caller of their function. For each such function that does not
+    /// declare `panic` (and is not `total`, where `panic` cannot help), adds
+    /// a fix that declares it to the match diagnostics. The fix lists the
+    /// declared effects, the effects the body needs (with its callees), and
+    /// `panic`. Other effect-declaration fixes for the same function (E2001,
+    /// E2005) become the same edit, so `apply-fixes` applies it once and the
+    /// result checks in one run.
+    fn add_match_arm_effect_fixes(&mut self) {
+        let sites = std::mem::take(&mut self.match_arm_panic_sites);
+        if sites.is_empty() {
+            return;
+        }
+        let mut callers = BTreeMap::<String, BTreeSet<String>>::new();
+        for (caller, edges) in &self.call_graph {
+            for edge in edges {
+                callers
+                    .entry(edge.callee.clone())
+                    .or_default()
+                    .insert(caller.clone());
+            }
+        }
+        let mut fixes_by_function = BTreeMap::<String, Option<(String, SuggestedFix)>>::new();
+        let roots = sites
+            .iter()
+            .map(|(function, _, _)| function.clone())
+            .collect::<BTreeSet<_>>();
+        for root in roots {
+            let mut needing = Vec::new();
+            let mut visited = BTreeSet::new();
+            let mut queue = std::collections::VecDeque::from([root.clone()]);
+            while let Some(function) = queue.pop_front() {
+                if !visited.insert(function.clone()) || self.is_std_function(&function) {
+                    continue;
+                }
+                let Some(sig) = self.fn_sig_for_key(&function) else {
+                    continue;
+                };
+                let is_total = sig
+                    .symbol
+                    .and_then(|symbol| self.total_fns.get(&symbol))
+                    .is_some_and(|facts| facts.is_total);
+                if sig.effects.contains("panic") || is_total {
+                    continue;
+                }
+                needing.push(function.clone());
+                if let Some(function_callers) = callers.get(&function) {
+                    queue.extend(function_callers.iter().cloned());
+                }
+            }
+            for function in needing {
+                if !fixes_by_function.contains_key(&function) {
+                    let fix = self.panic_effect_fix(&function);
+                    fixes_by_function.insert(function.clone(), fix);
+                }
+                let Some((file, fix)) = fixes_by_function[&function].clone() else {
+                    continue;
+                };
+                for (site_function, site_file, span) in &sites {
+                    if site_function != &root {
+                        continue;
+                    }
+                    for diagnostic in &mut self.diagnostics {
+                        let is_site = diagnostic.spans.first().is_some_and(|primary| {
+                            &primary.file == site_file
+                                && primary.start == span.start
+                                && primary.end == span.end
+                        }) && MATCH_EXHAUSTIVENESS_CODES
+                            .contains(&diagnostic.code.as_str());
+                        if is_site && !diagnostic.suggested_fixes.contains(&fix) {
+                            diagnostic.suggested_fixes.push(fix.clone());
+                            diagnostic.refresh_reasoning();
+                        }
+                    }
+                }
+                // Make every other effect-declaration fix for this
+                // function the same edit.
+                for diagnostic in &mut self.diagnostics {
+                    if diagnostic.spans.first().map(|span| &span.file) != Some(&file) {
+                        continue;
+                    }
+                    for other in &mut diagnostic.suggested_fixes {
+                        let declares_effects = other
+                            .replacement
+                            .as_deref()
+                            .is_some_and(|text| text.trim_start().starts_with("effects {"));
+                        if declares_effects && other.start == fix.start && other.end == fix.end {
+                            *other = fix.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The fix that declares `panic` on the function `key`, with its file.
+    fn panic_effect_fix(&mut self, key: &str) -> Option<(String, SuggestedFix)> {
+        let span_info = self.function_spans.get(key)?.clone();
+        let source = self.cached_source(&span_info.file)?;
+        let name = key.rsplit_once("::").map_or(key, |(_, name)| name);
+        let mut required = self
+            .fn_sig_for_key(key)
+            .map(|sig| sig.effects.clone())
+            .unwrap_or_default();
+        if let Some(used) = self.effect_usage.get(key) {
+            required.extend(used.iter().cloned());
+        }
+        required.insert("panic".to_string());
+        let fix = self.effect_declaration_fix(
+            name,
+            &source,
+            span_info.function_span,
+            span_info.body_span,
+            &required,
+        )?;
+        Some((span_info.file.clone(), fix))
     }
 
     fn format_missing_variant_message(missing: &[String]) -> String {
@@ -12583,15 +12900,15 @@ impl<'a> Checker<'a> {
         if self.module_is_imported_in_current_scope(module) {
             return true;
         }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E1304",
-                format!("{what} requires `import {module};`"),
-                self.file,
-                span,
-            )
-            .with_help(format!("add `import {module};` at the top of the file")),
-        );
+        let diagnostic = Diagnostic::error(
+            "E1304",
+            format!("{what} requires `import {module};`"),
+            self.file,
+            span,
+        )
+        .with_help(format!("add `import {module};` at the top of the file"));
+        let diagnostic = self.with_missing_import_fix(diagnostic, module);
+        self.diagnostics.push(diagnostic);
         false
     }
 
@@ -16556,6 +16873,15 @@ fn collect_function_names(program: &ir::Program) -> BTreeMap<ir::SymbolId, Strin
     names
 }
 
+/// Leading whitespace of the line that contains byte `offset`.
+fn line_indent(source: &str, offset: usize) -> String {
+    let line_start = source[..offset].rfind('\n').map_or(0, |idx| idx + 1);
+    source[line_start..]
+        .chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .collect()
+}
+
 fn split_top_level(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0_i32;
@@ -17776,43 +18102,6 @@ fn f(method: String, user: User) -> Int {
                 .any(|d| matches!(d.severity, Severity::Error)),
             "typecheck diagnostics={:#?}",
             out.diagnostics
-        );
-    }
-
-    #[test]
-    fn result_match_reports_missing_variant_with_fix() {
-        let src = r#"
-fn f(x: Result[Int, Int]) -> Int {
-    match x {
-        Ok(v) => v,
-    }
-}
-"#;
-        let (program, d1) = parse(src, "test.aic");
-        assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
-        let ir = build(&program.expect("program"));
-        let (res, d2) = resolve(&ir, "test.aic");
-        assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
-        let out = check(&ir, &res, "test.aic");
-        let diag = out
-            .diagnostics
-            .iter()
-            .find(|d| d.code == "E1248")
-            .expect("missing non-exhaustive Result diagnostic");
-        assert!(
-            diag.message.contains("missing variant `Err`"),
-            "message={}",
-            diag.message
-        );
-        let replacement = diag
-            .suggested_fixes
-            .first()
-            .and_then(|fix| fix.replacement.as_ref())
-            .cloned()
-            .unwrap_or_default();
-        assert!(
-            replacement.contains("Err(_) => todo(),"),
-            "replacement={replacement}"
         );
     }
 
@@ -20310,6 +20599,277 @@ mod total_function_tests {
         assert_clean(
             "fn f(a: Int, b: Int) -> Int { let mut i = 0; while i < 3 { i = i + 1; }; a + b + i }\n\
              fn g(n: Int) -> Int { if n <= 0 { 0 } else { g(n - 1) } }",
+        );
+    }
+}
+
+/// Machine-applicable fixes for missing imports and non-exhaustive matches
+/// (DIAG-T2, #465): applying them yields code that checks.
+#[cfg(test)]
+mod fix_tests {
+    use crate::diag_fixes::{apply_text_edits, collect_safe_fix_plan};
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::driver::run_frontend;
+
+    /// Diagnostics for `src`, checked from a temporary file so that fixes
+    /// can read the source text.
+    fn diagnostics_for(src: &str) -> Vec<Diagnostic> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        std::fs::write(&path, src).expect("write source");
+        let out = run_frontend(&path).expect("frontend");
+        // Spans name the temporary file; the tests compare by offset.
+        out.diagnostics
+    }
+
+    fn error_codes(diagnostics: &[Diagnostic]) -> Vec<String> {
+        diagnostics
+            .iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .map(|d| d.code.clone())
+            .collect()
+    }
+
+    /// Applies every safe fix to `src` in one pass and checks the result.
+    /// Returns the fixed source.
+    fn fix_and_recheck(src: &str) -> String {
+        let diagnostics = diagnostics_for(src);
+        assert!(
+            !error_codes(&diagnostics).is_empty(),
+            "expected errors before fixing"
+        );
+        let plan = collect_safe_fix_plan(&diagnostics);
+        assert!(plan.conflicts.is_empty(), "conflicts={:#?}", plan.conflicts);
+        let fixed = apply_text_edits(src, &plan.applied_edits).expect("apply edits");
+        let after = diagnostics_for(&fixed);
+        assert!(
+            error_codes(&after).is_empty(),
+            "fixed source still has errors:\n{fixed}\n{after:#?}"
+        );
+        fixed
+    }
+
+    #[test]
+    fn match_fix_adds_unreachable_arms_and_declares_panic_on_callers() {
+        let src = r#"module app.main;
+enum Color { Red, Green, Blue }
+fn pick(r: Result[Int, Int]) -> Int {
+    match r {
+        Ok(v) => v
+    }
+}
+fn shade(c: Option[Color]) -> Int effects { io } capabilities { io } {
+    match c {
+        Some(Red) => 1,
+        None => 0,
+    }
+}
+fn middle(r: Result[Int, Int]) -> Int {
+    pick(r)
+}
+fn main() -> Int {
+    middle(Ok(1))
+}
+"#;
+        let fixed = fix_and_recheck(src);
+        assert!(
+            fixed.contains(
+                "        Ok(v) => v,\n        Err(_) => unreachable(\"unhandled pattern: Err(_)\"),\n    }"
+            ),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("Some(Blue) => unreachable(\"unhandled pattern: Some(Blue)\"),"),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("fn pick(r: Result[Int, Int]) -> Int effects { panic } {"),
+            "{fixed}"
+        );
+        // The existing clause gains `panic`; callers up to `main` declare it.
+        assert!(
+            fixed.contains("effects { io, panic } capabilities { io }"),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("fn middle(r: Result[Int, Int]) -> Int effects { panic } {"),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("fn main() -> Int effects { panic } {"),
+            "{fixed}"
+        );
+    }
+
+    #[test]
+    fn match_fix_keeps_one_line_matches_on_one_line_and_respects_comments() {
+        let src = r#"module app.main;
+fn one_line(b: Bool) -> Int effects { panic } { match b { true => 1 } }
+fn commented(x: Int) -> Int effects { panic } {
+    match x {
+        0 => 1 // only zero so far
+    }
+}
+fn main() -> Int effects { panic } { one_line(true) + commented(0) }
+"#;
+        let fixed = fix_and_recheck(src);
+        assert!(
+            fixed.contains(
+                "match b { true => 1, false => unreachable(\"unhandled pattern: false\") }"
+            ),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("        0 => 1, // only zero so far\n        ..=-1 => unreachable("),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("        1.. => unreachable(\"unhandled pattern: 1..\"),"),
+            "{fixed}"
+        );
+    }
+
+    #[test]
+    fn match_fix_merges_with_the_effect_fix_for_other_undeclared_effects() {
+        // `report` uses `io` without declaring it (E2001 with its own fix)
+        // and has a non-exhaustive match: both fixes write one clause.
+        let src = r#"module app.main;
+import std.io;
+fn report(x: Option[Int]) -> Int capabilities { io } {
+    print_int(1);
+    match x {
+        Some(v) => v,
+    }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    report(Some(2))
+}
+"#;
+        let fixed = fix_and_recheck(src);
+        assert!(
+            fixed.contains("-> Int effects { io, panic } capabilities { io } {"),
+            "{fixed}"
+        );
+        assert!(
+            fixed.contains("fn main() -> Int effects { io, panic } capabilities { io } {"),
+            "{fixed}"
+        );
+    }
+
+    #[test]
+    fn effect_fix_is_not_swallowed_by_a_comment_after_the_signature() {
+        let src = "module app.main;\nfn f(x: Option[Int]) -> Int // pick one\n{\n    match x {\n        Some(v) => v,\n    }\n}\nfn main() -> Int effects { panic } { f(Some(1)) }\n";
+        let fixed = fix_and_recheck(src);
+        assert!(
+            fixed.contains("-> Int // pick one\n effects { panic }{"),
+            "{fixed}"
+        );
+    }
+
+    #[test]
+    fn match_fix_is_not_offered_in_total_functions() {
+        let src = r#"module app.main;
+enum Color { Red, Green }
+total fn f(c: Color) -> Int {
+    match c {
+        Red => 1,
+    }
+}
+fn main() -> Int { f(Red) }
+"#;
+        let diagnostics = diagnostics_for(src);
+        let diag = diagnostics
+            .iter()
+            .find(|d| d.code == "E1249")
+            .expect("E1249");
+        assert!(
+            diag.suggested_fixes.is_empty(),
+            "{:#?}",
+            diag.suggested_fixes
+        );
+    }
+
+    #[test]
+    fn missing_import_diagnostics_have_import_fixes() {
+        let src = r#"module app.main;
+fn keep(items: Vec[Int]) -> Vec[Int] { items }
+fn first() -> Int {
+    let v = [1, 2];
+    v[0]
+}
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(len("abc") + first());
+    0
+}
+"#;
+        let diagnostics = diagnostics_for(src);
+        for code in ["E1313", "E1304", "E1300", "E1301"] {
+            let diag = diagnostics
+                .iter()
+                .find(|d| d.code == code)
+                .unwrap_or_else(|| panic!("missing {code}: {diagnostics:#?}"));
+            assert!(
+                diag.suggested_fixes.iter().any(|fix| {
+                    fix.start.is_some()
+                        && fix
+                            .replacement
+                            .as_deref()
+                            .is_some_and(|text| text.starts_with("import std."))
+                }),
+                "{code} has no import fix: {:#?}",
+                diag.suggested_fixes
+            );
+        }
+        let fixed = fix_and_recheck(src);
+        assert!(
+            fixed.starts_with(
+                "module app.main;\nimport std.io;\nimport std.string;\nimport std.vec;\n"
+            ),
+            "{fixed}"
+        );
+    }
+
+    #[test]
+    fn unreachable_builtin_diverges_and_needs_the_panic_effect() {
+        let ok = r#"module app.main;
+fn half(x: Int) -> Int effects { panic } {
+    if x % 2 == 0 { x / 2 } else { unreachable("odd input") }
+}
+fn main() -> Int effects { panic } { half(4) }
+"#;
+        assert!(error_codes(&diagnostics_for(ok)).is_empty());
+
+        let undeclared = r#"module app.main;
+fn half(x: Int) -> Int {
+    if x % 2 == 0 { x / 2 } else { unreachable("odd input") }
+}
+fn main() -> Int { 0 }
+"#;
+        assert!(
+            error_codes(&diagnostics_for(undeclared)).contains(&"E2001".to_string()),
+            "{:#?}",
+            diagnostics_for(undeclared)
+        );
+
+        let total = r#"module app.main;
+total fn half(x: Int) -> Int {
+    if x % 2 == 0 { x / 2 } else { unreachable("odd input") }
+}
+fn main() -> Int { 0 }
+"#;
+        assert!(
+            error_codes(&diagnostics_for(total)).contains(&"E2012".to_string()),
+            "{:#?}",
+            diagnostics_for(total)
+        );
+
+        let wrong_arg = r#"module app.main;
+fn f() -> Int effects { panic } { unreachable(1) }
+fn main() -> Int { 0 }
+"#;
+        assert!(
+            !error_codes(&diagnostics_for(wrong_arg)).is_empty(),
+            "a non-String message must be rejected"
         );
     }
 }

@@ -1,0 +1,38 @@
+module examples.core.unreachable_arms;
+
+import std.io;
+
+// `unreachable(msg)` is a builtin: it needs no import, fits any expected
+// type and panics with `msg` when it runs. It has the `panic` effect, so a
+// function that calls it declares `effects { panic }`.
+enum Level {
+    Low,
+    Mid,
+    High,
+}
+
+// Callers only pass `Low` or `Mid`; reaching `High` is a bug.
+fn weight(level: Level) -> Int effects { panic } {
+    match level {
+        Low => 10,
+        Mid => 32,
+        High => unreachable("weight is never asked for High"),
+    }
+}
+
+// The non-exhaustive match fix (`aic diag apply-fixes`) inserts arms of
+// this shape: one per missing pattern, each calling `unreachable`.
+fn parity(n: Int) -> Int effects { panic } {
+    match n % 2 {
+        0 => 0,
+        1 => 1,
+        -1 => 1,
+        _ => unreachable("unhandled pattern: _"),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(parity(7));
+    print_int(weight(Low) + weight(Mid));
+    0
+}

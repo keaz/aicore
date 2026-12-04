@@ -8951,3 +8951,76 @@ fn did_you_mean_fix_for_vec_new_imports_std_vec() {
         String::from_utf8_lossy(&check.stdout)
     );
 }
+
+/// DIAG-T2 (#465): one `apply-fixes` run repairs missing imports and
+/// non-exhaustive matches, and reports what it applied and skipped.
+#[test]
+fn apply_fixes_repairs_missing_imports_and_matches_in_one_run() {
+    let dir = tempdir().expect("tempdir");
+    let source_path = dir.path().join("repair.aic");
+    fs::write(
+        &source_path,
+        "module repair.main;\n\
+         enum Color { Red, Green, Blue }\n\
+         fn keep(items: Vec[Color]) -> Vec[Color] { items }\n\
+         fn shade(c: Option[Color]) -> Int {\n    match c {\n        Some(Red) => 1,\n        None => 0,\n    }\n}\n\
+         fn main() -> Int effects { io } capabilities { io } {\n    print_int(shade(Some(Red)));\n    0\n}\n",
+    )
+    .expect("write source");
+    let path = source_path.to_string_lossy().to_string();
+
+    let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
+    assert_eq!(
+        apply.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&apply.stdout)
+    );
+    let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
+    assert_eq!(json["ok"], true, "{json:#}");
+    assert!(json["conflicts"].as_array().expect("conflicts").is_empty());
+    assert_eq!(json["skipped_count"], 0, "{json:#}");
+    assert_eq!(
+        json["applied_count"].as_u64(),
+        Some(json["applied_edits"].as_array().expect("edits").len() as u64)
+    );
+
+    let rewritten = fs::read_to_string(&source_path).expect("read rewritten");
+    for expected in [
+        "module repair.main;\nimport std.io;\nimport std.vec;\n",
+        "        None => 0,\n        Some(Blue) => unreachable(\"unhandled pattern: Some(Blue)\"),\n",
+        "fn shade(c: Option[Color]) -> Int effects { panic } {",
+        "fn main() -> Int effects { io, panic } capabilities { io } {",
+    ] {
+        assert!(rewritten.contains(expected), "missing {expected:?} in:\n{rewritten}");
+    }
+    let check = run_aic(&["check", &path]);
+    assert!(
+        check.status.success(),
+        "fixed source still fails:\n{rewritten}\n{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+}
+
+#[test]
+fn apply_fixes_reports_not_ok_when_nothing_applies() {
+    let dir = tempdir().expect("tempdir");
+    let source_path = dir.path().join("stuck.aic");
+    let source = "fn main() -> Int {\n    let x: Int = \"text\";\n    x\n}\n";
+    fs::write(&source_path, source).expect("write source");
+    let path = source_path.to_string_lossy().to_string();
+
+    let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
+    assert_eq!(apply.status.code(), Some(1));
+    let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
+    assert_eq!(json["ok"], false, "{json:#}");
+    assert_eq!(json["applied_count"], 0);
+    assert!(json["skipped_count"].as_u64().unwrap_or(0) >= 1, "{json:#}");
+    assert_eq!(json["skipped"][0]["reason"], "no-fix", "{json:#}");
+    assert_eq!(fs::read_to_string(&source_path).expect("read"), source);
+
+    let text = run_aic(&["diag", "apply-fixes", &path]);
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("0 applied, "), "{stdout}");
+    assert!(String::from_utf8_lossy(&text.stderr).contains("(no-fix)"));
+}

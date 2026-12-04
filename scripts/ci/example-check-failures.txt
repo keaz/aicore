@@ -10,6 +10,7 @@
 
 # Diagnostic demonstrations: each file shows one error.
 examples/agent/fixable_imports.aic E1033 # input for the agent fix protocol (missing ';')
+examples/agent/fixable_match_and_imports.aic E1247,E1300,E1313 # input for one `apply-fixes` run that adds imports and match arms
 examples/core/closure_capture_mutation_invalid.aic E1289 # shows the closure capture mutation error
 examples/core/const_evaluation_invalid.aic E1317 # shows const evaluation errors
 examples/core/constant_overflow_invalid.aic E1320 # shows literal arithmetic that always overflows

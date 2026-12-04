@@ -24,6 +24,18 @@
       "message": "conflicting edit overlaps with another fix"
     }
   ],
+  "applied_count": 0,
+  "skipped_count": 1,
+  "skipped": [
+    {
+      "code": "E1033",
+      "message": "expected ';' after let binding",
+      "file": "examples/agent/fixable_imports.aic",
+      "start": 38,
+      "end": 39,
+      "reason": "conflict"
+    }
+  ],
   "diagnostics": [
     {
       "code": "E1033",

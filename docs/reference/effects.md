@@ -86,6 +86,8 @@ Two effects describe how control can leave a function instead of what it touches
 
 Neither effect needs a capability. Both are rejected in contracts like any other effect (`E2002`).
 
+`unreachable(msg)` is a builtin for code that must never run: it needs no import, never returns (so it fits any expected type, for example a `match` arm) and panics with `msg` when it does run. It has the `panic` effect. The machine-applicable fix for a non-exhaustive `match` adds arms that call it (DIAG-T2, #465); see `aic diag apply-fixes` in `docs/cli-contract.md`.
+
 ```aic
 import std.io;
 
