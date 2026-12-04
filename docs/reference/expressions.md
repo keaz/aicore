@@ -101,6 +101,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - `a + b` (and `s += t`) concatenates two `String` values; `+` with a String and another type is `E1230` (use interpolation)
   - `<`, `<=`, `>`, `>=` order strings byte-wise, which for UTF-8 is Unicode code point order (`"apple" < "banana"`, `"é" > "z"`); `string.compare(a, b)` returns the same order as a negative, zero or positive `Int`
   - interpolation `f"{x}"` shows `String`, integer (every width, unsigned values in full), float, `Bool` and `Char` values; other types are `E1204` (showing user types needs the core `Display` trait, TRAIT-T5)
+  - interpolation needs no import: an f-string builds and runs whether or not the file imports `std.string` or `std.vec`, in any position (`let`, annotated or not, a tail, an argument, a closure body)
   - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
 - Arithmetic:
   - `+ - * /` require two operands of the same numeric type: the same integer type (width and signedness: `Int8 + Int16` is rejected), or the same float type (`E1230` otherwise)

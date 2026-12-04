@@ -2748,6 +2748,180 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
+
+/// f-string forms that must build and run whatever the file imports (#507).
+/// `main` returns one bit per form that produced the right text (127 when
+/// all of them did).
+const FSTRING_FORMS_WITHOUT_STD_STRING: &str = r#"
+fn bound(a: String) -> String {
+    let g = f"H {a}";
+    g
+}
+
+fn tail(a: String) -> String {
+    f"H {a}"
+}
+
+fn annotated(a: String) -> String {
+    let g: String = f"H {a}";
+    g
+}
+
+fn shown(n: Int, ok: Bool, c: Char, x: Float) -> String {
+    let g = f"{n}/{ok}/{c}/{x}";
+    g
+}
+
+fn in_closure(prefix: String) -> String {
+    let make = |v: Int| -> String {
+        let s = f"{prefix}-{v}";
+        s
+    };
+    make(7)
+}
+
+fn in_loop(count: Int) -> String {
+    let mut last = "";
+    let mut i = 0;
+    while i < count {
+        let step = f"step {i} of {count}";
+        last = step;
+        i = i + 1;
+    }
+    last
+}
+
+fn braces(a: String) -> String {
+    let b = f"{{x}} {a} \{y\}";
+    b
+}
+
+fn main() -> Int {
+    let mut bits = 0;
+    if bound("x") == "H x" { bits = bits + 1; }
+    if tail("x") == "H x" { bits = bits + 2; }
+    if annotated("x") == "H x" { bits = bits + 4; }
+    if shown(-3, true, 'z', 1.5) == "-3/true/z/1.5" { bits = bits + 8; }
+    if in_closure("p") == "p-7" { bits = bits + 16; }
+    if in_loop(50) == "step 49 of 50" { bits = bits + 32; }
+    if braces("v") == "{x} v {y}" { bits = bits + 64; }
+    bits
+}
+"#;
+
+#[test]
+fn exec_fstring_forms_build_and_run_without_std_string() {
+    // #507: an f-string lowered to std's `format` and `Vec` intrinsics, so it
+    // built only when some import loaded `std.string`. Without it, a `let`
+    // lost its binding (E5001) and the tail and annotated forms built but
+    // produced an empty string.
+    for prelude in ["", "import std.vec;\n"] {
+        let src = format!("{prelude}{FSTRING_FORMS_WITHOUT_STD_STRING}");
+        let (code, stdout, stderr) = compile_and_run(&src);
+        assert_eq!(
+            code, 127,
+            "prelude={prelude:?} stdout={stdout} stderr={stderr}"
+        );
+    }
+}
+
+/// The program from #507: no `main`, so it only builds as an object or
+/// library. `m_ok` lets a C harness check the text `m` builds.
+const FSTRING_LET_OBJECT_SOURCE: &str = r#"
+fn m() -> String {
+    let a = "x";
+    let g = f"H {a}";
+    g
+}
+
+fn m_ok() -> Int {
+    if m() == "H x" { 42 } else { 0 }
+}
+"#;
+
+#[test]
+fn exec_fstring_let_builds_as_object_artifact_without_std_string() {
+    for (idx, prelude) in ["", "import std.vec;\n"].into_iter().enumerate() {
+        let dir = tempdir().expect("tempdir");
+        let src = dir.path().join("fmt.aic");
+        let llvm_ir = compile_to_llvm(&src, &format!("{prelude}{FSTRING_LET_OBJECT_SOURCE}"));
+
+        let obj = dir.path().join("fmt.o");
+        compile_with_clang_artifact(
+            &llvm_ir,
+            &obj,
+            &dir.path().join("work_obj"),
+            ArtifactKind::Obj,
+        )
+        .unwrap_or_else(|err| panic!("prelude #{idx}: build object: {err:#}"));
+
+        // The object holds only the module; the runtime comes from the static
+        // library build of the same module (the linker takes just the
+        // runtime member, since the object already defines `aic_m_ok`).
+        let lib = dir.path().join("libfmt.a");
+        compile_with_clang_artifact(
+            &llvm_ir,
+            &lib,
+            &dir.path().join("work_lib"),
+            ArtifactKind::Lib,
+        )
+        .unwrap_or_else(|err| panic!("prelude #{idx}: build library: {err:#}"));
+
+        let harness = dir.path().join("harness_fmt.c");
+        fs::write(
+            &harness,
+            r#"#include <stdio.h>
+
+long aic_m_ok(void);
+
+int main(void) {
+    printf("%ld\n", aic_m_ok());
+    return 0;
+}
+"#,
+        )
+        .expect("write harness");
+
+        let exe = dir.path().join("harness_fmt");
+        let mut link = Command::new("clang");
+        link.arg(&harness).arg(&obj).arg(&lib).arg("-o").arg(&exe);
+        // The runtime member needs what an `aic build` executable links: the
+        // OpenSSL flags the compiler found with `pkg-config` (the runtime is
+        // built without TLS when it found none) and the platform libraries.
+        if let Ok(output) = Command::new("pkg-config")
+            .args(["--libs", "openssl"])
+            .output()
+        {
+            if output.status.success() {
+                link.args(String::from_utf8_lossy(&output.stdout).split_whitespace());
+            }
+        }
+        if cfg!(target_os = "windows") {
+            link.arg("-lws2_32").arg("-lbcrypt");
+        } else {
+            link.arg("-pthread").arg("-lm");
+        }
+        let link = link.output().expect("link object");
+        assert!(
+            link.status.success(),
+            "prelude #{idx}: link stderr={}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let output = Command::new(&exe).output().expect("run harness");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "prelude #{idx}: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "42\n",
+            "prelude #{idx}"
+        );
+    }
+}
+
 #[test]
 fn exec_string_ops_full_surface_and_edge_cases() {
     let src = r#"

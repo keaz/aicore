@@ -302,3 +302,53 @@ fn closure_pattern_bindings_stay_in_their_arm() {
         );
     }
 }
+
+#[test]
+fn fstrings_build_whatever_the_file_imports() {
+    // #507: an f-string lowered to `std.string`'s `format` and `std.vec`'s
+    // `Vec` intrinsics, so with neither module loaded an unannotated `let`
+    // passed `aic check` and failed in codegen (E5001, plus E5012 with only
+    // `import std.vec;`).
+    let bodies = [
+        // The program from the issue: `m` is not reached from `main`.
+        "fn m() -> String {\n    let a = \"x\";\n    let g = f\"H {a}\";\n    g\n}\n\nfn main() -> Int { 0 }\n",
+        "fn m(n: Int, ok: Bool, c: Char) -> String {\n    let g = f\"{n} {ok} {c}\";\n    g\n}\n\nfn main() -> Int { if m(1, true, 'c') == \"1 true c\" { 0 } else { 1 } }\n",
+        "fn main() -> Int {\n    let p = \"v\";\n    let f = |n: Int| -> String { let s = f\"{p}{n}\"; s };\n    if f(2) == \"v2\" { 0 } else { 1 }\n}\n",
+        "fn pick(flag: Bool, a: String) -> String {\n    let g = if flag { f\"yes {a}\" } else { f\"no {a}\" };\n    g\n}\n\nfn main() -> Int { if pick(false, \"a\") == \"no a\" { 0 } else { 1 } }\n",
+    ];
+    for prelude in ["", "import std.vec;\n\n"] {
+        for body in bodies {
+            let source = format!("{prelude}{body}");
+            let (front, path, _dir) = frontend_for_source(&source);
+            assert!(
+                error_codes(&front).is_empty(),
+                "{source}\n{:#?}",
+                front.diagnostics
+            );
+            assert_eq!(
+                codegen_error_codes(&front, &path),
+                Vec::<String>::new(),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fstrings_still_reject_values_they_cannot_show() {
+    // Building without std declarations must not widen what an f-string
+    // accepts: a struct or a `Vec` still has no text form (E1204).
+    let cases = [
+        "struct P { x: Int }\n\nfn main() -> Int {\n    let p = P { x: 1 };\n    let g = f\"{p}\";\n    0\n}\n",
+        "import std.vec;\n\nfn main() -> Int {\n    let v: Vec[Int] = new_vec();\n    let g = f\"{v}\";\n    0\n}\n",
+    ];
+    for source in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec!["E1204".to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

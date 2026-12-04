@@ -2350,6 +2350,94 @@ impl<'a> Generator<'a> {
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
     }
 
+    /// `$template_format(template, arg0, arg1, ...)`, the lowering of an
+    /// interpolated template literal (`f"a {x}"`, see
+    /// `src/template_lowering.rs`). The checker has already wrapped every
+    /// shown non-`String` value in `$display`, so each argument is a
+    /// `String`. The arguments go to `aic_rt_string_format` as a stack array
+    /// of strings, so this needs no std declaration (`Vec`, `format`) and an
+    /// f-string builds whatever the file imports (#507).
+    pub(super) fn gen_template_format_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let Some((template_expr, parts)) = args.split_first() else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "template literal lowering expects a template argument",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let template = self.gen_expr(template_expr, fctx)?;
+        let mut values = Vec::with_capacity(parts.len());
+        for part in parts {
+            let value = self.gen_expr_with_expected(part, Some(&LType::String), fctx)?;
+            if value.ty != LType::String {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5011",
+                    format!(
+                        "interpolated value must lower to String, found '{}'",
+                        render_type(&value.ty)
+                    ),
+                    self.file,
+                    part.span,
+                ));
+                return None;
+            }
+            values.push(value);
+        }
+        let (template_ptr, template_len, template_cap) =
+            self.string_parts(&template, template_expr.span, fctx)?;
+
+        let count = values.len();
+        let args_ptr = if count == 0 {
+            "null".to_string()
+        } else {
+            let string_ty = llvm_type(&LType::String);
+            let array_ty = format!("[{} x {}]", count, string_ty);
+            let array_ptr = self.alloc_entry_slot_llvm(&array_ty, fctx);
+            for (idx, value) in values.iter().enumerate() {
+                let repr = value
+                    .repr
+                    .clone()
+                    .unwrap_or_else(|| default_value(&LType::String));
+                let elem_ptr = self.new_temp();
+                fctx.lines.push(format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i64 0, i64 {}",
+                    elem_ptr, array_ty, array_ty, array_ptr, idx
+                ));
+                fctx.lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    string_ty, repr, string_ty, elem_ptr
+                ));
+            }
+            let args_ptr = self.new_temp();
+            fctx.lines.push(format!(
+                "  {} = bitcast {}* {} to i8*",
+                args_ptr, array_ty, array_ptr
+            ));
+            args_ptr
+        };
+        let out_ptr_slot = self.alloc_entry_slot_llvm("i8*", fctx);
+        let out_len_slot = self.alloc_entry_slot_llvm("i64", fctx);
+        fctx.lines.push(format!(
+            "  call void @aic_rt_string_format(i8* {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i8** {}, i64* {})",
+            template_ptr,
+            template_len,
+            template_cap,
+            args_ptr,
+            count,
+            count,
+            out_ptr_slot,
+            out_len_slot
+        ));
+        self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
+    }
+
     pub(super) fn gen_math_builtin_call(
         &mut self,
         name: &str,

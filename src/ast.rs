@@ -614,6 +614,12 @@ pub const RANGE_FULL_BUILTIN: &str = "$range_full";
 /// argument (`f"{n}"` with an `Int`): it renders the value as text.
 pub const DISPLAY_BUILTIN: &str = "$display";
 
+/// Builtin callee that template lowering (`src/template_lowering.rs`) puts in
+/// place of an interpolated template literal: `f"a {x} b {y}"` becomes
+/// `$template_format("a {0} b {1}", x, y)`. Code generation formats it
+/// directly, so it needs no std module (`std.string`, `std.vec`) to be loaded.
+pub const TEMPLATE_FORMAT_BUILTIN: &str = "$template_format";
+
 /// Builtin callee of an index expression: `base[index]` parses as
 /// `$index(base, index)`.
 pub const INDEX_BUILTIN: &str = "$index";

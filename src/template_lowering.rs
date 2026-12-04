@@ -353,29 +353,21 @@ impl TemplateLowerer {
             };
         }
 
-        let mut args_iter = lowered_args.into_iter();
-        let first = args_iter.next().expect("non-empty interpolation args");
-        let vec_of_node = self.fresh_node();
-        let mut vec_expr = self.make_call(vec_of_node, "aic_vec_of_intrinsic", vec![first], span);
-        for arg in args_iter {
-            let push_node = self.fresh_node();
-            vec_expr = self.make_call(
-                push_node,
-                "aic_vec_push_intrinsic",
-                vec![vec_expr, arg],
-                span,
-            );
-        }
-
+        // `$template_format(template, arg0, arg1, ...)`: code generation
+        // formats it without any std declaration, so an f-string builds
+        // whatever the file imports (#507).
         let template_arg = ir::Expr {
             node: self.fresh_node(),
             kind: ir::ExprKind::String(template.to_string()),
             span,
         };
+        let mut call_args = Vec::with_capacity(lowered_args.len() + 1);
+        call_args.push(template_arg);
+        call_args.extend(lowered_args);
         self.make_call(
             root_node,
-            "aic_string_format_intrinsic",
-            vec![template_arg, vec_expr],
+            crate::ast::TEMPLATE_FORMAT_BUILTIN,
+            call_args,
             span,
         )
     }
@@ -581,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn lowers_template_literal_to_intrinsic_call_chain() {
+    fn lowers_template_literal_to_template_format_builtin() {
         let src = r#"
 fn main(name: String) -> String {
     f"Hello, {name} {name}"
@@ -598,39 +590,68 @@ fn main(name: String) -> String {
         };
         assert!(matches!(
             callee.kind,
-            ir::ExprKind::Var(ref name) if name == "aic_string_format_intrinsic"
+            ir::ExprKind::Var(ref name) if name == crate::ast::TEMPLATE_FORMAT_BUILTIN
         ));
-        assert_eq!(args.len(), 2);
+        // The template, then one argument per interpolation, in order. No
+        // std intrinsic (`aic_string_format_intrinsic`, `aic_vec_*`) is
+        // referenced, so code generation does not depend on loaded modules.
+        assert_eq!(args.len(), 3);
         assert!(matches!(
             args[0].kind,
             ir::ExprKind::String(ref template) if template == "Hello, {0} {1}"
         ));
-        let ir::ExprKind::Call {
-            callee: push_callee,
-            args: push_args,
-            ..
-        } = &args[1].kind
-        else {
-            panic!("expected vector push chain");
+        for arg in &args[1..] {
+            assert!(matches!(arg.kind, ir::ExprKind::Var(ref name) if name == "name"));
+        }
+        // The call keeps the template literal's node, so the checker's type
+        // facts about that expression still apply to it.
+        let ir::Item::Function(original) = &ir.items[0] else {
+            panic!("expected function item");
         };
-        assert!(matches!(
-            push_callee.kind,
-            ir::ExprKind::Var(ref name) if name == "aic_vec_push_intrinsic"
-        ));
-        assert_eq!(push_args.len(), 2);
-        let ir::ExprKind::Call {
-            callee: vec_of_callee,
-            args: vec_of_args,
-            ..
-        } = &push_args[0].kind
-        else {
-            panic!("expected vec_of seed call");
+        let original_tail = original.body.tail.as_ref().expect("tail expression");
+        assert_eq!(tail.node, original_tail.node);
+    }
+
+    #[test]
+    fn lowers_template_literals_in_let_initializers_and_closures() {
+        let src = r#"
+fn main(a: String) -> String {
+    let g = f"[{a}]";
+    let wrap = |x: String| -> String { let w = f"<{x}>"; w };
+    wrap(g)
+}
+"#;
+        let ir = parse_ir(src);
+        let lowered = lower_template_literals(&ir);
+        let ir::Item::Function(function) = &lowered.items[0] else {
+            panic!("expected function item");
         };
-        assert!(matches!(
-            vec_of_callee.kind,
-            ir::ExprKind::Var(ref name) if name == "aic_vec_of_intrinsic"
-        ));
-        assert_eq!(vec_of_args.len(), 1);
+        let let_init = |stmt: &ir::Stmt| -> ir::Expr {
+            let ir::Stmt::Let { expr, .. } = stmt else {
+                panic!("expected let statement");
+            };
+            expr.clone()
+        };
+        let template_of = |expr: &ir::Expr| -> String {
+            let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+                panic!("expected lowered format call, got {:?}", expr.kind);
+            };
+            assert!(matches!(
+                callee.kind,
+                ir::ExprKind::Var(ref name) if name == crate::ast::TEMPLATE_FORMAT_BUILTIN
+            ));
+            assert_eq!(args.len(), 2);
+            let ir::ExprKind::String(template) = &args[0].kind else {
+                panic!("expected template string");
+            };
+            template.clone()
+        };
+        assert_eq!(template_of(&let_init(&function.body.stmts[0])), "[{0}]");
+        let closure = let_init(&function.body.stmts[1]);
+        let ir::ExprKind::Closure { body, .. } = &closure.kind else {
+            panic!("expected closure");
+        };
+        assert_eq!(template_of(&let_init(&body.stmts[0])), "<{0}>");
     }
 
     #[test]

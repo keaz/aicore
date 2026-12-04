@@ -206,6 +206,7 @@ Recent core-language additions:
 - `E5035`: closure helper return type mismatch during backend lowering.
 - `E5036`: backstop for JSON encode/decode of a function, `dyn` or `Async` value; the checker reports `E1319` first.
 - `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch.
+- `E5038`: backstop for a `let` whose initializer code generation could not lower without reporting why; it is reported at the `let` instead of dropping the binding or storing a default value.
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
 - `E6005`: unreachable/unused function warning.

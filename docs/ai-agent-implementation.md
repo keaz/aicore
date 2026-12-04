@@ -1343,9 +1343,17 @@ Verifier-focused examples:
 - Parser supports interpolation segments with nested expressions: `{expr}`.
 - Escaped braces are supported via either `{{`/`}}` or `\{`/`\}`.
 - Parser/IR preserve template literals as explicit expression nodes.
-- A dedicated template-lowering compiler phase rewrites template literals to `aic_string_format_intrinsic(template, args)` using compiler-synthesized `Vec[String]` assembly calls before backend codegen.
-- Typechecking enforces interpolated values are `String`; callers must use explicit conversions such as `int_to_string(...)` for non-string values.
+- A dedicated template-lowering compiler phase (`src/template_lowering.rs`, run by `codegen::emit_llvm_with_resolution_and_options`) rewrites each interpolated template literal to `$template_format(template, arg0, arg1, ...)` (`ast::TEMPLATE_FORMAT_BUILTIN`), keeping the literal's node id. A literal without interpolations becomes a plain string.
+- Typechecking accepts `String`, integer, float, `Bool` and `Char` values; it wraps each non-`String` one in `$display` (`ast::DISPLAY_BUILTIN`, an `expr_rewrites` entry), so every `$template_format` argument after the template is a `String`. Other types are `E1204`.
 - Reference example: `examples/data/template_literals.aic` (wired into `scripts/ci/examples.sh` check/run sets).
+
+### f-strings Without `std.string` (PARITY-T6, #507)
+
+- Before #507 the lowering produced `aic_string_format_intrinsic(template, aic_vec_push_intrinsic(aic_vec_of_intrinsic(a0), a1))`. Code generation lowers those calls only when the declaring std modules are loaded: without `std.vec`, `gen_vec_of_call` could not name `Vec[String]` (`parse_type_repr` returns `None` with no diagnostic), and without `std.string`, `sig_matches_shape` failed for `format` (`E5012`). A file that imported neither (or only `std.vec`) passed `aic check`, and then an unannotated `let g = f"..."` lost its binding (`E5001` at the next use), while a tail or annotated `let` built and silently produced an empty string.
+- Now `gen_call` (`src/codegen/generator_core.rs`) sends `$template_format` to `gen_template_format_call` (`src/codegen/generator_string_math.rs`). It lowers the template and each argument (`String`, else `E5011` as an internal backstop), stores the arguments in a `[N x { i8*, i64, i64 }]` array and calls `aic_rt_string_format` with it (the C side reads it as `AicString[N]`, like a `Vec[String]` buffer). It needs no std declaration. The array and the out slots come from `alloc_entry_slot_llvm` (new; `alloc_entry_slot` delegates to it), so they live in the entry block and an f-string in a loop does not grow the stack.
+- The `let` arm of `gen_block_with_expected_tail` reports `E5038` at the `let` when its initializer returns no value, did not diverge (`fctx.terminated`) and added no diagnostic. Before, that case dropped the binding or stored a default value with nothing reported. `E5038` is an internal backstop: no checked program reaches it.
+- Unchanged: the placeholder text (`{0}`, `{1}`) and `aic_rt_string_format`, so output is the same as before for files that imported `std.string`.
+- Verification: `template_lowering::tests` (`lowers_template_literal_to_template_format_builtin`, `lowers_template_literals_in_let_initializers_and_closures`), `codegen::tests` (`template_literal_lowers_without_std_string_or_vec`, `let_whose_initializer_fails_silently_reports_e5038_at_the_let`, `let_whose_initializer_reports_its_own_error_gets_no_e5038`), `tests/execution_tests.rs` (`exec_fstring_forms_build_and_run_without_std_string`, `exec_fstring_let_builds_as_object_artifact_without_std_string`: no imports and only `import std.vec;`, exe and obj), `tests/check_build_parity_tests.rs` (`fstrings_build_whatever_the_file_imports`, `fstrings_still_reject_values_they_cannot_show`), `examples/core/fstring_without_imports.aic`.
 
 ## Validation Inventory
 

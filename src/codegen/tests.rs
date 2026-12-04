@@ -3203,3 +3203,75 @@ fn main() -> Int {
     expect("at", &["g"]);
     expect("qualified", &["\u{0}callee:map", "o"]);
 }
+
+fn emit_unchecked(src: &str) -> Result<String, Vec<crate::diagnostics::Diagnostic>> {
+    let (program, d) = parse(src, "test.aic");
+    assert!(d.is_empty(), "{d:#?}");
+    let ir = build(&program.expect("program"));
+    emit_llvm(&ir, "test.aic").map(|output| output.llvm_ir)
+}
+
+#[test]
+fn template_literal_lowers_without_std_string_or_vec() {
+    // #507: no std module is loaded here, so neither `format` nor `Vec` is
+    // declared. The f-string must still lower, bound to an unannotated `let`.
+    let src = r#"
+fn m(a: String, b: String) -> String {
+    let g = f"H {a} {b}";
+    g
+}
+fn main() -> Int { 0 }
+"#;
+    let llvm = emit_unchecked(src).unwrap_or_else(|diags| panic!("{diags:#?}"));
+    let block = find_define_block(&llvm, "@aic_m(");
+    let array = block
+        .find("alloca [2 x { i8*, i64, i64 }]")
+        .unwrap_or_else(|| panic!("argument array missing\n{block}"));
+    let call = block
+        .find("call void @aic_rt_string_format(")
+        .unwrap_or_else(|| panic!("format call missing\n{block}"));
+    assert!(array < call, "the argument array lives in the entry block");
+    assert!(!block.contains("@aic_rt_vec_of"), "{block}");
+}
+
+#[test]
+fn let_whose_initializer_fails_silently_reports_e5038_at_the_let() {
+    // Without `std.vec` loaded, `aic_vec_of_intrinsic` cannot name its
+    // `Vec[String]` result and reports nothing itself (the checker never
+    // lets user code call it). The `let` must not lose its binding silently.
+    let src = r#"
+fn m() -> Int {
+    let v = aic_vec_of_intrinsic("x");
+    0
+}
+fn main() -> Int { 0 }
+"#;
+    let diags = emit_unchecked(src).expect_err("a silent initializer failure must be reported");
+    let backstops = diags
+        .iter()
+        .filter(|diag| diag.code == "E5038")
+        .collect::<Vec<_>>();
+    assert_eq!(backstops.len(), 1, "{diags:#?}");
+    assert!(
+        backstops[0].message.contains("`let v`"),
+        "{:?}",
+        backstops[0].message
+    );
+    let let_start = src.find("let v").expect("let");
+    assert_eq!(backstops[0].spans[0].start, let_start, "{diags:#?}");
+}
+
+#[test]
+fn let_whose_initializer_reports_its_own_error_gets_no_e5038() {
+    // An initializer that already reports why it failed needs no backstop.
+    let src = r#"
+fn m() -> Int {
+    let v = no_such_function(1);
+    0
+}
+fn main() -> Int { 0 }
+"#;
+    let diags = emit_unchecked(src).expect_err("unknown function");
+    assert!(diags.iter().any(|diag| diag.code == "E5012"), "{diags:#?}");
+    assert!(!diags.iter().any(|diag| diag.code == "E5038"), "{diags:#?}");
+}

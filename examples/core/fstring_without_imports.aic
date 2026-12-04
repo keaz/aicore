@@ -1,0 +1,82 @@
+module examples.core.fstring_without_imports;
+
+// f-strings build whatever the file imports: this file imports nothing, so
+// neither `std.string` nor `std.vec` is loaded. Every form below (an
+// unannotated `let`, a tail, an annotated `let`, shown numbers, `Bool` and
+// `Char` values, closures and loops) builds and produces its text.
+//
+// The program prints nothing (printing needs `std.io`); its exit code is 42
+// when every check passes.
+
+fn greeting(name: String) -> String {
+    let line = f"Hello, {name}!";
+    line
+}
+
+fn tail_form(name: String) -> String {
+    f"Bye, {name}."
+}
+
+fn annotated(name: String) -> String {
+    let line: String = f"<{name}>";
+    line
+}
+
+fn shown(count: Int, done: Bool, grade: Char, ratio: Float64) -> String {
+    let line = f"{count} items, done={done}, grade {grade}, ratio {ratio}";
+    line
+}
+
+fn tagged(tag: String) -> String {
+    let make = |n: Int| -> String {
+        let label = f"{tag}-{n}";
+        label
+    };
+    make(7)
+}
+
+fn last_step(count: Int) -> String {
+    let mut last = "";
+    let mut i = 0;
+    while i < count {
+        let step = f"step {i} of {count}";
+        last = step;
+        i = i + 1;
+    };
+    last
+}
+
+fn literal_braces(name: String) -> String {
+    let line = f"{{{name}}} and \{x\}";
+    line
+}
+
+fn main() -> Int {
+    let mut passed = 0;
+    if greeting("Ada") == "Hello, Ada!" {
+        passed = passed + 1;
+    };
+    if tail_form("Ada") == "Bye, Ada." {
+        passed = passed + 1;
+    };
+    if annotated("Ada") == "<Ada>" {
+        passed = passed + 1;
+    };
+    if shown(3, true, 'A', 0.5) == "3 items, done=true, grade A, ratio 0.5" {
+        passed = passed + 1;
+    };
+    if tagged("job") == "job-7" {
+        passed = passed + 1;
+    };
+    if last_step(5) == "step 4 of 5" {
+        passed = passed + 1;
+    };
+    if literal_braces("Ada") == "{Ada} and {x}" {
+        passed = passed + 1;
+    };
+    if passed == 7 {
+        42
+    } else {
+        passed
+    }
+}

@@ -2620,8 +2620,28 @@ impl<'a> Generator<'a> {
                     } else {
                         None
                     };
+                    let diagnostics_before = self.diagnostics.len();
                     let value = self.gen_expr_with_expected(expr, expected.as_ref(), fctx);
                     let Some(value) = value else {
+                        // An initializer that stops without a diagnostic of its own
+                        // (and does not diverge) would otherwise drop the binding, or
+                        // store a default value, with nothing reported (#507).
+                        if !fctx.terminated && self.diagnostics.len() == diagnostics_before {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "E5038",
+                                    format!(
+                                        "code generation could not lower the initializer of `let {}`",
+                                        name
+                                    ),
+                                    self.file,
+                                    *span,
+                                )
+                                .with_help(
+                                    "this is a compiler bug: the checker accepted the binding; report it with this program",
+                                ),
+                            );
+                        }
                         // Preserve the local slot shape after a failed initializer so
                         // later statements do not cascade into unrelated unknown-local
                         // diagnostics while backend errors are already being reported.
@@ -5820,6 +5840,9 @@ impl<'a> Generator<'a> {
         }
         if name == "aic_for_next_iter" {
             return self.gen_for_next_iter_call(args, span, expected_ty, fctx);
+        }
+        if name == crate::ast::TEMPLATE_FORMAT_BUILTIN {
+            return self.gen_template_format_call(args, span, fctx);
         }
 
         if builtin_name == "print_int" || name == "aic_io_print_int_intrinsic" {

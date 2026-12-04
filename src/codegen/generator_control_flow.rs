@@ -3582,8 +3582,14 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn alloc_entry_slot(&mut self, ty: &LType, fctx: &mut FnCtx) -> String {
+        self.alloc_entry_slot_llvm(&llvm_type(ty), fctx)
+    }
+
+    /// An `alloca` of the LLVM type `llvm_ty` in the function's entry block,
+    /// so a slot used inside a loop does not grow the stack per iteration.
+    pub(super) fn alloc_entry_slot_llvm(&mut self, llvm_ty: &str, fctx: &mut FnCtx) -> String {
         let ptr = self.new_temp();
-        let line = format!("  {} = alloca {}", ptr, llvm_type(ty));
+        let line = format!("  {} = alloca {}", ptr, llvm_ty);
         let mut insert_at = 1usize;
         while insert_at < fctx.lines.len() {
             let text = fctx.lines[insert_at].trim_start();
