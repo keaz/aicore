@@ -236,7 +236,7 @@ Notes:
 | 2.3 | [#487] | Closed (2026-12-04); `494d81f` on `origin/main`; see the note below. |
 | 2.4 | [#465] | Closed (2026-12-04); `2bcf191` on `origin/main`; see the note below. |
 | 2.5 | [#467] | Closed (2026-12-04); see the note below. |
-| 2.6 | [#498] | Implemented on local `main`, not pushed (2026-12-04); see the note below. |
+| 2.6 | [#498] | Closed (2026-12-04); `c61b66e` on `origin/main`; see the note below. |
 
 - **2.3** `panic` and `diverge` are effects without a capability: `std.io.panic` needs `effects { panic }` instead of `io`, and a `loop`/`while true` that nothing leaves needs `effects { diverge }`. `total fn` (contextual keyword, `E1371` where it cannot apply) must return for every input: no `panic`/`diverge` callee (`E2012`), only `total` callees and constructors (`E2013`), only `for i in a..b` loops and no recursion (`E2014`, recursion needs `decreases` from [#490]), and no operation that can trap (`E2015`: unproven overflow or division, indexing, run-time contract checks). Closure-free `Option`/`Result` methods are `total`. `unwrap`/`expect` are not added: they need caller-location panics, a follow-up. Docs: `docs/reference/effects.md`; example `examples/core/total_functions.aic`.
 
