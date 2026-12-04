@@ -56,7 +56,7 @@ fn boundary_payload() -> Bytes {
 }
 ```
 
-Push `UInt8` literals with the `u8` suffix (`255u8`). A plain literal is typed as `Int` by the code generator and the build fails with `E5007`.
+The `u8` suffix (`255u8`) states the element type. A plain literal (`vec.push(raw, 255)`) also builds here, because `raw` is declared `Vec[UInt8]`.
 
 ## Filesystem byte APIs
 
