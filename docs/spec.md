@@ -252,11 +252,7 @@ Program {
 - Local let bindings infer from initializer expressions.
 - If inferred types remain unresolved (for example `None` as `Option[<?>]`), explicit annotations are required.
 - Generic substitution is enforced across function calls, struct literals, field access, and enum variants.
-- Match exhaustiveness is enforced for:
-  - `Bool`
-  - `Option[T]`
-  - `Result[T, E]`
-  - declared enums
+- Match exhaustiveness is enforced for every type, over nested patterns: `Bool`, `()`, `Option[T]`, `Result[T, E]`, declared enums, tuples and structs, and integer and `Char` ranges. `String` and float values need a `_` or binding arm ([Pattern Matching](reference/pattern-matching.md)).
 - Pattern-or (`p1 | p2`) is supported with binding-set/type consistency checks.
 - Guarded match arms are type-checked but excluded from coverage proofs.
 
@@ -357,14 +353,14 @@ fn bad2(a: Int16) -> Int8 { a }    // rejected: narrowing
 ## 5. Effect system
 
 - Default function effect set is empty (pure).
-- Known effects: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`.
+- Known effects: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge`, which need no capability ([Effects](reference/effects.md)).
 - Calls require callee effects to be subset of caller declared effects.
 - Async calls participate in the same explicit effect accounting and transitive effect analysis.
 - Effect declarations are canonicalized to deterministic sorted signatures.
 - Interprocedural call-graph analysis enforces transitive effect safety with call-path diagnostics.
 - Contracts are checked as pure contexts.
 - Binary payload APIs use `Bytes` as the transport type (`std.fs.read_bytes/write_bytes/append_bytes`, `std.net.tcp_send/tcp_recv/udp_send_to`, and `std.net.UdpPacket.payload`).
-- `std.fs` uses stable `FsError` categories (`NotFound`, `PermissionDenied`, `AlreadyExists`, `InvalidInput`, `Io`) and returns `Result` for fallible operations.
+- `std.fs` uses stable `FsError` categories (`NotFound`, `PermissionDenied`, `AlreadyExists`, `InvalidInput`, `Io`, and `Timeout`/`Cancelled` from the async APIs) and returns `Result` for fallible operations.
 - `std.regex` provides `compile/is_match/find/captures/find_all/replace` APIs with stable `RegexError` categories.
 
 ## 6. Contracts
@@ -402,7 +398,7 @@ Registry and ownership: `docs/diagnostic-codes.md`.
 - runtime panic + print helpers
   - filesystem runtime ABI (`read/write/append/copy/move/delete/metadata/walk/temp`)
 - Match-or lowers for bool/enum matches.
-- Match guards currently emit backend diagnostic `E5023` (frontend check-only support).
+- Match guards, nested payload patterns, literals and ranges are lowered too, so `aic check` and `aic build` agree on matches.
 
 ## 9. Determinism
 
