@@ -3275,3 +3275,82 @@ fn main() -> Int { 0 }
     assert!(diags.iter().any(|diag| diag.code == "E5012"), "{diags:#?}");
     assert!(!diags.iter().any(|diag| diag.code == "E5038"), "{diags:#?}");
 }
+
+#[test]
+fn unit_slots_are_one_byte_and_unit_results_stay_void() {
+    use super::{
+        default_value, llvm_slot_type, llvm_type, slot_default_value, slot_operand, slot_repr,
+        LType, StructFieldType, StructLayoutType, Value,
+    };
+
+    assert_eq!(llvm_type(&LType::Unit), "void");
+    assert_eq!(llvm_slot_type(&LType::Unit), "i8");
+    assert_eq!(llvm_slot_type(&LType::Int), "i64");
+    assert_eq!(slot_default_value(&LType::Unit), "0");
+    assert_eq!(slot_default_value(&LType::Int), "0");
+
+    let unit = Value {
+        ty: LType::Unit,
+        repr: None,
+    };
+    assert_eq!(slot_repr(&unit, &LType::Unit), "0");
+    assert_eq!(slot_operand(&unit, &LType::Unit), "i8 0");
+    let int = Value {
+        ty: LType::Int,
+        repr: Some("%t1".to_string()),
+    };
+    assert_eq!(slot_operand(&int, &LType::Int), "i64 %t1");
+
+    let layout = LType::Struct(StructLayoutType {
+        repr: "S".to_string(),
+        fields: vec![
+            StructFieldType {
+                name: "u".to_string(),
+                ty: LType::Unit,
+            },
+            StructFieldType {
+                name: "n".to_string(),
+                ty: LType::Int,
+            },
+        ],
+    });
+    assert_eq!(llvm_type(&layout), "{ i8, i64 }");
+    assert_eq!(default_value(&layout), "{ i8 0, i64 0 }");
+}
+
+#[test]
+fn unit_locals_parameters_fields_and_tuples_use_i8_slots() {
+    // #510: `()` in a local, parameter, struct field or tuple element was
+    // lowered as `void`, which LLVM allows only as a function result.
+    let src = r#"
+struct S { u: (), n: Int }
+fn take(u: ()) -> Int { 0 }
+fn give(u: ()) -> () { u }
+fn main() -> Int {
+    let u = ();
+    let s = S { u: u, n: 1 };
+    let t = (s.u, 2);
+    let back: () = give(t.0);
+    take(back) + s.n + t.1
+}
+"#;
+    let (program, d) = parse(src, "test.aic");
+    assert!(d.is_empty(), "{d:#?}");
+    let ir = build(&program.expect("program"));
+    let lowered = lower_runtime_asserts(&ir);
+    let output = emit_llvm(&lowered, "test.aic").expect("llvm");
+    let llvm = &output.llvm_ir;
+    assert!(llvm.contains("define i64 @aic_take(i8 %arg0)"), "{llvm}");
+    assert!(llvm.contains("define void @aic_give(i8 %arg0)"), "{llvm}");
+    let main = find_define_block(llvm, "@aic_main()");
+    assert!(main.contains("alloca i8"), "{main}");
+    assert!(main.contains("store i8 0, i8* "), "{main}");
+    assert!(
+        main.contains("insertvalue { i8, i64 } undef, i8 0, 0"),
+        "{main}"
+    );
+    assert!(main.contains("call void @aic_give(i8 0)"), "{main}");
+    assert!(main.contains("call i64 @aic_take(i8 0)"), "{main}");
+    assert!(!main.contains("void %"), "{main}");
+    assert!(!main.contains("alloca void"), "{main}");
+}

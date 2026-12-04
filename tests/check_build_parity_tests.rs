@@ -4,8 +4,9 @@
 //! checker must also lower through code generation without an `E5xxx`
 //! diagnostic, except the codes in `REACHABLE_CODEGEN_CODES`, which are
 //! documented in `docs/diagnostic-codes.md` as reachable after a clean
-//! `aic check`. Agents rely on `aic check` as the fast gate, so a program it
-//! accepts must build.
+//! `aic check`, and the generated module must not use `void` as a value
+//! type (clang rejects it). Agents rely on `aic check` as the fast gate, so
+//! a program it accepts must build.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,7 +49,9 @@ fn collect_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Returns `Some(codes)` with the `E5xxx` codes codegen reported for a
-/// source that passed the checker, or `None` when the checker rejected it.
+/// source that passed the checker, plus a `void-value` entry for each line
+/// of the generated module that uses `void` as a value type (clang rejects
+/// those, #510). Returns `None` when the checker rejected the source.
 fn codegen_codes_after_clean_check(path: &Path) -> Option<Vec<String>> {
     let front = run_frontend(path).ok()?;
     if has_errors(&front.diagnostics) {
@@ -62,7 +65,12 @@ fn codegen_codes_after_clean_check(path: &Path) -> Option<Vec<String>> {
         &file,
         CodegenOptions::default(),
     ) {
-        Ok(_) => Some(Vec::new()),
+        Ok(output) => Some(
+            void_value_uses(&output.llvm_ir)
+                .into_iter()
+                .map(|line| format!("void-value {line}"))
+                .collect(),
+        ),
         Err(diagnostics) => Some(
             diagnostics
                 .into_iter()
@@ -119,7 +127,8 @@ fn every_source_that_passes_check_also_lowers_in_codegen() {
             .into_iter()
             .filter(|entry| {
                 let code = entry.split_whitespace().next().unwrap_or_default();
-                code.starts_with("E5") && !REACHABLE_CODEGEN_CODES.contains(&code)
+                code == "void-value"
+                    || (code.starts_with("E5") && !REACHABLE_CODEGEN_CODES.contains(&code))
             })
             .collect::<Vec<_>>();
         if !unexpected.is_empty() {
@@ -543,6 +552,156 @@ fn literals_out_of_range_for_builtin_parameters_fail_check() {
             vec![code.to_string()],
             "{source}\n{:#?}",
             front.diagnostics
+        );
+    }
+}
+
+/// Lines of `llvm_ir` that use `void` as a value type. LLVM accepts `void`
+/// only as a function result (`define void`, `declare void`, `call void`,
+/// `ret void`, and `void (...)` function types); anywhere else clang rejects
+/// the module after codegen reported no error.
+fn void_value_uses(llvm_ir: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    for line in llvm_ir.lines() {
+        let mut rest = line;
+        let mut offset = 0usize;
+        while let Some(found) = rest.find("void") {
+            let at = offset + found;
+            let before = &line[..at];
+            let after = &line[at + "void".len()..];
+            let is_word = !before
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !after
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            let result_position = before.ends_with("define ")
+                || before.ends_with("declare ")
+                || before.ends_with("call ")
+                || before.ends_with("ret ")
+                || after.starts_with(" (");
+            if is_word && !result_position {
+                bad.push(line.trim().to_string());
+                break;
+            }
+            offset = at + "void".len();
+            rest = &line[offset..];
+        }
+    }
+    bad
+}
+
+fn llvm_ir_for(front: &aicore::driver::FrontendOutput, path: &Path) -> String {
+    let lowered = lower_runtime_asserts(&front.ir);
+    emit_llvm_with_resolution_and_options(
+        &lowered,
+        Some(&front.resolution),
+        &path.to_string_lossy(),
+        CodegenOptions::default(),
+    )
+    .unwrap_or_else(|diags| panic!("codegen diagnostics: {diags:#?}"))
+    .llvm_ir
+}
+
+#[test]
+fn void_value_uses_finds_only_value_positions() {
+    let ir = "define void @f(i8 %arg0) {\n  call void @g()\n  %p = bitcast void (i8*)* @h to i8*\n  ret void\n}\ndeclare void @aic_rt_x(i8*)\n";
+    assert!(void_value_uses(ir).is_empty());
+    for line in [
+        "  %t0 = alloca void",
+        "define i64 @f(void %arg0) {",
+        "  %t1 = insertvalue { void, i64 } undef, void , 0",
+        "  store void , void* %t2",
+        "  %t3 = bitcast i64 (i8*, void)* @c to i8*",
+    ] {
+        assert_eq!(void_value_uses(line), vec![line.trim().to_string()]);
+    }
+}
+
+#[test]
+fn unit_values_in_locals_parameters_fields_and_tuples_lower_without_void_values() {
+    // #510: a `()` local, parameter, struct field or tuple element passed
+    // `aic check`, and codegen emitted `alloca void`, `void %arg0` or
+    // `{ void }`, which clang rejects. A `()` slot is now an `i8` holding 0.
+    let cases = [
+        // The four programs from the issue.
+        "fn main() -> Int { let u = (); 0 }\n",
+        "fn f(u: ()) -> Int { 0 }\nfn main() -> Int { f(()) }\n",
+        "struct S { u: () }\nfn main() -> Int { let s = S { u: () }; 0 }\n",
+        "fn main() -> Int { let t = ((), 1); t.1 }\n",
+        // Reads, writes, nesting, patterns and calls through every path.
+        "fn id(u: ()) -> () { u }\nfn main() -> Int {\n    let mut u: () = id(());\n    u = ();\n    let w = u;\n    0\n}\n",
+        "struct S { u: (), n: Int }\nfn make(u: ()) -> S { S { u: u, n: 1 } }\nfn main() -> Int {\n    let mut s = make(());\n    s.u = ();\n    let x: () = s.u;\n    match s { S { u, n } => { let k = u; n } }\n}\n",
+        "fn main() -> Int {\n    let t = ((), (1, ()));\n    let a: () = t.0;\n    let b: () = (t.1).1;\n    match t { (x, (n, y)) => { let k = x; n } }\n}\n",
+        "struct S { n: Int }\nimpl S {\n    fn by_value(self, u: ()) -> Int { self.n }\n    fn by_ref(&mut self, u: ()) -> () { self.n = self.n + 1; }\n}\nfn main() -> Int {\n    let mut s = S { n: 1 };\n    s.by_ref(());\n    s.by_value(())\n}\n",
+        "fn f(u: ()) -> Int { 5 }\nfn main() -> Int {\n    let u = ();\n    let c = |x: ()| -> () { x };\n    let d = || -> Int { let y = u; 4 };\n    let g: Fn(()) -> Int = f;\n    let r: () = c(());\n    d() + g(u)\n}\n",
+        "fn count(n: Int, u: ()) -> Int { if n == 0 { 0 } else { count(n - 1, u) } }\nfn main() -> Int { count(3, ()) }\n",
+        "enum E { V((), Int), W }\nfn main() -> Int {\n    let e = V((), 4);\n    match e { V(u, k) => { let z = u; k }, W => 0 }\n}\n",
+        "fn main() -> Int {\n    let c: () = loop { break (); };\n    let o: Option[()] = Some(());\n    let Some(v) = o else { return 1; };\n    let w: () = v;\n    0\n}\n",
+        "trait Tag { fn tag(self: Self) -> Int; }\nimpl Tag[()] { fn tag(self: ()) -> Int { 8 } }\nfn via_dyn(t: dyn Tag) -> Int { t.tag() }\nfn main() -> Int {\n    let u = ();\n    u.tag() + via_dyn(())\n}\n",
+        "async fn wait_on(u: ()) -> Int { let k = u; 9 }\nasync fn main() -> Int {\n    let x = await wait_on(());\n    x\n}\n",
+        "extern \"C\" fn abs(u: (), x: Int32) -> Int32 effects { };\nfn main() -> Int {\n    let a = unsafe { abs((), -7i32) };\n    if a == 7i32 { 0 } else { 1 }\n}\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        let ir = llvm_ir_for(&front, &path);
+        assert_eq!(void_value_uses(&ir), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn unit_type_arguments_lower_without_void_values() {
+    // #510: generic code instantiated with `()` stores `T` values in locals,
+    // parameters, fields and `Vec` elements.
+    let cases = [
+        "fn id[T](x: T) -> T { x }\nstruct Box[T] { v: T }\nfn unbox[T](b: Box[T]) -> T { b.v }\nfn main() -> Int {\n    let u: () = id(());\n    let b: Box[()] = Box { v: () };\n    let w: () = unbox(b);\n    0\n}\n",
+        "enum Wrap[T] { One(T), Two(T, Int) }\nfn pick[A, B](a: A, b: B) -> B { b }\nfn main() -> Int {\n    let w: Wrap[()] = Two((), 3);\n    let e: () = pick(1, ());\n    match w { One(u) => 1, Two(u, k) => k }\n}\n",
+        "fn apply[T](f: Fn(T) -> T, x: T) -> T { f(x) }\nfn main() -> Int {\n    let r: () = apply(|x: ()| -> () { x }, ());\n    0\n}\n",
+        "import std.vec;\nfn main() -> Int {\n    let mut v: Vec[()] = vec.new_vec();\n    v = vec.push(v, ());\n    v = vec.set(v, 0, ());\n    v[0] = ();\n    let x: () = v[0];\n    let f = vec.first(v);\n    let n = match vec.get(v, 0) { Some(u) => 1, None => 0 };\n    for u in v { let k = u; }\n    vec.vec_len(v) + n\n}\n",
+        "import std.option;\nfn main() -> Int {\n    let o: Option[()] = Some(());\n    let a: () = o.unwrap_or(());\n    let m: Option[Int] = o.map(|u: ()| -> Int { 3 });\n    match o.zip(m) { Some(p) => p.1, None => 0 }\n}\n",
+        "import std.json;\nstruct S { u: (), n: Int }\nfn main() -> Int {\n    let e = json.encode(S { u: (), n: 1 });\n    match json.parse(\"{\\\"n\\\":5,\\\"u\\\":null}\") {\n        Ok(v) => {\n            let r: Result[S, JsonError] = json.decode_with(v, None);\n            match r { Ok(s) => s.n, Err(_) => 0 }\n        },\n        Err(_) => 0,\n    }\n}\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        let ir = llvm_ir_for(&front, &path);
+        assert_eq!(void_value_uses(&ir), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn unit_values_keep_their_check_errors() {
+    // `()` values build now, but what the checker rejected stays rejected:
+    // `()` has no equality and is not a `Map` value type.
+    let cases = [
+        ("fn main() -> Int {\n    let same = () == ();\n    0\n}\n", "E1291"),
+        (
+            "import std.map;\nfn main() -> Int {\n    let m: Map[String, ()] = map.new_map();\n    0\n}\n",
+            "E1292",
+        ),
+        (
+            "struct S { u: () }\nfn main() -> Int {\n    let s = S { u: 1 };\n    0\n}\n",
+            "E1226",
+        ),
+        ("fn f(u: ()) -> Int { 0 }\nfn main() -> Int { f(1) }\n", "E1214"),
+    ];
+    for (source, code) in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        let codes = error_codes(&front);
+        assert!(
+            codes.contains(&code.to_string()),
+            "{source}\nexpected {code}, got {codes:?}"
         );
     }
 }

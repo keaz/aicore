@@ -1,0 +1,62 @@
+module examples.core.unit_values;
+
+import std.io;
+import std.vec;
+
+// `()` is an ordinary value: it can be bound with `let`, passed as an
+// argument, stored in a struct field or a tuple element, and used as a type
+// argument. Code generation stores it in a one-byte slot that always holds 0.
+
+struct Step {
+    done: (),
+    weight: Int,
+}
+
+struct Slot[T] {
+    value: T,
+    count: Int,
+}
+
+fn mark(u: ()) -> () {
+    u
+}
+
+fn step(done: (), weight: Int) -> Step {
+    Step {done: done, weight: weight}
+}
+
+fn keep[T](value: T) -> T {
+    value
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // A local and a parameter.
+    let unit = ();
+    let again: () = mark(unit);
+
+    // A struct field, read and assigned.
+    let mut first = step(again, 20);
+    first.done = ();
+    let read: () = first.done;
+
+    // A tuple element.
+    let pair = (read, 2);
+
+    // Generic instantiations with `()` as the type argument.
+    let slot: Slot[()] = Slot {value: keep(()), count: 10};
+    let mut events: Vec[()] = vec.new_vec();
+    events = vec.push(events, ());
+    events = vec.push(events, slot.value);
+
+    // A closure that takes and returns `()`.
+    let ack = |u: ()| -> () {
+        u
+    };
+    let acked: () = ack(pair.0);
+
+    let seen = match (acked, vec.vec_len(events)) {
+        ((), n) => n,
+    };
+    print_int(first.weight + pair.1 + slot.count + seen * 5);
+    0
+}

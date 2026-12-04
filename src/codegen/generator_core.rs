@@ -1095,11 +1095,14 @@ impl<'a> Generator<'a> {
                 continue;
             };
 
+            // A `()` parameter carries no data: the C function declares no
+            // parameter for it and the wrapper does not pass it.
             let raw_params = sig
                 .params
                 .iter()
                 .flat_map(|ty| match ty {
                     LType::String => vec!["i8*".to_string(), "i64".to_string(), "i64".to_string()],
+                    LType::Unit => Vec::new(),
                     _ => vec![llvm_type(ty)],
                 })
                 .collect::<Vec<_>>()
@@ -1130,7 +1133,7 @@ impl<'a> Generator<'a> {
                 .params
                 .iter()
                 .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx))
+                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx))
                 .collect::<Vec<_>>()
                 .join(", ");
             self.out.push(format!(
@@ -1167,7 +1170,7 @@ impl<'a> Generator<'a> {
                     call_args.push(format!("i8* {}", ptr));
                     call_args.push(format!("i64 {}", len));
                     call_args.push(format!("i64 {}", cap));
-                } else {
+                } else if *ty != LType::Unit {
                     call_args.push(format!("{} %arg{}", llvm_type(ty), idx));
                 }
             }
@@ -1285,9 +1288,9 @@ impl<'a> Generator<'a> {
         for (idx, ty) in sig.params.iter().enumerate() {
             if idx == 0 && by_ref_receiver {
                 // `&mut self`: a pointer to the caller's storage.
-                param_defs.push(format!("{}* %arg0", llvm_type(ty)));
+                param_defs.push(format!("{}* %arg0", llvm_slot_type(ty)));
             } else {
-                param_defs.push(format!("{} %arg{}", llvm_type(ty), idx));
+                param_defs.push(format!("{} %arg{}", llvm_slot_type(ty), idx));
             }
         }
 
@@ -1349,12 +1352,12 @@ impl<'a> Generator<'a> {
             }
             let ptr = self.new_temp();
             fctx.lines
-                .push(format!("  {} = alloca {}", ptr, llvm_type(&ty)));
+                .push(format!("  {} = alloca {}", ptr, llvm_slot_type(&ty)));
             fctx.lines.push(format!(
                 "  store {} %arg{}, {}* {}",
-                llvm_type(&ty),
+                llvm_slot_type(&ty),
                 idx,
-                llvm_type(&ty),
+                llvm_slot_type(&ty),
                 ptr
             ));
             fctx.vars.last_mut().expect("scope").insert(
@@ -1516,7 +1519,7 @@ impl<'a> Generator<'a> {
         let llvm_ret = llvm_type(&sig.ret);
         let mut param_defs = Vec::new();
         for (idx, ty) in sig.params.iter().enumerate() {
-            param_defs.push(format!("{} %arg{}", llvm_type(ty), idx));
+            param_defs.push(format!("{} %arg{}", llvm_slot_type(ty), idx));
         }
         if let Some(scope) = debug_scope {
             self.out.push(format!(
@@ -1573,9 +1576,9 @@ impl<'a> Generator<'a> {
             ));
             self.out.push(format!(
                 "  store {} %arg{}, {}* {}",
-                llvm_type(param_ty),
+                llvm_slot_type(param_ty),
                 idx,
-                llvm_type(param_ty),
+                llvm_slot_type(param_ty),
                 field_ptr
             ));
         }
@@ -2675,15 +2678,15 @@ impl<'a> Generator<'a> {
                                     fctx.lines.push(format!(
                                         "  {} = alloca {}",
                                         ptr,
-                                        llvm_type(&expected)
+                                        llvm_slot_type(&expected)
                                     ));
                                     ptr
                                 });
                             fctx.lines.push(format!(
                                 "  store {} {}, {}* {}",
-                                llvm_type(&expected),
-                                default_value(&expected),
-                                llvm_type(&expected),
+                                llvm_slot_type(&expected),
+                                slot_default_value(&expected),
+                                llvm_slot_type(&expected),
                                 ptr
                             ));
                             fctx.vars.last_mut().expect("scope").insert(
@@ -2747,16 +2750,23 @@ impl<'a> Generator<'a> {
                         .and_then(|async_ctx| async_ctx.local_ptrs.get(symbol).cloned())
                         .unwrap_or_else(|| {
                             let ptr = self.new_temp();
-                            fctx.lines
-                                .push(format!("  {} = alloca {}", ptr, llvm_type(&expected)));
+                            fctx.lines.push(format!(
+                                "  {} = alloca {}",
+                                ptr,
+                                llvm_slot_type(&expected)
+                            ));
                             ptr
                         });
-                    let repr = coerce_repr(&value, &expected);
+                    let repr = if expected == LType::Unit {
+                        slot_default_value(&expected)
+                    } else {
+                        coerce_repr(&value, &expected)
+                    };
                     fctx.lines.push(format!(
                         "  store {} {}, {}* {}",
-                        llvm_type(&expected),
+                        llvm_slot_type(&expected),
                         repr,
-                        llvm_type(&expected),
+                        llvm_slot_type(&expected),
                         ptr
                     ));
                     if !*mutable {
@@ -2826,12 +2836,16 @@ impl<'a> Generator<'a> {
                             *span,
                         ));
                     }
-                    let repr = coerce_repr(&value, &local.ty);
+                    let repr = if local.ty == LType::Unit {
+                        slot_default_value(&local.ty)
+                    } else {
+                        coerce_repr(&value, &local.ty)
+                    };
                     fctx.lines.push(format!(
                         "  store {} {}, {}* {}",
-                        llvm_type(&local.ty),
+                        llvm_slot_type(&local.ty),
                         repr,
-                        llvm_type(&local.ty),
+                        llvm_slot_type(&local.ty),
                         local.ptr
                     ));
                 }
@@ -4574,11 +4588,7 @@ impl<'a> Generator<'a> {
             else {
                 return false;
             };
-            let value_repr = value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(expected_ty));
-            call_args.push(format!("{} {}", llvm_type(expected_ty), value_repr));
+            call_args.push(slot_operand(&value, expected_ty));
         }
 
         let callee_llvm = if *callee_name == fctx.current_fn_name {
@@ -4815,6 +4825,13 @@ impl<'a> Generator<'a> {
             }),
             ir::ExprKind::Var(name) => {
                 if let Some(local) = find_local(&fctx.vars, name) {
+                    if local.ty == LType::Unit {
+                        // A `()` slot always holds 0; the value has no register.
+                        return Some(Value {
+                            ty: LType::Unit,
+                            repr: None,
+                        });
+                    }
                     let reg = self.new_temp();
                     fctx.lines.push(format!(
                         "  {} = load {}, {}* {}",
@@ -6285,14 +6302,7 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 }
-                rendered_args.push(format!(
-                    "{} {}",
-                    llvm_type(expected),
-                    coerced
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(expected))
-                ));
+                rendered_args.push(slot_operand(&coerced, expected));
             }
 
             let llvm_name = mangle(&instance.mangled);
@@ -6385,14 +6395,7 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            rendered_args.push(format!(
-                "{} {}",
-                llvm_type(expected),
-                coerced
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(expected))
-            ));
+            rendered_args.push(slot_operand(&coerced, expected));
         }
 
         let llvm_name = call_symbol
@@ -6741,16 +6744,6 @@ impl<'a> Generator<'a> {
             );
             return None;
         }
-        if value.ty == LType::Unit {
-            self.diagnostics.push(Diagnostic::error(
-                "E5014",
-                "cannot coerce unit value to dyn trait object",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-
         let concrete_ty = value.ty.clone();
         let (vtable_global, trait_info) =
             self.ensure_dyn_vtable_for_concrete(trait_name, &concrete_ty, span)?;
@@ -6766,16 +6759,13 @@ impl<'a> Generator<'a> {
             "  {} = bitcast i8* {} to {}*",
             typed_ptr,
             data_ptr,
-            llvm_type(&concrete_ty)
+            llvm_slot_type(&concrete_ty)
         ));
         fctx.lines.push(format!(
             "  store {} {}, {}* {}",
-            llvm_type(&concrete_ty),
-            value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&concrete_ty)),
-            llvm_type(&concrete_ty),
+            llvm_slot_type(&concrete_ty),
+            slot_repr(&value, &concrete_ty),
+            llvm_slot_type(&concrete_ty),
             typed_ptr
         ));
 
@@ -7024,7 +7014,7 @@ impl<'a> Generator<'a> {
                 .params
                 .iter()
                 .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx + 1)),
+                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx + 1)),
         );
 
         let mut lines = vec![format!(
@@ -7035,7 +7025,7 @@ impl<'a> Generator<'a> {
         )];
         lines.push("entry:".to_string());
 
-        let concrete_llvm = llvm_type(concrete_ty);
+        let concrete_llvm = llvm_slot_type(concrete_ty);
         let self_ptr = self.new_temp();
         lines.push(format!(
             "  {} = bitcast i8* %arg0 to {}*",
@@ -7053,7 +7043,7 @@ impl<'a> Generator<'a> {
                 .params
                 .iter()
                 .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx + 1)),
+                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx + 1)),
         );
 
         if method.ret == LType::Unit {
@@ -7284,13 +7274,12 @@ impl<'a> Generator<'a> {
         ));
 
         let mut rendered_args = vec![format!("i8* {}", data_ptr)];
-        rendered_args.extend(call_args.iter().zip(method.params.iter()).map(|(arg, ty)| {
-            format!(
-                "{} {}",
-                llvm_type(ty),
-                arg.repr.clone().unwrap_or_else(|| default_value(ty))
-            )
-        }));
+        rendered_args.extend(
+            call_args
+                .iter()
+                .zip(method.params.iter())
+                .map(|(arg, ty)| slot_operand(arg, ty)),
+        );
 
         if method.ret == LType::Unit {
             fctx.lines.push(format!(
@@ -7462,17 +7451,10 @@ impl<'a> Generator<'a> {
                 }
                 if idx == 0 && by_ref_receiver {
                     let ptr = self.receiver_storage(receiver_ptr.as_deref(), &coerced, fctx);
-                    rendered_args.push(format!("{}* {}", llvm_type(expected), ptr));
+                    rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
                     continue;
                 }
-                rendered_args.push(format!(
-                    "{} {}",
-                    llvm_type(expected),
-                    coerced
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(expected))
-                ));
+                rendered_args.push(slot_operand(&coerced, expected));
             }
 
             let llvm_name = mangle(&instance.mangled);
@@ -7550,17 +7532,10 @@ impl<'a> Generator<'a> {
             }
             if idx == 0 && by_ref_receiver {
                 let ptr = self.receiver_storage(receiver_ptr.as_deref(), &coerced, fctx);
-                rendered_args.push(format!("{}* {}", llvm_type(expected), ptr));
+                rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
                 continue;
             }
-            rendered_args.push(format!(
-                "{} {}",
-                llvm_type(expected),
-                coerced
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(expected))
-            ));
+            rendered_args.push(slot_operand(&coerced, expected));
         }
 
         let mangled = self.callee_llvm_name(name, symbol);
@@ -8047,13 +8022,13 @@ impl<'a> Generator<'a> {
             sig.params
                 .iter()
                 .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx)),
+                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx)),
         );
         let call_args = sig
             .params
             .iter()
             .enumerate()
-            .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx))
+            .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx))
             .collect::<Vec<_>>()
             .join(", ");
         lines.push(format!(
@@ -8103,7 +8078,7 @@ impl<'a> Generator<'a> {
                     layout
                         .params
                         .iter()
-                        .map(llvm_type)
+                        .map(llvm_slot_type)
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
@@ -8180,11 +8155,7 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            rendered.push(format!(
-                "{} {}",
-                llvm_type(expected),
-                value.repr.unwrap_or_else(|| default_value(expected))
-            ));
+            rendered.push(slot_operand(&value, expected));
         }
 
         let callee_repr = callee
@@ -8216,7 +8187,7 @@ impl<'a> Generator<'a> {
                     layout
                         .params
                         .iter()
-                        .map(llvm_type)
+                        .map(llvm_slot_type)
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
@@ -8378,15 +8349,15 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!(
                 "  {} = load {}, {}* {}",
                 captured,
-                llvm_type(&local.ty),
-                llvm_type(&local.ty),
+                llvm_slot_type(&local.ty),
+                llvm_slot_type(&local.ty),
                 local.ptr
             ));
             fctx.lines.push(format!(
                 "  store {} {}, {}* {}",
-                llvm_type(&local.ty),
+                llvm_slot_type(&local.ty),
                 captured,
-                llvm_type(&local.ty),
+                llvm_slot_type(&local.ty),
                 field_ptr
             ));
         }
@@ -8436,7 +8407,7 @@ impl<'a> Generator<'a> {
             param_tys
                 .iter()
                 .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_type(ty), idx)),
+                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx)),
         );
 
         let mut fctx = FnCtx {
@@ -8488,18 +8459,18 @@ impl<'a> Generator<'a> {
                 fctx.lines.push(format!(
                     "  {} = load {}, {}* {}",
                     captured,
-                    llvm_type(&local.ty),
-                    llvm_type(&local.ty),
+                    llvm_slot_type(&local.ty),
+                    llvm_slot_type(&local.ty),
                     field_ptr
                 ));
                 let slot = self.new_temp();
                 fctx.lines
-                    .push(format!("  {} = alloca {}", slot, llvm_type(&local.ty)));
+                    .push(format!("  {} = alloca {}", slot, llvm_slot_type(&local.ty)));
                 fctx.lines.push(format!(
                     "  store {} {}, {}* {}",
-                    llvm_type(&local.ty),
+                    llvm_slot_type(&local.ty),
                     captured,
-                    llvm_type(&local.ty),
+                    llvm_slot_type(&local.ty),
                     slot
                 ));
                 fctx.vars.last_mut().expect("scope").insert(
@@ -8519,12 +8490,12 @@ impl<'a> Generator<'a> {
             };
             let ptr = self.new_temp();
             fctx.lines
-                .push(format!("  {} = alloca {}", ptr, llvm_type(&ty)));
+                .push(format!("  {} = alloca {}", ptr, llvm_slot_type(&ty)));
             fctx.lines.push(format!(
                 "  store {} %arg{}, {}* {}",
-                llvm_type(&ty),
+                llvm_slot_type(&ty),
                 idx,
-                llvm_type(&ty),
+                llvm_slot_type(&ty),
                 ptr
             ));
             fctx.vars.last_mut().expect("scope").insert(

@@ -1965,6 +1965,11 @@ impl<'a> Generator<'a> {
             ));
             err_code = self.combine_error_codes(&err_code, &active_err, fctx);
 
+            if field.ty == LType::Unit {
+                // A `()` field has no register to select; its slot holds 0.
+                decoded_fields[index] = Some(decoded.value);
+                continue;
+            }
             let decoded_repr = decoded
                 .value
                 .repr
@@ -4045,10 +4050,7 @@ impl<'a> Generator<'a> {
         let mut acc = "undef".to_string();
         for (idx, (field, value)) in layout.fields.iter().zip(field_values.iter()).enumerate() {
             let rendered = if value.ty == field.ty {
-                value
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&field.ty))
+                slot_repr(value, &field.ty)
             } else {
                 self.diagnostics.push(Diagnostic::error(
                     "E5011",
@@ -4062,7 +4064,7 @@ impl<'a> Generator<'a> {
                     self.file,
                     span,
                 ));
-                default_value(&field.ty)
+                slot_default_value(&field.ty)
             };
             let reg = self.new_temp();
             fctx.lines.push(format!(
@@ -4070,7 +4072,7 @@ impl<'a> Generator<'a> {
                 reg,
                 llvm_type(&ty),
                 acc,
-                llvm_type(&field.ty),
+                llvm_slot_type(&field.ty),
                 rendered,
                 idx
             ));

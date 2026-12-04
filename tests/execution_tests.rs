@@ -22562,3 +22562,246 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     assert_eq!(code, 3, "stdout={stdout} stderr={stderr}");
     assert_eq!(stdout, "2\nNot Found\n");
 }
+
+#[test]
+fn exec_unit_values_from_the_issue_build_and_run() {
+    // #510: each program passed `aic check` and failed `aic build` because
+    // codegen emitted `alloca void`, `void %arg0` or `{ void }`.
+    let cases = [
+        ("fn main() -> Int { let u = (); 0 }\n", 0),
+        ("fn f(u: ()) -> Int { 0 }\nfn main() -> Int { f(()) }\n", 0),
+        (
+            "struct S { u: () }\nfn main() -> Int { let s = S { u: () }; 0 }\n",
+            0,
+        ),
+        ("fn main() -> Int { let t = ((), 1); t.1 }\n", 1),
+    ];
+    for (src, expected) in cases {
+        let (code, stdout, stderr) = compile_and_run(src);
+        assert_eq!(code, expected, "{src}\nstdout={stdout} stderr={stderr}");
+    }
+}
+
+#[test]
+fn exec_unit_values_in_locals_parameters_fields_and_tuple_elements() {
+    let src = r#"
+import std.io;
+
+struct Step { done: (), weight: Int }
+
+struct Counter { n: Int }
+
+impl Counter {
+    fn bump(&mut self, u: ()) -> () { self.n = self.n + 1; }
+    fn get(self, u: ()) -> Int { self.n }
+}
+
+enum Event { Tick((), Int), Stop }
+
+fn mark(u: ()) -> () { u }
+fn make(done: (), weight: Int) -> Step { Step { done: done, weight: weight } }
+fn pair() -> ((), Int) { ((), 7) }
+fn countdown(n: Int, u: ()) -> Int { if n == 0 { 0 } else { countdown(n - 1, u) + 1 } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut u = ();
+    u = mark(u);
+    let v: () = u;
+
+    let mut s = make(v, 3);
+    s.done = ();
+    let d: () = s.done;
+    print_int(s.weight);
+
+    let t = pair();
+    let nested = ((t.0, 1), d);
+    let inner: () = (nested.0).0;
+    print_int(t.1 + (nested.0).1);
+
+    let matched = match s { Step { done, weight } => { let k = done; weight * 2 } };
+    print_int(matched);
+    let from_tuple = match nested { ((a, n), b) => { let k = a; n + 10 } };
+    print_int(from_tuple);
+
+    let mut c = Counter { n: 40 };
+    c.bump(());
+    c.bump(inner);
+    print_int(c.get(()));
+
+    let e = Tick((), 5);
+    print_int(match e { Tick(x, k) => { let z = x; k }, Stop => 0 });
+    print_int(countdown(4, ()));
+
+    let loop_value: () = loop { break (); };
+    print_int(0);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "3\n8\n6\n11\n42\n5\n4\n0\n");
+}
+
+#[test]
+fn exec_unit_values_in_closures_function_values_dyn_and_async() {
+    let src = r#"
+import std.io;
+
+trait Tag { fn tag(self: Self) -> Int; }
+impl Tag[()] { fn tag(self: ()) -> Int { 8 } }
+
+fn via_dyn(t: dyn Tag) -> Int { t.tag() }
+fn five(u: ()) -> Int { 5 }
+fn apply(f: Fn(()) -> Int, u: ()) -> Int { f(u) }
+
+async fn wait_on(u: ()) -> Int { let k = u; let t = (k, 9); t.1 }
+async fn echo(u: ()) -> () { u }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let u = ();
+    let take = |x: ()| -> Int { 3 };
+    let captured = || -> Int { let y = u; 4 };
+    let same = |x: ()| -> () { x };
+    let r: () = same(u);
+    print_int(take(()) + captured());
+    print_int(apply(five, r));
+    let g: Fn(()) -> Int = five;
+    print_int(g(()));
+    print_int(u.tag() + via_dyn(()));
+    print_int(await wait_on(()));
+    let back: () = await echo(u);
+    print_int(0);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "7\n5\n5\n16\n9\n0\n");
+}
+
+#[test]
+fn exec_unit_as_a_type_argument_of_generic_code() {
+    // #510: generic functions, structs, enums and std containers
+    // instantiated with `()` store `T` in locals, parameters, fields and
+    // `Vec` elements.
+    let src = r#"
+import std.io;
+import std.vec;
+import std.option;
+import std.deque;
+
+struct Box[T] { v: T, n: Int }
+enum Wrap[T] { One(T), Two(T, Int) }
+
+fn id[T](x: T) -> T { x }
+fn unbox[T](b: Box[T]) -> T { b.v }
+fn second[A, B](a: A, b: B) -> B { b }
+fn apply[T](f: Fn(T) -> T, x: T) -> T { f(x) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let u: () = id(());
+    let b: Box[()] = Box { v: u, n: 2 };
+    let w: () = unbox(b);
+    print_int(b.n);
+
+    let two: Wrap[()] = Two((), 3);
+    print_int(match two { One(x) => 1, Two(x, k) => k });
+    let picked: () = second(1, ());
+    print_int(second((), 4));
+    let applied: () = apply(|x: ()| -> () { x }, picked);
+
+    let mut v: Vec[()] = vec.new_vec();
+    v = vec.push(v, ());
+    v = vec.push(v, w);
+    v = vec.push(v, applied);
+    v = vec.set(v, 1, ());
+    v[0] = ();
+    let first: () = v[0];
+    let mut seen = 0;
+    for e in v { let k = e; seen = seen + 1; }
+    print_int(seen);
+    print_int(match vec.get(v, 2) { Some(x) => 1, None => 0 });
+    print_int(match vec.get(v, 3) { Some(x) => 1, None => 0 });
+    v = vec.pop(v);
+    print_int(vec.vec_len(v));
+
+    let o: Option[()] = Some(first);
+    let m: Option[Int] = o.map(|x: ()| -> Int { 6 });
+    print_int(match o.zip(m) { Some(p) => p.1, None => 0 });
+
+    let mut q: Deque[()] = deque.new_deque();
+    q = deque.push_back(q, ());
+    q = deque.push_front(q, ());
+    let popped = deque.pop_front(q);
+    print_int(deque.deque_len(popped.1));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "2\n3\n4\n3\n1\n0\n2\n6\n1\n");
+}
+
+#[test]
+fn exec_unit_struct_fields_round_trip_through_json() {
+    let src = r#"
+import std.io;
+import std.json;
+
+struct S { u: (), n: Int }
+
+fn show(r: Result[JsonValue, JsonError]) -> () effects { io } capabilities { io } {
+    match r {
+        Ok(v) => match json.stringify(v) {
+            Ok(text) => println_str(text),
+            Err(_) => println_str("stringify error"),
+        },
+        Err(_) => println_str("encode error"),
+    }
+}
+
+fn decode_n(text: String) -> Int {
+    match json.parse(text) {
+        Ok(v) => {
+            let r: Result[S, JsonError] = json.decode_with(v, None);
+            match r { Ok(s) => { let k = s.u; s.n }, Err(_) => -1 }
+        },
+        Err(_) => -2,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show(json.encode(S { u: (), n: 1 }));
+    show(json.encode(((), 2)));
+    print_int(decode_n("{\"n\":5,\"u\":null}"));
+    print_int(decode_n("{\"n\":5,\"u\":3}"));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "{\"n\":1,\"u\":null}\n{\"0\":null,\"1\":2}\n5\n-1\n"
+    );
+}
+
+#[test]
+fn exec_unit_parameters_of_extern_c_functions_are_not_passed() {
+    // A `()` parameter of an extern C function carries no data: the C
+    // function declares no parameter for it, at any position.
+    let src = r#"
+import std.io;
+
+extern "C" fn abs(u: (), x: Int32, w: ()) -> Int32 effects { };
+
+fn main() -> Int effects { io } capabilities { io } {
+    let a = unsafe { abs((), -42i32, ()) };
+    print_int(a);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "42\n");
+}

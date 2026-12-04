@@ -530,8 +530,8 @@ impl<'a> Generator<'a> {
                     rebuilt,
                     aggregate_ty,
                     aggregate,
-                    llvm_type(&field_ty),
-                    new_field.repr.unwrap_or_else(|| default_value(&field_ty)),
+                    llvm_slot_type(&field_ty),
+                    slot_repr(&new_field, &field_ty),
                     index
                 ));
                 let rebuilt = Value {
@@ -575,7 +575,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = bitcast {}* {} to i8*",
             out_ptr,
-            llvm_type(elem_ty),
+            llvm_slot_type(elem_ty),
             out_slot
         ));
         let found = self.new_temp();
@@ -587,8 +587,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
             loaded,
-            llvm_type(elem_ty),
-            llvm_type(elem_ty),
+            llvm_slot_type(elem_ty),
+            llvm_slot_type(elem_ty),
             out_slot
         ));
         Some(Value {

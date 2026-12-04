@@ -173,12 +173,9 @@ impl<'a> Generator<'a> {
                 let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
                 fctx.lines.push(format!(
                     "  store {} {}, {}* {}",
-                    llvm_type(&value.ty),
-                    value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&value.ty)),
-                    llvm_type(&value.ty),
+                    llvm_slot_type(&value.ty),
+                    slot_repr(value, &value.ty),
+                    llvm_slot_type(&value.ty),
                     ptr
                 ));
                 Some(())
@@ -291,12 +288,9 @@ impl<'a> Generator<'a> {
                 let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
                 fctx.lines.push(format!(
                     "  store {} {}, {}* {}",
-                    llvm_type(&value.ty),
-                    value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&value.ty)),
-                    llvm_type(&value.ty),
+                    llvm_slot_type(&value.ty),
+                    slot_repr(value, &value.ty),
+                    llvm_slot_type(&value.ty),
                     ptr
                 ));
                 self.gen_pattern_test(pattern, value, fail_label, bindings, fctx)

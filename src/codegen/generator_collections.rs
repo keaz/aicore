@@ -1498,7 +1498,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn vec_elem_size(&mut self, elem_ty: &LType, fctx: &mut FnCtx) -> String {
         let elem_ptr = self.new_temp();
-        let llvm_elem_ty = llvm_type(elem_ty);
+        let llvm_elem_ty = llvm_slot_type(elem_ty);
         fctx.lines.push(format!(
             "  {} = getelementptr {}, {}* null, i64 1",
             elem_ptr, llvm_elem_ty, llvm_elem_ty
@@ -1515,19 +1515,16 @@ impl<'a> Generator<'a> {
         let slot = self.alloc_entry_slot(&value.ty, fctx);
         fctx.lines.push(format!(
             "  store {} {}, {}* {}",
-            llvm_type(&value.ty),
-            value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&value.ty)),
-            llvm_type(&value.ty),
+            llvm_slot_type(&value.ty),
+            slot_repr(value, &value.ty),
+            llvm_slot_type(&value.ty),
             slot
         ));
         let out = self.new_temp();
         fctx.lines.push(format!(
             "  {} = bitcast {}* {} to i8*",
             out,
-            llvm_type(&value.ty),
+            llvm_slot_type(&value.ty),
             slot
         ));
         out
@@ -1852,7 +1849,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = bitcast {}* {} to i8*",
             out_ptr,
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         let found = self.new_temp();
@@ -1873,8 +1870,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
             loaded,
-            llvm_type(&elem_ty),
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         self.wrap_option_with_condition(
@@ -1915,7 +1912,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = bitcast {}* {} to i8*",
             out_ptr,
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         let found = self.new_temp();
@@ -1930,8 +1927,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
             loaded,
-            llvm_type(&elem_ty),
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         self.wrap_option_with_condition(
@@ -1972,7 +1969,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = bitcast {}* {} to i8*",
             out_ptr,
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         let index = self.new_temp();
@@ -1989,8 +1986,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
             loaded,
-            llvm_type(&elem_ty),
-            llvm_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
+            llvm_slot_type(&elem_ty),
             out_slot
         ));
         self.wrap_option_with_condition(

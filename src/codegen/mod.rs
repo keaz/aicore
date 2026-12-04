@@ -4614,7 +4614,7 @@ fn llvm_type(ty: &LType) -> String {
                 let fields = layout
                     .fields
                     .iter()
-                    .map(|field| llvm_type(&field.ty))
+                    .map(|field| llvm_slot_type(&field.ty))
                     .collect::<Vec<_>>();
                 format!("{{ {} }}", fields.join(", "))
             }
@@ -4624,19 +4624,52 @@ fn llvm_type(ty: &LType) -> String {
             parts.push("i32".to_string());
             for variant in &layout.variants {
                 parts.push(match &variant.payload {
-                    Some(payload) => {
-                        if *payload == LType::Unit {
-                            "i8".to_string()
-                        } else {
-                            llvm_type(payload)
-                        }
-                    }
+                    Some(payload) => llvm_slot_type(payload),
                     None => "i8".to_string(),
                 });
             }
             format!("{{ {} }}", parts.join(", "))
         }
     }
+}
+
+/// The LLVM type of a slot that holds a value of `ty`: a local, a
+/// parameter, a call argument, a struct field, a tuple element or an enum
+/// payload. LLVM allows `void` only as a function result, so a `()` slot is
+/// an `i8` that always holds 0; a function that returns `()` still returns
+/// `void`, and a `()` value itself has no register (`Value::repr` is `None`).
+fn llvm_slot_type(ty: &LType) -> String {
+    if *ty == LType::Unit {
+        "i8".to_string()
+    } else {
+        llvm_type(ty)
+    }
+}
+
+/// The constant a slot of type `ty` holds before anything is stored in it
+/// (`0` for a `()` slot).
+fn slot_default_value(ty: &LType) -> String {
+    if *ty == LType::Unit {
+        "0".to_string()
+    } else {
+        default_value(ty)
+    }
+}
+
+/// The operand that stores `value` in a slot of type `ty`. A `()` value has
+/// no register, so its slot always receives `0`.
+fn slot_repr(value: &Value, ty: &LType) -> String {
+    if *ty == LType::Unit {
+        "0".to_string()
+    } else {
+        value.repr.clone().unwrap_or_else(|| default_value(ty))
+    }
+}
+
+/// `<type> <operand>` for passing `value` where a slot of type `ty` is
+/// expected (a call argument).
+fn slot_operand(value: &Value, ty: &LType) -> String {
+    format!("{} {}", llvm_slot_type(ty), slot_repr(value, ty))
 }
 
 fn default_value(ty: &LType) -> String {
@@ -4668,7 +4701,13 @@ fn default_value(ty: &LType) -> String {
                 let fields = layout
                     .fields
                     .iter()
-                    .map(|field| format!("{} {}", llvm_type(&field.ty), default_value(&field.ty)))
+                    .map(|field| {
+                        format!(
+                            "{} {}",
+                            llvm_slot_type(&field.ty),
+                            slot_default_value(&field.ty)
+                        )
+                    })
                     .collect::<Vec<_>>();
                 format!("{{ {} }}", fields.join(", "))
             }
@@ -4780,7 +4819,7 @@ fn render_applied_type_from_parts(base: &str, args: &[String]) -> String {
 
 fn dyn_wrapper_function_type(method: &DynTraitMethodInfo) -> String {
     let mut params = vec!["i8*".to_string()];
-    params.extend(method.params.iter().map(llvm_type));
+    params.extend(method.params.iter().map(llvm_slot_type));
     format!("{} ({})", llvm_type(&method.ret), params.join(", "))
 }
 

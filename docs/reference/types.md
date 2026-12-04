@@ -29,7 +29,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;
 ## Semantics and Rules
 
 - Primitive built-in types include `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128`, `ISize`, `USize`, `UInt`, `Float32`, `Float64`, `Float`, `Bool`, `Char`, `String`, and `()`. `UInt` is another name for `USize`, and `Float` for `Float64`.
-- Known gap: `()` works as a return type, as an `Option`/`Result` payload (`Option[()]`, `Err(())`) and as a match scrutinee, but a `let` binding, function parameter, struct field or tuple element of type `()` passes `aic check` and fails `aic build` (clang rejects the generated `void` value). Leave such values out until this is fixed.
+- `()` is an ordinary value with exactly one value, also written `()`. It can be a return type, a `let` binding, a function, method or closure parameter, a struct field, a tuple element, an enum payload (`Option[()]`, `Err(())`), a match scrutinee or a `break` value, and a type argument (`Vec[()]`, `Box[()]` for a user `struct Box[T]`, `fn id[T](x: T) -> T` called with `()`). A trait can be implemented for `()` (`impl Tag[()]`) and a `()` value coerces to `dyn Tag`. In code generation a function that returns `()` returns LLVM `void`; every other `()` slot (local, parameter, argument, field, tuple element, payload, `Vec` element) is one byte that always holds 0. `()` has no equality (`() == ()` is `E1291`) and is not a `Map` value type (`E1292`). `std.json` encodes `()` as `null` and decodes only `null` into it.
 - User-defined nominal types come from `struct` and `enum` declarations.
 - `Option` and `Result` are always available. The collection and data types `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, and `JsonValue` are defined in std modules (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`) and are not prelude types: code generation takes their layout from the module. Using one in a type position while its module is not loaded fails `aic check` with `E1313`, and the help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough.
 - Tuple structs (`struct Meters(Int);`, `struct Pair[T](T, T);`) have positional fields named `0`, `1`, ...: they are built by calling the name (`Meters(5)`, `E1213` for a wrong number of values), read with `.0` / `.1`, and matched with `Meters(x)` / `Pair(a, b)` patterns (`E1242` for a wrong number of sub-patterns; on a one-field tuple struct, extra sub-patterns are read as one tuple pattern and report `E1245`). Unit structs (`struct Origin;`) have no fields and exactly one value, written `Origin` (as an expression and as a pattern; `Origin()` is `E1213`). Both can have methods and generics, and a tuple struct can have an invariant, which names its fields as `self.0`, `self.1` (`self.field` also works in the invariants of other structs). `aic fmt` writes the declarations back in the same form. Destructure a tuple struct with `match` or `.0`; `let Meters(x) = m;` is not supported (`E1110`, refutable pattern in `let`).
@@ -60,7 +60,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;
 - `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form: a type that contains a function value, `dyn` trait object or `Async` value in its fields, payloads or tuple elements fails with `E1319`, also when it reaches `std.json` through a generic function's type parameter.
 - Tuple types use `(T, U, ...)`; a single parenthesized type remains grouping, and `(T,)` with a trailing comma is a one-element tuple (`let x = (5,);`, read with `x.0`).
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
-- Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`).
+- Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
 - `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout.
 
 ## Examples
@@ -91,6 +91,33 @@ fn main() -> Int {
     let n = match o { Origin => 0 };
     let r = match next(Some(1)) { Some(v) => v, None => 0 };
     total(Meters(2), Meters(3)) + widen(4i8) + n + r
+}
+```
+
+`()` in a local, a parameter, a struct field, a tuple element and a type argument:
+
+```aic
+struct Step {
+    done: (),
+    weight: Int,
+}
+
+struct Slot[T] {
+    value: T,
+}
+
+fn finish(u: ()) -> () {
+    u
+}
+
+fn main() -> Int {
+    let u = ();
+    let mut s = Step { done: finish(u), weight: 40 };
+    s.done = ();
+    let pair = (s.done, 2);
+    let slot: Slot[()] = Slot { value: pair.0 };
+    let back: () = slot.value;
+    s.weight + pair.1
 }
 ```
 

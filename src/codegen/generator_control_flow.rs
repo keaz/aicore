@@ -90,16 +90,16 @@ impl<'a> Generator<'a> {
         match &pattern.kind {
             ir::PatternKind::Var(binding) => {
                 let ptr = self.new_temp();
-                fctx.lines
-                    .push(format!("  {} = alloca {}", ptr, llvm_type(&scrutinee.ty)));
+                fctx.lines.push(format!(
+                    "  {} = alloca {}",
+                    ptr,
+                    llvm_slot_type(&scrutinee.ty)
+                ));
                 fctx.lines.push(format!(
                     "  store {} {}, {}* {}",
-                    llvm_type(&scrutinee.ty),
-                    scrutinee
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&scrutinee.ty)),
-                    llvm_type(&scrutinee.ty),
+                    llvm_slot_type(&scrutinee.ty),
+                    slot_repr(&scrutinee, &scrutinee.ty),
+                    llvm_slot_type(&scrutinee.ty),
                     ptr
                 ));
                 fctx.vars.last_mut().expect("scope").insert(
@@ -130,13 +130,13 @@ impl<'a> Generator<'a> {
                             fctx.lines.push(format!(
                                 "  {} = alloca {}",
                                 ptr,
-                                llvm_type(payload_ty)
+                                llvm_slot_type(payload_ty)
                             ));
                             fctx.lines.push(format!(
                                 "  store {} {}, {}* {}",
-                                llvm_type(payload_ty),
+                                llvm_slot_type(payload_ty),
                                 payload,
-                                llvm_type(payload_ty),
+                                llvm_slot_type(payload_ty),
                                 ptr
                             ));
                             fctx.vars.last_mut().expect("scope").insert(
@@ -350,23 +350,17 @@ impl<'a> Generator<'a> {
                         self.file,
                         *field_span,
                     ));
-                    default_value(&field.ty)
+                    slot_default_value(&field.ty)
                 } else {
-                    value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&field.ty))
+                    slot_repr(value, &field.ty)
                 }
             } else if let Some(default_expr) = template.field_defaults.get(&field.name) {
                 if let Some(default_field_value) =
                     self.eval_struct_field_default(name, &field.name, default_expr, &field.ty, fctx)
                 {
-                    default_field_value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&field.ty))
+                    slot_repr(&default_field_value, &field.ty)
                 } else {
-                    default_value(&field.ty)
+                    slot_default_value(&field.ty)
                 }
             } else {
                 self.diagnostics.push(Diagnostic::error(
@@ -375,7 +369,7 @@ impl<'a> Generator<'a> {
                     self.file,
                     span,
                 ));
-                default_value(&field.ty)
+                slot_default_value(&field.ty)
             };
             let reg = self.new_temp();
             fctx.lines.push(format!(
@@ -383,7 +377,7 @@ impl<'a> Generator<'a> {
                 reg,
                 llvm_type(&ty),
                 acc,
-                llvm_type(&field.ty),
+                llvm_slot_type(&field.ty),
                 rendered,
                 idx
             ));
@@ -517,12 +511,9 @@ impl<'a> Generator<'a> {
                         self.file,
                         *field_span,
                     ));
-                    default_value(&field.ty)
+                    slot_default_value(&field.ty)
                 } else {
-                    value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&field.ty))
+                    slot_repr(value, &field.ty)
                 }
             } else {
                 self.diagnostics.push(Diagnostic::error(
@@ -531,7 +522,7 @@ impl<'a> Generator<'a> {
                     self.file,
                     span,
                 ));
-                default_value(&field.ty)
+                slot_default_value(&field.ty)
             };
             let reg = self.new_temp();
             fctx.lines.push(format!(
@@ -539,7 +530,7 @@ impl<'a> Generator<'a> {
                 reg,
                 llvm_type(&ty),
                 acc,
-                llvm_type(&field.ty),
+                llvm_slot_type(&field.ty),
                 rendered,
                 idx
             ));
@@ -592,6 +583,13 @@ impl<'a> Generator<'a> {
             return None;
         };
 
+        if field_layout.ty == LType::Unit {
+            // A `()` field's slot always holds 0; the value has no register.
+            return Some(Value {
+                ty: LType::Unit,
+                repr: None,
+            });
+        }
         let reg = self.new_temp();
         fctx.lines.push(format!(
             "  {} = extractvalue {} {}, {}",
@@ -1439,7 +1437,8 @@ impl<'a> Generator<'a> {
         fctx.loop_stack[loop_index].broken = true;
         if let Some(break_expr) = break_expr {
             let value = self.gen_expr(break_expr, fctx)?;
-            if fctx.loop_stack[loop_index].result_slot.is_none() {
+            // `break ()` needs no result slot: the loop's value is `()`.
+            if value.ty != LType::Unit && fctx.loop_stack[loop_index].result_slot.is_none() {
                 let ptr = self.alloc_entry_slot(&value.ty, fctx);
                 fctx.loop_stack[loop_index].result_ty = Some(value.ty.clone());
                 fctx.loop_stack[loop_index].result_slot = Some(ptr);
@@ -2104,16 +2103,16 @@ impl<'a> Generator<'a> {
             match &selected_pattern.kind {
                 ir::PatternKind::Var(binding) => {
                     let ptr = self.new_temp();
-                    fctx.lines
-                        .push(format!("  {} = alloca {}", ptr, llvm_type(&scrutinee.ty)));
+                    fctx.lines.push(format!(
+                        "  {} = alloca {}",
+                        ptr,
+                        llvm_slot_type(&scrutinee.ty)
+                    ));
                     fctx.lines.push(format!(
                         "  store {} {}, {}* {}",
-                        llvm_type(&scrutinee.ty),
-                        scrutinee
-                            .repr
-                            .clone()
-                            .unwrap_or_else(|| default_value(&scrutinee.ty)),
-                        llvm_type(&scrutinee.ty),
+                        llvm_slot_type(&scrutinee.ty),
+                        slot_repr(&scrutinee, &scrutinee.ty),
+                        llvm_slot_type(&scrutinee.ty),
                         ptr
                     ));
                     fctx.vars.last_mut().expect("scope").insert(
@@ -2145,13 +2144,13 @@ impl<'a> Generator<'a> {
                                 fctx.lines.push(format!(
                                     "  {} = alloca {}",
                                     ptr,
-                                    llvm_type(payload_ty)
+                                    llvm_slot_type(payload_ty)
                                 ));
                                 fctx.lines.push(format!(
                                     "  store {} {}, {}* {}",
-                                    llvm_type(payload_ty),
+                                    llvm_slot_type(payload_ty),
                                     payload,
-                                    llvm_type(payload_ty),
+                                    llvm_slot_type(payload_ty),
                                     ptr
                                 ));
                                 fctx.vars.last_mut().expect("scope").insert(
@@ -2864,15 +2863,12 @@ impl<'a> Generator<'a> {
             ir::PatternKind::Var(binding) => {
                 let ptr = self.new_temp();
                 fctx.lines
-                    .push(format!("  {} = alloca {}", ptr, llvm_type(&value.ty)));
+                    .push(format!("  {} = alloca {}", ptr, llvm_slot_type(&value.ty)));
                 fctx.lines.push(format!(
                     "  store {} {}, {}* {}",
-                    llvm_type(&value.ty),
-                    value
-                        .repr
-                        .clone()
-                        .unwrap_or_else(|| default_value(&value.ty)),
-                    llvm_type(&value.ty),
+                    llvm_slot_type(&value.ty),
+                    slot_repr(&value, &value.ty),
+                    llvm_slot_type(&value.ty),
                     ptr
                 ));
                 fctx.vars.last_mut().expect("scope").insert(
@@ -3604,7 +3600,7 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn alloc_entry_slot(&mut self, ty: &LType, fctx: &mut FnCtx) -> String {
-        self.alloc_entry_slot_llvm(&llvm_type(ty), fctx)
+        self.alloc_entry_slot_llvm(&llvm_slot_type(ty), fctx)
     }
 
     /// An `alloca` of the LLVM type `llvm_ty` in the function's entry block,
