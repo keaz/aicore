@@ -291,12 +291,15 @@ All items can run in parallel.
 | 2b.1 | [#504] | Done locally (not pushed); `700fc44` on branch `claude/corr-t14-repeated-contracts-b35624`; see the note below. |
 | 2b.2 | [#505] | Done locally (not pushed); `aad6e1b` on branch `claude/corr-t15-pub-crate-boundary-eeddb8`; see the note below. |
 | 2b.3 | [#506] | Done locally (not pushed); `9fded4c` on branch `claude/parity-t5-closure-bindings-d04a16`; see the note below. |
+| 2b.4 | [#507] | Done locally (not pushed); `30b6546` on branch `claude/parity-t6-fstring-let-61197a`; see the note below. |
 
 - **2b.1** Repeated `requires` / `ensures` clauses mean "and" (conjunction, not a diagnostic). The parser folds them into one `&&` chain in source order and records the clause count on `ast::Function` / `ir::Function`, so every pass sees all clauses. The formatter prints the clauses as written, `E1200`/`E1201` and `E4001`-`E4005` are reported per clause, and each clause the verifier cannot discharge becomes its own runtime assert, so the first false clause panics at its own location. `aic symbols` and `aic testgen` quote the clauses joined with `&&`. Free functions and impl methods are covered. No new diagnostic codes. Examples `examples/core/repeated_contract_clauses.aic` and `examples/core/repeated_contract_clause_violation.aic` (run-fail).
 
 - **2b.2** `pub(crate)` items are visible only inside the declaring package. The package loader records the package of every loaded non-std module (the deepest package root that contains its file); a project without `aic.toml` is one package, and std is exempt. Using a `pub(crate)` function, impl method, struct, enum (type, variant or pattern), trait (bound, `impl`, `dyn` or method call) or field from another package is `E2102`, naming both packages. No new diagnostic codes. Example `examples/core/pub_crate_boundary/` (`app` runs, `app_invalid` fails with `E2102`). Private traits and private impl methods are still not checked across modules (not in #505's scope).
 
 - **2b.3** Names bound by a pattern inside a closure (`match` arms, `if let`, `while let`, `let ... else`; nested, tuple, struct, or- and `@` patterns) are locals of the closure: codegen's capture walker adds them to its scope for the arm's guard and body, so they are no longer captured (`E5031`), and a binding named like an outer local no longer captures that local. The same walker took the root of a module-qualified call (`map.get(m, k)`) inside a closure for a capture (also `E5031`); it is now captured only when it is a local. The inline `match` + `lock` in a `spawn_named` closure builds and runs, and the `E5031` workaround note is gone from `docs/io-concurrency-runtime.md`. No new diagnostic codes. Example `examples/core/closure_pattern_bindings.aic`. Found while testing, not fixed: a `Mutex[Map[String, Int]]` loses its map after `guard_set` + `unlock_guard` (after a later `lock`, `map.get` finds no entry, even in one thread without closures; `Mutex[Int]` keeps its value).
+
+- **2b.4** f-strings build whatever the file imports. Template lowering now produces `$template_format(template, args...)`, which code generation formats with `aic_rt_string_format` from an entry-block array of strings, with no `std.string` or `std.vec` declaration. Before, without `std.string`, an unannotated `let` lost its binding (`E5001`, plus `E5012` with only `import std.vec;`), and the tail and annotated `let` forms built but returned an empty string. A `let` whose initializer fails in code generation without a diagnostic now reports the new internal backstop `E5038` at the `let`. Example `examples/core/fstring_without_imports.aic` (no imports, exit code 42, also built as `obj`). Found while testing, not fixed: literal `{N}` text in an f-string (`f"{{0}}-{a}"`) is replaced by an argument; `let` slots inside loops are allocated per iteration (two `int_to_string` lets in a 1,000,000-iteration loop overflow the stack); an annotated `let` with a diverging initializer (`let y: Int = return 3;`) fails to build with `E5007`.
 
 ## Wave 3: Memory
 
@@ -407,7 +410,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
 | `E4018`-`E4019` | [#496] testgen (5.5) |
 | `E4020`-`E4099` | unassigned |
-| `E0011`+, `E1111`-`E1199`, `E2127`+, `E5038`+, `E6008`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
+| `E0011`+, `E1111`-`E1199`, `E2127`+, `E5039`+, `E6008`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 
