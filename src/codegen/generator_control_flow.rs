@@ -276,8 +276,18 @@ impl<'a> Generator<'a> {
         let (ty, layout) = if let Some(layout) = expected_layout.clone() {
             (LType::Struct(layout.clone()), layout)
         } else {
+            // Bind in the literal's field order, as the checker does: the
+            // first field fixes `T`, and a later integer field of another
+            // width widens into it below.
             let mut bindings = BTreeMap::new();
-            for (field_name, expected_ty) in &template.fields {
+            for (field_name, _, _) in fields {
+                let Some((_, expected_ty)) = template
+                    .fields
+                    .iter()
+                    .find(|(template_field, _)| template_field == field_name)
+                else {
+                    continue;
+                };
                 let Some((value, _)) = provided.get(field_name) else {
                     continue;
                 };
@@ -320,7 +330,13 @@ impl<'a> Generator<'a> {
 
         let mut acc = "undef".to_string();
         for (idx, field) in layout.fields.iter().enumerate() {
-            let rendered = if let Some((value, field_span)) = provided.get(&field.name) {
+            let provided_value = provided.get(&field.name).map(|(value, field_span)| {
+                (
+                    self.widen_integer_field_value(value, &field.ty, *field_span, fctx),
+                    *field_span,
+                )
+            });
+            let rendered = if let Some((value, field_span)) = provided_value.as_ref() {
                 if value.ty != field.ty {
                     self.diagnostics.push(Diagnostic::error(
                         "E5004",
@@ -383,6 +399,25 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(repr),
         })
+    }
+
+    /// A struct field value converted to the field type when it is an
+    /// integer that widens losslessly into it (the checker accepts
+    /// `P { a: small }` for an `Int` field). Any other value is returned
+    /// unchanged, so a real mismatch is still reported. Tuple elements are
+    /// type arguments and are never widened.
+    fn widen_integer_field_value(
+        &mut self,
+        value: &Value,
+        field_ty: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        if value.ty == *field_ty || !integer_value_widens_losslessly(field_ty, &value.ty) {
+            return value.clone();
+        }
+        self.coerce_value_to_expected(value.clone(), field_ty, span, fctx)
+            .unwrap_or_else(|| value.clone())
     }
 
     pub(super) fn gen_tuple_init(

@@ -1,0 +1,31 @@
+module examples.core.integer_width_type_arguments_invalid;
+
+import std.vec;
+
+// Type arguments are invariant in their integer width. Each marked line
+// passed `aic check` before and failed in `aic build`; now `aic check`
+// rejects it. Widening applies to a value (`UInt8` to `Int`), never to the
+// type argument of a `Vec`, `Option`, `Result`, tuple or `Fn`.
+
+struct Samples {
+    values: Vec[Int],
+}
+
+fn total(values: Vec[Int]) -> Int {
+    vec.vec_len(values)
+}
+
+fn as_ints(bytes: Vec[UInt8]) -> Vec[Int] {
+    bytes // E1202
+}
+
+fn main() -> Int {
+    let for_let: Vec[UInt8] = vec.new_vec();
+    let ints: Vec[Int] = for_let; // E1204
+    let for_field: Vec[UInt8] = vec.new_vec();
+    let samples = Samples {values: for_field}; // E1226
+    let small: Option[UInt8] = Some(1u8);
+    let wide: Option[Int] = small; // E1204
+    let for_call: Vec[UInt8] = vec.new_vec();
+    total(for_call) // E1214
+}

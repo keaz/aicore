@@ -352,3 +352,95 @@ fn fstrings_still_reject_values_they_cannot_show() {
         );
     }
 }
+
+#[test]
+fn integer_width_in_type_arguments_fails_check() {
+    // #508: lossless integer widening was applied inside type arguments, so
+    // a `Vec[UInt8]` passed `aic check` where a `Vec[Int]` was expected and
+    // failed in codegen (E5007, E5014, E5004, E5035). Type arguments are now
+    // invariant in their integer width at every position.
+    let cases = [
+        // The two programs from the issue.
+        (
+            "import std.vec;\nfn take(v: Vec[Int]) -> Int { 0 }\nfn main() -> Int {\n    let a: Vec[UInt8] = vec.new_vec();\n    take(a)\n}\n",
+            "E1214",
+        ),
+        (
+            "import std.vec;\nimport std.bytes;\nfn main() -> Int {\n    let p = bytes.from_string(\"hi\");\n    let b: Vec[Int] = bytes.to_byte_values(p);\n    vec.vec_len(b)\n}\n",
+            "E1204",
+        ),
+        (
+            "import std.vec;\nfn conv(a: Vec[UInt8]) -> Vec[Int] { a }\nfn main() -> Int { 0 }\n",
+            "E1202",
+        ),
+        (
+            "import std.vec;\nstruct S { v: Vec[Int] }\nfn main() -> Int {\n    let a: Vec[UInt8] = vec.new_vec();\n    let s = S { v: a };\n    vec.vec_len(s.v)\n}\n",
+            "E1226",
+        ),
+        (
+            "import std.vec;\nfn take(v: Vec[Option[Int]]) -> Int { vec.vec_len(v) }\nfn main() -> Int {\n    let a: Vec[Option[UInt8]] = vec.new_vec();\n    take(a)\n}\n",
+            "E1214",
+        ),
+        (
+            "import std.vec;\nfn main() -> Int {\n    let a: Vec[UInt8] = vec.new_vec();\n    let mut b: Vec[Int] = vec.new_vec();\n    b = a;\n    vec.vec_len(b)\n}\n",
+            "E1269",
+        ),
+        (
+            "import std.vec;\nfn both[T](a: Vec[T], b: Vec[T]) -> Int { vec.vec_len(a) + vec.vec_len(b) }\nfn main() -> Int {\n    let a: Vec[Int] = vec.new_vec();\n    let b: Vec[UInt8] = vec.new_vec();\n    both(a, b)\n}\n",
+            "E1214",
+        ),
+        (
+            "import std.vec;\nfn main() -> Int {\n    let a: Vec[UInt8] = vec.new_vec();\n    let r: Result[Vec[Int], String] = Ok(a);\n    0\n}\n",
+            "E1204",
+        ),
+        (
+            "import std.vec;\nfn take(v: Vec[Int]) -> Int { vec.vec_len(v) }\nfn main() -> Int {\n    let a: Vec[Int64] = vec.new_vec();\n    take(a)\n}\n",
+            "E1214",
+        ),
+        (
+            "fn take(t: (Int, Int)) -> Int { t.0 + t.1 }\nfn main() -> Int {\n    let a: UInt8 = 2;\n    take((a, 3))\n}\n",
+            "E1214",
+        ),
+        (
+            "fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }\nfn main() -> Int {\n    let g = |x: Int| -> UInt8 { 6u8 };\n    apply(g, 5)\n}\n",
+            "E1214",
+        ),
+    ];
+    for (source, code) in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}
+
+#[test]
+fn integer_values_widen_where_the_type_argument_is_fixed() {
+    // Lossless widening still converts a value whose expected type is fixed
+    // by the context, an earlier generic binding or a field declaration.
+    // Each case passes `aic check` and lowers without a codegen error.
+    let cases = [
+        "fn take(o: Option[Int]) -> Int { match o { Some(v) => v, None => 0 } }\nfn get(a: UInt8) -> Option[Int] { Some(a) }\nfn main() -> Int {\n    let a: UInt8 = 3;\n    let o: Option[Int] = if a > 1u8 { Some(a) } else { None };\n    let small: Option[UInt8] = Some(7);\n    let wide: Option[Int64] = Some(5);\n    take(Some(a)) + take(get(a)) + take(o)\n}\n",
+        "fn f(flag: Bool) -> Result[Int, Int] {\n    let ok: UInt8 = 1;\n    let err: Int8 = -3;\n    if flag { Ok(ok) } else { Err(err) }\n}\nfn main() -> Int { match f(false) { Ok(v) => v, Err(e) => e } }\n",
+        "import std.vec;\nfn main() -> Int {\n    let a: UInt8 = 9;\n    let v: Vec[Int] = vec.new_vec();\n    let v2 = vec.push(v, a);\n    match vec.get(v2, 0) { Some(x) => x, None => 0 }\n}\n",
+        "fn pick[T](a: T, b: T) -> T { b }\nfn main() -> Int {\n    let a: Int = 1;\n    let b: UInt8 = 2;\n    pick(a, b)\n}\n",
+        "struct P { a: Int, b: Int }\nstruct Pair[T] { a: T, b: T }\nfn main() -> Int {\n    let x: UInt8 = 200;\n    let y: Int = 1000;\n    let p = P { a: x, b: 1 };\n    let q = Pair { b: y, a: x };\n    let r: Pair[Int] = Pair { a: x, b: 1 };\n    p.a + q.a + q.b + r.a\n}\n",
+        "import std.vec;\nfn take(v: Vec[USize]) -> Int { vec.vec_len(v) }\nfn main() -> Int {\n    let a: Vec[UInt] = vec.new_vec();\n    take(a)\n}\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}

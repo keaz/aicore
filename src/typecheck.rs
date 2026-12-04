@@ -3275,7 +3275,9 @@ impl<'a> Checker<'a> {
         self.check_resource_protocols(func);
 
         if !self.types_compatible(&ret_type, &body_ty) {
-            self.diagnostics.push(
+            self.push_type_mismatch(
+                &ret_type,
+                &body_ty,
                 Diagnostic::error(
                     "E1202",
                     format!(
@@ -6439,7 +6441,9 @@ impl<'a> Checker<'a> {
                             Some(&expected_ann_ty),
                         );
                         if !self.types_compatible(&ann_ty, &expr_ty) {
-                            self.diagnostics.push(
+                            self.push_type_mismatch(
+                                &ann_ty,
+                                &expr_ty,
                                 Diagnostic::error(
                                     "E1204",
                                     format!(
@@ -6529,7 +6533,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if !self.types_compatible(&target_ty, &expr_ty) {
-                        self.diagnostics.push(
+                        self.push_type_mismatch(
+                            &target_ty,
+                            &expr_ty,
                             Diagnostic::error(
                                 "E1269",
                                 format!(
@@ -7555,8 +7561,18 @@ impl<'a> Checker<'a> {
                         ));
                         return "<?>".to_string();
                     }
+                    let expected_inner = expected_ty
+                        .and_then(|expected| self.expected_builtin_payload(expected, "Option", 0));
+                    let found = self.check_expr_with_expected(
+                        &args[0],
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_inner.as_deref(),
+                    );
                     let inner =
-                        self.check_expr(&args[0], locals, allowed_effects, ctx, contract_mode);
+                        self.builtin_constructor_payload_type(expected_inner.as_deref(), &found);
                     if !contains_unresolved_type(&inner) {
                         self.record_instantiation(
                             ir::GenericInstantiationKind::Enum,
@@ -7589,8 +7605,18 @@ impl<'a> Checker<'a> {
                         ));
                         return "<?>".to_string();
                     }
+                    let expected_ok = expected_ty
+                        .and_then(|expected| self.expected_builtin_payload(expected, "Result", 0));
+                    let found = self.check_expr_with_expected(
+                        &args[0],
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_ok.as_deref(),
+                    );
                     let inner =
-                        self.check_expr(&args[0], locals, allowed_effects, ctx, contract_mode);
+                        self.builtin_constructor_payload_type(expected_ok.as_deref(), &found);
                     return format!("Result[{}, <?>]", inner);
                 }
                 if !qualified && name == "Err" {
@@ -7605,7 +7631,7 @@ impl<'a> Checker<'a> {
                     }
                     let expected_err = expected_ty
                         .and_then(|expected| self.extract_result_error_expected(expected));
-                    let err = self.check_expr_with_expected(
+                    let found = self.check_expr_with_expected(
                         &args[0],
                         locals,
                         allowed_effects,
@@ -7613,6 +7639,8 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         expected_err.as_deref(),
                     );
+                    let err =
+                        self.builtin_constructor_payload_type(expected_err.as_deref(), &found);
                     return format!("Result[<?>, {}]", err);
                 }
 
@@ -8318,18 +8346,22 @@ impl<'a> Checker<'a> {
                             }
                         }
                         if !self.argument_type_compatible(expected, &observed_ty, &args[*arg_idx]) {
-                            self.diagnostics.push(Diagnostic::error(
-                                "E1214",
-                                format!(
-                                    "argument {} to '{}' expected '{}', found '{}'",
-                                    param_idx + 1,
-                                    rendered_path,
-                                    expected,
-                                    observed_ty
+                            self.push_type_mismatch(
+                                expected,
+                                &observed_ty,
+                                Diagnostic::error(
+                                    "E1214",
+                                    format!(
+                                        "argument {} to '{}' expected '{}', found '{}'",
+                                        param_idx + 1,
+                                        rendered_path,
+                                        expected,
+                                        observed_ty
+                                    ),
+                                    self.file,
+                                    args[*arg_idx].span,
                                 ),
-                                self.file,
-                                args[*arg_idx].span,
-                            ));
+                            );
                         }
                         if contains_unresolved_type(expected) {
                             self.observe_fn_param_hole(&resolved_name, param_idx, &observed_ty);
@@ -8594,9 +8626,29 @@ impl<'a> Checker<'a> {
                             .collect::<BTreeSet<_>>();
                         let mut generic_bindings =
                             self.explicit_type_args(expr, &candidate.generic_params, &name);
+                        // Bindings fixed by the context (`let o: Option[Int]
+                        // = Some(small)`): the payload is then a value of
+                        // type `Int`, into which a narrower integer widens.
+                        let contextual_bindings = self.enum_constructor_contextual_bindings(
+                            &candidate.enum_name,
+                            &candidate.generic_params,
+                            &generic_set,
+                            &generic_bindings,
+                            expected_ty,
+                        );
 
                         if let Some(payload_ty) = &candidate.payload {
                             let payload_norm = self.normalize_type(payload_ty);
+                            let payload_hint = contextual_bindings
+                                .as_ref()
+                                .map(|bindings| {
+                                    self.normalize_type(&substitute_type_vars(
+                                        &payload_norm,
+                                        bindings,
+                                        &generic_set,
+                                    ))
+                                })
+                                .filter(|hint| !contains_unresolved_type(hint));
                             // `V(a, b)` builds the tuple payload of a
                             // multi-field variant.
                             let tuple_arity = (base_type_name(&payload_norm)
@@ -8606,12 +8658,13 @@ impl<'a> Checker<'a> {
                                 })
                                 .flatten();
                             let arg_ty = if args.len() == 1 {
-                                let arg_ty = self.check_expr(
+                                let arg_ty = self.check_expr_with_expected(
                                     &args[0],
                                     locals,
                                     allowed_effects,
                                     ctx,
                                     contract_mode,
+                                    payload_hint.as_deref(),
                                 );
                                 let arg_is_tuple = base_type_name(&self.normalize_type(&arg_ty))
                                     == TUPLE_INTERNAL_NAME;
@@ -8635,15 +8688,24 @@ impl<'a> Checker<'a> {
                                     _ => Some(arg_ty),
                                 }
                             } else if args.len() > 1 && tuple_arity == Some(args.len()) {
+                                let item_hints = payload_hint
+                                    .as_deref()
+                                    .and_then(extract_generic_args)
+                                    .filter(|hints| hints.len() == args.len());
                                 let items = args
                                     .iter()
-                                    .map(|arg| {
-                                        self.check_expr(
+                                    .enumerate()
+                                    .map(|(idx, arg)| {
+                                        self.check_expr_with_expected(
                                             arg,
                                             locals,
                                             allowed_effects,
                                             ctx,
                                             contract_mode,
+                                            item_hints
+                                                .as_ref()
+                                                .and_then(|hints| hints.get(idx))
+                                                .map(String::as_str),
                                         )
                                     })
                                     .collect::<Vec<_>>();
@@ -8665,12 +8727,29 @@ impl<'a> Checker<'a> {
                             };
                             if let Some(arg_ty) = arg_ty {
                                 let arg_norm = self.normalize_type(&arg_ty);
-                                let inferred = infer_generic_bindings(
-                                    &payload_norm,
-                                    &arg_norm,
-                                    &generic_set,
-                                    &mut generic_bindings,
-                                );
+                                // Try the context's bindings first; a payload
+                                // that does not fit them keeps its own type,
+                                // and the context reports the mismatch.
+                                let mut inferred = false;
+                                if let Some(mut bindings) = contextual_bindings.clone() {
+                                    if infer_generic_bindings(
+                                        &payload_norm,
+                                        &arg_norm,
+                                        &generic_set,
+                                        &mut bindings,
+                                    ) {
+                                        generic_bindings = bindings;
+                                        inferred = true;
+                                    }
+                                }
+                                if !inferred {
+                                    inferred = infer_generic_bindings(
+                                        &payload_norm,
+                                        &arg_norm,
+                                        &generic_set,
+                                        &mut generic_bindings,
+                                    );
+                                }
                                 if !inferred {
                                     self.diagnostics.push(Diagnostic::error(
                                         "E1216",
@@ -8878,15 +8957,19 @@ impl<'a> Checker<'a> {
                 // in it are resolved.
                 self.check_closure_capture_mutation(params, body, locals);
                 if !self.types_compatible(&declared_ret, &body_ty) {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E1281",
-                        format!(
-                            "closure body type '{}' does not match declared return '{}'",
-                            body_ty, declared_ret
+                    self.push_type_mismatch(
+                        &declared_ret,
+                        &body_ty,
+                        Diagnostic::error(
+                            "E1281",
+                            format!(
+                                "closure body type '{}' does not match declared return '{}'",
+                                body_ty, declared_ret
+                            ),
+                            self.file,
+                            body.span,
                         ),
-                        self.file,
-                        body.span,
-                    ));
+                    );
                 }
 
                 if let Some((expected_params, expected_ret)) = &expected_fn {
@@ -9862,30 +9945,38 @@ impl<'a> Checker<'a> {
                         &mut generic_bindings,
                     );
                     if !inferred {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1226",
-                            format!(
-                                "field '{}.{}' expects '{}', found '{}'",
-                                name, field_name, expected_ty, found_ty
+                        self.push_type_mismatch(
+                            &expected_norm,
+                            &found_norm,
+                            Diagnostic::error(
+                                "E1226",
+                                format!(
+                                    "field '{}.{}' expects '{}', found '{}'",
+                                    name, field_name, expected_ty, found_ty
+                                ),
+                                self.file,
+                                value.span,
                             ),
-                            self.file,
-                            value.span,
-                        ));
+                        );
                         continue;
                     }
                     let expected_inst =
                         substitute_type_vars(&expected_ty, &generic_bindings, &generic_set);
 
                     if !self.types_compatible(&expected_inst, &found_ty) {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1226",
-                            format!(
-                                "field '{}.{}' expects '{}', found '{}'",
-                                name, field_name, expected_inst, found_ty
+                        self.push_type_mismatch(
+                            &expected_inst,
+                            &found_ty,
+                            Diagnostic::error(
+                                "E1226",
+                                format!(
+                                    "field '{}.{}' expects '{}', found '{}'",
+                                    name, field_name, expected_inst, found_ty
+                                ),
+                                self.file,
+                                value.span,
                             ),
-                            self.file,
-                            value.span,
-                        ));
+                        );
                     }
                 }
 
@@ -10229,18 +10320,22 @@ impl<'a> Checker<'a> {
                 continue;
             };
             if !self.argument_type_compatible(expected, &found, arg) {
-                self.diagnostics.push(Diagnostic::error(
-                    "E1214",
-                    format!(
-                        "argument {} to '{}' expected '{}', found '{}'",
-                        idx + 1,
-                        rendered_callee,
-                        expected,
-                        found
+                self.push_type_mismatch(
+                    expected,
+                    &found,
+                    Diagnostic::error(
+                        "E1214",
+                        format!(
+                            "argument {} to '{}' expected '{}', found '{}'",
+                            idx + 1,
+                            rendered_callee,
+                            expected,
+                            found
+                        ),
+                        self.file,
+                        arg.span,
                     ),
-                    self.file,
-                    arg.span,
-                ));
+                );
             }
         }
 
@@ -10491,18 +10586,22 @@ impl<'a> Checker<'a> {
                 );
                 if let Some(expected) = expected {
                     if !self.argument_type_compatible(expected, &found, arg) {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1214",
-                            format!(
-                                "argument {} to '{}' expected '{}', found '{}'",
-                                idx + 1,
-                                rendered,
-                                expected,
-                                found
+                        self.push_type_mismatch(
+                            expected,
+                            &found,
+                            Diagnostic::error(
+                                "E1214",
+                                format!(
+                                    "argument {} to '{}' expected '{}', found '{}'",
+                                    idx + 1,
+                                    rendered,
+                                    expected,
+                                    found
+                                ),
+                                self.file,
+                                arg.span,
                             ),
-                            self.file,
-                            arg.span,
-                        ));
+                        );
                     }
                 }
             }
@@ -13069,18 +13168,73 @@ impl<'a> Checker<'a> {
     }
 
     fn extract_result_error_expected(&self, expected: &str) -> Option<String> {
+        self.expected_builtin_payload(expected, "Result", 1)
+    }
+
+    /// Type argument `index` of the `base` type (`Option` or `Result`) the
+    /// context expects, also inside `Async` (an `async fn` result).
+    fn expected_builtin_payload(&self, expected: &str, base: &str, index: usize) -> Option<String> {
         let expected_norm = self.normalize_type(expected);
-        if base_type_name(&expected_norm) == "Result" {
-            return extract_generic_args(&expected_norm).and_then(|args| args.get(1).cloned());
+        if base_type_name(&expected_norm) == base {
+            return extract_generic_args(&expected_norm).and_then(|args| args.get(index).cloned());
         }
         if base_type_name(&expected_norm) == "Async" {
             let inner =
                 extract_generic_args(&expected_norm).and_then(|args| args.into_iter().next())?;
-            if base_type_name(&inner) == "Result" {
-                return extract_generic_args(&inner).and_then(|args| args.get(1).cloned());
+            if base_type_name(&inner) == base {
+                return extract_generic_args(&inner).and_then(|args| args.get(index).cloned());
             }
         }
         None
+    }
+
+    /// The payload type a `Some`, `Ok` or `Err` value takes: the type the
+    /// context expects when the payload is an integer that widens
+    /// losslessly into it (`Some(small)` where `Option[Int]` is expected is
+    /// an `Option[Int]`), the payload's own type otherwise.
+    fn builtin_constructor_payload_type(&self, expected: Option<&str>, found: &str) -> String {
+        if let Some(expected) = expected.filter(|expected| !contains_unresolved_type(expected)) {
+            let expected_norm = self.normalize_type(expected);
+            let found_norm = self.normalize_type(found);
+            if let (Some(expected_kind), Some(found_kind)) = (
+                parse_integer_kind(&expected_norm),
+                parse_integer_kind(&found_norm),
+            ) {
+                if integer_conversion_is_lossless(expected_kind, found_kind) {
+                    return expected_norm;
+                }
+            }
+        }
+        found.to_string()
+    }
+
+    /// The generic bindings an expected type fixes for a constructor of
+    /// `enum_name` (`T = Int` for `Some(x)` where `Option[Int]` is
+    /// expected), on top of `explicit`. `None` when there is no generic
+    /// parameter, no expected type of this enum, or the expected type
+    /// conflicts with `explicit`.
+    fn enum_constructor_contextual_bindings(
+        &self,
+        enum_name: &str,
+        generic_params: &[String],
+        generic_set: &BTreeSet<String>,
+        explicit: &BTreeMap<String, String>,
+        expected_ty: Option<&str>,
+    ) -> Option<BTreeMap<String, String>> {
+        if generic_params.is_empty() {
+            return None;
+        }
+        let expected_norm = self.normalize_type(expected_ty?);
+        if base_type_name(&expected_norm) != enum_name {
+            return None;
+        }
+        let template_norm =
+            self.normalize_type(&format!("{}[{}]", enum_name, generic_params.join(", ")));
+        let mut bindings = explicit.clone();
+        if !infer_generic_bindings(&template_norm, &expected_norm, generic_set, &mut bindings) {
+            return None;
+        }
+        Some(bindings)
     }
 
     fn extract_expected_enum_name(&self, expected: &str) -> Option<String> {
@@ -14773,19 +14927,10 @@ impl<'a> Checker<'a> {
         if found == NEVER_TYPE {
             return true;
         }
-        if expected == found
-            || expected == "<?>"
-            || found == "<?>"
-            || (expected.starts_with("Option[")
-                && found.starts_with("Option[")
-                && (expected.contains("<?>") || found.contains("<?>")))
-            || (expected.starts_with("Result[")
-                && found.starts_with("Result[")
-                && (expected.contains("<?>") || found.contains("<?>")))
-            || (expected.starts_with("Async[")
-                && found.starts_with("Async[")
-                && (expected.contains("<?>") || found.contains("<?>")))
-        {
+        // A hole (`<?>`) matches any type, also as a type argument
+        // (`Result[Int, <?>]` from `Ok(1)`); the other arguments are still
+        // compared below.
+        if expected == found || expected == "<?>" || found == "<?>" {
             return true;
         }
 
@@ -14822,7 +14967,37 @@ impl<'a> Checker<'a> {
         expected_args
             .iter()
             .zip(found_args.iter())
-            .all(|(exp, got)| self.types_compatible_with_dyn(exp, got))
+            .all(|(exp, got)| self.type_argument_compatible(exp, got))
+    }
+
+    /// Compatibility of one type argument (`T` in `Vec[T]`, a tuple element,
+    /// an `Fn` parameter or result). Type arguments are invariant in their
+    /// integer width: lossless widening converts a value, so a `UInt8` value
+    /// is accepted where `Int` is expected, but a `Vec[UInt8]` is not a
+    /// `Vec[Int]` (code generation has no conversion for the container).
+    fn type_argument_compatible(&self, expected: &str, found: &str) -> bool {
+        if let (Some(expected_kind), Some(found_kind)) =
+            (parse_integer_kind(expected), parse_integer_kind(found))
+        {
+            return integer_kinds_match_exact(expected_kind, found_kind);
+        }
+        self.types_compatible_with_dyn(expected, found)
+    }
+
+    /// Pushes a type mismatch `diagnostic`. When `found` differs from
+    /// `expected` only in the integer width of a type argument
+    /// (`Vec[UInt8]` for `Vec[Int]`), a help line says that widening
+    /// converts values, not type arguments.
+    fn push_type_mismatch(&mut self, expected: &str, found: &str, diagnostic: Diagnostic) {
+        let expected_norm = self.normalize_type(expected);
+        let found_norm = self.normalize_type(found);
+        let diagnostic = match type_argument_width_mismatch(&expected_norm, &found_norm) {
+            Some((expected_arg, found_arg)) => diagnostic.with_help(format!(
+                "type arguments are invariant: a '{found_arg}' value widens to '{expected_arg}', but '{found}' is not '{expected}'; use the same integer type in both, or build the value from converted elements (`x as {expected_arg}`)"
+            )),
+            None => diagnostic,
+        };
+        self.diagnostics.push(diagnostic);
     }
 
     fn merge_compatible_types(&self, left: &str, right: &str) -> String {
@@ -14853,19 +15028,7 @@ impl<'a> Checker<'a> {
 }
 
 fn type_compatible(expected: &str, found: &str) -> bool {
-    if expected == found
-        || expected == "<?>"
-        || found == "<?>"
-        || (expected.starts_with("Option[")
-            && found.starts_with("Option[")
-            && (expected.contains("<?>") || found.contains("<?>")))
-        || (expected.starts_with("Result[")
-            && found.starts_with("Result[")
-            && (expected.contains("<?>") || found.contains("<?>")))
-        || (expected.starts_with("Async[")
-            && found.starts_with("Async[")
-            && (expected.contains("<?>") || found.contains("<?>")))
-    {
+    if expected == found || expected == "<?>" || found == "<?>" {
         return true;
     }
 
@@ -14910,7 +15073,51 @@ fn type_compatible(expected: &str, found: &str) -> bool {
     expected_args
         .iter()
         .zip(found_args.iter())
-        .all(|(exp, got)| type_compatible(exp, got))
+        .all(|(exp, got)| type_argument_compatible(exp, got))
+}
+
+/// The first pair of integer type arguments (expected, found) when the two
+/// types have the same shape and differ only in the integer width of type
+/// arguments (`Vec[Int]` and `Vec[UInt8]`, `Option[Vec[Int8]]` and
+/// `Option[Vec[Int16]]`). `None` for any other difference.
+fn type_argument_width_mismatch(expected: &str, found: &str) -> Option<(String, String)> {
+    let expected_args = extract_generic_args(expected)?;
+    let found_args = extract_generic_args(found)?;
+    if base_type_name(expected) != base_type_name(found) || expected_args.len() != found_args.len()
+    {
+        return None;
+    }
+    let mut first = None;
+    for (expected_arg, found_arg) in expected_args.iter().zip(found_args.iter()) {
+        if expected_arg == found_arg || expected_arg == "<?>" || found_arg == "<?>" {
+            continue;
+        }
+        let pair = match (
+            parse_integer_kind(expected_arg),
+            parse_integer_kind(found_arg),
+        ) {
+            (Some(expected_kind), Some(found_kind)) => {
+                if integer_kinds_match_exact(expected_kind, found_kind) {
+                    continue;
+                }
+                (expected_arg.clone(), found_arg.clone())
+            }
+            _ => type_argument_width_mismatch(expected_arg, found_arg)?,
+        };
+        first.get_or_insert(pair);
+    }
+    first
+}
+
+/// `type_compatible` for a type argument: integer widths must match exactly
+/// (see `Checker::type_argument_compatible`).
+fn type_argument_compatible(expected: &str, found: &str) -> bool {
+    if let (Some(expected_kind), Some(found_kind)) =
+        (parse_integer_kind(expected), parse_integer_kind(found))
+    {
+        return integer_kinds_match_exact(expected_kind, found_kind);
+    }
+    type_compatible(expected, found)
 }
 
 fn parse_fn_type(ty: &str) -> Option<(Vec<String>, String)> {
@@ -15427,14 +15634,38 @@ fn contains_symbolic_generic_type(ty: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Binds the generic parameters in `expected` from the matching parts of
+/// `found`. The first binding of a parameter wins: a later value of another
+/// integer width is accepted only where it is a value (`x: T`) and widens
+/// losslessly into the bound type, and never inside a type argument
+/// (`v: Vec[T]`), because a container is not converted. Code generation
+/// instantiates generic functions in the same order, so a call this accepts
+/// builds with the same bindings.
 fn infer_generic_bindings(
     expected: &str,
     found: &str,
     generic_params: &BTreeSet<String>,
     bindings: &mut BTreeMap<String, String>,
 ) -> bool {
+    infer_generic_bindings_at(expected, found, generic_params, bindings, false)
+}
+
+fn infer_generic_bindings_at(
+    expected: &str,
+    found: &str,
+    generic_params: &BTreeSet<String>,
+    bindings: &mut BTreeMap<String, String>,
+    in_type_argument: bool,
+) -> bool {
     if generic_params.contains(expected) {
         if let Some(bound) = bindings.get(expected).cloned() {
+            if let (Some(bound_kind), Some(found_kind)) =
+                (parse_integer_kind(&bound), parse_integer_kind(found))
+            {
+                return integer_kinds_match_exact(bound_kind, found_kind)
+                    || (!in_type_argument
+                        && integer_conversion_is_lossless(bound_kind, found_kind));
+            }
             if let Some(bound_dyn_trait) = parse_dyn_trait_name(&bound) {
                 if let Some(found_dyn_trait) = parse_dyn_trait_name(found) {
                     let bound_name = bound_dyn_trait
@@ -15456,7 +15687,12 @@ fn infer_generic_bindings(
             if contains_unresolved_type(found) && !contains_unresolved_type(&bound) {
                 return true;
             }
-            if type_compatible(&bound, found) {
+            let compatible = if in_type_argument {
+                type_argument_compatible(&bound, found)
+            } else {
+                type_compatible(&bound, found)
+            };
+            if compatible {
                 bindings.insert(expected.to_string(), merge_types(&bound, found));
                 return true;
             }
@@ -15469,7 +15705,11 @@ fn infer_generic_bindings(
     let expected_args = extract_generic_args(expected).unwrap_or_default();
     let found_args = extract_generic_args(found).unwrap_or_default();
     if expected_args.is_empty() || found_args.is_empty() {
-        return type_compatible(expected, found);
+        return if in_type_argument {
+            type_argument_compatible(expected, found)
+        } else {
+            type_compatible(expected, found)
+        };
     }
 
     if base_type_name(expected) != base_type_name(found) || expected_args.len() != found_args.len()
@@ -15478,7 +15718,7 @@ fn infer_generic_bindings(
     }
 
     for (expected_arg, found_arg) in expected_args.iter().zip(found_args.iter()) {
-        if !infer_generic_bindings(expected_arg, found_arg, generic_params, bindings) {
+        if !infer_generic_bindings_at(expected_arg, found_arg, generic_params, bindings, true) {
             return false;
         }
     }
@@ -21262,6 +21502,204 @@ fn main() -> Int { 0 }
         assert!(
             !error_codes(&diagnostics_for(wrong_arg)).is_empty(),
             "a non-String message must be rejected"
+        );
+    }
+}
+
+#[cfg(test)]
+mod type_argument_width_tests {
+    //! Type arguments are invariant in their integer width (PARITY-T7,
+    //! #508): a narrower integer value widens where `Int` is expected, but a
+    //! `Wrap[UInt8]` is not a `Wrap[Int]`, because code generation has no
+    //! conversion for the container.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    const PRELUDE: &str = "struct Wrap[T] { value: T }\n\
+         enum Slot[T] { Full(T), Empty }\n\
+         struct Holder { inner: Wrap[Int] }\n";
+
+    fn errors(body: &str) -> Vec<Diagnostic> {
+        let src = format!("{PRELUDE}{body}");
+        let (program, parse_diags) = parse(&src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn assert_codes(body: &str, expected: &[&str]) {
+        let found = errors(body);
+        let codes = found.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{body}\n{found:#?}");
+    }
+
+    fn assert_clean(body: &str) {
+        let found = errors(body);
+        assert!(
+            found.is_empty(),
+            "expected no errors for:\n{body}\n{found:#?}"
+        );
+    }
+
+    #[test]
+    fn let_annotation_rejects_narrower_type_argument() {
+        assert_codes(
+            "fn main() -> Int {\n    let a: Wrap[UInt8] = Wrap { value: 1u8 };\n    let b: Wrap[Int] = a;\n    0\n}\n",
+            &["E1204"],
+        );
+        assert_codes(
+            "fn main() -> Int {\n    let a: Option[UInt8] = Some(1u8);\n    let b: Option[Int] = a;\n    0\n}\n",
+            &["E1204"],
+        );
+        // Same width, other name: `Int64` and `Int` lower to distinct types.
+        assert_codes(
+            "fn main() -> Int {\n    let a: Option[Int64] = Some(1i64);\n    let b: Option[Int] = a;\n    0\n}\n",
+            &["E1204"],
+        );
+    }
+
+    #[test]
+    fn call_argument_rejects_narrower_type_argument() {
+        assert_codes(
+            "fn take(w: Wrap[Int]) -> Int { w.value }\nfn main() -> Int {\n    let a: Wrap[UInt8] = Wrap { value: 1u8 };\n    take(a)\n}\n",
+            &["E1214"],
+        );
+        // Generic inference: `T` is bound to `Int` by the first argument.
+        assert_codes(
+            "fn both[T](a: Wrap[T], b: Wrap[T]) -> Int { 0 }\nfn main() -> Int {\n    let a: Wrap[Int] = Wrap { value: 1 };\n    let b: Wrap[UInt8] = Wrap { value: 1u8 };\n    both(a, b)\n}\n",
+            &["E1214"],
+        );
+    }
+
+    #[test]
+    fn return_value_rejects_narrower_type_argument() {
+        assert_codes(
+            "fn conv(a: Wrap[UInt8]) -> Wrap[Int] { a }\nfn main() -> Int { 0 }\n",
+            &["E1202"],
+        );
+        assert_codes(
+            "fn conv(a: Result[Int, UInt8]) -> Result[Int, Int] { a }\nfn main() -> Int { 0 }\n",
+            &["E1202"],
+        );
+    }
+
+    #[test]
+    fn struct_field_rejects_narrower_type_argument() {
+        assert_codes(
+            "fn main() -> Int {\n    let a: Wrap[UInt8] = Wrap { value: 1u8 };\n    let h = Holder { inner: a };\n    0\n}\n",
+            &["E1226"],
+        );
+    }
+
+    #[test]
+    fn assignment_and_closure_return_reject_narrower_type_argument() {
+        assert_codes(
+            "fn main() -> Int {\n    let a: Wrap[UInt8] = Wrap { value: 1u8 };\n    let mut b: Wrap[Int] = Wrap { value: 0 };\n    b = a;\n    0\n}\n",
+            &["E1269"],
+        );
+        assert_codes(
+            "fn main() -> Int {\n    let a: Wrap[UInt8] = Wrap { value: 1u8 };\n    let f = || -> Wrap[Int] { a };\n    0\n}\n",
+            &["E1281"],
+        );
+    }
+
+    #[test]
+    fn nested_tuple_and_function_type_arguments_are_invariant() {
+        assert_codes(
+            "fn take(o: Option[Wrap[Int]]) -> Int { 0 }\nfn main() -> Int {\n    let a: Option[Wrap[UInt8]] = None;\n    take(a)\n}\n",
+            &["E1214"],
+        );
+        assert_codes(
+            "fn take(t: (Int, Int)) -> Int { t.0 }\nfn main() -> Int {\n    let t: (UInt8, Int) = (1u8, 2);\n    take(t)\n}\n",
+            &["E1214"],
+        );
+        assert_codes(
+            "fn apply(f: Fn(Int) -> Int) -> Int { f(1) }\nfn main() -> Int {\n    let g = |x: UInt8| -> Int { x as Int };\n    apply(g)\n}\n",
+            &["E1214"],
+        );
+        assert_codes(
+            "fn take(s: Slot[Int]) -> Int { 0 }\nfn main() -> Int {\n    let s: Slot[UInt8] = Full(1u8);\n    take(s)\n}\n",
+            &["E1214"],
+        );
+    }
+
+    #[test]
+    fn mismatch_help_names_the_invariant_type_argument() {
+        let found = errors(
+            "fn take(o: Option[Wrap[Int]]) -> Int { 0 }\nfn main() -> Int {\n    let a: Option[Wrap[UInt8]] = None;\n    take(a)\n}\n",
+        );
+        let help = found
+            .iter()
+            .flat_map(|d| d.help.iter())
+            .find(|help| help.starts_with("type arguments are invariant"))
+            .unwrap_or_else(|| panic!("no invariance help: {found:#?}"));
+        assert!(help.contains("a 'UInt8' value widens to 'Int'"), "{help}");
+        // A mismatch that is not about integer width gets no such help.
+        let found = errors(
+            "fn take(o: Option[Int]) -> Int { 0 }\nfn main() -> Int {\n    let a: Option[Bool] = None;\n    take(a)\n}\n",
+        );
+        assert!(
+            found
+                .iter()
+                .flat_map(|d| d.help.iter())
+                .all(|help| !help.starts_with("type arguments are invariant")),
+            "{found:#?}"
+        );
+    }
+
+    #[test]
+    fn scalar_values_still_widen() {
+        assert_clean(
+            "fn take(x: Int) -> Int { x }\nfn get(a: UInt8) -> Int { a }\nfn main() -> Int {\n    let a: UInt8 = 7;\n    let b: Int = a;\n    let mut c: Int = 0;\n    c = a;\n    let h = Wrap { value: 1 };\n    let p: Wrap[Int] = Wrap { value: a };\n    take(a) + get(a) + b + c + h.value + p.value\n}\n",
+        );
+    }
+
+    #[test]
+    fn constructor_payloads_widen_into_the_expected_type_argument() {
+        assert_clean(
+            "fn get(a: UInt8) -> Option[Int] { Some(a) }\nfn res(a: UInt8, e: Int8) -> Result[Int, Int] { if a > 1u8 { Ok(a) } else { Err(e) } }\nfn main() -> Int {\n    let a: UInt8 = 7;\n    let o: Option[Int] = Some(a);\n    let s: Slot[Int] = Full(a);\n    let small: Option[UInt8] = Some(7);\n    0\n}\n",
+        );
+        // Without a context the payload keeps its own type.
+        assert_codes(
+            "fn take(o: Option[Int]) -> Int { 0 }\nfn main() -> Int {\n    let a: UInt8 = 7;\n    let o = Some(a);\n    take(o)\n}\n",
+            &["E1214"],
+        );
+        // A payload that does not widen into the context is still rejected.
+        assert_codes(
+            "fn main() -> Int {\n    let a: Int = 7;\n    let o: Option[UInt8] = Some(a);\n    0\n}\n",
+            &["E1204"],
+        );
+    }
+
+    #[test]
+    fn generic_value_parameters_widen_into_the_first_binding() {
+        // `T` is bound by the first argument; a later narrower value widens.
+        assert_clean(
+            "fn pick[T](a: T, b: T) -> T { b }\nfn main() -> Int {\n    let a: Int = 1;\n    let b: UInt8 = 2;\n    pick(a, b)\n}\n",
+        );
+        // A wider value after a narrow binding does not fit.
+        assert_codes(
+            "fn pick[T](a: T, b: T) -> T { b }\nfn main() -> Int {\n    let a: UInt8 = 1;\n    let b: Int = 2;\n    pick(a, b) as Int\n}\n",
+            &["E1214"],
+        );
+        // Equal kinds under two names (`UInt` is `USize`) are the same type.
+        assert_clean(
+            "fn take(w: Wrap[USize]) -> Int { 0 }\nfn main() -> Int {\n    let a: Wrap[UInt] = Wrap { value: 1 };\n    take(a)\n}\n",
         );
     }
 }

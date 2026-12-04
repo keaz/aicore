@@ -7702,8 +7702,12 @@ impl<'a> Generator<'a> {
             };
             params.push(ty);
         }
+        // An integer argument may widen into its parameter (`pick(n, small)`
+        // with `T = Int` bound by `n`); the call site converts it.
         for (expected, actual) in params.iter().zip(values.iter()) {
-            if !self.types_compatible_for_codegen(expected, &actual.ty, span) {
+            if !self.types_compatible_for_codegen(expected, &actual.ty, span)
+                && !integer_value_widens_losslessly(expected, &actual.ty)
+            {
                 return;
             }
         }

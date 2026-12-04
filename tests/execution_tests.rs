@@ -22338,3 +22338,51 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     assert_ne!(code, 0);
     assert!(stderr.contains("unhandled pattern: Blue"), "{stderr}");
 }
+
+#[test]
+fn exec_integer_values_widen_into_fixed_type_arguments() {
+    // #508: type arguments are invariant in their integer width, but a value
+    // still widens where its type is fixed: a constructor payload under an
+    // expected `Option[Int]` or `Result[Int, Int]`, a generic value whose
+    // `T` an earlier argument bound, and a struct field (also when the
+    // literal names the fields in another order than the declaration).
+    let src = r#"
+import std.io;
+import std.vec;
+
+struct P { a: Int, b: Int }
+struct Pair[T] { a: T, b: T }
+
+fn pick[T](a: T, b: T) -> T { b }
+
+fn get(a: UInt8) -> Option[Int] { Some(a) }
+
+fn res(flag: Bool, ok: UInt8, err: Int8) -> Result[Int, Int] {
+    if flag { Ok(ok) } else { Err(err) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let small: UInt8 = 200;
+    let negative: Int8 = -3;
+    let big: Int = 1000;
+    let o: Option[Int] = Some(small);
+    print_int(match o { Some(v) => v + 1, None => 0 });
+    print_int(match get(small) { Some(v) => v, None => 0 });
+    print_int(match res(false, small, negative) { Ok(v) => v, Err(e) => e });
+    print_int(pick(big, small));
+    let v: Vec[Int] = vec.new_vec();
+    let v2 = vec.push(v, small);
+    print_int(match vec.get(v2, 0) { Some(x) => x + 56, None => 0 });
+    let p = P { a: small, b: 1 };
+    print_int(p.a + p.b);
+    let q = Pair { b: big, a: small };
+    print_int(q.a + q.b);
+    let r: Pair[Int] = Pair { a: negative, b: big };
+    print_int(r.a + r.b);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "201\n200\n-3\n200\n256\n201\n1200\n997\n");
+}

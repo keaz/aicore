@@ -1,0 +1,82 @@
+module examples.core.integer_width_type_arguments;
+
+import std.io;
+import std.vec;
+
+// Lossless integer widening converts values: a `UInt8` value is accepted
+// where an `Int` is expected. Type arguments are invariant: a `Vec[UInt8]`
+// is not a `Vec[Int]`, so build a new `Vec[Int]` from the widened values.
+
+struct Reading {
+    sensor: Int,
+    value: Int,
+}
+
+struct Pair[T] {
+    first: T,
+    second: T,
+}
+
+fn widen_all(bytes: Vec[UInt8]) -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < vec.vec_len(bytes) {
+        match vec.get(bytes, i) {
+            // `T` of `push` is `Int` (from `out`); the `UInt8` value widens.
+            Some(b) => {
+                out = vec.push(out, b);
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    out
+}
+
+fn sum(values: Vec[Int]) -> Int {
+    let mut total = 0;
+    let mut i = 0;
+    while i < vec.vec_len(values) {
+        total = total + match vec.get(values, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        i = i + 1;
+    };
+    total
+}
+
+fn larger[T](a: T, b: T) -> T {
+    a
+}
+
+fn first_byte(bytes: Vec[UInt8]) -> Option[Int] {
+    match vec.get(bytes, 0) {
+        // The expected `Option[Int]` fixes `T`; the payload widens.
+        Some(b) => Some(b),
+        None => None,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut bytes: Vec[UInt8] = vec.new_vec();
+    bytes = vec.push(bytes, 3u8);
+    bytes = vec.push(bytes, 4u8);
+    bytes = vec.push(bytes, 5u8);
+
+    // `sum(bytes)` is rejected (E1214): convert the elements instead.
+    let widened = widen_all(bytes);
+    let total = sum(widened);
+
+    let small: UInt8 = 9;
+    let reading = Reading {sensor: small, value: total};
+    let pair: Pair[Int] = Pair {first: small, second: 3};
+    let first = match first_byte(bytes) {
+        Some(v) => v,
+        None => 0,
+    };
+    let picked = larger(total, small);
+
+    print_int(reading.sensor + reading.value + pair.first + pair.second + first + picked - 6);
+    0
+}

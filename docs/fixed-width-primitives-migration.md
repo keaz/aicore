@@ -235,9 +235,9 @@ Also updated:
 
 Scenario: process emits a one-byte status code in stdout.
 
-Before (this form no longer builds, because `to_byte_values` returns `Vec[UInt8]`):
+Before (rejected today with `E1204`, because `to_byte_values` returns `Vec[UInt8]` and type arguments do not widen):
 
-```aic fragment
+```aic error=E1204
 import std.proc;
 import std.bytes;
 import std.string;

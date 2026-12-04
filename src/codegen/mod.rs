@@ -4493,6 +4493,25 @@ fn is_signed_integer_type(ty: &LType) -> bool {
     )
 }
 
+/// A value of integer type `found` converts to `expected` without loss: the
+/// type checker's widening rule for values (`UInt8` to `Int`, `Int8` to
+/// `Int32`). It applies to a value only, never to a type argument.
+fn integer_value_widens_losslessly(expected: &LType, found: &LType) -> bool {
+    let (Some(expected_bits), Some(found_bits)) =
+        (integer_width_bits(expected), integer_width_bits(found))
+    else {
+        return false;
+    };
+    match (
+        is_unsigned_integer_type(expected),
+        is_unsigned_integer_type(found),
+    ) {
+        (false, false) | (true, true) => found_bits <= expected_bits,
+        (false, true) => expected_bits > found_bits,
+        (true, false) => false,
+    }
+}
+
 fn is_unsigned_integer_type(ty: &LType) -> bool {
     matches!(
         ty,
