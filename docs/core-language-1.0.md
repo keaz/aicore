@@ -87,7 +87,7 @@ fn f(x: Bool) -> Int {
 
 Example (invalid bindings):
 
-```aic
+```aic error=E1271
 fn f(x: Option[Int]) -> Int {
     match x {
         Some(v) | None => 1, // E1271

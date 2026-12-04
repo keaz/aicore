@@ -327,12 +327,12 @@ Implementation and test references:
 - Intrinsic declarations are signature-only; parser rejects bodies/contracts/generics with `E1093`.
 - Canonical IR/JSON carries explicit metadata: `is_intrinsic` and `intrinsic_abi`.
 
-Example source:
+Example source (standard-library code: user programs cannot call `aic_*` intrinsic symbols, rule `E2102`):
 
-```aic
+```aic fragment
 intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 
-fn exists(path: String) -> Bool effects { fs } {
+fn exists(path: String) -> Bool effects { fs } capabilities { fs } {
     aic_fs_exists_intrinsic(path)
 }
 ```

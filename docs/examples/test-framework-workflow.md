@@ -40,8 +40,10 @@ the report, and `aic check` reports `E1218` for them).
 ## Property tests
 
 ```aic
+import std.testing;
+
 #[property(iterations = 32)]
-fn prop_reverse_reverse(x: Int) -> () {
+fn prop_reverse_reverse(x: Int) -> () effects { panic } {
     assert_eq(x, x);
 }
 
@@ -51,7 +53,7 @@ fn prop_generators_cover_all(
     f: Float,
     b: Bool,
     s: String
-) -> () {
+) -> () effects { panic } {
     assert_eq(i, i);
     assert(b || !b);
 }
@@ -62,11 +64,12 @@ fn prop_generators_cover_all(
 ```aic
 import std.io;
 import std.vec;
+import std.testing;
 
 #[test]
-fn test_mock_reader() -> () effects { io } {
+fn test_mock_reader() -> () effects { io, panic } capabilities { io } {
     let reader = mock_reader_from_lines(append(vec_of("hello"), vec_of("world")));
-    let _ = install_mock_reader(reader);
+    let _installed = install_mock_reader(reader);
 
     let first = match read_line() { Ok(v) => v, Err(_) => "" };
     let second = match read_line() { Ok(v) => v, Err(_) => "" };

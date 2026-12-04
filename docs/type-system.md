@@ -92,12 +92,23 @@
 Examples:
 
 ```aic
-let a: UInt8 = 255;   // ok
-let b: UInt8 = 256;   // E1204
-let c: Int8 = -128;   // ok
-let d: Int8 = -129;   // E1204
-let e = 1u16;         // e: UInt16
-let f: Int32 = 42;    // unsuffixed literal narrows to Int32 in context
+fn literals() -> Int {
+    let a: UInt8 = 255;   // ok
+    let c: Int8 = -128;   // ok
+    let e = 1u16;         // e: UInt16
+    let f: Int32 = 42;    // unsuffixed literal narrows to Int32 in context
+    0
+}
+```
+
+Out-of-range literals are rejected with `E1204`:
+
+```aic error=E1204
+fn out_of_range() -> Int {
+    let b: UInt8 = 256;   // E1204
+    let d: Int8 = -129;   // E1204
+    0
+}
 ```
 
 ## Integer conversion policy
@@ -114,9 +125,14 @@ fn ok_widen(a: Int16) -> Int32 { a }      // allowed
 fn ok_u8_to_u16(a: UInt8) -> UInt16 { a } // allowed
 fn ok_size(a: UInt32) -> USize { a }      // allowed
 fn ok_alias(a: USize) -> UInt { a }       // allowed (alias)
-fn bad_narrow(a: Int16) -> Int8 { a }     // E1204
-fn bad_sign(a: Int16) -> UInt16 { a }     // E1204
-fn bad_u64_to_int(a: UInt64) -> Int { a } // E1204
+```
+
+Lossy conversions are rejected. A function body whose type does not match the return type is `E1202`; the same mismatch in a `let` is `E1204`, and in a call argument it is `E1214`:
+
+```aic error=E1202
+fn bad_narrow(a: Int16) -> Int8 { a }     // E1202
+fn bad_sign(a: Int16) -> UInt16 { a }     // E1202
+fn bad_u64_to_int(a: UInt64) -> Int { a } // E1202
 ```
 
 ## Integer operator typing semantics
@@ -134,7 +150,7 @@ fn bad_u64_to_int(a: UInt64) -> Int { a } // E1204
 
 Examples:
 
-```aic
+```aic error=E1230,E1232
 fn bad_ops(a: Int8, b: UInt16) -> Int {
     let _x = a + b; // E1230
     let _y = a < b; // E1232
@@ -161,9 +177,12 @@ fn bad_ops(a: Int8, b: UInt16) -> Int {
 Examples:
 
 ```aic
-let x = 1.5;            // x: Float (alias Float64)
-let y = 1.5f32;         // y: Float32
-let z: Float32 = 1.25;  // unsuffixed literal narrowed by context
+fn floats() -> Int {
+    let x = 1.5;            // x: Float (alias Float64)
+    let y = 1.5f32;         // y: Float32
+    let z: Float32 = 1.25;  // unsuffixed literal narrowed by context
+    0
+}
 ```
 
 ## Float operator typing semantics (`#319`)
@@ -178,7 +197,7 @@ let z: Float32 = 1.25;  // unsuffixed literal narrowed by context
 
 Example:
 
-```aic
+```aic error=E1230
 fn bad_mixed(a: Float32, b: Float64) -> Int {
     let _x = a + b; // E1230
     0

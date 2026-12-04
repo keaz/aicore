@@ -176,11 +176,14 @@ Example style:
 
 ```aic
 module demo.main;
+import std.fs;
 
-fn main() -> Result[String, FsError] effects { fs } capabilities { fs } {
-  std.fs.read_text("README.md")
+fn read_readme() -> Result[String, FsError] effects { fs } capabilities { fs } {
+    fs.read_text("README.md")
 }
 ```
+
+Import the module, then call it by its last name segment (`fs.read_text`). The full path `std.fs.read_text` is not a valid call.
 
 ## Related docs
 

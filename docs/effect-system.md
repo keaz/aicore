@@ -4,14 +4,16 @@ Functions are pure by default.
 
 Effect set syntax:
 
-```aic
+```aic fragment
 fn f() -> () effects { io, fs } { ... }
 ```
+
+A function that declares effects must also declare the matching capabilities (rule `E2009`), as shown next. The body `...` stands for any code.
 
 Capability authority syntax:
 
 ```aic
-fn f() -> () effects { io, fs } capabilities { io, fs } { ... }
+fn f() -> () effects { io, fs } capabilities { io, fs } { () }
 ```
 
 Rules:

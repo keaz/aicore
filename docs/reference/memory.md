@@ -2,28 +2,57 @@
 
 See also: [Statements](./statements.md), [Expressions](./expressions.md), [Types](./types.md)
 
-This page documents the current mutability and borrow discipline implemented by type checking.
+This page documents what the compiler does with memory today, and the mutability and borrow rules that the type checker (`src/typecheck.rs`) enforces. Code generation (`src/codegen/`) emits the cleanup calls described here.
 
-The memory model is **hybrid reference counting**: shared values (`String`, `Bytes`, `Vec`, closures, and structs or enums containing them) are copied in O(1) by sharing storage, changed copy-on-write, and freed deterministically when their last copy is gone; resource handles have a single owner and are moved and closed. The design record, including what holds today and what MEM-T2 to MEM-T6 add, is [ADR 0001: Memory model](../adr/0001-memory-model.md).
+The chosen memory model is **hybrid reference counting** ([ADR 0001: Memory model](../adr/0001-memory-model.md)): shared values are copied in O(1) by sharing storage, changed copy-on-write, and freed when their last copy is gone. That model is the target of the Wave 3 roadmap items. It is not implemented yet. The next section says what holds today.
+
+## What is freed today
+
+**Heap data is not freed.** Memory allocated for `String` and `Bytes` values, `Vec` buffers, closure environments, and the heap parts of structs and enums is never released while the program runs. It is returned to the operating system only when the process exits. A long-running program that keeps building strings or vectors uses more memory over time. `aic run --check-leaks` reports these allocations (see [Debug Leak Detection](#debug-leak-detection)). Freeing them is MEM-T2 ([#470](https://github.com/keaz/aicore/issues/470), Wave 3 item 3.1 in the [execution plan](../prod-readiness/execution-plan.md)).
+
+What is released today:
+
+- **Resource handles** are closed when the local that owns them goes out of scope, on every exit path (end of block, `return`, `break`, `continue`, and the early return of `?`). Closing releases the runtime object (for example the map storage). The types and their close calls:
+  - `FileHandle`: `aic_rt_fs_file_close`
+  - `Map[K, V]`: `aic_rt_map_close`
+  - `Set[T]`: the inner map, through `aic_rt_map_close`
+  - `TcpReader`: `aic_rt_net_tcp_close`
+  - `TlsStream`: `aic_rt_tls_close`
+  - `ByteBuffer`: `aic_rt_buffer_close`
+  - `IntChannel`: `aic_rt_conc_close_channel`
+  - `IntMutex`: `aic_rt_conc_mutex_close`
+  - `IntRwLock`: `aic_rt_conc_rwlock_close`
+  - `Arc[T]`: `aic_rt_conc_arc_release`
+- **User `Drop` methods** run at the same points, for locals whose type has an `impl Drop[T]` (see below).
+- **Async frames**: the frame of an `Async[T]` value is freed when the local that holds it goes out of scope.
+- **Stack slots** of locals end at scope exit (`llvm.lifetime.end`). This affects stack space only, not heap data.
+
+A panic stops the process at once: no `Drop` method runs and no handle is closed (drop on panic is MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
 
 ## Grammar
 
 ```ebnf
 let_stmt        = "let" "mut"? ident (":" type)? "=" expr ";" ;
-assign_stmt     = ident "=" expr ";" ;
 borrow_expr     = "&" "mut"? unary_expr ;
 ```
+
+Assignment to places (`p.x = 1`, `v[i] += 1`) is described in [Statements](./statements.md).
 
 ## Value semantics of collections
 
 - `Vec[T]` is a value. Every `std.vec` operation that "changes" a vector (`push`, `pop`, `set`, `insert`, `remove_at`, `reverse`, `append`, `clear`, `reserve`, `shrink_to_fit`, `sort`, ...) returns a new `Vec` and leaves its argument, and every other `Vec` value derived from the same base, unchanged:
 
 ```aic
-let empty: Vec[Int] = vec.new_vec_with_capacity(8);
-let base = vec.push(empty, 1);
-let a = vec.push(base, 100);
-let b = vec.push(base, 200);
-// a == [1, 100], b == [1, 200], base == [1]
+import std.vec;
+
+fn value_semantics() -> Bool {
+    let empty: Vec[Int] = vec.new_vec_with_capacity(8);
+    let base = vec.push(empty, 1);
+    let a = vec.push(base, 100);
+    let b = vec.push(base, 200);
+    // a == [1, 100], b == [1, 200], base == [1]
+    vec.vec_len(base) == 1 && vec.vec_len(a) == 2 && vec.vec_len(b) == 2
+}
 ```
 
 - Copying a `Vec` (binding it to another name, passing it to a function, storing it in a struct) is O(1): copies share the underlying buffer, and the runtime never writes buffer slots another value can read.
@@ -32,7 +61,7 @@ let b = vec.push(base, 200);
   - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`, which `for` loops over a `Vec` use) are O(1) views of the same buffer.
   - `set`, `insert` (except at the end), `remove_at` in the middle, and `reverse` copy the vector: O(n). Build new vectors with `push`, `map_vec`, `filter_vec`, or `sort` rather than updating elements one at a time in a loop.
   - `sort` is a stable O(n log n) merge sort that returns a new vector.
-- Buffers are never reallocated or freed while another value may refer to them. Deallocation (MEM epic) must remove a buffer from the frontier table before freeing it, and account for O(1) front-removal views that point inside a buffer.
+- Buffers are never reallocated while another value may refer to them, and they are never freed today (see [What is freed today](#what-is-freed-today)). When MEM-T2 adds freeing, it must remove a buffer from the frontier table before freeing it, and account for O(1) front-removal views that point inside a buffer.
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
 - Handle types have reference semantics: `Map[K, V]`, `Set[T]`, `ByteBuffer`, file handles, sockets, and channels refer to a runtime object, so every copy of the handle observes changes made through any copy. `Map`/`Set` functions that return a map return the same handle.
@@ -44,7 +73,7 @@ let b = vec.push(base, 200);
 - Borrow expressions create reference wrappers:
   - immutable borrow: `Ref[T]`
   - mutable borrow: `RefMut[T]`
-- Borrow target must be a local variable binding name.
+- A borrow target must be a local binding or a field path of one (`&x`, `&p.x`); borrowing a call result or other temporary is `E1268`.
 - Borrow conflict checks:
   - cannot take `&mut x` if `x` has any active borrow
   - cannot take `&x` while a mutable borrow of `x` is active
@@ -58,61 +87,66 @@ let b = vec.push(base, 200);
   - loop bodies are checked under loop-local borrow state snapshots
 - Assignment remains type-checked in addition to mutability/borrow checks.
 - Current model focuses on alias/mutability safety for local bindings; explicit lifetime syntax is not part of the surface language.
-- Runtime-drop local values (`String`, struct, enum) are cleaned up in deterministic reverse lexical order at scope exits. Codegen emits `llvm.lifetime.end.p0i8` for this ordering across normal exits and early control-flow exits (`return`, `break`, `continue`, and `?` error propagation returns).
-- `#157` current shipped subset adds real RAII cleanup for compiler-managed resource locals:
-  - `FileHandle` => `aic_rt_fs_file_close`
-  - `Map[K, V]` => `aic_rt_map_close`
-  - `Set[T]` => closes inner `Map[T, Int]` via `aic_rt_map_close`
-  - `TcpReader` => `aic_rt_net_tcp_close`
-  - `IntChannel` => `aic_rt_conc_close_channel`
-  - `IntMutex` => `aic_rt_conc_mutex_close`
-- Language-level `Drop` trait methods are dispatched at scope exits before builtin resource cleanup fallback:
-  - declare `trait Drop[T] { fn drop(self: T) -> (); }`
-  - implement `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
-  - locals with a concrete `Drop` impl run the trait method in deterministic reverse lexical order
-  - moved-out locals suppress destructor calls on the moved-from slot
-- Direct local move-outs (`let b = a`, direct `return a`, and tail `a` for supported resource locals) skip source-local cleanup so ownership transfer does not auto-close the moved value.
-- AI-friendly quick pattern for current #157 behavior:
+- Moves (checked today):
+  - `let b = a;` moves a local whose type is a struct, including std structs such as `Vec`, `Map`, `Set` and `FileHandle`. Using `a` afterwards is `E1277`; moving it while a borrow of it is active is `E1278`. `Int`, `Bool`, `String`, tuples and enum values are copied, so `a` stays usable.
+  - Passing a local to a function does not move it: the caller can still use it after the call.
+  - The full ownership rules of the memory model (moves of resource handles, last-use transfer) are MEM-T3 ([#471](https://github.com/keaz/aicore/issues/471)).
+- Scope-exit cleanup of resource handles and `Drop` values:
+  - locals are cleaned up in reverse lexical order at every scope exit, including early exits (`return`, `break`, `continue`, and the error return of `?`)
+  - a local that is moved out is not cleaned up in the scope it leaves: `let b = a;`, `return a`, a tail `a`, and a local placed in a returned struct or enum (`Ok(file)`, `Holder { m }`)
+  - a local whose name appears anywhere in a `let` initializer is treated as moved, for example `let n = take(a);`. Nothing cleans it up afterwards: the callee does not drop or close its parameters. Write the call as an expression statement (`take(a);`) to keep the local owned, so it is cleaned up at the end of its scope.
+- Language-level `Drop` methods:
+  - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
+  - a local whose type has a `Drop` impl runs `drop` once at scope exit, in reverse lexical order, unless it was moved out (see above)
+  - for a resource handle type, a user `Drop` impl replaces the built-in close
+- Resource handle pattern:
 
 ```aic
 import std.fs;
 
-fn open_for_append(path: String) -> Result[FileHandle, FsError] effects { fs } {
+fn open_for_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     let file = open_append(path)?;
-    Ok(file) // move-out keeps returned handle alive
+    Ok(file) // moved out: the returned handle stays open
 }
 
-fn append_once(path: String, text: String) -> Result[Int, FsError] effects { fs } {
-    let file = open_append(path)?; // auto-close on all exits below
-    file_write_str(file, text)?;   // ownership consumed by call
-    read_text("")?;                // forces early return, file still cleaned up
+fn append_once(path: String, text: String) -> Result[Int, FsError] effects { fs } capabilities { fs } {
+    let file = open_append(path)?; // closed on every exit below
+    file_write_str(file, text)?;   // statement call: `file` stays owned here
+    read_text("")?;                // an early return still closes `file`
     Ok(1)
 }
 ```
-- `Drop` example with runtime-visible cleanup ordering:
+
+- `Drop` example. `aic run` prints `end of scope`, then `drop second`, then `drop first`:
 
 ```aic
-import std.fs;
+import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { fs };
+    fn drop(self: T) -> () effects { io };
 }
 
-struct AuditDrop { path: String, marker: String }
+struct Noisy { name: String }
 
-impl Drop[AuditDrop] {
-    fn drop(self: AuditDrop) -> () effects { fs } {
-        let _ = append_text(self.path, self.marker);
-        ()
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } {
+        println_str(f"drop {self.name}");
     }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let first = Noisy { name: "first" };
+    let second = Noisy { name: "second" };
+    println_str("end of scope");
+    0
 }
 ```
 
-- Remaining `#157` future implementation items: full move-out tracking for complex expressions/control-flow joins, partial-move destructor semantics, and panic/unwind drop paths.
+- Not implemented yet: move tracking through control-flow joins, partial moves out of struct fields with destructor semantics, and cleanup on panic.
 
 ## Debug Leak Detection
 
-- Leak tracking is opt-in via `aic run --check-leaks <input>`.
+- Leak tracking is opt-in via `aic run --check-leaks <input>`. Because heap data is not freed yet, most programs that build strings, vectors or closures report leaks; use it to measure allocation counts, not as a pass/fail gate.
 - Normal mode (`aic run` without `--check-leaks`) keeps tracking disabled.
 - On leak-free runs, exit behavior is unchanged.
 - On detected leaks, runtime exits non-zero and emits a structured stderr record:
@@ -188,7 +222,7 @@ fn demo() -> Int {
 - `E1265`: assignment while borrowed
 - `E1266`: assignment to immutable binding
 - `E1267`: mutable borrow of immutable binding
-- `E1268`: borrow target is not a local binding
+- `E1268`: borrow target is not a local binding or a field path of one
 - `E1269`: assignment type mismatch
-- `E1277`: use-after-move of a local binding
+- `E1277`: use of a local after `let b = a;` moved its struct value
 - `E1278`: move attempted while an overlapping borrow is active

@@ -3,7 +3,7 @@
 `std.testing` provides assertions for tests. A failed assertion panics
 (`effects { panic }`) with a structured report.
 
-```aic
+```aic fragment
 fn assert(condition: Bool) -> () effects { panic }
 fn assert_msg(condition: Bool, message: String) -> () effects { panic }
 fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }

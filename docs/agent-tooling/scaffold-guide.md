@@ -44,9 +44,9 @@ Command:
 aic scaffold fn process_user --param u:User --return "Result[Int, AppError]" --effect io --capability io --requires "u.age >= 0" --ensures "true"
 ```
 
-Output:
+Output (it uses `User` and `AppError` from the sections above, so it is not a whole program):
 
-```aic
+```aic fragment
 fn process_user(u: User) -> Result[Int, AppError] effects { io } capabilities { io } requires u.age >= 0 ensures true {
     Ok(0)
 }
@@ -76,9 +76,9 @@ Command:
 aic scaffold match maybe_user --arm "Some(v)=>v.age" --arm "None=>0" --exhaustive
 ```
 
-Output:
+Output (a `match` expression, shown outside a function):
 
-```aic
+```aic fragment
 match maybe_user {
     Some(v) => v.age,
     None => 0,
@@ -95,9 +95,9 @@ Command:
 aic scaffold test --for process_user
 ```
 
-Output:
+Output (the generated test calls `assert` without an import; `aic test` supplies it, see [`std.testing`](../std-api/testing.md) for the form that also passes `aic check`):
 
-```aic
+```aic fragment
 #[test]
 fn test_process_user_run_pass() -> () {
     // add a valid process_user invocation when fixture inputs are available

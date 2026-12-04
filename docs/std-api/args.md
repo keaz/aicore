@@ -25,7 +25,7 @@ reserved for `--help` / `-h`.
 
 ## Parsing
 
-```aic
+```aic fragment
 fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError]
 fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env }
 ```
@@ -68,7 +68,7 @@ declared, `WrongKind` for a getter of another type than the flag's.
 
 ## Errors
 
-```aic
+```aic fragment
 struct ArgsError { kind: ArgsErrorKind, name: String, value: String, message: String }
 ```
 
@@ -124,12 +124,22 @@ A typical `main` handles `HelpRequested` with exit code 0 and other errors
 with a non-zero exit code:
 
 ```aic
-match parse_env(p) {
-    Ok(a) => run(a),
-    Err(err) => match err.kind {
-        HelpRequested => { print_str(help_text(p)); 0 },
-        _ => { eprint_str(error_text(p, err)); 2 },
-    },
+import std.args;
+import std.io;
+
+fn run(a: ParsedArgs) -> Int {
+    0
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let p = parser("tool", "Does a thing.");
+    match parse_env(p) {
+        Ok(a) => run(a),
+        Err(err) => match err.kind {
+            HelpRequested => { print_str(help_text(p)); 0 },
+            _ => { eprint_str(error_text(p, err)); 2 },
+        },
+    }
 }
 ```
 

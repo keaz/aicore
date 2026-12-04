@@ -14,7 +14,7 @@ Grammar contract version: `mvp-grammar-v7` (see `docs/syntax.md`).
 
 ### 2.1 Modules and imports
 
-```aic
+```aic fragment
 module app.main;
 import std.io;
 import std.string;
@@ -51,6 +51,11 @@ fn main() -> Int {
 ### 2.3 Functions
 
 ```aic
+module app.main;
+import std.io;
+import std.string;
+import std.fs;
+
 fn abs(x: Int) -> Int requires true ensures result >= 0 {
     if x >= 0 { x } else { 0 - x }
 }
@@ -67,10 +72,8 @@ async fn use_fetch() -> Int {
     await fetch_plus_one(41)
 }
 
-intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
-
 fn file_exists(path: String) -> Bool effects { fs } capabilities { fs } {
-    aic_fs_exists_intrinsic(path)
+    exists(path)
 }
 
 trait Sortable[T];
@@ -83,6 +86,16 @@ fn pick[T: Sortable](a: T, b: T) -> T {
 fn pick_where[T](a: T, b: T) -> T where T: Sortable {
     a
 }
+
+fn main() -> Int {
+    abs(0 - 42)
+}
+```
+
+An intrinsic declaration has a signature and no body. Only the standard library may call `aic_*` intrinsic symbols; user code reaches them through the public std API (rule `E2102`):
+
+```aic fragment
+intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 ```
 
 - Functions are pure by default.
@@ -104,6 +117,8 @@ fn pick_where[T](a: T, b: T) -> T where T: Sortable {
 ### 2.4 ADTs
 
 ```aic
+import std.string;
+
 struct NonEmptyString {
     value: String,
 } invariant len(value) > 0
@@ -131,10 +146,12 @@ enum Option[T] {
 - `match`:
 
 ```aic
-match maybe {
-    None | Some(_) if allow_fallback => 0,
-    Some(v) => v,
-    None => 0,
+fn pick(maybe: Option[Int], allow_fallback: Bool) -> Int {
+    match maybe {
+        None | Some(_) if allow_fallback => 0,
+        Some(v) => v,
+        None => 0,
+    }
 }
 ```
 
@@ -151,7 +168,9 @@ fn bump(x: Int) -> Result[Int, Int] {
 
 - Mutability and borrow model (MVP):
 
-```aic
+This example is rejected with `E1265` because `x` is assigned while the borrow `r` is active:
+
+```aic error=E1265
 fn counter() -> Int {
     let mut x = 1;
     let r = &x;
@@ -269,7 +288,7 @@ Program {
 - Implicit integer conversion is permitted only when lossless (source range is fully contained in target range).
 - Lossless conversion applies at typed boundaries such as let/assignment/function argument/function return checking.
 - `UInt` and `USize` are equivalent for compatibility/operator-kind checks because `UInt` aliases `USize`.
-- Non-lossless conversions are rejected with type-mismatch diagnostics (commonly `E1204`).
+- Non-lossless conversions are rejected with type-mismatch diagnostics (`E1202` for a function return, `E1204` in other typed positions).
 
 Examples:
 
@@ -277,6 +296,11 @@ Examples:
 fn ok(a: Int16) -> Int32 { a }     // lossless widening
 fn ok_size(a: UInt32) -> USize { a } // lossless widening into size domain
 fn ok_alias(a: USize) -> UInt { a }  // alias-compatible
+```
+
+These two are rejected with `E1202` (a function body whose type does not match the return type):
+
+```aic error=E1202
 fn bad(a: Int16) -> UInt16 { a }   // rejected: signed -> unsigned is not lossless
 fn bad2(a: Int16) -> Int8 { a }    // rejected: narrowing
 ```

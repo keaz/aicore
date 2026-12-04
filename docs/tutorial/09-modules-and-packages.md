@@ -20,8 +20,8 @@ pub fn add(x: Int, y: Int) -> Int {
 }
 ```
 
-`examples/e2/multi_file_app/src/main.aic`
-```aic
+`examples/e2/multi_file_app/src/main.aic` (imports `app.math` from the file above, so it only compiles together with it)
+```aic fragment
 module app.main;
 import app.math;
 import std.io;
@@ -44,7 +44,8 @@ Expected output:
 ```
 
 ## Runnable snippet (package import)
-```aic
+This file needs the `http_client` package to be resolved, so it is not a whole program on its own. It is `examples/pkg/consume_http_client.aic`.
+```aic fragment
 module pkg.consume_http_client;
 
 import std.http;
