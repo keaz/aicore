@@ -1,112 +1,174 @@
 # Syntax Reference
 
-See also: [Types](./types.md), [Expressions](./expressions.md), [Statements](./statements.md), [Modules](./modules.md), [Frozen EBNF Artifact](../grammar.ebnf)
+See also: [Types](./types.md), [Expressions](./expressions.md), [Statements](./statements.md), [Modules](./modules.md), [Full grammar](../grammar.ebnf)
 
-This page documents the concrete grammar accepted by `compiler/aic/libs/lexer/src/main.aic` and `compiler/aic/libs/parser/src/main.aic`.
-The canonical machine-readable artifact is [`docs/grammar.ebnf`](../grammar.ebnf), sourced from the frozen contract in `docs/syntax.md`.
+This page describes the syntax that the `aic` CLI accepts. The CLI reads source with the Rust lexer and parser in `src/lexer.rs` and `src/parser.rs`. They are the source of truth.
+
+The complete grammar is [`docs/grammar.ebnf`](../grammar.ebnf), version `mvp-grammar-v8`. `tests/grammar_conformance_tests.rs` checks it against the parser in both directions: programs generated from the grammar must parse, and every example, golden and standard library program that the parser accepts must match the grammar. The header of the grammar file lists the few parser rules that EBNF cannot state.
+
+The frozen self-hosted parser in `compiler/aic/` is a separate implementation. The CLI does not use it.
 
 ## Grammar
 
 ### Lexical tokens
 
-```ebnf
-ident      = ("A".."Z" | "a".."z" | "_") ("A".."Z" | "a".."z" | "0".."9" | "_")* ;
-int        = decimal_digits ;
-float      = decimal_digits "." decimal_digits (exponent)?
-           | decimal_digits exponent ;
-string     = '"' { char | escape } '"' ;
+Keywords cannot be used as names:
 
-keyword    = "module" | "import" | "async" | "extern" | "unsafe" | "fn" |
-             "struct" | "enum" | "trait" | "impl" |
-             "let" | "mut" | "return" |
-             "if" | "else" | "match" | "while" | "loop" | "break" | "continue" |
-             "true" | "false" | "await" |
-             "requires" | "ensures" | "invariant" | "effects" | "capabilities" | "null" ;
+```text
+module import async extern intrinsic unsafe pub priv crate fn type const
+struct enum trait impl dyn let mut return if else match for in while loop
+break continue true false requires ensures where invariant effects
+capabilities null await
+```
+
+`null` is reserved: the parser rejects it (`E1051`).
+
+These names are contextual keywords. They are ordinary identifiers except in one place each:
+
+- `total` directly before `fn` or `unsafe fn` marks a total function.
+- `as` after an operand starts a cast.
+- `Fn` before `(` in a type starts a function type.
+- `self` without `: Type` as the first method parameter is the receiver.
+
+```ebnf
+ident   = ascii_letter ident_char* | "_" ( ascii_letter | digit ) ident_char* ;
+int     = int_digits int_suffix? ;   (* 42, 0xFF, 0b1010, 0o755, 1_000, 7u8 *)
+float   = dec_digits "." dec_digits exponent? float_suffix?
+        | dec_digits exponent float_suffix? ;
+label   = "'" ( ascii_letter | "_" ) ident_char* ;   (* 'outer *)
+```
+
+Strings, chars and templates are described under [Rules](#semantics-and-rules) below. Punctuation and operators:
+
+```text
+( ) { } [ ] , ; : :: . .. ..= @ # -> => ? _
++ - * / % ^ ~ ! & | && || == != < <= > >= << >> >>>
+= += -= *= /= %= &= |= ^= <<= >>= >>>=
 ```
 
 ### Top-level grammar
 
+This is an excerpt of `docs/grammar.ebnf`.
+
 ```ebnf
-program        = module_decl? import_decl* item* EOF ;
-module_decl    = "module" path ";" ;
-import_decl    = "import" path ";" ;
-path           = ident ("." ident)* ;
+program        = module_decl? import_decl* item* ;
+module_decl    = "module" module_path ";" ;
+import_decl    = "import" module_path ";" ;
+module_path    = ident ( "." ident )* ;
 
-item           = fn_decl | extern_fn_decl | intrinsic_fn_decl | unsafe_fn_decl | struct_decl | enum_decl | trait_decl | impl_decl ;
-fn_decl        = "async"? "fn" ident generics? "(" params? ")" "->" type where_clause? effects_clause? capabilities_clause? contract_clause* block ;
-unsafe_fn_decl = "unsafe" "fn" ident generics? "(" params? ")" "->" type where_clause? effects_clause? capabilities_clause? contract_clause* block ;
-extern_fn_decl = "extern" string "fn" ident generics? "(" params? ")" "->" type ";" ;
-intrinsic_fn_decl = "intrinsic" "fn" ident "(" params? ")" "->" type effects_clause? ";" ;
+item           = attribute* ( visibility? function_item
+                            | visibility? struct_decl
+                            | visibility? enum_decl
+                            | visibility? trait_decl
+                            | visibility? impl_decl
+                            | "priv"? type_alias
+                            | "priv"? const_decl ) ;
+visibility     = "pub" | "pub" "(" "crate" ")" | "priv" ;
+attribute      = "#" "[" ident attribute_args? "]" ;
 
-generics       = "[" generic_param ("," generic_param)* ","? "]" ;
-generic_param  = ident (":" ident ("+" ident)*)? ;
-params         = param ("," param)* ","? ;
-param          = ident ":" type ;
+function_item  = "total"? "unsafe"? function_decl
+               | "async" function_decl
+               | extern_decl
+               | intrinsic_decl ;
+function_decl  = "fn" ident signature effects_clause? capabilities_clause?
+                 contract* block ;
+signature      = generics? "(" param_list? ")" "->" type
+               | "[" generic_list "]" "(" param_list? ")" "->" type where_clause ;
+extern_decl    = "extern" string "fn" ident "(" param_list? ")" "->" type
+                 effects_clause ";" ;
+intrinsic_decl = "intrinsic" "fn" ident generics? "(" param_list? ")" "->" type
+                 effects_clause? capabilities_clause? ";" ;
 
-effects_clause = "effects" "{" ident ("," ident)* ","? "}" ;
-capabilities_clause = "capabilities" "{" ident ("," ident)* ","? "}" ;
-where_clause   = "where" where_item ("," where_item)* ;
-where_item     = ident ":" ident ("+" ident)* ;
-contract_clause = "requires" expr | "ensures" expr ;
-
-struct_decl    = "struct" ident generics? "{" field ("," field)* ","? "}" ("invariant" expr)? ;
-field          = ident ":" type ;
-
-enum_decl      = "enum" ident generics? "{" variant ("," variant)* ","? "}" ;
-variant        = ident
-               | ident "(" type ("," type)* ","? ")"          (* `Rect(Int, Int)`: several fields form a tuple payload *)
-               | ident "{" ident ":" type ("," ident ":" type)* ","? "}" ;   (* `Move { x: Int, y: Int }` *)
-
-trait_decl     = "trait" ident generics? (";" | "{" trait_method_sig* "}") ;
-trait_method_sig = ("async" | "unsafe")* "fn" ident generics? "(" params? ")" "->" type where_clause? effects_clause? capabilities_clause? ";" ;
-
-impl_decl      = "impl" type (";" | "{" impl_method* "}") ;
-impl_method    = ("async" | "unsafe")* "fn" ident generics? "(" params? ")" "->" type where_clause? effects_clause? capabilities_clause? contract_clause* block ;
+struct_decl    = "struct" ident generics? struct_body ;
+enum_decl      = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
+trait_decl     = "trait" ident generics? ( ";" | "{" trait_member* "}" ) ;
+impl_decl      = "impl" type_path type_args? ( ";" | "{" impl_member* "}" ) ;
+type_alias     = "type" ident generics? "=" type ";" ;
+const_decl     = "const" ident ":" type "=" expr ";" ;
 ```
 
 ### Expression precedence
 
+From lowest to highest. All binary operators are left associative.
+
 ```text
 lowest
-  ||
-  &&
-  == !=
-  < <= > >=
-  + -
-  * / %
-  unary: |closure|, &, &mut, await, -, !
-  postfix: call (...), field ., try ?
+  closure body, break value, return value   take everything to their right
+  ..  ..=                                   range (at most one per expression)
+  ||                                        logical or
+  &&                                        logical and
+  |                                         bitwise or
+  ^                                         bitwise xor
+  &                                         bitwise and
+  ==  !=                                    equality
+  <  <=  >  >=                              comparison
+  <<  >>  >>>                               shift
+  +  -                                      addition
+  *  /  %                                   multiplication
+  as                                        cast
+  -  !  ~  &  &mut  await                   prefix
+  call (..), f::[T](..), .field, .0, [index], ?   postfix
 highest
 ```
 
 ## Semantics and Rules
 
-- Parsing is deterministic and single-pass with explicit error recovery at item and statement boundaries.
-- `module` is optional for entry files, but non-entry modules loaded through imports must declare `module ...;`.
-- `import` is explicit; transitive imports are not automatically visible.
-- Imported modules expose public symbols only.
-- `if` is an expression and always requires an `else` branch.
-- `while`, `loop`, `break`, and `continue` are expressions, not special statement-only forms.
-- Assignment is statement-only (`name = expr;`), never an expression.
-- `let`, `return`, and assignment require trailing semicolons; parser emits deterministic fix suggestions when missing.
-- `null` token is lexed but rejected semantically; absence must be modeled with `Option`.
-- `extern` declarations are signatures only and must end with `;`; effects/contracts are not allowed on extern signatures.
-- `intrinsic` declarations are signature-only runtime bindings, must end with `;`, and preserve effect declarations for callers.
-- Intrinsic declarations with function bodies or contracts are rejected with stable parser diagnostics (`E1093`). Intrinsics may declare generic parameters when the code generator lowers them by name (see `docs/intrinsics-runtime-bindings.md`).
-- `impl` declarations support:
-  - inherent blocks for named type heads (`impl User { ... }`, `impl Status { ... }`)
-  - trait impl declarations (`impl Score[Meter];`) and trait impl blocks (`impl Score[Meter] { ... }`)
-- Inherent `impl` blocks are valid for both structs and enums.
-- Trait blocks contain method signatures only. These trait and impl members are not supported yet and are rejected with stable parser diagnostics; the parser skips the member and keeps parsing the rest of the file:
+### Parsing
+
+- Parsing is deterministic. The parser recovers from errors at item, member and statement boundaries.
+- Error recovery always terminates. Parsing work is bounded by a step budget proportional to the number of tokens. If the parser stops making progress, it reports `E1099`, which is a compiler bug.
+
+### Modules and items
+
+- `module` is optional in the entry file. A module loaded through an import must declare `module ...;` (`E2101`).
+- `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
+- An imported module exposes only its `pub` symbols (`E2102`).
+- `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits and impls. `pub` on a `type` alias or a `const` is an error (`E1091`).
+- `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
+- An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. Generics (`E1065`), capabilities and contracts (`E1066`) are errors.
+- An `intrinsic fn` declaration is a signature that ends with `;`. A body or a contract is an error (`E1093`). It may declare generic parameters and effects. The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
+- `impl` declarations:
+  - `impl Type { ... }` adds methods to a struct or an enum.
+  - `impl Trait[Type];` and `impl Trait[Type] { ... }` implement a trait.
+  - `impl Trait for Type` is an error with a fix (`E1324`).
+- A trait block holds method signatures only. These members are errors; the parser skips the member and keeps parsing the file:
   - associated types (`type Output;`, `type Output = Int;`) in trait or impl blocks: `E1084`
   - associated constants (`const MAX: Int;`) in trait or impl blocks: `E1085`
-  - default method bodies in trait blocks (`fn area(self: T) -> Int { 0 }`): `E1098`. The signature is kept; move the body into each `impl Trait[Type] { ... }` block.
-- Parser error recovery always terminates. Parsing work is bounded by a token-proportional step budget; if the parser ever stops making progress it reports `E1099` (a compiler bug) instead of hanging.
-- Tuple types and tuple literals use parentheses with commas; a single parenthesized expression remains grouping.
-- Tuple field access uses numeric indices after `.` (`t.0`, `t.1`, ...).
-- `|` is overloaded with context:
-  - in expressions, `|...| -> ... { ... }` starts a closure
-  - in patterns, `p1 | p2` is an or-pattern
-- String literals: `"..."` with escapes (`\n`, `\t`, `\"`, `\\`, `\0`, `\u{..}`); raw strings `r"C:\dir"` and `r#"say "hi""#` (any number of `#`, matched by the closing quote) have no escapes; multiline strings `"""..."""` may span lines and contain `"`, keep escapes, drop a line break right after the opening quotes, and when the closing quotes start their own line, remove that line's indentation from every line. An unterminated literal of any kind is `E0006`. `aic fmt` writes literals back as written.
+  - default method bodies in trait blocks (`fn area(self: T) -> Int { 0 }`): `E1098`. Move the body into each `impl Trait[Type] { ... }` block.
+- Generic parameters and arguments use square brackets: `fn pick[T: Ord](a: T) -> T`, `Vec[Int]`. Angle brackets (`Vec<Int>`) are an error with a fix (`E1323`). Each name in a `where` clause must be a generic parameter of the same declaration (`E1259`).
+- AICore has no macros. `name!(..)` is an error (`E1322`); the fix removes the `!`.
+
+### Statements and blocks
+
+- A block is a list of statements, optionally followed by a tail expression that gives the block its value.
+- `let`, assignments and expression statements end with `;`. A missing `;` after `let` is `E1033` and after an assignment is `E1062`; both come with a fix.
+- `return` needs a `;` unless it is the last thing in its block (`E1034`).
+- Assignment is a statement, never an expression. The target is a name with optional projections: `p.x = 1;`, `t.0 = 1;`, `v[i] = 1;`. The operators are `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=`.
+- `if`, `match`, `while`, `loop`, `for`, a block and an `unsafe` block are block-like. As a statement, a block-like expression needs no `;`. The parser continues an expression as far as it can, so if the next statement starts with `(`, `[`, `-`, `&` or `|`, end the block-like statement with `;`.
+- `let` takes a name, or a pattern that matches every value: `let (a, b) = pair;`, `let Point { x, y: py, .. } = p;`, `let whole @ (a, b) = pair;`. A pattern that may fail needs `else` with a block that does not finish normally: `let Some(v) = o else { return 0; };`. Without it, the pattern is an error (`E1110`).
+- `let _ = value;` and `for _ in items` are not supported: use a name.
+
+### Expressions
+
+- `if` is an expression. Without `else` it has type `()`; using such an `if` as a value of another type is an error (`E1220`).
+- `while`, `loop`, `for`, `break`, `continue` and `return` are expressions. `loop` gives the value of `break value`.
+- `if let PATTERN = value { .. } else { .. }` and `while let PATTERN = value { .. }` match one pattern.
+- A loop label is written `'name:` before `while`, `loop` or `for` (`E1306` elsewhere). `break 'name` and `continue 'name` refer to it.
+- In an `if` or `while` condition, a `match` scrutinee or a contract, a struct literal must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`. In a `for`, `if let` or `while let` head, the parser rejects it otherwise.
+- Known limitation: in an `if` or `while` condition, a `match` scrutinee or a contract, a name directly followed by `{}` is read as an empty struct literal, so `if ready {}` is an error. Write `if (ready) {}` or put something in the block.
+- `as` casts bind tighter than binary operators and looser than prefix operators: `-x as Int64` is `(-x) as Int64`. A cast type that ends in a name cannot be followed by `<`, because `<` would start type arguments: write `(a as Int) < b`.
+- A range is `a..b` or `a..=b`. Open ranges (`a..`, `..b`, `..=b`, `..`) are only valid as a slice index, as in `v[2..]` (`E1311`).
+- A closure is `|x| expr`, `|x: Int| -> Int { .. }` or `|| expr`. A closure with a return type needs a block body (`E1074`). A body that starts with `{` is a block body.
+- `|` has three meanings: it encloses closure parameters, it is bitwise or between operands, and it separates the alternatives of an or-pattern.
+- Tuple types and tuple literals use parentheses with commas. A single parenthesized expression is grouping; `(x,)` is a one-element tuple.
+- Tuple fields are read with numbers after `.`: `t.0`, `t.1`, and `t.0.1` for nested tuples.
+- `f::[Int](x)` passes explicit type arguments to a call.
+- Call arguments may be named: `connect(host: h, port: 80)`. Named arguments come after all positional ones (`E1092`).
+- `[a, b, c]` is a list literal; it needs `import std.vec;`.
+
+### Literals and comments
+
+- String literals: `"..."` with escapes (`\n`, `\r`, `\t`, `\"`, `\'`, `\\`, `\0`, `\u{..}`); raw strings `r"C:\dir"` and `r#"say "hi""#` (any number of `#`, matched by the closing quote) have no escapes; multiline strings `"""..."""` may span lines and contain `"`, keep escapes, drop a line break right after the opening quotes, and when the closing quotes start their own line, remove that line's indentation from every line. An unterminated literal of any kind is `E0006`. `aic fmt` writes literals back as written.
+- Template strings `f"x = {x}"` and `$"x = {x}"` interpolate expressions. `{{`, `}}`, `\{` and `\}` are literal braces.
 - Line comments use `//` and run to end-of-line. Block comments are written `/* ... */`, may span lines and nest (`/* a /* b */ c */` is one comment); an unclosed block comment is `E0002`. `aic fmt` keeps every comment: a block comment between statements or items stays where it is, and one inside an expression moves to its own line before that statement.
 - Integer literals are decimal, hexadecimal (`0xFF`), binary (`0b1010`) or octal (`0o755`); `_` separates digits anywhere after the first digit or the prefix (`1_000_000`, `0b1010_0101`, `1_000_i64`, `1_000.5`). A digit that the base does not allow (`0b102`) or a prefix without digits (`0x_`) is `E0003`. `aic fmt` writes literals back as written.

@@ -79,7 +79,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_MAX_ERRORS: usize = 20;
-const GRAMMAR_VERSION: &str = "mvp-grammar-v6";
+const GRAMMAR_VERSION: &str = "mvp-grammar-v8";
 const GRAMMAR_FORMAT: &str = "ebnf";
 const GRAMMAR_SOURCE_PATH: &str = "docs/grammar.ebnf";
 const GRAMMAR_SOURCE_CONTRACT_PATH: &str = "docs/syntax.md";

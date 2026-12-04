@@ -3,7 +3,7 @@
 This file is the frozen grammar contract for the current parser implementation.
 If parser behavior changes, this file must be updated in the same change.
 
-Version: `mvp-grammar-v7`
+Version: `mvp-grammar-v8`
 
 ## Lexical tokens
 

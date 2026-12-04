@@ -1,129 +1,476 @@
-(* AICore frozen grammar artifact *)
-(* Version: mvp-grammar-v7 *)
-(* Source contract: docs/syntax.md *)
+(* AICore grammar *)
+(* Version: mvp-grammar-v8 *)
 
-ident          = letter (letter | digit)* ;
-int            = digit+ ;
-float          = digit+ "." digit+ exponent?
-               | digit+ exponent ;
-exponent       = ("e" | "E") ("+" | "-")? digit+ ;
-string         = "\"" string_char* "\"" ;
-char           = "'" char_lit "'" ;
-bool           = "true" | "false" ;
+(*
+   Source of truth: the Rust parser in src/parser.rs and the lexer in
+   src/lexer.rs. This file describes the syntax they accept.
+   tests/grammar_conformance_tests.rs checks this file against them:
+   - every rule is defined once, every used name is defined, and every
+     rule is reachable;
+   - every keyword and punctuation token of the lexer appears here, and
+     every word in quotes is a keyword or a contextual keyword;
+   - programs generated from this grammar parse without errors;
+   - the example and golden programs that the parser accepts match this
+     grammar.
 
-letter         = "A".."Z" | "a".."z" | "_" ;
-digit          = "0".."9" ;
-string_char    = ? any UTF-8 code point or escape sequence accepted by lexer ? ;
-char_lit       = ? exactly one Unicode scalar value or supported escape sequence ? ;
+   Notation (ISO-style EBNF): `name = ... ;` defines a rule. `|` separates
+   alternatives and `( )` groups. A postfix `?` means optional, `*` means
+   zero or more and `+` means one or more; a postfix operator follows its
+   operand without a space. Terminals are quoted. `? text ?` describes a
+   set of characters in words.
 
-program        = module_decl? import_decl* item* EOF ;
-module_decl    = "module" path ";" ;
-import_decl    = "import" path ";" ;
-path           = ident ("." ident)* ;
+   The syntactic grammar (sections 1 to 8) works on tokens. These names
+   are single tokens, defined in the lexical grammar (section 9): ident,
+   binding_ident, int, float, string, char, template, label, tuple_index
+   and nested_tuple_index. Whitespace and comments (trivia) may appear
+   between any two tokens.
 
-item           = fn_decl | unsafe_fn_decl | extern_fn_decl | intrinsic_fn_decl | struct_decl | enum_decl | trait_decl | impl_decl ;
+   Contextual keywords: `total`, `as`, `Fn` and `self` are ordinary
+   identifiers. They have a special meaning only where this grammar
+   writes them in quotes: `total` directly before `fn` or `unsafe fn`,
+   `as` after an operand, `Fn` before `(` in a type, and `self` as a
+   method receiver.
 
-fn_decl           = async_prefix? "fn" ident generics? "(" params? ")" "->" type effects? contracts? block ;
-unsafe_fn_decl    = "unsafe" "fn" ident generics? "(" params? ")" "->" type effects? contracts? block ;
-extern_fn_decl    = "extern" string "fn" ident "(" params? ")" "->" type ";" ;
-intrinsic_fn_decl = "intrinsic" "fn" ident "(" params? ")" "->" type effects? ";" ;
-async_prefix      = "async" ;
-effects           = "effects" "{" effect_list? "}" ;
-effect_list       = ident ("," ident)* ","? ;
-contracts         = (requires_clause | ensures_clause)* ;
-requires_clause   = "requires" expr ;
-ensures_clause    = "ensures" expr ;
+   Restrictions this grammar does not express
+   -------------------------------------------
+   Semantic restrictions: the parser accepts the syntax, and later checks
+   reject it. Names must resolve and types must check. A `let ... else`
+   block must diverge. A range without both bounds (`a..`, `..b`, `..=b`,
+   `..`) is only valid as a slice index (E1311), so the grammar allows it
+   only there.
 
-struct_decl    = "struct" ident generics? "{" fields? "}" invariant_clause? ;
-invariant_clause = "invariant" expr ;
+   Parser rules that depend on names or on nearby tokens. The parser
+   reports them as errors, but EBNF cannot state them:
+   L1 In an `if` or `while` condition, a `match` scrutinee or a contract,
+      a name directly followed by `{}` is read as an empty struct
+      literal, so `if ready {}` is an error. Write `if (ready) {}`.
+      (This does not apply to a `for`, `if let` or `while let` head.)
+   L2 A type after `as` that ends in a name cannot be followed by `<`:
+      `a as Int < b` reads `<` as the start of type arguments (E1323).
+      Write `(a as Int) < b`.
+   L3 In an assignment target, an index must not contain `{` or `}`. The
+      parser finds an assignment by looking ahead for the assignment
+      operator, and it stops looking at these tokens.
+   L4 In `let PATTERN = value else { ... };`, `value` must not end with
+      an `if` that has no `else`, because that `if` takes the `else`.
+   L5 Each name in a `where` clause must be a generic parameter of the
+      same declaration (E1259).
+   L6 The framework attributes `get`, `post`, `put`, `patch`, `delete`,
+      `filter`, `body`, `header`, `path`, `query` and `validate` have
+      fixed targets and argument shapes (E1096, E1097).
 
-enum_decl      = "enum" ident generics? "{" variants? "}" ;
-variants       = variant ("," variant)* ","? ;
-variant        = ident ("(" type ")")? ;
+   Where this grammar is stricter than the parser
+   -----------------------------------------------
+   The parser also accepts these forms. The grammar leaves them out
+   because they are rarely useful and would need many extra rules:
+   - a closure, `break`, `continue` or `return` as the operand of another
+     operator, as in `1 + return 2` (write `1 + (return 2)`);
+   - a struct literal, `if`, `match`, a loop or an `unsafe` block at the
+     top level of a condition, scrutinee, contract or struct invariant
+     (write it in parentheses). Inside a `for`, `if let` or `while let`
+     head, the parser also rejects struct literals inside such blocks;
+   - a method receiver followed by a parameter without a comma, as in
+     `fn f(self x: Int)`;
+   - a tuple type or an `Fn` type as the target of an `impl`;
+   - a `where` clause after empty generics `[]`.
 
-trait_decl     = "trait" ident generics? ";" ;
-impl_decl      = "impl" ident "[" type ("," type)* ","? "]" ";" ;
-
-generics       = "[" generic_param ("," generic_param)* ","? "]" ;
-generic_param  = ident trait_bounds? ;
-trait_bounds   = ":" ident ("+" ident)* ;
-params         = param ("," param)* ","? ;
-param          = ident ":" type ;
-fields         = field ("," field)* ","? ;
-field          = ident ":" type ("=" expr)? ;
-
-type           = unit_type | named_type | hole_type ;
-unit_type      = "(" ")" ;
-named_type     = type_name type_args? ;
-type_name      = ident ("::" ident)* ;
-type_args      = "[" type ("," type)* ","? "]" ;
-hole_type      = "_" ;
-
-block          = "{" stmt* tail_expr? "}" ;
-tail_expr      = expr ;
-
-stmt           = let_stmt | assign_stmt | return_stmt | expr_stmt ;
-let_stmt       = "let" "mut"? ident (":" type)? "=" expr ";" ;
-assign_stmt    = ident "=" expr ";" ;
-return_stmt    = "return" expr? ";" ;
-expr_stmt      = expr ";" ;
-
-expr           = or_expr ;
-or_expr        = and_expr ("||" and_expr)* ;
-and_expr       = equality_expr ("&&" equality_expr)* ;
-equality_expr  = compare_expr (("==" | "!=") compare_expr)* ;
-compare_expr   = term_expr (("<" | "<=" | ">" | ">=") term_expr)* ;
-term_expr      = factor_expr (("+" | "-") factor_expr)* ;
-factor_expr    = unary_expr (("*" | "/" | "%") unary_expr)* ;
-unary_expr     = ("await" | "-" | "!" | borrow_prefix) unary_expr | postfix_expr ;
-borrow_prefix  = "&" "mut"? ;
-
-postfix_expr   = primary_expr (call_suffix | field_suffix | try_suffix)* ;
-call_suffix    = "(" arg_list? ")" ;
-arg_list       = expr ("," expr)* ","? ;
-field_suffix   = "." ident ;
-try_suffix     = "?" ;
-
-primary_expr   = int
-               | float
-               | string
-               | template_string
-               | char
-               | bool
-               | unit_lit
-               | ident
-               | struct_init
-               | grouped_expr
-               | if_expr
-               | match_expr ;
-
-grouped_expr   = "(" expr ")" ;
-unit_lit       = "(" ")" ;
-template_string = ("f" | "$") "\"" template_item* "\"" ;
-template_item   = template_interp | template_escaped_brace | string_char ;
-template_interp = "{" expr "}" ;
-template_escaped_brace = "{{" | "}}" | "\\{" | "\\}" ;
+   Operator precedence, from lowest to highest. All binary operators are
+   left associative. A range has at most one `..` or `..=`. A closure,
+   `break` and `return` take everything to their right as their body or
+   value.
+       ..  ..=                      range
+       ||                           logical or
+       &&                           logical and
+       |                            bitwise or
+       ^                            bitwise xor
+       &                            bitwise and
+       ==  !=                       equality
+       <  <=  >  >=                 comparison
+       <<  >>  >>>                  shift
+       +  -                         addition
+       *  /  %                      multiplication
+       as                           cast
+       -  !  ~  &  &mut  await      prefix
+       call  .field  [index]  ?     postfix
+*)
 
 
-if_expr        = "if" expr block "else" (block | if_expr) ;
-match_expr     = "match" expr "{" match_arms? "}" ;
-match_arms     = match_arm ("," match_arm)* ","? ;
-match_arm      = pattern guard_clause? "=>" expr ;
-guard_clause   = "if" expr ;
+(* ===== 1. Programs and items ===== *)
 
-struct_init    = ident "{" struct_init_fields? "}" ;
-struct_init_fields = struct_init_field ("," struct_init_field)* ","? ;
-struct_init_field = ident ":" expr ;
+program            = module_decl? import_decl* item* ;
+module_decl        = "module" module_path ";" ;
+import_decl        = "import" module_path ";" ;
+module_path        = ident ( "." ident )* ;
 
-pattern        = or_pattern ;
-or_pattern     = pattern_atom ("|" pattern_atom)* ;
-pattern_atom   = "_"
-               | ident_pattern
-               | int
-               | bool
-               | unit_pattern
-               | variant_pattern ;
+(* `pub` on a type alias or a const is an error (E1091). *)
+item               = attribute* ( visibility? function_item
+                                | visibility? struct_decl
+                                | visibility? enum_decl
+                                | visibility? trait_decl
+                                | visibility? impl_decl
+                                | "priv"? type_alias
+                                | "priv"? const_decl ) ;
+visibility         = "pub" | "pub" "(" "crate" ")" | "priv" ;
 
-unit_pattern   = "(" ")" ;
-ident_pattern  = ident ;
-variant_pattern = ident ("(" pattern ("," pattern)* ","? ")")? ;
+attribute          = "#" "[" ident attribute_args? "]" ;
+attribute_args     = "(" ( attribute_arg ( "," attribute_arg )* ","? )? ")" ;
+attribute_arg      = ident "=" attribute_value | attribute_value ;
+attribute_value    = string | int | "-" int | "true" | "false" | ident ;
+
+
+(* ===== 2. Functions ===== *)
+
+(* `total` before `async`, `extern` or `intrinsic` is an error (E1371). *)
+function_item      = "total"? "unsafe"? function_decl
+                   | "async" function_decl
+                   | extern_decl
+                   | intrinsic_decl ;
+function_decl      = "fn" ident signature effects_clause? capabilities_clause?
+                     contract* block ;
+signature          = generics? "(" param_list? ")" "->" type
+                   | "[" generic_list "]" "(" param_list? ")" "->" type where_clause ;
+
+(* An extern declaration must state its effects (E2010); it takes no
+   generics, capabilities or contracts. *)
+extern_decl        = "extern" string "fn" ident "(" param_list? ")" "->" type
+                     effects_clause ";" ;
+intrinsic_decl     = "intrinsic" "fn" ident generics? "(" param_list? ")" "->" type
+                     effects_clause? capabilities_clause? ";" ;
+
+param_list         = param ( "," param )* ","? ;
+param              = attribute* ident ":" type ;
+generics           = "[" generic_list? "]" ;
+generic_list       = generic_param ( "," generic_param )* ","? ;
+generic_param      = ident ( ":" bound_list )? ;
+bound_list         = ident ( "+" ident )* ;
+where_clause       = "where" where_pred ( "," where_pred )* ;
+where_pred         = ident ":" bound_list ;
+effects_clause     = "effects" "{" name_list? "}" ;
+capabilities_clause = "capabilities" "{" name_list? "}" ;
+name_list          = ident ( "," ident )* ","? ;
+contract           = "requires" head_expr | "ensures" head_expr ;
+
+(* Methods, in `impl` and `trait` blocks, may take a receiver first. *)
+method_decl        = "fn" ident method_signature effects_clause? capabilities_clause?
+                     contract* block ;
+method_signature   = generics? "(" method_params? ")" "->" type
+                   | "[" generic_list "]" "(" method_params? ")" "->" type where_clause ;
+method_params      = attribute* receiver ( "," param_list? )?
+                   | param_list ;
+receiver           = "self" | "&" "self" | "&" "mut" "self" ;
+
+
+(* ===== 3. Structs, enums, traits, impls, aliases and constants ===== *)
+
+struct_decl        = "struct" ident generics? struct_body ;
+struct_body        = "{" ( field ( "," field )* ","? )? "}" ( "invariant" head_expr )?
+                   | "(" tuple_field ( "," tuple_field )* ","? ")" ( "invariant" expr )? ";"
+                   | ";" ;
+field              = attribute* visibility? ident ":" type ( "=" expr )? ;
+(* After `pub`, a `(` starts `pub(crate)`, so a parenthesized field type
+   needs `pub(crate)` or no visibility. *)
+tuple_field        = attribute* ( "pub" type_np
+                                | "pub" "(" "crate" ")" type
+                                | "priv" type
+                                | type ) ;
+
+enum_decl          = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
+variant            = attribute* ident variant_payload? ;
+variant_payload    = "(" type_list ")"
+                   | "{" ( variant_field ( "," variant_field )* ","? )? "}" ;
+variant_field      = ident ":" type ;
+
+(* Associated types and constants (E1084, E1085), default method bodies
+   (E1098) and `total` (E1371) are errors in a trait. *)
+trait_decl         = "trait" ident generics? ( ";" | "{" trait_member* "}" ) ;
+trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method_signature
+                     effects_clause? capabilities_clause? ";" ;
+
+(* `impl Trait[Type]` implements a trait; `impl Type` adds methods.
+   `impl Trait for Type` is an error with a fix (E1324). *)
+impl_decl          = "impl" type_path type_args? ( ";" | "{" impl_member* "}" ) ;
+impl_member        = attribute* visibility? ( "total" "unsafe"? | "async"? "unsafe"? )
+                     method_decl ;
+
+type_alias         = "type" ident generics? "=" type ";" ;
+const_decl         = "const" ident ":" type "=" expr ";" ;
+
+
+(* ===== 4. Types ===== *)
+
+(* Generic arguments use square brackets. `Vec<Int>` is an error with a
+   fix (E1323). *)
+type               = paren_type | type_np ;
+type_np            = "_" | dyn_type | fn_type | type_path type_args? ;
+paren_type         = "(" ")" | "(" type ")" | "(" type "," type_list? ")" ;
+dyn_type           = "dyn" ident ( "::" ident )* ;
+fn_type            = "Fn" "(" type_list? ")" "->" type ;
+type_path          = ident ( "::" ident )* ;
+type_args          = "[" type_list? "]" ;
+type_list          = type ( "," type )* ","? ;
+
+
+(* ===== 5. Blocks and statements ===== *)
+
+(* A block-like expression (`if`, `match`, a loop, a block, an `unsafe`
+   block) is a statement without `;`. The parser continues an expression
+   as far as it can, so the statement that follows must not start with a
+   token that continues it: `(`, `[`, `-`, `&` or `|`. The `_ns` rules
+   ("next statement") are the forms that do not start that way. *)
+block              = "{" block_body "}" ;
+block_body         = ( stmt | block_like_expr+ stmt_ns )*
+                     ( block_like_expr+ expr_ns? | expr? ) ;
+stmt               = let_stmt | assign_stmt | expr ";" ;
+stmt_ns            = let_stmt | assign_stmt | expr_ns ";" ;
+
+(* `let _ = value;` is not supported: use a name. A refutable pattern
+   needs `else` (E1110); `let mut` with a destructuring pattern is an
+   error unless it binds the whole value with `@` (E1031). *)
+let_stmt           = "let" "mut"? ident ( ":" type )? "=" expr ";"
+                   | "let" destructure_lead ( ":" type )? "=" expr ";"
+                   | "let" "mut"? ident "@" destructure ( ":" type )? "=" expr ";"
+                   | "let" "mut"? let_else_pattern "=" expr_nb "else" block ";" ;
+destructure_lead   = destructure_tuple | destructure_struct ;
+destructure        = "_" | binding_ident | destructure_tuple | destructure_struct ;
+destructure_tuple  = "(" destructure ")"
+                   | "(" destructure "," ( destructure ( "," destructure )* ","? )? ")" ;
+destructure_struct = path_pattern "{" ( destructure_field ( "," destructure_field )*
+                                        ( "," ".." )? ","?
+                                      | ".." ","? )? "}" ;
+destructure_field  = ident ( ":" destructure )? ;
+let_else_pattern   = let_else_lead ( "|" pattern_atom )* ;
+let_else_lead      = tuple_pattern
+                   | ident "@" pattern_atom
+                   | path_pattern struct_pattern_body
+                   | path_pattern "(" pattern_list? ")"
+                   | ident ( "::" ident )+ ;
+
+assign_stmt        = ident place_projection* assign_op expr ";" ;
+place_projection   = "." field_name | "[" expr_nb "]" ;
+assign_op          = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
+                   | "<<=" | ">>=" | ">>>=" ;
+
+
+(* ===== 6. Expressions ===== *)
+
+(* `expr_nb` ("no bare jump") is an expression that is not, and does not
+   end with, `break` or `return` without a value: it is used where `]`,
+   `=>` or `else` follows, which the parser would read as the value. *)
+expr               = range_expr | closure_expr | jump_expr ;
+expr_nb            = range_expr | closure_nb | jump_nb ;
+range_expr         = binary_expr ( range_op binary_expr )? ;
+range_op           = ".." | "..=" ;
+binary_expr        = operand ( binary_op operand )* ;
+binary_op          = "||" | "&&" | "|" | "^" | "&" | "==" | "!=" | "<" | "<=" | ">" | ">="
+                   | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
+operand            = prefix_op* postfix_expr ( "as" type )* ;
+prefix_op          = "-" | "!" | "~" | "&" | "&" "mut" | "await" ;
+postfix_expr       = primary_expr postfix_op* ;
+postfix_op         = call_suffix | "." field_name | "[" index "]" | "?" ;
+(* `f::[Int](x)` passes explicit type arguments. Named arguments
+   (`name: value`) come after all positional arguments (E1092). *)
+call_suffix        = ( "::" "[" type_list "]" )? "(" call_args? ")" ;
+call_args          = expr ( "," expr )* ( "," named_arg )* ","?
+                   | named_arg ( "," named_arg )* ","? ;
+named_arg          = ident ":" expr ;
+field_name         = ident | tuple_index | nested_tuple_index ;
+index              = expr_nb | open_range ;
+open_range         = binary_expr ".." | ".." binary_expr? | "..=" binary_expr ;
+
+primary_expr       = simple_primary | paren_expr | list_literal | block_like_expr ;
+simple_primary     = literal | path_expr | struct_literal ;
+(* `null` is reserved: the parser rejects it (E1051). *)
+literal            = int | float | string | template | char | "true" | "false" ;
+path_expr          = ident ( "::" ident )* ;
+paren_expr         = "(" ")" | "(" expr ")"
+                   | "(" expr "," ( expr ( "," expr )* ","? )? ")" ;
+list_literal       = "[" ( expr_nb ( "," expr_nb )* ","? )? "]" ;
+struct_literal     = path_expr "{" ( field_init ( "," field_init )* ","? )? "}" ;
+field_init         = ident ":" expr ;
+
+block_like_expr    = keyword_block | labeled_loop | block ;
+keyword_block      = if_expr | match_expr | while_expr | loop_expr | for_expr | unsafe_block ;
+if_expr            = "if" condition block else_clause? ;
+else_clause        = "else" ( block | if_expr ) ;
+condition          = head_expr | "let" pattern "=" scrutinee ;
+while_expr         = "while" condition block ;
+loop_expr          = "loop" block ;
+for_expr           = "for" ident "in" scrutinee block ;
+labeled_loop       = label ":" ( while_expr | loop_expr | for_expr ) ;
+unsafe_block       = "unsafe" block ;
+match_expr         = "match" head_expr "{" match_arms? "}" ;
+(* A comma after an arm is optional when the arm body is block-like; the
+   next arm then must not start with `(`, `-` or `..=`. *)
+match_arms         = ( match_arm "," | block_arm block_arm_ns* match_arm_ns "," )*
+                     ( block_arm block_arm_ns* ( match_arm_ns ","? )? | match_arm ","? ) ;
+match_arm          = pattern guard? "=>" expr ;
+match_arm_ns       = pattern_ns guard? "=>" expr ;
+block_arm          = pattern guard? "=>" block_like_expr ;
+block_arm_ns       = pattern_ns guard? "=>" block_like_expr ;
+guard              = "if" expr_nb ;
+
+(* A closure body that starts with `{` is a block body, so the closure
+   ends at the matching `}`. A closure with a return type needs a block
+   body (E1074). *)
+closure_expr       = closure_params ( "->" type block | block | closure_body ) ;
+closure_nb         = closure_params ( "->" type block | block | closure_body_nb ) ;
+closure_params     = "||" | "|" ( closure_param ( "," closure_param )* ","? )? "|" ;
+closure_param      = ident ( ":" type )? ;
+closure_body       = body_operand ( binary_op operand )* ( range_op binary_expr )?
+                   | closure_expr | jump_expr ;
+closure_body_nb    = body_operand ( binary_op operand )* ( range_op binary_expr )?
+                   | closure_nb | jump_nb ;
+body_operand       = prefix_op+ postfix_expr ( "as" type )*
+                   | ( simple_primary | paren_expr | list_literal | keyword_block | labeled_loop )
+                     postfix_op* ( "as" type )* ;
+
+(* `break` and `return` take a value unless `;`, `}`, `)` or `,` follows.
+   A label right after `break` is the label of the `break`, so the value
+   of a `break` without a label cannot start with a labeled loop. *)
+jump_expr          = "break" label expr? | "break" break_value? | "continue" label?
+                   | "return" expr? ;
+jump_nb            = "break" label expr_nb | "break" break_value_nb | "continue" label?
+                   | "return" expr_nb ;
+break_value        = value_operand ( binary_op operand )* ( range_op binary_expr )?
+                   | closure_expr | jump_expr ;
+break_value_nb     = value_operand ( binary_op operand )* ( range_op binary_expr )?
+                   | closure_nb | jump_nb ;
+value_operand      = prefix_op+ postfix_expr ( "as" type )*
+                   | ( simple_primary | paren_expr | list_literal | keyword_block | block )
+                     postfix_op* ( "as" type )* ;
+
+
+(* ===== 7. Heads and statement starts ===== *)
+
+(* A condition, scrutinee, contract or struct invariant is followed by a
+   `{`, so at its top level it has no struct literal, no block-like
+   expression, no closure and no jump. Inside parentheses, brackets and
+   call arguments the full `expr` is allowed again. `scrutinee` is a
+   `for`, `if let` or `while let` head, where rule L1 does not apply. *)
+head_expr          = head_binary ( range_op head_binary )? ;
+scrutinee          = head_expr ;
+head_binary        = head_operand ( binary_op head_operand )* ;
+head_operand       = prefix_op* ( literal | path_expr | paren_expr | list_literal )
+                     postfix_op* ( "as" type )* ;
+
+(* An expression statement that follows a block-like statement: it does
+   not start with `(`, `[`, `-`, `&` or `|`. *)
+expr_ns            = operand_ns ( binary_op operand )* ( range_op binary_expr )? | jump_expr ;
+operand_ns         = ( "!" | "~" | "await" ) prefix_op* postfix_expr ( "as" type )*
+                   | ( simple_primary | block_like_expr ) postfix_op* ( "as" type )* ;
+
+
+(* ===== 8. Patterns ===== *)
+
+(* An uppercase or qualified name without arguments is a unit variant;
+   any other name binds. Range bounds are both integers or both chars. *)
+pattern            = pattern_atom ( "|" pattern_atom )* ;
+pattern_ns         = pattern_atom_ns ( "|" pattern_atom )* ;
+pattern_atom       = pattern_atom_ns
+                   | tuple_pattern
+                   | "-" int | "-" float
+                   | "-" int range_rest
+                   | "..=" ( int_bound | char ) ;
+pattern_atom_ns    = "_" | int | float | char | string | "true" | "false"
+                   | int range_rest
+                   | char ( ".." char? | "..=" char )
+                   | ident "@" pattern_atom
+                   | path_pattern ( struct_pattern_body | "(" pattern_list? ")" )? ;
+range_rest         = ".." int_bound? | "..=" int_bound ;
+int_bound          = "-"? int ;
+tuple_pattern      = "(" ")" | "(" pattern ")" | "(" pattern "," pattern_list? ")" ;
+pattern_list       = pattern ( "," pattern )* ","? ;
+path_pattern       = ident ( "::" ident )* ;
+struct_pattern_body = "{" ( field_pattern ( "," field_pattern )* ( "," ".." )? ","?
+                          | ".." ","? )? "}" ;
+field_pattern      = ident ( ":" pattern )? ;
+
+
+(* ===== 9. Lexical grammar ===== *)
+
+(* Keywords cannot be identifiers. *)
+keyword            = "module" | "import" | "async" | "extern" | "intrinsic" | "unsafe"
+                   | "pub" | "priv" | "crate" | "fn" | "type" | "const" | "struct"
+                   | "enum" | "trait" | "impl" | "dyn" | "let" | "mut" | "return"
+                   | "if" | "else" | "match" | "for" | "in" | "while" | "loop"
+                   | "break" | "continue" | "true" | "false" | "requires" | "ensures"
+                   | "where" | "invariant" | "effects" | "capabilities" | "null"
+                   | "await" ;
+(* Keywords with no syntax: the parser rejects them. *)
+reserved_word      = "null" ;
+contextual_keyword = "total" | "as" | "Fn" | "self" ;
+
+(* Any spelling that is not a keyword. A lone `_` is the token "_", and
+   `__x` is "_" followed by `_x`. *)
+ident              = ascii_letter ident_char*
+                   | "_" ( ascii_letter | digit ) ident_char* ;
+(* An ident whose first character is not an uppercase letter. *)
+binding_ident      = lower_letter ident_char*
+                   | "_" ( ascii_letter | digit ) ident_char* ;
+ident_char         = ascii_letter | digit | "_" ;
+ascii_letter       = ? "A" to "Z" or "a" to "z" ? ;
+lower_letter       = ? "a" to "z" ? ;
+digit              = ? "0" to "9" ? ;
+hex_digit          = ? "0" to "9", "a" to "f" or "A" to "F" ? ;
+bin_digit          = "0" | "1" ;
+oct_digit          = ? "0" to "7" ? ;
+
+(* `_` separates digits. The value must fit in Int64 unless the suffix
+   is i128 or u128 (E0004). *)
+int                = int_digits int_suffix? ;
+int_digits         = dec_digits
+                   | "0" ( "x" | "X" ) "_"* hex_digit ( hex_digit | "_" )*
+                   | "0" ( "b" | "B" ) "_"* bin_digit ( bin_digit | "_" )*
+                   | "0" ( "o" | "O" ) "_"* oct_digit ( oct_digit | "_" )* ;
+dec_digits         = digit ( digit | "_" )* ;
+int_suffix         = "i8" | "i16" | "i32" | "i64" | "i128"
+                   | "u8" | "u16" | "u32" | "u64" | "u128" ;
+float              = dec_digits "." dec_digits exponent? float_suffix?
+                   | dec_digits exponent float_suffix? ;
+exponent           = ( "e" | "E" ) ( "+" | "-" )? digit ( digit | "_" )* ;
+float_suffix       = "f32" | "f64" ;
+
+(* A tuple field number: an int token without a suffix. *)
+tuple_index        = digit+ ;
+(* `t.0.1`: the lexer reads `0.1` as one float token, and the parser
+   splits it into two field numbers. *)
+nested_tuple_index = digit+ "." digit+ ;
+
+string             = '"' ( string_char | escape )* '"'
+                   | raw_string
+                   | multiline_string ;
+string_char        = ? any character except '"', "\" and a line break ? ;
+(* A \u escape has one to six hex digits and names a Unicode scalar value. *)
+escape             = "\" ( "n" | "r" | "t" | "0" | '"' | "'" | "\" | "u" "{" hex_digit+ "}" ) ;
+(* `r"C:\dir"`, `r#"say "hi""#`: no escapes. The closing quote is followed
+   by as many `#` as the opening one. *)
+raw_string         = "r" "#"* '"' raw_text '"' "#"* ;
+raw_text           = ? any characters up to the matching closing quote ? ;
+(* `"""` strings may span lines and contain `"`; escapes work. A line
+   break right after the opening quotes is dropped. When the closing
+   quotes start their own line, that line's indentation is removed from
+   every line. *)
+multiline_string   = '"""' ( multiline_char | escape )* '"""' ;
+multiline_char     = ? any character except "\", up to the closing quotes ? ;
+
+char               = "'" ( char_char | escape ) "'" ;
+char_char          = ? any character except "'", "\" and a line break ? ;
+(* `'outer` (not followed by `'`, which would make a char literal). *)
+label              = "'" ( ascii_letter | "_" ) ident_char* ;
+
+(* `f"x = {x}"` or `$"x = {x}"`. The text between `{` and the matching
+   `}` is lexed and parsed on its own as one expr; braces inside strings
+   and chars there do not count. `{{`, `}}`, `\{` and `\}` are literal
+   braces. *)
+template           = ( "f" | "$" ) '"' template_part* '"' ;
+template_part      = template_char | escape | "\" "{" | "\" "}" | "{{" | "}}"
+                   | "{" expr "}" ;
+template_char      = ? any character except '"', "\", "{", "}" and a line break ? ;
+
+trivia             = whitespace | line_comment | block_comment ;
+whitespace         = ? space, tab, carriage return or line feed ? ;
+line_comment       = "//" line_comment_text ;
+line_comment_text  = ? any characters up to the end of the line ? ;
+(* Block comments nest: `/* a /* b */ c */` is one comment. *)
+block_comment      = "/*" ( block_comment_text | block_comment )* "*/" ;
+block_comment_text = ? any characters except "/*" and "*/" ? ;

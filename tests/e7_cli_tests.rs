@@ -5305,7 +5305,7 @@ fn grammar_command_help_and_outputs_are_contract_stable() {
     let grammar_json = run_aic(&["grammar", "--json"]);
     assert_eq!(grammar_json.status.code(), Some(0));
     let grammar_value: Value = serde_json::from_slice(&grammar_json.stdout).expect("grammar json");
-    assert_eq!(grammar_value["version"], "mvp-grammar-v6");
+    assert_eq!(grammar_value["version"], "mvp-grammar-v8");
     assert_eq!(grammar_value["format"], "ebnf");
     assert_eq!(grammar_value["source_path"], "docs/grammar.ebnf");
     assert_eq!(grammar_value["source_contract_path"], "docs/syntax.md");

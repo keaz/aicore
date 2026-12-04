@@ -10,7 +10,7 @@
 
 ## 2. Concrete syntax
 
-Grammar contract version: `mvp-grammar-v7` (see `docs/syntax.md`).
+Grammar contract version: `mvp-grammar-v8` (see `docs/grammar.ebnf`, which is tested against the parser).
 
 ### 2.1 Modules and imports
 

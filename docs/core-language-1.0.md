@@ -131,7 +131,7 @@ Backend note:
 
 ## Implementation Map
 
-- Parser and grammar: `compiler/aic/libs/lexer/src/main.aic`, `compiler/aic/libs/parser/src/main.aic`, `docs/grammar.ebnf` (frozen source contract: `docs/syntax.md`)
+- Parser and grammar: `src/lexer.rs` and `src/parser.rs` (the parser the CLI uses), and `docs/grammar.ebnf`, which `tests/grammar_conformance_tests.rs` checks against them
 - AST/IR contracts: `src/ast.rs`, `src/ir.rs`, `src/ir_builder.rs`
 - Canonical printing: `src/formatter.rs`
 - Type and pattern checks: `src/typecheck.rs`, `src/match_usefulness.rs`
