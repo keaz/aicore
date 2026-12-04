@@ -53,7 +53,7 @@ help:
 	@echo "  make integration-harness-live Run live external protocol harness gate (opt-in)"
 	@echo "  make no-null-lint  Ensure .aic sources do not use null semantics"
 	@echo "  make cli-smoke     End-to-end CLI smoke test"
-	@echo "  make docs-check    Validate docs and schema artifacts"
+	@echo "  make docs-check    Validate docs, schema artifacts and every aic code block in the docs"
 	@echo "  make repro-check   Verify deterministic reproducibility manifest pipeline"
 	@echo "  make security-audit Run release security audit checks"
 	@echo "  make release-preflight Run all release readiness checks, including self-host bootstrap"
@@ -318,6 +318,7 @@ security-audit:
 release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check repro-check security-audit
 
 docs-check:
+	$(CARGO) test --locked --test doc_code_blocks_tests
 	@test -f docs/spec.md
 	@test -f docs/syntax.md
 	@test -f docs/ir-schema.md

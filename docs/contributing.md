@@ -157,8 +157,22 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 
 ## Docs and Static Validation
 
-- `make docs-check` validates required docs presence and schema JSON shape.
+- `make docs-check` validates required docs presence and schema JSON shape, and compiles every `aic` code block in the repository's Markdown files (`cargo test --locked --test doc_code_blocks_tests`).
 - For touched docs, run a marker scan to ensure no unfinished notes remain.
+
+### Code blocks in docs
+
+Every fenced code block whose info string starts with `aic` is compiled by `tests/doc_code_blocks_tests.rs`, which `make ci` runs. The rest of the info string says what the block is:
+
+| Info string | Use it for | What the test does |
+|---|---|---|
+| `aic` | A whole program or module (imports, items, optionally `fn main`). | `aic check` must report no error, and `aic build --artifact obj` must succeed. |
+| `aic fragment` | Code that is not a whole program: API signature listings, statements without a function, one file of a multi-file layout. | Skips the block on purpose. |
+| `aic error=E1234` | A deliberately wrong example. List every code it shows, comma-separated (`error=E1202,E1230`). | `aic check` must fail and report each listed code. |
+
+Any other word after `aic` fails the test, so a misspelled marker cannot skip a block. Prefer a whole program over `fragment`: wrap statements in a function so the example stays checked. Code in other languages (`text`, `bash`, `json`, `ebnf`) is not compiled.
+
+Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, for example `AIC_DOC_TEST_FILTER=docs/reference cargo test --locked --test doc_code_blocks_tests`.
 
 ## Common Change Playbooks
 
