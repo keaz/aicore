@@ -15634,6 +15634,202 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "1\n6\n");
 }
 
+// #506: names bound by a pattern inside a closure are locals of the
+// closure, not captures (codegen used to report E5031 for them).
+#[test]
+fn exec_closure_match_and_if_let_bindings_build_and_run() {
+    let src = r#"
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let o: Option[Int] = Some(1);
+    let f = || -> Int { match o { Some(g) => g, None => 0 } };
+    let h = || -> Int { if let Some(g) = o { g } else { 0 } };
+    let none: Option[Int] = None;
+    let k = || -> Int { if let Some(g) = none { g } else { 5 } };
+    print_int(f() - 1);
+    print_int(h());
+    print_int(k());
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "0\n1\n5\n");
+}
+
+#[test]
+fn exec_closure_nested_patterns_and_guards_bind_closure_locals() {
+    let src = r#"
+import std.io;
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+enum Shape {
+    Dot(Point),
+    Line(Point, Point),
+    Empty,
+}
+
+enum Side {
+    Left(Int),
+    Right(Int),
+    Mid,
+}
+
+fn apply(f: Fn(Int) -> Int, v: Int) -> Int {
+    f(v)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let limit = 10;
+    let nested: Option[Option[Int]] = Some(Some(7));
+    let pair: Result[(Int, Int), String] = Ok((3, 4));
+    let shape = Line(Point { x: 1, y: 2 }, Point { x: 5, y: 9 });
+    let side = Right(5);
+
+    let f1 = || -> Int { match nested { Some(Some(inner)) => inner, Some(None) => -1, None => -2 } };
+    let f2 = || -> Int { match pair { Ok((a, b)) => a * b, Err(_) => 0 } };
+    let f3 = |bump: Int| -> Int {
+        match shape {
+            Line(Point { x: x1, y: y1 }, Point { x, y }) if x + y > limit => x1 + y1 + x + y + bump,
+            Line(_, _) => -1,
+            Dot(Point { x, .. }) => x,
+            Empty => 0,
+        }
+    };
+    let f4 = |n: Int| -> Int {
+        match n {
+            small @ 0..=9 => small,
+            big @ _ => big * 2,
+        }
+    };
+    let f5 = |k: Int| -> Int {
+        match side {
+            Left(v) | Right(v) if v > k => v * 10,
+            Left(v) | Right(v) => v,
+            Mid => 0,
+        }
+    };
+    let f6 = |start: Int| -> Int {
+        let Ok((a, _)) = pair else { return -1; };
+        let mut cur: Option[Int] = Some(start);
+        let mut total = 0;
+        while let Some(k) = cur {
+            total = total + k;
+            cur = if k > 1 { Some(k - 1) } else { None };
+        };
+        total + a
+    };
+    // A closure nested in an arm captures the arm's binding.
+    let f7 = || -> Int {
+        match nested {
+            Some(Some(v)) => apply(|w: Int| -> Int { w + v }, 35),
+            _ => 0,
+        }
+    };
+    // An arm binding of type `Fn` is called like any local.
+    let maybe_fn: Option[Fn(Int) -> Int] = Some(|q: Int| -> Int { q * 3 });
+    let f8 = || -> Int { match maybe_fn { Some(h) => h(5), None => 0 } };
+
+    print_int(f1());
+    print_int(f2());
+    print_int(f3(100));
+    print_int(f4(4) + f4(20));
+    print_int(f5(1) + f5(9));
+    print_int(f6(4));
+    print_int(f7());
+    print_int(f8());
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "7\n12\n117\n44\n55\n13\n42\n15\n");
+}
+
+#[test]
+fn exec_closure_pattern_binding_shadows_outer_local() {
+    // The arm binding `g: Int` shadows the outer `g: String` inside the
+    // closure; the outer local is neither captured nor changed.
+    let src = r#"
+import std.io;
+import std.string;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let g = "outer";
+    let o: Option[Int] = Some(41);
+    let f = |d: Int| -> Int { match o { Some(g) if g > d => g + 1, Some(g) => g, None => 0 } };
+    let h = || -> Int { if let Some(g) = o { g * 2 } else { 0 } };
+    print_int(f(0));
+    print_int(f(50));
+    print_int(h());
+    println_str(g);
+    print_int(string.len(g));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "42\n41\n82\nouter\n5\n");
+}
+
+#[test]
+fn exec_closure_spawn_named_inline_match_and_lock() {
+    // REL-T2's case: a `spawn_named` task closure that matches and locks
+    // inline, and calls module-qualified functions.
+    let src = r#"
+import std.io;
+import std.concurrent;
+import std.map;
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let shared: Arc[Mutex[Int]] = arc_new(new_mutex(20));
+    let first_shared = arc_clone(shared);
+    let first = spawn_named("first", || -> Int {
+        let deltas = map.insert(map.new_map(), "delta", 15);
+        let delta = match map.get(deltas, "delta") { Some(d) => d, None => 0 };
+        match arc_get(first_shared) {
+            Ok(mutex) => match lock(mutex) {
+                Ok(g) => {
+                    let next = g.value + delta;
+                    unlock_guard(guard_set(g, next));
+                    1
+                },
+                Err(_) => 0,
+            },
+            Err(_) => 0,
+        }
+    });
+    let first_ok = match join_value(first) { Ok(v) => v, Err(_) => -1 };
+    let second_shared = arc_clone(shared);
+    let second = spawn_named("second", || -> Int {
+        if let Ok(mutex) = arc_get(second_shared) {
+            if let Ok(g) = lock(mutex) {
+                let next = g.value + 7;
+                unlock_guard(guard_set(g, next));
+                next
+            } else {
+                -2
+            }
+        } else {
+            -3
+        }
+    });
+    let second_value = match join_value(second) { Ok(v) => v, Err(_) => -1 };
+    print_int(first_ok);
+    print_int(second_value);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "1\n42\n");
+}
+
 /// Reference model for `std.vec` value semantics used by the property test.
 fn vec_model_digest(values: &[i64]) -> i64 {
     let mut h = 0i64;

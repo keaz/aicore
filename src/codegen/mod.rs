@@ -3916,8 +3916,9 @@ fn collect_closure_captures_block(
     scopes.pop();
 }
 
-/// Prefix for capture candidates seen only as a callee (`f(x)`): such a
-/// name is a captured `Fn` value when it is a local, else a function.
+/// Prefix for capture candidates seen only as a callee (`f(x)`) or as the
+/// root of a callee path (`m.get(k)`): such a name is a captured value when
+/// it is a local, else a function or a module (`map.get(k)`).
 const CALLEE_CAPTURE_MARK: &str = "\u{0}callee:";
 
 fn collect_closure_captures_expr(
@@ -3934,15 +3935,13 @@ fn collect_closure_captures_expr(
         }
         ir::ExprKind::Call { callee, args, .. } => {
             if let Some(path) = extract_callee_path(callee) {
-                if path.len() == 1 {
-                    // A callee name from outside the closure that is not a
-                    // function is a captured `Fn` value (`|x| f(x)`).
-                    let name = &path[0];
-                    if !is_declared_in_scopes(scopes, name) && !known_functions.contains(name) {
-                        captures.insert(format!("{CALLEE_CAPTURE_MARK}{name}"));
-                    }
-                } else {
-                    collect_closure_captures_expr(callee, scopes, captures, known_functions);
+                // A callee name from outside the closure that is not a
+                // function is a captured `Fn` value (`|x| f(x)`). The root of
+                // a longer path is a captured local (`s.f(x)`) or a module
+                // (`map.get(m, k)`); only a local can be captured.
+                let name = &path[0];
+                if !is_declared_in_scopes(scopes, name) && !known_functions.contains(name) {
+                    captures.insert(format!("{CALLEE_CAPTURE_MARK}{name}"));
                 }
             } else {
                 collect_closure_captures_expr(callee, scopes, captures, known_functions);
@@ -3985,10 +3984,17 @@ fn collect_closure_captures_expr(
         ir::ExprKind::Match { expr, arms } => {
             collect_closure_captures_expr(expr, scopes, captures, known_functions);
             for arm in arms {
+                // The arm's pattern bindings (`Some(g)`, `(a, b)`, `S { x }`,
+                // `n @ ...`, also from `if let`) are locals of the guard and
+                // the body; they shadow outer names and are never captures.
+                let mut bindings = BTreeSet::new();
+                divisor_facts::collect_bound_names_in_pattern(&arm.pattern, &mut bindings);
+                scopes.push(bindings);
                 if let Some(guard) = &arm.guard {
                     collect_closure_captures_expr(guard, scopes, captures, known_functions);
                 }
                 collect_closure_captures_expr(&arm.body, scopes, captures, known_functions);
+                scopes.pop();
             }
         }
         ir::ExprKind::Binary { lhs, rhs, .. } => {

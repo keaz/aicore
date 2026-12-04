@@ -1,0 +1,89 @@
+module examples.core.closure_pattern_bindings;
+import std.io;
+import std.map;
+import std.concurrent;
+
+// Names bound by a pattern inside a closure (`match` arms, `if let`,
+// `while let`, `let ... else`) are locals of that closure. They are not
+// captures, and they shadow outer locals with the same name.
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+enum Shape {
+    Dot(Point),
+    Line(Point, Point),
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let limit = 10;
+    let o: Option[Int] = Some(1);
+    let nested: Option[Option[Int]] = Some(Some(7));
+    let shape = Line(Point { x: 1, y: 2 }, Point { x: 5, y: 9 });
+
+    // `match` and `if let` bindings.
+    let from_match = || -> Int { match o { Some(g) => g, None => 0 } };
+    let from_if_let = || -> Int { if let Some(Some(v)) = nested { v } else { 0 } };
+    print_int(from_match() + from_if_let());
+
+    // Struct and tuple patterns, a guard that reads a binding and a capture,
+    // and an `@` binding.
+    let measure = |bump: Int| -> Int {
+        match shape {
+            Line(Point { x: x1, y: y1 }, Point { x, y }) if x + y > limit => x1 + y1 + x + y + bump,
+            Line(_, _) => 0,
+            Dot(Point { x, .. }) => x,
+        }
+    };
+    let clamp = |n: Int| -> Int {
+        match (n, limit) {
+            (small @ 0..=9, _) => small,
+            (_, cap) => cap,
+        }
+    };
+    print_int(measure(0) + clamp(4) + clamp(50));
+
+    // `let ... else` and `while let`.
+    let count_down = |start: Int| -> Int {
+        let Some(step) = o else { return -1; };
+        let mut cur: Option[Int] = Some(start);
+        let mut total = 0;
+        while let Some(k) = cur {
+            total = total + k;
+            cur = if k > step { Some(k - step) } else { None };
+        };
+        total
+    };
+    print_int(count_down(4));
+
+    // An arm binding named like an outer local shadows it; the outer local
+    // is not captured and keeps its value.
+    let g = 100;
+    let shadowed = || -> Int { match o { Some(g) => g, None => 0 } };
+    print_int(shadowed() + g);
+
+    // A task closure that locks a mutex inline and calls module-qualified
+    // functions (`map.insert`, `map.get`).
+    let shared: Arc[Mutex[Int]] = arc_new(new_mutex(20));
+    let worker_shared = arc_clone(shared);
+    let task = spawn_named("adder", || -> Int {
+        let deltas = map.insert(map.new_map(), "delta", 22);
+        let delta = match map.get(deltas, "delta") { Some(d) => d, None => 0 };
+        match arc_get(worker_shared) {
+            Ok(mutex) => match lock(mutex) {
+                Ok(guard) => {
+                    let next = guard.value + delta;
+                    unlock_guard(guard_set(guard, next));
+                    next
+                },
+                Err(_) => -1,
+            },
+            Err(_) => -2,
+        }
+    });
+    let result = match join_value(task) { Ok(v) => v, Err(_) => -3 };
+    print_int(result);
+    0
+}

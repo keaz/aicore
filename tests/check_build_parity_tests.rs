@@ -256,3 +256,49 @@ fn block_bodied_match_arms_with_wrong_types_still_fail_check() {
         );
     }
 }
+
+#[test]
+fn closure_pattern_bindings_and_module_calls_build() {
+    // #506: names bound by `match`, `if let`, `while let` and `let ... else`
+    // inside a closure, and module-qualified calls (`map.size(m)`) inside a
+    // closure, used to pass the checker and fail in codegen with E5031.
+    let cases = [
+        "fn main() -> Int {\n    let o: Option[Int] = Some(1);\n    let f = || -> Int { match o { Some(g) => g, None => 0 } };\n    f() - 1\n}\n",
+        "fn main() -> Int {\n    let o: Option[Int] = Some(1);\n    let f = || -> Int { if let Some(g) = o { g } else { 0 } };\n    f() - 1\n}\n",
+        "fn main() -> Int {\n    let o: Option[(Int, Int)] = Some((1, 2));\n    let f = |n: Int| -> Int {\n        let Some((a, b)) = o else { return 0; };\n        let mut cur: Option[Int] = Some(n);\n        let mut t = a + b;\n        while let Some(k) = cur { t = t + k; cur = if k > 0 { Some(k - 1) } else { None }; };\n        t\n    };\n    f(2)\n}\n",
+        "import std.map;\n\nfn main() -> Int {\n    let m: Map[String, Int] = map.new_map();\n    let f = || -> Int { let m2 = map.insert(m, \"a\", 4); map.size(m2) };\n    f() - 1\n}\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn closure_pattern_bindings_stay_in_their_arm() {
+    // A closure's arm binding is visible only in that arm's guard and body:
+    // using it in another arm or after the `match` is still a check error.
+    let cases = [
+        "fn main() -> Int {\n    let o: Option[Int] = Some(1);\n    let f = || -> Int { match o { Some(g) => g, None => g } };\n    f()\n}\n",
+        "fn main() -> Int {\n    let o: Option[Int] = Some(1);\n    let f = || -> Int { let a = match o { Some(g) => g, None => 0 }; a + g };\n    f()\n}\n",
+        "fn main() -> Int {\n    let o: Option[Int] = Some(1);\n    let f = || -> Int { if let Some(g) = o { 0 } else { g } };\n    f()\n}\n",
+    ];
+    for source in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec!["E1208".to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

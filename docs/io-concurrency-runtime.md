@@ -230,28 +230,11 @@ many a process creates over its life:
 
 ## Arc Usage Pattern
 
-Idiomatic shared mutable state uses `Arc[Mutex[T]]`. Keep the guard handling in named functions and call them from the task closure. Writing the same `match` and `lock` code inline in the closure currently fails in the code generator (`E5031`, closure capture `g`):
+Idiomatic shared mutable state uses `Arc[Mutex[T]]`. The task closure can match on `arc_get` and `lock` inline: names bound by `match` arms and `if let` inside a closure are locals of the closure, not captures, and module-qualified calls such as `map.get` work there too.
 
 ```aic
 import std.concurrent;
 import std.map;
-
-fn increment_guard(g: MutexGuard[Map[String, Int]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
-    let current = match map.get(g.value, "count") { Some(v) => v, None => 0 };
-    let next = map.insert(g.value, "count", current + 1);
-    unlock_guard(guard_set(g, next));
-    1
-}
-
-fn increment_once(shared: Arc[Mutex[Map[String, Int]]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
-    match arc_get(shared) {
-        Ok(mutex) => match lock(mutex) {
-            Ok(g) => increment_guard(g),
-            Err(_) => 0,
-        },
-        Err(_) => 0,
-    }
-}
 
 fn start_counter() -> Task[Int] effects { concurrency, env } capabilities { concurrency, env } {
     let base: Map[String, Int] = map.new_map();
@@ -259,7 +242,20 @@ fn start_counter() -> Task[Int] effects { concurrency, env } capabilities { conc
     let shared: Arc[Mutex[Map[String, Int]]] = arc_new(new_mutex(seeded));
 
     let worker_shared: Arc[Mutex[Map[String, Int]]] = arc_clone(shared);
-    spawn_named("worker", || -> Int { increment_once(worker_shared) })
+    spawn_named("worker", || -> Int {
+        match arc_get(worker_shared) {
+            Ok(mutex) => match lock(mutex) {
+                Ok(g) => {
+                    let current = match map.get(g.value, "count") { Some(v) => v, None => 0 };
+                    let next = map.insert(g.value, "count", current + 1);
+                    unlock_guard(guard_set(g, next));
+                    1
+                },
+                Err(_) => 0,
+            },
+            Err(_) => 0,
+        }
+    })
 }
 ```
 

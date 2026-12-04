@@ -282,7 +282,9 @@ fn collect_bound_names_in_expr(expr: &ir::Expr, out: &mut BTreeSet<String>) {
     }
 }
 
-fn collect_bound_names_in_pattern(pattern: &ir::Pattern, out: &mut BTreeSet<String>) {
+/// Adds every name `pattern` binds: variables, `name @` bindings and the
+/// names inside variant, tuple, struct and or-patterns.
+pub(crate) fn collect_bound_names_in_pattern(pattern: &ir::Pattern, out: &mut BTreeSet<String>) {
     match &pattern.kind {
         ir::PatternKind::Var(name) => {
             out.insert(name.clone());

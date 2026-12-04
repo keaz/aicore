@@ -94,6 +94,7 @@ fn main() -> Int {
 - Binding rules:
   - each variable name may be bound only once per pattern tree (`(a, a)` is `E1252`)
   - bound variable types are derived from the scrutinee and variant payload structure
+  - a binding is visible in its arm's guard and body only, and shadows an outer variable with the same name there; inside a closure it is a local of the closure, not a capture (also for `if let`, `while let` and `let ... else`)
 - Or-pattern rules (`p1 | p2 | ...`):
   - each alternative must bind the same set of variable names (`E1271`)
   - each shared binding name must resolve to compatible types across alternatives (`E1272`)

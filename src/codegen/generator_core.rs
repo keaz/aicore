@@ -8112,9 +8112,9 @@ impl<'a> Generator<'a> {
         let mut captures = Vec::new();
         for (name, is_callee) in capture_names {
             let Some(local) = find_local(&fctx.vars, &name) else {
-                // A callee that is no local names a function (a generic or
-                // std function is not in `fn_sigs` yet); the call resolves
-                // it as usual.
+                // A callee (or callee path root) that is no local names a
+                // function (a generic or std function is not in `fn_sigs`
+                // yet) or a module; the call resolves it as usual.
                 if is_callee {
                     continue;
                 }

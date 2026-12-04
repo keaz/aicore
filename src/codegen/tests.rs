@@ -3122,3 +3122,84 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         );
     }
 }
+
+/// Capture names `collect_closure_captures_block` finds for each closure bound
+/// by a top-level `let` in `main` (marked callee candidates keep their mark).
+fn closure_captures_in_main(src: &str) -> Vec<(String, Vec<String>)> {
+    let (program, d) = parse(src, "test.aic");
+    assert!(d.is_empty(), "{d:#?}");
+    let ir = build(&program.expect("program"));
+    let main = ir
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::ir::Item::Function(func) if func.name == "main" => Some(func),
+            _ => None,
+        })
+        .expect("main");
+    let known_functions = std::collections::BTreeSet::new();
+    main.body
+        .stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            crate::ir::Stmt::Let { name, expr, .. } => match &expr.kind {
+                crate::ir::ExprKind::Closure { params, body, .. } => {
+                    let mut scopes = vec![params
+                        .iter()
+                        .map(|param| param.name.clone())
+                        .collect::<std::collections::BTreeSet<_>>()];
+                    let mut captures = std::collections::BTreeSet::new();
+                    super::collect_closure_captures_block(
+                        body,
+                        &mut scopes,
+                        &mut captures,
+                        &known_functions,
+                    );
+                    Some((name.clone(), captures.into_iter().collect()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn closure_pattern_bindings_are_not_captures() {
+    // #506: names bound by an arm pattern (also from `if let`, nested,
+    // tuple, struct and `@` patterns) are locals of the guard and body. A
+    // binding named like an outer local shadows it, so the outer local is
+    // not captured; a module path root (`map.get`) is only a candidate.
+    let src = r#"
+struct P { x: Int, y: Int }
+fn main() -> Int {
+    let g = 7;
+    let k = 1;
+    let o: Option[Int] = Some(1);
+    let t: Option[(Int, P)] = None;
+    let shadow = || -> Int { match o { Some(g) if g > k => g, Some(g) => g, None => 0 } };
+    let if_let = || -> Int { if let Some(g) = o { g } else { g } };
+    let nested = || -> Int { match t { Some((n, P { x, y: yy })) => n + x + yy, None => k } };
+    let at = |v: Int| -> Int { match v { whole @ 0..=9 => whole, _ => g } };
+    let qualified = || -> Int { map.size(o) };
+    0
+}
+"#;
+    let captures = closure_captures_in_main(src);
+    let expect = |name: &str, names: &[&str]| {
+        let got = captures
+            .iter()
+            .find(|(closure, _)| closure == name)
+            .map(|(_, names)| names.clone())
+            .unwrap_or_else(|| panic!("closure {name} missing"));
+        let want = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(got, want, "captures of {name}");
+    };
+    expect("shadow", &["k", "o"]);
+    // The `else` branch reads the outer `g`; the `then` branch reads the
+    // binding.
+    expect("if_let", &["g", "o"]);
+    expect("nested", &["k", "t"]);
+    expect("at", &["g"]);
+    expect("qualified", &["\u{0}callee:map", "o"]);
+}
