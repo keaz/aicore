@@ -1,6 +1,6 @@
 # LLVM Backend Overview (E5)
 
-This document describes the current native backend contract implemented in `compiler/aic/libs/backend_llvm/src/main.aic`.
+This document describes the current native backend contract implemented by the Rust code generator in `src/codegen/` (runtime C in `src/codegen/runtime/`). The frozen self-host backend `compiler/aic/libs/backend_llvm` is described in [backend-llvm.md](backend-llvm.md).
 
 ## Backend Flow
 
