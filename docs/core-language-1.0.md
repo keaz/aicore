@@ -127,16 +127,16 @@ Backend note:
 - `E1260-E1262`: invalid Result propagation (`?`)
 - `E1263-E1269`: borrow/mutability/assignment discipline
 - `E1270-E1272`: guard/or-pattern correctness
-- `E5023`: guarded match not lowered by backend yet
+- `E5023`: backstop when the backend cannot evaluate a `const` initializer after a clean check (guarded matches are lowered; see [Pattern Matching](reference/pattern-matching.md))
 
 ## Implementation Map
 
 - Parser and grammar: `compiler/aic/libs/lexer/src/main.aic`, `compiler/aic/libs/parser/src/main.aic`, `docs/grammar.ebnf` (frozen source contract: `docs/syntax.md`)
-- AST/IR contracts: `compiler/aic/libs/ast/src/main.aic`, `compiler/aic/libs/ir/src/main.aic`, `compiler/aic/libs/ir/src/main.aic`
-- Canonical printing: `canonical formatting implementation`
-- Type and pattern checks: `compiler/aic/libs/typecheck/src/main.aic`
-- Contract expression cloning/traversal: `compiler/aic/libs/typecheck/src/main.aic`
-- LLVM lowering behavior: `compiler/aic/libs/backend_llvm/src/main.aic`
+- AST/IR contracts: `src/ast.rs`, `src/ir.rs`, `src/ir_builder.rs`
+- Canonical printing: `src/formatter.rs`
+- Type and pattern checks: `src/typecheck.rs`, `src/match_usefulness.rs`
+- Contract expression cloning/traversal: `src/contracts.rs`
+- LLVM lowering behavior: `src/codegen/`
 
 ## Validation Workflow
 
