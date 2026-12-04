@@ -21,7 +21,7 @@ It covers the richer process/environment API set now used by the IO runtime docs
 
 ## `std.proc`
 
-```aic
+```aic fragment
 enum ProcError {
     NotFound,
     PermissionDenied,
@@ -67,7 +67,7 @@ Notes:
 
 ## `std.env`
 
-```aic
+```aic fragment
 enum EnvError {
     NotFound,
     PermissionDenied,
@@ -103,7 +103,7 @@ Notes:
 
 ## `std.path`
 
-```aic
+```aic fragment
 fn join(left: String, right: String) -> String
 fn basename(path: String) -> String
 fn dirname(path: String) -> String

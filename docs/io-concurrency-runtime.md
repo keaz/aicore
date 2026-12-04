@@ -97,7 +97,7 @@ Typechecker compatibility rule: `std.concurrent.spawn`, `spawn_named`, `scope_sp
 enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures.
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
-```aic
+```aic fragment
 fn spawn[T](f: Fn() -> T) -> Task[T] effects { concurrency }
 fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
@@ -230,31 +230,37 @@ many a process creates over its life:
 
 ## Arc Usage Pattern
 
-Idiomatic shared mutable state uses `Arc[Mutex[T]]`:
+Idiomatic shared mutable state uses `Arc[Mutex[T]]`. Keep the guard handling in named functions and call them from the task closure. Writing the same `match` and `lock` code inline in the closure currently fails in the code generator (`E5031`, closure capture `g`):
 
 ```aic
 import std.concurrent;
 import std.map;
 
-let base: Map[String, Int] = map.new_map();
-let seeded = map.insert(base, "count", 0);
-let shared: Arc[Mutex[Map[String, Int]]] = arc_new(new_mutex(seeded));
+fn increment_guard(g: MutexGuard[Map[String, Int]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
+    let current = match map.get(g.value, "count") { Some(v) => v, None => 0 };
+    let next = map.insert(g.value, "count", current + 1);
+    unlock_guard(guard_set(g, next));
+    1
+}
 
-let worker_shared: Arc[Mutex[Map[String, Int]]] = arc_clone(shared);
-let _task: Task[Int] = spawn_named("worker", || -> Int {
-    match arc_get(worker_shared) {
+fn increment_once(shared: Arc[Mutex[Map[String, Int]]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
+    match arc_get(shared) {
         Ok(mutex) => match lock(mutex) {
-            Ok(g) => {
-                let current = match map.get(g.value, "count") { Some(v) => v, None => 0 };
-                let next = map.insert(g.value, "count", current + 1);
-                unlock_guard(guard_set(g, next));
-                1
-            },
+            Ok(g) => increment_guard(g),
             Err(_) => 0,
         },
         Err(_) => 0,
     }
-});
+}
+
+fn start_counter() -> Task[Int] effects { concurrency, env } capabilities { concurrency, env } {
+    let base: Map[String, Int] = map.new_map();
+    let seeded = map.insert(base, "count", 0);
+    let shared: Arc[Mutex[Map[String, Int]]] = arc_new(new_mutex(seeded));
+
+    let worker_shared: Arc[Mutex[Map[String, Int]]] = arc_clone(shared);
+    spawn_named("worker", || -> Int { increment_once(worker_shared) })
+}
 ```
 
 ## Atomic Usage Pattern
@@ -265,21 +271,24 @@ Use atomics for lock-free counters/flags where shared mutable state does not req
 import std.concurrent;
 import std.vec;
 
-let counter = atomic_int(0);
-let mut tasks: Vec[Task[Int]] = vec.new_vec();
-let mut i = 0;
-while i < 10 {
-    tasks = vec.push(tasks, spawn(|| -> Int {
-        let mut j = 0;
-        while j < 1000 {
-            let _old = atomic_add(counter, 1);
-            j = j + 1;
-        };
-        1
-    }));
-    i = i + 1;
-};
-// counter == 10000 after joins
+fn count_in_tasks() -> Vec[Task[Int]] effects { concurrency } capabilities { concurrency } {
+    let counter = atomic_int(0);
+    let mut tasks: Vec[Task[Int]] = vec.new_vec();
+    let mut i = 0;
+    while i < 10 {
+        tasks = vec.push(tasks, spawn(|| -> Int {
+            let mut j = 0;
+            while j < 1000 {
+                let _old = atomic_add(counter, 1);
+                j = j + 1;
+            };
+            1
+        }));
+        i = i + 1;
+    };
+    // counter == 10000 after the caller joins every task
+    tasks
+}
 ```
 
 ## Thread-Local Usage Pattern
@@ -289,18 +298,20 @@ Use `ThreadLocal[T]` when each thread should own an independent copy of state wi
 ```aic
 import std.concurrent;
 
-let init_runs = atomic_int(0);
-let tl = thread_local(|| -> Int {
-    let _old = atomic_add(init_runs, 1);
-    5
-});
+fn thread_local_demo() -> Int effects { concurrency } capabilities { concurrency } {
+    let init_runs = atomic_int(0);
+    let tl = thread_local(|| -> Int {
+        let _old = atomic_add(init_runs, 1);
+        5
+    });
 
-let _task: Task[Int] = spawn(|| -> Int {
-    tl_set(tl, 11);
-    tl_get(tl) // 11 in this worker thread
-});
+    let _task: Task[Int] = spawn(|| -> Int {
+        tl_set(tl, 11);
+        tl_get(tl) // 11 in this worker thread
+    });
 
-let main_value = tl_get(tl); // 5 in main thread
+    tl_get(tl) // 5 in main thread
+}
 ```
 
 Key guarantees:

@@ -6,7 +6,7 @@ Use it for reusable resources like DB client handles, TCP sessions, or expensive
 
 ## API Surface
 
-```aic
+```aic fragment
 enum PoolError {
     MaxSizeReached,
     Timeout,

@@ -7,6 +7,8 @@ This document provides the detailed contract for `std.net`, `std.time`, `std.ran
 ### Types
 
 ```aic
+import std.bytes;
+
 enum NetError {
     NotFound,
     PermissionDenied,
@@ -56,7 +58,7 @@ struct AsyncRuntimePressure {
 
 ### API
 
-```aic
+```aic fragment
 fn tcp_listen(addr: String) -> Result[Int, NetError] effects { net }
 fn tcp_local_addr(handle: Int) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net }
@@ -87,7 +89,7 @@ fn tcp_stream(handle: Int) -> TcpStream
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[UInt32, NetError]
+fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]
 fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
@@ -205,7 +207,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net }
 
 ### API
 
-```aic
+```aic fragment
 fn now_ms() -> Int effects { time }
 fn monotonic_ms() -> Int effects { time }
 fn sleep_ms(ms: Int) -> () effects { time }
@@ -232,7 +234,7 @@ fn sleep_until(deadline_ms: Int) -> () effects { time }
 
 ### API
 
-```aic
+```aic fragment
 enum RandError { InvalidInput, Unavailable, Internal }
 
 // Pseudo-random: fast, seedable, reproducible. Not for secrets.
@@ -306,7 +308,7 @@ struct RetryResult[T] {
 
 ### API
 
-```aic
+```aic fragment
 fn default_retry_config() -> RetryConfig
 fn retry[T](config: RetryConfig, operation: Fn() -> Result[T, String]) -> RetryResult[T] effects { time, rand }
 fn with_timeout[T](timeout_ms: Int, operation: Fn() -> T) -> Result[T, String] effects { time }

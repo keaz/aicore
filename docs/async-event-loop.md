@@ -168,11 +168,16 @@ Language-level bridge:
 Example:
 
 ```aic
-let accepted = await async_accept_submit(listener, 2000);
-let socket = match accepted {
-    Ok(h) => h,
-    Err(err) => 0,
-};
+import std.net;
+
+async fn accept_socket(listener: Int) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let accepted = await async_accept_submit(listener, 2000);
+    let socket = match accepted {
+        Ok(h) => h,
+        Err(err) => 0,
+    };
+    socket
+}
 ```
 
 ## Runtime Architecture

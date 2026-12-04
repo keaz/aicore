@@ -116,7 +116,7 @@ Before (legacy string endpoint API):
 ```aic
 import std.net;
 
-fn connect_legacy(timeout_ms: Int) -> Result[Int, NetError] effects { net } {
+fn connect_legacy(timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } {
     net.tcp_connect("127.0.0.1:8080", timeout_ms)
 }
 ```
@@ -126,11 +126,11 @@ After (typed host/port wrapper API with compatibility bridge retained):
 ```aic
 import std.net;
 
-fn connect_typed(timeout_ms: Int) -> Result[Int, NetError] effects { net } {
+fn connect_typed(timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } {
     net.tcp_connect_host_port("127.0.0.1", 8080u16, timeout_ms)
 }
 
-fn listen_typed() -> Result[Int, NetError] effects { net } {
+fn listen_typed() -> Result[Int, NetError] effects { net } capabilities { net } {
     net.tcp_listen_host_port("0.0.0.0", 8080u16)
 }
 ```
@@ -151,11 +151,11 @@ import std.buffer;
 
 fn main() -> Int {
     let buf = new_buffer(16);
-    let _ = buf_write_u32_be(buf, 512u32);
+    let _w = buf_write_u32_be(buf, 512u32);
     let cursor = buf_position(buf);        // Int cursor surface
-    let _ = buf_seek(buf, cursor);         // Int offset contract
+    let _s = buf_seek(buf, cursor);        // Int offset contract
     let remaining = buf_remaining(buf);    // Int count contract
-    let _ = buf_read_bytes(buf, remaining);
+    let _r = buf_read_bytes(buf, remaining);
     0
 }
 ```
@@ -177,12 +177,12 @@ fn main() -> Int {
         Ok(value) => value,
         Err(_) => return -1,
     };
-    let _ = buf_write_u32_be(buf, 512u32);
-    let _ = buf_patch_u32_be(buf, 0, 1024u32); // patch offsets remain Int-compatible
+    let _w = buf_write_u32_be(buf, 512u32);
+    let _p = buf_patch_u32_be(buf, 0, 1024u32); // patch offsets remain Int-compatible
     let cursor = read_u32_or(buf_position_u32(buf), 0u32);
-    let _ = buf_seek_u32(buf, cursor);
+    let _s = buf_seek_u32(buf, cursor);
     let remaining = read_u32_or(buf_remaining_u32(buf), 0u32);
-    let _ = buf_read_bytes_u32(buf, remaining);
+    let _r = buf_read_bytes_u32(buf, remaining);
     0
 }
 ```
@@ -197,16 +197,18 @@ Wave 5B conversion policy notes:
 
 ## Bytes API migration (`std.bytes`)
 
-Before:
+Before (rejected today with `E1214`, because `from_byte_values` takes `Vec[UInt8]`):
 
-```aic
+```aic error=E1214
 import std.bytes;
 import std.vec;
 
-let mut raw: Vec[Int] = vec.new_vec();
-raw = vec.push(raw, 65);
-raw = vec.push(raw, 66);
-let payload = bytes.from_byte_values(raw);
+fn legacy_payload() -> Result[Bytes, BytesError] {
+    let mut raw: Vec[Int] = vec.new_vec();
+    raw = vec.push(raw, 65);
+    raw = vec.push(raw, 66);
+    bytes.from_byte_values(raw)
+}
 ```
 
 After:
@@ -215,10 +217,12 @@ After:
 import std.bytes;
 import std.vec;
 
-let mut raw: Vec[UInt8] = vec.new_vec();
-raw = vec.push(raw, 65u8);
-raw = vec.push(raw, 66u8);
-let payload = bytes.from_byte_values(raw);
+fn typed_payload() -> Result[Bytes, BytesError] {
+    let mut raw: Vec[UInt8] = vec.new_vec();
+    raw = vec.push(raw, 65u8);
+    raw = vec.push(raw, 66u8);
+    bytes.from_byte_values(raw)
+}
 ```
 
 Also updated:
@@ -231,15 +235,15 @@ Also updated:
 
 Scenario: process emits a one-byte status code in stdout.
 
-Before:
+Before (this form no longer builds, because `to_byte_values` returns `Vec[UInt8]`):
 
-```aic
+```aic fragment
 import std.proc;
 import std.bytes;
 import std.string;
 import std.vec;
 
-fn status_code(out: ProcOutput) -> Int {
+fn status_code(out: ProcResult) -> Int {
     let payload = string_to_bytes(out.stdout);
     let values: Vec[Int] = bytes.to_byte_values(payload);
     match vec.get(values, 0) {
@@ -256,7 +260,7 @@ import std.proc;
 import std.bytes;
 import std.string;
 
-fn status_code(out: ProcOutput) -> Int {
+fn status_code(out: ProcResult) -> Int {
     let payload = string_to_bytes(out.stdout);
     match bytes.byte_at(payload, 0) {
         Ok(code) => if code == 1u8 { 1 } else { 0 },

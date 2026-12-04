@@ -9,7 +9,7 @@ For the focused DT stack guides (regex/json/serde/url/http/datetime + cookbook),
 
 ## Regex module surface
 
-```aic
+```aic fragment
 module std.regex;
 
 enum RegexError {
@@ -92,7 +92,7 @@ This section documents the derive-like ADT JSON support added for `[DT-T3] Serde
 
 ### Public APIs
 
-```aic
+```aic fragment
 fn encode[T](value: T) -> Result[JsonValue, JsonError]
 fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]
 fn schema[T](marker: Option[T]) -> Result[String, JsonError]

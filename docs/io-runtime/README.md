@@ -78,11 +78,11 @@ import std.fs;
 import std.path;
 import std.env;
 
-fn main() -> Int effects { io, fs, env } {
+fn main() -> Int effects { io, fs, env } capabilities { io, fs, env } {
     let cwd_path = cwd();
-    let _ = cwd_path;
+    let _cwd = cwd_path;
     let out_path = join(".", "out.txt");
-    write_text(out_path, "ok");
+    let _written = write_text(out_path, "ok");
     print_int(42);
     0
 }
@@ -94,7 +94,7 @@ fn main() -> Int effects { io, fs, env } {
 import std.http_server;
 import std.router;
 
-fn main() -> Int effects { net } {
+fn main() -> Int effects { net } capabilities { net } {
     let router0 = match new_router() {
         Ok(value) => value,
         Err(_) => return 1,
@@ -104,8 +104,8 @@ fn main() -> Int effects { net } {
         Err(_) => return 1,
     };
     let response = text_response(200, "ok");
-    let _ = router1;
-    let _ = response;
+    let _router = router1;
+    let _response = response;
     0
 }
 ```
@@ -116,9 +116,9 @@ fn main() -> Int effects { net } {
 import std.io;
 import std.net;
 
-fn main() -> Int effects { io, net } {
+fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = tcp_listen("127.0.0.1:0");
-    let _ = listener;
+    let _listener = listener;
     print_int(42);
     0
 }

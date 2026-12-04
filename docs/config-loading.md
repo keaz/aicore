@@ -30,7 +30,7 @@ enum ConfigError {
 
 ## API Surface
 
-```aic
+```aic fragment
 fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs }
 fn load_env_prefix(prefix: String) -> Map[String, String] effects { env }
 fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String

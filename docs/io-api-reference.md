@@ -76,14 +76,18 @@ The backend maps runtime status codes to typed error enums in `compiler/aic/libs
 
 ## `std.io`
 
-```aic
+```aic fragment
 enum IoError {
     EndOfInput,
     InvalidInput,
     Io,
 }
 
-type IoErrorContext = ErrorContext[IoError]
+struct IoErrorContext {
+    error: IoError,
+    context: String,
+    chain: String,
+}
 
 fn print_int(x: Int) -> () effects { io }
 fn print_str(x: String) -> () effects { io }
@@ -111,7 +115,7 @@ fn from_fs_error_with_context(err: FsError, context: String) -> IoErrorContext
 fn from_net_error_with_context(err: NetError, context: String) -> IoErrorContext
 fn from_proc_error_with_context(err: ProcError, context: String) -> IoErrorContext
 fn from_env_error_with_context(err: EnvError, context: String) -> IoErrorContext
-fn io_error(ctx: IoErrorContext) -> IoError
+fn io_error(context: IoErrorContext) -> IoError
 ```
 
 Notes:
@@ -125,7 +129,7 @@ Notes:
 
 ## `std.error_context`
 
-```aic
+```aic fragment
 struct ErrorContext[E] {
     error: E,
     context: String,
@@ -143,12 +147,14 @@ fn error_chain[E](ctx: ErrorContext[E]) -> String
 
 ## `std.fs`
 
-```aic
+```aic fragment
 enum FsError {
     NotFound,
     PermissionDenied,
     AlreadyExists,
     InvalidInput,
+    Timeout,
+    Cancelled,
     Io,
 }
 
@@ -173,9 +179,9 @@ fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs }
 fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs }
 fn temp_file(prefix: String) -> Result[String, FsError] effects { fs }
 fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs }
-fn read_bytes(path: String) -> Result[String, FsError] effects { fs }
-fn write_bytes(path: String, content: String) -> Result[Bool, FsError] effects { fs }
-fn append_bytes(path: String, content: String) -> Result[Bool, FsError] effects { fs }
+fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs }
+fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }
+fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }
 fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs }
 fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs }
 fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs }
@@ -206,7 +212,7 @@ Notes:
 
 ## `std.env`
 
-```aic
+```aic fragment
 enum EnvError {
     NotFound,
     PermissionDenied,
@@ -245,7 +251,7 @@ Notes:
 
 These modules are part of the current IO-adjacent surface and are used by server startup, request dispatch, and configuration loading flows.
 
-```aic
+```aic fragment
 // std.http_server
 fn listen(addr: String) -> Result[Int, ServerError] effects { net }
 fn accept(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net }
@@ -278,7 +284,7 @@ Notes:
 
 ## `std.set`
 
-```aic
+```aic fragment
 struct Set[T] {
     items: Map[T, Int],
 }
@@ -303,7 +309,7 @@ Notes:
 
 ## `std.log`
 
-```aic
+```aic fragment
 enum LogLevel {
     Debug,
     Info,
@@ -328,7 +334,7 @@ Notes:
 
 ## `std.path`
 
-```aic
+```aic fragment
 fn join(left: String, right: String) -> String
 fn basename(path: String) -> String
 fn dirname(path: String) -> String
@@ -343,7 +349,7 @@ Notes:
 
 ## `std.proc`
 
-```aic
+```aic fragment
 enum ProcError {
     NotFound,
     PermissionDenied,
@@ -393,7 +399,7 @@ Notes:
 
 ## `std.signal`
 
-```aic
+```aic fragment
 enum Signal {
     SigInt,
     SigTerm,
@@ -420,7 +426,7 @@ Notes:
 
 ## `std.net`
 
-```aic
+```aic fragment
 enum NetError {
     NotFound,
     PermissionDenied,
@@ -468,10 +474,10 @@ struct AsyncRuntimePressure {
 }
 
 struct AsyncRuntimePressureU32 {
-    active_ops: UInt32,
-    queue_depth: UInt32,
-    op_limit: UInt32,
-    queue_limit: UInt32,
+    active_ops: QueueDepthU32,
+    queue_depth: QueueDepthU32,
+    op_limit: RuntimeLimitU32,
+    queue_limit: RuntimeLimitU32,
 }
 
 fn tcp_listen(addr: String) -> Result[Int, NetError] effects { net }
@@ -481,7 +487,7 @@ fn tcp_connect(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects {
 fn tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_send_timeout(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_recv_u32(handle: Int, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
+fn tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
 fn tcp_close(handle: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }
 fn tcp_get_nodelay(handle: Int) -> Result[Bool, NetError] effects { net }
@@ -504,27 +510,27 @@ fn tcp_shutdown(handle: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_shutdown_read(handle: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_shutdown_write(handle: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_set_send_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_send_buffer_size_u32(handle: Int, size_bytes: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_set_send_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_get_send_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[UInt32, NetError] effects { net }
+fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }
 fn tcp_set_recv_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_recv_buffer_size_u32(handle: Int, size_bytes: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_set_recv_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_get_recv_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[UInt32, NetError] effects { net }
+fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }
 fn tcp_stream(handle: Int) -> TcpStream
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_stream_recv_u32(stream: TcpStream, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[UInt32, NetError]
+fn tcp_stream_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
+fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]
 fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
-fn tcp_stream_recv_exact_deadline_u32(stream: TcpStream, expected_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_stream_recv_exact_deadline_u32(stream: TcpStream, expected_bytes: ByteCountU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
-fn tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
-fn tcp_stream_recv_framed_deadline_u32(stream: TcpStream, max_frame_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_stream_recv_framed_deadline_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
-fn tcp_stream_recv_framed_u32(stream: TcpStream, max_frame_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
+fn tcp_stream_recv_framed_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }
 fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }
@@ -547,17 +553,17 @@ fn tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { ne
 fn tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_stream_set_send_buffer_size_u32(stream: TcpStream, size_bytes: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_stream_set_send_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
-fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }
+fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
 fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
-fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }
+fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
 fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
 fn async_tcp_send_submit(handle: Int, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
 fn async_tcp_recv_submit(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
-fn async_tcp_recv_submit_u32(handle: Int, max_bytes: UInt32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
+fn async_tcp_recv_submit_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
 fn async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
 fn async_cancel_int(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency }
@@ -578,12 +584,12 @@ fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency }
 fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_tcp_send(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
-fn async_tcp_recv_u32(handle: Int, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
+fn async_tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
 fn udp_bind(addr: String) -> Result[Int, NetError] effects { net }
 fn udp_local_addr(handle: Int) -> Result[String, NetError] effects { net }
 fn udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn udp_recv_from(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
-fn udp_recv_from_u32(handle: Int, max_bytes: UInt32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
+fn udp_recv_from_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
 fn udp_close(handle: Int) -> Result[Bool, NetError] effects { net }
 fn dns_lookup(host: String) -> Result[String, NetError] effects { net }
 fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }
@@ -662,7 +668,7 @@ Notes:
 
 ## `std.tls`
 
-```aic
+```aic fragment
 enum TlsError {
     HandshakeFailed,
     CertificateInvalid,
@@ -699,7 +705,7 @@ struct TlsAsyncStringSelection {
 
 struct TlsAsyncIntSelectionU32 {
     index: UInt32,
-    value: UInt32,
+    value: TlsByteCountU32,
 }
 
 struct TlsAsyncStringSelectionU32 {
@@ -727,12 +733,12 @@ fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effec
 fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }
 fn tls_send_bytes_timeout(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net }
 fn tls_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }
-fn tls_recv_u32(stream: TlsStream, max_bytes: UInt32, timeout_ms: Int) -> Result[String, TlsError] effects { net }
+fn tls_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[String, TlsError] effects { net }
 fn tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }
-fn tls_recv_bytes_u32(stream: TlsStream, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }
+fn tls_recv_bytes_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }
 fn tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[AsyncIntOp, TlsError] effects { net, concurrency }
 fn tls_async_recv_submit(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }
-fn tls_async_recv_submit_u32(stream: TlsStream, max_bytes: UInt32, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }
+fn tls_async_recv_submit_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }
 fn tls_async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }
 fn tls_async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
 fn tls_async_cancel_int(op: AsyncIntOp) -> Result[Bool, TlsError] effects { net, concurrency }
@@ -751,28 +757,28 @@ fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effect
 fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency }
 fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }
 fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
-fn tls_async_recv_u32(stream: TlsStream, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
+fn tls_async_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
 fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency }
-fn tls_frame_len_be_u32(header: Bytes) -> Result[UInt32, TlsError]
+fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]
 fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
-fn tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
-fn tls_recv_exact_u32(stream: TlsStream, expected_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
-fn tls_recv_framed_deadline_u32(stream: TlsStream, max_frame_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_framed_deadline_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
-fn tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
+fn tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
 fn byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }
-fn byte_stream_recv_u32(stream: ByteStream, max_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }
+fn byte_stream_recv_u32(stream: ByteStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }
 fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
-fn byte_stream_recv_exact_deadline_u32(stream: ByteStream, expected_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
+fn byte_stream_recv_exact_deadline_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
-fn byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
+fn byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
-fn byte_stream_recv_framed_deadline_u32(stream: ByteStream, max_frame_bytes: UInt32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
+fn byte_stream_recv_framed_deadline_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
-fn byte_stream_recv_framed_u32(stream: ByteStream, max_frame_bytes: UInt32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
+fn byte_stream_recv_framed_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }
 fn byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ByteStreamError] effects { net }
 fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net }
 fn tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }
@@ -828,7 +834,7 @@ Notes:
 
 ## `std.secure_errors`
 
-```aic
+```aic fragment
 struct SecureErrorInfo {
     module_name: String,
     code: String,
@@ -858,7 +864,7 @@ Notes:
 
 ## `std.time`
 
-```aic
+```aic fragment
 enum TimeError {
     InvalidFormat,
     InvalidDate,
@@ -901,7 +907,7 @@ Notes:
 
 ## `std.rand`
 
-```aic
+```aic fragment
 fn seed(seed_value: Int) -> () effects { rand }
 fn random_int() -> Int effects { rand }
 fn random_bool() -> Bool effects { rand }
@@ -923,7 +929,7 @@ Notes:
 
 ## `std.retry`
 
-```aic
+```aic fragment
 struct RetryConfig {
     max_attempts: Int,
     initial_backoff_ms: Int,
@@ -954,7 +960,7 @@ Notes:
 
 ## `std.pool`
 
-```aic
+```aic fragment
 enum PoolError {
     MaxSizeReached,
     Timeout,
@@ -1015,7 +1021,7 @@ Notes:
 
 ## `std.buffer`
 
-```aic
+```aic fragment
 enum BufferError {
     Underflow,
     Overflow,
@@ -1118,7 +1124,7 @@ Notes:
 
 ## `std.crypto`
 
-```aic
+```aic fragment
 enum CryptoError {
     InvalidInput,
     UnsupportedAlgorithm,

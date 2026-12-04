@@ -24,6 +24,8 @@ enum FsError {
     PermissionDenied,
     AlreadyExists,
     InvalidInput,
+    Timeout,
+    Cancelled,
     Io,
 }
 
@@ -44,9 +46,11 @@ Runtime maps host errors to `FsError` as follows:
 - `InvalidInput`: invalid path/input (`EINVAL`, empty path)
 - `Io`: any other IO failure
 
+`Timeout` and `Cancelled` are only produced by the async filesystem submit/wait/control APIs. The synchronous APIs return the other five variants.
+
 ## API Surface
 
-```aic
+```aic fragment
 fn exists(path: String) -> Bool effects { fs }
 fn read_text(path: String) -> Result[String, FsError] effects { fs }
 fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }
@@ -72,13 +76,13 @@ Notes:
 
 ## Effect Enforcement
 
-Pure functions cannot call `std.fs` APIs.
+Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability.
 
-```aic
+```aic error=E2001,E2009
 import std.fs;
 
 fn invalid() -> Int {
-    let _ = read_text("foo.txt"); // E2001
+    let _r = read_text("foo.txt"); // E2001
     0
 }
 ```
@@ -88,7 +92,7 @@ Valid usage:
 ```aic
 import std.fs;
 
-fn load() -> Int effects { fs } {
+fn load() -> Int effects { fs } capabilities { fs } {
     match read_text("foo.txt") {
         Ok(_) => 1,
         Err(_) => 0,

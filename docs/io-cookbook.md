@@ -10,7 +10,7 @@ Use `std.io` read APIs and branch on `IoError` instead of panicking.
 ```aic
 import std.io;
 
-fn read_name() -> String effects { io } {
+fn read_name() -> String effects { io } capabilities { io } {
     match prompt("Name: ") {
         Ok(value) => value,
         Err(EndOfInput) => "guest",
@@ -36,11 +36,11 @@ fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
     }
 }
 
-fn process() -> Int effects { fs } {
+fn process() -> Int effects { fs } capabilities { fs } {
     let reader = unwrap_handle(open_read("in.txt"));
     let first = file_read_line(reader);
-    let _ = first;
-    let _ = file_close(reader);
+    let _line = first;
+    let _closed = file_close(reader);
     0
 }
 ```
@@ -57,7 +57,7 @@ Use `std.io.stream_copy` when you want to move bytes between a reader and writer
 ```aic
 import std.io;
 
-fn relay(reader: Reader, writer: Writer) -> Int effects { io } {
+fn relay(reader: Reader, writer: Writer) -> Int effects { io } capabilities { io } {
     match stream_copy(reader, writer) {
         Ok(count) => count,
         Err(_) => 0,
@@ -75,8 +75,8 @@ Use stdout for user-facing status, stderr for operator diagnostics, and `std.fs`
 import std.io;
 import std.fs;
 
-fn log_once(path: String) -> Int effects { io, fs } {
-    let _ = append_text(path, "INFO startup\n");
+fn log_once(path: String) -> Int effects { io, fs } capabilities { io, fs } {
+    let _appended = append_text(path, "INFO startup\n");
     println_str("INFO startup");
     eprint_str("WARN startup");
     flush_stdout();
@@ -94,7 +94,7 @@ Use `std.env.get` for optional values and keep defaults local.
 ```aic
 import std.env;
 
-fn config_token() -> String effects { env } {
+fn config_token() -> String effects { env } capabilities { env } {
     match get("AIC_TOKEN") {
         Ok(value) => value,
         Err(NotFound) => "default-token",
@@ -113,7 +113,7 @@ Use `run`/`pipe` for short commands, and `run_with` when cwd/env/stdin must be c
 import std.proc;
 import std.vec;
 
-fn pipeline_demo() -> Result[ProcOutput, ProcError] effects { proc, env } {
+fn pipeline_demo() -> Result[ProcResult, ProcError] effects { proc, env } capabilities { proc, env } {
     let mut stages: Vec[String] = vec.vec_of("printf 'hello'");
     stages = vec.push(stages, "cat");
     pipe_chain(stages)
@@ -150,22 +150,28 @@ fn frame() -> Result[ByteBuffer, BufferError] {
     match new_growable_buffer(32, 512) {
         Err(err) => Err(err),
         Ok(buf) => {
-            let write_len = buf_write_i32_be(buf, 0);
-            let write_kind = buf_write_u8(buf, 1);
+            let write_len = buf_write_i32_be(buf, 0i32);
+            let write_kind = buf_write_u8(buf, 1u8);
             let write_tag = buf_write_cstring(buf, "msg");
-            let end = buf_position(buf);
+            let end: UInt32 = match buf_position_u32(buf) {
+                Ok(value) => value,
+                Err(_) => 0u32,
+            };
             let patch_len = buf_patch_u32_be(buf, 0, end);
             let _a = write_len;
             let _b = write_kind;
             let _c = write_tag;
             let _d = patch_len;
-            Ok(buf)
+            let framed: Result[ByteBuffer, BufferError] = Ok(buf);
+            framed
         }
     }
 }
 ```
 
 Reference: `examples/data/binary_protocol.aic`.
+
+`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`. The `0i32` and `1u8` suffixes give the fixed-width values that `buf_write_i32_be` and `buf_write_u8` expect. The `framed` binding has a type annotation because the code generator cannot yet infer the type of a bare `Ok(buf)` at the end of a `match` arm that has `let` statements (`E5016`).
 
 Use `buf_close` when a frame buffer is no longer needed in long-lived workers to release memory eagerly.
 
@@ -198,7 +204,7 @@ When cross-platform behavior differs, branch on typed errors.
 ```aic
 import std.net;
 
-fn connect_or_skip(addr: String) -> Int effects { net } {
+fn connect_or_skip(addr: String) -> Int effects { net } capabilities { net } {
     match tcp_connect(addr, 500) {
         Ok(_) => 1,
         Err(Io) => 0,
@@ -222,9 +228,9 @@ import std.http_server;
 import std.router;
 import std.config;
 
-fn ready() -> Int effects { net, fs, env } {
+fn ready() -> Int effects { net, fs, env } capabilities { net, fs, env } {
     let cfg = load_env_prefix("APP_");
-    let _ = cfg;
+    let _cfg = cfg;
     let router0 = match new_router() {
         Ok(value) => value,
         Err(_) => return 0,
@@ -234,8 +240,8 @@ fn ready() -> Int effects { net, fs, env } {
         Err(_) => return 0,
     };
     let response = text_response(200, "ready");
-    let _ = router1;
-    let _ = response;
+    let _router = router1;
+    let _response = response;
     1
 }
 ```
@@ -250,7 +256,7 @@ Use `std.tls` for encrypted transport and branch on `TlsError` for deterministic
 import std.tls;
 import std.bytes;
 
-fn tls_connected(stream: TlsStream) -> Int effects { net } {
+fn tls_connected(stream: TlsStream) -> Int effects { net } capabilities { net } {
     let sent = tls_send_bytes(stream, bytes.from_string("HEAD / HTTP/1.0\n\n"));
     let recv = tls_recv_bytes(stream, 256, 3000);
     let closed = tls_close(stream);
@@ -260,7 +266,7 @@ fn tls_connected(stream: TlsStream) -> Int effects { net } {
     1
 }
 
-fn tls_probe(addr: String, host: String) -> Int effects { net } {
+fn tls_probe(addr: String, host: String) -> Int effects { net } capabilities { net } {
     let cfg = unsafe_insecure_tls_config(Some(host));
     match tls_connect_addr(addr, cfg, 3000) {
         Ok(stream) => tls_connected(stream),

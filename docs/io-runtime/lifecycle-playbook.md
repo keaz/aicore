@@ -40,29 +40,56 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 ### Template: process fallback
 
 ```aic
-match run("cmd") {
-    Ok(out) => out,
-    Err(_) => ProcOutput { status: 1, stdout: "", stderr: "" },
+import std.proc;
+
+fn run_or_fallback() -> ProcResult effects { proc, env } capabilities { proc, env } {
+    match run("cmd") {
+        Ok(out) => out,
+        Err(_) => ProcResult { status: 1, stdout: "", stderr: "" },
+    }
 }
 ```
 
 ### Template: network timeout policy
 
 ```aic
-match tcp_recv(conn, 4096, 1000) {
-    Ok(payload) => payload,
-    Err(err) => match err {
-        Timeout => Bytes { data: "" },
-        _ => Bytes { data: "" },
-    },
+import std.bytes;
+import std.net;
+
+fn recv_or_empty(conn: Int) -> Bytes effects { net } capabilities { net } {
+    match tcp_recv(conn, 4096, 1000) {
+        Ok(payload) => payload,
+        Err(err) => match err {
+            Timeout => Bytes { data: "" },
+            _ => Bytes { data: "" },
+        },
+    }
 }
 ```
 
 ### Template: cooperative task cancellation
 
 ```aic
-let cancelled = cancel_task(task);
-let _joined = join_task(task);
+import std.concurrent;
+
+fn stop_task(task: Task[Int]) -> Bool effects { concurrency } capabilities { concurrency } {
+    match cancel_task(task) {
+        Ok(done) => done,
+        Err(_) => false,
+    }
+}
+```
+
+`cancel_task` is terminal for the task handle. Joining the same task afterwards is rejected at compile time with `E2006`:
+
+```aic error=E2006
+import std.concurrent;
+
+fn stop_and_join(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let _cancelled = cancel_task(task);
+    let _joined = join_task(task);
+    ()
+}
 ```
 
 ## Performance Constraints (Current Runtime)

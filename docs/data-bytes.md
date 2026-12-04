@@ -45,14 +45,18 @@ Boundary example:
 import std.bytes;
 import std.vec;
 
-let mut raw: Vec[UInt8] = vec.new_vec();
-raw = vec.push(raw, 0);
-raw = vec.push(raw, 255);
-let payload = match bytes.from_byte_values(raw) {
-  Ok(v) => v,
-  Err(_) => bytes.empty(),
-};
+fn boundary_payload() -> Bytes {
+  let mut raw: Vec[UInt8] = vec.new_vec();
+  raw = vec.push(raw, 0u8);
+  raw = vec.push(raw, 255u8);
+  match bytes.from_byte_values(raw) {
+    Ok(v) => v,
+    Err(_) => bytes.empty(),
+  }
+}
 ```
+
+Push `UInt8` literals with the `u8` suffix (`255u8`). A plain literal is typed as `Int` by the code generator and the build fails with `E5007`.
 
 ## Filesystem byte APIs
 

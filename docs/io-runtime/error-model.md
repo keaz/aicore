@@ -86,12 +86,12 @@ Use deterministic jittered retries with `std.time` + `std.rand`.
 import std.time;
 import std.rand;
 
-fn next_delay(base: Int, attempt: Int) -> Int effects { rand } {
+fn next_delay(base: Int, attempt: Int) -> Int effects { rand } capabilities { rand } {
     let jitter = random_range(0, 5);
     base + attempt * 5 + jitter
 }
 
-fn wait_retry(base: Int, attempt: Int) -> () effects { time, rand } {
+fn wait_retry(base: Int, attempt: Int) -> () effects { time, rand } capabilities { time, rand } {
     sleep_ms(next_delay(base, attempt));
     ()
 }
