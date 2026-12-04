@@ -16555,6 +16555,93 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// `line:column` (1-based) of the first `needle` in `src`, as a panic
+/// message prints its location.
+fn source_location(src: &str, needle: &str) -> String {
+    let offset = src
+        .find(needle)
+        .unwrap_or_else(|| panic!("`{needle}` not in source"));
+    let before = &src[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("{line}:{column}")
+}
+
+/// Asserts that running `src` panics with a `kind` contract violation of
+/// `owner`, reported at the clause `clause`.
+fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
+    let (code, _stdout, stderr) = compile_and_run(src);
+    assert_ne!(code, 0, "src={src}\nstderr={stderr}");
+    let expected = format!(
+        "AICore panic at {}: contract_violation{{kind:{kind},owner:{owner}}}",
+        source_location(src, clause)
+    );
+    assert!(
+        stderr.contains(&expected),
+        "expected `{expected}`\nsrc={src}\nstderr={stderr}"
+    );
+}
+
+/// Repeated `requires` clauses (CORR-T14, #504): every clause is checked in
+/// source order, and a violation panics at the clause that failed.
+#[test]
+fn exec_repeated_requires_clauses_are_all_checked() {
+    let program = |call: &str| {
+        format!(
+            "\nfn f(x: Int) -> Int requires x > 0 requires x < 10 {{ x }}\nfn main() -> Int {{ {call} }}\n"
+        )
+    };
+    // The issue's program: only the first clause is false.
+    assert_contract_panic_at(&program("f(-5) + 5"), "requires", "f", "x > 0");
+    assert_contract_panic_at(&program("f(50) - 50"), "requires", "f", "x < 10");
+    let (code, _stdout, stderr) = compile_and_run(&program("f(5) - 5"));
+    assert_eq!(code, 0, "stderr={stderr}");
+}
+
+#[test]
+fn exec_repeated_ensures_clauses_are_all_checked() {
+    let program = |call: &str| {
+        format!(
+            "\nfn g(x: Int) -> Int ensures result > 0 ensures result < 100 {{\n    if x == 7 {{ return x; }} else {{ () }};\n    x\n}}\nfn main() -> Int {{ {call} }}\n"
+        )
+    };
+    assert_contract_panic_at(&program("g(-1) + 1"), "ensures", "g", "result > 0");
+    assert_contract_panic_at(&program("g(500) - 500"), "ensures", "g", "result < 100");
+    let (code, _stdout, stderr) = compile_and_run(&program("g(7) + g(3) - 10"));
+    assert_eq!(code, 0, "stderr={stderr}");
+}
+
+#[test]
+fn exec_repeated_method_contract_clauses_are_all_checked() {
+    let program = |call: &str| {
+        format!(
+            r#"
+import std.io;
+struct Counter {{ value: Int }}
+impl Counter {{
+    fn add(self: Counter, n: Int) -> Int requires n > -100 requires n < 10 ensures result >= 0 ensures result < 5 {{
+        self.value + n
+    }}
+}}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    let c = Counter {{ value: 1 }};
+    print_int(c.add(2));
+    print_int({call});
+    0
+}}
+"#
+        )
+    };
+    let owner = "Counter::add";
+    assert_contract_panic_at(&program("c.add(-200)"), "requires", owner, "n > -100");
+    assert_contract_panic_at(&program("c.add(20)"), "requires", owner, "n < 10");
+    assert_contract_panic_at(&program("c.add(-50)"), "ensures", owner, "result >= 0");
+    assert_contract_panic_at(&program("c.add(8)"), "ensures", owner, "result < 5");
+    let (code, stdout, stderr) = compile_and_run(&program("c.add(0)"));
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "3\n1\n");
+}
+
 #[test]
 fn exec_struct_invariant_is_enforced_for_literals_inside_methods() {
     let src = r#"

@@ -2738,6 +2738,211 @@ fn unit_contract_static_false() {
     assert!(diags.iter().any(|d| d.code == "E4001"));
 }
 
+/// Repeated contract clauses (CORR-T14, #504): every clause is kept.
+const REPEATED_CONTRACTS_SRC: &str = r#"fn f(x: Int, y: Int) -> Int requires x > 0 || y > 0 ensures result >= 0 requires x < 10 && y < 10 requires x != y ensures result < 20 {
+    x + y
+}
+
+struct Counter {
+    value: Int,
+}
+
+impl Counter {
+    fn add(self, n: Int) -> Int requires n > 0 requires n < 10 ensures result > self.value ensures result < 1000 {
+        self.value + n
+    }
+}
+
+fn single(x: Int) -> Int requires x > 0 && x < 5 {
+    x
+}
+
+fn none(x: Int) -> Int {
+    x
+}
+"#;
+
+fn ast_function<'a>(program: &'a aicore::ast::Program, name: &str) -> &'a aicore::ast::Function {
+    program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            aicore::ast::Item::Function(func) if func.name == name => Some(func),
+            aicore::ast::Item::Impl(impl_def) => {
+                impl_def.methods.iter().find(|method| method.name == name)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing function {name}"))
+}
+
+fn clause_texts<'a>(source: &'a str, clauses: &[&aicore::ast::Expr]) -> Vec<&'a str> {
+    clauses
+        .iter()
+        .map(|clause| &source[clause.span.start..clause.span.end])
+        .collect()
+}
+
+#[test]
+fn unit_parse_keeps_every_repeated_contract_clause_in_source_order() {
+    let (program, diags) = parse(REPEATED_CONTRACTS_SRC, "unit.aic");
+    assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
+    let program = program.expect("program");
+
+    let f = ast_function(&program, "f");
+    assert_eq!(f.requires_clause_count, 3);
+    assert_eq!(f.ensures_clause_count, 2);
+    assert_eq!(
+        clause_texts(REPEATED_CONTRACTS_SRC, &f.requires_clauses()),
+        vec!["x > 0 || y > 0", "x < 10 && y < 10", "x != y"]
+    );
+    assert_eq!(
+        clause_texts(REPEATED_CONTRACTS_SRC, &f.ensures_clauses()),
+        vec!["result >= 0", "result < 20"]
+    );
+    // The folded contract is one `&&` chain, so every consumer that reads
+    // `requires` as a whole sees all three clauses.
+    match &f.requires.as_ref().expect("requires").kind {
+        aicore::ast::ExprKind::Binary {
+            op: aicore::ast::BinOp::And,
+            lhs,
+            rhs,
+        } => {
+            assert_eq!(
+                &REPEATED_CONTRACTS_SRC[rhs.span.start..rhs.span.end],
+                "x != y"
+            );
+            assert!(matches!(
+                lhs.kind,
+                aicore::ast::ExprKind::Binary {
+                    op: aicore::ast::BinOp::And,
+                    ..
+                }
+            ));
+        }
+        other => panic!("expected folded `&&`, got {other:?}"),
+    }
+
+    let add = ast_function(&program, "add");
+    assert_eq!(
+        clause_texts(REPEATED_CONTRACTS_SRC, &add.requires_clauses()),
+        vec!["n > 0", "n < 10"]
+    );
+    assert_eq!(
+        clause_texts(REPEATED_CONTRACTS_SRC, &add.ensures_clauses()),
+        vec!["result > self.value", "result < 1000"]
+    );
+
+    // One written clause stays whole, even when it is an `&&` itself.
+    let single = ast_function(&program, "single");
+    assert_eq!(single.requires_clause_count, 1);
+    assert_eq!(
+        clause_texts(REPEATED_CONTRACTS_SRC, &single.requires_clauses()),
+        vec!["x > 0 && x < 5"]
+    );
+    assert!(single.ensures_clauses().is_empty());
+    let none = ast_function(&program, "none");
+    assert_eq!(none.requires_clause_count, 0);
+    assert!(none.requires_clauses().is_empty());
+
+    // A count larger than the chain (a tool replaced the contract) stops at
+    // the chain's end instead of splitting inside a clause.
+    let whole = single.requires.as_ref().expect("requires");
+    assert_eq!(
+        clause_texts(
+            REPEATED_CONTRACTS_SRC,
+            &aicore::ast::contract_clauses(whole, 7)
+        ),
+        vec!["x > 0", "x < 5"]
+    );
+}
+
+#[test]
+fn unit_typecheck_checks_every_repeated_contract_clause_is_bool() {
+    let src =
+        "fn f(x: Int) -> Int requires x + 1 requires x > 0 ensures 5 ensures result > 0 { x }";
+    let ir = lower(src);
+    let (res, _) = resolve(&ir, "unit.aic");
+    let out = check(&ir, &res, "unit.aic");
+    let errors = out
+        .diagnostics
+        .iter()
+        .filter(|d| matches!(d.severity, Severity::Error))
+        .map(|d| (d.code.as_str(), &src[d.spans[0].start..d.spans[0].end]))
+        .collect::<Vec<_>>();
+    assert_eq!(errors, vec![("E1200", "x + 1"), ("E1201", "5")]);
+}
+
+#[test]
+fn unit_contract_static_checks_every_repeated_clause() {
+    let src =
+        "fn f(x: Int) -> Int requires false requires x > 0 ensures false ensures result > 0 { x }";
+    let ir = lower(src);
+    let diags = verify_static(&ir, "unit.aic");
+    let found = diags
+        .iter()
+        .map(|d| (d.code.as_str(), &src[d.spans[0].start..d.spans[0].end]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        vec![
+            ("E4001", "false"),
+            ("E4003", "x > 0"),
+            ("E4002", "false"),
+            ("E4003", "result > 0"),
+        ]
+    );
+}
+
+#[test]
+fn unit_formatter_keeps_repeated_contract_clauses() {
+    let formatted = format_program(&lower(REPEATED_CONTRACTS_SRC));
+    assert!(
+        formatted.contains(
+            "fn f(x: Int, y: Int) -> Int requires x > 0 || y > 0 requires x < 10 && y < 10 requires x != y ensures result >= 0 ensures result < 20 {"
+        ),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains(
+            "fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 ensures result > self.value ensures result < 1000 {"
+        ),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("fn single(x: Int) -> Int requires x > 0 && x < 5 {"),
+        "{formatted}"
+    );
+    // Round trip: formatting the formatted text changes nothing.
+    assert_eq!(format_program(&lower(&formatted)), formatted);
+}
+
+#[test]
+fn unit_symbols_quote_repeated_contract_clauses_as_one_expression() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, REPEATED_CONTRACTS_SRC).expect("write source");
+    let symbols = aicore::symbol_query::list_symbols(&path).expect("symbols");
+    let contracts_of = |name: &str| {
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .unwrap_or_else(|| panic!("missing symbol {name}"))
+            .contracts
+            .clone()
+    };
+    let f = contracts_of("f");
+    assert_eq!(
+        f.requires.as_deref(),
+        Some("(x > 0 || y > 0) && (x < 10 && y < 10) && (x != y)")
+    );
+    assert_eq!(f.ensures.as_deref(), Some("(result >= 0) && (result < 20)"));
+    assert_eq!(
+        contracts_of("single").requires.as_deref(),
+        Some("x > 0 && x < 5")
+    );
+}
+
 #[test]
 fn unit_formatter_is_stable() {
     let src = "fn f(x: Int) -> Int { x + 1 }";

@@ -142,8 +142,10 @@ fn verify_function_contracts(
     item_file: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    // Each written clause is proved and reported on its own, so a false or
+    // discharged clause points at that clause (#504).
     let param_env = unconstrained_param_env(func);
-    if let Some(req) = &func.requires {
+    for req in func.requires_clauses() {
         match prove_expression(req, &param_env, None) {
             ProofState::False => diagnostics.push(
                 Diagnostic::error(
@@ -173,7 +175,7 @@ fn verify_function_contracts(
         }
     }
 
-    if let Some(ens) = &func.ensures {
+    for ens in func.ensures_clauses() {
         match prove_ensures(func, ens, &param_env) {
             ProofState::False => diagnostics.push(
                 Diagnostic::error(
@@ -287,38 +289,46 @@ fn lower_function_contracts(
         return;
     }
 
+    // Only the clauses the prover cannot discharge are checked at run time,
+    // in source order, so the first violated clause panics (#504).
     let param_env = unconstrained_param_env(func);
-    let requires_discharged = func
-        .requires
-        .as_ref()
-        .map(|req| prove_expression(req, &param_env, None) == ProofState::True)
-        .unwrap_or(false);
-    let ensures_discharged = func
-        .ensures
-        .as_ref()
-        .map(|ens| prove_ensures(func, ens, &param_env) == ProofState::True)
-        .unwrap_or(false);
+    let residual_requires = func
+        .requires_clauses()
+        .into_iter()
+        .filter(|req| prove_expression(req, &param_env, None) != ProofState::True)
+        .cloned()
+        .collect::<Vec<_>>();
+    let residual_ensures = func
+        .ensures_clauses()
+        .into_iter()
+        .filter(|ens| prove_ensures(func, ens, &param_env) != ProofState::True)
+        .cloned()
+        .collect::<Vec<_>>();
 
     rewrite_struct_inits_in_block(&mut func.body, helper_names, field_orders, alloc);
 
-    if let Some(req) = &func.requires {
-        if !requires_discharged {
-            let req_clone = clone_expr(req, alloc);
-            let stmt = ir::Stmt::Assert {
-                expr: req_clone,
+    if !residual_requires.is_empty() {
+        let mut stmts = residual_requires
+            .iter()
+            .map(|req| ir::Stmt::Assert {
+                expr: clone_expr(req, alloc),
                 message: contract_message("requires", &func.name),
                 span: func.span,
-            };
-            let mut stmts = vec![stmt];
-            stmts.extend(std::mem::take(&mut func.body.stmts));
-            func.body.stmts = stmts;
-        }
+            })
+            .collect::<Vec<_>>();
+        stmts.extend(std::mem::take(&mut func.body.stmts));
+        func.body.stmts = stmts;
     }
 
-    if let Some(ens) = func.ensures.clone() {
-        if !ensures_discharged {
-            lower_ensures_in_block(&mut func.body, &ens, func.ret_type, &func.name, alloc, true);
-        }
+    if !residual_ensures.is_empty() {
+        lower_ensures_in_block(
+            &mut func.body,
+            &residual_ensures,
+            func.ret_type,
+            &func.name,
+            alloc,
+            true,
+        );
     }
 }
 
@@ -937,6 +947,8 @@ fn build_invariant_helpers(
             capabilities: Vec::new(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: ir::Block {
                 node: ir::NodeId(alloc.next_node()),
                 stmts,
@@ -1088,7 +1100,7 @@ fn rewrite_struct_inits_in_expr(
 
 fn lower_ensures_in_block(
     block: &mut ir::Block,
-    ensures: &ir::Expr,
+    ensures: &[ir::Expr],
     ret_type: ir::TypeId,
     function_name: &str,
     alloc: &mut IdAlloc,
@@ -1175,7 +1187,7 @@ fn lower_ensures_in_block(
 
 fn lower_ensures_in_expr(
     expr: &mut ir::Expr,
-    ensures: &ir::Expr,
+    ensures: &[ir::Expr],
     ret_type: ir::TypeId,
     function_name: &str,
     alloc: &mut IdAlloc,
@@ -1297,7 +1309,7 @@ fn lower_ensures_in_expr(
 fn lower_exit_with_ensures(
     expr: Option<ir::Expr>,
     span: crate::span::Span,
-    ensures: &ir::Expr,
+    ensures: &[ir::Expr],
     ret_type: ir::TypeId,
     function_name: &str,
     alloc: &mut IdAlloc,
@@ -1319,11 +1331,16 @@ fn lower_exit_with_ensures(
         expr: exit_expr,
         span,
     };
-    let assert_stmt = ir::Stmt::Assert {
-        expr: substitute_result_var(ensures, &result_name, alloc),
-        message: contract_message("ensures", function_name),
-        span,
-    };
+    // One assert per residual clause, in source order: the first violated
+    // clause panics, at its own location.
+    let assert_stmts = ensures
+        .iter()
+        .map(|clause| ir::Stmt::Assert {
+            expr: substitute_result_var(clause, &result_name, alloc),
+            message: contract_message("ensures", function_name),
+            span,
+        })
+        .collect::<Vec<_>>();
     let return_stmt = ir::Stmt::Return {
         expr: Some(ir::Expr {
             node: ir::NodeId(alloc.next_node()),
@@ -1332,7 +1349,11 @@ fn lower_exit_with_ensures(
         }),
         span,
     };
-    vec![let_stmt, assert_stmt, return_stmt]
+    let mut stmts = Vec::with_capacity(assert_stmts.len() + 2);
+    stmts.push(let_stmt);
+    stmts.extend(assert_stmts);
+    stmts.push(return_stmt);
+    stmts
 }
 
 #[derive(Debug, Clone)]
@@ -2395,5 +2416,61 @@ fn make(x: Int) -> NonEmpty {
             | ir::ExprKind::Unit
             | ir::ExprKind::Var(_) => 0,
         }
+    }
+
+    /// Repeated clauses (#504): one runtime assert per clause the prover
+    /// cannot discharge, in source order; a discharged clause gets none.
+    #[test]
+    fn repeated_clauses_lower_to_one_assert_per_residual_clause() {
+        let src = r#"
+fn f(x: Int) -> Int requires x > 0 requires true requires x < 10 ensures result > 0 ensures true ensures result < 10 {
+    x
+}
+struct Counter { value: Int }
+impl Counter {
+    fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 { self.value + n }
+}
+fn main() -> Int { 0 }
+"#;
+        let (program, d) = parse(src, "test.aic");
+        assert!(d.is_empty(), "{d:#?}");
+        let ir = build(&program.expect("program"));
+        let lowered = lower_runtime_asserts(&ir);
+        let asserted_clauses = |func: &ir::Function| -> Vec<&str> {
+            func.body
+                .stmts
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    ir::Stmt::Assert { expr, .. } => Some(&src[expr.span.start..expr.span.end]),
+                    _ => None,
+                })
+                .collect()
+        };
+        let f = lowered
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ir::Item::Function(func) if func.name == "f" => Some(func),
+                _ => None,
+            })
+            .expect("f");
+        assert_eq!(
+            asserted_clauses(f),
+            vec!["x > 0", "x < 10", "result > 0", "result < 10"]
+        );
+        assert_eq!(
+            assert_messages(f),
+            vec![
+                "contract_violation{kind:requires,owner:f}: requires failed in f",
+                "contract_violation{kind:requires,owner:f}: requires failed in f",
+                "contract_violation{kind:ensures,owner:f}: ensures failed in f",
+                "contract_violation{kind:ensures,owner:f}: ensures failed in f",
+            ]
+        );
+        let add = impl_methods(&lowered)
+            .into_iter()
+            .find(|m| m.name == "Counter::add")
+            .expect("add");
+        assert_eq!(asserted_clauses(add), vec!["n > 0", "n < 10"]);
     }
 }

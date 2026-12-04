@@ -181,6 +181,8 @@ check_pass=(
   "examples/core/place_assignment.aic"
   "examples/core/block_expressions.aic"
   "examples/core/match_arm_block_constructors.aic"
+  "examples/core/repeated_contract_clauses.aic"
+  "examples/core/repeated_contract_clause_violation.aic"
   "examples/core/unit_variants.aic"
   "examples/core/pattern_lets.aic"
   "examples/core/option_combinators.aic"
@@ -248,6 +250,8 @@ fmt_check_pass=(
   "examples/core/total_functions.aic"
   "examples/core/total_functions_invalid.aic"
   "examples/core/unreachable_arms.aic"
+  "examples/core/repeated_contract_clauses.aic"
+  "examples/core/repeated_contract_clause_violation.aic"
 )
 # Files whose formatted copy must stay valid, keep every comment, and be a
 # fixed point of `aic fmt` (the checked-in file itself is not rewritten).
@@ -436,6 +440,7 @@ run_pass=(
   "examples/core/place_assignment.aic"
   "examples/core/block_expressions.aic"
   "examples/core/match_arm_block_constructors.aic"
+  "examples/core/repeated_contract_clauses.aic"
   "examples/core/unit_variants.aic"
   "examples/core/pattern_lets.aic"
   "examples/core/option_combinators.aic"
@@ -487,6 +492,7 @@ run_fail=(
   "examples/e4/contracts_all_returns.aic:ensures failed"
   "examples/e5/panic_line_map.aic:AICore panic at"
   "examples/verify/method_contract_violation.aic:contract_violation{kind:requires,owner:Account::withdraw}"
+  "examples/core/repeated_contract_clause_violation.aic:AICore panic at 8:70: contract_violation{kind:requires,owner:percent}"
   "examples/core/integer_division_by_zero.aic:division_by_zero{op:div,type:Int}"
   "examples/core/integer_overflow_trap.aic:integer_overflow{op:add,type:UInt8}: UInt8 addition overflows"
 )
@@ -1045,6 +1051,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/core/place_assignment.aic" "42"
     expect_run_value "examples/core/block_expressions.aic" "42"
     expect_run_value "examples/core/match_arm_block_constructors.aic" "42"
+    expect_run_value "examples/core/repeated_contract_clauses.aic" "7"
     expect_run_value "examples/core/unit_variants.aic" "42"
     expect_run_value "examples/core/pattern_lets.aic" "42"
     expect_run_value "examples/core/option_combinators.aic" "42"

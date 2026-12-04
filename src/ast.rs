@@ -124,10 +124,88 @@ pub struct Function {
     pub effects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    /// The precondition. Repeated `requires` clauses are folded into one
+    /// left-nested `&&` chain in source order, so every consumer checks all
+    /// of them (CORR-T14, #504).
     pub requires: Option<Expr>,
+    /// The postcondition, folded like `requires`.
     pub ensures: Option<Expr>,
+    /// How many `requires` clauses the source wrote. Only the formatter and
+    /// per-clause diagnostics use it, to split the folded chain again; see
+    /// `ir::contract_clauses`.
+    #[serde(default, skip_serializing_if = "is_single_contract_clause")]
+    pub requires_clause_count: u32,
+    /// How many `ensures` clauses the source wrote.
+    #[serde(default, skip_serializing_if = "is_single_contract_clause")]
+    pub ensures_clause_count: u32,
     pub body: Block,
     pub span: Span,
+}
+
+/// Serde helper: a clause count of 0 or 1 means the contract was not folded
+/// from repeated clauses, which is the default and is left out of JSON.
+pub fn is_single_contract_clause(count: &u32) -> bool {
+    *count <= 1
+}
+
+impl Function {
+    /// The written `requires` clauses, in source order.
+    pub fn requires_clauses(&self) -> Vec<&Expr> {
+        self.requires
+            .as_ref()
+            .map(|expr| contract_clauses(expr, self.requires_clause_count))
+            .unwrap_or_default()
+    }
+
+    /// The written `ensures` clauses, in source order.
+    pub fn ensures_clauses(&self) -> Vec<&Expr> {
+        self.ensures
+            .as_ref()
+            .map(|expr| contract_clauses(expr, self.ensures_clause_count))
+            .unwrap_or_default()
+    }
+}
+
+/// Splits a folded contract back into its `count` written clauses, in source
+/// order. Same rules as `ir::contract_clauses`.
+pub fn contract_clauses(expr: &Expr, count: u32) -> Vec<&Expr> {
+    let mut clauses = Vec::new();
+    let mut rest = expr;
+    let mut remaining = count;
+    while remaining > 1 {
+        let ExprKind::Binary {
+            op: BinOp::And,
+            lhs,
+            rhs,
+        } = &rest.kind
+        else {
+            break;
+        };
+        clauses.push(rhs.as_ref());
+        rest = lhs.as_ref();
+        remaining -= 1;
+    }
+    clauses.push(rest);
+    clauses.reverse();
+    clauses
+}
+
+/// Joins the source text of contract clauses into one expression with the
+/// same meaning: one clause stays as written, several become
+/// `(a) && (b)`. Tools that quote a contract from the source use it, because
+/// the text between two clauses holds the `requires`/`ensures` keyword.
+pub fn join_contract_clause_texts(texts: Vec<String>) -> Option<String> {
+    match texts.len() {
+        0 => None,
+        1 => texts.into_iter().next(),
+        _ => Some(
+            texts
+                .iter()
+                .map(|text| format!("({text})"))
+                .collect::<Vec<_>>()
+                .join(" && "),
+        ),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

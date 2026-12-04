@@ -102,6 +102,23 @@ fn with_total(mut func: Function, total: Option<Span>) -> Function {
     func
 }
 
+/// Adds one written contract clause to the clauses parsed before it:
+/// `requires a requires b` becomes `a && b`, and a third clause `c` becomes
+/// `(a && b) && c`. `ir::contract_clauses` undoes this for printing.
+fn conjoin_contract_clause(previous: Option<Expr>, clause: Expr) -> Expr {
+    match previous {
+        None => clause,
+        Some(previous) => Expr {
+            span: Span::new(previous.span.start, clause.span.end),
+            kind: ExprKind::Binary {
+                op: BinOp::And,
+                lhs: Box::new(previous),
+                rhs: Box::new(clause),
+            },
+        },
+    }
+}
+
 fn split_range_call(expr: Expr) -> Result<(Expr, Expr, bool), Expr> {
     let range_kind = |callee: &Expr| match &callee.kind {
         ExprKind::Var(name) if name == RANGE_BUILTIN => Some(false),
@@ -958,17 +975,25 @@ impl<'a> Parser<'a> {
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
+        // Repeated clauses are a conjunction: each one is folded into a
+        // left-nested `&&` chain in source order, so none is dropped (#504).
         let mut requires = None;
         let mut ensures = None;
+        let mut requires_clause_count = 0u32;
+        let mut ensures_clause_count = 0u32;
         loop {
             if self.at_kind(|k| matches!(k, TokenKind::KwRequires)) {
                 self.bump();
-                requires = Some(self.parse_expr_before_block()?);
+                let clause = self.parse_expr_before_block()?;
+                requires = Some(conjoin_contract_clause(requires.take(), clause));
+                requires_clause_count += 1;
                 continue;
             }
             if self.at_kind(|k| matches!(k, TokenKind::KwEnsures)) {
                 self.bump();
-                ensures = Some(self.parse_expr_before_block()?);
+                let clause = self.parse_expr_before_block()?;
+                ensures = Some(conjoin_contract_clause(ensures.take(), clause));
+                ensures_clause_count += 1;
                 continue;
             }
             break;
@@ -994,6 +1019,8 @@ impl<'a> Parser<'a> {
             capabilities,
             requires,
             ensures,
+            requires_clause_count,
+            ensures_clause_count,
             body,
             span,
         })
@@ -1129,6 +1156,8 @@ impl<'a> Parser<'a> {
             capabilities: Vec::new(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,
@@ -1229,6 +1258,8 @@ impl<'a> Parser<'a> {
             capabilities,
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,
@@ -1826,6 +1857,8 @@ impl<'a> Parser<'a> {
             capabilities: Vec::new(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,
@@ -1876,6 +1909,8 @@ impl<'a> Parser<'a> {
             capabilities: Vec::new(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
                 tail: Some(Box::new(expr)),
@@ -2124,6 +2159,8 @@ impl<'a> Parser<'a> {
                 capabilities,
                 requires: None,
                 ensures: None,
+                requires_clause_count: 0,
+                ensures_clause_count: 0,
                 body: Block {
                     stmts: Vec::new(),
                     tail: None,
@@ -2155,6 +2192,8 @@ impl<'a> Parser<'a> {
             capabilities,
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
                 tail: None,

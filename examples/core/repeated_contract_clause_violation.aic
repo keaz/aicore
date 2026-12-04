@@ -1,0 +1,15 @@
+module examples.core.repeated_contract_clause_violation;
+
+import std.io;
+
+// Only the middle `requires` clause is false here. Every clause is checked,
+// so the call panics with contract_violation{kind:requires,owner:percent}
+// at `part >= 0`, before the body runs.
+fn percent(part: Int, whole: Int) -> Int requires whole > 0 requires part >= 0 requires part <= whole {
+    part * 100 / whole
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(percent(-1, 4));
+    0
+}

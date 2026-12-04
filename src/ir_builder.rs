@@ -108,6 +108,8 @@ impl Builder {
             capabilities: func.capabilities.clone(),
             requires: func.requires.as_ref().map(|e| self.lower_expr(e)),
             ensures: func.ensures.as_ref().map(|e| self.lower_expr(e)),
+            requires_clause_count: func.requires_clause_count,
+            ensures_clause_count: func.ensures_clause_count,
             body: self.lower_block(&func.body),
             span: func.span,
         }
@@ -219,6 +221,8 @@ impl Builder {
             capabilities: Vec::new(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body,
             span: def.span,
         })
@@ -392,6 +396,8 @@ impl Builder {
             capabilities: method.capabilities.clone(),
             requires: None,
             ensures: None,
+            requires_clause_count: 0,
+            ensures_clause_count: 0,
             body: self.lower_block(&method.body),
             span: method.span,
         }
@@ -448,6 +454,8 @@ impl Builder {
             capabilities: method.capabilities.clone(),
             requires: method.requires.as_ref().map(|e| self.lower_expr(e)),
             ensures: method.ensures.as_ref().map(|e| self.lower_expr(e)),
+            requires_clause_count: method.requires_clause_count,
+            ensures_clause_count: method.ensures_clause_count,
             body: self.lower_block(&method.body),
             span: method.span,
         }

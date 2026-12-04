@@ -1393,11 +1393,13 @@ impl<'a> Printer<'a> {
         self.out.push_str(") -> ");
         self.out.push_str(&self.display_type(&f.ret_type));
         self.effects_and_capabilities(f);
-        if let Some(req) = &f.requires {
+        // Repeated clauses were folded into one `&&` chain by the parser;
+        // print them as the clauses the source wrote (#504).
+        for req in f.requires_clauses() {
             self.out.push_str(" requires ");
             self.expr(req, 0, 0);
         }
-        if let Some(ens) = &f.ensures {
+        for ens in f.ensures_clauses() {
             self.out.push_str(" ensures ");
             self.expr(ens, 0, 0);
         }

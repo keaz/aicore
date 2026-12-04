@@ -120,6 +120,14 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - `ensures` checks on every explicit return and implicit tail return
   - struct invariants via synthesized helper constructors (`__aic_invariant_ctor_*`)
 
+### Repeated Contract Clauses (CORR-T14, #504)
+
+- `parse_function` (`src/parser.rs`) folds repeated `requires` (and `ensures`) clauses into one left-nested `&&` chain in source order (`conjoin_contract_clause`): `requires a requires b requires c` is stored as `(a && b) && c`. Every pass that reads `Function::requires` / `ensures` as one expression therefore sees all clauses, including facts extraction (`overflow_facts`, `divisor_facts`), effect and purity checks, and the agent tools.
+- `ast::Function` and `ir::Function` carry `requires_clause_count` / `ensures_clause_count` (serialized only when greater than 1; `ir_builder` copies them). `Function::requires_clauses()` / `ensures_clauses()` (`ast::contract_clauses`, `ir::contract_clauses`) split the chain back into the written clauses by peeling `count - 1` right operands of the outermost `&&`. A stale count (a tool replaced the contract) stops at the end of the chain; splitting a top-level `&&` never changes the meaning.
+- Per-clause users: the formatter prints one `requires`/`ensures` per clause; `typecheck` reports `E1200`/`E1201` per clause; `contracts::verify_function_contracts` proves and reports each clause; `contracts::lower_function_contracts` emits one runtime `Assert` per clause the prover cannot discharge (requires at entry, ensures at each exit, in source order), so the first false clause panics at its own span.
+- Source-quoting tools (`symbol_query`, `testgen`) cannot slice one span for a folded contract, because the text between clauses holds the keyword; they quote each clause and join them with `ast::join_contract_clause_texts` (`(a) && (b)`).
+- Tests: `tests/unit_tests.rs` (`unit_parse_keeps_every_repeated_contract_clause_in_source_order`, `unit_typecheck_checks_every_repeated_contract_clause_is_bool`, `unit_contract_static_checks_every_repeated_clause`, `unit_formatter_keeps_repeated_contract_clauses`, `unit_symbols_quote_repeated_contract_clauses_as_one_expression`), `src/contracts.rs` (`repeated_clauses_lower_to_one_assert_per_residual_clause`), `tests/execution_tests.rs` (`exec_repeated_requires_clauses_are_all_checked`, `exec_repeated_ensures_clauses_are_all_checked`, `exec_repeated_method_contract_clauses_are_all_checked`). Examples: `examples/core/repeated_contract_clauses.aic`, `examples/core/repeated_contract_clause_violation.aic`.
+
 ## E5 Summary (LLVM Backend + Runtime ABI)
 
 ### Toolchain contract

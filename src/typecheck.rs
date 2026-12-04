@@ -3167,7 +3167,9 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if let Some(requires) = &func.requires {
+        // Each written clause must be `Bool` on its own (#504); the folded
+        // `&&` that joins repeated clauses is not checked as one operator.
+        for requires in func.requires_clauses() {
             let mut contract_ctx = ExprContext::default();
             let ty = self.check_expr(
                 requires,
@@ -3189,7 +3191,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if let Some(ensures) = &func.ensures {
+        for ensures in func.ensures_clauses() {
             let mut contract_locals = locals.clone();
             contract_locals.insert("result".to_string(), ret_type.clone());
             let mut contract_ctx = ExprContext::default();

@@ -258,9 +258,11 @@ fn build_boundary_artifacts(
         );
     }
     let ensure_assert = function
-        .ensures
-        .as_ref()
-        .and_then(|expr| snippet_for_span(&context.source, expr.span).ok())
+        .ensures_clauses()
+        .iter()
+        .map(|clause| snippet_for_span(&context.source, clause.span).ok())
+        .collect::<Option<Vec<_>>>()
+        .and_then(crate::ast::join_contract_clause_texts)
         .map(|expr| format!("assert({});", expr.replace("result", "out")));
 
     let mut type_names = BTreeSet::new();

@@ -195,10 +195,68 @@ pub struct Function {
     pub effects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    /// The precondition: all written `requires` clauses folded into one
+    /// left-nested `&&` chain (see `ast::Function::requires`).
     pub requires: Option<Expr>,
+    /// The postcondition, folded like `requires`.
     pub ensures: Option<Expr>,
+    /// How many `requires` clauses the source wrote; see `contract_clauses`.
+    #[serde(default, skip_serializing_if = "crate::ast::is_single_contract_clause")]
+    pub requires_clause_count: u32,
+    /// How many `ensures` clauses the source wrote; see `contract_clauses`.
+    #[serde(default, skip_serializing_if = "crate::ast::is_single_contract_clause")]
+    pub ensures_clause_count: u32,
     pub body: Block,
     pub span: Span,
+}
+
+impl Function {
+    /// The written `requires` clauses, in source order.
+    pub fn requires_clauses(&self) -> Vec<&Expr> {
+        self.requires
+            .as_ref()
+            .map(|expr| contract_clauses(expr, self.requires_clause_count))
+            .unwrap_or_default()
+    }
+
+    /// The written `ensures` clauses, in source order.
+    pub fn ensures_clauses(&self) -> Vec<&Expr> {
+        self.ensures
+            .as_ref()
+            .map(|expr| contract_clauses(expr, self.ensures_clause_count))
+            .unwrap_or_default()
+    }
+}
+
+/// Splits a contract that the parser folded from `count` written clauses
+/// (`requires a requires b` is stored as `a && b`) back into those clauses,
+/// in source order. A count of 0 or 1 gives the whole expression.
+///
+/// The parser folds to the left, so the last clause is the right operand of
+/// the outermost `&&`. Splitting peels `count - 1` right operands. If a tool
+/// replaced the contract with one that has fewer top-level `&&` nodes, the
+/// split stops early. Splitting a top-level `&&` never changes the meaning,
+/// so a stale count can only change how the clauses are printed.
+pub fn contract_clauses(expr: &Expr, count: u32) -> Vec<&Expr> {
+    let mut clauses = Vec::new();
+    let mut rest = expr;
+    let mut remaining = count;
+    while remaining > 1 {
+        let ExprKind::Binary {
+            op: BinOp::And,
+            lhs,
+            rhs,
+        } = &rest.kind
+        else {
+            break;
+        };
+        clauses.push(rhs.as_ref());
+        rest = lhs.as_ref();
+        remaining -= 1;
+    }
+    clauses.push(rest);
+    clauses.reverse();
+    clauses
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

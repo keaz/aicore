@@ -560,14 +560,8 @@ fn function_symbol_record(
     capabilities.sort();
     capabilities.dedup();
 
-    let requires = function
-        .requires
-        .as_ref()
-        .and_then(|expr| snippet_for_span(source, expr.span));
-    let ensures = function
-        .ensures
-        .as_ref()
-        .and_then(|expr| snippet_for_span(source, expr.span));
+    let requires = contract_snippet(source, &function.requires_clauses());
+    let ensures = contract_snippet(source, &function.ensures_clauses());
 
     SymbolRecord {
         name: function.name.clone(),
@@ -871,6 +865,16 @@ fn line_col_for_offset(source: &str, offset: usize) -> (usize, usize) {
     }
 
     (line, column)
+}
+
+/// The source text of a contract's written clauses as one expression; see
+/// `ast::join_contract_clause_texts`.
+fn contract_snippet(source: &str, clauses: &[&ast::Expr]) -> Option<String> {
+    let texts = clauses
+        .iter()
+        .map(|clause| snippet_for_span(source, clause.span))
+        .collect::<Option<Vec<_>>>()?;
+    ast::join_contract_clause_texts(texts)
 }
 
 fn snippet_for_span(source: &str, span: Span) -> Option<String> {

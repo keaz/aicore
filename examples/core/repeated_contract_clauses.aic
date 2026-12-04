@@ -1,0 +1,29 @@
+module examples.core.repeated_contract_clauses;
+
+import std.io;
+
+// A function may repeat `requires` and `ensures`. Repeated clauses mean
+// "and": every clause is checked, in source order, and a violation panics
+// at the clause that failed.
+fn percent(part: Int, whole: Int) -> Int requires whole > 0 requires part >= 0 requires part <= whole ensures result >= 0 ensures result <= 100 {
+    part * 100 / whole
+}
+
+struct Tank {
+    level: Int,
+    capacity: Int,
+}
+
+impl Tank {
+    fn fill(self, amount: Int) -> Tank requires amount > 0 requires self.level + amount <= self.capacity ensures result.level > self.level ensures result.level <= result.capacity {
+        Tank {level: self.level + amount, capacity: self.capacity}
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(percent(1, 4));
+    let tank = Tank {level: 2, capacity: 10};
+    let fuller = tank.fill(5);
+    print_int(fuller.level);
+    0
+}
