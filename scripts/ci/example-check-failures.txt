@@ -19,6 +19,7 @@ examples/core/intrinsic_declaration_invalid_body.aic E1093 # shows an intrinsic 
 examples/core/match_missing_witness_invalid.aic E1247 # shows the non-exhaustive match witness
 examples/core/other_language_syntax_invalid.aic E1322,E1323,E1325,E1326 # shows parse errors (with fixes) for syntax from other languages
 examples/core/std_type_without_import_invalid.aic E1313 # shows a std type used without its import
+examples/core/total_functions_invalid.aic E2012,E2013,E2014,E2015 # shows one violation of each `total` function rule
 examples/core/trait_unsupported_members_invalid.aic E1084,E1085,E1098 # shows unsupported trait members
 examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
 examples/e2/cycle_a.aic E2103 # import cycle demonstration (with cycle_b.aic)

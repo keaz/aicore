@@ -227,6 +227,16 @@ Notes:
 
 2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7, then 2.8.
 
+### Wave 2 progress
+
+| Item | Issue | State |
+|---|---|---|
+| 2.1 | [#464] | Code on `origin/main` (`e8cb7af`); issue not closed yet. |
+| 2.2 | [#466] | Code on `origin/main` (`f40dc32`); issue not closed yet. |
+| 2.3 | [#487] | Implemented on local `main`, not pushed (2026-12-04); see the note below. |
+
+- **2.3** `panic` and `diverge` are effects without a capability: `std.io.panic` needs `effects { panic }` instead of `io`, and a `loop`/`while true` that nothing leaves needs `effects { diverge }`. `total fn` (contextual keyword, `E1371` where it cannot apply) must return for every input: no `panic`/`diverge` callee (`E2012`), only `total` callees and constructors (`E2013`), only `for i in a..b` loops and no recursion (`E2014`, recursion needs `decreases` from [#490]), and no operation that can trap (`E2015`: unproven overflow or division, indexing, run-time contract checks). Closure-free `Option`/`Result` methods are `total`. `unwrap`/`expect` are not added: they need caller-location panics, a follow-up. Docs: `docs/reference/effects.md`; example `examples/core/total_functions.aic`.
+
 ## Wave 3: Memory
 
 Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfer, and single-owner resource handles).
@@ -321,7 +331,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1365`-`E1366` | [#485] error conversion (4.8) |
 | `E1367`-`E1369` | [#494] refinement types and newtypes (5.4) |
 | `E1370` | [#466] parse errors (2.2): `dyn` object safety, split from `E1214` |
-| `E1371`-`E1399` | unassigned |
+| `E1371` | [#487] `total` on a declaration that cannot be total (2.3) |
+| `E1372`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |

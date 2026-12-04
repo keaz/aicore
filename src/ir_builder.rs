@@ -93,6 +93,7 @@ impl Builder {
             extern_abi: func.extern_abi.clone(),
             is_intrinsic: func.is_intrinsic,
             intrinsic_abi: func.intrinsic_abi.clone(),
+            is_total: func.is_total,
             generics: func
                 .generics
                 .iter()
@@ -203,6 +204,7 @@ impl Builder {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics: def
                 .generics
                 .iter()
@@ -375,6 +377,7 @@ impl Builder {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: method.is_total,
             generics: method
                 .generics
                 .iter()
@@ -430,6 +433,7 @@ impl Builder {
             extern_abi: method.extern_abi.clone(),
             is_intrinsic: method.is_intrinsic,
             intrinsic_abi: method.intrinsic_abi.clone(),
+            is_total: method.is_total,
             generics: method
                 .generics
                 .iter()

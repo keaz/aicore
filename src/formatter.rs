@@ -1373,9 +1373,12 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
     }
 
-    /// `[async ][unsafe ]fn name[generics](params) -> ret` plus effects,
-    /// capabilities and contracts.
+    /// `[total ][async ][unsafe ]fn name[generics](params) -> ret` plus
+    /// effects, capabilities and contracts.
     fn signature(&mut self, f: &ir::Function, name: &str) {
+        if f.is_total {
+            self.out.push_str("total ");
+        }
         if f.is_async {
             self.out.push_str("async ");
         }
@@ -4035,6 +4038,24 @@ impl Config {
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let printed = format_program(&build(&program.expect("program")));
         assert_eq!(printed, src);
+    }
+
+    #[test]
+    fn total_modifier_round_trips() {
+        let src = "total fn clamp(x: Int) -> Int {\n    x\n}\n\nimpl Point {\n    total fn norm(self: Point) -> Int {\n        self.x\n    }\n}\n\nstruct Point {\n    x: Int,\n}\n";
+        let printed = format_source(src, "test.aic").expect("format");
+        assert!(
+            printed.contains("total fn clamp(x: Int) -> Int {"),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("    total fn norm(self: Point) -> Int {"),
+            "{printed}"
+        );
+        assert_eq!(
+            format_source(&printed, "test.aic").expect("format"),
+            printed
+        );
     }
 
     #[test]

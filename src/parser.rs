@@ -96,6 +96,12 @@ fn type_repr_text(ty: &TypeExpr) -> String {
 
 /// `(start, end, inclusive)` of a bounded range expression (`a..b`,
 /// `a..=b`); any other expression is handed back.
+/// Marks a parsed function `total` when a `total` modifier preceded it.
+fn with_total(mut func: Function, total: Option<Span>) -> Function {
+    func.is_total = total.is_some();
+    func
+}
+
 fn split_range_call(expr: Expr) -> Result<(Expr, Expr, bool), Expr> {
     let range_kind = |callee: &Expr| match &callee.kind {
         ExprKind::Var(name) if name == RANGE_BUILTIN => Some(false),
@@ -425,6 +431,7 @@ impl<'a> Parser<'a> {
     fn parse_item(&mut self) -> Option<Item> {
         let attrs = self.parse_attributes();
         let visibility = self.parse_visibility_modifier();
+        let total = self.parse_total_modifier("function");
         if self.at_kind(|k| matches!(k, TokenKind::KwExtern)) {
             self.validate_attributes(&attrs, AttributeTarget::Function);
             self.parse_extern_function(attrs, visibility)
@@ -462,7 +469,9 @@ impl<'a> Parser<'a> {
             }
             self.parse_const_item(attrs).map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwUnsafe)) {
-            let start = self.current_span().start;
+            let start = total
+                .map(|span| span.start)
+                .unwrap_or(self.current_span().start);
             self.bump();
             if !self.at_kind(|k| matches!(k, TokenKind::KwFn)) {
                 self.diagnostics.push(Diagnostic::error(
@@ -475,7 +484,7 @@ impl<'a> Parser<'a> {
             }
             self.validate_attributes(&attrs, AttributeTarget::Function);
             self.parse_function(attrs, false, true, start, false, visibility)
-                .map(Item::Function)
+                .map(|func| Item::Function(with_total(func, total)))
         } else if self.at_kind(|k| matches!(k, TokenKind::KwAsync)) {
             let start = self.current_span().start;
             self.bump();
@@ -492,10 +501,12 @@ impl<'a> Parser<'a> {
             self.parse_function(attrs, true, false, start, false, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwFn)) {
-            let start = self.current_span().start;
+            let start = total
+                .map(|span| span.start)
+                .unwrap_or(self.current_span().start);
             self.validate_attributes(&attrs, AttributeTarget::Function);
             self.parse_function(attrs, false, false, start, false, visibility)
-                .map(Item::Function)
+                .map(|func| Item::Function(with_total(func, total)))
         } else if self.at_kind(|k| matches!(k, TokenKind::KwStruct)) {
             self.validate_attributes(&attrs, AttributeTarget::Struct);
             self.parse_struct(attrs, visibility).map(Item::Struct)
@@ -975,6 +986,7 @@ impl<'a> Parser<'a> {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics,
             params,
             ret_type,
@@ -1109,6 +1121,7 @@ impl<'a> Parser<'a> {
             extern_abi: Some(abi),
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics,
             params,
             ret_type,
@@ -1208,6 +1221,7 @@ impl<'a> Parser<'a> {
             extern_abi: None,
             is_intrinsic: true,
             intrinsic_abi: Some("runtime".to_string()),
+            is_total: false,
             generics,
             params,
             ret_type,
@@ -1571,6 +1585,26 @@ impl<'a> Parser<'a> {
                 self.recover_member(member_index);
                 continue;
             }
+            if self.at_total_modifier() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1371",
+                        "`total` is not supported on trait method signatures",
+                        self.file,
+                        self.current_span(),
+                    )
+                    .with_help(
+                        "remove `total`; mark the implementing method `total` instead, which makes direct calls to it total",
+                    )
+                    .with_fix(SuggestedFix {
+                        message: "remove `total`".to_string(),
+                        replacement: Some(String::new()),
+                        start: Some(self.current_span().start),
+                        end: self.peek(1).map(|next| next.span.start),
+                    }),
+                );
+                self.bump();
+            }
             let mut is_async = false;
             let mut is_unsafe = false;
             if self.at_kind(|k| matches!(k, TokenKind::KwAsync)) {
@@ -1647,6 +1681,7 @@ impl<'a> Parser<'a> {
                     self.recover_member(member_index);
                     continue;
                 }
+                let total = self.parse_total_modifier("method");
                 let mut is_async = false;
                 let mut is_unsafe = false;
                 if self.at_kind(|k| matches!(k, TokenKind::KwAsync)) {
@@ -1678,7 +1713,7 @@ impl<'a> Parser<'a> {
                     true,
                     method_visibility,
                 ) {
-                    methods.push(method);
+                    methods.push(with_total(method, total));
                 } else {
                     self.recover_member(member_index);
                 }
@@ -1783,6 +1818,7 @@ impl<'a> Parser<'a> {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics,
             params: Vec::new(),
             ret_type: target_ty,
@@ -1832,6 +1868,7 @@ impl<'a> Parser<'a> {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics: Vec::new(),
             params: Vec::new(),
             ret_type: const_ty,
@@ -2079,6 +2116,7 @@ impl<'a> Parser<'a> {
                 extern_abi: None,
                 is_intrinsic: false,
                 intrinsic_abi: None,
+                is_total: false,
                 generics,
                 params,
                 ret_type,
@@ -2109,6 +2147,7 @@ impl<'a> Parser<'a> {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics,
             params,
             ret_type,
@@ -6320,6 +6359,60 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `total` is a contextual keyword: it is a modifier only when a
+    /// function declaration follows (`total fn`, `total unsafe fn`) or a
+    /// modifier that cannot be total (`async`, `extern`, `intrinsic`), so
+    /// `total` stays usable as a name.
+    fn at_total_modifier(&self) -> bool {
+        matches!(&self.current().kind, TokenKind::Ident(name) if name == "total")
+            && matches!(
+                self.peek(1).map(|token| &token.kind),
+                Some(
+                    TokenKind::KwFn
+                        | TokenKind::KwUnsafe
+                        | TokenKind::KwAsync
+                        | TokenKind::KwExtern
+                        | TokenKind::KwIntrinsic
+                )
+            )
+    }
+
+    /// Consumes a `total` modifier before a function or method. Returns its
+    /// span when the declaration can be total (`fn`, `unsafe fn`). Before
+    /// `async`, `extern` or `intrinsic` it reports E1371, consumes the
+    /// modifier and returns `None`, so the declaration still parses.
+    fn parse_total_modifier(&mut self, what: &str) -> Option<Span> {
+        if !self.at_total_modifier() {
+            return None;
+        }
+        let span = self.current_span();
+        let next = self.peek(1).map(|token| (token.kind.clone(), token.span));
+        self.bump();
+        let (kind, next_span) = next?;
+        let reason = match kind {
+            TokenKind::KwAsync => "an async function can wait forever on `await`",
+            TokenKind::KwExtern => "the compiler cannot see whether foreign code returns",
+            TokenKind::KwIntrinsic => "the compiler cannot see whether a runtime intrinsic returns",
+            _ => return Some(span),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1371",
+                format!("`total` cannot mark this {what}: {reason}"),
+                self.file,
+                span,
+            )
+            .with_help("`total` applies to `fn` and `unsafe fn` declarations; remove it here")
+            .with_fix(SuggestedFix {
+                message: "remove `total`".to_string(),
+                replacement: Some(String::new()),
+                start: Some(span.start),
+                end: Some(next_span.start),
+            }),
+        );
+        None
+    }
+
     fn at_kind(&self, predicate: impl Fn(&TokenKind) -> bool) -> bool {
         predicate(&self.current().kind)
     }
@@ -7719,6 +7812,110 @@ fn wrap(x: Int) -> Int {
         assert!(extern_fn.is_extern);
         assert_eq!(extern_fn.effects, vec!["io".to_string()]);
         assert!(extern_fn.capabilities.is_empty());
+    }
+
+    #[test]
+    fn parses_total_functions_and_methods() {
+        let src = r#"
+pub total fn clamp(x: Int) -> Int { x }
+total unsafe fn raw(x: Int) -> Int { x }
+fn plain() -> Int { let total = 1; total }
+fn total() -> Int { 0 }
+impl Point {
+    total fn norm(self: Point) -> Int { 0 }
+    fn other(self: Point) -> Int { 0 }
+}
+struct Point { x: Int }
+"#;
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let program = program.expect("program");
+        let functions = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(func) => Some((func.name.as_str(), func.is_total, func.is_unsafe)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            functions,
+            vec![
+                ("clamp", true, false),
+                ("raw", true, true),
+                ("plain", false, false),
+                ("total", false, false),
+            ]
+        );
+        let Some(Item::Impl(impl_def)) = program
+            .items
+            .iter()
+            .find(|item| matches!(item, Item::Impl(_)))
+        else {
+            panic!("expected impl");
+        };
+        let methods = impl_def
+            .methods
+            .iter()
+            .map(|method| (method.name.as_str(), method.is_total))
+            .collect::<Vec<_>>();
+        assert_eq!(methods, vec![("norm", true), ("other", false)]);
+        // The span of a total function starts at `total`.
+        let clamp = program
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Function(func) if func.name == "clamp" => Some(func),
+                _ => None,
+            })
+            .expect("clamp");
+        assert!(src[clamp.span.start..].starts_with("total fn clamp"));
+    }
+
+    #[test]
+    fn reports_total_on_declarations_that_cannot_be_total() {
+        for (src, needle) in [
+            (
+                "total async fn f() -> Int { 0 }",
+                "async function can wait forever",
+            ),
+            (
+                r#"total extern "C" fn abs(x: Int32) -> Int32 effects { };"#,
+                "foreign code",
+            ),
+            (
+                "total intrinsic fn aic_x() -> Int effects { };",
+                "runtime intrinsic",
+            ),
+            (
+                "trait T[A] { total fn f(self: A) -> Int; }",
+                "trait method signatures",
+            ),
+        ] {
+            let (program, diagnostics) = parse(src, "test.aic");
+            let total_diags = diagnostics
+                .iter()
+                .filter(|d| d.code == "E1371")
+                .collect::<Vec<_>>();
+            assert_eq!(total_diags.len(), 1, "{src}: {diagnostics:#?}");
+            assert!(
+                total_diags[0].message.contains(needle),
+                "{src}: {}",
+                total_diags[0].message
+            );
+            let fix = total_diags[0]
+                .suggested_fixes
+                .first()
+                .expect("E1371 removes `total`");
+            assert_eq!(fix.replacement.as_deref(), Some(""));
+            assert_eq!(
+                &src[fix.start.unwrap()..fix.end.unwrap()],
+                "total ",
+                "{src}"
+            );
+            // The declaration still parses, without `total`.
+            assert!(program.is_some(), "{src}");
+        }
     }
 
     #[test]

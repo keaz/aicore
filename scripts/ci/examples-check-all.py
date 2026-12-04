@@ -67,8 +67,12 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 2
     expected, errors = load_expectations()
+    # `.aic-cache/` holds generated test harness sources (gitignored); they
+    # are build output, not examples.
     files = sorted(
-        str(path.relative_to(ROOT)) for path in (ROOT / "examples").rglob("*.aic")
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "examples").rglob("*.aic")
+        if ".aic-cache" not in path.relative_to(ROOT).parts
     )
     workers = max(1, min(8, os.cpu_count() or 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:

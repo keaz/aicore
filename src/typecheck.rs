@@ -392,6 +392,42 @@ struct Checker<'a> {
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
+    /// Totality facts of every function and method, by symbol.
+    total_fns: BTreeMap<ir::SymbolId, TotalFnFacts>,
+    /// Names of functions and methods by symbol, for recursion messages.
+    function_names_by_symbol: BTreeMap<ir::SymbolId, String>,
+    /// Structs whose `invariant` is checked at run time on construction.
+    invariant_structs: BTreeSet<String>,
+    /// Set while the body of a `total fn` is checked.
+    total: Option<TotalContext>,
+    /// Calls between total functions, for the recursion check.
+    total_call_edges: Vec<crate::totality::TotalCallEdge>,
+}
+
+/// What the checker knows about a function for `total` checks.
+#[derive(Debug, Clone, Copy)]
+struct TotalFnFacts {
+    is_total: bool,
+    /// Its `requires` stays a run-time check (see
+    /// `contracts::requires_checked_at_runtime`).
+    runtime_requires: bool,
+}
+
+/// State while the body of a `total fn` is checked (VERIFY-T2).
+struct TotalContext {
+    name: String,
+    symbol: ir::SymbolId,
+    /// Parameter ranges and divisor facts implied by the `requires` clause.
+    range_facts: BTreeMap<String, crate::codegen::overflow_facts::Range>,
+    divisor_facts: BTreeMap<String, crate::codegen::divisor_facts::DivisorFact>,
+    /// `+` nodes that cannot overflow by construction: the counter step of a
+    /// desugared `for i in a..b`.
+    exempt_nodes: BTreeSet<ir::NodeId>,
+    /// Call nodes already accepted or reported.
+    classified_calls: BTreeSet<ir::NodeId>,
+    /// Nesting depth of closure bodies. A total function cannot call a
+    /// closure, so code inside one is not checked for totality.
+    closure_depth: usize,
 }
 
 #[derive(Default)]
@@ -907,8 +943,8 @@ impl<'a> Checker<'a> {
                 param_names: vec!["message".to_string()],
                 mutable_receiver: false,
                 ret: "()".to_string(),
-                effects: BTreeSet::from(["io".to_string()]),
-                capabilities: BTreeSet::from(["io".to_string()]),
+                effects: BTreeSet::from(["panic".to_string()]),
+                capabilities: BTreeSet::new(),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
             },
@@ -976,6 +1012,20 @@ impl<'a> Checker<'a> {
             call_symbols: BTreeMap::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
+            total_fns: collect_total_fn_facts(program),
+            function_names_by_symbol: collect_function_names(program),
+            invariant_structs: program
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ir::Item::Struct(strukt) if strukt.invariant.is_some() => {
+                        Some(strukt.name.clone())
+                    }
+                    _ => None,
+                })
+                .collect(),
+            total: None,
+            total_call_edges: Vec::new(),
         }
     }
 
@@ -1052,6 +1102,7 @@ impl<'a> Checker<'a> {
         self.evaluate_compile_time_values();
         self.check_transitive_effects();
         self.check_capability_authority();
+        self.check_total_recursion();
     }
 
     /// Struct and enum declarations that contain themselves, directly or
@@ -3114,6 +3165,10 @@ impl<'a> Checker<'a> {
             fn_ret: Some(ret_type.clone()),
             ..ExprContext::default()
         };
+        let previous_total = self.total.take();
+        if func.is_total {
+            self.begin_total_function(func);
+        }
         let body_ty = self.check_block(
             &func.body,
             &mut locals,
@@ -3122,6 +3177,7 @@ impl<'a> Checker<'a> {
             &mut body_ctx,
             false,
         );
+        self.total = previous_total;
         if contains_unresolved_type(&ret_type) {
             self.observe_fn_return_hole(&func.name, &body_ty);
         }
@@ -3143,12 +3199,16 @@ impl<'a> Checker<'a> {
             );
         }
 
-        if !body_ctx.effects_used.is_subset(&declared_effects) {
-            let missing = body_ctx
-                .effects_used
-                .difference(&declared_effects)
-                .cloned()
-                .collect::<Vec<_>>();
+        // A total function reports `panic` and `diverge` as E2012/E2014
+        // instead: declaring them would not make it total.
+        let undeclared = body_ctx
+            .effects_used
+            .difference(&declared_effects)
+            .filter(|effect| !(func.is_total && crate::effects::is_control_effect(effect)))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !undeclared.is_empty() {
+            let missing = undeclared;
             let mut required_effects = declared_effects.clone();
             required_effects.extend(body_ctx.effects_used.iter().cloned());
 
@@ -4025,7 +4085,16 @@ impl<'a> Checker<'a> {
             }
             self.effect_reasons.insert(function_key.clone(), reasons);
 
-            let missing = closure.difference(&declared).cloned().collect::<Vec<_>>();
+            let is_total = self
+                .fn_sig_for_key(function_key)
+                .and_then(|sig| sig.symbol)
+                .and_then(|symbol| self.total_fns.get(&symbol))
+                .is_some_and(|facts| facts.is_total);
+            let missing = closure
+                .difference(&declared)
+                .filter(|effect| !(is_total && crate::effects::is_control_effect(effect)))
+                .cloned()
+                .collect::<Vec<_>>();
             for effect in missing {
                 let Some(path) = self.find_effect_path(function_key, &effect) else {
                     continue;
@@ -4096,10 +4165,18 @@ impl<'a> Checker<'a> {
                 .fn_sig_for_key(function_key)
                 .map(|sig| sig.capabilities.clone())
                 .unwrap_or_default();
+            // `panic` and `diverge` grant no authority, so they need no
+            // capability.
             let required_effects = self
                 .effect_usage
                 .get(function_key)
-                .cloned()
+                .map(|effects| {
+                    effects
+                        .iter()
+                        .filter(|effect| !crate::effects::is_control_effect(effect))
+                        .cloned()
+                        .collect::<BTreeSet<_>>()
+                })
                 .unwrap_or_default();
             let missing = required_effects
                 .difference(&declared_capabilities)
@@ -6065,6 +6142,11 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         Some(&target_ty),
                     );
+                    if !contract_mode {
+                        self.check_total_assignment(
+                            target, path, *op, expr, &target_ty, &scope, *span,
+                        );
+                    }
                     if let Some(op) = op {
                         // `place op= expr` stores `place op expr`.
                         expr_ty = self.check_binary(*op, &target_ty, &expr_ty, *span);
@@ -6109,6 +6191,13 @@ impl<'a> Checker<'a> {
                     diverges = true;
                 }
                 ir::Stmt::Assert { expr, span, .. } => {
+                    if !contract_mode {
+                        self.report_total_trap(
+                            *span,
+                            "an `assert` panics when its condition is false".to_string(),
+                            "return an `Option` or `Result` for the failure case instead",
+                        );
+                    }
                     let ty = self.check_expr(expr, &mut scope, allowed_effects, ctx, contract_mode);
                     if self.normalize_type(&ty) != "Bool" {
                         self.diagnostics.push(Diagnostic::error(
@@ -6483,6 +6572,46 @@ impl<'a> Checker<'a> {
     }
 
     fn check_expr_with_expected(
+        &mut self,
+        expr: &ir::Expr,
+        locals: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+        expected_ty: Option<&str>,
+    ) -> String {
+        let in_closure = matches!(expr.kind, ir::ExprKind::Closure { .. });
+        if in_closure {
+            if let Some(total) = self.total.as_mut() {
+                total.closure_depth += 1;
+            }
+        }
+        let ty = self.check_expr_with_expected_inner(
+            expr,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+            expected_ty,
+        );
+        if in_closure {
+            if let Some(total) = self.total.as_mut() {
+                total.closure_depth -= 1;
+            }
+        }
+        if !contract_mode && self.total_active() {
+            match &expr.kind {
+                ir::ExprKind::Call { callee, .. } => self.classify_total_call(expr, callee, &ty),
+                ir::ExprKind::StructInit { name, .. } => {
+                    self.check_total_struct_init(name, expr.span)
+                }
+                _ => {}
+            }
+        }
+        ty
+    }
+
+    fn check_expr_with_expected_inner(
         &mut self,
         expr: &ir::Expr,
         locals: &mut BTreeMap<String, String>,
@@ -6926,6 +7055,12 @@ impl<'a> Checker<'a> {
                     }
                 }
 
+                // The iterator protocol calls of a `for` loop: in a total
+                // function E2014 reports the loop itself.
+                if !qualified && matches!(name.as_str(), "aic_for_into_iter" | "aic_for_next_iter")
+                {
+                    self.accept_total_call(expr.node);
+                }
                 if !qualified && name == "aic_for_into_iter" {
                     return self.check_for_into_iter_call(
                         args,
@@ -7770,6 +7905,9 @@ impl<'a> Checker<'a> {
                         }
                     }
 
+                    if !contract_mode {
+                        self.check_total_callee(expr, &sig, &rendered_path);
+                    }
                     if !sig.effects.is_empty() {
                         if contract_mode {
                             self.diagnostics.push(
@@ -7785,12 +7923,18 @@ impl<'a> Checker<'a> {
                         for effect in &sig.effects {
                             ctx.effects_used.insert(effect.clone());
                         }
-                        if !sig.effects.is_subset(allowed_effects) {
-                            let missing = sig
-                                .effects
-                                .difference(allowed_effects)
-                                .cloned()
-                                .collect::<Vec<_>>();
+                        // In a total function E2012 reports `panic` and
+                        // `diverge` callees instead.
+                        let in_total = self.total_active();
+                        let missing = sig
+                            .effects
+                            .difference(allowed_effects)
+                            .filter(|effect| {
+                                !(in_total && crate::effects::is_control_effect(effect))
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        if !missing.is_empty() {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E2001",
@@ -8432,6 +8576,18 @@ impl<'a> Checker<'a> {
                 }
             }
             ir::ExprKind::While { cond, body, label } => {
+                if !contract_mode {
+                    self.report_total_nontermination(
+                        expr.span,
+                        "a `while` loop may run forever".to_string(),
+                        "use `for i in a..b` (or `a..=b`), whose end is fixed when the loop starts",
+                    );
+                    if matches!(cond.kind, ir::ExprKind::Bool(true))
+                        && crate::totality::loop_never_exits(body)
+                    {
+                        self.note_diverging_loop("while true", expr.span, allowed_effects, ctx);
+                    }
+                }
                 let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
                 if self.normalize_type(&cond_ty) != "Bool" {
                     self.diagnostics.push(
@@ -8454,6 +8610,12 @@ impl<'a> Checker<'a> {
                 loop_ctx.break_ty.unwrap_or_else(|| "()".to_string())
             }
             ir::ExprKind::Loop { body, label } => {
+                if !contract_mode {
+                    self.check_total_loop(body, expr.span);
+                    if crate::totality::loop_never_exits(body) {
+                        self.note_diverging_loop("loop", expr.span, allowed_effects, ctx);
+                    }
+                }
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
                     break_ty: None,
@@ -8778,6 +8940,9 @@ impl<'a> Checker<'a> {
                 }
                 let ty = self.check_binary(*op, &left_ty, &right_ty, expr.span);
                 self.check_constant_arithmetic_overflow(expr, *op, lhs, rhs, &ty);
+                if !contract_mode {
+                    self.check_total_arithmetic(expr, *op, lhs, rhs, &ty, locals);
+                }
                 ty
             }
             ir::ExprKind::Unary { op, expr: inner } => {
@@ -8810,6 +8975,8 @@ impl<'a> Checker<'a> {
                                     )
                                     .with_help("use a signed integer type for negation"),
                                 );
+                            } else if !contract_mode {
+                                self.check_total_negation(expr, inner, &ty_norm, locals);
                             }
                             return ty_norm;
                         }
@@ -9987,6 +10154,7 @@ impl<'a> Checker<'a> {
         if let Some(ty) =
             self.check_numeric_conversion_method(base, field, args, &receiver_ty, call_expr)
         {
+            self.accept_total_call(call_expr.node);
             return ty;
         }
         if let Some(ty) = self.check_integer_arithmetic_method(
@@ -10000,6 +10168,7 @@ impl<'a> Checker<'a> {
             ctx,
             contract_mode,
         ) {
+            self.accept_total_call(call_expr.node);
             return ty;
         }
         if let Some(ty) = self.check_std_method_call(
@@ -15689,6 +15858,704 @@ fn is_ident_byte(byte: u8) -> bool {
     byte == b'_' || byte.is_ascii_alphanumeric()
 }
 
+/// Checks for `total fn` bodies (VERIFY-T2, #487): a total function must
+/// return for every input that satisfies its `requires`, without panicking
+/// and without running forever.
+///
+/// - E2012: it declares `panic` or `diverge`, or calls a function that has
+///   one of them.
+/// - E2013: it calls something that is not known to be total (a function
+///   without `total`, a closure, a trait method).
+/// - E2014: it may run forever (`while`, `loop`, a `for` over an iterator,
+///   recursion between total functions).
+/// - E2015: an operation in it can trap at run time (unproven overflow,
+///   division by zero, indexing, run-time contract checks).
+impl Checker<'_> {
+    /// Whether the code being checked is in the body of a total function
+    /// (and not inside a closure there).
+    fn total_active(&self) -> bool {
+        self.total
+            .as_ref()
+            .is_some_and(|total| total.closure_depth == 0)
+    }
+
+    fn begin_total_function(&mut self, func: &ir::Function) {
+        use crate::codegen::{divisor_facts, overflow_facts};
+        let range_facts = func
+            .requires
+            .as_ref()
+            .map(|requires| overflow_facts::range_facts_from_requires(func, requires))
+            .unwrap_or_default();
+        let divisor_facts = func
+            .requires
+            .as_ref()
+            .map(|requires| divisor_facts::divisor_facts_from_requires(func, requires))
+            .unwrap_or_default();
+        self.total = Some(TotalContext {
+            name: func.name.clone(),
+            symbol: func.symbol,
+            range_facts,
+            divisor_facts,
+            exempt_nodes: BTreeSet::new(),
+            classified_calls: BTreeSet::new(),
+            closure_depth: 0,
+        });
+        for effect in func
+            .effects
+            .iter()
+            .filter(|effect| crate::effects::is_control_effect(effect))
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E2012",
+                    format!(
+                        "total function '{}' declares effect '{}'",
+                        func.name, effect
+                    ),
+                    self.file,
+                    func.span,
+                )
+                .with_help(format!(
+                    "a `total` function always returns; remove `{}` from `effects {{ ... }}`, or remove `total`",
+                    effect
+                )),
+            );
+        }
+        if crate::contracts::ensures_checked_at_runtime(func) {
+            let span = func
+                .ensures
+                .as_ref()
+                .map_or(func.span, |ensures| ensures.span);
+            self.report_total_trap(
+                span,
+                "its `ensures` clause is checked at run time and panics when it does not hold"
+                    .to_string(),
+                "the compiler could not prove the postcondition; state it as a range the prover handles, or remove it until static verification (VERIFY-T3, #489) lands",
+            );
+        }
+    }
+
+    fn total_function_name(&self) -> String {
+        self.total
+            .as_ref()
+            .map(|total| total.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// E2015 when the code is in a total function.
+    fn report_total_trap(&mut self, span: crate::span::Span, message: String, help: &str) {
+        if !self.total_active() {
+            return;
+        }
+        let name = self.total_function_name();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2015",
+                format!("total function '{}' may panic: {}", name, message),
+                self.file,
+                span,
+            )
+            .with_help(help.to_string()),
+        );
+    }
+
+    /// E2014 when the code is in a total function.
+    fn report_total_nontermination(
+        &mut self,
+        span: crate::span::Span,
+        message: String,
+        help: &str,
+    ) {
+        if !self.total_active() {
+            return;
+        }
+        let name = self.total_function_name();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2014",
+                format!("total function '{}' may not terminate: {}", name, message),
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "{help}; recursion and other loops need a termination measure (`decreases`, VERIFY-T4, #490), so remove `total` until then"
+            )),
+        );
+    }
+
+    /// A `loop` or `while true` that never exits gives its function the
+    /// `diverge` effect. In a total function E2014 reports the loop instead.
+    fn note_diverging_loop(
+        &mut self,
+        kind: &str,
+        span: crate::span::Span,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+    ) {
+        if self.total_active() {
+            return;
+        }
+        ctx.effects_used.insert("diverge".to_string());
+        if allowed_effects.contains("diverge") {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2001",
+                format!(
+                    "this `{}` never exits, so the function may never return: it requires undeclared effect diverge",
+                    kind
+                ),
+                self.file,
+                span,
+            )
+            .with_help(
+                "add `effects { diverge }` on the enclosing function, or leave the loop with `break` or `return`",
+            ),
+        );
+    }
+
+    /// `loop` in a total function: only the loop of `for i in a..b` (or
+    /// `a..=b`) whose body leaves the hidden counter alone terminates.
+    fn check_total_loop(&mut self, body: &ir::Block, span: crate::span::Span) {
+        if !self.total_active() {
+            return;
+        }
+        let range = crate::totality::range_for_loop(body);
+        // The counter step runs only while `cur < end`, so it never
+        // overflows, even when the body assigns the counter.
+        if let (Some(range), Some(total)) = (&range, self.total.as_mut()) {
+            total.exempt_nodes.insert(range.increment);
+        }
+        match range {
+            Some(range) if range.terminates => {}
+            Some(_) => self.report_total_nontermination(
+                span,
+                "the body of this `for` loop assigns the loop's hidden counter".to_string(),
+                "do not assign the compiler's `aic_for_range_*` bindings",
+            ),
+            None if crate::totality::is_iterator_for_loop(body) => self.report_total_nontermination(
+                span,
+                "a `for` loop over an iterator may run forever".to_string(),
+                "iterate over a range (`for i in 0..v.len()`) instead; only range loops are known to end",
+            ),
+            None => self.report_total_nontermination(
+                span,
+                "a `loop` may run forever".to_string(),
+                "use `for i in a..b` (or `a..=b`), whose end is fixed when the loop starts",
+            ),
+        }
+    }
+
+    /// Accepts a call node in a total function: its callee always returns.
+    fn accept_total_call(&mut self, node: ir::NodeId) {
+        if let Some(total) = self.total.as_mut() {
+            total.classified_calls.insert(node);
+        }
+    }
+
+    /// A call that resolved to a function signature.
+    fn check_total_callee(&mut self, expr: &ir::Expr, sig: &FnSig, rendered: &str) {
+        let Some(total) = self.total.as_mut() else {
+            return;
+        };
+        // Calls the checker synthesizes (indexing, list literals) stand for
+        // an operation that is classified at its own node.
+        if total.closure_depth > 0
+            || expr.node.0 >= ir::NodeId::SYNTHETIC_FLOOR
+            || !total.classified_calls.insert(expr.node)
+        {
+            return;
+        }
+        let caller = total.name.clone();
+        let caller_symbol = total.symbol;
+        if let Some(effect) = sig
+            .effects
+            .iter()
+            .find(|effect| crate::effects::is_control_effect(effect))
+        {
+            let consequence = if effect == "panic" {
+                "may panic"
+            } else {
+                "may never return"
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E2012",
+                    format!(
+                        "total function '{}' calls '{}', which {} (effect '{}')",
+                        caller, rendered, consequence, effect
+                    ),
+                    self.file,
+                    expr.span,
+                )
+                .with_help(
+                    "handle the failure case without panicking (`match`, `unwrap_or`, `checked_*`), or remove `total`",
+                ),
+            );
+            return;
+        }
+        let facts = sig
+            .symbol
+            .and_then(|symbol| self.total_fns.get(&symbol).copied());
+        match (facts, sig.symbol) {
+            (Some(facts), Some(callee)) if facts.is_total => {
+                self.total_call_edges.push(crate::totality::TotalCallEdge {
+                    caller: caller_symbol,
+                    callee,
+                    callee_name: rendered.to_string(),
+                    file: self.file.to_string(),
+                    span: expr.span,
+                });
+                if facts.runtime_requires {
+                    self.report_total_trap(
+                        expr.span,
+                        format!(
+                            "'{}' checks its `requires` clause at run time and panics when the call does not satisfy it",
+                            rendered
+                        ),
+                        "call-site verification of `requires` comes with VERIFY-T3 (#489); until then call a total function whose `requires` the compiler proves, or remove `total`",
+                    );
+                }
+            }
+            _ => self.report_total_noncallee(expr.span, rendered),
+        }
+    }
+
+    fn report_total_noncallee(&mut self, span: crate::span::Span, rendered: &str) {
+        let caller = self.total_function_name();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2013",
+                format!(
+                    "total function '{}' calls '{}', which is not `total`",
+                    caller, rendered
+                ),
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "a total function may only call `total` functions and enum variant or struct constructors; mark '{}' `total` if it always returns, or remove `total` from '{}'",
+                rendered, caller
+            )),
+        );
+    }
+
+    /// Classifies a call node in a total function that no signature lookup
+    /// accepted or reported: constructors and pure builtins are total,
+    /// indexing can panic, anything else (closures, trait and `dyn` methods,
+    /// closure fields) is not known to return.
+    fn classify_total_call(&mut self, expr: &ir::Expr, callee: &ir::Expr, ty: &str) {
+        let Some(total) = self.total.as_mut() else {
+            return;
+        };
+        if total.closure_depth > 0
+            || expr.node.0 >= ir::NodeId::SYNTHETIC_FLOOR
+            || !total.classified_calls.insert(expr.node)
+        {
+            return;
+        }
+        // The call already failed to check; its error was reported.
+        if ty == "<?>" {
+            return;
+        }
+        if let ir::ExprKind::Var(name) = &callee.kind {
+            if name == crate::ast::INDEX_BUILTIN || name == crate::ast::INDEX_PANIC_BUILTIN {
+                self.report_total_trap(
+                    expr.span,
+                    "indexing panics when the index or key does not exist".to_string(),
+                    "use `get` (Vec, Map), `char_at` (String) or `byte_at` (Bytes), which return an `Option`",
+                );
+                return;
+            }
+            // Casts, conversion and arithmetic methods, ranges, list
+            // literals and interpolation never panic.
+            if name.starts_with('$') {
+                return;
+            }
+            // The helpers of a `for` loop over an iterator; E2014 reports
+            // the loop itself.
+            if name == "aic_for_into_iter" || name == "aic_for_next_iter" {
+                return;
+            }
+        }
+        let path = self.extract_callee_path(callee);
+        if let Some(name) = path.as_ref().and_then(|path| path.last()) {
+            if matches!(name.as_str(), "Some" | "None" | "Ok" | "Err")
+                || !self.find_variants(name).is_empty()
+            {
+                return;
+            }
+            if self.visible_struct_info(name).is_some() {
+                self.check_total_struct_init(name, expr.span);
+                return;
+            }
+        }
+        let rendered = match (&path, &callee.kind) {
+            (Some(path), _) => path.join("."),
+            (None, ir::ExprKind::FieldAccess { field, .. }) => format!(".{field}"),
+            _ => "a function value".to_string(),
+        };
+        self.report_total_noncallee(expr.span, &rendered);
+    }
+
+    /// Constructing a struct whose `invariant` is checked at run time.
+    fn check_total_struct_init(&mut self, name: &str, span: crate::span::Span) {
+        let base = name.rsplit("::").next().unwrap_or(name);
+        if !self.invariant_structs.contains(base) {
+            return;
+        }
+        self.report_total_trap(
+            span,
+            format!(
+                "constructing '{}' checks its `invariant` at run time and panics when it does not hold",
+                base
+            ),
+            "construct the value in a function that is not `total`, or remove the invariant",
+        );
+    }
+
+    /// The value range of an integer operand in a total function: literals,
+    /// the declared type of locals, and `requires` facts of parameters.
+    fn total_operand_range(
+        &self,
+        expr: &ir::Expr,
+        ty_range: crate::codegen::overflow_facts::Range,
+        locals: &BTreeMap<String, String>,
+    ) -> crate::codegen::overflow_facts::Range {
+        use crate::codegen::overflow_facts::{self, Range};
+        let facts = self.total.as_ref().map(|total| &total.range_facts);
+        let lookup = |name: &str| -> Option<Range> {
+            let ty = locals.get(name)?;
+            let kind = crate::const_eval::IntKind::from_type_name(&self.normalize_type(ty))?;
+            let mut range = overflow_facts::type_range(kind.signed, u32::from(kind.bits))?;
+            if let Some(fact) = facts.and_then(|facts| facts.get(name)) {
+                range = Range::new(range.lo.max(fact.lo), range.hi.min(fact.hi));
+            }
+            Some(range)
+        };
+        overflow_facts::expr_range(expr, ty_range, &lookup)
+    }
+
+    /// Integer `+`, `-`, `*`, `/` and `%` in a total function must be proven
+    /// not to trap.
+    fn check_total_arithmetic(
+        &mut self,
+        expr: &ir::Expr,
+        op: BinOp,
+        lhs: &ir::Expr,
+        rhs: &ir::Expr,
+        result_ty: &str,
+        locals: &BTreeMap<String, String>,
+    ) {
+        if !self.total_active() {
+            return;
+        }
+        let result_norm = self.normalize_type(result_ty);
+        let Some(kind) = crate::const_eval::IntKind::from_type_name(&result_norm) else {
+            return;
+        };
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                if self
+                    .total
+                    .as_ref()
+                    .is_some_and(|total| total.exempt_nodes.contains(&expr.node))
+                {
+                    return;
+                }
+                let proven =
+                    crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
+                        .is_some_and(|ty_range| {
+                            let lhs_range = self.total_operand_range(lhs, ty_range, locals);
+                            let rhs_range = self.total_operand_range(rhs, ty_range, locals);
+                            crate::codegen::overflow_facts::proves_binary(
+                                op, lhs_range, rhs_range, ty_range,
+                            )
+                        });
+                if !proven {
+                    self.report_total_overflow(expr.span, op, "", &result_norm);
+                }
+            }
+            BinOp::Div | BinOp::Mod => {
+                self.check_total_division(expr.span, op, "", lhs, None, rhs, kind, locals)
+            }
+            _ => {}
+        }
+    }
+
+    fn report_total_overflow(
+        &mut self,
+        span: crate::span::Span,
+        op: BinOp,
+        suffix: &str,
+        ty: &str,
+    ) {
+        let method = match op {
+            BinOp::Add => "add",
+            BinOp::Sub => "sub",
+            _ => "mul",
+        };
+        self.report_total_trap(
+            span,
+            format!(
+                "integer `{}{}` can overflow '{}'",
+                crate::const_eval::binary_op_symbol(op),
+                suffix,
+                ty
+            ),
+            &format!(
+                "use `wrapping_{method}`, `checked_{method}` or `saturating_{method}`, or bound the operands with `requires` so the compiler proves the result fits"
+            ),
+        );
+    }
+
+    /// `/` and `%` trap on a zero divisor, and signed division traps on
+    /// `MIN / -1`. `lhs_range` overrides the dividend's range (for `x /= y`).
+    #[allow(clippy::too_many_arguments)]
+    fn check_total_division(
+        &mut self,
+        span: crate::span::Span,
+        op: BinOp,
+        suffix: &str,
+        lhs: &ir::Expr,
+        lhs_range: Option<crate::codegen::overflow_facts::Range>,
+        rhs: &ir::Expr,
+        kind: crate::const_eval::IntKind,
+        locals: &BTreeMap<String, String>,
+    ) {
+        let Some(total) = self.total.as_ref() else {
+            return;
+        };
+        let fact = crate::codegen::divisor_facts::divisor_fact(rhs, &total.divisor_facts);
+        let symbol = crate::const_eval::binary_op_symbol(op);
+        let method = if op == BinOp::Div { "div" } else { "rem" };
+        if !fact.excludes_zero() {
+            self.report_total_trap(
+                span,
+                format!("integer `{symbol}{suffix}` panics when the divisor is zero"),
+                &format!(
+                    "use `checked_{method}`, or require a non-zero divisor (`requires b != 0`)"
+                ),
+            );
+            return;
+        }
+        if !kind.signed || fact.excludes_minus_one() {
+            return;
+        }
+        let dividend_can_be_min =
+            crate::codegen::overflow_facts::type_range(true, u32::from(kind.bits)).is_none_or(
+                |ty_range| {
+                    let range = lhs_range
+                        .unwrap_or_else(|| self.total_operand_range(lhs, ty_range, locals));
+                    range.lo <= ty_range.lo
+                },
+            );
+        if dividend_can_be_min {
+            self.report_total_trap(
+                span,
+                format!(
+                    "integer `{symbol}{suffix}` overflows when the minimum value is divided by -1"
+                ),
+                &format!(
+                    "use `checked_{method}`, or require a positive divisor (`requires b > 0`)"
+                ),
+            );
+        }
+    }
+
+    /// Unary `-` on a signed integer in a total function traps on the
+    /// minimum value unless its range proves otherwise.
+    fn check_total_negation(
+        &mut self,
+        expr: &ir::Expr,
+        operand: &ir::Expr,
+        ty: &str,
+        locals: &BTreeMap<String, String>,
+    ) {
+        if !self.total_active() {
+            return;
+        }
+        let Some(kind) = crate::const_eval::IntKind::from_type_name(ty) else {
+            return;
+        };
+        let proven = crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
+            .is_some_and(|ty_range| {
+                let range = self.total_operand_range(operand, ty_range, locals);
+                crate::codegen::overflow_facts::proves_negation(range, ty_range)
+            });
+        if !proven {
+            self.report_total_trap(
+                expr.span,
+                format!("integer negation can overflow '{}' (negating its minimum value)", ty),
+                "use `wrapping_neg`, `checked_neg` or `saturating_neg`, or bound the operand with `requires`",
+            );
+        }
+    }
+
+    /// Assignments in a total function: an element write can be out of
+    /// bounds, and a compound `op=` traps like its operator.
+    #[allow(clippy::too_many_arguments)]
+    fn check_total_assignment(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        op: Option<BinOp>,
+        value: &ir::Expr,
+        target_ty: &str,
+        locals: &BTreeMap<String, String>,
+        span: crate::span::Span,
+    ) {
+        if !self.total_active() {
+            return;
+        }
+        if path
+            .iter()
+            .any(|projection| matches!(projection, ir::PlaceProjection::Index { .. }))
+        {
+            self.report_total_trap(
+                span,
+                "an element assignment panics when the index does not exist".to_string(),
+                "update the collection through a function that returns an `Option` or `Result`, or remove `total`",
+            );
+        }
+        let Some(op) = op else {
+            return;
+        };
+        let target_norm = self.normalize_type(target_ty);
+        let Some(kind) = crate::const_eval::IntKind::from_type_name(&target_norm) else {
+            return;
+        };
+        let Some(ty_range) =
+            crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
+        else {
+            if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+                self.report_total_overflow(span, op, "=", &target_norm);
+            } else if matches!(op, BinOp::Div | BinOp::Mod) {
+                let place = ir::Expr {
+                    node: ir::NodeId(0),
+                    kind: ir::ExprKind::Unit,
+                    span,
+                };
+                self.check_total_division(span, op, "=", &place, None, value, kind, locals);
+            }
+            return;
+        };
+        // The current value of the place: the target's declared type, or a
+        // field's type. Assigned bindings carry no `requires` facts.
+        let place_range = if path.is_empty() {
+            let place = ir::Expr {
+                node: ir::NodeId(0),
+                kind: ir::ExprKind::Var(target.to_string()),
+                span,
+            };
+            self.total_operand_range(&place, ty_range, locals)
+        } else {
+            ty_range
+        };
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let rhs_range = self.total_operand_range(value, ty_range, locals);
+                if !crate::codegen::overflow_facts::proves_binary(
+                    op,
+                    place_range,
+                    rhs_range,
+                    ty_range,
+                ) {
+                    self.report_total_overflow(span, op, "=", &target_norm);
+                }
+            }
+            BinOp::Div | BinOp::Mod => {
+                let place = ir::Expr {
+                    node: ir::NodeId(0),
+                    kind: ir::ExprKind::Unit,
+                    span,
+                };
+                self.check_total_division(
+                    span,
+                    op,
+                    "=",
+                    &place,
+                    Some(place_range),
+                    value,
+                    kind,
+                    locals,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// E2014 for recursion between total functions.
+    fn check_total_recursion(&mut self) {
+        let edges = std::mem::take(&mut self.total_call_edges);
+        let found = crate::totality::recursive_edges(&edges, &self.function_names_by_symbol);
+        for call in found {
+            let caller = call.cycle.first().cloned().unwrap_or_default();
+            let description = if call.cycle.len() == 2 {
+                format!("it calls itself ('{}')", call.edge.callee_name)
+            } else {
+                format!("it recurses through {}", call.cycle.join(" -> "))
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E2014",
+                    format!(
+                        "total function '{}' may not terminate: {} without a termination measure",
+                        caller, description
+                    ),
+                    &call.edge.file,
+                    call.edge.span,
+                )
+                .with_help(
+                    "rewrite the recursion as a `for` loop over a range, or remove `total` until termination measures (`decreases`, VERIFY-T4, #490) exist",
+                ),
+            );
+        }
+    }
+}
+
+/// Totality facts of every function and impl method, by symbol.
+fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, TotalFnFacts> {
+    let mut facts = BTreeMap::new();
+    let mut add = |func: &ir::Function| {
+        facts.insert(
+            func.symbol,
+            TotalFnFacts {
+                is_total: func.is_total && !func.is_extern && !func.is_intrinsic && !func.is_async,
+                runtime_requires: crate::contracts::requires_checked_at_runtime(func),
+            },
+        );
+    };
+    for item in &program.items {
+        match item {
+            ir::Item::Function(func) => add(func),
+            ir::Item::Impl(impl_def) => impl_def.methods.iter().for_each(&mut add),
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+        }
+    }
+    facts
+}
+
+/// Names of every function and impl method, by symbol.
+fn collect_function_names(program: &ir::Program) -> BTreeMap<ir::SymbolId, String> {
+    let mut names = BTreeMap::new();
+    for item in &program.items {
+        match item {
+            ir::Item::Function(func) => {
+                names.insert(func.symbol, func.name.clone());
+            }
+            ir::Item::Impl(impl_def) => {
+                for method in &impl_def.methods {
+                    names.insert(method.symbol, method.name.clone());
+                }
+            }
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+        }
+    }
+    names
+}
+
 fn split_top_level(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0_i32;
@@ -19223,5 +20090,226 @@ enum Either { L(Int), R(Fn() -> Int) }
                 "{call}: {msgs:#?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod total_function_tests {
+    //! `panic` / `diverge` effects and `total fn` checks (VERIFY-T2, #487).
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    fn errors(src: &str) -> Vec<Diagnostic> {
+        let (program, parse_diags) = parse(src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn codes(src: &str) -> Vec<String> {
+        errors(src).into_iter().map(|d| d.code).collect()
+    }
+
+    fn assert_clean(src: &str) {
+        let found = errors(src);
+        assert!(
+            found.is_empty(),
+            "expected no errors for:\n{src}\n{found:#?}"
+        );
+    }
+
+    fn assert_codes(src: &str, expected: &[&str]) {
+        assert_eq!(codes(src), expected, "{src}");
+    }
+
+    #[test]
+    fn panic_effect_needs_no_capability() {
+        assert_clean(
+            "fn fail(x: Int) -> Int effects { panic } { x }\n\
+             fn main() -> Int effects { panic } { fail(1) }",
+        );
+        // A caller without `panic` reports the missing effect, not a
+        // missing capability.
+        let found = codes(
+            "fn fail(x: Int) -> Int effects { panic } { x }\n\
+             fn main() -> Int { fail(1) }",
+        );
+        assert!(found.iter().all(|code| code == "E2001"), "{found:?}");
+        assert!(!found.is_empty());
+    }
+
+    #[test]
+    fn loop_that_never_exits_requires_diverge() {
+        let found = errors("fn spin() -> Int { loop { () } }");
+        assert!(found.iter().all(|d| d.code == "E2001"), "{found:#?}");
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message.contains("this `loop` never exits")),
+            "{found:#?}"
+        );
+        assert!(found
+            .iter()
+            .any(|d| d.message.contains("uses undeclared effects: diverge")));
+        assert_clean("fn spin() -> Int effects { diverge } { loop { () } }");
+        assert_codes(
+            "fn spin() -> Int { while true { () }; 0 }",
+            &["E2001", "E2001"],
+        );
+        // Loops that can be left need no effect.
+        assert_clean(
+            "fn f() -> Int { let mut i = 0; loop { i = i + 1; if i > 3 { break i } else { () } } }",
+        );
+        assert_clean("fn f() -> Int { loop { return 1; } }");
+        // Callers inherit `diverge` like any other effect.
+        assert_codes(
+            "fn spin() -> Int effects { diverge } { loop { () } }\n\
+             fn main() -> Int { spin() }",
+            &["E2001", "E2001"],
+        );
+    }
+
+    #[test]
+    fn total_functions_that_always_return_are_accepted() {
+        assert_clean(
+            "total fn clamp(x: Int, lo: Int, hi: Int) -> Int {\n\
+                 if x < lo { lo } else if x > hi { hi } else { x }\n\
+             }\n\
+             total fn sum_to(n: Int) -> Int requires n >= 0 && n <= 1000 {\n\
+                 let mut total = 0;\n\
+                 for i in 0..=n { total = total.saturating_add(i); };\n\
+                 total.saturating_add(n * 2)\n\
+             }\n\
+             total fn widen(b: UInt8) -> Int { (b as Int) + 1 }\n\
+             total fn halves(a: Int, b: Int) -> Int { a / 2 + b / 2 }\n\
+             total fn safe_div(a: Int, b: Int) -> Int requires b > 0 { a / b }\n\
+             total fn uses(x: Int) -> Int { clamp(x, 0, 10).wrapping_mul(3) }\n\
+             fn main() -> Int { uses(sum_to(4)) }",
+        );
+    }
+
+    #[test]
+    fn range_for_loops_terminate_but_other_loops_do_not() {
+        assert_clean("total fn f(n: Int) -> Int { let mut s = 0; for i in 0..10 { s = s.saturating_add(i); }; s }");
+        assert_codes(
+            "total fn f(n: Int) -> Int { let mut i = 0; while i < n { i = i.saturating_add(1); }; i }",
+            &["E2014"],
+        );
+        assert_codes("total fn f() -> Int { loop { break 1 } }", &["E2014"]);
+        assert_codes(
+            "total fn f() -> Int { let mut s = 0; for i in 0..10 { aic_for_range_cur_0 = 0; }; s }",
+            &["E2014"],
+        );
+    }
+
+    #[test]
+    fn total_function_recursion_needs_a_measure() {
+        let found =
+            errors("total fn f(n: Int) -> Int { if n <= 0 { 0 } else { f(n.saturating_sub(1)) } }");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].code, "E2014");
+        assert!(found[0].message.contains("calls itself"), "{found:#?}");
+
+        let found = errors(
+            "total fn ping(n: Int) -> Int { if n <= 0 { 0 } else { pong(n.saturating_sub(1)) } }\n\
+             total fn pong(n: Int) -> Int { if n <= 0 { 1 } else { ping(n.saturating_sub(1)) } }",
+        );
+        assert_eq!(
+            found.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+            vec!["E2014", "E2014"]
+        );
+        assert!(
+            found[0].message.contains("ping -> pong -> ping"),
+            "{found:#?}"
+        );
+    }
+
+    #[test]
+    fn total_functions_reject_panicking_and_unknown_callees() {
+        // A callee with `panic`: only E2012, not a missing-effect error.
+        assert_codes(
+            "fn fail(x: Int) -> Int effects { panic } { x }\n\
+             total fn f(x: Int) -> Int { fail(x) }",
+            &["E2012"],
+        );
+        assert_codes("total fn f() -> Int effects { panic } { 0 }", &["E2012"]);
+        assert_codes("total fn f() -> Int effects { diverge } { 0 }", &["E2012"]);
+        assert_codes(
+            "fn g(x: Int) -> Int { x }\n total fn f(x: Int) -> Int { g(x) }",
+            &["E2013"],
+        );
+        assert_codes("total fn f(g: Fn(Int) -> Int) -> Int { g(1) }", &["E2013"]);
+        // Constructors and closure definitions are fine; only calling a
+        // closure is rejected.
+        assert_clean(
+            "enum Shape { Dot, Line(Int) }\n\
+             struct P { x: Int }\n\
+             total fn f(x: Int) -> Shape { let g = |y: Int| -> Int { y + 1 }; if x > 0 { Line(x) } else { Dot } }\n\
+             total fn p(x: Int) -> P { P { x: x } }",
+        );
+    }
+
+    #[test]
+    fn total_functions_reject_operations_that_can_trap() {
+        assert_codes("total fn f(a: Int, b: Int) -> Int { a + b }", &["E2015"]);
+        assert_codes("total fn f(a: Int, b: Int) -> Int { a * b }", &["E2015"]);
+        assert_codes("total fn f(a: Int) -> Int { -a }", &["E2015"]);
+        assert_codes("total fn f(a: Int, b: Int) -> Int { a / b }", &["E2015"]);
+        assert_codes("total fn f(a: Int, b: Int) -> Int { a % b }", &["E2015"]);
+        // `b != 0` rules out zero but not `MIN / -1`.
+        let found = errors("total fn f(a: Int, b: Int) -> Int requires b != 0 { a / b }");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].message.contains("minimum value"), "{found:#?}");
+        // Unsigned division only needs a non-zero divisor.
+        assert_clean("total fn f(a: UInt, b: UInt) -> UInt requires b > 0 { a / b }");
+        assert_codes(
+            "total fn f(x: Int) -> Int { let mut y = x; y += 1; y }",
+            &["E2015"],
+        );
+        // A mutable binding has its type's full range, so `y -= 1` is unproven
+        // even after a bounded initializer.
+        assert_codes(
+            "total fn f(x: Int8) -> Int { let mut y = x as Int; y -= 1; y }",
+            &["E2015"],
+        );
+        assert_codes(
+            "total fn f(x: Int) -> Int ensures result > x { x.saturating_add(1) }",
+            &["E2015"],
+        );
+        assert_codes(
+            "struct Pos { v: Int } invariant v >= 0\n\
+             total fn f(x: Int) -> Pos { Pos { v: x } }",
+            &["E2015"],
+        );
+        assert_codes(
+            "total fn g(x: Int) -> Int requires x > 3 { x }\n\
+             total fn f(x: Int) -> Int { g(x) }",
+            &["E2015"],
+        );
+        // Arithmetic in a closure body is not part of the total function.
+        assert_clean("total fn f(x: Int) -> Int { let g = |y: Int| -> Int { y + 1 }; x }");
+    }
+
+    #[test]
+    fn non_total_functions_keep_their_behavior() {
+        assert_clean(
+            "fn f(a: Int, b: Int) -> Int { let mut i = 0; while i < 3 { i = i + 1; }; a + b + i }\n\
+             fn g(n: Int) -> Int { if n <= 0 { 0 } else { g(n - 1) } }",
+        );
     }
 }

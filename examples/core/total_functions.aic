@@ -1,0 +1,66 @@
+module examples.core.total_functions;
+
+import std.io;
+import std.option;
+
+// `total fn` promises that the function returns for every input that
+// satisfies its `requires`: it never panics and never runs forever. The
+// checker proves it, or reports E2012-E2015.
+
+// Comparisons and branches always finish.
+total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+// `for i in a..=b` ends: its counter only grows toward a fixed end. The
+// `requires` bound lets the checker prove that `n * 2` fits `Int`; the sum
+// uses `saturating_add` because no bound proves that it fits.
+total fn doubled_sum(n: Int) -> Int requires n >= 0 && n <= 1000 {
+    let mut total = 0;
+    for i in 0..=n {
+        total = total.saturating_add(i);
+    };
+    total.saturating_add(n * 2)
+}
+
+// Division by a non-zero literal cannot trap.
+total fn average(a: Int, b: Int) -> Int {
+    a / 2 + b / 2
+}
+
+// The closure-free `Option` methods are total.
+total fn pick(value: Option[Int]) -> Int {
+    clamp(value.unwrap_or(0), 0, 9)
+}
+
+// A total function may call other total functions. The checker does not
+// know the range of a call's result, so `+` on two results would be E2015;
+// `saturating_add` states what happens on overflow.
+total fn score(value: Option[Int]) -> Int {
+    pick(value).saturating_add(average(10, 6))
+}
+
+// A function that can fail declares `panic`; it needs no capability.
+fn checked_score(value: Option[Int]) -> Int effects { panic } {
+    match value {
+        Some(v) => score(Some(v)),
+        None => {
+            panic("no value");
+            0
+        },
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(doubled_sum(4));
+    print_int(score(Some(15)));
+    print_int(checked_score(Some(3)));
+    print_int(average(50, 34));
+    0
+}

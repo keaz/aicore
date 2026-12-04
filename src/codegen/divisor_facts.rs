@@ -16,7 +16,7 @@ use crate::ir;
 
 /// What is known about a divisor before the division runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum DivisorFact {
+pub(crate) enum DivisorFact {
     /// Nothing is known; emit both guards.
     Unknown,
     /// The divisor is never zero but may be `-1`.
@@ -26,11 +26,11 @@ pub(super) enum DivisorFact {
 }
 
 impl DivisorFact {
-    pub(super) fn excludes_zero(self) -> bool {
+    pub(crate) fn excludes_zero(self) -> bool {
         self != DivisorFact::Unknown
     }
 
-    pub(super) fn excludes_minus_one(self) -> bool {
+    pub(crate) fn excludes_minus_one(self) -> bool {
         self == DivisorFact::NonZeroNotMinusOne
     }
 
@@ -46,11 +46,21 @@ impl DivisorFact {
 /// Divisor facts for the parameters of `func`, derived from its `requires`
 /// clause. Parameters that are rebound or assigned anywhere in the body are
 /// left out because the fact would not hold at every use.
-pub(super) fn requires_divisor_facts(func: &ir::Function) -> BTreeMap<String, DivisorFact> {
+pub(crate) fn requires_divisor_facts(func: &ir::Function) -> BTreeMap<String, DivisorFact> {
+    match enforced_requires(func) {
+        Some(requires) => divisor_facts_from_requires(func, requires),
+        None => BTreeMap::new(),
+    }
+}
+
+/// Divisor facts for the parameters of `func` implied by `requires`, which
+/// the caller knows to hold on entry (it is enforced or proven). Parameters
+/// that are rebound or assigned anywhere in the body are left out.
+pub(crate) fn divisor_facts_from_requires(
+    func: &ir::Function,
+    requires: &ir::Expr,
+) -> BTreeMap<String, DivisorFact> {
     let mut facts = BTreeMap::new();
-    let Some(requires) = enforced_requires(func) else {
-        return facts;
-    };
     let params = func
         .params
         .iter()
@@ -70,7 +80,7 @@ pub(super) fn requires_divisor_facts(func: &ir::Function) -> BTreeMap<String, Di
 /// entry. A requires clause that is satisfiable but not proven is lowered to
 /// an entry assert; without that assert (IR emitted without
 /// `lower_runtime_asserts`) the clause proves nothing at runtime.
-pub(super) fn enforced_requires(func: &ir::Function) -> Option<&ir::Expr> {
+pub(crate) fn enforced_requires(func: &ir::Function) -> Option<&ir::Expr> {
     let requires = func.requires.as_ref()?;
     let enforced = matches!(
         func.body.stmts.first(),
@@ -81,7 +91,7 @@ pub(super) fn enforced_requires(func: &ir::Function) -> Option<&ir::Expr> {
 }
 
 /// The fact for a divisor expression, given the facts of the current function.
-pub(super) fn divisor_fact(expr: &ir::Expr, params: &BTreeMap<String, DivisorFact>) -> DivisorFact {
+pub(crate) fn divisor_fact(expr: &ir::Expr, params: &BTreeMap<String, DivisorFact>) -> DivisorFact {
     if let Some(value) = plain_int_literal(expr) {
         return DivisorFact::from_value(value);
     }
@@ -93,7 +103,7 @@ pub(super) fn divisor_fact(expr: &ir::Expr, params: &BTreeMap<String, DivisorFac
 
 /// The value of an integer literal or a negated integer literal. Literals with
 /// wide-literal metadata are not folded, so their guards stay in place.
-pub(super) fn plain_int_literal(expr: &ir::Expr) -> Option<i128> {
+pub(crate) fn plain_int_literal(expr: &ir::Expr) -> Option<i128> {
     match &expr.kind {
         ir::ExprKind::Int(value, ..) if expr.int_literal_metadata().is_none() => {
             Some(*value as i128)
@@ -142,7 +152,7 @@ fn collect_requires_facts(
     *entry = (*entry).max(fact);
 }
 
-pub(super) fn flip_comparison(op: BinOp) -> Option<BinOp> {
+pub(crate) fn flip_comparison(op: BinOp) -> Option<BinOp> {
     match op {
         BinOp::Eq => Some(BinOp::Eq),
         BinOp::Ne => Some(BinOp::Ne),
@@ -171,7 +181,7 @@ fn comparison_fact(op: BinOp, bound: i128) -> Option<DivisorFact> {
     }
 }
 
-pub(super) fn collect_bound_names_in_block(block: &ir::Block, out: &mut BTreeSet<String>) {
+pub(crate) fn collect_bound_names_in_block(block: &ir::Block, out: &mut BTreeSet<String>) {
     for stmt in &block.stmts {
         match stmt {
             ir::Stmt::Let { name, expr, .. } => {

@@ -185,6 +185,10 @@ pub struct Function {
     pub is_intrinsic: bool,
     #[serde(default)]
     pub intrinsic_abi: Option<String>,
+    /// `total fn`: the function must provably return a value for every
+    /// input, without panicking or running forever (VERIFY-T2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_total: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeId,

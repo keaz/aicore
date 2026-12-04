@@ -355,7 +355,7 @@ fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<St
     let rewritten = rewrite_assert_calls(&with_import);
 
     Ok(format!(
-        "{}\n{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
+        "{}\n{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
         rewritten, ASSERT_HELPERS, test_name
     ))
 }
@@ -394,8 +394,11 @@ fn add_io_effect_to_test_fns(source: &str, test_names: &[String]) -> anyhow::Res
                 if !prefix.contains("->") {
                     prefix.push_str(" -> ()");
                 }
-                if !prefix.contains("effects {") {
-                    prefix.push_str(" effects { io }");
+                // Assertions panic, so every test function has `panic`.
+                if prefix.contains("effects {") {
+                    prefix = crate::effects::add_effect_to_signature(&prefix, "panic");
+                } else {
+                    prefix.push_str(" effects { io, panic }");
                 }
                 if !prefix.contains("capabilities {") {
                     prefix.push_str(" capabilities { io }");
@@ -500,7 +503,7 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 }
 
 const ASSERT_HELPERS: &str = r#"
-fn test_assert_internal(cond: Bool) -> () effects { io } capabilities { io } {
+fn test_assert_internal(cond: Bool) -> () effects { panic } {
     if cond {
         ()
     } else {
@@ -508,7 +511,7 @@ fn test_assert_internal(cond: Bool) -> () effects { io } capabilities { io } {
     }
 }
 
-fn test_assert_eq_internal[T](left: T, right: T) -> () effects { io } capabilities { io } {
+fn test_assert_eq_internal[T](left: T, right: T) -> () effects { panic } {
     if left == right {
         ()
     } else {
@@ -516,7 +519,7 @@ fn test_assert_eq_internal[T](left: T, right: T) -> () effects { io } capabiliti
     }
 }
 
-fn test_assert_ne_internal[T](left: T, right: T) -> () effects { io } capabilities { io } {
+fn test_assert_ne_internal[T](left: T, right: T) -> () effects { panic } {
     if left != right {
         ()
     } else {
@@ -568,8 +571,10 @@ fn test_addition() -> () {
         assert!(transformed.contains("test_assert_ne_internal("));
         assert!(transformed.contains("test_assert_internal(true)"));
         assert!(transformed.contains(
-            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency }"
+            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic }"
         ));
+        // Assertions panic, so the test function gets the `panic` effect.
+        assert!(transformed.contains("fn test_addition() -> () effects { io, panic }"));
     }
 
     #[test]

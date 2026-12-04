@@ -1,0 +1,39 @@
+module examples.core.total_functions_invalid;
+
+import std.io;
+
+fn helper(x: Int) -> Int {
+    x
+}
+
+// E2012: `panic` makes the function partial.
+total fn non_negative(x: Int) -> Int {
+    if x < 0 {
+        panic("negative")
+    } else {
+        x
+    }
+}
+
+// E2013: `helper` is not marked `total`.
+total fn calls_plain(x: Int) -> Int {
+    helper(x)
+}
+
+// E2014: recursion needs a termination measure.
+total fn countdown(n: Int) -> Int {
+    if n <= 0 {
+        0
+    } else {
+        countdown(n.saturating_sub(1))
+    }
+}
+
+// E2015: `a + b` can overflow `Int`.
+total fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() -> Int {
+    0
+}

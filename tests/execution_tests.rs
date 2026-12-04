@@ -496,12 +496,12 @@ fn exec_panic_emits_backtrace_when_enabled() {
     let src = r#"
 import std.io;
 
-fn crash() -> Int effects { io } capabilities { io  } {
+fn crash() -> Int effects { panic } {
     panic("trace-check");
     0
 }
 
-fn main() -> Int effects { io } capabilities { io  } {
+fn main() -> Int effects { panic } {
     crash()
 }
 "#;
@@ -14135,7 +14135,7 @@ fn exec_debug_build_reports_panic_source_line() {
     let src = dir.path().join("panic_line_map.aic");
     let source = r#"import std.io;
 
-fn main() -> Int effects { io } capabilities { io  } {
+fn main() -> Int effects { panic } {
     panic("boom");
     0
 }
@@ -14909,7 +14909,7 @@ fn loop_break_or_continue() -> Int {
     found
 }
 
-fn checked(x: Int) -> Int effects { io } capabilities { io } {
+fn checked(x: Int) -> Int effects { panic } {
     if x >= 0 { x } else { panic("negative input") }
 }
 
@@ -14934,7 +14934,7 @@ fn unit_early(x: Int) -> () effects { io } capabilities { io } {
     print_int(x);
 }
 
-fn main() -> Int effects { io } capabilities { io } {
+fn main() -> Int effects { io, panic } capabilities { io } {
     let mut xs: Vec[Int] = new_vec();
     xs = push(xs, 3);
     xs = push(xs, -4);
@@ -14984,13 +14984,65 @@ fn main() -> Int { f(5) }
 }
 
 #[test]
+fn exec_total_functions_and_control_effects_run() {
+    // VERIFY-T2 (#487): total functions build and run like other functions,
+    // `panic` needs no capability, and a declared `diverge` function builds.
+    let src = r#"
+import std.io;
+import std.option;
+
+total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+total fn sum_to(n: Int) -> Int requires n >= 0 && n <= 1000 {
+    let mut total = 0;
+    for i in 0..=n {
+        total = total.saturating_add(i);
+    };
+    total.saturating_add(n * 2)
+}
+
+total fn halves(a: Int, b: Int) -> Int {
+    a / 2 + b / 2
+}
+
+total fn pick(v: Option[Int]) -> Int {
+    clamp(v.unwrap_or(0), 0, 9)
+}
+
+fn checked(x: Int) -> Int effects { panic } {
+    if x < 0 { panic("negative input") } else { x }
+}
+
+fn spin() -> Int effects { diverge } {
+    loop { () }
+}
+
+fn main() -> Int effects { io, panic, diverge } capabilities { io } {
+    print_int(sum_to(4));
+    print_int(pick(Some(15)));
+    print_int(halves(9, 7));
+    print_int(checked(5));
+    if checked(1) > 5 { spin() } else { 0 };
+    print_int(checked(-1));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_ne!(code, 0, "the final checked(-1) panics");
+    assert_eq!(stdout, "18\n9\n7\n5\n");
+    assert!(stderr.contains("negative input"), "stderr={stderr}");
+}
+
+#[test]
 fn exec_panic_in_one_branch_diverges() {
     let src = r#"
 import std.io;
-fn checked(x: Int) -> Int effects { io } capabilities { io } {
+fn checked(x: Int) -> Int effects { panic } {
     if x >= 0 { x } else { panic("negative input") }
 }
-fn main() -> Int effects { io } capabilities { io } {
+fn main() -> Int effects { io, panic } capabilities { io } {
     print_int(checked(3));
     print_int(checked(-1));
     0

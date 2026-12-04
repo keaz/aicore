@@ -110,7 +110,9 @@
         "src/parser.rs",
         "src/resolver.rs",
         "src/span.rs",
+        "src/suggest.rs",
         "src/template_lowering.rs",
+        "src/totality.rs",
         "src/typecheck.rs",
         "src/unused_analysis.rs"
       ],

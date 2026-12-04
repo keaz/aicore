@@ -16,9 +16,9 @@ use crate::telemetry;
 mod runtime;
 use self::runtime::runtime_c_source;
 
-mod divisor_facts;
+pub(crate) mod divisor_facts;
 use self::divisor_facts::DivisorFact;
-mod overflow_facts;
+pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod generator_arith;

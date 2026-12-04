@@ -32,7 +32,7 @@ impl Result {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn unwrap_or[T, E](self: Result[T, E], fallback: T) -> T {
+    total fn unwrap_or[T, E](self: Result[T, E], fallback: T) -> T {
         match self {
             Ok(value) => value,
             Err(_) => fallback,
@@ -89,7 +89,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn is_ok[T, E](self: Result[T, E]) -> Bool {
+    total fn is_ok[T, E](self: Result[T, E]) -> Bool {
         match self {
             Ok(_) => true,
             Err(_) => false,
@@ -108,7 +108,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn is_err[T, E](self: Result[T, E]) -> Bool {
+    total fn is_err[T, E](self: Result[T, E]) -> Bool {
         match self {
             Ok(_) => false,
             Err(_) => true,
@@ -127,7 +127,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn ok[T, E](self: Result[T, E]) -> Option[T] {
+    total fn ok[T, E](self: Result[T, E]) -> Option[T] {
         match self {
             Ok(value) => Some(value),
             Err(_) => None,
@@ -146,7 +146,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn err[T, E](self: Result[T, E]) -> Option[E] {
+    total fn err[T, E](self: Result[T, E]) -> Option[E] {
         match self {
             Ok(_) => None,
             Err(err) => Some(err),

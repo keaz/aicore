@@ -59,6 +59,7 @@ pub mod template_lowering;
 pub mod test_harness;
 pub mod testgen;
 pub mod toolchain;
+pub mod totality;
 pub mod typecheck;
 pub mod unused_analysis;
 pub mod web_annotations;

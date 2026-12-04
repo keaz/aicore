@@ -12,7 +12,19 @@ pub const KNOWN_EFFECTS: &[&str] = &[
     "env",
     "proc",
     "concurrency",
+    "panic",
+    "diverge",
 ];
+
+/// Effects that describe how control leaves a function rather than what it
+/// touches: `panic` (it may stop the program) and `diverge` (it may never
+/// return). They grant no authority, so they need no capability.
+pub const CONTROL_EFFECTS: &[&str] = &["panic", "diverge"];
+
+/// Whether `effect` is a control effect (see [`CONTROL_EFFECTS`]).
+pub fn is_control_effect(effect: &str) -> bool {
+    CONTROL_EFFECTS.contains(&effect)
+}
 
 pub const KNOWN_CAPABILITIES: &[&str] = &[
     "io",
@@ -24,6 +36,31 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
     "proc",
     "concurrency",
 ];
+
+/// Adds `effect` to the `effects { ... }` clause of a function signature
+/// written as source text, unless the clause already lists it. Test harnesses
+/// use it to give test functions the `panic` effect their assertions need.
+pub fn add_effect_to_signature(signature: &str, effect: &str) -> String {
+    let Some(open) = signature.find("effects {") else {
+        return signature.to_string();
+    };
+    let body_start = open + "effects {".len();
+    let Some(close) = signature[body_start..].find('}') else {
+        return signature.to_string();
+    };
+    let listed = signature[body_start..body_start + close]
+        .split(',')
+        .any(|name| name.trim() == effect);
+    if listed {
+        return signature.to_string();
+    }
+    format!(
+        "{} {},{}",
+        &signature[..body_start],
+        effect,
+        &signature[body_start..]
+    )
+}
 
 pub fn normalize_effect_declarations(program: &mut ir::Program, file: &str) -> Vec<Diagnostic> {
     normalize_effect_declarations_with_context(program, file, None, None)
@@ -124,7 +161,12 @@ pub fn normalize_capability_declarations_with_context(
                     "known capabilities: {}",
                     KNOWN_CAPABILITIES.join(", ")
                 ));
-                if let Some(suggestion) = closest_known_capability(capability) {
+                if is_control_effect(capability) {
+                    diag = diag.with_help(format!(
+                        "the `{}` effect needs no capability; remove it from `capabilities {{ ... }}`",
+                        capability
+                    ));
+                } else if let Some(suggestion) = closest_known_capability(capability) {
                     diag = diag.with_help(format!("did you mean '{}'?", suggestion));
                 }
                 diagnostics.push(diag);
@@ -306,6 +348,62 @@ mod tests {
             diag.help.iter().any(|h| h.contains("did you mean 'io'?")),
             "help={:?}",
             diag.help
+        );
+    }
+
+    #[test]
+    fn control_effects_are_known_effects_but_not_capabilities() {
+        let src = "fn f() -> () effects { diverge, panic } { () }";
+        let (program, d) = parse(src, "test.aic");
+        assert!(d.is_empty());
+        let mut ir = build(&program.expect("program"));
+        let diags = normalize_effect_declarations(&mut ir, "test.aic");
+        assert!(diags.is_empty(), "{diags:?}");
+        let func = match &ir.items[0] {
+            crate::ir::Item::Function(func) => func,
+            _ => panic!("expected function"),
+        };
+        assert_eq!(
+            func.effects,
+            vec!["diverge".to_string(), "panic".to_string()]
+        );
+
+        let src = "fn f() -> () effects { panic } capabilities { panic } { () }";
+        let (program, d) = parse(src, "test.aic");
+        assert!(d.is_empty());
+        let ir = build(&program.expect("program"));
+        let diags = check_capability_declarations(&ir, "test.aic");
+        let diag = diags
+            .iter()
+            .find(|d| d.code == "E2007")
+            .expect("capabilities { panic } must be rejected");
+        assert!(
+            diag.help
+                .iter()
+                .any(|h| h.contains("`panic` effect needs no capability")),
+            "help={:?}",
+            diag.help
+        );
+    }
+
+    #[test]
+    fn add_effect_to_signature_inserts_once() {
+        use super::add_effect_to_signature;
+        assert_eq!(
+            add_effect_to_signature("fn t() -> () effects { io }", "panic"),
+            "fn t() -> () effects { panic, io }"
+        );
+        assert_eq!(
+            add_effect_to_signature("fn t() -> () effects { }", "panic"),
+            "fn t() -> () effects { panic, }"
+        );
+        assert_eq!(
+            add_effect_to_signature("fn t() -> () effects { io, panic }", "panic"),
+            "fn t() -> () effects { io, panic }"
+        );
+        assert_eq!(
+            add_effect_to_signature("fn t() -> ()", "panic"),
+            "fn t() -> ()"
         );
     }
 

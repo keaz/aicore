@@ -33,13 +33,13 @@ use super::divisor_facts::{
 
 /// An inclusive range of integer values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Range {
+pub(crate) struct Range {
     pub lo: i128,
     pub hi: i128,
 }
 
 impl Range {
-    pub(super) fn new(lo: i128, hi: i128) -> Self {
+    pub(crate) fn new(lo: i128, hi: i128) -> Self {
         Range { lo, hi }
     }
 
@@ -64,7 +64,7 @@ impl Range {
 }
 
 /// The range of an integer type of `bits` width, or `None` for 128-bit types.
-pub(super) fn type_range(signed: bool, bits: u32) -> Option<Range> {
+pub(crate) fn type_range(signed: bool, bits: u32) -> Option<Range> {
     if bits >= 128 {
         return None;
     }
@@ -77,11 +77,21 @@ pub(super) fn type_range(signed: bool, bits: u32) -> Option<Range> {
 
 /// Ranges for the parameters of `func` implied by its enforced `requires`
 /// clause. Parameters that are rebound or assigned in the body are left out.
-pub(super) fn requires_range_facts(func: &ir::Function) -> BTreeMap<String, Range> {
+pub(crate) fn requires_range_facts(func: &ir::Function) -> BTreeMap<String, Range> {
+    match enforced_requires(func) {
+        Some(requires) => range_facts_from_requires(func, requires),
+        None => BTreeMap::new(),
+    }
+}
+
+/// Ranges for the parameters of `func` implied by `requires`, which the
+/// caller knows to hold on entry (it is enforced or proven). Parameters that
+/// are rebound or assigned in the body are left out.
+pub(crate) fn range_facts_from_requires(
+    func: &ir::Function,
+    requires: &ir::Expr,
+) -> BTreeMap<String, Range> {
     let mut bounds: BTreeMap<String, (Option<i128>, Option<i128>)> = BTreeMap::new();
-    let Some(requires) = enforced_requires(func) else {
-        return BTreeMap::new();
-    };
     let params = func
         .params
         .iter()
@@ -148,7 +158,7 @@ fn collect_requires_bounds(
 }
 
 /// The exact range of `lhs op rhs` for `+`, `-` and `*`.
-pub(super) fn arith_range(op: BinOp, lhs: Range, rhs: Range) -> Option<Range> {
+pub(crate) fn arith_range(op: BinOp, lhs: Range, rhs: Range) -> Option<Range> {
     let corners = match op {
         BinOp::Add => vec![lhs.lo.checked_add(rhs.lo)?, lhs.hi.checked_add(rhs.hi)?],
         BinOp::Sub => vec![lhs.lo.checked_sub(rhs.hi)?, lhs.hi.checked_sub(rhs.lo)?],
@@ -166,19 +176,19 @@ pub(super) fn arith_range(op: BinOp, lhs: Range, rhs: Range) -> Option<Range> {
 }
 
 /// Whether `lhs op rhs` provably fits `ty`.
-pub(super) fn proves_binary(op: BinOp, lhs: Range, rhs: Range, ty: Range) -> bool {
+pub(crate) fn proves_binary(op: BinOp, lhs: Range, rhs: Range, ty: Range) -> bool {
     arith_range(op, lhs, rhs).is_some_and(|result| ty.contains(result))
 }
 
 /// Whether `-x` provably fits `ty` (a signed type).
-pub(super) fn proves_negation(operand: Range, ty: Range) -> bool {
+pub(crate) fn proves_negation(operand: Range, ty: Range) -> bool {
     operand.lo > ty.lo && ty.contains(Range::new(-operand.hi, -operand.lo))
 }
 
 /// The range of the integer expression `expr` whose type has range `ty`.
 /// `var_range` gives the range of a named local (its declared type,
 /// narrowed by `requires` facts).
-pub(super) fn expr_range(
+pub(crate) fn expr_range(
     expr: &ir::Expr,
     ty: Range,
     var_range: &dyn Fn(&str) -> Option<Range>,

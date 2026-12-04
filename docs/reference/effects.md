@@ -2,7 +2,7 @@
 
 See also: [Expressions](./expressions.md), [Contracts](./contracts.md), [Modules](./modules.md)
 
-This page documents declared effect syntax and enforcement in `compiler/aic/libs/typecheck/src/main.aic` and `compiler/aic/libs/typecheck/src/main.aic`.
+This page documents declared effect syntax and enforcement. The Rust compiler implements it: `src/effects.rs` (names), `src/typecheck.rs` (rules) and `src/totality.rs` (loop and recursion facts). The frozen self-host checker does not know `panic`, `diverge` or `total`.
 
 ## Grammar
 
@@ -12,7 +12,7 @@ capabilities_clause = "capabilities" "{" capability_name ("," capability_name)* 
 effect_name     = ident ;
 capability_name = ident ;
 
-fn_decl         = "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
+fn_decl         = "total"? "unsafe"? "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
 async_fn_decl   = "async" "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
 extern_fn_decl  = "extern" string "fn" ident "(" params ")" "->" type extern_effects ";" ;
 extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
@@ -23,6 +23,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - Functions are pure by default when no `effects { ... }` clause is present.
 - Known effects are fixed by `KNOWN_EFFECTS`:
   - `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`
+  - the control effects `panic` and `diverge` (see [Panic and divergence](#panic-and-divergence))
 - Frontend normalization canonicalizes effect signatures:
   - unknown effect names are rejected
   - duplicate effect names are rejected
@@ -33,7 +34,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - accepted capability sets are sorted deterministically
 - Direct-call rule: callee declared effects must be a subset of caller declared effects.
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
-- Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects.
+- Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`).
 - Contract purity rule: `requires`, `ensures`, and struct `invariant` expressions are pure contexts; effectful calls inside them are rejected.
 - Async does not bypass effect accounting:
   - calling `async fn` still contributes the callee effect set
@@ -75,3 +76,66 @@ fn newline() -> Int32 effects { io } capabilities { io } {
 ```
 
 Runnable example: `examples/core/extern_effects.aic`.
+
+## Panic and divergence
+
+Two effects describe how control can leave a function instead of what it touches (VERIFY-T2, #487):
+
+- `panic`: the function may stop the program on purpose. `std.io.panic(msg)` has `effects { panic }`, so every function that can reach an explicit panic declares it, through the direct-call (`E2001`) and transitive (`E2005`) rules. A function that can fail no longer needs `io` for it, so it can stay otherwise pure.
+- `diverge`: the function may never return. A `loop` (or `while true`) that no `break`, `return` or `?` can leave requires `diverge` (`E2001` at the loop and on the function), and callers inherit it like any other effect. Loops inside closures count for the closure, and a `break` of a nested loop does not leave the outer one.
+
+Neither effect needs a capability. Both are rejected in contracts like any other effect (`E2002`).
+
+```aic
+import std.io;
+
+fn checked(x: Int) -> Int effects { panic } {
+    if x < 0 { panic("negative input") } else { x }
+}
+
+fn serve_forever() -> () effects { diverge } {
+    loop {
+        ()
+    }
+}
+```
+
+What the effects do not track: run-time traps that every function can hit without declaring anything (integer overflow, division by zero, an index out of range, a failed run-time contract check), and loops or recursion that end only for some inputs. Use a `total` function when a caller needs the guarantee that a call returns.
+
+## Total functions
+
+`total fn` (or `total unsafe fn`, with `pub` before it, also on impl methods) declares that the function returns a value for every input that satisfies its `requires`: it never panics and never runs forever. `total` is a contextual keyword, so it stays usable as a name (`let total = 0;`). It cannot mark `async fn`, `extern` or `intrinsic` declarations, or trait method signatures (`E1371`).
+
+The checker accepts a total function only when every part of its body is known to finish:
+
+| Rule | Code |
+|---|---|
+| It does not declare `panic` or `diverge`, and calls no function that has either. | `E2012` |
+| It calls only `total` functions and methods, enum variant and struct constructors, casts, and the integer `wrapping_*`/`checked_*`/`saturating_*` and conversion methods. Closures, function values, trait and `dyn` methods and functions without `total` are rejected. | `E2013` |
+| Its loops are `for i in a..b` or `for i in a..=b` (the counter only grows toward an end fixed at the start). `while`, `loop` and `for` over an iterator are rejected, and so is recursion: a call that leads back to the caller through total functions. | `E2014` |
+| No operation can trap: integer `+`, `-`, `*`, unary `-` and `op=` must provably fit their type; `/` and `%` need a divisor that cannot be zero (and, for signed types, cannot be `-1` while the dividend can be the minimum); no indexing or element assignment; no call to a function whose `requires` stays a run-time check; no own `ensures` that stays a run-time check; no struct with an `invariant`; no `assert`. | `E2015` |
+
+Overflow and division are proven with the facts code generation uses to drop checks: integer literals, the declared type of a local or parameter (`UInt8` is `0..=255`), a cast of a local (`b as Int`), division or remainder by a literal, and `requires` bounds on parameters that the body never rebinds or assigns (`requires n >= 0 && n <= 1000`). A mutable binding, a field and a call result count with their type's full range. Write `wrapping_*`, `checked_*` or `saturating_*` when no such bound exists.
+
+```aic
+total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+total fn sum_to(n: Int) -> Int requires n >= 0 && n <= 1000 {
+    let mut total = 0;
+    for i in 0..=n {
+        total = total.saturating_add(i);
+    };
+    total
+}
+```
+
+Limits of the current rules, each tracked by a later roadmap item:
+
+- Recursion and other loops need a termination measure (`decreases`, VERIFY-T4, #490).
+- A call to a function with a `requires` the compiler cannot prove stays a run-time check, so total code cannot call it until call-site verification (VERIFY-T3, #489).
+- In std only the `Option` and `Result` methods that take no closure are `total` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`). Collection and string functions are backed by runtime intrinsics, which cannot be marked `total`, so total code works on integers, `Bool`, `Char`, `Option`, `Result`, and user structs and enums.
+- Allocation failure and stack exhaustion still stop the program.
+
+Runnable example: `examples/core/total_functions.aic`.

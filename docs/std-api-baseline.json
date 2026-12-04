@@ -3404,7 +3404,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "aic_io_panic_intrinsic(message: String) -> () effects { io }"
+      "signature": "aic_io_panic_intrinsic(message: String) -> () effects { panic }"
     },
     {
       "module": "std.io",
@@ -3754,7 +3754,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "panic(message: String) -> () effects { io }"
+      "signature": "panic(message: String) -> () effects { panic }"
     },
     {
       "module": "std.io",

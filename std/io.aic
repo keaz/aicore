@@ -455,7 +455,7 @@ intrinsic fn aic_io_print_float_intrinsic(x: Float) -> () effects { io };
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_io_panic_intrinsic(message: String) -> () effects { io };
+intrinsic fn aic_io_panic_intrinsic(message: String) -> () effects { panic };
 
 /// `aic_io_read_line_intrinsic` in `std.io`.
 ///
@@ -1871,6 +1871,6 @@ fn flush_stderr() -> () effects { io } {
 }
 
 /// Abort execution with panic message.
-fn panic(message: String) -> () effects { io } {
+fn panic(message: String) -> () effects { panic } {
     aic_io_panic_intrinsic(message)
 }

@@ -911,7 +911,7 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
         .join(", ");
 
     Ok(format!(
-        "{}\n{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
+        "{}\n{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
         rewritten,
         ASSERT_HELPERS,
         struct_name,
@@ -1003,6 +1003,9 @@ fn add_io_effect_to_property_fn(source: &str, function_name: &str) -> anyhow::Re
             if trimmed.contains("capabilities {") {
                 signature_has_capabilities = true;
             }
+            // Assertions panic, so every property function has `panic`.
+            let patched_line = crate::effects::add_effect_to_signature(line, "panic");
+            let line = patched_line.as_str();
 
             if let Some(brace_index) = line.rfind('{') {
                 if signature_has_effects && signature_has_capabilities {
@@ -1011,7 +1014,7 @@ fn add_io_effect_to_property_fn(source: &str, function_name: &str) -> anyhow::Re
                     let (prefix, suffix) = line.split_at(brace_index);
                     let mut patched = prefix.trim_end().to_string();
                     if !signature_has_effects {
-                        patched.push_str(" effects { io }");
+                        patched.push_str(" effects { io, panic }");
                     }
                     if !signature_has_capabilities {
                         patched.push_str(" capabilities { io }");
@@ -1150,7 +1153,7 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 }
 
 const ASSERT_HELPERS: &str = r#"
-fn test_assert_internal(cond: Bool) -> () effects { io } capabilities { io } {
+fn test_assert_internal(cond: Bool) -> () effects { panic } {
     if cond {
         ()
     } else {
@@ -1158,7 +1161,7 @@ fn test_assert_internal(cond: Bool) -> () effects { io } capabilities { io } {
     }
 }
 
-fn test_assert_eq_internal[T](left: T, right: T) -> () effects { io } capabilities { io } {
+fn test_assert_eq_internal[T](left: T, right: T) -> () effects { panic } {
     if left == right {
         ()
     } else {
@@ -1166,7 +1169,7 @@ fn test_assert_eq_internal[T](left: T, right: T) -> () effects { io } capabiliti
     }
 }
 
-fn test_assert_ne_internal[T](left: T, right: T) -> () effects { io } capabilities { io } {
+fn test_assert_ne_internal[T](left: T, right: T) -> () effects { panic } {
     if left != right {
         ()
     } else {

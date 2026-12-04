@@ -128,6 +128,8 @@ Recent core-language additions:
 - `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`).
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
+- `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
+- `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the concrete type.
 - `E1259`: generic bound names an unknown trait or a trait whose arity is not 1.
@@ -231,14 +233,18 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 |---|---|---|
 | `E2001` | Effectful call is used without required `effects { ... }` declaration. | Add the missing effects to the enclosing function signature. |
 | `E2002` | An effectful call appears inside a contract (`requires`/`ensures`/invariant), which must remain pure. | Remove side effects from contracts; move checks into executable code paths. |
-| `E2003` | Unknown effect name in a function signature. | Use only known effects: `io, fs, net, time, rand, env, proc, concurrency`. |
+| `E2003` | Unknown effect name in a function signature. | Use only known effects: `io, fs, net, time, rand, env, proc, concurrency, panic, diverge`. |
 | `E2004` | Duplicate effect listed in one function signature. | Remove duplicates; keep one declaration per effect. |
 | `E2005` | Transitive effect required through call graph but not declared at caller boundary. | Declare the transitive effect at the root function or refactor call boundaries. |
 | `E2006` | Resource protocol violation: an operation on a handle binding after a terminal operation (such as close) on it. | Recreate resource before reuse or reorder close/use lifecycle. |
-| `E2007` | Unknown capability name in a function signature. | Use only known capabilities: `io, fs, net, time, rand, env, proc, concurrency`. |
+| `E2007` | Unknown capability name in a function signature (`panic` and `diverge` are effects that need no capability). | Use only known capabilities: `io, fs, net, time, rand, env, proc, concurrency`. |
 | `E2008` | Duplicate capability listed in one function signature. | Remove duplicates; keep one declaration per capability. |
 | `E2009` | Missing capability authority for declared or transitive effects. | Add `capabilities { ... }` to match required effect authority and thread capability boundaries across callers. |
 | `E2010` | An `extern` function declaration has no `effects { ... }` clause. Foreign code is opaque to effect analysis, so every extern states its effects and callers inherit them. | Add `effects { ... }` naming what the C function does (for example `effects { io }` for `puts`), or `effects { }` if it has no side effects. |
+| `E2012` | A `total` function declares `panic` or `diverge`, or calls a function that has one of them. | Handle the failure case without panicking (`match`, `unwrap_or`, `checked_*`), or remove `total`. |
+| `E2013` | A `total` function calls something that is not `total` (a plain function, a closure, a trait method). | Mark the callee `total` if it always returns, or remove `total` from the caller. |
+| `E2014` | A `total` function may not terminate: `while`, `loop`, a `for` over an iterator, or recursion. | Use `for i in a..b`; recursion needs termination measures (VERIFY-T4), so remove `total` until then. |
+| `E2015` | An operation in a `total` function can panic: overflow, division by zero, indexing, a run-time contract check, `assert`. | Use `wrapping_*`/`checked_*`/`saturating_*`, `get`, or bound operands with `requires`. |
 | `E5023` | Backstop: backend const evaluation failed after a clean check (the checker reports `E1316`, `E1317`, `E1288` or `E1287` first). | Report it as a compiler bug; the checker diagnostic names the fix. |
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |
@@ -287,6 +293,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1325` | `var`, `elif` or `x++` from another language. | Use `let mut`, `else if`, `x += 1`. |
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
+| `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Local variable is never used. | Prefix with `_` to mark intentional non-use, or remove the binding. |

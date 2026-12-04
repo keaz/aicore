@@ -100,7 +100,7 @@ fn print_bool(x: Bool) -> () effects { io }
 fn println_bool(x: Bool) -> () effects { io }
 fn flush_stdout() -> () effects { io }
 fn flush_stderr() -> () effects { io }
-fn panic(message: String) -> () effects { io }
+fn panic(message: String) -> () effects { panic }  // aborts; needs no capability
 
 fn from_fs_error(err: FsError) -> IoError
 fn from_net_error(err: NetError) -> IoError

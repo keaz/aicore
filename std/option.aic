@@ -32,7 +32,7 @@ impl Option {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn unwrap_or[T](self: Option[T], fallback: T) -> T {
+    total fn unwrap_or[T](self: Option[T], fallback: T) -> T {
         match self {
             Some(value) => value,
             None => fallback,
@@ -89,7 +89,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn is_some[T](self: Option[T]) -> Bool {
+    total fn is_some[T](self: Option[T]) -> Bool {
         match self {
             Some(_) => true,
             None => false,
@@ -108,7 +108,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn is_none[T](self: Option[T]) -> Bool {
+    total fn is_none[T](self: Option[T]) -> Bool {
         match self {
             Some(_) => false,
             None => true,
@@ -165,7 +165,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn ok_or[T, E](self: Option[T], err: E) -> Result[T, E] {
+    total fn ok_or[T, E](self: Option[T], err: E) -> Result[T, E] {
         match self {
             Some(value) => Ok(value),
             None => Err(err),
@@ -203,7 +203,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn or[T](self: Option[T], other: Option[T]) -> Option[T] {
+    total fn or[T](self: Option[T], other: Option[T]) -> Option[T] {
         match self {
             Some(value) => Some(value),
             None => other,
@@ -260,7 +260,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn zip[T, U](self: Option[T], other: Option[U]) -> Option[(T, U)] {
+    total fn zip[T, U](self: Option[T], other: Option[U]) -> Option[(T, U)] {
         match self {
             Some(left) => match other {
                 Some(right) => Some((left, right)),

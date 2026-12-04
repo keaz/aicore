@@ -204,6 +204,32 @@ fn verify_function_contracts(
     }
 }
 
+/// Whether `func`'s `requires` clause stays a runtime check at entry: it
+/// exists and the static range prover cannot discharge it. A call to such a
+/// function can panic with `contract_violation{kind:requires,...}`.
+pub fn requires_checked_at_runtime(func: &ir::Function) -> bool {
+    if func.is_extern || func.is_intrinsic {
+        return false;
+    }
+    let param_env = unconstrained_param_env(func);
+    func.requires
+        .as_ref()
+        .is_some_and(|req| prove_expression(req, &param_env, None) != ProofState::True)
+}
+
+/// Whether `func`'s `ensures` clause stays a runtime check on return: it
+/// exists and the static range prover cannot discharge it, so the function
+/// can panic with `contract_violation{kind:ensures,...}`.
+pub fn ensures_checked_at_runtime(func: &ir::Function) -> bool {
+    if func.is_extern || func.is_intrinsic {
+        return false;
+    }
+    let param_env = unconstrained_param_env(func);
+    func.ensures
+        .as_ref()
+        .is_some_and(|ens| prove_ensures(func, ens, &param_env) != ProofState::True)
+}
+
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     let mut lowered = program.clone();
     let mut alloc = IdAlloc::from_program(&lowered);
@@ -903,6 +929,7 @@ fn build_invariant_helpers(
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
+            is_total: false,
             generics: spec.generics.clone(),
             params,
             ret_type,
