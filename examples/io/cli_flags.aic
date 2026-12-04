@@ -32,7 +32,7 @@ fn render(a: ParsedArgs) -> Result[String, ArgsError] {
 
 fn main() -> Int effects { env, io } capabilities { env, io } {
     let p = options();
-    let parsed: Result[String, ArgsError] = match parse_env(p) {
+    let parsed = match parse_env(p) {
         Ok(a) => render(a),
         Err(err) => Err(err),
     };

@@ -491,6 +491,275 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+// A branch such as `None` or `Err(e)` gets its full type only from a sibling
+// branch. Codegen lowers branches one at a time, so it takes the `if`/`match`
+// type from the checker. These cases put the context-free branch first and
+// last.
+#[test]
+fn exec_match_arm_constructor_without_type_context() {
+    let src = r#"
+import std.io;
+
+fn res_last(r: Result[Int, String]) -> Result[String, String] {
+    let x = match r { Ok(v) => Ok(f"ok {v}"), Err(e) => Err(e) };
+    x
+}
+
+fn res_first(r: Result[Int, String]) -> Result[String, String] {
+    let x = match r { Err(e) => Err(e), Ok(v) => Ok(f"ok {v}") };
+    x
+}
+
+fn opt_first(n: Int) -> Option[String] {
+    let v = match n { 0 => None, _ => Some(f"n={n}") };
+    v
+}
+
+fn opt_last(n: Int) -> Option[String] {
+    let v = match n { 0 => Some("zero"), _ => None };
+    v
+}
+
+fn guarded(n: Int) -> Option[String] {
+    let v = match n {
+        x if x < 0 => None,
+        x if x == 0 => Some("zero"),
+        _ => None,
+    };
+    v
+}
+
+fn tuple_scrutinee(a: Int, b: Int) -> Result[Int, String] {
+    let v = match (a, b) {
+        (0, _) => Err("a is zero"),
+        (_, 0) => Err("b is zero"),
+        (x, y) => Ok(x + y),
+    };
+    v
+}
+
+fn bool_scrutinee(c: Bool) -> Option[String] {
+    let v = match c { true => None, false => Some("false") };
+    v
+}
+
+fn string_scrutinee(s: String) -> Option[Int] {
+    let v = match s { "a" => Some(1), "b" => None, _ => Some(0) };
+    v
+}
+
+fn show_res(r: Result[String, String]) -> () effects { io } capabilities { io } {
+    match r { Ok(s) => print_str(f"{s}\n"), Err(e) => print_str(f"err {e}\n") }
+}
+
+fn show_opt(o: Option[String]) -> () effects { io } capabilities { io } {
+    match o { Some(s) => print_str(f"{s}\n"), None => print_str("none\n") }
+}
+
+fn show_int(o: Option[Int]) -> () effects { io } capabilities { io } {
+    match o { Some(v) => print_int(v), None => print_str("none\n") }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show_res(res_last(Ok(1)));
+    show_res(res_last(Err("x")));
+    show_res(res_first(Ok(2)));
+    show_res(res_first(Err("y")));
+    show_opt(opt_first(0));
+    show_opt(opt_first(3));
+    show_opt(opt_last(0));
+    show_opt(opt_last(3));
+    show_opt(guarded(-1));
+    show_opt(guarded(0));
+    show_opt(guarded(1));
+    match tuple_scrutinee(0, 1) { Ok(v) => print_int(v), Err(e) => print_str(f"{e}\n") };
+    match tuple_scrutinee(1, 0) { Ok(v) => print_int(v), Err(e) => print_str(f"{e}\n") };
+    match tuple_scrutinee(2, 3) { Ok(v) => print_int(v), Err(e) => print_str(f"{e}\n") };
+    show_opt(bool_scrutinee(true));
+    show_opt(bool_scrutinee(false));
+    show_int(string_scrutinee("a"));
+    show_int(string_scrutinee("b"));
+    show_int(string_scrutinee("c"));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "ok 1\nerr x\nok 2\nerr y\nnone\nn=3\nzero\nnone\nnone\nzero\nnone\n\
+         a is zero\nb is zero\n5\nnone\nfalse\n1\nnone\n0\n"
+    );
+}
+
+#[test]
+fn exec_if_branch_constructor_without_type_context() {
+    let src = r#"
+import std.io;
+
+fn opt_first(c: Bool) -> Option[Int] {
+    let y = if c { None } else { Some(2) };
+    y
+}
+
+fn opt_last(c: Bool) -> Option[Int] {
+    let y = if c { Some(1) } else { None };
+    y
+}
+
+fn res_first(c: Bool) -> Result[Int, String] {
+    let y = if c { Err("first") } else { Ok(10) };
+    y
+}
+
+fn res_last(c: Bool) -> Result[Int, String] {
+    let y = if c { Ok(20) } else { Err("last") };
+    y
+}
+
+fn parse_flag(x: String) -> Result[String, Int] {
+    if x == "" { Err(1) } else { Ok(x) }
+}
+
+fn flag_value(has_inline: Bool, x: String) -> Result[String, Int] {
+    let first = if has_inline { Ok("true") } else { parse_flag(x) };
+    let last = if has_inline { parse_flag(x) } else { Ok("false") };
+    match first {
+        Ok(_) => last,
+        Err(e) => Err(e),
+    }
+}
+
+fn chain(n: Int) -> Result[Int, String] {
+    let v = if n < 0 {
+        let msg = "negative";
+        Err(msg)
+    } else if n == 0 {
+        Err("zero")
+    } else {
+        let doubled = n * 2;
+        Ok(doubled)
+    };
+    v
+}
+
+fn show_int(o: Option[Int]) -> () effects { io } capabilities { io } {
+    match o { Some(v) => print_int(v), None => print_str("none\n") }
+}
+
+fn show_res(r: Result[Int, String]) -> () effects { io } capabilities { io } {
+    match r { Ok(v) => print_int(v), Err(e) => print_str(f"err {e}\n") }
+}
+
+fn show_flag(r: Result[String, Int]) -> () effects { io } capabilities { io } {
+    match r { Ok(s) => print_str(f"{s}\n"), Err(code) => print_str(f"code {code}\n") }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show_int(opt_first(true));
+    show_int(opt_first(false));
+    show_int(opt_last(true));
+    show_int(opt_last(false));
+    show_res(res_first(true));
+    show_res(res_first(false));
+    show_res(res_last(true));
+    show_res(res_last(false));
+    show_flag(flag_value(true, "v"));
+    show_flag(flag_value(false, "v"));
+    show_flag(flag_value(false, ""));
+    show_res(chain(-1));
+    show_res(chain(0));
+    show_res(chain(4));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "none\n2\n1\nnone\nerr first\n10\n20\nerr last\nv\nfalse\ncode 1\n\
+         err negative\nerr zero\n8\n"
+    );
+}
+
+#[test]
+fn exec_branch_constructor_without_type_context_nested_and_generic() {
+    let src = r#"
+import std.io;
+
+fn nested_match(n: Int) -> Option[Result[Int, String]] {
+    let v = match n {
+        0 => None,
+        1 => Some(Err("one")),
+        _ => Some(Ok(n)),
+    };
+    v
+}
+
+fn nested_if(n: Int) -> Option[Option[Int]] {
+    let v = if n == 0 { Some(None) } else if n == 1 { None } else { Some(Some(n)) };
+    v
+}
+
+fn pick[T](c: Bool, x: T) -> Option[T] {
+    let y = if c { None } else { Some(x) };
+    y
+}
+
+fn wrap[T](r: Result[T, String]) -> Result[Option[T], String] {
+    let y = match r { Err(e) => Err(e), Ok(v) => Ok(Some(v)) };
+    y
+}
+
+fn scrutinee_position(c: Bool) -> Int {
+    match if c { None } else { Some(3) } {
+        Some(v) => v,
+        None => -1,
+    }
+}
+
+fn show_nested(o: Option[Result[Int, String]]) -> () effects { io } capabilities { io } {
+    match o {
+        None => print_str("none\n"),
+        Some(Err(e)) => print_str(f"err {e}\n"),
+        Some(Ok(v)) => print_int(v),
+    }
+}
+
+fn show_opt_opt(o: Option[Option[Int]]) -> () effects { io } capabilities { io } {
+    match o {
+        None => print_str("none\n"),
+        Some(None) => print_str("some none\n"),
+        Some(Some(v)) => print_int(v),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show_nested(nested_match(0));
+    show_nested(nested_match(1));
+    show_nested(nested_match(5));
+    show_opt_opt(nested_if(0));
+    show_opt_opt(nested_if(1));
+    show_opt_opt(nested_if(9));
+    match pick(true, 4) { Some(v) => print_int(v), None => print_str("pick none\n") };
+    match pick(false, 4) { Some(v) => print_int(v), None => print_str("pick none\n") };
+    match pick(false, "s") { Some(s) => print_str(f"{s}\n"), None => print_str("pick none\n") };
+    match wrap(Ok(7)) { Ok(Some(v)) => print_int(v), Ok(None) => print_str("empty\n"), Err(e) => print_str(f"{e}\n") };
+    match wrap(Err("bad")) { Ok(Some(v)) => print_int(v), Ok(None) => print_str("empty\n"), Err(e) => print_str(f"{e}\n") };
+    match wrap(Ok("t")) { Ok(Some(s)) => print_str(f"{s}\n"), Ok(None) => print_str("empty\n"), Err(e) => print_str(f"{e}\n") };
+    print_int(scrutinee_position(true));
+    print_int(scrutinee_position(false));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "none\nerr one\n5\nsome none\nnone\n9\npick none\n4\ns\n7\nbad\nt\n-1\n3\n"
+    );
+}
+
 #[test]
 fn exec_panic_emits_backtrace_when_enabled() {
     let src = r#"
