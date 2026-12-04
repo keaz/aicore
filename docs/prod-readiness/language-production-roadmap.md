@@ -40,14 +40,14 @@ Phases run in order. Items in the Continuous phase start at the position shown i
 
 | Epic | Issue | Phase | Child issues |
 |---|---|---|---|
-| [EPIC CORR] Silent wrong results and soundness fixes | [#421](https://github.com/keaz/aicore/issues/421) | Phase 1 | 13 |
-| [EPIC PARITY] Pattern matching correctness and check/build parity | [#422](https://github.com/keaz/aicore/issues/422) | Phase 1 | 4 |
-| [EPIC SYNTAX] Core statement and expression constructs | [#423](https://github.com/keaz/aicore/issues/423) | Phase 2 | 16 |
+| [EPIC CORR] Silent wrong results and soundness fixes | [#421](https://github.com/keaz/aicore/issues/421) | Phase 1 | 15 |
+| [EPIC PARITY] Pattern matching correctness and check/build parity | [#422](https://github.com/keaz/aicore/issues/422) | Phase 1 | 12 |
+| [EPIC SYNTAX] Core statement and expression constructs | [#423](https://github.com/keaz/aicore/issues/423) | Phase 2 | 21 |
 | [EPIC MEM] Memory management and ownership | [#424](https://github.com/keaz/aicore/issues/424) | Phase 3 | 6 |
-| [EPIC TRAIT] Traits, derive, and generic data | [#425](https://github.com/keaz/aicore/issues/425) | Phase 4 | 9 |
+| [EPIC TRAIT] Traits, derive, and generic data | [#425](https://github.com/keaz/aicore/issues/425) | Phase 4 | 11 |
 | [EPIC VERIFY] Agent-grade verification: contracts, effects, refinement, typestate | [#426](https://github.com/keaz/aicore/issues/426) | Phase 5 | 12 |
 | [EPIC DIAG] Diagnostics that let agents fix code in one iteration | [#427](https://github.com/keaz/aicore/issues/427) | Continuous | 6 |
-| [EPIC REL] Release health: CI, docs accuracy, examples, hygiene | [#428](https://github.com/keaz/aicore/issues/428) | Continuous | 8 |
+| [EPIC REL] Release health: CI, docs accuracy, examples, hygiene | [#428](https://github.com/keaz/aicore/issues/428) | Continuous | 10 |
 
 ## Global implementation order
 
@@ -128,8 +128,28 @@ Phases run in order. Items in the Continuous phase start at the position shown i
 | 73 | [#501](https://github.com/keaz/aicore/issues/501) | `REL-T8` | Execution tests fail outside `make test-exec`: test-thread stack overflow and a parallel-load flake | S | - |
 | 74 | [#502](https://github.com/keaz/aicore/issues/502) | `CORR-T13` | Codegen looks up some call signatures by bare function name | S | [#440](https://github.com/keaz/aicore/issues/440) |
 | 75 | [#503](https://github.com/keaz/aicore/issues/503) | `REL-T9` | TLS handshake execution test fails with OpenSSL 4.x | S | - |
+| 76 | [#504](https://github.com/keaz/aicore/issues/504) | `CORR-T14` | Repeated `requires` / `ensures` clauses are not dropped | S | - |
+| 77 | [#505](https://github.com/keaz/aicore/issues/505) | `CORR-T15` | `pub(crate)` stops at the package boundary | S-M | - |
+| 78 | [#506](https://github.com/keaz/aicore/issues/506) | `PARITY-T5` | Match-arm and `if let` bindings inside closures (`E5031`) | S | - |
+| 79 | [#507](https://github.com/keaz/aicore/issues/507) | `PARITY-T6` | f-string in an unannotated `let` without `std.string` | S | - |
+| 80 | [#508](https://github.com/keaz/aicore/issues/508) | `PARITY-T7` | Integer width inside generic arguments | S-M | - |
+| 81 | [#509](https://github.com/keaz/aicore/issues/509) | `PARITY-T8` | Untyped literal passed to `buf_write_u8` (`E5011`) | S | - |
+| 82 | [#510](https://github.com/keaz/aicore/issues/510) | `PARITY-T9` | `()` as a local, parameter, field or tuple element | S-M | - |
+| 83 | [#511](https://github.com/keaz/aicore/issues/511) | `PARITY-T10` | Type arguments on numeric primitives | S | - |
+| 84 | [#512](https://github.com/keaz/aicore/issues/512) | `PARITY-T11` | `?` with an error type that only widens | S | - |
+| 85 | [#513](https://github.com/keaz/aicore/issues/513) | `PARITY-T12` | `let` typed only by a later use | M | - |
+| 86 | [#514](https://github.com/keaz/aicore/issues/514) | `TRAIT-T10` | Bounded method calls with any type parameter name | S | - |
+| 87 | [#515](https://github.com/keaz/aicore/issues/515) | `TRAIT-T11` | Bounds on struct and enum parameters | S-M | - |
+| 88 | [#516](https://github.com/keaz/aicore/issues/516) | `SYNTAX-T17` | Integer literals above `Int64::MAX` | S-M | - |
+| 89 | [#517](https://github.com/keaz/aicore/issues/517) | `SYNTAX-T18` | Imports that share a last segment | S | - |
+| 90 | [#518](https://github.com/keaz/aicore/issues/518) | `SYNTAX-T19` | `Char` and `UInt8` range iteration | S-M | - |
+| 91 | [#519](https://github.com/keaz/aicore/issues/519) | `SYNTAX-T20` | `_` discard in `let` and `for` | S | - |
+| 92 | [#520](https://github.com/keaz/aicore/issues/520) | `SYNTAX-T21` | Four parser gaps | S | - |
+| 93 | [#521](https://github.com/keaz/aicore/issues/521) | `REL-T10` | Relative entry paths keep the project root | S | - |
 
 Rows 71-75 were added on 2026-11-15 from [execution-plan.md](execution-plan.md), which places them in Wave 1.
+
+Rows 76-93 were added on 2026-12-04 from the REL-T2 documentation audit; [execution-plan.md](execution-plan.md) places them in Wave 2b.
 
 ## Open follow-ups
 

@@ -249,6 +249,41 @@ Notes:
 
 - **2.7** `tests/doc_code_blocks_tests.rs` compiles every `aic` code block in the repository's Markdown (`aic fragment` skips a block on purpose, `aic error=E1234` expects a failure), and `tests/grammar_conformance_tests.rs` checks `docs/grammar.ebnf` (now `mvp-grammar-v8`) against the parser; both run in `make docs-check`. All 11 pages under `docs/reference/` were audited against the compiler, `memory.md` states what is freed today (heap data is not freed until MEM-T2, #470), the README has a status matrix linked to this roadmap, and `AICore_Analysis.md` / `REST_Microservice_Issues.md` moved to `docs/archive/`. A check/build gap found while merging (a `match` arm whose body is a block ending in a context-free constructor failed codegen with `E5016`) is fixed afterwards: block tails now take the arm's expected type (`docs/ai-agent-implementation.md`, "`if` / `match` Branch Types for Codegen").
 
+## Wave 2b: REL-T2 audit findings
+
+Goal: fix what the REL-T2 ([#475]) documentation audit found on 2026-12-04: checks that are silently skipped, programs that pass `aic check` and fail `aic build`, and valid code that is rejected. Some of these break the Wave 1 exit criteria. They come after Wave 2, so they do not block 2.8; the release notes list the ones still open.
+
+| # | Item | Issue | Size | Needs |
+|---|---|---|---|---|
+| 2b.1 | Repeated `requires` / `ensures` clauses are not dropped | [#504] (CORR-T14) | S | – |
+| 2b.2 | `pub(crate)` stops at the package boundary | [#505] (CORR-T15) | S-M | – |
+| 2b.3 | Match-arm and `if let` bindings inside closures (`E5031`) | [#506] (PARITY-T5) | S | – |
+| 2b.4 | f-string in an unannotated `let` without `std.string` | [#507] (PARITY-T6) | S | – |
+| 2b.5 | Integer width inside generic arguments | [#508] (PARITY-T7) | S-M | – |
+| 2b.6 | Untyped literal passed to `buf_write_u8` (`E5011`) | [#509] (PARITY-T8) | S | – |
+| 2b.7 | `()` as a local, parameter, field or tuple element | [#510] (PARITY-T9) | S-M | – |
+| 2b.8 | Type arguments on numeric primitives | [#511] (PARITY-T10) | S | – |
+| 2b.9 | `?` with an error type that only widens | [#512] (PARITY-T11) | S | – |
+| 2b.10 | `let` typed only by a later use | [#513] (PARITY-T12) | M | – |
+| 2b.11 | Bounded method calls with any type parameter name | [#514] (TRAIT-T10) | S | – |
+| 2b.12 | Bounds on struct and enum parameters | [#515] (TRAIT-T11) | S-M | – |
+| 2b.13 | Integer literals above `Int64::MAX` | [#516] (SYNTAX-T17) | S-M | – |
+| 2b.14 | Imports that share a last segment | [#517] (SYNTAX-T18) | S | – |
+| 2b.15 | `Char` and `UInt8` range iteration | [#518] (SYNTAX-T19) | S-M | – |
+| 2b.16 | `_` discard in `let` and `for` | [#519] (SYNTAX-T20) | S | – |
+| 2b.17 | Four parser gaps | [#520] (SYNTAX-T21) | S | – |
+| 2b.18 | Relative entry paths keep the project root | [#521] (REL-T10) | S | – |
+
+Notes:
+
+- Start with 2b.1 and 2b.2: both accept a program and then ignore a rule it states.
+- **2b.16** The cleanup time of a discarded value must agree with 3.2.
+- **2b.18** The default `aic check` (`src/main.aic`) is affected.
+- [#421] (CORR) and [#423] (SYNTAX) are closed epics. Their new children are tracked here.
+- No item has a diagnostic code block. Follow the rule in [Diagnostic code blocks](#diagnostic-code-blocks).
+
+All items can run in parallel.
+
 ## Wave 3: Memory
 
 Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfer, and single-owner resource handles).
@@ -264,6 +299,7 @@ Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfe
 Notes:
 
 - **3.1** A loop that builds a 1,000-item `Vec[String]` leaks 1,009 allocations today (`aic run --check-leaks`). Freeing must be correct without elision; elision is 3.2.
+- **3.2** Also covers two REL-T2 audit findings: moves are missed for locals without a written type, and cleanup is skipped for a local passed in a `let` initializer ([comment on #471](https://github.com/keaz/aicore/issues/471#issuecomment-7413789240)).
 - **3.3** With multi-field variants (#454), `enum Tree { Node(Tree, Tree) }` reports `E1294` (recursive type not supported). Point that diagnostic at `Box`.
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
@@ -374,7 +410,7 @@ The roadmap's exit criteria and the waves that meet them:
 
 | Exit criterion | Waves |
 |---|---|
-| No known silent-wrong-result bugs, and `aic check` passing implies `aic build` succeeds | 0, 1 |
+| No known silent-wrong-result bugs, and `aic check` passing implies `aic build` succeeds | 0, 1, 2b |
 | Heap memory is reclaimed and long-running services run in bounded memory | 1 (channel slots), 3 |
 | The core constructs of the SYNTAX, MEM and TRAIT epics are available | 0, 3, 4 |
 | Contracts are checked at call sites, arithmetic is checked, and effects are polymorphic | 1, 5 |
@@ -429,3 +465,21 @@ The roadmap's exit criteria and the waves that meet them:
 [#501]: https://github.com/keaz/aicore/issues/501
 [#502]: https://github.com/keaz/aicore/issues/502
 [#503]: https://github.com/keaz/aicore/issues/503
+[#504]: https://github.com/keaz/aicore/issues/504
+[#505]: https://github.com/keaz/aicore/issues/505
+[#506]: https://github.com/keaz/aicore/issues/506
+[#507]: https://github.com/keaz/aicore/issues/507
+[#508]: https://github.com/keaz/aicore/issues/508
+[#509]: https://github.com/keaz/aicore/issues/509
+[#510]: https://github.com/keaz/aicore/issues/510
+[#511]: https://github.com/keaz/aicore/issues/511
+[#512]: https://github.com/keaz/aicore/issues/512
+[#513]: https://github.com/keaz/aicore/issues/513
+[#514]: https://github.com/keaz/aicore/issues/514
+[#515]: https://github.com/keaz/aicore/issues/515
+[#516]: https://github.com/keaz/aicore/issues/516
+[#517]: https://github.com/keaz/aicore/issues/517
+[#518]: https://github.com/keaz/aicore/issues/518
+[#519]: https://github.com/keaz/aicore/issues/519
+[#520]: https://github.com/keaz/aicore/issues/520
+[#521]: https://github.com/keaz/aicore/issues/521
