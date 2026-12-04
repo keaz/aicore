@@ -1387,7 +1387,6 @@ worktrees stay isolated.
   - `Ok(())` and any `()` payload built by `gen_variant_constructor` emitted a `void` slot that clang rejected; unit payloads now use the `i8 0` slot the other variant builders use.
   - A resource local (`Map`, `Set`, file handle, ...) moved into a returned struct or enum (`Holder { m: m }`, `Ok(Holder { m: m })`) was closed at function exit, so the caller got an empty map. Tail and `return` move-marking now runs when the returned type contains such a resource (`type_contains_explicit_drop`), not only when it is one.
   - Panics inside functions of other modules printed a line and column of the entry file. `span_line_col` now returns `0, 0` outside the entry file's functions, so the runtime prints `AICore panic: <message>`.
-- Known gap (not fixed here): codegen does not share the type of one `if` / `match` branch with the others, so `match r { Ok(a) => f(a), Err(e) => Err(e) }` or `if c { Some(x) } else { None }` without an annotated `let` can fail codegen (`E5016` / `E5007`) although `aic check` accepts it. `std.args` and `examples/io/cli_flags.aic` annotate those `let`s.
 - Tests: `tests/std_essentials_tests.rs`; unit tests for the report parser in `src/test_harness.rs`.
 - Examples: `examples/io/cli_flags.aic`, `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `aic check`.
 
@@ -1399,6 +1398,15 @@ worktrees stay isolated.
 - Memory: `docs/reference/memory.md` "What is freed today" is the source for what is and is not freed (heap data is not freed until MEM-T2, #470). Update it in the same change as any MEM item.
 - README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
 - `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
+
+## `if` / `match` Branch Types for Codegen (E5016 / E5007)
+
+- Codegen lowers the branches of an `if` or `match` one at a time and stores each into a result slot. A branch such as `None`, `Err(e)` or `Ok("x")` gets its full type only from a sibling branch, so without an expected type it lowered to an incomplete type (`Option[<?>]`) and codegen reported `E5016` (match) or `E5007` (if) on programs `aic check` accepts.
+- The checker now records the type of every `if` and `match` expression in `expr_type_hints` (`Checker::record_branching_expr_type`, called from `check_expr_with_expected`): the merged branch type when it is complete, else a complete expected type the branches agree with. `()`, `!` and types that still contain `<?>` are not recorded. The type may name the enclosing function's type parameters (`Option[T]`).
+- `gen_expr_with_expected` uses the hint as the expected type when the caller passes none (`parse_expr_type_hint`). Inside a generic instance it substitutes `active_type_bindings` first. A hint for an `if` / `match` that codegen cannot lower (a closure type, a type parameter of a lifted closure) is dropped without a diagnostic, and the branches are lowered as before.
+- The context-free branch may come first or last; nested payloads (`Some(Err("x"))`, `Some(None)`), guarded arms, tuple, Bool and String scrutinees, `else if` chains and generic functions are covered.
+- Tests: `exec_match_arm_constructor_without_type_context`, `exec_if_branch_constructor_without_type_context` and `exec_branch_constructor_without_type_context_nested_and_generic` in `tests/execution_tests.rs`; `branching_expression_types_are_recorded_for_codegen` in `src/typecheck.rs`.
+- `std/args.aic` and `examples/io/cli_flags.aic` no longer annotate the `let`s that worked around this gap.
 
 ## Std Types Need Their Module (E1313)
 

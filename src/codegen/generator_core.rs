@@ -4680,6 +4680,32 @@ impl<'a> Generator<'a> {
         self.gen_expr_with_expected(expr, None, fctx)
     }
 
+    /// Parses a type the checker recorded for `expr`. Inside a generic
+    /// instance the instance's type arguments replace the type parameters.
+    /// The type of an `if` or `match` is only a hint for lowering branches
+    /// that need context (`None`, `Err(e)`): when it cannot be lowered here
+    /// (a closure type, a parameter of an enclosing scope), it is dropped
+    /// without a diagnostic and the branches are lowered as before.
+    fn parse_expr_type_hint(&mut self, expr: &ir::Expr, repr: &str) -> Option<LType> {
+        let concrete = match &self.active_type_bindings {
+            Some(bindings) => substitute_type_vars(repr, bindings),
+            None => repr.to_string(),
+        };
+        if !matches!(
+            expr.kind,
+            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
+        ) {
+            return self.parse_type_repr(&concrete, expr.span);
+        }
+        let diagnostics_before = self.diagnostics.len();
+        let parsed = self.parse_type_repr(&concrete, expr.span);
+        if parsed.is_none() || self.diagnostics.len() != diagnostics_before {
+            self.diagnostics.truncate(diagnostics_before);
+            return None;
+        }
+        parsed
+    }
+
     pub(super) fn gen_expr_with_expected(
         &mut self,
         expr: &ir::Expr,
@@ -4694,7 +4720,7 @@ impl<'a> Generator<'a> {
                 .expr_type_hints
                 .get(&expr.node)
                 .cloned()
-                .and_then(|repr| self.parse_type_repr(&repr, expr.span))
+                .and_then(|repr| self.parse_expr_type_hint(expr, &repr))
         } else {
             None
         };

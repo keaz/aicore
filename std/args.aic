@@ -395,7 +395,7 @@ fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError] {
         let key = parts[0];
         let has_inline = vec.vec_len(parts) > 1;
         let inline = if has_inline { parts[1] } else { "" };
-        let found: Option[FlagSpec] = if is_long {
+        let found = if is_long {
             find_long(p.flags, key)
         } else if string.char_count(key) == 1 {
             find_short(p.flags, key)
@@ -406,7 +406,7 @@ fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError] {
             Some(spec) => spec,
             None => return Err(args_error(UnknownFlag, arg, "", f"unknown flag '{arg}'")),
         };
-        let checked: Result[String, ArgsError] = match spec.kind {
+        let checked = match spec.kind {
             BoolFlag => if has_inline {
                 parse_bool_text(spec, inline)
             } else {

@@ -6395,6 +6395,39 @@ impl<'a> Checker<'a> {
         ty == NEVER_TYPE
     }
 
+    /// Records the type of an `if` or `match` expression for code
+    /// generation. Codegen lowers each branch on its own: without this
+    /// type, a branch such as `None` or `Err(e)` that only gets its full
+    /// type from a sibling branch (`Some(1)`, `Ok(f"{v}")`) lowers to an
+    /// incomplete type, and the branches no longer agree. The merged
+    /// branch type is used when it is complete, else a complete expected
+    /// type the branches agree with. The type may name the enclosing
+    /// function's type parameters; codegen substitutes them per instance.
+    fn record_branching_expr_type(
+        &mut self,
+        node: ir::NodeId,
+        ty: &str,
+        expected_ty: Option<&str>,
+    ) {
+        let usable = |ty: &str| {
+            !ty.is_empty() && ty != "()" && ty != NEVER_TYPE && !contains_unresolved_type(ty)
+        };
+        let chosen = if usable(ty) {
+            Some(ty.to_string())
+        } else {
+            expected_ty
+                .filter(|expected| usable(expected) && self.types_compatible(expected, ty))
+                .map(str::to_string)
+        };
+        let Some(chosen) = chosen else {
+            return;
+        };
+        let normalized = self.normalize_type(&chosen);
+        if usable(&normalized) {
+            self.expr_type_hints.insert(node, normalized);
+        }
+    }
+
     /// Checks `return [expr]` (statement or expression) against the return
     /// type of the enclosing function or closure.
     #[allow(clippy::too_many_arguments)]
@@ -6686,6 +6719,12 @@ impl<'a> Checker<'a> {
             if let Some(total) = self.total.as_mut() {
                 total.closure_depth -= 1;
             }
+        }
+        if matches!(
+            expr.kind,
+            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
+        ) {
+            self.record_branching_expr_type(expr.node, &ty, expected_ty);
         }
         if !contract_mode && self.total_active() {
             match &expr.kind {
@@ -20381,6 +20420,56 @@ enum Either { L(Int), R(Fn() -> Int) }
                 "{call}: {msgs:#?}"
             );
         }
+    }
+
+    /// The checker records the full type of an `if` or `match` whose
+    /// branches only agree once merged, so codegen can lower a branch such
+    /// as `None` or `Err(e)` that has no type context of its own.
+    #[test]
+    fn branching_expression_types_are_recorded_for_codegen() {
+        let src = r#"
+fn f(r: Result[Int, String]) -> Result[String, String] {
+    let x = match r { Err(e) => Err(e), Ok(v) => Ok(f"{v}") };
+    x
+}
+fn g(c: Bool) -> Option[Int] {
+    let y = if c { None } else { Some(1) };
+    y
+}
+fn h[T](c: Bool, v: T) -> Option[T] {
+    let y = if c { None } else { Some(v) };
+    y
+}
+fn side(c: Bool) -> Int {
+    let mut n = 0;
+    if c { n = 1; } else { n = 2; };
+    match c { true => (), false => () };
+    n
+}
+"#;
+        let (program, d1) = parse(src, "test.aic");
+        assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
+        let ir = build(&program.expect("program"));
+        let (res, d2) = resolve(&ir, "test.aic");
+        assert!(d2.is_empty(), "resolve diagnostics: {d2:#?}");
+        let out = check(&ir, &res, "test.aic");
+        assert!(
+            !out.diagnostics
+                .iter()
+                .any(|d| matches!(d.severity, Severity::Error)),
+            "{:#?}",
+            out.diagnostics
+        );
+        let hinted: BTreeSet<&str> = out.expr_type_hints.values().map(String::as_str).collect();
+        assert!(hinted.contains("Result[String, String]"), "{hinted:?}");
+        assert!(hinted.contains("Option[Int]"), "{hinted:?}");
+        assert!(hinted.contains("Option[T]"), "{hinted:?}");
+        assert!(
+            hinted
+                .iter()
+                .all(|ty| *ty != "()" && !ty.contains("<?>") && *ty != "!"),
+            "unit, never and incomplete types must not be recorded: {hinted:?}"
+        );
     }
 }
 
