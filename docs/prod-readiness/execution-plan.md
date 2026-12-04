@@ -284,6 +284,14 @@ Notes:
 
 All items can run in parallel.
 
+### Wave 2b progress
+
+| Item | Issue | State |
+|---|---|---|
+| 2b.1 | [#504] | Done locally (not pushed); `700fc44` on branch `claude/corr-t14-repeated-contracts-b35624`; see the note below. |
+
+- **2b.1** Repeated `requires` / `ensures` clauses mean "and" (conjunction, not a diagnostic). The parser folds them into one `&&` chain in source order and records the clause count on `ast::Function` / `ir::Function`, so every pass sees all clauses. The formatter prints the clauses as written, `E1200`/`E1201` and `E4001`-`E4005` are reported per clause, and each clause the verifier cannot discharge becomes its own runtime assert, so the first false clause panics at its own location. `aic symbols` and `aic testgen` quote the clauses joined with `&&`. Free functions and impl methods are covered. No new diagnostic codes. Examples `examples/core/repeated_contract_clauses.aic` and `examples/core/repeated_contract_clause_violation.aic` (run-fail).
+
 ## Wave 3: Memory
 
 Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfer, and single-owner resource handles).
