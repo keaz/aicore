@@ -1320,6 +1320,15 @@ Verifier-focused examples:
 - User-authored direct intrinsic calls (`aic_*`) are rejected as private runtime implementation details; compiler-generated intrinsic lowering paths remain valid.
 - Reference example: `examples/core/visibility_modifiers_demo` (wired into `scripts/ci/examples.sh` check/run sets).
 
+### `pub(crate)` Package Boundary (CORR-T15, #505)
+
+- `package_loader` assigns every loaded non-std module to a package: `PackageLoadResult::module_packages` (module name -> package name). `package_names` collects the project root and every dependency root (`DependencyContext` roots and source roots), deepest first, and `Loader::package_for_file` picks the deepest root that contains the file. Packages are named by `[package] name` (directory name without `aic.toml`; `name (path)` when two roots share a name). A project without `aic.toml` is one package. Std modules are not listed, so they stay exempt.
+- `driver` passes the map to `resolver::resolve_with_package_context`, which stores it in `Resolution::module_packages` (empty for programs not loaded as a package, so `typecheck::check` on one program sees one package).
+- `typecheck`: `visibility_allows_cross_module_access(owner_module, visibility)` allows `pub` everywhere and `pub(crate)` only when `module_in_current_package(owner_module)`; `function_is_accessible_from_current` and `field_is_accessible_from_current` use it, so every existing lookup (`visible_struct_candidates`, `visible_enum_candidates`, `find_variants`, call resolution, field access) hides a `pub(crate)` item of another package. `crate_item_outside_package` detects that case and `crate_boundary_diagnostic` builds the `E2102` message (``<kind> '<module>.<item>' is `pub(crate)` in package '<owner>' and not accessible from package '<current>'``).
+- Where a hidden item would otherwise surface as "unknown": `report_crate_hidden_type` before `E1228`/`E1224` (type names, struct literals), `report_crate_hidden_variant` before `E1208`/`E1218` and in variant patterns, `report_crate_hidden_trait` for generic bounds, trait `impl` headers, `dyn` types and trait-impl method calls (`Checker::impl_method_traits`). Calls that resolve through the program-wide signature (methods `value.m()`, `Type::m(value)`) check the target's module by symbol (`function_module_by_symbol`).
+- Not changed: private items keep their earlier reports (`E2102` for functions and fields, "unknown" codes for types and variants), and private traits and private impl methods are still not checked across modules.
+- Tests: `tests/unit_tests.rs` (`unit_pub_crate_items_work_inside_their_package`, `unit_pub_crate_items_report_e2102_from_other_packages`, `unit_pub_crate_boundary_keeps_same_named_items_of_the_using_package`, `unit_pub_crate_without_manifest_spans_every_project_module`), `src/package_loader.rs` (`maps_each_loaded_module_to_its_package`, `project_without_manifest_is_one_package`). Example: `examples/core/pub_crate_boundary/` (`app` runs and prints 42; `app_invalid` fails with `E2102`).
+
 ## Template Literals (ERGO-T2 #168)
 
 - Lexer accepts prefixed template strings: `f"..."` and `$"..."`.

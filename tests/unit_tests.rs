@@ -8886,6 +8886,237 @@ fn hidden() -> Int {
     assert!(out.diagnostics.iter().any(|d| d.code == "E2102"));
 }
 
+/// Two-package fixture for `pub(crate)`: package `dep` declares
+/// `pub(crate)` items in `dep.items` and uses all of them from its other
+/// module `dep.api`; package `app` depends on `dep` by path. Returns the
+/// entry file `app/src/main.aic`, whose body is `app_items`.
+fn write_pub_crate_fixture(root: &Path, app_items: &str) -> PathBuf {
+    fs::create_dir_all(root.join("dep/src")).expect("mkdir dep");
+    fs::create_dir_all(root.join("app/src")).expect("mkdir app");
+    fs::write(
+        root.join("dep/aic.toml"),
+        "[package]\nname = \"dep\"\nmain = \"src/api.aic\"\n",
+    )
+    .expect("write dep manifest");
+    fs::write(
+        root.join("dep/src/items.aic"),
+        r#"module dep.items;
+
+pub(crate) fn secret() -> Int { 7 }
+
+pub struct Open {
+    pub v: Int,
+    pub(crate) w: Int,
+}
+
+pub(crate) struct Sealed {
+    pub v: Int,
+}
+
+pub(crate) enum Mode {
+    On,
+    Off,
+}
+
+pub(crate) enum Wrap {
+    Boxed(Int),
+}
+
+pub(crate) trait Tag[T] {
+    fn tag(self: T) -> Int;
+}
+
+impl Open {
+    pub(crate) fn peek(self) -> Int { self.v }
+    pub fn show(self) -> Int { self.v }
+}
+
+impl Tag[Open] {
+    fn tag(self: Open) -> Int { self.w }
+}
+
+pub fn make() -> Open { Open { v: 1, w: 2 } }
+pub fn mode() -> Mode { On }
+pub fn wrap() -> Wrap { Boxed(3) }
+"#,
+    )
+    .expect("write dep items");
+    fs::write(
+        root.join("dep/src/api.aic"),
+        r#"module dep.api;
+
+import dep.items;
+
+fn tagged[T: Tag](value: T) -> Int { value.tag() }
+
+fn mode_value(mode: Mode) -> Int {
+    match mode {
+        On => 5,
+        Off => 0,
+    }
+}
+
+pub fn total() -> Int {
+    let sealed: Sealed = Sealed { v: 4 };
+    let wrapped = match Wrap::Boxed(6) {
+        Boxed(n) => n,
+    };
+    items.secret() + secret() + sealed.v + items.make().peek()
+        + Open::peek(items.make()) + items.make().w + items.make().tag()
+        + tagged(items.make()) + mode_value(items.mode()) + mode_value(Mode::Off)
+        + wrapped
+}
+"#,
+    )
+    .expect("write dep api");
+    fs::write(
+        root.join("app/aic.toml"),
+        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    )
+    .expect("write app manifest");
+    let entry = root.join("app/src/main.aic");
+    fs::write(
+        &entry,
+        format!("module app.main;\n\nimport dep.api;\nimport dep.items;\n\n{app_items}\n"),
+    )
+    .expect("write app main");
+    entry
+}
+
+fn error_diagnostics(
+    out: &aicore::driver::FrontendOutput,
+) -> Vec<&aicore::diagnostics::Diagnostic> {
+    out.diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect()
+}
+
+#[test]
+fn unit_pub_crate_items_work_inside_their_package() {
+    let dir = tempdir().expect("tempdir");
+    let entry = write_pub_crate_fixture(
+        dir.path(),
+        "fn main() -> Int { api.total() + items.make().show() + items.make().v }",
+    );
+    let out = run_frontend(&entry).expect("frontend");
+    assert!(
+        error_diagnostics(&out).is_empty(),
+        "diags={:#?}",
+        out.diagnostics
+    );
+}
+
+#[test]
+fn unit_pub_crate_items_report_e2102_from_other_packages() {
+    let cases = [
+        ("qualified call", "fn main() -> Int { items.secret() }", "symbol 'dep.items.secret'"),
+        ("unqualified call", "fn main() -> Int { secret() }", "symbol 'dep.items.secret'"),
+        ("function value", "fn main() -> Int { let f = secret; 0 }", "symbol 'dep.items.secret'"),
+        ("struct literal", "fn main() -> Int { let s = Sealed { v: 1 }; 0 }", "type 'dep.items.Sealed'"),
+        ("struct type", "fn f(s: Sealed) -> Int { 0 }\nfn main() -> Int { 0 }", "type 'dep.items.Sealed'"),
+        (
+            "struct in a field type",
+            "struct Holder { s: Option[Sealed] }\nfn main() -> Int { 0 }",
+            "type 'dep.items.Sealed'",
+        ),
+        ("enum type", "fn f(m: Mode) -> Int { 0 }\nfn main() -> Int { 0 }", "type 'dep.items.Mode'"),
+        ("unit variant", "fn main() -> Int { let m = On; 0 }", "enum 'dep.items.Mode'"),
+        ("qualified variant", "fn main() -> Int { let m = Mode::Off; 0 }", "enum 'dep.items.Mode'"),
+        ("payload variant", "fn main() -> Int { let w = Wrap::Boxed(1); 0 }", "enum 'dep.items.Wrap'"),
+        (
+            "variant pattern",
+            "fn main() -> Int { match items.wrap() { Boxed(n) => n } }",
+            "enum 'dep.items.Wrap'",
+        ),
+        ("trait bound", "fn f[T: Tag](x: T) -> Int { 0 }\nfn main() -> Int { 0 }", "trait 'dep.items.Tag'"),
+        (
+            "trait impl",
+            "struct Mine { v: Int }\nimpl Tag[Mine] { fn tag(self: Mine) -> Int { self.v } }\nfn main() -> Int { 0 }",
+            "trait 'dep.items.Tag'",
+        ),
+        ("dyn trait", "fn f(x: dyn Tag) -> Int { 0 }\nfn main() -> Int { 0 }", "trait 'dep.items.Tag'"),
+        ("trait method call", "fn main() -> Int { items.make().tag() }", "trait 'dep.items.Tag'"),
+        ("impl method call", "fn main() -> Int { items.make().peek() }", "symbol 'dep.items.Open::peek'"),
+        (
+            "impl method path",
+            "fn main() -> Int { Open::peek(items.make()) }",
+            "symbol 'dep.items.Open::peek'",
+        ),
+        ("field", "fn main() -> Int { items.make().w }", "field 'Open.w'"),
+    ];
+    for (label, app_items, item) in cases {
+        let dir = tempdir().expect("tempdir");
+        let entry = write_pub_crate_fixture(dir.path(), app_items);
+        let out = run_frontend(&entry).expect("frontend");
+        let errors = error_diagnostics(&out);
+        assert!(
+            !errors.is_empty() && errors.iter().all(|d| d.code == "E2102"),
+            "{label}: expected only E2102, got {:#?}",
+            out.diagnostics
+        );
+        let expected = format!(
+            "{item} is `pub(crate)` in package 'dep' and not accessible from package 'app'"
+        );
+        assert!(
+            errors.iter().any(|d| d.message == expected),
+            "{label}: expected message {expected:?}, got {errors:#?}"
+        );
+    }
+}
+
+#[test]
+fn unit_pub_crate_boundary_keeps_same_named_items_of_the_using_package() {
+    // `app` declares its own `Tag` trait and `Sealed` struct. They shadow
+    // nothing in `dep` and stay usable.
+    let dir = tempdir().expect("tempdir");
+    let entry = write_pub_crate_fixture(
+        dir.path(),
+        r#"trait Tag[T] {
+    fn tag(self: T) -> Int;
+}
+
+struct Sealed { v: Int }
+
+impl Tag[Sealed] {
+    fn tag(self: Sealed) -> Int { self.v }
+}
+
+fn tagged[T: Tag](value: T) -> Int { value.tag() }
+
+fn main() -> Int { tagged(Sealed { v: 2 }) + api.total() }"#,
+    );
+    let out = run_frontend(&entry).expect("frontend");
+    assert!(
+        error_diagnostics(&out).is_empty(),
+        "diags={:#?}",
+        out.diagnostics
+    );
+}
+
+#[test]
+fn unit_pub_crate_without_manifest_spans_every_project_module() {
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("lib")).expect("mkdir lib");
+    fs::write(
+        root.join("main.aic"),
+        "module app.main;\nimport app.lib.util;\nfn main() -> Int { let p: Pair = util.pair(); util.f() + p.a }\n",
+    )
+    .expect("write main");
+    fs::write(
+        root.join("lib/util.aic"),
+        "module app.lib.util;\npub(crate) struct Pair { pub a: Int }\npub(crate) fn pair() -> Pair { Pair { a: 1 } }\npub(crate) fn f() -> Int { 2 }\n",
+    )
+    .expect("write util");
+    let out = run_frontend(&root.join("main.aic")).expect("frontend");
+    assert!(
+        error_diagnostics(&out).is_empty(),
+        "diags={:#?}",
+        out.diagnostics
+    );
+}
+
 #[test]
 fn unit_root_entry_allows_imported_module_internal_dependencies() {
     let dir = tempdir().expect("tempdir");

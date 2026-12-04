@@ -1,0 +1,40 @@
+module shapes.scale;
+
+// Every item here is `pub(crate)`: the other modules of the `shapes`
+// package (`shapes.area`) use them, other packages cannot (E2102).
+
+pub(crate) struct Scale {
+    pub factor: Int,
+}
+
+pub(crate) enum Unit {
+    Cm,
+    Mm,
+}
+
+pub(crate) trait Measure[T] {
+    fn measure(self: T) -> Int;
+}
+
+impl Scale {
+    pub(crate) fn apply(self, value: Int) -> Int {
+        value * self.factor
+    }
+}
+
+impl Measure[Scale] {
+    fn measure(self: Scale) -> Int {
+        self.factor
+    }
+}
+
+pub(crate) fn unit_factor(unit: Unit) -> Int {
+    match unit {
+        Cm => 1,
+        Mm => 10,
+    }
+}
+
+pub(crate) fn scale_for(unit: Unit) -> Scale {
+    Scale { factor: unit_factor(unit) }
+}

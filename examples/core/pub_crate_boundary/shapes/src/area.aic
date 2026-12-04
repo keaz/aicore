@@ -1,0 +1,15 @@
+module shapes.area;
+
+import shapes.scale;
+
+fn measured[T: Measure](value: T) -> Int {
+    value.measure()
+}
+
+// The public API of the `shapes` package. It uses the `pub(crate)` items of
+// `shapes.scale`, which is allowed inside the declaring package.
+pub fn rect_area(width: Int, height: Int) -> Int {
+    let cm: Scale = scale.scale_for(Cm);
+    let mm = scale.scale_for(Mm);
+    cm.apply(width) * cm.apply(height) * measured(mm) / mm.factor
+}

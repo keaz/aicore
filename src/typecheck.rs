@@ -329,6 +329,9 @@ struct Checker<'a> {
     functions: BTreeMap<String, FnSig>,
     module_functions: BTreeMap<(String, String), FnSig>,
     function_module_by_symbol: BTreeMap<ir::SymbolId, String>,
+    /// Trait implemented by each trait-impl method, by the method's symbol.
+    /// Calling such a method uses its trait.
+    impl_method_traits: BTreeMap<ir::SymbolId, String>,
     generic_arity: BTreeMap<String, usize>,
     effect_usage: BTreeMap<String, BTreeSet<String>>,
     effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
@@ -981,6 +984,20 @@ impl<'a> Checker<'a> {
                 generic_bounds: BTreeMap::new(),
             },
         );
+        let impl_method_traits = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ir::Item::Impl(impl_def) if !impl_def.is_inherent => Some(impl_def),
+                _ => None,
+            })
+            .flat_map(|impl_def| {
+                impl_def
+                    .methods
+                    .iter()
+                    .map(|method| (method.symbol, impl_def.trait_name.clone()))
+            })
+            .collect();
         let entry_source = std::fs::read_to_string(file).ok();
         let mut source_cache = BTreeMap::new();
         source_cache.insert(file.to_string(), entry_source.clone());
@@ -999,6 +1016,7 @@ impl<'a> Checker<'a> {
             functions,
             module_functions,
             function_module_by_symbol,
+            impl_method_traits,
             generic_arity,
             effect_usage: BTreeMap::new(),
             effect_reasons: BTreeMap::new(),
@@ -1124,6 +1142,8 @@ impl<'a> Checker<'a> {
                                 self.check_type_name_known(&base, impl_def.span);
                             }
                         }
+                    } else {
+                        self.report_crate_hidden_trait(&impl_def.trait_name, impl_def.span);
                     }
                     for method in &impl_def.methods {
                         self.type_params_in_scope = generic_names(&method.generics);
@@ -1343,7 +1363,7 @@ impl<'a> Checker<'a> {
             || self.visible_enum_info(unqualified).is_some()
             || self.resolution.traits.contains_key(base)
             || self.resolution.traits.contains_key(unqualified);
-        if known {
+        if known || self.report_crate_hidden_type(base, span) {
             return;
         }
         let mut diag =
@@ -1943,6 +1963,9 @@ impl<'a> Checker<'a> {
             );
             return;
         }
+        if self.report_crate_hidden_variant(rendered_path, true, callee.span) {
+            return;
+        }
         let mut diag = Diagnostic::error(
             "E1218",
             format!("unknown callable '{}'", rendered_path),
@@ -2004,6 +2027,9 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
         locals: &BTreeMap<String, String>,
     ) {
+        if self.report_crate_hidden_variant(name, true, span) {
+            return;
+        }
         let diag = Diagnostic::error(
             "E1208",
             format!("unknown symbol '{}'", name),
@@ -2533,6 +2559,9 @@ impl<'a> Checker<'a> {
             || self.resolution.traits.contains_key(unqualified);
 
         if !(known_alias || known_struct || known_enum || known_trait) {
+            if self.report_crate_hidden_type(base, span) {
+                return;
+            }
             self.diagnostics.push(
                 Diagnostic::error("E1228", format!("unknown type '{}'", base), self.file, span)
                     .with_help(
@@ -3134,6 +3163,9 @@ impl<'a> Checker<'a> {
 
         for generic in &func.generics {
             for bound in &generic.bounds {
+                if self.report_crate_hidden_trait(bound, func.span) {
+                    continue;
+                }
                 let Some(trait_info) = self.resolution.traits.get(bound) else {
                     self.diagnostics.push(Diagnostic::error(
                         "E1259",
@@ -3463,18 +3495,270 @@ impl<'a> Checker<'a> {
             || self.resolution.functions.contains_key(key)
     }
 
-    fn visibility_allows_cross_module_access(&self, visibility: Visibility) -> bool {
-        !matches!(visibility, Visibility::Private)
+    /// Package that declares `module`. `None` for std modules (exempt from
+    /// package boundaries) and for programs not loaded as a package.
+    fn package_of_module(&self, module: &str) -> Option<&str> {
+        self.resolution
+            .module_packages
+            .get(module)
+            .map(String::as_str)
+    }
+
+    fn current_package(&self) -> Option<&str> {
+        let module = self.current_module_name();
+        self.resolution
+            .module_packages
+            .get(&module)
+            .map(String::as_str)
+    }
+
+    /// Whether `owner_module` belongs to the package of the module being
+    /// checked. Without package information there is one package.
+    fn module_in_current_package(&self, owner_module: &str) -> bool {
+        match (self.package_of_module(owner_module), self.current_package()) {
+            (Some(owner), Some(current)) => owner == current,
+            _ => true,
+        }
+    }
+
+    /// `pub` reaches every module, `pub(crate)` the modules of the declaring
+    /// package, and a private item only its own module.
+    fn visibility_allows_cross_module_access(
+        &self,
+        owner_module: &str,
+        visibility: Visibility,
+    ) -> bool {
+        match visibility {
+            Visibility::Public => true,
+            Visibility::Crate => self.module_in_current_package(owner_module),
+            Visibility::Private => false,
+        }
+    }
+
+    /// A `pub(crate)` item of another package: it exists, but the package
+    /// boundary hides it from the module being checked.
+    fn crate_item_outside_package(&self, owner_module: &str, visibility: Visibility) -> bool {
+        visibility == Visibility::Crate
+            && !self.module_matches_current(owner_module)
+            && !self.module_in_current_package(owner_module)
     }
 
     fn function_is_accessible_from_current(&self, module: &str, info: &FunctionInfo) -> bool {
         self.module_matches_current(module)
-            || self.visibility_allows_cross_module_access(info.visibility)
+            || self.visibility_allows_cross_module_access(module, info.visibility)
     }
 
     fn field_is_accessible_from_current(&self, owner_module: &str, visibility: Visibility) -> bool {
         self.module_matches_current(owner_module)
-            || self.visibility_allows_cross_module_access(visibility)
+            || self.visibility_allows_cross_module_access(owner_module, visibility)
+    }
+
+    /// E2102 for a `pub(crate)` item (`kind` is `symbol`, `type`, `trait`,
+    /// `field` or `enum`) used from another package.
+    fn crate_boundary_diagnostic(
+        &self,
+        kind: &str,
+        owner_module: &str,
+        item: &str,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        let owner_package = self.package_of_module(owner_module).unwrap_or("<unknown>");
+        let current_package = self.current_package().unwrap_or("<unknown>");
+        Diagnostic::error(
+            "E2102",
+            format!(
+                "{kind} '{item}' is `pub(crate)` in package '{owner_package}' and not accessible from package '{current_package}'"
+            ),
+            self.file,
+            span,
+        )
+        .with_help(format!(
+            "`pub(crate)` items are visible only inside their own package; mark '{item}' as `pub` to use it from package '{current_package}'"
+        ))
+    }
+
+    /// E2102 for a function or method that is not accessible from the
+    /// current module: private to another module, or `pub(crate)` in
+    /// another package.
+    fn inaccessible_function_diagnostic(
+        &self,
+        module: &str,
+        name: &str,
+        visibility: Visibility,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        if self.crate_item_outside_package(module, visibility) {
+            return self.crate_boundary_diagnostic(
+                "symbol",
+                module,
+                &format!("{module}.{name}"),
+                span,
+            );
+        }
+        Diagnostic::error(
+            "E2102",
+            format!("symbol '{module}.{name}' is private and not accessible from this module"),
+            self.file,
+            span,
+        )
+        .with_help(format!(
+            "mark '{module}.{name}' as `pub fn` or call it within module '{module}'."
+        ))
+    }
+
+    /// E2102 for a struct field that is not accessible from the current
+    /// module: private to another module, or `pub(crate)` in another package.
+    fn inaccessible_field_diagnostic(
+        &self,
+        owner_module: &str,
+        struct_name: &str,
+        field: &str,
+        visibility: Visibility,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        if self.crate_item_outside_package(owner_module, visibility) {
+            return self.crate_boundary_diagnostic(
+                "field",
+                owner_module,
+                &format!("{struct_name}.{field}"),
+                span,
+            );
+        }
+        Diagnostic::error(
+            "E2102",
+            format!("field '{struct_name}.{field}' is private and not accessible from this module"),
+            self.file,
+            span,
+        )
+        .with_help(format!(
+            "mark '{struct_name}.{field}' as `pub` or access it within module '{owner_module}'."
+        ))
+    }
+
+    /// The `pub(crate)` struct or enum of another package that a type name
+    /// would resolve to if the package boundary did not hide it. Used to
+    /// report E2102 instead of "unknown type" for such names.
+    fn crate_hidden_type(&self, name: &str) -> Option<(String, String)> {
+        let base = base_type_name(name);
+        let (qualifier, short) = match base.rsplit_once('.') {
+            Some((module, short)) => (Some(module), short),
+            None => (None, base),
+        };
+        let mut modules = match qualifier {
+            Some(module) => vec![self
+                .resolve_qualifier_module(
+                    &module.split('.').map(str::to_string).collect::<Vec<_>>(),
+                )
+                .unwrap_or_else(|| module.to_string())],
+            None => {
+                let mut modules = vec![self.current_module_name()];
+                modules.extend(self.imports_for_current_module().iter().cloned());
+                modules
+            }
+        };
+        modules.dedup();
+        for module in modules {
+            let key = (module.clone(), short.to_string());
+            let visibility = self
+                .resolution
+                .module_struct_infos
+                .get(&key)
+                .map(|info| info.visibility)
+                .or_else(|| {
+                    self.resolution
+                        .module_enum_infos
+                        .get(&key)
+                        .map(|info| info.visibility)
+                });
+            if let Some(visibility) = visibility {
+                if self.crate_item_outside_package(&module, visibility) {
+                    return Some((module, short.to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    /// Reports E2102 when `name` is a `pub(crate)` struct or enum of another
+    /// package. Returns whether it reported.
+    fn report_crate_hidden_type(&mut self, name: &str, span: crate::span::Span) -> bool {
+        let Some((module, short)) = self.crate_hidden_type(name) else {
+            return false;
+        };
+        let diagnostic =
+            self.crate_boundary_diagnostic("type", &module, &format!("{module}.{short}"), span);
+        self.diagnostics.push(diagnostic);
+        true
+    }
+
+    /// Reports E2102 when every trait named `trait_name` is `pub(crate)` in
+    /// another package. Traits resolve by name, so a trait of that name that
+    /// the current module may use wins. Returns whether it reported.
+    fn report_crate_hidden_trait(&mut self, trait_name: &str, span: crate::span::Span) -> bool {
+        if self.current_package().is_none() {
+            return false;
+        }
+        let short = Self::unqualified_name(trait_name);
+        let mut hidden_module = None;
+        for (index, item) in self.program.items.iter().enumerate() {
+            let ir::Item::Trait(trait_def) = item else {
+                continue;
+            };
+            if trait_def.name != short {
+                continue;
+            }
+            let module = self.module_name_for_item(index);
+            if !self.crate_item_outside_package(&module, trait_def.visibility) {
+                return false;
+            }
+            hidden_module.get_or_insert(module);
+        }
+        let Some(module) = hidden_module else {
+            return false;
+        };
+        let diagnostic =
+            self.crate_boundary_diagnostic("trait", &module, &format!("{module}.{short}"), span);
+        self.diagnostics.push(diagnostic);
+        true
+    }
+
+    /// Reports E2102 when the enum variant `name` (`Variant` or
+    /// `Enum::Variant`) exists only in `pub(crate)` enums of other packages.
+    /// Expressions name variants of imported modules only; a pattern names a
+    /// variant of the scrutinee's enum wherever it is declared
+    /// (`imported_only` false). Returns whether it reported.
+    fn report_crate_hidden_variant(
+        &mut self,
+        name: &str,
+        imported_only: bool,
+        span: crate::span::Span,
+    ) -> bool {
+        let (enum_filter, variant) = match split_variant_path(name) {
+            Some((enum_name, variant)) => (Some(enum_name), variant),
+            None => (None, name),
+        };
+        let mut imported = BTreeSet::from([self.current_module_name()]);
+        imported.extend(self.imports_for_current_module().iter().cloned());
+        let hidden = self
+            .resolution
+            .module_enum_infos
+            .iter()
+            .find(|((module, enum_name), info)| {
+                (!imported_only || imported.contains(module))
+                    && info.variants.contains_key(variant)
+                    && enum_filter.is_none_or(|filter| {
+                        Self::unqualified_name(filter) == Self::unqualified_name(enum_name)
+                    })
+                    && self.crate_item_outside_package(module, info.visibility)
+            })
+            .map(|((module, enum_name), _)| (module.clone(), enum_name.clone()));
+        let Some((module, enum_name)) = hidden else {
+            return false;
+        };
+        let diagnostic =
+            self.crate_boundary_diagnostic("enum", &module, &format!("{module}.{enum_name}"), span);
+        self.diagnostics.push(diagnostic);
+        true
     }
 
     fn visible_struct_candidates(&self, name: &str) -> Vec<&StructInfo> {
@@ -6889,21 +7173,13 @@ impl<'a> Checker<'a> {
                             if !internal_intrinsic_use
                                 && !self.function_is_accessible_from_current(module_name, info)
                             {
-                                self.diagnostics.push(
-                                    Diagnostic::error(
-                                        "E2102",
-                                        format!(
-                                            "symbol '{}.{}' is private and not accessible from this module",
-                                            module_name, name
-                                        ),
-                                        self.file,
-                                        expr.span,
-                                    )
-                                    .with_help(format!(
-                                        "mark '{}.{}' as `pub fn` or call it within module '{}'.",
-                                        module_name, name, module_name
-                                    )),
+                                let diagnostic = self.inaccessible_function_diagnostic(
+                                    module_name,
+                                    name,
+                                    info.visibility,
+                                    expr.span,
                                 );
+                                self.diagnostics.push(diagnostic);
                                 return "<?>".to_string();
                             }
                         }
@@ -7439,15 +7715,13 @@ impl<'a> Checker<'a> {
                         if !internal_intrinsic_use
                             && !self.function_is_accessible_from_current(&module, info)
                         {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E2102",
-                                    format!("symbol '{}.{}' is private and not accessible from this module", module, name),
-                                    self.file,
-                                    callee.span,
-                                )
-                                .with_help(format!("mark '{}.{}' as `pub fn` or call it within module '{}'.", module, name, module)),
+                            let diagnostic = self.inaccessible_function_diagnostic(
+                                &module,
+                                &name,
+                                info.visibility,
+                                callee.span,
                             );
+                            self.diagnostics.push(diagnostic);
                             return "<?>".to_string();
                         }
                     }
@@ -7463,34 +7737,24 @@ impl<'a> Checker<'a> {
                         if let Some(modules) = self.resolution.function_modules.get(&name) {
                             let mut modules = modules.iter().cloned().collect::<Vec<_>>();
                             modules.sort();
-                            if let Some(private_module) = modules
-                                .iter()
-                                .find(|module| {
+                            if let Some((private_module, visibility)) =
+                                modules.iter().find_map(|module| {
                                     self.resolution
                                         .module_function_infos
-                                        .get(&((*module).clone(), name.clone()))
-                                        .map(|info| {
+                                        .get(&(module.clone(), name.clone()))
+                                        .filter(|info| {
                                             !self.function_is_accessible_from_current(module, info)
                                         })
-                                        .unwrap_or(false)
+                                        .map(|info| (module.clone(), info.visibility))
                                 })
-                                .cloned()
                             {
-                                self.diagnostics.push(
-                                    Diagnostic::error(
-                                        "E2102",
-                                        format!(
-                                            "symbol '{}.{}' is private and not accessible from this module",
-                                            private_module, name
-                                        ),
-                                        self.file,
-                                        callee.span,
-                                    )
-                                    .with_help(format!(
-                                        "mark '{}.{}' as `pub fn` or call it within module '{}'.",
-                                        private_module, name, private_module
-                                    )),
+                                let diagnostic = self.inaccessible_function_diagnostic(
+                                    &private_module,
+                                    &name,
+                                    visibility,
+                                    callee.span,
                                 );
+                                self.diagnostics.push(diagnostic);
                                 return "<?>".to_string();
                             }
 
@@ -7614,21 +7878,54 @@ impl<'a> Checker<'a> {
                             if !internal_intrinsic_use
                                 && !self.function_is_accessible_from_current(module_name, info)
                             {
-                                self.diagnostics.push(
-                                    Diagnostic::error(
-                                        "E2102",
-                                        format!(
-                                            "symbol '{}.{}' is private and not accessible from this module",
-                                            module_name, resolved_name
-                                        ),
-                                        self.file,
-                                        callee.span,
-                                    )
-                                    .with_help(format!(
-                                        "mark '{}.{}' as `pub fn` or call it within module '{}'.",
-                                        module_name, resolved_name, module_name
-                                    )),
+                                let diagnostic = self.inaccessible_function_diagnostic(
+                                    module_name,
+                                    &resolved_name,
+                                    info.visibility,
+                                    callee.span,
                                 );
+                                self.diagnostics.push(diagnostic);
+                                return "<?>".to_string();
+                            }
+                        }
+                    } else if !internal_intrinsic_use {
+                        // No visible module provides the name, so the call
+                        // fell back to the program-wide signature. Methods
+                        // (`value.m()`, `Type::m(value)`) always resolve this
+                        // way. A `pub(crate)` target of another package is
+                        // still out of reach.
+                        let hidden_module = sig
+                            .symbol
+                            .and_then(|symbol| self.function_module_by_symbol.get(&symbol))
+                            .cloned()
+                            .filter(|module| {
+                                self.resolution
+                                    .module_function_infos
+                                    .get(&(module.clone(), resolved_name.clone()))
+                                    .is_some_and(|info| {
+                                        self.crate_item_outside_package(module, info.visibility)
+                                    })
+                            });
+                        if let Some(module) = hidden_module {
+                            let diagnostic = self.inaccessible_function_diagnostic(
+                                &module,
+                                &resolved_name,
+                                Visibility::Crate,
+                                callee.span,
+                            );
+                            self.diagnostics.push(diagnostic);
+                            return "<?>".to_string();
+                        }
+                    }
+                    // A trait-impl method is part of its trait: a
+                    // `pub(crate)` trait of another package hides it.
+                    if !internal_intrinsic_use {
+                        let impl_trait = sig
+                            .symbol
+                            .and_then(|symbol| self.impl_method_traits.get(&symbol))
+                            .cloned();
+                        if let Some(trait_name) = impl_trait {
+                            if self.report_crate_hidden_trait(&trait_name, callee.span) {
                                 return "<?>".to_string();
                             }
                         }
@@ -9449,12 +9746,14 @@ impl<'a> Checker<'a> {
                 }
 
                 let Some(info) = self.visible_struct_info(name).cloned() else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E1224",
-                        format!("unknown struct '{}'", name),
-                        self.file,
-                        expr.span,
-                    ));
+                    if !self.report_crate_hidden_type(name, expr.span) {
+                        self.diagnostics.push(Diagnostic::error(
+                            "E1224",
+                            format!("unknown struct '{}'", name),
+                            self.file,
+                            expr.span,
+                        ));
+                    }
                     return "<?>".to_string();
                 };
 
@@ -9521,21 +9820,14 @@ impl<'a> Checker<'a> {
                     };
                     if let Some(field_visibility) = info.field_visibility.get(field_name).copied() {
                         if !self.field_is_accessible_from_current(&info.module, field_visibility) {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E2102",
-                                    format!(
-                                        "field '{}.{}' is private and not accessible from this module",
-                                        name, field_name
-                                    ),
-                                    self.file,
-                                    *span,
-                                )
-                                .with_help(format!(
-                                    "mark '{}.{}' as `pub` or access it within module '{}'.",
-                                    name, field_name, info.module
-                                )),
+                            let diagnostic = self.inaccessible_field_diagnostic(
+                                &info.module,
+                                name,
+                                field_name,
+                                field_visibility,
+                                *span,
                             );
+                            self.diagnostics.push(diagnostic);
                             continue;
                         }
                     }
@@ -9791,21 +10083,14 @@ impl<'a> Checker<'a> {
             if let Some(field_ty_id) = info.fields.get(field) {
                 if let Some(field_visibility) = info.field_visibility.get(field).copied() {
                     if !self.field_is_accessible_from_current(&info.module, field_visibility) {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E2102",
-                                format!(
-                                    "field '{}.{}' is private and not accessible from this module",
-                                    struct_name, field
-                                ),
-                                self.file,
-                                span,
-                            )
-                            .with_help(format!(
-                                "mark '{}.{}' as `pub` or access it within module '{}'.",
-                                struct_name, field, info.module
-                            )),
+                        let diagnostic = self.inaccessible_field_diagnostic(
+                            &info.module,
+                            &struct_name,
+                            field,
+                            field_visibility,
+                            span,
                         );
+                        self.diagnostics.push(diagnostic);
                         return "<?>".to_string();
                     }
                 }
@@ -10442,6 +10727,9 @@ impl<'a> Checker<'a> {
         trait_name: &str,
         span: crate::span::Span,
     ) -> bool {
+        if self.report_crate_hidden_trait(trait_name, span) {
+            return false;
+        }
         let Some((resolved_trait_name, trait_info)) = self.lookup_trait_info(trait_name) else {
             let diag = Diagnostic::error(
                 "E1228",
@@ -12162,6 +12450,17 @@ impl<'a> Checker<'a> {
                     return;
                 }
 
+                let scrutinee_enum = base_type_name(&normalized_scrutinee_ty).to_string();
+                if self.report_crate_hidden_variant(
+                    &format!("{scrutinee_enum}::{name}"),
+                    false,
+                    pattern.span,
+                ) {
+                    for arg in args {
+                        self.check_pattern(arg, "<?>", locals, bound_names);
+                    }
+                    return;
+                }
                 self.diagnostics.push(Diagnostic::error(
                     "E1245",
                     format!(

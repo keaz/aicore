@@ -31,6 +31,11 @@ pub struct Resolution {
     pub ambiguous_import_aliases: BTreeSet<String>,
     pub module_import_aliases: BTreeMap<String, BTreeMap<String, String>>,
     pub module_ambiguous_import_aliases: BTreeMap<String, BTreeSet<String>>,
+    /// Package name of each loaded non-std module (see
+    /// `PackageLoadResult::module_packages`). A `pub(crate)` item is visible
+    /// only to modules of the same package. Empty when the program was not
+    /// loaded as a package (a single parsed program is one package).
+    pub module_packages: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +247,26 @@ pub fn resolve_with_item_modules_imports_and_files(
     item_modules: Option<&[Option<Vec<String>>]>,
     module_imports: Option<&BTreeMap<String, BTreeSet<String>>>,
     module_files: Option<&BTreeMap<String, String>>,
+) -> (Resolution, Vec<Diagnostic>) {
+    resolve_with_package_context(
+        program,
+        file,
+        item_modules,
+        module_imports,
+        module_files,
+        None,
+    )
+}
+
+/// Resolves a program loaded by `package_loader`, with the package of every
+/// module so that `pub(crate)` stops at the package boundary.
+pub fn resolve_with_package_context(
+    program: &ir::Program,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_imports: Option<&BTreeMap<String, BTreeSet<String>>>,
+    module_files: Option<&BTreeMap<String, String>>,
+    module_packages: Option<&BTreeMap<String, String>>,
 ) -> (Resolution, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
 
@@ -808,6 +833,7 @@ pub fn resolve_with_item_modules_imports_and_files(
             ambiguous_import_aliases,
             module_import_aliases,
             module_ambiguous_import_aliases,
+            module_packages: module_packages.cloned().unwrap_or_default(),
         },
         diagnostics,
     )

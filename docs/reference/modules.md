@@ -46,7 +46,16 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - module namespace: import aliases/full module paths
 - Within one module and namespace, duplicate declarations are rejected (`E1100`).
 - Trait impl coherence is checked per trait + concrete type-argument tuple: a second `impl T[A]` is `E1105`.
-- Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. `pub(crate)` is not limited to the package today: it behaves like `pub`, also for items of dependency packages. Std modules are exempt.
+- Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. Std modules are exempt.
+  - `pub` items are visible from every package.
+  - `pub(crate)` items are visible from every module of the package that declares them, and from no other package. Using a `pub(crate)` function, method, struct, enum (its type or a variant, also in a pattern), trait (a bound, an `impl`, `dyn`, or a call of one of its methods) or field from another package is `E2102`, for example ``symbol 'dep.main.secret' is `pub(crate)` in package 'dep' and not accessible from package 'app'``. Mark the item `pub` to export it.
+  - Known gap: private traits and private impl methods are not yet checked across modules.
+- Package boundary: every loaded module belongs to exactly one package.
+  - A file under the root of a dependency (a directory with its own `aic.toml`, listed under `[dependencies]`) belongs to that dependency's package. When package roots nest (a dependency in `deps/util` inside the project), the deepest root that contains the file wins.
+  - Every other file belongs to the project's package: the directory of the nearest `aic.toml` above the entry file.
+  - A project without `aic.toml` is one package: the entry file's directory and every non-std module loaded from it. There `pub(crate)` and `pub` behave the same.
+  - Std modules belong to no package and are exempt.
+  - A package is named by `[package] name` in its `aic.toml`, or by its directory when it has none. Diagnostics use this name.
 - Direct-import visibility:
   - entry module sees symbols from itself plus directly imported modules
   - transitive imports are not re-exported automatically
@@ -95,7 +104,7 @@ fn main() -> Int { 0 }
 
 - `E2100`: import cannot be resolved
 - `E2101`: non-entry module missing `module` declaration
-- `E2102`: symbol not visible: a private item of another module, or a function of a module that is not directly imported
+- `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
 - `E2104`: ambiguous import alias, callable, or enum variant
 - `E2105`: duplicate module declaration

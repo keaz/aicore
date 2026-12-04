@@ -122,7 +122,7 @@ highest
 
 - `module` is optional in the entry file. A module loaded through an import must declare `module ...;` (`E2101`).
 - `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
-- An imported module exposes only its `pub` symbols (`E2102`).
+- An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
 - `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits and impls. `pub` on a `type` alias or a `const` is an error (`E1091`).
 - `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
 - An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. Generics (`E1065`), capabilities and contracts (`E1066`) are errors.

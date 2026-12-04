@@ -166,7 +166,7 @@ Recent core-language additions:
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
 - `E2100`: import names a module that does not resolve to any file.
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
-- `E2102`: symbol not accessible: a private item or field of another module, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
+- `E2102`: symbol not accessible: a private item or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
 - `E2103`: module import cycle (including a module importing itself).
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, or two imports with the same alias.
 - `E2105`: one module name declared by more than one file.

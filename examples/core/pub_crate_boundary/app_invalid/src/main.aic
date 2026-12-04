@@ -1,0 +1,24 @@
+module app.main;
+
+import shapes.scale;
+
+// Each use below names a `pub(crate)` item of the `shapes` package from
+// another package, so `aic check` reports E2102 for it.
+
+// `pub(crate)` trait
+fn measured[T: Measure](value: T) -> Int {
+    0
+}
+
+// `pub(crate)` struct
+fn factor_of(s: Scale) -> Int {
+    0
+}
+
+fn main() -> Int {
+    // `pub(crate)` function
+    let n = scale.unit_factor(1);
+    // `pub(crate)` enum
+    let unit = Mm;
+    n
+}

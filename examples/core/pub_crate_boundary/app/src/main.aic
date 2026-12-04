@@ -1,0 +1,10 @@
+module app.main;
+
+import shapes.area;
+import std.io;
+
+// Uses only the `pub` API of the `shapes` dependency.
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(area.rect_area(6, 7));
+    0
+}

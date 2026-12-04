@@ -1,0 +1,6 @@
+[package]
+name = "pub_crate_app_invalid"
+main = "src/main.aic"
+
+[dependencies]
+shapes = { path = "../shapes" }

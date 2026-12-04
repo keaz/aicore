@@ -176,6 +176,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
                 ambiguous_import_aliases: Default::default(),
                 module_import_aliases: Default::default(),
                 module_ambiguous_import_aliases: Default::default(),
+                module_packages: Default::default(),
             },
             typecheck: TypecheckOutput::default(),
             diagnostics,
@@ -211,12 +212,13 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
     timings.effect_normalize_ms = elapsed_ms(normalize_started);
 
     let resolve_started = Instant::now();
-    let (resolution, resolve_diags) = resolver::resolve_with_item_modules_imports_and_files(
+    let (resolution, resolve_diags) = resolver::resolve_with_package_context(
         &ir,
         &file,
         Some(&item_modules),
         Some(&load.module_imports),
         Some(&load.module_files),
+        Some(&load.module_packages),
     );
     timings.resolve_ms = elapsed_ms(resolve_started);
     diagnostics.extend(resolve_diags);

@@ -21,6 +21,12 @@ pub struct PackageLoadResult {
     pub item_modules: Vec<Option<Vec<String>>>,
     pub module_imports: BTreeMap<String, BTreeSet<String>>,
     pub module_files: BTreeMap<String, String>,
+    /// The package each loaded non-std module belongs to: a dependency
+    /// package when its file lies under that dependency's root (the deepest
+    /// root wins), otherwise the package of the project root. Values are
+    /// package names, unique per package root. Std modules are not listed:
+    /// they are exempt from `pub(crate)` package boundaries.
+    pub module_packages: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -82,6 +88,12 @@ struct Loader {
     visited: BTreeSet<PathBuf>,
     ordered: Vec<PathBuf>,
     reported_cycles: BTreeSet<String>,
+    // Package roots (the project root and every dependency root) with their
+    // package names, deepest first.
+    package_roots: Vec<(PathBuf, String)>,
+    // Name of the project's own package; also used for loaded files outside
+    // every package root.
+    root_package: String,
 }
 
 impl Loader {
@@ -97,11 +109,17 @@ impl Loader {
             .collect::<Vec<_>>();
         project_excluded_roots.sort();
         project_excluded_roots.dedup();
+        let module_roots = module_roots
+            .into_iter()
+            .map(canonical_or_self)
+            .collect::<Vec<_>>();
+        let (root_package, package_roots) =
+            package_names(&project_root, &module_roots, &project_excluded_roots);
 
         Self {
             project_root,
             entry_path: canonical_or_self(entry_path),
-            module_roots: module_roots.into_iter().map(canonical_or_self).collect(),
+            module_roots,
             project_excluded_roots,
             parse_cache: BTreeMap::new(),
             module_index: BTreeMap::new(),
@@ -114,7 +132,19 @@ impl Loader {
             visited: BTreeSet::new(),
             ordered: Vec::new(),
             reported_cycles: BTreeSet::new(),
+            package_roots,
+            root_package,
         }
+    }
+
+    /// Package of a loaded file: the package whose root is the deepest one
+    /// containing the file, otherwise the project's own package.
+    fn package_for_file(&self, file: &Path) -> String {
+        self.package_roots
+            .iter()
+            .find(|(root, _)| file.starts_with(root))
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| self.root_package.clone())
     }
 
     fn finish(self) -> PackageLoadResult {
@@ -124,7 +154,8 @@ impl Loader {
             .filter_map(|path| self.module_path_by_file.get(path).cloned())
             .collect::<Vec<_>>();
 
-        let (program, item_modules, module_imports, module_files) = self.merge_program();
+        let (program, item_modules, module_imports, module_files, module_packages) =
+            self.merge_program();
         let parsed_module_count = self.parse_cache.len();
 
         PackageLoadResult {
@@ -135,6 +166,7 @@ impl Loader {
             item_modules,
             module_imports,
             module_files,
+            module_packages,
         }
     }
 
@@ -245,12 +277,22 @@ impl Loader {
         Vec<Option<Vec<String>>>,
         BTreeMap<String, BTreeSet<String>>,
         BTreeMap<String, String>,
+        BTreeMap<String, String>,
     ) {
+        let empty = || {
+            (
+                None,
+                Vec::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+            )
+        };
         let Some(entry) = self.parse_cache.get(&self.entry_path) else {
-            return (None, Vec::new(), BTreeMap::new(), BTreeMap::new());
+            return empty();
         };
         let Some(entry_program) = entry.program.as_ref() else {
-            return (None, Vec::new(), BTreeMap::new(), BTreeMap::new());
+            return empty();
         };
 
         let mut merged_items = Vec::new();
@@ -258,6 +300,7 @@ impl Loader {
         let mut merged_imports: BTreeMap<String, ast::ImportDecl> = BTreeMap::new();
         let mut module_imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut module_files: BTreeMap<String, String> = BTreeMap::new();
+        let mut module_packages: BTreeMap<String, String> = BTreeMap::new();
         for path in &self.ordered {
             if let Some(parsed) = self.parse_cache.get(path) {
                 if let Some(program) = &parsed.program {
@@ -269,6 +312,16 @@ impl Loader {
                     module_files
                         .entry(module_name.clone())
                         .or_insert_with(|| machine_paths::normalize_separators_path(path));
+                    let is_std = program
+                        .module
+                        .as_ref()
+                        .and_then(|module| module.path.first())
+                        .is_some_and(|root| root == "std");
+                    if !is_std {
+                        module_packages
+                            .entry(module_name.clone())
+                            .or_insert_with(|| self.package_for_file(path));
+                    }
                     let imports_for_module = module_imports.entry(module_name).or_default();
                     for import in &program.imports {
                         merged_imports
@@ -294,6 +347,7 @@ impl Loader {
             item_modules,
             module_imports,
             module_files,
+            module_packages,
         )
     }
 
@@ -630,6 +684,73 @@ fn path_matches_any_root(path: &Path, roots: &[PathBuf]) -> bool {
         .any(|root| path == root || path.starts_with(root))
 }
 
+/// Names the project's package and every dependency package root.
+///
+/// A package is named by `[package] name` in its `aic.toml`, or by its root
+/// directory when it has none (a project checked without `aic.toml` is one
+/// package). Names stay unique per root: a second root whose name is already
+/// taken is named `name (path)`. The roots, the project root included, come
+/// back deepest first, so a package nested inside another package's tree
+/// (`deps/util` under the project) owns its own files.
+fn package_names(
+    project_root: &Path,
+    module_roots: &[PathBuf],
+    source_roots: &[PathBuf],
+) -> (String, Vec<(PathBuf, String)>) {
+    let project_root = canonical_or_self(project_root.to_path_buf());
+    let mut used: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut name_for = |root: &Path| -> String {
+        let name = crate::package_workflow::read_manifest(root)
+            .ok()
+            .flatten()
+            .map(|manifest| manifest.package_name)
+            .or_else(|| {
+                root.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
+            .unwrap_or_else(|| machine_paths::normalize_separators_path(root));
+        match used.get(&name) {
+            None => {
+                used.insert(name.clone(), root.to_path_buf());
+                name
+            }
+            Some(owner) if owner == root => name,
+            Some(_) => {
+                let unique = format!(
+                    "{name} ({})",
+                    machine_paths::normalize_separators_path(root)
+                );
+                used.insert(unique.clone(), root.to_path_buf());
+                unique
+            }
+        }
+    };
+    let root_package = name_for(&project_root);
+    let mut roots = module_roots
+        .iter()
+        .chain(source_roots)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|root| root != &project_root)
+        .collect::<Vec<_>>();
+    roots.push(project_root.clone());
+    roots.sort_by(|a, b| {
+        b.components()
+            .count()
+            .cmp(&a.components().count())
+            .then_with(|| a.cmp(b))
+    });
+    let package_roots = roots
+        .into_iter()
+        .map(|root| {
+            let name = name_for(&root);
+            (root, name)
+        })
+        .collect();
+    (root_package, package_roots)
+}
+
 fn canonical_or_self(path: PathBuf) -> PathBuf {
     fs::canonicalize(&path).unwrap_or(path)
 }
@@ -944,6 +1065,98 @@ mod tests {
             loaded.diagnostics.iter().all(|d| d.code != "E1314"),
             "{:#?}",
             loaded.diagnostics
+        );
+    }
+
+    #[test]
+    fn maps_each_loaded_module_to_its_package() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).expect("mkdir src");
+        fs::create_dir_all(root.join("deps/util/src")).expect("mkdir dep");
+        fs::write(
+            root.join("aic.toml"),
+            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+        )
+        .expect("write manifest");
+        fs::write(
+            root.join("deps/util/aic.toml"),
+            "[package]\nname = \"util\"\nmain = \"src/math.aic\"\n",
+        )
+        .expect("write dep manifest");
+        fs::write(
+            root.join("deps/util/src/math.aic"),
+            "module util.math;\npub fn add(x: Int, y: Int) -> Int { x + y }\n",
+        )
+        .expect("write dep");
+        fs::write(
+            root.join("src/helper.aic"),
+            "module app.helper;\npub(crate) fn two() -> Int { 2 }\n",
+        )
+        .expect("write helper");
+        fs::write(
+            root.join("src/main.aic"),
+            "module app.main;\nimport app.helper;\nimport util.math;\nimport std.io;\nfn main() -> Int { math.add(helper.two(), 1) }\n",
+        )
+        .expect("write main");
+
+        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
+        assert!(
+            loaded.diagnostics.is_empty(),
+            "diags={:#?}",
+            loaded.diagnostics
+        );
+        // The dependency lives inside the project tree; its own root wins.
+        assert_eq!(
+            loaded.module_packages.get("util.math").map(String::as_str),
+            Some("util")
+        );
+        assert_eq!(
+            loaded.module_packages.get("app.main").map(String::as_str),
+            Some("app")
+        );
+        assert_eq!(
+            loaded.module_packages.get("app.helper").map(String::as_str),
+            Some("app")
+        );
+        // Std is exempt from package boundaries and never listed.
+        assert!(loaded.module_files.contains_key("std.io"));
+        assert!(!loaded.module_packages.contains_key("std.io"));
+    }
+
+    #[test]
+    fn project_without_manifest_is_one_package() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path().join("loose");
+        fs::create_dir_all(root.join("lib")).expect("mkdir lib");
+        fs::write(
+            root.join("main.aic"),
+            "module app.main;\nimport app.lib.util;\nfn main() -> Int { util.f() }\n",
+        )
+        .expect("write main");
+        fs::write(
+            root.join("lib/util.aic"),
+            "module app.lib.util;\npub(crate) fn f() -> Int { 1 }\n",
+        )
+        .expect("write util");
+
+        let loaded = load_entry(&root.join("main.aic")).expect("load");
+        assert!(
+            loaded.diagnostics.is_empty(),
+            "diags={:#?}",
+            loaded.diagnostics
+        );
+        // Without `aic.toml` the package is named after the entry directory.
+        assert_eq!(
+            loaded.module_packages.get("app.main").map(String::as_str),
+            Some("loose")
+        );
+        assert_eq!(
+            loaded
+                .module_packages
+                .get("app.lib.util")
+                .map(String::as_str),
+            Some("loose")
         );
     }
 
