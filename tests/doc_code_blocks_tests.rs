@@ -63,7 +63,11 @@ fn parse_mode(info: &str) -> Result<BlockMode, String> {
     let mut words = info.split_whitespace();
     match words.next() {
         Some("aic") => {}
-        other => return Err(format!("info string must start with `aic`, found {other:?}")),
+        other => {
+            return Err(format!(
+                "info string must start with `aic`, found {other:?}"
+            ))
+        }
     }
     let mut mode = BlockMode::Compile;
     for word in words {
@@ -254,12 +258,17 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
         BlockMode::Fragment => Outcome::Pass,
         BlockMode::Compile => {
             if !check_ok {
-                return Outcome::Fail(format!("`aic check` failed:\n      {}", tail(&check_out, 6)));
+                return Outcome::Fail(format!(
+                    "`aic check` failed:\n      {}",
+                    tail(&check_out, 6)
+                ));
             }
             let obj = work_dir.join("block.o");
             let obj_arg = obj.to_str().expect("utf-8 path");
-            let (build_ok, build_out) =
-                run_aic(&["build", file_arg, "--artifact", "obj", "-o", obj_arg], work_dir);
+            let (build_ok, build_out) = run_aic(
+                &["build", file_arg, "--artifact", "obj", "-o", obj_arg],
+                work_dir,
+            );
             if build_ok {
                 Outcome::Pass
             } else {
@@ -392,17 +401,30 @@ fn info_string_modes_parse() {
     );
     assert_eq!(
         parse_mode("aic  error=E1202,E1230"),
-        Ok(BlockMode::Error(vec!["E1202".to_string(), "E1230".to_string()]))
+        Ok(BlockMode::Error(vec![
+            "E1202".to_string(),
+            "E1230".to_string()
+        ]))
     );
 }
 
 #[test]
 fn info_string_rejects_unknown_or_malformed_attributes() {
-    assert!(parse_mode("aic ignore").unwrap_err().contains("unknown attribute"));
-    assert!(parse_mode("aic fragmnet").unwrap_err().contains("unknown attribute"));
-    assert!(parse_mode("aic error=").unwrap_err().contains("diagnostic codes"));
-    assert!(parse_mode("aic error=E12").unwrap_err().contains("diagnostic codes"));
-    assert!(parse_mode("aic error=e1202").unwrap_err().contains("diagnostic codes"));
+    assert!(parse_mode("aic ignore")
+        .unwrap_err()
+        .contains("unknown attribute"));
+    assert!(parse_mode("aic fragmnet")
+        .unwrap_err()
+        .contains("unknown attribute"));
+    assert!(parse_mode("aic error=")
+        .unwrap_err()
+        .contains("diagnostic codes"));
+    assert!(parse_mode("aic error=E12")
+        .unwrap_err()
+        .contains("diagnostic codes"));
+    assert!(parse_mode("aic error=e1202")
+        .unwrap_err()
+        .contains("diagnostic codes"));
     assert!(parse_mode("aic fragment error=E1202")
         .unwrap_err()
         .contains("several modes"));

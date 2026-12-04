@@ -1391,6 +1391,14 @@ worktrees stay isolated.
 - Tests: `tests/std_essentials_tests.rs`; unit tests for the report parser in `src/test_harness.rs`.
 - Examples: `examples/io/cli_flags.aic`, `examples/crypto/secure_token.aic`, `examples/test/std_testing_asserts.aic`; `examples/e7/test_framework/tests.aic` now imports `std.testing` and passes `aic check`.
 
+## Docs Match the Implementation (REL-T2, #475)
+
+- Doc code blocks: `tests/doc_code_blocks_tests.rs` walks every Markdown file in the repository (skipping hidden directories, `target`, `graphify-out`, `node_modules`) and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
+- When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
+- Memory: `docs/reference/memory.md` "What is freed today" is the source for what is and is not freed (heap data is not freed until MEM-T2, #470). Update it in the same change as any MEM item.
+- README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
+- `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
+
 ## Std Types Need Their Module (E1313)
 
 - `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, and `JsonValue` are known to the checker by name, but they are not prelude types. Code generation takes their layout from the struct in `std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, or `std.json`.
