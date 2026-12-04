@@ -213,3 +213,46 @@ fn resolved_typed_holes_build() {
     assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
     assert!(codegen_error_codes(&front, &path).is_empty());
 }
+
+#[test]
+fn block_bodied_match_arms_ending_in_constructors_build() {
+    // A match arm `{ ...; Ctor(..) }` passes the arm's expected type on to the
+    // block's tail. Before, `Ok(y)` and `Err(m)` lowered without it and
+    // codegen reported E5016 on a program `aic check` accepts.
+    let (front, path, _dir) = frontend_for_source(
+        "fn pick(o: Option[Int]) -> Result[Int, String] {\n    let x = match o {\n        Some(v) => { let y = v + 1; Ok(y) },\n        None => { let m = \"none\"; Err(m) },\n    };\n    x\n}\n\nfn wrap(o: Option[Int]) -> Option[Int] {\n    let x: Option[Int] = match o {\n        None => { let z = 0; None },\n        Some(v) => { let y = v * 2; Some(y) },\n    };\n    x\n}\n\nfn main() -> Int {\n    match pick(wrap(Some(20))) { Ok(v) => v, Err(_) => 0 }\n}\n",
+    );
+    assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
+    assert!(codegen_error_codes(&front, &path).is_empty());
+}
+
+#[test]
+fn block_bodied_match_arms_with_wrong_types_still_fail_check() {
+    // Passing the expected type to block tails in codegen must not hide real
+    // type errors: the checker still rejects arms that disagree, a payload
+    // that does not fit an annotated `let`, and one that does not fit the
+    // return type.
+    let cases = [
+        (
+            "fn f(o: Option[Int]) -> Result[Int, String] {\n    match o {\n        Some(v) => { let y = v; Ok(y) },\n        None => { let s = \"x\"; Some(s) },\n    }\n}\n\nfn main() -> Int { 0 }\n",
+            "E1221",
+        ),
+        (
+            "fn f(o: Option[Int]) -> Option[Int] {\n    let x: Option[Int] = match o {\n        Some(v) => { let s = \"a\"; Some(s) },\n        None => { None },\n    };\n    x\n}\n\nfn main() -> Int { 0 }\n",
+            "E1204",
+        ),
+        (
+            "fn f(o: Option[Int]) -> Result[Int, String] {\n    match o {\n        Some(v) => { let s = \"a\"; Ok(s) },\n        None => { Err(\"n\") },\n    }\n}\n\nfn main() -> Int { 0 }\n",
+            "E1202",
+        ),
+    ];
+    for (source, code) in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

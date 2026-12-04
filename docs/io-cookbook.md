@@ -162,8 +162,7 @@ fn frame() -> Result[ByteBuffer, BufferError] {
             let _b = write_kind;
             let _c = write_tag;
             let _d = patch_len;
-            let framed: Result[ByteBuffer, BufferError] = Ok(buf);
-            framed
+            Ok(buf)
         }
     }
 }
@@ -171,7 +170,7 @@ fn frame() -> Result[ByteBuffer, BufferError] {
 
 Reference: `examples/data/binary_protocol.aic`.
 
-`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`. The `0i32` and `1u8` suffixes give the fixed-width values that `buf_write_i32_be` and `buf_write_u8` expect. The `framed` binding has a type annotation because the code generator cannot yet infer the type of a bare `Ok(buf)` at the end of a `match` arm that has `let` statements (`E5016`).
+`buf_patch_u32_be` takes a `UInt32` value, so the example reads the position with `buf_position_u32`. The `0i32` and `1u8` suffixes give the fixed-width values that `buf_write_i32_be` and `buf_write_u8` expect.
 
 Use `buf_close` when a frame buffer is no longer needed in long-lived workers to release memory eagerly.
 

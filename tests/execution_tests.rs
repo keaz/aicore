@@ -760,6 +760,253 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+// A block-bodied arm or branch passes the expected type on to its tail, so a
+// constructor such as `Ok(y)`, `None` or `Right(s)` at the end of
+// `{ ...; Ctor(..) }` lowers to the full `match`/`if` type. The context-free
+// arm comes first and last; the type comes from the checker's hint, an
+// annotated `let` or the function's return type.
+#[test]
+fn exec_match_arm_block_constructor_without_type_context() {
+    let src = r#"
+import std.io;
+
+enum Either[L, R] {
+    Left(L),
+    Right(R),
+}
+
+fn res_last(o: Option[Int]) -> Result[Int, String] {
+    let x = match o {
+        Some(v) => { let y = v + 1; Ok(y) },
+        None => { let m = "none"; Err(m) },
+    };
+    x
+}
+
+fn res_first(o: Option[Int]) -> Result[Int, String] {
+    let x = match o {
+        None => { let m = "none"; Err(m) },
+        Some(v) => { let y = v + 1; Ok(y) },
+    };
+    x
+}
+
+fn opt_annotated(n: Int) -> Option[Int] {
+    let x: Option[Int] = match n {
+        0 => { let z = n; None },
+        _ => { let y = n * 3; Some(y) },
+    };
+    x
+}
+
+fn opt_return_type(n: Int) -> Option[String] {
+    match n {
+        0 => { let s = "zero"; Some(s) },
+        _ => { let k = n; None },
+    }
+}
+
+fn either_user_enum(n: Int) -> Either[Int, String] {
+    let e: Either[Int, String] = match n {
+        0 => { let s = "left zero"; Right(s) },
+        _ => { let d = n * 2; Left(d) },
+    };
+    e
+}
+
+fn generic_arm[T](o: Option[T]) -> Option[T] {
+    let x = match o {
+        Some(v) => { let w = v; Some(w) },
+        None => { None },
+    };
+    x
+}
+
+fn nested_blocks(o: Option[Int]) -> Result[Int, String] {
+    match o {
+        Some(v) => {
+            let a = v;
+            {
+                let b = a + 10;
+                Ok(b)
+            }
+        },
+        None => { { Err("deep") } },
+    }
+}
+
+fn nested_payload(o: Option[Int]) -> Option[Result[Int, String]] {
+    let x = match o {
+        Some(v) if v > 5 => { let big = v; Some(Ok(big)) },
+        Some(_) => { let s = "small"; Some(Err(s)) },
+        None => { None },
+    };
+    x
+}
+
+fn bool_scrutinee(c: Bool) -> Option[String] {
+    let x = match c {
+        true => { let s = "yes"; Some(s) },
+        false => { None },
+    };
+    x
+}
+
+fn tuple_scrutinee(a: Int, b: Int) -> Result[Int, Int] {
+    let x = match (a, b) {
+        (0, _) => { let e = b; Err(e) },
+        _ => { let s = a + b; Ok(s) },
+    };
+    x
+}
+
+fn string_scrutinee(s: String) -> Option[Int] {
+    let x = match s {
+        "a" => { let one = 1; Some(one) },
+        _ => { None },
+    };
+    x
+}
+
+fn unsafe_arm(o: Option[Int]) -> Option[Int] {
+    let x = match o {
+        Some(v) => unsafe { let w = v; Some(w) },
+        None => unsafe { None },
+    };
+    x
+}
+
+fn if_block_with_match(c: Bool, o: Option[Int]) -> Option[Int] {
+    let x = if c {
+        let k = 1;
+        match o {
+            Some(v) => { let w = v + k; Some(w) },
+            None => { None },
+        }
+    } else if o.is_none() {
+        let k = 2;
+        None
+    } else {
+        Some(-5)
+    };
+    x
+}
+
+fn plain_block(c: Bool) -> Option[Int] {
+    let x: Option[Int] = {
+        let k = 4;
+        if c { Some(k) } else { None }
+    };
+    let y: Option[Int] = { let unused = 0; None };
+    match y { Some(_) => None, None => x }
+}
+
+fn show_res(r: Result[Int, String]) -> () effects { io } capabilities { io } {
+    match r { Ok(v) => print_int(v), Err(e) => print_str(f"err {e}\n") }
+}
+
+fn show_opt(o: Option[Int]) -> () effects { io } capabilities { io } {
+    match o { Some(v) => print_int(v), None => print_str("none\n") }
+}
+
+fn show_str(o: Option[String]) -> () effects { io } capabilities { io } {
+    match o { Some(s) => print_str(f"{s}\n"), None => print_str("none\n") }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show_res(res_last(Some(1)));
+    show_res(res_last(None));
+    show_res(res_first(Some(5)));
+    show_res(res_first(None));
+    show_opt(opt_annotated(0));
+    show_opt(opt_annotated(4));
+    show_str(opt_return_type(0));
+    show_str(opt_return_type(1));
+    match either_user_enum(0) { Left(v) => print_int(v), Right(s) => print_str(f"{s}\n") };
+    match either_user_enum(21) { Left(v) => print_int(v), Right(s) => print_str(f"{s}\n") };
+    show_opt(generic_arm(Some(7)));
+    show_str(generic_arm(Some("g")));
+    show_opt(generic_arm(None));
+    show_res(nested_blocks(Some(1)));
+    show_res(nested_blocks(None));
+    match nested_payload(Some(9)) { Some(r) => show_res(r), None => print_str("none\n") };
+    match nested_payload(Some(1)) { Some(r) => show_res(r), None => print_str("none\n") };
+    match nested_payload(None) { Some(r) => show_res(r), None => print_str("none\n") };
+    show_str(bool_scrutinee(true));
+    show_str(bool_scrutinee(false));
+    match tuple_scrutinee(0, 3) { Ok(v) => print_int(v), Err(e) => print_int(100 + e) };
+    match tuple_scrutinee(2, 3) { Ok(v) => print_int(v), Err(e) => print_int(100 + e) };
+    show_opt(string_scrutinee("a"));
+    show_opt(string_scrutinee("b"));
+    show_opt(unsafe_arm(Some(6)));
+    show_opt(unsafe_arm(None));
+    show_opt(if_block_with_match(true, Some(2)));
+    show_opt(if_block_with_match(true, None));
+    show_opt(if_block_with_match(false, None));
+    show_opt(if_block_with_match(false, Some(1)));
+    show_opt(plain_block(true));
+    show_opt(plain_block(false));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "2\nerr none\n6\nerr none\nnone\n12\nzero\nnone\nleft zero\n42\n7\ng\nnone\n\
+         11\nerr deep\n9\nerr small\nnone\nyes\nnone\n103\n5\n1\nnone\n6\nnone\n\
+         3\nnone\nnone\n-5\n4\nnone\n"
+    );
+}
+
+// A resource built inside a block-bodied arm and moved into the arm's
+// constructor (`Ok(Holder { m: m })`) reaches the caller intact: the block's
+// tail marks it moved, so it is not closed when the block ends.
+#[test]
+fn exec_match_arm_block_moves_resource_into_constructor() {
+    let src = r#"
+import std.io;
+import std.map;
+
+struct Holder { m: Map[String, Int] }
+
+fn make(o: Option[Int]) -> Result[Holder, String] {
+    match o {
+        Some(v) => {
+            let m: Map[String, Int] = map.new_map();
+            let m = map.insert(m, "a", v);
+            Ok(Holder { m: m })
+        },
+        None => { Err("none") },
+    }
+}
+
+fn make_let(o: Option[Int]) -> Int {
+    let r = match o {
+        Some(v) => {
+            let m: Map[String, Int] = map.new_map();
+            let m = map.insert(m, "a", v);
+            let m = map.insert(m, "b", v);
+            Ok(Holder { m: m })
+        },
+        None => { Err("none") },
+    };
+    match r { Ok(h) => map.size(h.m), Err(_) => -1 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    match make(Some(3)) { Ok(h) => print_int(map.size(h.m)), Err(e) => print_str(f"{e}\n") };
+    match make(None) { Ok(h) => print_int(map.size(h.m)), Err(e) => print_str(f"{e}\n") };
+    print_int(make_let(Some(1)));
+    print_int(make_let(None));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "1\nnone\n2\n-1\n");
+}
+
 #[test]
 fn exec_panic_emits_backtrace_when_enabled() {
     let src = r#"

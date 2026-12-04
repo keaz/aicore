@@ -1,0 +1,59 @@
+module examples.core.match_arm_block_constructors;
+
+import std.io;
+
+// A match arm whose body is a block can end in a constructor that has no
+// type of its own (`Err(reason)`, `None`): the block's tail takes the type
+// of the whole `match`. No annotated `let` is needed inside the block.
+
+fn parse_digit(text: String) -> Result[Int, String] {
+    match text {
+        "0" => {
+            let zero = 0;
+            Ok(zero)
+        },
+        "7" => {
+            let seven = 7;
+            Ok(seven)
+        },
+        _ => {
+            let reason = "not a digit";
+            Err(reason)
+        },
+    }
+}
+
+fn double_even(n: Int) -> Option[Int] {
+    let doubled = match n % 2 {
+        0 => {
+            let twice = n * 2;
+            Some(twice)
+        },
+        _ => {
+            let ignored = n;
+            None
+        },
+    };
+    doubled
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let digit = match parse_digit("7") {
+        Ok(v) => v,
+        Err(_) => 0,
+    };
+    let bad = match parse_digit("x") {
+        Ok(_) => 0,
+        Err(_) => 1,
+    };
+    let even = match double_even(16) {
+        Some(v) => v,
+        None => 0,
+    };
+    let odd = match double_even(3) {
+        Some(v) => v,
+        None => 2,
+    };
+    print_int(digit + bad + even + odd);
+    0
+}

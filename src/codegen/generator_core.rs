@@ -4903,8 +4903,11 @@ impl<'a> Generator<'a> {
             ir::ExprKind::Borrow { expr: inner, .. } => self.gen_expr(inner, fctx),
             ir::ExprKind::Await { expr: inner } => self.gen_await(inner, expr.span, fctx),
             ir::ExprKind::Try { expr: inner } => self.gen_try(inner, expr.span, fctx),
+            // The expected type reaches the block's tail expression, so a
+            // block-bodied match arm such as `Some(v) => { let y = v + 1; Ok(y) }`
+            // lowers `Ok(y)` to the arm's full type, as `if` branches do.
             ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-                self.gen_block(block, fctx)
+                self.gen_block_with_expected_tail(block, expected_ty, fctx)
             }
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let numeric_expected =
