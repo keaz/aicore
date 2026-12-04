@@ -88,7 +88,7 @@ AICore implements these constraints directly in the language semantics and compi
 
 Every file can optionally declare a module path. Imports are explicit and deterministic — transitive imports are never implicitly re-exported.
 
-```aic
+```aic fragment
 module app.main;
 import std.io;
 import std.string;
@@ -99,6 +99,8 @@ fn main() -> Int {
 }
 ```
 
+This file needs a second file, `app/math.aic`, that declares `module app.math;` and `pub fn add(a: Int, b: Int) -> Int`. [Tutorial 9](docs/tutorial/09-modules-and-packages.md) has the full layout.
+
 - `module` is optional for single-file inputs.
 - Qualified calls use `<module_tail>.<symbol>(...)` (e.g. `math.add(...)`).
 
@@ -107,6 +109,8 @@ fn main() -> Int {
 Functions are **pure by default**. Side effects must be explicitly declared.
 
 ```aic
+import std.io;
+
 fn add(a: Int, b: Int) -> Int {
     a + b
 }
@@ -116,15 +120,16 @@ fn greet(name: String) -> () effects { io } capabilities { io } {
 }
 ```
 
-AICore also supports `async fn`, `intrinsic fn` (runtime-bound FFI stubs), `unsafe fn`, and `extern fn` declarations:
+AICore also supports `async fn`, `unsafe fn`, `total fn` (returns for every input; see [Effects](docs/reference/effects.md#total-functions)), and `extern "C" fn` declarations. `intrinsic fn` declarations bind std functions to the runtime; only the standard library can use them (user code gets `E1315`).
 
 ```aic
-async fn fetch_data(url: String) -> String effects { net } capabilities { net } {
-    // async body
+async fn fetch_data(url: String) -> String {
     "data"
 }
 
-intrinsic fn aic_fs_read_to_string_intrinsic(path: String) -> String effects { fs };
+total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
 
 extern "C" fn c_sqrt(x: Float) -> Float effects { };
 ```
@@ -163,6 +168,8 @@ Additional first-class type forms supported by the checker:
 Structs support field defaults and optional `invariant` constraints validated at construction time.
 
 ```aic
+import std.string;
+
 struct Config {
     host: String = "localhost",
     port: Int = 8080,
@@ -200,18 +207,21 @@ Absence of a value is modeled exclusively via `Option[T]` — there is no `null`
 ### Control Flow
 
 ```aic
-// If expressions (they return a value)
-let max = if a > b { a } else { b };
+fn summary(a: Int, b: Int, status: Int) -> String {
+    // If expressions (they return a value)
+    let max = if a > b { a } else { b };
 
-// Match expressions
-let label = match status {
-    0 => "ok",
-    1 => "warn",
-    _ => "error",
-};
+    // Match expressions
+    let label = match status {
+        0 => "ok",
+        1 => "warn",
+        _ => "error",
+    };
+    f"{label}: {max}"
+}
 ```
 
-`if` is an expression, not a statement — both branches must produce the same type.
+`if` is an expression: with an `else`, both branches must produce the same type. An `if` without `else` has type `()`. Loops are `while`, `loop`, and `for x in ...` over ranges and collections, with labels for `break` and `continue` ([Expressions](docs/reference/expressions.md)).
 
 ### Pattern Matching
 
@@ -236,7 +246,7 @@ fn classify(value: Option[Int]) -> String {
 }
 ```
 
-**Exhaustiveness is enforced at compile time** for `Bool`, `Option[T]`, `Result[T, E]`, and all user-defined enums. Missing cases are reported as structured diagnostics.
+**Exhaustiveness is enforced at compile time** for every type, including nested patterns, tuples, integer and char ranges. `String` and float values need a `_` or binding arm. Missing cases are reported as structured diagnostics with the missing patterns, and `aic diag apply-fixes` can add the arms ([Pattern Matching](docs/reference/pattern-matching.md)).
 
 ### Generics and Traits
 
@@ -262,6 +272,9 @@ fn pick[T: Sortable + Printable](a: T, b: T) -> T {
 Every function has an explicit (or empty) effect set. Calling a function with effects requires the caller to declare those effects.
 
 ```aic
+import std.fs;
+import std.io;
+
 // Pure function — no effects required
 fn add(a: Int, b: Int) -> Int { a + b }
 
@@ -271,14 +284,14 @@ fn greet() -> () effects { io } capabilities { io } {
 }
 
 // Multiple effects
-fn fetch_and_log(url: String) -> String effects { net, io } capabilities { net, io } {
-    let data = http_get(url);
+fn load_and_log(path: String) -> Result[String, FsError] effects { fs, io } capabilities { fs, io } {
+    let data = read_text(path)?;
     println_str(data);
-    data
+    Ok(data)
 }
 ```
 
-**Standard effects:** `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`
+**Standard effects:** `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, plus the control effects `panic` (the function may stop the program) and `diverge` (it may never return), which need no capability ([Effects](docs/reference/effects.md)).
 
 **Key rules:**
 - Callee effects must be a subset of caller declared effects
@@ -291,7 +304,7 @@ AICore also supports **capability authority** for fine-grained effect provenance
 
 ```aic
 fn write_config(path: String) -> () effects { fs } capabilities { fs } {
-    // Only runs if fs capability is granted
+    // A caller must declare `capabilities { fs }` too (E2009 otherwise)
 }
 ```
 
@@ -323,13 +336,16 @@ struct PositiveInt {
 ### Async / Await
 
 ```aic
-async fn fetch_user(id: Int) -> String effects { net } capabilities { net } {
-    http_get(f"/users/{int_to_string(id)}")
+import std.io;
+
+async fn fetch_user(id: Int) -> String {
+    f"user-{id}"
 }
 
-async fn main() -> () effects { net, io } capabilities { net, io } {
+async fn main() -> Int effects { io } capabilities { io } {
     let user = await fetch_user(42);
     println_str(user);
+    0
 }
 ```
 
@@ -343,23 +359,28 @@ async fn main() -> () effects { net, io } capabilities { net, io } {
 AICore uses `Result[T, E]` for error handling with a `?` propagation operator — no exceptions, no implicit conversions.
 
 ```aic
+import std.fs;
+import std.string;
+
+struct Config {
+    port: Int,
+}
+
 fn parse_port(s: String) -> Result[Int, String] {
-    let n = string_to_int(s)?;
+    let n = string.parse_int(s)?;
     if n > 0 { Ok(n) } else { Err("port must be positive") }
 }
 
 fn load_config(path: String) -> Result[Config, FsError] effects { fs } capabilities { fs } {
-    match read_text(path) {
-        Ok(text) => match parse_port(text) {
-            Ok(port) => Ok(Config { port: port }),
-            Err(_) => Err(InvalidInput()),
-        },
-        Err(err) => Err(err),
+    let text = read_text(path)?;
+    match parse_port(text) {
+        Ok(port) => Ok(Config { port: port }),
+        Err(_) => Err(InvalidInput),
     }
 }
 ```
 
-- `expr?` requires `expr: Result[T, E]` and an enclosing return type `Result[U, E]`
+- `expr?` on a `Result[T, E]` needs an enclosing return type `Result[U, E]`; on an `Option[T]` it needs `Option[U]`
 - No implicit error conversion — mismatched `E` types are compile-time errors
 - Combined with `Option[T]` for total absence of null
 
@@ -384,20 +405,31 @@ fn example() -> Int {
 - Multiple mutable borrows of the same binding are rejected
 - Assignments while active borrows exist are rejected
 - Borrows are lexically scoped
+- Heap memory (`String`, `Vec`, closures) is not freed yet; resource handles are closed at scope exit ([Memory](docs/reference/memory.md#what-is-freed-today))
 
 ### String Interpolation
 
 Template strings support expression interpolation:
 
 ```aic
-let name = "world";
-let greeting = f"Hello, {name}!";
-let count = 42;
-let msg = $"Found {int_to_string(count)} items";
+import std.io;
+
+fn messages() -> String {
+    let name = "world";
+    let greeting = f"Hello, {name}!";
+    let count = 42;
+    let msg = $"Found {count} items";
+    greeting + " " + msg
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(messages());
+    0
+}
 ```
 
 - Prefix `f"..."` or `$"..."` activates interpolation
-- Interpolated values must be `String` — use explicit converters like `int_to_string()`
+- Interpolated values can be `String`, any integer or float type, `Bool` or `Char`; other types are `E1204` (format them yourself)
 - Literal braces are escaped with `\{` and `\}`
 
 ### Visibility and Access Control
@@ -448,7 +480,7 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 
 #### Hidden side effects become explicit and machine-checkable
 
-```aic
+```aic error=E2001
 module examples.effects_reject;
 import std.io;
 
@@ -505,33 +537,33 @@ Exhaustiveness checks catch missing `Option` / `Result` branches at compile time
 
 ## Status
 
-| Area | MVP status |
-|---|---|
-| IR-first pipeline | ✅ Implemented |
-| Deterministic parser/formatter | ✅ Implemented |
-| Structured diagnostics JSON (`code`, spans, fixes) | ✅ Implemented |
-| Type checker (rich scalar types, tuples, functions, refs, `dyn Trait`, enums, structs) | ✅ Implemented |
-| Effect checker (`io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`) | ✅ Implemented |
-| Contracts (`requires`, `ensures`, `invariant`) | ✅ Implemented |
-| Match + exhaustiveness (Bool/Option/Result + enums) | ✅ Implemented |
-| Pattern matching (`\|` alternatives + guard typing/coverage) | ✅ Implemented |
-| Async/await (`async fn`, `await`, `Async[T]`) | ✅ Implemented |
-| Traits + bounded generics (`trait`/`impl` + coherence checks) | ✅ Implemented |
-| Result propagation operator (`expr?`) | ✅ Implemented |
-| Mutability + borrow discipline (`let mut`, `&`/`&mut`) | ✅ Implemented |
-| Generics (deterministic instantiation + codegen) | ✅ Implemented |
-| LLVM backend (native via clang) | ✅ Implemented |
-| Standard library (focused module set) | ✅ Implemented |
-| Package lock/checksum/offline cache | ✅ Implemented |
-| LSP server (diagnostics/hover/definition/format) | ✅ Implemented |
-| Incremental daemon | ✅ Implemented |
-| Built-in test harness (`aic test`) | ✅ Implemented |
-| SARIF diagnostics export | ✅ Implemented |
-| API docs generation (`aic doc`) | ✅ Implemented |
-| Debug info + panic source mapping | ✅ Implemented |
-| SBOM + signed provenance flow | ✅ Implemented |
-| Sandboxed run profiles | ✅ Implemented |
-| Release reproducibility manifest | ✅ Implemented |
+AICore is not production-ready yet and has no tagged release. This matrix describes the Rust compiler (`aic`) on `main` as of 2026-12-04. **Works** means implemented and covered by tests. **Partial** names the gaps. **Not yet** means the work is an open roadmap item. The order of the remaining work is in the [language production-readiness roadmap](docs/prod-readiness/language-production-roadmap.md) (epic [#420](https://github.com/keaz/aicore/issues/420)) and its [execution plan](docs/prod-readiness/execution-plan.md).
+
+| Area | Status | Notes | Open roadmap items |
+|---|---|---|---|
+| Parser and formatter (`aic fmt`) | Works | Deterministic. [`docs/grammar.ebnf`](docs/grammar.ebnf) is tested against the parser. Common syntax from other languages gets targeted parse errors. | – |
+| Statements and expressions | Works | Field, index and compound assignment, block expressions, `if let`, `while let`, `let ... else`, labeled loops, ranges, `as` casts, indexing, list literals, closures. | – |
+| Types | Partial | Fixed-width integers and floats, tuples, tuple and unit structs, multi-field and struct-like variants, type aliases, `const`, `Fn` types, `dyn Trait`. No recursive types (`E1294`). | MEM-T5 [#473](https://github.com/keaz/aicore/issues/473) |
+| Generics and traits | Partial | Bounds, `where`, explicit type arguments (`f::[Int](x)`), coherence checks, `dyn Trait`. No default methods (`E1098`), associated types or constants, supertraits, generic impls, core traits (`Eq`, `Ord`, `Hash`, `Display`) or `derive`. `==` works only on primitives and `String` (`E1291`). | TRAIT epic [#425](https://github.com/keaz/aicore/issues/425) (#477-#485) |
+| Pattern matching | Works | Exhaustiveness and reachability over nested patterns, ranges, `@` bindings, or-patterns, guards. | – |
+| `check` and `build` agreement | Partial | Code generation can reject an `if`/`match` branch such as `None` or `Err(e)` that has no type context (`E5016`/`E5007`) although `aic check` accepts it. Annotate the `let` as a workaround. | fix in progress |
+| Integer arithmetic | Works | Overflow and division by zero panic; `wrapping_*`, `checked_*` and `saturating_*` choose another policy. | – |
+| Effects and capabilities | Partial | `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, `panic`, `diverge`; transitive checking; `total fn`; declared effects on `extern` functions. No effect polymorphism or user-declared effects. | VERIFY-T6 [#492](https://github.com/keaz/aicore/issues/492), VERIFY-T8 [#493](https://github.com/keaz/aicore/issues/493), VERIFY-T11 [#497](https://github.com/keaz/aicore/issues/497) |
+| Contracts | Partial | `requires`, `ensures` and `invariant` on functions, methods and structs, checked at run time; an interval-based static verifier removes some checks. No call-site `requires` proofs, `old()`, quantifiers, loop invariants or trait-method contracts. | VERIFY-T3 to T5 [#489](https://github.com/keaz/aicore/issues/489)-[#491](https://github.com/keaz/aicore/issues/491), VERIFY-T9 [#494](https://github.com/keaz/aicore/issues/494) |
+| Memory | Not yet | Heap data (`String`, `Bytes`, `Vec`, closures, struct and enum heap parts) is never freed. Resource handles are closed at scope exit and user `Drop` methods run. Moves are checked only for `let b = a` of struct values. See [Memory](docs/reference/memory.md#what-is-freed-today). | MEM-T2 [#470](https://github.com/keaz/aicore/issues/470), MEM-T3 [#471](https://github.com/keaz/aicore/issues/471) |
+| References and borrows | Partial | `&` and `&mut` with lexical borrow checks. No dereference or write-through `RefMut`. | MEM-T4 [#472](https://github.com/keaz/aicore/issues/472) |
+| Panics | Partial | A panic prints a structured message and stops the process. No recovery and no cleanup on panic. | MEM-T6 [#474](https://github.com/keaz/aicore/issues/474) |
+| Async and concurrency | Partial | `async fn`, `await`, `Async[T]`, runtime-backed async I/O for net, TLS and fs; tasks, channels and mutexes. Values sent between threads are copied through JSON. | TRAIT-T8 [#484](https://github.com/keaz/aicore/issues/484) |
+| Error handling | Partial | `Result`, `Option` and `?` on both. No automatic error conversion for `?`. | TRAIT-T9 [#485](https://github.com/keaz/aicore/issues/485) |
+| Standard library | Partial | IO, filesystem, networking, HTTP, TLS, JSON, regex, collections, time, random numbers (including OS-secure `secure_*`), `std.args`, `std.testing`. `Map`/`Set` keys are limited to `String`, `Bytes`, `Int`, `UInt64` and `Bool` (`E1292`). | TRAIT-T7 [#483](https://github.com/keaz/aicore/issues/483) |
+| Diagnostics | Works | Stable codes, JSON and SARIF output, "did you mean" suggestions, `aic diag apply-fixes` (missing imports, missing match arms, effects), per-code `aic explain` text from [`docs/errors/catalog.md`](docs/errors/catalog.md). | – |
+| Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` emits placeholder `assert(true)` tests. | VERIFY-T12 [#496](https://github.com/keaz/aicore/issues/496) |
+| Testing | Works | `aic test`, `#[test]`, `#[property]` with shrinking, `std.testing` assertions with structured failure reports. | – |
+| Packages | Works | Lockfile, checksums, offline cache, workspaces. | – |
+| Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |
+| Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. The Windows runtime build is not green yet. | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
+| Release | Not yet | No tagged release or published binaries. SBOM, provenance, sandboxed run profiles and a reproducibility manifest exist. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
+| Self-host compiler (`compiler/aic`) | Frozen | The CLI uses the Rust compiler. The self-host compiler does not get new language features ([scope decision](docs/selfhost/scope-decision.md)). | – |
 
 ### REST + Async Support Matrix
 
