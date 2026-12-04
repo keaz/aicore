@@ -1,7 +1,8 @@
 //! Doc code-block gate (REL-T2, #475).
 //!
 //! Every fenced code block whose info string starts with `aic` in a Markdown
-//! file of this repository is compiled with the real CLI, so the docs cannot
+//! file that git tracks in this repository (untracked files are not checked)
+//! is compiled with the real CLI, so the docs cannot
 //! show code that the compiler rejects. The info string decides what happens:
 //!
 //! | Info string            | Meaning                                                        |
@@ -196,7 +197,50 @@ fn error_codes(output: &str) -> Vec<String> {
     codes
 }
 
+/// The Markdown files the gate checks. In a git checkout these are the files
+/// git tracks (staged new files included): untracked files, such as a
+/// developer's local notes, are not repository docs and must not decide
+/// whether `make ci` passes. Outside a git checkout (for example an unpacked
+/// source archive) every Markdown file under `root` is checked.
 fn markdown_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = tracked_markdown_files(root).unwrap_or_else(|| walked_markdown_files(root));
+    files.sort();
+    files
+}
+
+/// Markdown files that git tracks under `root`, without the skipped
+/// directories. `None` when `root` is not inside a git work tree or `git`
+/// cannot run.
+fn tracked_markdown_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--", "*.md"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let files = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| String::from_utf8_lossy(entry).into_owned())
+        .filter(|rel| {
+            let mut dirs: Vec<&str> = rel.split('/').collect();
+            dirs.pop();
+            !dirs
+                .iter()
+                .any(|dir| dir.starts_with('.') || SKIPPED_DIRS.contains(dir))
+        })
+        .map(|rel| root.join(rel))
+        // A tracked file deleted in the work tree is not checked.
+        .filter(|path| path.is_file())
+        .collect();
+    Some(files)
+}
+
+fn walked_markdown_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -215,7 +259,6 @@ fn markdown_files(root: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    files.sort();
     files
 }
 
@@ -485,4 +528,77 @@ fn unclosed_aic_fence_is_reported() {
 fn error_codes_are_collected_once_in_order() {
     let output = "error[E1202]: bad\n  --> x.aic:1:1\nnote[E4003]: kept\nerror[E1230]: worse\nerror[E1202]: again\nerror[E12]: short\n";
     assert_eq!(error_codes(output), vec!["E1202", "E1230"]);
+}
+
+#[test]
+fn only_tracked_markdown_is_checked_in_a_git_checkout() {
+    let repo = tempfile::tempdir().expect("temp dir");
+    let root = repo.path();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    for dir in ["docs", ".github", "target", "notes"] {
+        fs::create_dir_all(root.join(dir)).expect("create dir");
+    }
+    for file in [
+        "README.md",
+        "docs/guide.md",
+        "docs/deleted.md",
+        ".github/hidden.md",
+        "target/built.md",
+        "notes/untracked.md",
+        "docs/untracked.md",
+    ] {
+        fs::write(root.join(file), "# doc\n").expect("write doc");
+    }
+    git(&[
+        "add",
+        "-f",
+        "README.md",
+        "docs/guide.md",
+        "docs/deleted.md",
+        ".github/hidden.md",
+        "target/built.md",
+    ]);
+    fs::remove_file(root.join("docs/deleted.md")).expect("delete tracked doc");
+
+    assert_eq!(
+        markdown_files(root),
+        vec![root.join("README.md"), root.join("docs/guide.md")]
+    );
+}
+
+#[test]
+fn every_markdown_file_is_walked_outside_a_git_checkout() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    assert!(tracked_markdown_files(root).is_none());
+    for sub in ["docs", ".hidden", "node_modules"] {
+        fs::create_dir_all(root.join(sub)).expect("create dir");
+    }
+    for file in [
+        "README.md",
+        "docs/guide.md",
+        "docs/notes.txt",
+        ".hidden/skip.md",
+        "node_modules/skip.md",
+    ] {
+        fs::write(root.join(file), "# doc\n").expect("write doc");
+    }
+
+    assert_eq!(
+        markdown_files(root),
+        vec![root.join("README.md"), root.join("docs").join("guide.md")]
+    );
 }

@@ -162,7 +162,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 
 ### Code blocks in docs
 
-Every fenced code block whose info string starts with `aic` is compiled by `tests/doc_code_blocks_tests.rs`, which `make ci` runs. The rest of the info string says what the block is:
+Every fenced code block whose info string starts with `aic` in a Markdown file that git tracks is compiled by `tests/doc_code_blocks_tests.rs`, which `make ci` runs. Untracked Markdown files are not checked; a new doc is checked once it is staged (`git add`). The rest of the info string says what the block is:
 
 | Info string | Use it for | What the test does |
 |---|---|---|
