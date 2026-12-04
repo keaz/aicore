@@ -576,12 +576,25 @@ Diagnostics:
 
 ### Explain command (E7-T3)
 
-- Explanation engine: `src/diagnostic_explain.rs`
+- Explanation engine: `src/diagnostic_explain.rs`, built per code from the catalog (DIAG-T4, #467).
+  `src/diagnostic_catalog.rs` embeds `docs/errors/catalog.md` with `include_str!` and parses it once
+  (`catalog_row`, `selfhost_meaning`); `tests/diagnostic_catalog_tests.rs` uses the same parser.
+- Each entry: `title` (subsystem from the code range plus how the code is produced), `summary` (the
+  row's description: the cause), `mode`, `wrong_example`/`right_example` (the trigger and fix
+  programs of runnable rows), `produced_by` (the trigger prose of other rows), `selfhost_meaning`
+  (from the catalog's "Self-host meanings of shared codes" table), `remediation` (fix strategy) and
+  `spec_refs`. The fix strategy for runnable rows is the token diff from the wrong to the right
+  example (`diff_hunks`, at most three edits, else "rewrite the code the way the right example
+  does"), a pointer to `aic diag apply-fixes` when `diag_fixes::applies_fixes_for(code)`, and the
+  command that confirms the fix; other rows use the catalog's fix cell.
 - Commands:
   - `aic explain E####`
   - `aic explain E#### --json`
 - Coverage guarantee:
-  - `registry_explain_coverage()` test ensures all registered codes have explain metadata/range mapping.
+  - `registry_explain_coverage()` and `every_registered_code_has_a_unique_entry` (no two non-reserved
+    codes share a cause) in `src/diagnostic_explain.rs`; `explain_entries_match_the_catalog_rows` in
+    `tests/diagnostic_catalog_tests.rs` checks every entry against its row.
+- Editing a catalog row changes `aic explain` after a rebuild; no other file holds per-code text.
 
 ### Diagnostic catalog contract
 

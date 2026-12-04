@@ -9024,3 +9024,592 @@ fn apply_fixes_reports_not_ok_when_nothing_applies() {
     assert!(stdout.contains("0 applied, "), "{stdout}");
     assert!(String::from_utf8_lossy(&text.stderr).contains("(no-fix)"));
 }
+
+fn expect_package_diagnostic(output: &std::process::Output, code: &str) -> Value {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "expected diagnostic exit for {code}\nstdout={stdout}\nstderr={stderr}"
+    );
+    let diags: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!("expected JSON diagnostics for {code} ({err})\nstdout={stdout}\nstderr={stderr}")
+    });
+    diags
+        .as_array()
+        .expect("diagnostics array")
+        .iter()
+        .find(|diag| diag["code"] == code)
+        .cloned()
+        .unwrap_or_else(|| panic!("missing {code} in {diags:#}"))
+}
+
+fn write_dependency_pair(root: &std::path::Path) -> (PathBuf, PathBuf) {
+    let app = root.join("app");
+    let util = root.join("util");
+    write_pkg_project(
+        &util,
+        "util_pkg",
+        "0.1.0",
+        "util_pkg",
+        "pub fn value() -> Int { 42 }",
+    );
+    write_pkg_project(
+        &app,
+        "app_pkg",
+        "0.1.0",
+        "app_pkg",
+        "fn main() -> Int { 0 }",
+    );
+    (app, util)
+}
+
+fn add_util_dependency(app: &std::path::Path) {
+    let manifest = app.join("aic.toml");
+    let mut text = fs::read_to_string(&manifest).expect("read app manifest");
+    text.push_str("\n[dependencies]\nutil_pkg = { path = \"../util\" }\n");
+    fs::write(&manifest, text).expect("write app manifest");
+}
+
+#[test]
+fn package_diagnostic_e2101_import_without_module_declaration() {
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/app")).expect("mkdir src/app");
+    fs::write(
+        root.join("aic.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        root.join("src/main.aic"),
+        "module app.main;\nimport app.util;\nfn main() -> Int { util.value() }\n",
+    )
+    .expect("write main");
+    let util = root.join("src/app/util.aic");
+    fs::write(&util, "pub fn value() -> Int { 0 }\n").expect("write util without module");
+    let root_arg = root.to_str().expect("root path");
+
+    let check = run_aic(&["check", root_arg, "--json"]);
+    let diag = expect_package_diagnostic(&check, "E2101");
+    assert_eq!(
+        diag["message"],
+        "non-entry module must declare `module ...;`"
+    );
+    let file = diag["spans"][0]["file"].as_str().expect("span file");
+    assert!(file.ends_with("src/app/util.aic"), "{diag:#}");
+
+    fs::write(&util, "module app.util;\npub fn value() -> Int { 0 }\n")
+        .expect("write util with module");
+    let fixed = run_aic(&["check", root_arg, "--json"]);
+    assert_eq!(
+        fixed.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&fixed.stdout),
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+}
+
+#[test]
+fn package_diagnostic_e2106_lockfile_drift_after_manifest_edit() {
+    let dir = tempdir().expect("tempdir");
+    let (app, _util) = write_dependency_pair(dir.path());
+    let app_arg = app.to_str().expect("app path");
+
+    let lock = run_aic(&["lock", app_arg]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    assert!(app.join("aic.lock").exists());
+
+    // Editing the dependencies after `aic lock` leaves aic.lock stale.
+    add_util_dependency(&app);
+    let check = run_aic(&["check", app_arg, "--json"]);
+    let diag = expect_package_diagnostic(&check, "E2106");
+    assert_eq!(
+        diag["message"],
+        "lockfile drift detected between aic.toml and aic.lock"
+    );
+    let file = diag["spans"][0]["file"].as_str().expect("span file");
+    assert!(file.ends_with("aic.lock"), "{diag:#}");
+
+    let text = run_aic(&["check", app_arg]);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains("error[E2106]"),
+        "stdout={}",
+        String::from_utf8_lossy(&text.stdout)
+    );
+
+    let relock = run_aic(&["lock", app_arg]);
+    assert_eq!(relock.status.code(), Some(0), "{relock:?}");
+    let fixed = run_aic(&["check", app_arg, "--json"]);
+    assert_eq!(
+        fixed.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&fixed.stdout),
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+}
+
+#[test]
+fn package_diagnostic_e2108_offline_without_lockfile_or_cache() {
+    let dir = tempdir().expect("tempdir");
+    let (app, _util) = write_dependency_pair(dir.path());
+    let app_arg = app.to_str().expect("app path");
+
+    // No aic.lock at all.
+    let no_lock = run_aic(&["check", app_arg, "--offline", "--json"]);
+    let diag = expect_package_diagnostic(&no_lock, "E2108");
+    assert_eq!(
+        diag["message"],
+        "offline mode requires an existing aic.lock lockfile"
+    );
+
+    // Locked dependency whose offline cache entry was removed.
+    add_util_dependency(&app);
+    let lock = run_aic(&["lock", app_arg]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    let cache = app.join(".aic-cache");
+    assert!(
+        cache.is_dir(),
+        "aic lock should populate {}",
+        cache.display()
+    );
+    fs::remove_dir_all(&cache).expect("remove offline cache");
+    let no_cache = run_aic(&["check", app_arg, "--offline", "--json"]);
+    let diag = expect_package_diagnostic(&no_cache, "E2108");
+    assert_eq!(
+        diag["message"],
+        "offline cache entry missing for dependency 'util_pkg'"
+    );
+
+    // Running `aic lock` online repopulates the cache.
+    let relock = run_aic(&["lock", app_arg]);
+    assert_eq!(relock.status.code(), Some(0), "{relock:?}");
+    let fixed = run_aic(&["check", app_arg, "--offline", "--json"]);
+    assert_eq!(
+        fixed.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&fixed.stdout),
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+}
+
+#[test]
+fn package_diagnostic_e2110_invalid_install_specs() {
+    let registry = tempdir().expect("registry");
+    let package = tempdir().expect("package");
+    let consumer = tempdir().expect("consumer");
+    write_consumer_project(consumer.path());
+    let registry_arg = registry.path().to_str().expect("registry path");
+    let consumer_arg = consumer.path().to_str().expect("consumer path");
+    let manifest_before =
+        fs::read_to_string(consumer.path().join("aic.toml")).expect("read consumer manifest");
+
+    for (spec, message) in [
+        ("", "empty package spec"),
+        ("@^1.0.0", "invalid package spec '@^1.0.0'"),
+        (
+            "spec_lib@not-a-version",
+            "invalid semantic version 'not-a-version'",
+        ),
+    ] {
+        let install = run_aic(&[
+            "pkg",
+            "install",
+            spec,
+            "--path",
+            consumer_arg,
+            "--registry",
+            registry_arg,
+            "--json",
+        ]);
+        let diag = expect_package_diagnostic(&install, "E2110");
+        assert_eq!(diag["message"], message, "spec={spec:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(consumer.path().join("aic.toml")).expect("read consumer manifest"),
+        manifest_before
+    );
+    assert!(!consumer.path().join("aic.lock").exists());
+
+    // The CLI rejects a missing spec as a usage error, so the empty-spec-list
+    // branch is only reachable through the library entry point.
+    let no_spec = run_aic(&[
+        "pkg",
+        "install",
+        "--path",
+        consumer_arg,
+        "--registry",
+        registry_arg,
+    ]);
+    assert_eq!(no_spec.status.code(), Some(2));
+    match aicore::package_registry::install(consumer.path(), &[], Some(registry.path())) {
+        Ok(result) => panic!("install with no specs succeeded: {result:?}"),
+        Err(diag) => {
+            assert_eq!(diag.code, "E2110");
+            assert_eq!(diag.message, "install requires at least one package spec");
+        }
+    }
+
+    // A well-formed spec for a published package installs.
+    write_pkg_project(
+        package.path(),
+        "spec_lib",
+        "1.0.0",
+        "spec_lib",
+        "pub fn v() -> Int { 1 }",
+    );
+    let publish = run_aic(&[
+        "pkg",
+        "publish",
+        package.path().to_str().expect("package path"),
+        "--registry",
+        registry_arg,
+    ]);
+    assert_eq!(publish.status.code(), Some(0), "{publish:?}");
+    let install = run_aic(&[
+        "pkg",
+        "install",
+        "spec_lib@^1.0.0",
+        "--path",
+        consumer_arg,
+        "--registry",
+        registry_arg,
+    ]);
+    assert_eq!(install.status.code(), Some(0), "{install:?}");
+}
+
+#[test]
+fn package_diagnostic_e2111_registry_manifest_missing_or_malformed() {
+    let registry = tempdir().expect("registry");
+    let empty = tempdir().expect("empty project");
+    let package = tempdir().expect("package");
+    let registry_arg = registry.path().to_str().expect("registry path");
+    let empty_arg = empty.path().to_str().expect("empty path");
+
+    let install = run_aic(&[
+        "pkg",
+        "install",
+        "manifest_lib@^1.0.0",
+        "--path",
+        empty_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&install, "E2111");
+    let message = diag["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("missing manifest '") && message.ends_with("; cannot install package"),
+        "{diag:#}"
+    );
+
+    let publish_missing = run_aic(&[
+        "pkg",
+        "publish",
+        empty_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&publish_missing, "E2111");
+    assert!(
+        diag["message"]
+            .as_str()
+            .expect("message")
+            .starts_with("failed to read manifest '"),
+        "{diag:#}"
+    );
+
+    write_pkg_project(
+        package.path(),
+        "manifest_lib",
+        "1.0.0",
+        "manifest_lib",
+        "pub fn v() -> Int { 1 }",
+    );
+    let manifest = package.path().join("aic.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = manifest_lib\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write unquoted manifest");
+    let package_arg = package.path().to_str().expect("package path");
+    let publish_unquoted = run_aic(&[
+        "pkg",
+        "publish",
+        package_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&publish_unquoted, "E2111");
+    let message = diag["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("expected quoted string at ") && message.ends_with("aic.toml:2"),
+        "{diag:#}"
+    );
+    let text = run_aic(&["pkg", "publish", package_arg, "--registry", registry_arg]);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains("error[E2111]"),
+        "stdout={}",
+        String::from_utf8_lossy(&text.stdout)
+    );
+    assert!(!registry.path().join("index/manifest_lib.json").exists());
+
+    fs::write(
+        &manifest,
+        "[package]\nname = \"manifest_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write quoted manifest");
+    let fixed = run_aic(&["pkg", "publish", package_arg, "--registry", registry_arg]);
+    assert_eq!(fixed.status.code(), Some(0), "{fixed:?}");
+}
+
+#[test]
+fn package_diagnostic_e2113_publish_manifest_missing_name_or_bad_version() {
+    let registry = tempdir().expect("registry");
+    let package = tempdir().expect("package");
+    write_pkg_project(
+        package.path(),
+        "semver_lib",
+        "1.0.0",
+        "semver_lib",
+        "pub fn v() -> Int { 1 }",
+    );
+    let manifest = package.path().join("aic.toml");
+    let registry_arg = registry.path().to_str().expect("registry path");
+    let package_arg = package.path().to_str().expect("package path");
+
+    for (text, message) in [
+        (
+            "[package]\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+            "manifest is missing [package].name",
+        ),
+        (
+            "[package]\nname = \"semver_lib\"\nmain = \"src/main.aic\"\n",
+            "manifest is missing [package].version",
+        ),
+        (
+            "[package]\nname = \"semver_lib\"\nversion = \"1.x\"\nmain = \"src/main.aic\"\n",
+            "invalid semantic version '1.x'",
+        ),
+    ] {
+        fs::write(&manifest, text).expect("write manifest");
+        let publish = run_aic(&[
+            "pkg",
+            "publish",
+            package_arg,
+            "--registry",
+            registry_arg,
+            "--json",
+        ]);
+        let diag = expect_package_diagnostic(&publish, "E2113");
+        assert_eq!(diag["message"], message, "manifest={text:?}");
+    }
+    assert!(!registry.path().join("index/semver_lib.json").exists());
+
+    fs::write(
+        &manifest,
+        "[package]\nname = \"semver_lib\"\nversion = \"1.0.0\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write valid manifest");
+    let fixed = run_aic(&[
+        "pkg",
+        "publish",
+        package_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    assert_eq!(fixed.status.code(), Some(0), "{fixed:?}");
+    let published: Value = serde_json::from_slice(&fixed.stdout).expect("publish json");
+    assert_eq!(published["package"], "semver_lib");
+    assert_eq!(published["version"], "1.0.0");
+}
+
+#[test]
+fn package_diagnostic_e2115_install_package_missing_from_registry() {
+    let registry = tempdir().expect("registry");
+    let package = tempdir().expect("package");
+    let consumer = tempdir().expect("consumer");
+    let second_consumer = tempdir().expect("second consumer");
+    write_consumer_project(consumer.path());
+    write_consumer_project(second_consumer.path());
+    let registry_arg = registry.path().to_str().expect("registry path");
+    let consumer_arg = consumer.path().to_str().expect("consumer path");
+
+    let not_published = run_aic(&[
+        "pkg",
+        "install",
+        "stored_lib@^1.0.0",
+        "--path",
+        consumer_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&not_published, "E2115");
+    assert!(
+        diag["message"]
+            .as_str()
+            .expect("message")
+            .starts_with("package 'stored_lib' not found in configured registry roots: ["),
+        "{diag:#}"
+    );
+
+    // Publishing the package makes the same install succeed.
+    write_pkg_project(
+        package.path(),
+        "stored_lib",
+        "1.0.0",
+        "stored_lib",
+        "pub fn v() -> Int { 1 }",
+    );
+    let publish = run_aic(&[
+        "pkg",
+        "publish",
+        package.path().to_str().expect("package path"),
+        "--registry",
+        registry_arg,
+    ]);
+    assert_eq!(publish.status.code(), Some(0), "{publish:?}");
+    let install = run_aic(&[
+        "pkg",
+        "install",
+        "stored_lib@^1.0.0",
+        "--path",
+        consumer_arg,
+        "--registry",
+        registry_arg,
+    ]);
+    assert_eq!(install.status.code(), Some(0), "{install:?}");
+
+    // The index still lists the release, but its stored content is gone.
+    let content = registry.path().join("packages/stored_lib/1.0.0");
+    assert!(content.is_dir(), "missing {}", content.display());
+    fs::remove_dir_all(&content).expect("remove stored package content");
+    let missing_content = run_aic(&[
+        "pkg",
+        "install",
+        "stored_lib@^1.0.0",
+        "--path",
+        second_consumer
+            .path()
+            .to_str()
+            .expect("second consumer path"),
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&missing_content, "E2115");
+    assert_eq!(
+        diag["message"],
+        "registry package content missing for 'stored_lib@1.0.0' in configured roots"
+    );
+}
+
+#[test]
+fn package_diagnostic_e2125_invalid_workspace_manifest() {
+    let workspace = tempdir().expect("workspace");
+    let root = workspace.path();
+    write_pkg_project(
+        &root.join("packages/util"),
+        "util_pkg",
+        "0.1.0",
+        "util_pkg",
+        "pub fn value() -> Int { 42 }",
+    );
+    write_pkg_project(
+        &root.join("packages/app"),
+        "app_pkg",
+        "0.1.0",
+        "app_pkg",
+        "fn main() -> Int { 0 }",
+    );
+    let workspace_manifest = root.join("aic.workspace.toml");
+    let root_arg = root.to_str().expect("workspace path");
+
+    // A member directory without aic.toml.
+    fs::write(
+        &workspace_manifest,
+        "[workspace]\nmembers = [\"packages/app\", \"packages/missing\"]\n",
+    )
+    .expect("write workspace manifest");
+    let check = run_aic(&["check", root_arg, "--json"]);
+    let diag = expect_package_diagnostic(&check, "E2125");
+    let message = diag["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("workspace member '") && message.ends_with("' is missing aic.toml"),
+        "{diag:#}"
+    );
+    let file = diag["spans"][0]["file"].as_str().expect("span file");
+    assert!(file.ends_with("aic.workspace.toml"), "{diag:#}");
+
+    // `aic lock` reports the same failure as a diagnostic (exit 1), not as an
+    // internal error.
+    let lock = run_aic(&["lock", root_arg]);
+    assert_eq!(lock.status.code(), Some(1), "{lock:?}");
+    let lock_stderr = String::from_utf8_lossy(&lock.stderr);
+    assert!(
+        lock_stderr.contains("error[E2125]: workspace member '"),
+        "stderr={lock_stderr}"
+    );
+    assert!(
+        !lock_stderr.contains("internal error"),
+        "stderr={lock_stderr}"
+    );
+    assert!(!root.join("aic.lock").exists());
+
+    // An empty member list.
+    fs::write(&workspace_manifest, "[workspace]\nmembers = []\n")
+        .expect("write empty workspace manifest");
+    let empty = run_aic(&["check", root_arg, "--json"]);
+    let diag = expect_package_diagnostic(&empty, "E2125");
+    assert_eq!(
+        diag["message"],
+        "workspace manifest must list at least one member"
+    );
+
+    // A package inside the workspace that is not listed as a member.
+    fs::write(
+        &workspace_manifest,
+        "[workspace]\nmembers = [\"packages/app\"]\n",
+    )
+    .expect("write single-member workspace manifest");
+    let not_member = run_aic(&[
+        "check",
+        root.join("packages/util").to_str().expect("util path"),
+        "--json",
+    ]);
+    let diag = expect_package_diagnostic(&not_member, "E2125");
+    assert!(
+        diag["message"]
+            .as_str()
+            .expect("message")
+            .ends_with("' is not declared in workspace members"),
+        "{diag:#}"
+    );
+
+    fs::write(
+        &workspace_manifest,
+        "[workspace]\nmembers = [\"packages/app\", \"packages/util\"]\n",
+    )
+    .expect("write valid workspace manifest");
+    let fixed = run_aic(&["check", root_arg, "--json"]);
+    assert_eq!(
+        fixed.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&fixed.stdout),
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+    let relock = run_aic(&["lock", root_arg]);
+    assert_eq!(relock.status.code(), Some(0), "{relock:?}");
+    assert!(root.join("aic.lock").exists());
+}

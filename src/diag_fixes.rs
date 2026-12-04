@@ -12,6 +12,11 @@ const SAFE_FIX_CODES: &[&str] = &[
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 
+/// Whether `aic diag apply-fixes` applies the suggested fixes of `code`.
+pub fn applies_fixes_for(code: &str) -> bool {
+    SAFE_FIX_CODES.contains(&code)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixEdit {
     pub file: String,

@@ -741,11 +741,25 @@ pub fn generate_and_write_lockfile(project_root: &Path) -> anyhow::Result<PathBu
     Ok(lock_path)
 }
 
+/// A workspace diagnostic (such as `E2125`) that stops lockfile generation.
+/// It displays as `error[CODE]: message`; `aic lock` reports it as a
+/// diagnostic (exit 1) instead of an internal error.
+#[derive(Debug, Clone)]
+pub struct LockfileDiagnostic(pub Diagnostic);
+
+impl std::fmt::Display for LockfileDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "error[{}]: {}", self.0.code, self.0.message)
+    }
+}
+
+impl std::error::Error for LockfileDiagnostic {}
+
 pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
     let project_root = canonical_or_self(project_root.to_path_buf());
     if let Some(workspace_root) = find_workspace_root(&project_root) {
         if let Some(plan) = workspace_build_plan(&workspace_root)
-            .map_err(|diag| anyhow::anyhow!("error[{}]: {}", diag.code, diag.message))?
+            .map_err(|diag| anyhow::Error::new(LockfileDiagnostic(diag)))?
         {
             if project_root == workspace_root
                 || plan
@@ -754,7 +768,7 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
                     .any(|member| member.root == project_root)
             {
                 return generate_workspace_lockfile_from_plan(&plan)
-                    .map_err(|diag| anyhow::anyhow!("error[{}]: {}", diag.code, diag.message));
+                    .map_err(|diag| anyhow::Error::new(LockfileDiagnostic(diag)));
             }
         }
     }

@@ -2146,9 +2146,26 @@ fn run_cli() -> anyhow::Result<i32> {
         }
         Command::Lock { path } => {
             let root = resolve_project_root(&path);
-            let lock_path = generate_and_write_lockfile(&root)?;
-            println!("generated {}", lock_path.display());
-            EXIT_OK
+            match generate_and_write_lockfile(&root) {
+                Ok(lock_path) => {
+                    println!("generated {}", lock_path.display());
+                    EXIT_OK
+                }
+                // An invalid workspace (`E2125`) is the user's to fix, not
+                // an internal error.
+                Err(err) => {
+                    match err.downcast_ref::<aicore::package_workflow::LockfileDiagnostic>() {
+                        Some(diagnostic) => {
+                            eprint!(
+                                "{}",
+                                diagnostics_pretty(std::slice::from_ref(&diagnostic.0))
+                            );
+                            EXIT_DIAGNOSTIC_ERROR
+                        }
+                        None => return Err(err),
+                    }
+                }
+            }
         }
         Command::Pkg { command } => match command {
             PkgCommand::Publish {

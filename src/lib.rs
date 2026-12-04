@@ -10,6 +10,7 @@ pub mod context_query;
 pub mod contracts;
 pub mod daemon;
 pub mod diag_fixes;
+pub mod diagnostic_catalog;
 pub mod diagnostic_codes;
 pub mod diagnostic_explain;
 pub mod diagnostic_reasoning;

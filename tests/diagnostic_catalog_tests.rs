@@ -30,105 +30,20 @@ use std::thread;
 
 use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
 use aicore::contracts::lower_runtime_asserts;
+use aicore::diagnostic_catalog::{
+    parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
+    RUNNABLE_MODES,
+};
 use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
+use aicore::diagnostic_explain::explain;
 use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::driver::{has_errors, run_frontend};
 use aicore::unused_analysis::analyze_unused_warnings;
-
-const RUNNABLE_MODES: &[&str] = &["check", "warn-unused", "build"];
-const DESCRIBED_MODES: &[&str] = &[
-    "cli", "package", "selfhost", "internal", "reserved", "retired",
-];
-
-#[derive(Debug, Clone)]
-struct CatalogRow {
-    line: usize,
-    code: String,
-    mode: String,
-    description: String,
-    trigger: String,
-    fix: String,
-}
 
 fn catalog_text() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/errors/catalog.md");
     fs::read_to_string(&path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
-}
-
-/// Splits a Markdown table row into cells. A `|` inside a code span or
-/// escaped as `\|` belongs to the cell; `\|` is unescaped to `|`.
-fn split_cells(line: &str) -> Option<Vec<String>> {
-    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
-    let mut cells = Vec::new();
-    let mut current = String::new();
-    let mut in_code = false;
-    let mut chars = inner.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if chars.peek() == Some(&'|') => {
-                chars.next();
-                current.push('|');
-            }
-            '`' => {
-                in_code = !in_code;
-                current.push(ch);
-            }
-            '|' if !in_code => cells.push(std::mem::take(&mut current).trim().to_string()),
-            _ => current.push(ch),
-        }
-    }
-    cells.push(current.trim().to_string());
-    Some(cells)
-}
-
-fn is_code_cell(cell: &str) -> bool {
-    let bytes = cell.as_bytes();
-    bytes.len() == 7
-        && bytes[0] == b'`'
-        && bytes[6] == b'`'
-        && bytes[1] == b'E'
-        && bytes[2..6].iter().all(u8::is_ascii_digit)
-}
-
-/// Returns the program inside a cell that is exactly one code span.
-fn program_of(cell: &str) -> Option<&str> {
-    let program = cell.strip_prefix('`')?.strip_suffix('`')?;
-    (!program.contains('`') && !program.trim().is_empty()).then_some(program)
-}
-
-/// Parses every catalog row whose first cell is a diagnostic code. Returns
-/// the rows and the format problems found on the way.
-fn parse_catalog(text: &str) -> (Vec<CatalogRow>, Vec<String>) {
-    let mut rows = Vec::new();
-    let mut problems = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let line_no = index + 1;
-        let Some(cells) = split_cells(line) else {
-            continue;
-        };
-        if !cells.first().is_some_and(|cell| is_code_cell(cell)) {
-            continue;
-        }
-        if cells.len() != 5 {
-            problems.push(format!(
-                "line {line_no}: expected 5 cells (code, mode, description, trigger, fix), found {}",
-                cells.len()
-            ));
-            continue;
-        }
-        let mut cells = cells.into_iter();
-        let mut next = || cells.next().expect("five cells");
-        rows.push(CatalogRow {
-            line: line_no,
-            code: next().trim_matches('`').to_string(),
-            mode: next(),
-            description: next(),
-            trigger: next(),
-            fix: next(),
-        });
-    }
-    (rows, problems)
 }
 
 fn validate_row(row: &CatalogRow, problems: &mut Vec<String>) {
@@ -445,4 +360,49 @@ fn run_program_reports_codes_for_each_mode() {
     assert!(unused.errors.is_empty(), "{:?}", unused.errors);
     let plain = run_program("fn main() -> Int { let value = 1; 0 }", "check");
     assert!(!plain.codes.contains(&"E6006".to_string()));
+}
+
+/// The self-host meanings table lists only registered codes that also have
+/// a main catalog row, so `aic explain` can show both meanings.
+#[test]
+fn selfhost_meanings_name_registered_codes_with_rows() {
+    let text = catalog_text();
+    let meanings = parse_selfhost_meanings(&text);
+    assert!(!meanings.is_empty(), "self-host meanings table is missing");
+    let rows = catalog_rows();
+    for (code, meaning) in &meanings {
+        assert!(
+            REGISTERED_DIAGNOSTIC_CODES.contains(&code.as_str()),
+            "{code} is not registered"
+        );
+        assert!(
+            rows.iter().any(|row| &row.code == code),
+            "{code} has no catalog row"
+        );
+        assert!(!meaning.is_empty(), "{code} has an empty self-host meaning");
+    }
+}
+
+/// `aic explain` reads the catalog compiled into the binary: each entry
+/// carries its own row's description and programs.
+#[test]
+fn explain_entries_match_the_catalog_rows() {
+    for row in catalog_rows() {
+        let entry = explain(&row.code);
+        assert!(entry.known, "{} is not known to aic explain", row.code);
+        assert_eq!(entry.summary, row.description, "{}", row.code);
+        assert_eq!(
+            entry.mode.as_deref(),
+            Some(row.mode.as_str()),
+            "{}",
+            row.code
+        );
+        if RUNNABLE_MODES.contains(&row.mode.as_str()) {
+            assert_eq!(entry.wrong_example.as_deref(), program_of(&row.trigger));
+            assert_eq!(entry.right_example.as_deref(), program_of(&row.fix));
+        } else {
+            assert_eq!(entry.produced_by.as_deref(), Some(row.trigger.as_str()));
+            assert_eq!(entry.remediation.first(), Some(&row.fix), "{}", row.code);
+        }
+    }
 }

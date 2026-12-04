@@ -14,12 +14,15 @@ policy and notable codes.
 
 Codes that are registered but not reported by the Rust compiler:
 
-- Reserved (never emitted): `E0002`, `E0003`, `E1056`, `E1057`, `E1207`.
+- Reserved (never emitted): `E1056`, `E1057`, `E1207`.
 - Retired: `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
   meanings), and `E5101`-`E5105`, `E5200`-`E5205` only by the self-host backend and driver.
+- Shared with another meaning: the self-host IR library reuses `E5001`-`E5004` and `E5010`-`E5013`.
+  The self-host compiler is frozen, so the codes are not renumbered; the catalog's "Self-host
+  meanings of shared codes" table records the self-host meaning as an alias.
 
 ## Subsystem ranges
 
@@ -38,7 +41,7 @@ Codes that are registered but not reported by the Rust compiler:
 - `Diagnostic::error` validates code format and registry membership.
 - New diagnostics must add a code to `diagnostic registry`.
 - Unit tests fail if emitted codes are not registered.
-- `aic explain <CODE>` provides deterministic remediation guidance for all registered codes.
+- `aic explain <CODE>` prints the catalog entry for every registered code: the cause, a wrong and a right example (or how the code is produced), the self-host meaning where the self-host compiler reuses the code, and a fix strategy.
 
 Recent core-language additions:
 

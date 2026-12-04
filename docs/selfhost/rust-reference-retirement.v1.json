@@ -197,6 +197,7 @@
         "src/coverage.rs",
         "src/daemon.rs",
         "src/diag_fixes.rs",
+        "src/diagnostic_catalog.rs",
         "src/diagnostic_explain.rs",
         "src/differential.rs",
         "src/docgen.rs",

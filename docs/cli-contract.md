@@ -66,7 +66,7 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `aic init`
 - `aic check`
 - `aic diag`
-- `aic explain`
+- `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, self-host meaning when the self-host compiler reuses the code, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `selfhost_meaning`, `remediation`, `spec_refs`, `examples`)
 - `aic fmt`
 - `aic ir`
 - `aic impact`

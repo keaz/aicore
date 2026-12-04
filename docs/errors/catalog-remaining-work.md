@@ -31,43 +31,42 @@ execution plan cites them.
 Closed by #499: instantiation mangling (`src/mangle.rs`) is injective and shared by the checker and
 code generation; `E1255` is an `internal` backstop.
 
-## 3. Self-host compiler reuses codes with other meanings
+## 3. Self-host compiler reuses codes with other meanings (done)
 
-The "never reuse a code" policy is broken between the Rust compiler and `compiler/aic`:
+Settled in Wave 2, item 2.5 (#467): the self-host compiler is frozen, so its codes are not
+renumbered. The catalog's "Self-host meanings of shared codes" table records the self-host meaning of
+`E5001`-`E5004` and `E5010`-`E5013` as aliases, and `aic explain` shows both meanings. `E1042`,
+`E1060` and `E1071` are emitted only by the self-host parser, so their rows already describe it.
 
-- `compiler/aic/libs/ir` emits `E5001`-`E5004` and `E5010`-`E5013` with meanings unrelated to the
-  Rust code generation codes of the same number (for example `E5001` = const initializer cannot be
-  lowered to IR).
-- `compiler/aic/libs/parser` emits `E1042` (`if` without `else`, `pub(` scope), `E1060` (invalid
-  type-reference token) and `E1071` (missing `:` after a parameter name). The Rust parser no longer
-  emits these, or never reaches them, with those meanings.
+## 4. Package rows without a covering test (done)
 
-The catalog rows describe the Rust meaning where one exists. Decide whether to renumber the
-self-host codes (the self-host compiler is frozen, see `docs/selfhost/scope-decision.md`) or to
-document the self-host meanings as aliases.
+Settled in Wave 2, item 2.5 (#467): `tests/e7_cli_tests.rs` has one `package_diagnostic_e21xx_*`
+test per code (`E2101`, `E2106`, `E2108`, `E2110`, `E2111`, `E2113`, `E2115`, `E2125`), each checking
+the code in the `--json` output and that the documented fix clears it; the rows cite them. Found on
+the way and fixed in the rows: `E2101` needs the imported file at `src/app/util.aic`, not
+`src/util.aic`; duplicate workspace member paths are merged, not reported; an empty spec list reaches
+`E2110` only through the library (the CLI requires a spec). `aic lock` now reports `E2125` as a
+diagnostic with exit 1 instead of an internal error (exit 3). Not tested: the `E2111` read and write
+failures while rewriting `[dependencies]`, which need a file-permission failure.
 
-## 4. Package rows without a covering test
+## 5. Unverified non-snippet claims (done)
 
-These `package` rows name the command that produces the code, but no test asserts the code:
-`E2101`, `E2106`, `E2108`, `E2110`, `E2111`, `E2113`, `E2115`. `E2125` reaches `aic lock` only as plain
-`error[E2125]: ...` text, not a structured diagnostic. Add CLI or unit tests (see
-`tests/e7_cli_tests.rs` and `src/package_registry.rs` tests for the pattern) and cite them in the rows.
+Settled in Wave 2, item 2.5 (#467), by building `aic_selfhost` (`AIC_COMPILER_MODE=fallback aic
+build compiler/aic/tools/aic_selfhost`) and running `compiler/aic/tools/source_diagnostics_check`
+(prints `0` when every check passes):
 
-## 5. Unverified non-snippet claims
+- `E1042`: both triggers report it under `aic_selfhost check`.
+- `E5101` (a template literal), `E5102` (a tuple return type; a struct parameter builds, so the row
+  now says "such as a tuple") and `E5104` (no `main`) reproduce under `aic_selfhost build`.
+  `source_diagnostics_check` asserts `E5101`-`E5105` through the backend library and `E5205` through
+  the driver library; the rows cite it.
+- `E5034`: probed; a `&mut self` method used as a value reports `E1303` first.
 
-- `E5101`, `E5102`, `E5104` (`selfhost`): the rows describe how the self-host backend produces them,
-  but the self-host tools were not run. `E5103`, `E5105`, `E5205` need backend options or library
-  calls that `aic_selfhost` never makes.
-- `E5034` (`internal`): the claim that `E1303` pre-empts it comes from a code comment and was not
-  probed; `E1282` and `E1283` were.
-- `E1042` (`selfhost`): the `pub(` trigger in the row was read from the self-host parser source,
-  not run.
+## 6. `aic explain` text is still range-generic (done)
 
-## 6. `aic explain` text is still range-generic
-
-`src/diagnostic_explain.rs` returns one title/summary per code range (for example every `E10xx`
-gets "lexing/parsing front-end diagnostic"). The catalog now has a precise description per code;
-consider generating `aic explain` summaries from it, or adding per-code text.
+Settled in Wave 2, item 2.5 (#467): `aic explain` builds each entry from the code's catalog row
+(cause, wrong and right example or how the code is produced, self-host meaning, fix strategy); see
+"Explain command" in [`../ai-agent-implementation.md`](../ai-agent-implementation.md).
 
 ## 7. Smaller compiler findings (done)
 
