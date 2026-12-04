@@ -1,6 +1,6 @@
 # Effect Protocol Verification
 
-This runbook documents resource protocol checks in `compiler/aic/libs/typecheck/src/main.aic`.
+This runbook documents resource protocol checks in the Rust type checker (`src/typecheck.rs`).
 
 ## Effect Rules
 

@@ -1,6 +1,6 @@
 # Contracts Proof Obligations
 
-This runbook documents the static verifier model in `compiler/aic/libs/typecheck/src/main.aic`.
+This runbook documents the static verifier model in the Rust compiler (`src/contracts.rs`).
 
 ## Obligation Types
 

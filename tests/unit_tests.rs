@@ -5334,7 +5334,7 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         );
         assert!(
             doc.contains(
-                "fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[UInt32, NetError]"
+                "fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]"
             ),
             "{name} must document fixed-width frame parser wrapper"
         );
@@ -5420,11 +5420,11 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "io-api-reference must document fixed-width keepalive count getter"
     );
     assert!(
-        io_api.contains("fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width send-buffer getter"
     );
     assert!(
-        io_api.contains("fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width recv-buffer getter"
     );
     assert!(
@@ -5452,11 +5452,11 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "io-api-reference must document fixed-width stream keepalive count getter"
     );
     assert!(
-        io_api.contains("fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width stream send-buffer getter"
     );
     assert!(
-        io_api.contains("fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width stream recv-buffer getter"
     );
 
@@ -5493,7 +5493,7 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         );
         assert!(
             doc.contains(
-                "struct TlsAsyncIntSelectionU32 {\n    index: UInt32,\n    value: UInt32,\n}"
+                "struct TlsAsyncIntSelectionU32 {\n    index: UInt32,\n    value: TlsByteCountU32,\n}"
             ),
             "{name} must document fixed-width TLS int selection with unsigned index and value"
         );
@@ -5540,7 +5540,9 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
             "{name} must document tls_async_runtime_pressure signature"
         );
         assert!(
-            doc.contains("fn tls_frame_len_be_u32(header: Bytes) -> Result[UInt32, TlsError]"),
+            doc.contains(
+                "fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]"
+            ),
             "{name} must document fixed-width tls frame parser wrapper"
         );
         assert!(

@@ -116,7 +116,7 @@ LLVM runtime functions used by codegen:
 - `aic_rt_fs_temp_file`
 - `aic_rt_fs_temp_dir`
 
-These are implemented in `compiler/aic/libs/backend_llvm/src/main.aic` runtime shim (`runtime_c_source()`).
+These are implemented in the C runtime that the code generator links (`src/codegen/runtime/`).
 
 ## Example
 

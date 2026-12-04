@@ -8,7 +8,7 @@
 //! |------------------------|----------------------------------------------------------------|
 //! | `aic`                  | A whole program or module: `aic check` reports no error and `aic build --artifact obj` succeeds. |
 //! | `aic fragment`         | Not a whole program (signature listings, statements, multi-file layouts): skipped on purpose. |
-//! | `aic error=E1234,E5678`| A deliberately wrong example: `aic check` fails and reports every listed code. |
+//! | `aic error=E1202,E1230`| A deliberately wrong example: `aic check` fails and reports every listed code. |
 //!
 //! Any other word after `aic` fails the test, so a typo cannot skip a block
 //! silently. The rules are documented for authors in `docs/contributing.md`
@@ -83,7 +83,7 @@ fn parse_mode(info: &str) -> Result<BlockMode, String> {
             BlockMode::Error(codes)
         } else {
             return Err(format!(
-                "unknown attribute `{word}` in info string `{info}`; use `aic`, `aic fragment` or `aic error=E1234`"
+                "unknown attribute `{word}` in info string `{info}`; use `aic`, `aic fragment` or `aic error=E1202`"
             ));
         };
         if mode != BlockMode::Compile {
@@ -179,7 +179,7 @@ fn extract_aic_blocks(markdown: &str) -> Result<Vec<CodeBlock>, BlockError> {
     Ok(blocks)
 }
 
-/// Extracts the codes of error diagnostics (`error[E1234]`) from CLI output.
+/// Extracts the codes of error diagnostics (`error[E1202]`) from CLI output.
 fn error_codes(output: &str) -> Vec<String> {
     let mut codes = Vec::new();
     let mut rest = output;
