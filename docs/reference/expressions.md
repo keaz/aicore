@@ -120,7 +120,8 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 - Equality operators (`== !=`) require two operands of the same type (`E1231`) and return `Bool`. They work on integers, floats, `Bool`, `Char` and `String`; other types (structs, enums, tuples, `Option`, `Vec`, `()`) have no equality yet (`E1291`): compare their fields instead.
 - Logical operators (`&& ||`) require `Bool` operands (`E1233`).
 - `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`).
-  - Known gap: when the first branch is a variant whose other type parameter it does not fix (`if c { Err("bad") } else { Ok(1) }`, or the same in `match` arms), `aic check` passes but the build fails (`E5007` for `if`, `E5016` for `match`). Annotate the binding (`let r: Result[Int, String] = if c { .. } else { .. };`) to build it.
+  - A branch that fixes only part of its type (`if c { Err("bad") } else { Ok(1) }`, `None`, or the same in `match` arms) takes the rest from the other branches or from the expected type, in either order.
+  - Known gap: a `match` arm whose body is a block ending in such a constructor (`Some(v) => { let y = v + 1; Ok(y) }`) passes `aic check` but fails the build with `E5016`, even when the binding or the function's return type gives the type. Bind the value with an annotated `let` inside the block (`let out: Result[Int, String] = Ok(y); out`).
 - `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`).
 - `loop` and `break` are typed together: all breaks in one loop must agree on one break type (`E1274`).
 - `continue` and `break` are valid only inside loops (`E1276`, `E1275`).

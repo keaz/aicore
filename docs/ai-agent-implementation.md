@@ -1407,6 +1407,7 @@ worktrees stay isolated.
 - The context-free branch may come first or last; nested payloads (`Some(Err("x"))`, `Some(None)`), guarded arms, tuple, Bool and String scrutinees, `else if` chains and generic functions are covered.
 - Tests: `exec_match_arm_constructor_without_type_context`, `exec_if_branch_constructor_without_type_context` and `exec_branch_constructor_without_type_context_nested_and_generic` in `tests/execution_tests.rs`; `branching_expression_types_are_recorded_for_codegen` in `src/typecheck.rs`.
 - `std/args.aic` and `examples/io/cli_flags.aic` no longer annotate the `let`s that worked around this gap.
+- Not covered yet: a `match` arm whose body is a block ending in a context-free constructor (`Some(v) => { let y = v + 1; Ok(y) }`) still fails with `E5016`, even with an annotated binding or a known return type; `if` branches with statements work. Workaround: an annotated `let` inside the block (`docs/io-cookbook.md` frame example).
 
 ## Std Types Need Their Module (E1313)
 
