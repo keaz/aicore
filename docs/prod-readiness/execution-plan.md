@@ -289,8 +289,11 @@ All items can run in parallel.
 | Item | Issue | State |
 |---|---|---|
 | 2b.1 | [#504] | Done locally (not pushed); `700fc44` on branch `claude/corr-t14-repeated-contracts-b35624`; see the note below. |
+| 2b.2 | [#505] | Done locally (not pushed); `aad6e1b` on branch `claude/corr-t15-pub-crate-boundary-eeddb8`; see the note below. |
 
 - **2b.1** Repeated `requires` / `ensures` clauses mean "and" (conjunction, not a diagnostic). The parser folds them into one `&&` chain in source order and records the clause count on `ast::Function` / `ir::Function`, so every pass sees all clauses. The formatter prints the clauses as written, `E1200`/`E1201` and `E4001`-`E4005` are reported per clause, and each clause the verifier cannot discharge becomes its own runtime assert, so the first false clause panics at its own location. `aic symbols` and `aic testgen` quote the clauses joined with `&&`. Free functions and impl methods are covered. No new diagnostic codes. Examples `examples/core/repeated_contract_clauses.aic` and `examples/core/repeated_contract_clause_violation.aic` (run-fail).
+
+- **2b.2** `pub(crate)` items are visible only inside the declaring package. The package loader records the package of every loaded non-std module (the deepest package root that contains its file); a project without `aic.toml` is one package, and std is exempt. Using a `pub(crate)` function, impl method, struct, enum (type, variant or pattern), trait (bound, `impl`, `dyn` or method call) or field from another package is `E2102`, naming both packages. No new diagnostic codes. Example `examples/core/pub_crate_boundary/` (`app` runs, `app_invalid` fails with `E2102`). Private traits and private impl methods are still not checked across modules (not in #505's scope).
 
 ## Wave 3: Memory
 
