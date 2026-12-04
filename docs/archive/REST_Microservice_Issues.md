@@ -1,5 +1,8 @@
 # REST Microservice Readiness — GitHub Issues
 
+> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This is an early issue list, kept for history only. The REST-T1 to REST-T8 work it proposes has landed in other forms: loops, `std.string`, `std.map`, `std.http_server`, `std.router` and `std.json` exist, and the proposed syntax and APIs below differ from the real ones. Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status), the [std API index](../std-api/index.md) and the [REST + async support matrix](../../README.md#rest--async-support-matrix).
+
+
 > These issues track the missing language capabilities required to build REST microservices in AICore.
 > **Priority order**: REST-T1 → REST-T2 → REST-T3 → REST-T4 → REST-T5 → REST-T6 → REST-T7 → REST-T8
 
@@ -17,7 +20,7 @@ AICore has no looping construct. The only iteration mechanism is recursion + `if
 
 ### Proposed Syntax
 
-```aic
+```aic fragment
 // while loop
 fn countdown(n: Int) -> () effects { io } {
     let mut i = n;
@@ -90,7 +93,7 @@ fn find_first(items: Vec[Int], target: Int) -> Option[Int] {
 
 ### Proposed API
 
-```aic
+```aic fragment
 module std.string;
 
 // Searching
@@ -159,7 +162,7 @@ AICore has only `Vec[T]` as a collection type. Without `Map[K, V]`, there is no 
 
 ### Proposed API
 
-```aic
+```aic fragment
 module std.map;
 
 import std.option;
@@ -221,7 +224,7 @@ AICore has TCP sockets (`std.net`) and HTTP types (`std.http`), but no code to p
 
 ### Proposed API
 
-```aic
+```aic fragment
 module std.http_server;
 
 import std.http;
@@ -298,7 +301,7 @@ Without a routing mechanism, building a multi-endpoint REST API requires manual 
 
 ### Proposed API
 
-```aic
+```aic fragment
 module std.router;
 
 import std.http;
@@ -354,7 +357,7 @@ AICore has only `Int` and `Bool` as primitive types. REST APIs commonly deal wit
 
 ### Proposed Changes
 
-```aic
+```aic fragment
 // New primitive type: Float (64-bit IEEE 754 double)
 let price: Float = 19.99;
 let ratio: Float = 3.14;
@@ -409,7 +412,7 @@ AICore cannot pass functions as values. This prevents key patterns for REST serv
 
 ### Proposed Syntax
 
-```aic
+```aic fragment
 // Closure syntax
 let add_one = |x: Int| -> Int { x + 1 };
 let greet = |name: String| -> String { concat("Hello, ", name) };
@@ -480,7 +483,7 @@ AICore has `async fn` / `await` syntax that type-checks, and `std.concurrent` pr
 
 ### Original Proposed Design
 
-```aic
+```aic fragment
 // async handler
 async fn handle_user(req: HttpRequest) -> HttpResponse effects { net, io } {
     let user_id = request_path_param(req, "id");

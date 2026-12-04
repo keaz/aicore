@@ -1,5 +1,8 @@
 # AICore Language: Analysis of AI Agent Code Generation Challenges
 
+> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This analysis was written early in the project and is kept for history only. It is out of date: every tool it lists as missing in Part 2 and Part 3 exists now (`aic query`, `aic scaffold`, `aic patch`, `aic context`, `aic synthesize`, `aic testgen`, `aic checkpoint`, `aic session`, `aic validate-call`, `aic explain`; see [docs/agent-tooling/](../agent-tooling/README.md)), and its file links point to an old checkout. Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status) and the [language production-readiness roadmap](../prod-readiness/language-production-roadmap.md).
+
+
 ## Overview
 
 AICore is an **agent-native, verifiable, general-purpose programming language** implemented in Rust (~37 source files, ~300K+ lines including codegen). The project has completed **95 of 106 GitHub issues** across 15 epics, covering spec freeze, frontend, type system, effects, contracts, LLVM backend, std library, CLI/IDE tooling, fuzzing/testing, release security, and production-readiness features.
@@ -238,7 +241,7 @@ Output:
 
 Add a **spec-first authoring mode** where agents write specifications and the compiler synthesizes skeletons:
 
-```aic
+```aic fragment
 spec fn validate_user(u: User) -> Result[Bool, ValidationError] {
     requires u.age >= 0
     ensures result != Err(ValidationError::Internal) || u.name != ""
