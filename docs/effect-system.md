@@ -8,7 +8,7 @@ Effect set syntax:
 fn f() -> () effects { io, fs } { ... }
 ```
 
-A function that declares effects must also declare the matching capabilities (rule `E2009`), as shown next. The body `...` stands for any code.
+A function that declares effects must also declare the matching capabilities (rule `E2009`), as shown next. The control effects `panic` and `diverge` are the exception: they need no capability. The body `...` stands for any code.
 
 Capability authority syntax:
 
@@ -21,8 +21,9 @@ Rules:
 - Callee effects must be subset of caller declared effects.
 - Async callees follow the same rule; `await` does not erase effect obligations.
 - Result propagation `?` preserves the effects of its operand expression.
-- Standard effect set: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`.
-- Capability tokens use the same fixed taxonomy as effects.
+- Standard effect set: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge` ([Effects reference](reference/effects.md#panic-and-divergence)).
+- Capability tokens use the same names except `panic` and `diverge`, which grant no authority (`capabilities { panic }` is `E2007`).
+- `total fn` declares that a function returns for every input ([Total functions](reference/effects.md#total-functions)).
 - Effect declarations are canonicalized (sorted, deduplicated known effects) during frontend loading.
 - Capability declarations are canonicalized (sorted, deduplicated known capabilities) during frontend loading.
 - Unknown/duplicate effects are diagnostics.
@@ -54,6 +55,8 @@ Violation model:
 
 Diagnostics:
 
+- `E2001`: a call or loop needs an effect the function does not declare.
+- `E2002`: an effectful call inside a contract.
 - `E2003`: unknown effect.
 - `E2004`: duplicate effect declaration.
 - `E2005`: transitive effect path requires undeclared effect.
@@ -62,6 +65,7 @@ Diagnostics:
 - `E2008`: duplicate capability declaration.
 - `E2009`: missing capability authority for declared/transitive effects.
 - `E2010`: `extern` declaration without an `effects { ... }` clause (callers inherit extern effects; see `docs/reference/effects.md`).
+- `E2012`..`E2015`: a `total fn` breaks a totality rule (see `docs/reference/effects.md`).
 
 Examples:
 
