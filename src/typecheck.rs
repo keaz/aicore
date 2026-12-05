@@ -415,6 +415,13 @@ struct Checker<'a> {
     // Generic parameters of the declaration being checked (function, struct,
     // enum, trait, alias). Names in this set are valid type references.
     type_params_in_scope: BTreeSet<String>,
+    // The trait bounds of each name in `type_params_in_scope` (inline and
+    // `where` bounds). A type parameter satisfies a bound when its own
+    // bounds include that trait (#515).
+    type_param_bounds_in_scope: BTreeMap<String, Vec<String>>,
+    // Whether any struct or enum declares a bound on a generic parameter;
+    // when none does, written types need no bound walk.
+    has_bounded_type_decls: bool,
     // Struct/enum declarations (module, name) that contain themselves, with
     // the containment path for the E1294 message.
     recursive_types: BTreeMap<(String, String), String>,
@@ -1091,6 +1098,18 @@ impl<'a> Checker<'a> {
             enforce_import_visibility: false,
             type_aliases,
             type_params_in_scope: BTreeSet::new(),
+            type_param_bounds_in_scope: BTreeMap::new(),
+            has_bounded_type_decls: resolution
+                .module_struct_infos
+                .values()
+                .flat_map(|info| info.generic_bounds.iter())
+                .chain(
+                    resolution
+                        .module_enum_infos
+                        .values()
+                        .flat_map(|info| info.generic_bounds.iter()),
+                )
+                .any(|bounds| !bounds.is_empty()),
             recursive_types: BTreeMap::new(),
             const_types,
             compile_time_evals: CompileTimeEvals::default(),
@@ -1145,7 +1164,7 @@ impl<'a> Checker<'a> {
             self.current_module = Some(self.module_name_for_item(index));
             match item {
                 ir::Item::Function(func) => {
-                    self.type_params_in_scope = generic_names(&func.generics);
+                    self.enter_type_params(&func.generics);
                     if decode_internal_type_alias(&func.name).is_some() {
                         self.check_type_alias_item(func);
                     } else if decode_internal_const(&func.name).is_some() {
@@ -1159,12 +1178,14 @@ impl<'a> Checker<'a> {
                     }
                 }
                 ir::Item::Struct(strukt) => {
-                    self.type_params_in_scope = generic_names(&strukt.generics);
+                    self.enter_type_params(&strukt.generics);
+                    self.check_generic_param_bounds(&strukt.generics, strukt.span);
                     self.report_recursive_type(&strukt.name, strukt.span);
                     self.check_struct_invariant(strukt);
                 }
                 ir::Item::Enum(enm) => {
-                    self.type_params_in_scope = generic_names(&enm.generics);
+                    self.enter_type_params(&enm.generics);
+                    self.check_generic_param_bounds(&enm.generics, enm.span);
                     self.report_recursive_type(&enm.name, enm.span);
                     self.check_enum_definition(enm);
                 }
@@ -1173,18 +1194,31 @@ impl<'a> Checker<'a> {
                     // Impl headers have no generic list of their own; their type
                     // variables are the ones the methods declare
                     // (`impl Iterator[Vec[T], T] { fn next[T](...) }`).
+                    // A header type parameter carries the bounds the methods
+                    // declare for it; each method's own signature is checked
+                    // against its own bounds.
                     let mut header_scope = BTreeSet::from(["Self".to_string()]);
+                    let mut header_bounds: BTreeMap<String, Vec<String>> = BTreeMap::new();
                     for method in &impl_def.methods {
                         header_scope.extend(generic_names(&method.generics));
+                        for generic in &method.generics {
+                            let bounds = header_bounds.entry(generic.name.clone()).or_default();
+                            for bound in &generic.bounds {
+                                if !bounds.contains(bound) {
+                                    bounds.push(bound.clone());
+                                }
+                            }
+                        }
                     }
                     self.type_params_in_scope = header_scope;
+                    self.type_param_bounds_in_scope = header_bounds;
                     for ty in &impl_def.trait_args {
                         let ty = self
                             .types
                             .get(ty)
                             .cloned()
                             .unwrap_or_else(|| "<?>".to_string());
-                        self.check_generic_arity(&ty, impl_def.span);
+                        self.check_written_type(&ty, impl_def.span);
                     }
                     if impl_def.is_inherent {
                         // `impl Option { ... }` names a generic type without
@@ -1199,13 +1233,14 @@ impl<'a> Checker<'a> {
                         self.report_crate_hidden_trait(&impl_def.trait_name, impl_def.span);
                     }
                     for method in &impl_def.methods {
-                        self.type_params_in_scope = generic_names(&method.generics);
+                        self.enter_type_params(&method.generics);
                         self.check_function(method);
                     }
                 }
             }
         }
         self.type_params_in_scope = BTreeSet::new();
+        self.type_param_bounds_in_scope = BTreeMap::new();
         self.evaluate_compile_time_values();
         self.check_transitive_effects();
         self.check_capability_authority();
@@ -1373,20 +1408,31 @@ impl<'a> Checker<'a> {
             scope.extend(generic_names(&method.generics));
             scope.insert("Self".to_string());
             self.type_params_in_scope = scope;
+            // `Self` and the trait's own parameter stand for the implementing
+            // type, which satisfies the trait itself.
+            let mut bounds = BTreeMap::new();
+            bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
+            if let [own] = trait_def.generics.as_slice() {
+                bounds.insert(own.name.clone(), vec![trait_def.name.clone()]);
+            }
+            for generic in &method.generics {
+                bounds.insert(generic.name.clone(), generic.bounds.clone());
+            }
+            self.type_param_bounds_in_scope = bounds;
             for param in &method.params {
                 let ty = self
                     .types
                     .get(&param.ty)
                     .cloned()
                     .unwrap_or_else(|| "<?>".to_string());
-                self.check_generic_arity(&ty, param.span);
+                self.check_written_type(&ty, param.span);
             }
             let ret = self
                 .types
                 .get(&method.ret_type)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            self.check_generic_arity(&ret, method.span);
+            self.check_written_type(&ret, method.span);
         }
     }
 
@@ -2483,11 +2529,7 @@ impl<'a> Checker<'a> {
             }
             for bound_trait in bounds {
                 let marker_failure = self.marker_trait_failure_reason(bound_trait, bound_ty);
-                let implemented = if Self::is_auto_marker_trait(bound_trait) {
-                    marker_failure.is_none()
-                } else {
-                    self.trait_is_implemented_for(bound_trait, bound_ty)
-                };
+                let implemented = self.type_satisfies_trait_bound(bound_trait, bound_ty);
                 if !implemented {
                     let mut diag = Diagnostic::error(
                         "E1258",
@@ -2583,7 +2625,7 @@ impl<'a> Checker<'a> {
             return;
         }
 
-        self.check_generic_arity(trimmed, span);
+        self.check_written_type(trimmed, span);
 
         let base = canonical_builtin_type_name(base_type_name(trimmed));
         let args = extract_generic_args(trimmed).unwrap_or_default();
@@ -2748,7 +2790,8 @@ impl<'a> Checker<'a> {
             .get(&func.ret_type)
             .cloned()
             .unwrap_or_else(|| "<?>".to_string());
-        self.check_generic_arity(&target, func.span);
+        self.check_generic_param_bounds(&func.generics, func.span);
+        self.check_written_type(&target, func.span);
         if let Some(alias_name) = decode_internal_type_alias(&func.name) {
             if let Some(cycle) = self.type_alias_cycle(alias_name) {
                 self.diagnostics.push(
@@ -2824,7 +2867,7 @@ impl<'a> Checker<'a> {
             .get(&func.ret_type)
             .cloned()
             .unwrap_or_else(|| "<?>".to_string());
-        self.check_generic_arity(&declared_ty, func.span);
+        self.check_written_type(&declared_ty, func.span);
         let Some(expr) = &func.body.tail else {
             self.diagnostics.push(Diagnostic::error(
                 "E1288",
@@ -3141,7 +3184,7 @@ impl<'a> Checker<'a> {
                 .get(&param.ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            self.check_generic_arity(&param_ty, param.span);
+            self.check_written_type(&param_ty, param.span);
             if contains_unresolved_type(&param_ty) {
                 self.hole_function_symbols
                     .insert(func.name.clone(), func.symbol);
@@ -3181,7 +3224,7 @@ impl<'a> Checker<'a> {
                 .or_insert_with(|| ret_type.clone());
         }
         self.current_function_ret_type = Some(ret_type.clone());
-        self.check_generic_arity(&ret_type, func.span);
+        self.check_written_type(&ret_type, func.span);
 
         if func.is_extern {
             self.check_extern_function_signature(func, &ret_type, &locals);
@@ -3215,43 +3258,7 @@ impl<'a> Checker<'a> {
             return;
         }
 
-        for generic in &func.generics {
-            for bound in &generic.bounds {
-                if self.report_crate_hidden_trait(bound, func.span) {
-                    continue;
-                }
-                let Some(trait_info) = self.resolution.traits.get(bound) else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E1259",
-                        format!(
-                            "unknown trait bound '{}' on generic parameter '{}'",
-                            bound, generic.name
-                        ),
-                        self.file,
-                        func.span,
-                    ));
-                    continue;
-                };
-                if trait_info.generics.len() != 1 {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1259",
-                            format!(
-                                "trait bound '{}' on '{}' expects trait arity 1 for `T: Trait` syntax",
-                                bound, generic.name
-                            ),
-                            self.file,
-                            func.span,
-                        )
-                        .with_help(format!(
-                            "trait '{}' currently declares {} generic parameter(s)",
-                            bound,
-                            trait_info.generics.len()
-                        )),
-                    );
-                }
-            }
-        }
+        self.check_generic_param_bounds(&func.generics, func.span);
 
         // Each written clause must be `Bool` on its own (#504); the folded
         // `&&` that joins repeated clauses is not checked as one operator.
@@ -6211,7 +6218,7 @@ impl<'a> Checker<'a> {
                     .entry(key)
                     .or_insert_with(|| ty.clone());
             }
-            self.check_generic_arity(&ty, field.span);
+            self.check_written_type(&ty, field.span);
 
             if let Some(default_expr) = &field.default_value {
                 let context = format!("default value for field '{}.{}'", strukt.name, field.name);
@@ -6297,7 +6304,7 @@ impl<'a> Checker<'a> {
                     .get(&payload)
                     .cloned()
                     .unwrap_or_else(|| "<?>".to_string());
-                self.check_generic_arity(&ty, variant.span);
+                self.check_written_type(&ty, variant.span);
             }
         }
     }
@@ -6485,7 +6492,7 @@ impl<'a> Checker<'a> {
                             .cloned()
                             .unwrap_or_else(|| "<?>".to_string());
                         let expected_ann_ty = self.normalize_type(&ann_ty);
-                        self.check_generic_arity(&ann_ty, *span);
+                        self.check_written_type(&ann_ty, *span);
                         let expr_ty = self.check_expr_with_expected(
                             expr,
                             &mut scope,
@@ -8535,11 +8542,8 @@ impl<'a> Checker<'a> {
                         for bound_trait in bounds {
                             let marker_failure =
                                 self.marker_trait_failure_reason(bound_trait, bound_ty);
-                            let implemented = if Self::is_auto_marker_trait(bound_trait) {
-                                marker_failure.is_none()
-                            } else {
-                                self.trait_is_implemented_for(bound_trait, bound_ty)
-                            };
+                            let implemented =
+                                self.type_satisfies_trait_bound(bound_trait, bound_ty);
                             if !implemented {
                                 let mut diag = Diagnostic::error(
                                     "E1258",
@@ -8557,6 +8561,11 @@ impl<'a> Checker<'a> {
                                     diag = diag.with_help(format!(
                                         "{}; use a {}-safe type or move only {} values across concurrency boundaries",
                                         reason, bound_trait, bound_trait
+                                    ));
+                                } else if self.type_params_in_scope.contains(bound_ty) {
+                                    diag = diag.with_help(format!(
+                                        "add the bound to '{}' (`{}: {}`)",
+                                        bound_ty, bound_ty, bound_trait
                                     ));
                                 } else {
                                     diag = diag.with_help(format!(
@@ -9092,6 +9101,17 @@ impl<'a> Checker<'a> {
                                 expr.span,
                             );
                         }
+                        let inferred_args = self.args_not_fixed_by_expected(
+                            &candidate.enum_name,
+                            &candidate.generic_params,
+                            &applied,
+                            expected_ty,
+                        );
+                        self.check_type_argument_bounds(
+                            &candidate.enum_name,
+                            &inferred_args,
+                            expr.span,
+                        );
                         return format!("{}[{}]", candidate.enum_name, applied.join(", "));
                     }
                 }
@@ -9109,7 +9129,7 @@ impl<'a> Checker<'a> {
                     .get(ret_type)
                     .cloned()
                     .unwrap_or_else(|| "<?>".to_string());
-                self.check_generic_arity(&annotated_ret, expr.span);
+                self.check_written_type(&annotated_ret, expr.span);
                 // Without `-> T` the return type comes from the expected
                 // `Fn` type when it is known, else from the body.
                 let infer_ret = annotated_ret == "<?>";
@@ -9165,7 +9185,7 @@ impl<'a> Checker<'a> {
                         );
                         "<?>".to_string()
                     };
-                    self.check_generic_arity(&param_ty, param.span);
+                    self.check_written_type(&param_ty, param.span);
                     closure_locals.insert(param.name.clone(), param_ty.clone());
                     closure_param_tys.push(param_ty);
                 }
@@ -10299,6 +10319,9 @@ impl<'a> Checker<'a> {
                         expr.span,
                     );
                 }
+                let inferred_args =
+                    self.args_not_fixed_by_expected(name, &info.generics, &applied, expected_ty);
+                self.check_type_argument_bounds(name, &inferred_args, expr.span);
                 format!("{}[{}]", name, applied.join(", "))
             }
             ir::ExprKind::FieldAccess { base, field } => {
@@ -11738,6 +11761,233 @@ impl<'a> Checker<'a> {
         } else {
             None
         }
+    }
+
+    /// Makes `generics` the type parameters in scope, with their bounds.
+    fn enter_type_params(&mut self, generics: &[ir::GenericParam]) {
+        self.type_params_in_scope = generic_names(generics);
+        self.type_param_bounds_in_scope = generics
+            .iter()
+            .map(|generic| (generic.name.clone(), generic.bounds.clone()))
+            .collect();
+    }
+
+    /// Every trait named in a bound on `generics` must exist (`E1259`) and
+    /// take exactly one type parameter, the bounded type (`E1259`). Applies
+    /// to functions, structs and enums alike.
+    fn check_generic_param_bounds(
+        &mut self,
+        generics: &[ir::GenericParam],
+        span: crate::span::Span,
+    ) {
+        for generic in generics {
+            for bound in &generic.bounds {
+                if self.report_crate_hidden_trait(bound, span) {
+                    continue;
+                }
+                let Some(trait_info) = self.resolution.traits.get(bound) else {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E1259",
+                        format!(
+                            "unknown trait bound '{}' on generic parameter '{}'",
+                            bound, generic.name
+                        ),
+                        self.file,
+                        span,
+                    ));
+                    continue;
+                };
+                if trait_info.generics.len() != 1 {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E1259",
+                            format!(
+                                "trait bound '{}' on '{}' expects trait arity 1 for `T: Trait` syntax",
+                                bound, generic.name
+                            ),
+                            self.file,
+                            span,
+                        )
+                        .with_help(format!(
+                            "trait '{}' currently declares {} generic parameter(s)",
+                            bound,
+                            trait_info.generics.len()
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
+    /// A type written in a declaration or annotation: its generic arity
+    /// (`E1250`) and, once that is right, the bounds of every struct or
+    /// enum it applies (`E1258`).
+    fn check_written_type(&mut self, ty: &str, span: crate::span::Span) {
+        let errors_before = self.error_count();
+        self.check_generic_arity(ty, span);
+        if self.error_count() == errors_before {
+            self.check_type_bounds(ty, span);
+        }
+    }
+
+    /// `E1258` for each struct or enum applied anywhere in `ty` (also
+    /// through type aliases) whose type argument does not satisfy a bound
+    /// declared on the matching parameter (`Holder[Bool]` for
+    /// `struct Holder[T: Show]`).
+    fn check_type_bounds(&mut self, ty: &str, span: crate::span::Span) {
+        if !self.has_bounded_type_decls {
+            return;
+        }
+        let mut stack = vec![self.normalize_type(ty)];
+        while let Some(current) = stack.pop() {
+            if parse_dyn_trait_name(&current).is_some() {
+                continue;
+            }
+            let args = extract_generic_args(&current).unwrap_or_default();
+            if !args.is_empty() {
+                let base = base_type_name(&current).to_string();
+                self.check_type_argument_bounds(&base, &args, span);
+            }
+            stack.extend(args);
+        }
+    }
+
+    /// The generic parameters of struct or enum `base` with the bounds
+    /// declared on them, and whether `base` is a struct. A generic parameter
+    /// in scope shadows a type of the same name.
+    fn declared_type_param_bounds(&self, base: &str) -> Option<(Vec<(String, Vec<String>)>, bool)> {
+        if self.type_params_in_scope.contains(base) {
+            return None;
+        }
+        let unqualified = Self::unqualified_name(base);
+        let pairs = |generics: &[String], bounds: &[Vec<String>]| {
+            generics
+                .iter()
+                .cloned()
+                .zip(bounds.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        if let Some(info) = self
+            .visible_struct_info(base)
+            .or_else(|| self.visible_struct_info(unqualified))
+        {
+            return Some((pairs(&info.generics, &info.generic_bounds), true));
+        }
+        self.visible_enum_info(base)
+            .or_else(|| self.visible_enum_info(unqualified))
+            .map(|info| (pairs(&info.generics, &info.generic_bounds), false))
+    }
+
+    /// `E1258` for each of `args` (the type arguments of struct or enum
+    /// `base`, in parameter order) that does not satisfy the bounds declared
+    /// on its parameter. Unresolved arguments and bounds that already failed
+    /// at the declaration (`E1259`) are skipped.
+    fn check_type_argument_bounds(&mut self, base: &str, args: &[String], span: crate::span::Span) {
+        let Some((params, is_struct)) = self.declared_type_param_bounds(base) else {
+            return;
+        };
+        if params.len() != args.len() {
+            return;
+        }
+        let kind = if is_struct { "struct" } else { "enum" };
+        let type_name = Self::unqualified_name(base).to_string();
+        for ((param, bounds), arg) in params.iter().zip(args) {
+            if contains_unresolved_type(arg) {
+                continue;
+            }
+            for bound_trait in bounds {
+                let usable = Self::is_auto_marker_trait(bound_trait)
+                    || self
+                        .lookup_trait_info(bound_trait)
+                        .is_some_and(|(_, info)| info.generics.len() == 1);
+                if !usable || self.type_satisfies_trait_bound(bound_trait, arg) {
+                    continue;
+                }
+                let arg_norm = self.normalize_type(arg);
+                let help = if self.type_params_in_scope.contains(&arg_norm) {
+                    format!(
+                        "{kind} '{type_name}' requires '{param}: {bound_trait}'; add the bound to '{arg_norm}' (`{arg_norm}: {bound_trait}`)"
+                    )
+                } else if let Some(reason) =
+                    self.marker_trait_failure_reason(bound_trait, &arg_norm)
+                {
+                    format!("{kind} '{type_name}' requires '{param}: {bound_trait}'; {reason}")
+                } else {
+                    format!(
+                        "{kind} '{type_name}' requires '{param}: {bound_trait}'; add `impl {bound_trait}[{arg_norm}]` or use a type that implements '{bound_trait}'"
+                    )
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1258",
+                        format!(
+                            "type '{}' does not satisfy trait bound '{}: {}' of {} '{}'",
+                            arg_norm, param, bound_trait, kind, type_name
+                        ),
+                        self.file,
+                        span,
+                    )
+                    .with_help(help),
+                );
+            }
+        }
+    }
+
+    /// The type arguments of a struct literal or enum constructor of `name`,
+    /// with `<?>` for each argument the expected type already fixed to the
+    /// same type. Such an argument comes from a type written elsewhere (an
+    /// annotation, a signature, a field) or from an earlier value, whose
+    /// bounds are checked there, so a literal reports only what it infers.
+    fn args_not_fixed_by_expected(
+        &self,
+        name: &str,
+        generics: &[String],
+        applied: &[String],
+        expected_ty: Option<&str>,
+    ) -> Vec<String> {
+        let fixed = expected_ty
+            .map(|expected| self.normalize_type(expected))
+            .filter(|expected| {
+                Self::unqualified_name(base_type_name(expected)) == Self::unqualified_name(name)
+            })
+            .and_then(|expected| bindings_from_applied_type(&expected, generics))
+            .unwrap_or_default();
+        generics
+            .iter()
+            .zip(applied)
+            .map(|(generic, arg)| {
+                let same = fixed.get(generic).is_some_and(|fixed_arg| {
+                    !contains_unresolved_type(fixed_arg)
+                        && self.normalize_type(fixed_arg) == self.normalize_type(arg)
+                });
+                if same {
+                    "<?>".to_string()
+                } else {
+                    arg.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// Whether `ty` satisfies the bound `bound_trait`: a type parameter in
+    /// scope whose own bounds (inline or `where`) include the trait, or a
+    /// type with an `impl`. `Send` and `Sync` follow the marker rules.
+    fn type_satisfies_trait_bound(&self, bound_trait: &str, ty: &str) -> bool {
+        if Self::is_auto_marker_trait(bound_trait) {
+            return self.marker_trait_failure_reason(bound_trait, ty).is_none();
+        }
+        let ty_norm = self.normalize_type(ty);
+        let target = Self::unqualified_name(bound_trait);
+        let bounded_param = self.type_params_in_scope.contains(&ty_norm)
+            && self
+                .type_param_bounds_in_scope
+                .get(&ty_norm)
+                .is_some_and(|bounds| {
+                    bounds
+                        .iter()
+                        .any(|bound| Self::unqualified_name(bound) == target)
+                });
+        bounded_param || self.trait_is_implemented_for(bound_trait, &ty_norm)
     }
 
     fn check_generic_arity(&mut self, ty: &str, span: crate::span::Span) {
@@ -14188,7 +14438,7 @@ impl<'a> Checker<'a> {
                 ir::ExprKind::Call { callee, .. } => callee.span,
                 _ => expr.span,
             };
-            self.check_generic_arity(target, target_span);
+            self.check_written_type(target, target_span);
             if self.error_count() > errors_before {
                 return "<?>".to_string();
             }
@@ -14598,7 +14848,7 @@ impl<'a> Checker<'a> {
                 .get(id)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            self.check_generic_arity(&ty, call.span);
+            self.check_written_type(&ty, call.span);
             bindings.insert(generic.clone(), self.normalize_type(&ty));
         }
         bindings
@@ -22852,5 +23102,317 @@ mod trait_bound_method_tests {
              fn f[X: Area](x: X) -> Int { x.area() }\n",
             &["E1259"],
         );
+    }
+}
+
+#[cfg(test)]
+mod struct_enum_bound_tests {
+    //! Bounds on struct and enum generic parameters are enforced (TRAIT-T11,
+    //! #515): an unknown or ill-formed bound trait is `E1259` at the
+    //! declaration, and every applied type (written in a signature, field,
+    //! payload, annotation, alias, closure or `impl` header, or inferred by a
+    //! struct literal, tuple-struct constructor or enum constructor) needs a
+    //! type argument that satisfies the bound (`E1258`). Before, the bounds
+    //! were parsed and ignored. A type parameter in scope satisfies a bound
+    //! when its own bounds include the trait, for function and type bounds
+    //! alike, so a bounded parameter can be passed on to a bounded function.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    const PRELUDE: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
+         trait Size[T] { fn size(self: T) -> Int; }\n\
+         struct Meter { value: Int }\n\
+         impl Show[Int] { fn show(self: Int) -> Int { self } }\n\
+         impl Show[Meter] { fn show(self: Meter) -> Int { self.value } }\n\
+         impl Size[Int] { fn size(self: Int) -> Int { 8 } }\n\
+         struct Holder[T: Show] { v: T }\n\
+         struct Pair[T: Show](T, T);\n\
+         enum Choice[T: Show] { One(T), Nothing }\n";
+
+    fn errors(body: &str) -> Vec<Diagnostic> {
+        let src = format!("{PRELUDE}{body}");
+        let (program, parse_diags) = parse(&src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn assert_ok(body: &str) {
+        let found = errors(body);
+        assert!(found.is_empty(), "{body}\n{found:#?}");
+    }
+
+    fn assert_codes(body: &str, expected: &[&str]) -> Vec<Diagnostic> {
+        let found = errors(body);
+        let codes = found.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{body}\n{found:#?}");
+        found
+    }
+
+    #[test]
+    fn unknown_bound_traits_on_structs_and_enums_are_reported() {
+        // The first two programs from the issue.
+        let found = assert_codes(
+            "struct S[T: Nope] { v: T }\nfn main() -> Int { let s = S { v: 1 }; s.v }\n",
+            &["E1259"],
+        );
+        assert!(
+            found[0]
+                .message
+                .contains("unknown trait bound 'Nope' on generic parameter 'T'"),
+            "{found:#?}"
+        );
+        assert_codes(
+            "enum E[T: Nope] { A(T), B }\nfn main() -> Int { 0 }\n",
+            &["E1259"],
+        );
+        assert_codes(
+            "struct P[T: Nope](T);\nfn main() -> Int { 0 }\n",
+            &["E1259"],
+        );
+        // Every bound of a multi-bound parameter is checked.
+        assert_codes("struct M[T: Show + Nope] { v: T }\n", &["E1259"]);
+    }
+
+    #[test]
+    fn a_bound_trait_must_take_exactly_one_parameter() {
+        // Uses of the type add no `E1258` for a bound that is already wrong.
+        assert_codes(
+            "trait Two[A, B] { fn two(self: A, b: B) -> Int; }\n\
+             struct W[T: Two] { v: T }\n\
+             fn main() -> Int { let w = W { v: 1 }; let x: W[Bool] = W { v: true }; 0 }\n",
+            &["E1259"],
+        );
+        assert_codes(
+            "trait Two[A, B] { fn two(self: A, b: B) -> Int; }\nenum F[T: Two] { A(T) }\n",
+            &["E1259"],
+        );
+    }
+
+    #[test]
+    fn literals_and_constructors_check_the_inferred_type_arguments() {
+        // The third program from the issue (`Shown` has no `impl` for `Int`).
+        assert_codes(
+            "trait Shown[T] { fn shown(self: T) -> Int; }\n\
+             struct S[T: Shown] { v: T }\nfn main() -> Int { let s = S { v: 1 }; s.v }\n",
+            &["E1258"],
+        );
+        let found = assert_codes(
+            "fn main() -> Int { let s = Holder { v: true }; 0 }\n",
+            &["E1258"],
+        );
+        assert!(
+            found[0]
+                .message
+                .contains("type 'Bool' does not satisfy trait bound 'T: Show' of struct 'Holder'"),
+            "{found:#?}"
+        );
+        assert!(
+            found[0]
+                .help
+                .iter()
+                .any(|help| help.contains("add `impl Show[Bool]`")),
+            "{found:#?}"
+        );
+        // Tuple structs and enum constructors, with and without explicit
+        // type arguments.
+        assert_codes(
+            "fn main() -> Int { let p = Pair(1.5, 2.5); 0 }\n",
+            &["E1258"],
+        );
+        let found = assert_codes("fn main() -> Int { let c = One(\"x\"); 0 }\n", &["E1258"]);
+        assert!(
+            found[0]
+                .message
+                .contains("type 'String' does not satisfy trait bound 'T: Show' of enum 'Choice'"),
+            "{found:#?}"
+        );
+        assert_codes(
+            "fn main() -> Int { let c = Choice::One::[Bool](true); 0 }\n",
+            &["E1258"],
+        );
+        // A nested literal reports its own arguments.
+        assert_codes(
+            "fn main() -> Int { let h = Holder { v: Holder { v: true } }; 0 }\n",
+            &["E1258", "E1258"],
+        );
+    }
+
+    #[test]
+    fn written_types_check_their_type_arguments() {
+        let cases = [
+            // Parameter, return type, nested in `Option`, tuple and `Fn`.
+            "fn f(h: Holder[Bool]) -> Int { 0 }\n",
+            "fn f() -> Option[Holder[String]] { None }\n",
+            "fn f(t: (Int, Choice[Bool])) -> Int { 0 }\n",
+            "fn f(g: Fn(Holder[Bool]) -> Int) -> Int { 0 }\n",
+            // Struct field and enum payload.
+            "struct W { h: Holder[Bool] }\n",
+            "enum E { A(Choice[String]) }\n",
+            // Type alias, `let` and closure annotations.
+            "type HB = Holder[Bool];\n",
+            "fn main() -> Int { let c: Choice[Bool] = Nothing; 0 }\n",
+            "fn main() -> Int { let f = |h: Holder[Bool]| -> Int { 0 }; 0 }\n",
+            // An `impl` header.
+            "impl Show[Holder[Bool]] { fn show(self: Holder[Bool]) -> Int { 0 } }\n",
+        ];
+        for body in cases {
+            let found = errors(body);
+            assert!(
+                !found.is_empty() && found.iter().all(|d| d.code == "E1258"),
+                "{body}\n{found:#?}"
+            );
+        }
+        // A type alias is checked where it is applied, through the type it
+        // expands to; its own bounds must name known traits.
+        assert_codes(
+            "type H[T: Show] = Holder[T];\nfn main() -> Int { let h: H[Bool] = Holder { v: true }; 0 }\n",
+            &["E1258"],
+        );
+        assert_codes("type H[T] = Holder[T];\n", &["E1258"]);
+        assert_codes("type H[T: Nope] = Option[T];\n", &["E1259"]);
+    }
+
+    #[test]
+    fn an_annotated_literal_is_reported_once() {
+        // The annotation reports `Bool`; the literal takes `Bool` from it.
+        let found = assert_codes(
+            "fn main() -> Int { let h: Holder[Bool] = Holder { v: false }; 0 }\n",
+            &["E1258"],
+        );
+        assert_eq!(found.len(), 1);
+        assert_codes("fn take(h: Holder[Bool]) -> Int { 0 }\nfn main() -> Int { take(Holder { v: true }) }\n", &["E1258"]);
+        // A unit variant with an expected type.
+        assert_codes("fn none() -> Choice[String] { Nothing }\n", &["E1258"]);
+    }
+
+    #[test]
+    fn satisfied_bounds_check() {
+        assert_ok(
+            "struct Both[T: Show + Size] { v: T }\n\
+             fn main() -> Int {\n\
+                 let h = Holder { v: Meter { value: 3 } };\n\
+                 let p = Pair(1, 2);\n\
+                 let c: Choice[Int] = Nothing;\n\
+                 let d = One(Meter { value: 4 });\n\
+                 let e = Choice::One::[Int](5);\n\
+                 let b = Both { v: 1 };\n\
+                 let o: Option[Holder[Int]] = Some(Holder { v: 6 });\n\
+                 h.v.value + p.0\n\
+             }\n",
+        );
+    }
+
+    #[test]
+    fn type_parameters_satisfy_bounds_through_their_own_bounds() {
+        // A struct's own bounded parameter in its fields, a function's
+        // inline or `where` bound, an `impl` method's bound and a trait
+        // method's own bounded parameter.
+        assert_ok(
+            "struct Outer[U: Show] { h: Holder[U], c: Choice[U] }\n\
+             enum Tree[U: Show] { Leaf(Holder[U]), Empty }\n\
+             fn wrap[U: Show](x: U) -> Holder[U] { Holder { v: x } }\n\
+             fn wrap_where[U](x: U) -> Choice[U] where U: Show { One(x) }\n\
+             fn shown[T: Show](h: Holder[T]) -> Int { h.v.show() }\n\
+             impl Holder { fn twice[T: Show](self: Holder[T]) -> Int { self.v.show() * 2 } }\n\
+             trait Wrap[T] { fn wrap_in[U: Show](self: T, u: U) -> Holder[U]; }\n\
+             fn main() -> Int { shown(wrap(1)) + wrap(Meter { value: 2 }).twice() }\n",
+        );
+        // The trait's own parameter stands for the implementing type, which
+        // satisfies that trait.
+        assert_ok(
+            "struct Shown2[T: Show2] { v: T }\n\
+             trait Show2[T] { fn shown(self: T) -> Int; fn boxed(self: T) -> Shown2[T]; }\n",
+        );
+    }
+
+    #[test]
+    fn unbounded_type_parameters_do_not_satisfy_bounds() {
+        let found = assert_codes(
+            "fn wrap[U](x: U) -> Holder[U] { Holder { v: x } }\n",
+            &["E1258"],
+        );
+        assert!(
+            found[0]
+                .message
+                .contains("type 'U' does not satisfy trait bound 'T: Show' of struct 'Holder'"),
+            "{found:#?}"
+        );
+        assert!(
+            found[0].help.iter().any(|help| help.contains("`U: Show`")),
+            "{found:#?}"
+        );
+        // A bound on another trait is not enough.
+        assert_codes(
+            "fn wrap[U: Size](x: U) -> Holder[U] { Holder { v: x } }\n",
+            &["E1258"],
+        );
+        assert_codes("struct Outer[U] { h: Holder[U] }\n", &["E1258"]);
+        assert_codes("enum Tree[U] { Leaf(Choice[U]) }\n", &["E1258"]);
+        assert_codes(
+            "impl Holder { fn get[T](self: Holder[T]) -> T { self.v } }\n",
+            &["E1258"],
+        );
+        // In a trait signature, the trait's own parameter satisfies only
+        // that trait.
+        assert_codes(
+            "trait Wrap[T] { fn wrap(self: T) -> Holder[T]; }\n",
+            &["E1258"],
+        );
+    }
+
+    #[test]
+    fn bounded_type_parameters_pass_on_to_bounded_functions() {
+        // The known gap from #514: `inner(y)` was `E1258` (`type 'T' does not
+        // satisfy trait bound 'T: Show'`) because only `impl` blocks counted.
+        assert_ok(
+            "fn inner[T: Show](y: T) -> Int { y.show() }\n\
+             fn outer[T: Show](y: T) -> Int { inner(y) }\n\
+             fn renamed[X: Show + Size](y: X) -> Int { inner(y) + y.size() }\n\
+             fn outer_where[Q](y: Q) -> Int where Q: Show { inner(y) }\n\
+             impl Meter { fn relay[V: Show](self: Meter, v: V) -> Int { inner(v) } }\n\
+             fn main() -> Int { outer(1) + renamed(2) + outer_where(Meter { value: 3 }) }\n",
+        );
+        let found = assert_codes(
+            "fn inner[T: Show](y: T) -> Int { y.show() }\n\
+             fn outer[T](y: T) -> Int { inner(y) }\n",
+            &["E1258"],
+        );
+        assert!(
+            found[0]
+                .message
+                .contains("type 'T' does not satisfy trait bound 'T: Show'"),
+            "{found:#?}"
+        );
+        assert!(
+            found[0].help.iter().any(|help| help.contains("`T: Show`")),
+            "{found:#?}"
+        );
+        assert_codes(
+            "fn inner[T: Show](y: T) -> Int { y.show() }\n\
+             fn outer[T: Size](y: T) -> Int { inner(y) }\n",
+            &["E1258"],
+        );
+    }
+
+    #[test]
+    fn unknown_type_arguments_add_no_bound_error() {
+        assert_codes("fn f(h: Holder[Missing]) -> Int { 0 }\n", &["E1228"]);
+        assert_codes("fn f(h: Holder[Int, Int]) -> Int { 0 }\n", &["E1250"]);
     }
 }

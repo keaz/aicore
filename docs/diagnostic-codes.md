@@ -137,8 +137,8 @@ Recent core-language additions:
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
 - `E1257`: `await` operand is not `Async[T]`.
-- `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the concrete type.
-- `E1259`: generic bound names an unknown trait or a trait whose arity is not 1.
+- `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait.
+- `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1.
 - `E1260`: `?` operand is not `Result[T, E]`.
 - `E1261`: `?` used outside a function body or in a function without a `Result` return type.
 - `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.

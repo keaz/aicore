@@ -1751,6 +1751,75 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_bounded_struct_and_enum_parameters_run() {
+    // #515: bounds on struct and enum parameters are checked. Bounded types
+    // built from literals, tuple-struct and enum constructors and bounded
+    // type parameters must also build and run, including a bounded
+    // parameter passed on to a bounded function (`E1258` before).
+    let src = r#"
+import std.io;
+
+trait Show[T] {
+    fn show(self: T) -> Int;
+}
+
+struct Meter { value: Int }
+
+impl Show[Int] {
+    fn show(self: Int) -> Int { self }
+}
+
+impl Show[Meter] {
+    fn show(self: Meter) -> Int { self.value * 10 }
+}
+
+struct Holder[T: Show] { v: T }
+
+struct Pair[T: Show](T, T);
+
+enum Choice[T: Show] { One(T), Nothing }
+
+impl Holder {
+    fn twice[T: Show](self: Holder[T]) -> Int { self.v.show() * 2 }
+}
+
+fn inner[T: Show](y: T) -> Int {
+    y.show()
+}
+
+fn outer[T: Show](y: T) -> Int {
+    inner(y) + 1
+}
+
+fn wrap[U](x: U) -> Holder[U] where U: Show {
+    Holder { v: x }
+}
+
+fn pick[T: Show](c: Choice[T]) -> Int {
+    match c {
+        One(x) => inner(x),
+        Nothing => -1,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io  } {
+    let h = Holder { v: Meter { value: 4 } };
+    let p = Pair(5, 6);
+    let none: Choice[Meter] = Nothing;
+    print_int(h.twice());
+    print_int(inner(p.0) + inner(p.1));
+    print_int(pick(One(Meter { value: 7 })));
+    print_int(pick(none));
+    print_int(outer(wrap(41).v));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "80\n11\n70\n-1\n42\n");
+}
+
+#[test]
 fn exec_async_trait_method_static_dispatch_returns_deterministic_value() {
     let src = r#"
 import std.io;

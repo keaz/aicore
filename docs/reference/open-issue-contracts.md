@@ -221,7 +221,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
   - Inline trait bounds on generics are available, including multi-bounds (`T: A + B`).
   - Function and trait-method `where` clauses are implemented (including multi-bound forms).
   - Inline and `where` bounds can be mixed on the same declaration.
-  - `where` is not accepted on `struct`, `enum` or `impl` declarations (`E1011` on a struct, `E1016` on an enum, `E1058` on an impl). Inline bounds on struct and enum parameters (`struct S[T: A]`) are parsed but not checked yet: an unknown trait or a type without the impl is accepted.
+  - `where` is not accepted on `struct`, `enum` or `impl` declarations (`E1011` on a struct, `E1016` on an enum, `E1058` on an impl). Inline bounds on struct and enum parameters (`struct S[T: A]`) are checked (#515): an unknown trait is `E1259` at the declaration, and every written type, struct literal, tuple-struct constructor or enum constructor whose type argument does not satisfy the bound is `E1258`.
 - Target behavior:
   - Extend `where`-clause support to additional declaration forms only if/when that scope is explicitly adopted.
   - Keep inline and `where` syntaxes semantically equivalent.
@@ -230,6 +230,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Bound checks rely on explicit trait impl lookup; missing bound yields deterministic errors (for example `E1258`; an unknown bound trait is `E1259`).
+  - A type parameter in scope satisfies a bound when its own inline or `where` bounds include the trait, so a bounded parameter can be passed to another bounded function or applied to a bounded struct or enum (#515).
   - Multiple bounds are conjunctive (`T: A + B` requires both).
   - Constraint syntax location (inline vs `where`) does not change effect or borrow semantics.
 - Target behavior:

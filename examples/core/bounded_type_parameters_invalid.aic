@@ -1,0 +1,36 @@
+module examples.core.bounded_type_parameters_invalid;
+
+// Each marked line fails `aic check` with E1258: the type argument does not
+// satisfy the bound `T: Score` declared on `Holder` or `Slot`.
+
+trait Score[T] {
+    fn score(self: T) -> Int;
+}
+
+impl Score[Int] {
+    fn score(self: Int) -> Int {
+        self
+    }
+}
+
+struct Holder[T: Score] {
+    item: T,
+}
+
+enum Slot[T: Score] {
+    Filled(T),
+    Empty,
+}
+
+// E1258: `U` has no `Score` bound; write `fn hold[U: Score]`.
+fn hold[U](x: U) -> Holder[U] {
+    Holder {item: x}
+}
+
+fn main() -> Int {
+    // E1258: there is no `impl Score[Bool]`.
+    let flag = Holder {item: true};
+    // E1258: there is no `impl Score[String]`.
+    let empty: Slot[String] = Empty;
+    0
+}

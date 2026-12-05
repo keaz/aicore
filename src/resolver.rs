@@ -64,6 +64,9 @@ pub struct StructInfo {
     pub module: String,
     pub visibility: Visibility,
     pub generics: Vec<String>,
+    /// Trait bounds written on each generic parameter (`struct S[T: Show]`),
+    /// in the order of `generics`.
+    pub generic_bounds: Vec<Vec<String>>,
     pub fields: BTreeMap<String, ir::TypeId>,
     pub field_visibility: BTreeMap<String, Visibility>,
     pub default_fields: BTreeSet<String>,
@@ -79,6 +82,9 @@ pub struct EnumInfo {
     pub module: String,
     pub visibility: Visibility,
     pub generics: Vec<String>,
+    /// Trait bounds written on each generic parameter (`enum E[T: Show]`),
+    /// in the order of `generics`.
+    pub generic_bounds: Vec<Vec<String>>,
     pub variants: BTreeMap<String, Option<ir::TypeId>>,
     pub span: crate::span::Span,
 }
@@ -391,6 +397,7 @@ pub fn resolve_with_package_context(
                     module: module_name.clone(),
                     visibility: struct_visibility,
                     generics: s.generics.iter().map(|g| g.name.clone()).collect(),
+                    generic_bounds: s.generics.iter().map(|g| g.bounds.clone()).collect(),
                     fields,
                     field_visibility,
                     default_fields,
@@ -451,6 +458,7 @@ pub fn resolve_with_package_context(
                     module: module_name.clone(),
                     visibility: enum_visibility,
                     generics: e.generics.iter().map(|g| g.name.clone()).collect(),
+                    generic_bounds: e.generics.iter().map(|g| g.bounds.clone()).collect(),
                     variants,
                     span: e.span,
                 };

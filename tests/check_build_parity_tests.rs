@@ -953,3 +953,66 @@ fn bound_trait_methods_build_whatever_the_parameter_is_called() {
     let (front, _path, _dir) = frontend_for_source(&source);
     assert_eq!(error_codes(&front), vec!["E1228".to_string()], "{source}");
 }
+
+#[test]
+fn bounded_struct_and_enum_parameters_agree_between_check_and_build() {
+    // #515: bounds on struct and enum parameters were parsed and ignored, so
+    // `struct S[T: Nope]` and `S { v: 1 }` for `struct S[T: Show]` without
+    // `impl Show[Int]` passed `aic check`. Valid programs must pass `aic
+    // check` and lower in code generation; invalid ones fail `aic check`.
+    const DECLS: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
+         struct Meter { value: Int }\n\
+         impl Show[Int] { fn show(self: Int) -> Int { self } }\n\
+         impl Show[Meter] { fn show(self: Meter) -> Int { self.value } }\n\
+         struct Holder[T: Show] { v: T }\n\
+         struct Pair[T: Show](T, T);\n\
+         enum Choice[T: Show] { One(T), Nothing }\n\
+         fn inner[T: Show](y: T) -> Int { y.show() }\n";
+    let valid = [
+        // Literals, tuple structs and enum constructors with satisfied bounds.
+        "fn main() -> Int {\n    let h = Holder { v: Meter { value: 3 } };\n    let p = Pair(1, 2);\n    let c = One(4);\n    let n: Choice[Meter] = Nothing;\n    h.v.value + p.0 + match c { One(x) => x, Nothing => 0 } + match n { One(m) => m.value, Nothing => 5 }\n}\n",
+        // A bound method on a field, through a bounded function and an
+        // `impl` method.
+        "fn shown[T: Show](h: Holder[T]) -> Int { h.v.show() }\nimpl Holder { fn twice[T: Show](self: Holder[T]) -> Int { self.v.show() * 2 } }\nfn main() -> Int { shown(Holder { v: 1 }) + Holder { v: Meter { value: 2 } }.twice() }\n",
+        // Bounded type parameters build bounded types and pass on to bounded
+        // functions (inline and `where` bounds).
+        "fn wrap[U: Show](x: U) -> Holder[U] { Holder { v: x } }\nfn outer[T: Show](y: T) -> Int { inner(y) }\nfn outer_where[Q](y: Q) -> Int where Q: Show { inner(y) + wrap(y).v.show() }\nfn main() -> Int { outer(1) + outer_where(Meter { value: 2 }) }\n",
+        // A struct whose field applies another bounded type to its own
+        // bounded parameter.
+        "struct Outer[U: Show] { h: Holder[U], c: Choice[U] }\nfn main() -> Int {\n    let o = Outer { h: Holder { v: 1 }, c: One(2) };\n    o.h.v.show() + match o.c { One(x) => x.show(), Nothing => 0 }\n}\n",
+    ];
+    for body in valid {
+        let source = format!("{DECLS}{body}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        // The three programs from the issue.
+        ("struct S[T: Nope] { v: T }\nfn main() -> Int { let s = S { v: 1 }; s.v }\n", vec!["E1259"]),
+        ("enum E[T: Nope] { A(T), B }\nfn main() -> Int { 0 }\n", vec!["E1259"]),
+        ("trait Shown[T] { fn shown(self: T) -> Int; }\nstruct S[T: Shown] { v: T }\nfn main() -> Int { let s = S { v: 1 }; s.v }\n", vec!["E1258"]),
+        // Tuple struct, enum constructor and annotation.
+        ("fn main() -> Int { let p = Pair(true, false); 0 }\n", vec!["E1258"]),
+        ("fn main() -> Int { let c = One(\"x\"); 0 }\n", vec!["E1258"]),
+        ("fn main() -> Int { let c: Choice[Bool] = Nothing; 0 }\n", vec!["E1258"]),
+        // An unbounded type parameter, in a signature and in a call.
+        ("fn wrap[U](x: U) -> Holder[U] { Holder { v: x } }\nfn main() -> Int { wrap(1).v }\n", vec!["E1258"]),
+        ("fn outer[T](y: T) -> Int { inner(y) }\nfn main() -> Int { outer(1) }\n", vec!["E1258"]),
+    ];
+    for (body, codes) in invalid {
+        let source = format!("{DECLS}{body}");
+        let (front, _path, _dir) = frontend_for_source(&source);
+        let expected = codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(error_codes(&front), expected, "{source}");
+    }
+}

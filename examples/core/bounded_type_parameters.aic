@@ -1,0 +1,72 @@
+module examples.core.bounded_type_parameters;
+
+import std.io;
+
+// Bounds on struct and enum parameters are checked wherever the type is
+// applied: `Holder[Meter]` needs `impl Score[Meter]`. A type parameter
+// satisfies a bound through its own bounds (`U: Score`), so bounded
+// functions can build bounded types and pass their values on.
+
+trait Score[T] {
+    fn score(self: T) -> Int;
+}
+
+struct Meter {
+    value: Int,
+}
+
+impl Score[Meter] {
+    fn score(self: Meter) -> Int {
+        self.value
+    }
+}
+
+impl Score[Int] {
+    fn score(self: Int) -> Int {
+        self
+    }
+}
+
+struct Holder[T: Score] {
+    item: T,
+}
+
+struct Pair[T: Score](T, T);
+
+enum Slot[T: Score] {
+    Filled(T),
+    Empty,
+}
+
+impl Holder {
+    // The method's parameter carries the bound the struct requires.
+    fn doubled[T: Score](self: Holder[T]) -> Int {
+        self.item.score() * 2
+    }
+}
+
+fn score_of[T: Score](x: T) -> Int {
+    x.score()
+}
+
+// `U` satisfies `Holder`'s bound and `score_of`'s bound through `U: Score`.
+fn hold[U: Score](x: U) -> Holder[U] {
+    Holder {item: x}
+}
+
+fn slot_score[T: Score](slot: Slot[T]) -> Int {
+    match slot {
+        Filled(x) => score_of(x),
+        Empty => 0,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let held = hold(Meter {value: 5});
+    let pair = Pair(3, 4);
+    let filled = Filled(Meter {value: 20});
+    let empty: Slot[Int] = Empty;
+    // 2 * 5 + (3 + 4) + 20 + 0 + 5 = 42.
+    print_int(held.doubled() + score_of(pair.0) + score_of(pair.1) + slot_score(filled) + slot_score(empty) + score_of(held.item));
+    0
+}
