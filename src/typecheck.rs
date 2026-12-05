@@ -11476,17 +11476,28 @@ impl<'a> Checker<'a> {
         }
         self.check_type_name_known(&base, span);
         self.validate_collection_element_types(ty, span);
-        let expected = self
-            .visible_struct_info(&base)
-            .map(|info| info.generics.len())
-            .or_else(|| {
-                self.visible_enum_info(&base)
-                    .map(|info| info.generics.len())
-            })
-            .or_else(|| self.generic_arity.get(&base).copied());
+        // A generic parameter shadows every other type of its name inside
+        // its item and takes no type arguments (`T[Int]`, `Self[Int]`).
+        let expected = if self.type_params_in_scope.contains(&base) {
+            Some(0)
+        } else {
+            self.visible_struct_info(&base)
+                .map(|info| info.generics.len())
+                .or_else(|| {
+                    self.visible_enum_info(&base)
+                        .map(|info| info.generics.len())
+                })
+                .or_else(|| self.generic_arity.get(&base).copied())
+                .or_else(|| is_non_generic_builtin_type(&base).then_some(0))
+        };
         if let Some(expected) = expected {
             let provided = extract_generic_args(ty).map(|a| a.len()).unwrap_or(0);
             if provided != expected {
+                let help = if expected == 0 {
+                    format!("'{base}' takes no type arguments; write `{base}`")
+                } else {
+                    "adjust the number of generic type arguments".to_string()
+                };
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1250",
@@ -11497,7 +11508,7 @@ impl<'a> Checker<'a> {
                         self.file,
                         span,
                     )
-                    .with_help("adjust the number of generic type arguments"),
+                    .with_help(help),
                 );
             }
         }
@@ -13876,6 +13887,20 @@ impl<'a> Checker<'a> {
             return "<?>".to_string();
         };
         let source = self.check_expr(operand, locals, allowed_effects, ctx, contract_mode);
+        // The target is a written type: `x as Int[Bool]` is E1250 like the
+        // same type in an annotation (#511). The parser puts the target's
+        // span on the callee.
+        if extract_generic_args(target).is_some() {
+            let errors_before = self.error_count();
+            let target_span = match &expr.kind {
+                ir::ExprKind::Call { callee, .. } => callee.span,
+                _ => expr.span,
+            };
+            self.check_generic_arity(target, target_span);
+            if self.error_count() > errors_before {
+                return "<?>".to_string();
+            }
+        }
         if contains_unresolved_type(&source) {
             return target.to_string();
         }
@@ -16536,6 +16561,16 @@ fn std_module_for_type(base: &str) -> Option<&'static str> {
         "JsonValue" => Some("std.json"),
         _ => None,
     }
+}
+
+/// Builtin types that take no type arguments: the numeric primitives,
+/// `Bool`, `Char` and `String`. `Int[Bool]` is E1250 (#511); before, the
+/// checker accepted it and code generation failed with E5019.
+fn is_non_generic_builtin_type(base: &str) -> bool {
+    matches!(
+        canonical_builtin_type_name(base),
+        "Int" | "Float32" | "Float64" | "Bool" | "Char" | "String"
+    ) || FIXED_WIDTH_INTEGER_PRIMITIVES.contains(&base)
 }
 
 fn preflight_builtin_type_known(base: &str) -> bool {
@@ -21701,5 +21736,202 @@ mod type_argument_width_tests {
         assert_clean(
             "fn take(w: Wrap[USize]) -> Int { 0 }\nfn main() -> Int {\n    let a: Wrap[UInt] = Wrap { value: 1 };\n    take(a)\n}\n",
         );
+    }
+}
+
+#[cfg(test)]
+mod non_generic_type_argument_tests {
+    //! Type arguments on a type that takes none (PARITY-T10, #511):
+    //! `Int[Bool]` passed `aic check` and failed `aic build` with E5019. It
+    //! is now E1250 wherever a type is written.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    fn errors(src: &str) -> Vec<Diagnostic> {
+        let (program, parse_diags) = parse(src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn codes(src: &str) -> Vec<String> {
+        errors(src).into_iter().map(|d| d.code).collect()
+    }
+
+    fn assert_e1250_only(src: &str) {
+        assert_eq!(codes(src), vec!["E1250"], "{src}\n{:#?}", errors(src));
+    }
+
+    const PRIMITIVES: [&str; 19] = [
+        "Int", "Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64",
+        "UInt128", "ISize", "USize", "UInt", "Float32", "Float64", "Float", "Bool", "Char",
+    ];
+
+    fn assert_e1250_twice(src: &str) {
+        assert_eq!(
+            codes(src),
+            vec!["E1250", "E1250"],
+            "{src}\n{:#?}",
+            errors(src)
+        );
+    }
+
+    #[test]
+    fn every_primitive_rejects_type_arguments_in_parameters_and_returns() {
+        for primitive in PRIMITIVES.iter().chain(["String"].iter()) {
+            assert_e1250_only(&format!(
+                "fn f(x: {primitive}[Bool]) -> Int {{ 0 }}\nfn main() -> Int {{ 0 }}\n"
+            ));
+            // The parameter and the return type are both reported; the body
+            // has the declared type, so nothing else is.
+            assert_e1250_twice(&format!(
+                "fn f(x: {primitive}[Int]) -> {primitive}[Int] {{ x }}\nfn main() -> Int {{ 0 }}\n"
+            ));
+        }
+    }
+
+    #[test]
+    fn every_primitive_rejects_type_arguments_in_fields_lets_and_aliases() {
+        for primitive in PRIMITIVES.iter().chain(["String"].iter()) {
+            assert_e1250_only(&format!(
+                "struct S {{ v: {primitive}[Bool] }}\nfn main() -> Int {{ 0 }}\n"
+            ));
+            assert_e1250_only(&format!(
+                "type A = {primitive}[Int];\nfn main() -> Int {{ 0 }}\n"
+            ));
+            assert_e1250_twice(&format!(
+                "fn g(v: {primitive}[Bool]) -> Int {{\n    let x: {primitive}[Bool] = v;\n    0\n}}\nfn main() -> Int {{ 0 }}\n"
+            ));
+        }
+    }
+
+    #[test]
+    fn the_issue_program_reports_e1250_at_the_parameter() {
+        let src = "fn f(x: Int[Bool]) -> Int { x }\nfn main() -> Int { f(1) }\n";
+        let found = errors(src);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        let diag = &found[0];
+        assert_eq!(diag.code, "E1250");
+        assert_eq!(
+            diag.message,
+            "generic arity mismatch for 'Int': expected 0, found 1"
+        );
+        assert_eq!(
+            diag.help,
+            vec!["'Int' takes no type arguments; write `Int`".to_string()]
+        );
+        let span = diag.spans.first().expect("span");
+        assert_eq!(&src[span.start..span.end], "x: Int[Bool]");
+    }
+
+    #[test]
+    fn other_type_positions_report_e1250() {
+        let cases = [
+            // Nested in a generic, a tuple and an `Fn` type.
+            "fn f(x: Option[Int[Bool]]) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+            "fn f(t: (Int, (Char, Float32[Int]))) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+            "fn f(g: Fn(Int[Bool]) -> Int) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+            "fn f(g: Fn(Int) -> (Int, Bool[Int])) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+            // Const, enum payload, trait and impl method signatures.
+            "const C: Int[Bool] = 1;\nfn main() -> Int { 0 }\n",
+            "enum E { A(Int[Bool]), B }\nfn main() -> Int { 0 }\n",
+            "trait T { fn m(self: Self, x: Int[Bool]) -> Int; }\nfn main() -> Int { 0 }\n",
+            "struct S { a: Int }\nimpl S { fn m(self: S, x: UInt8[Int]) -> Int { 0 } }\nfn main() -> Int { 0 }\n",
+            // Closure parameter, `as` target and explicit call type argument.
+            "fn main() -> Int {\n    let g = |x: Int[Bool]| -> Int { 0 };\n    0\n}\n",
+            "fn main() -> Int {\n    let x = 1 as Int64[Bool];\n    0\n}\n",
+            "fn id[T](x: T) -> T { x }\nfn main() -> Int { id::[Int[Bool]](1) }\n",
+        ];
+        for src in cases {
+            assert_e1250_only(src);
+        }
+    }
+
+    #[test]
+    fn closure_return_and_extern_parameter_report_e1250_first() {
+        // The declared type is also compared with the body or checked for
+        // the C ABI; E1250 names the cause.
+        let found =
+            codes("fn main() -> Int {\n    let g = |x: Int| -> String[Int] { \"a\" };\n    0\n}\n");
+        assert_eq!(
+            found.first().map(String::as_str),
+            Some("E1250"),
+            "{found:?}"
+        );
+        let found = codes(
+            "extern \"C\" fn abs(x: Int32[Bool]) -> Int32 effects { };\nfn main() -> Int { 0 }\n",
+        );
+        assert_eq!(
+            found.first().map(String::as_str),
+            Some("E1250"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn generic_parameters_take_no_type_arguments() {
+        assert_e1250_only("fn f[T](x: T[Int]) -> Int { 0 }\nfn main() -> Int { 0 }\n");
+        assert_e1250_only("struct W[T] { v: T[Int] }\nfn main() -> Int { 0 }\n");
+        assert_e1250_only("enum E[T] { A(T[Bool]), B }\nfn main() -> Int { 0 }\n");
+        assert_e1250_only("trait T { fn m(self: Self[Int]) -> Int; }\nfn main() -> Int { 0 }\n");
+        let found = errors("fn f[T](x: T[Int]) -> Int { 0 }\nfn main() -> Int { 0 }\n");
+        assert_eq!(
+            found[0].message,
+            "generic arity mismatch for 'T': expected 0, found 1"
+        );
+    }
+
+    #[test]
+    fn non_generic_structs_and_two_arguments_report_the_count() {
+        let found = errors(
+            "struct S { a: Int }\nfn f(x: S[Int], y: Int[Bool, Char]) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+        );
+        let messages = found.iter().map(|d| d.message.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            messages,
+            vec![
+                "generic arity mismatch for 'S': expected 0, found 1",
+                "generic arity mismatch for 'Int': expected 0, found 2",
+            ],
+            "{found:#?}"
+        );
+        assert_eq!(
+            found[0].help,
+            vec!["'S' takes no type arguments; write `S`".to_string()]
+        );
+    }
+
+    #[test]
+    fn generic_types_and_plain_primitives_still_check() {
+        let src = "struct Wrap[T] { v: T }\n\
+                   enum Slot[T] { Full(T), Empty }\n\
+                   type Pair[A] = (A, Int);\n\
+                   fn f[T](x: Wrap[T], y: Option[T], z: Fn(T) -> T) -> Int { 0 }\n\
+                   fn main() -> Int {\n\
+                       let w: Wrap[Int] = Wrap { v: 1 };\n\
+                       let s: Slot[Float64] = Full(1.5);\n\
+                       let p: Pair[Bool] = (true, 2);\n\
+                       let r: Result[String, Char] = Ok(\"a\");\n\
+                       let c = 3 as Int64;\n\
+                       let u: UInt8 = 4;\n\
+                       f(w, Some(4), |x: Int| -> Int { x })\n\
+                   }\n";
+        let found = errors(src);
+        assert!(found.is_empty(), "{found:#?}");
     }
 }

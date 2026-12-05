@@ -1,0 +1,56 @@
+module examples.core.type_argument_arity;
+
+import std.io;
+
+// Type arguments go on generic types only. Primitives (`Int`, `Float64`,
+// `Bool`, `Char`, `String`, ...) and a generic parameter (`T`) are written
+// bare; generic structs, enums, aliases and std types take exactly as many
+// arguments as they declare. `Int[Bool]` is E1250.
+
+struct Pair[A, B] {
+    left: A,
+    right: B,
+}
+
+enum Choice[T] {
+    One(T),
+    Neither,
+}
+
+type Labeled[T] = (String, T);
+
+fn pick[T](value: T, fallback: T, use_value: Bool) -> T {
+    if use_value {
+        value
+    } else {
+        fallback
+    }
+}
+
+fn unwrap_or[T](choice: Choice[T], fallback: T) -> T {
+    match choice {
+        One(value) => value,
+        Neither => fallback,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let pair: Pair[Int, Bool] = Pair {left: 20, right: true};
+    let small: UInt8 = 8;
+    let widened = small as Int64;
+    let choice: Choice[Int] = One(10);
+    let labeled: Labeled[Char] = ("tag", 'x');
+    let total: Int = pick::[Int](pair.left, 0, pair.right) + unwrap_or(choice, 0) + unwrap_or(Neither, 4);
+    let ok: Option[Float64] = Some(0.5);
+    let extra = match ok {
+        Some(_) => 0,
+        None => 100,
+    };
+    let code = if labeled.1 == 'x' {
+        total + extra
+    } else {
+        0
+    };
+    print_int(code + widened as Int);
+    0
+}

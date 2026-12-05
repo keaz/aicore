@@ -705,3 +705,61 @@ fn unit_values_keep_their_check_errors() {
         );
     }
 }
+
+#[test]
+fn type_arguments_on_non_generic_types_fail_check() {
+    // #511: `Int[Bool]` passed `aic check`, and `aic build` failed with
+    // `E5019` (unsupported type) and `E5012`; an unused struct field or alias
+    // of that type built. `aic check` now reports `E1250` for every one.
+    let cases = [
+        // The programs from the issue.
+        "fn f(x: Int[Bool]) -> Int { x }\nfn main() -> Int { f(1) }\n",
+        "fn f(x: Float64[Bool]) -> Float64 { x }\nfn main() -> Int { 0 }\n",
+        "struct S { v: Int[Bool] }\nfn main() -> Int { 0 }\n",
+        // Returns, `let` annotations, aliases, consts and casts.
+        "fn f() -> UInt8[Int] { 1 }\nfn main() -> Int { 0 }\n",
+        "fn main() -> Int {\n    let x: Int32[Int] = 1;\n    0\n}\n",
+        "type A = Bool[Int];\nfn main() -> Int { 0 }\n",
+        "const C: Int[Bool] = 1;\nfn main() -> Int { 0 }\n",
+        "fn main() -> Int {\n    let x = 1 as Int[Bool];\n    0\n}\n",
+        // `String`, `Char`, a closure parameter, an enum payload and a
+        // generic parameter.
+        "fn f(x: String[Int], c: Char[Int]) -> Int { 0 }\nfn main() -> Int { 0 }\n",
+        "fn main() -> Int {\n    let g = |x: Int[Bool]| -> Int { 0 };\n    0\n}\n",
+        "enum E { A(Int[Bool]), B }\nfn main() -> Int { 0 }\n",
+        "fn f[T](x: T[Int]) -> Int { 0 }\nfn main() -> Int { f(1) }\n",
+    ];
+    for source in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        let codes = error_codes(&front);
+        assert!(
+            codes.contains(&"E1250".to_string()),
+            "{source}\nexpected E1250, got {codes:?}"
+        );
+    }
+}
+
+#[test]
+fn generic_types_next_to_non_generic_ones_still_build() {
+    // Generic types keep their arguments, and primitives written bare still
+    // check and lower.
+    let source = "struct Pair[A, B] { left: A, right: B }\n\
+                  enum Choice[T] { One(T), Neither }\n\
+                  type Labeled[T] = (String, T);\n\
+                  fn pick[T](a: T, b: T) -> T { b }\n\
+                  fn main() -> Int {\n\
+                      let p: Pair[Int, Bool] = Pair { left: 20, right: true };\n\
+                      let c: Choice[Float64] = One(1.5);\n\
+                      let l: Labeled[Char] = (\"tag\", 'x');\n\
+                      let w = 8u8 as Int64;\n\
+                      let o: Option[UInt8] = Some(2u8);\n\
+                      pick::[Int](0, p.left)\n\
+                  }\n";
+    let (front, path, _dir) = frontend_for_source(source);
+    assert!(
+        error_codes(&front).is_empty(),
+        "{source}\n{:#?}",
+        front.diagnostics
+    );
+    assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
+}

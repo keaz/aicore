@@ -1,0 +1,45 @@
+module examples.core.non_generic_type_arguments_invalid;
+
+// A type that takes no type arguments cannot be given any: the numeric
+// primitives, `Bool`, `Char`, `String`, a struct or enum declared without
+// generic parameters, and a generic parameter itself. Each marked line
+// passed `aic check` before, and `aic build` then failed with E5019 (or
+// built a program that never used the type); now `aic check` reports E1250.
+
+struct Reading {
+    value: Int[Bool], // E1250
+}
+
+struct Plain {
+    value: Int,
+}
+
+type Flag = Bool[Int]; // E1250
+
+const LIMIT: UInt8[Int] = 7; // E1250
+
+fn first(x: Int[Bool]) -> Int { // E1250
+    x
+}
+
+fn ratio(x: Float64) -> Float64[Bool] { // E1250
+    x
+}
+
+fn shout(text: String[Int]) -> Int { // E1250
+    0
+}
+
+fn named(p: Plain[Int]) -> Int { // E1250
+    p.value
+}
+
+fn wrap[T](value: T[Int]) -> Int { // E1250
+    0
+}
+
+fn main() -> Int {
+    let count: Int32[Bool] = 5; // E1250
+    let widened = 7 as Int64[Bool]; // E1250
+    first(1)
+}

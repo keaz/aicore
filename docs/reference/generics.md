@@ -30,7 +30,7 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Type arguments use square-bracket syntax (`Name[T]`).
 - Generic method declarations are supported inside both inherent impl blocks and trait impl blocks.
 - Function and trait-method declarations support `where` clauses, and inline bounds are equivalent to the same constraints written in `where`.
-- Generic arity is checked for all known generic families.
+- Generic arity is checked for all known generic families (`E1250`). A type that takes no type arguments, such as a primitive (`Int[Bool]`, `String[Int]`), a struct or enum without generic parameters, or a generic parameter itself (`T[Int]`), is also `E1250` wherever the type is written (see [types](types.md)).
 - Function generic inference is constraint-based and deterministic:
   - from argument types
   - from expected return context when available
