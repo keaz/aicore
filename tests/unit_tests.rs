@@ -9290,6 +9290,176 @@ pub fn add(x: Int, y: Int) -> Int {
     assert!(out.diagnostics.iter().any(|d| d.code == "E2104"));
 }
 
+/// Writes `files` (paths relative to the project root) and runs the
+/// frontend on `main.aic`.
+fn frontend_for_modules(files: &[(&str, &str)]) -> aicore::driver::FrontendOutput {
+    let dir = tempdir().expect("tempdir");
+    for (path, text) in files {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        fs::write(&file, text).expect("write module");
+    }
+    run_frontend(&dir.path().join("main.aic")).expect("frontend")
+}
+
+const SHARED_TAIL_A_UTIL: &str =
+    "module a.util;\n\npub fn one() -> Int {\n    1\n}\n\npub fn same() -> Int {\n    10\n}\n";
+const SHARED_TAIL_B_UTIL: &str =
+    "module b.util;\n\npub fn two() -> Int {\n    2\n}\n\npub fn same() -> Int {\n    30\n}\n";
+
+#[test]
+fn unit_imports_sharing_a_last_segment_resolve_by_full_path() {
+    // Neither import is an error on its own, and full paths resolve in the
+    // entry module and in an imported module that imports both.
+    let mid = "module c.mid;\nimport a.util;\nimport b.util;\n\npub fn total() -> Int {\n    a.util.same() + b.util.same()\n}\n";
+    let out = frontend_for_modules(&[
+        (
+            "main.aic",
+            "import a.util;\nimport b.util;\nimport c.mid;\n\nfn main() -> Int {\n    a.util.one() + b.util.two() + mid.total()\n}\n",
+        ),
+        ("a/util.aic", SHARED_TAIL_A_UTIL),
+        ("b/util.aic", SHARED_TAIL_B_UTIL),
+        ("c/mid.aic", mid),
+    ]);
+    assert!(
+        !has_errors(&out.diagnostics),
+        "diagnostics={:#?}",
+        out.diagnostics
+    );
+
+    // Unused imports that share a last segment are not an error either.
+    let out = frontend_for_modules(&[
+        (
+            "main.aic",
+            "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    0\n}\n",
+        ),
+        ("a/util.aic", SHARED_TAIL_A_UTIL),
+        ("b/util.aic", SHARED_TAIL_B_UTIL),
+    ]);
+    assert!(
+        !has_errors(&out.diagnostics),
+        "diagnostics={:#?}",
+        out.diagnostics
+    );
+
+    // A one-segment qualifier that is itself an imported module's full
+    // path names that module, not the other import ending in it.
+    let out = frontend_for_modules(&[
+        (
+            "main.aic",
+            "import util;\nimport a.util;\n\nfn main() -> Int {\n    util.same() + a.util.same()\n}\n",
+        ),
+        ("util.aic", "module util;\n\npub fn same() -> Int {\n    100\n}\n"),
+        ("a/util.aic", SHARED_TAIL_A_UTIL),
+    ]);
+    assert!(
+        !has_errors(&out.diagnostics),
+        "diagnostics={:#?}",
+        out.diagnostics
+    );
+}
+
+#[test]
+fn unit_shared_import_alias_reports_e2104_where_used() {
+    let check = |main: &str| {
+        frontend_for_modules(&[
+            ("main.aic", main),
+            ("a/util.aic", SHARED_TAIL_A_UTIL),
+            ("b/util.aic", SHARED_TAIL_B_UTIL),
+        ])
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect::<Vec<_>>()
+    };
+
+    // Only `a.util` declares `one`: the help and the fix name it.
+    let main = "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    util.one()\n}\n";
+    let diags = check(main);
+    assert_eq!(diags.len(), 1, "diagnostics={diags:#?}");
+    let diag = &diags[0];
+    assert_eq!(diag.code, "E2104");
+    assert_eq!(
+        diag.message,
+        "ambiguous module alias 'util': imports 'a.util' and 'b.util' both end in 'util'"
+    );
+    assert_eq!(
+        diag.help,
+        vec!["only 'a.util' declares 'one'; write `a.util.one(...)`".to_string()]
+    );
+    let alias_start = main.find("util.one").expect("call");
+    assert_eq!(diag.spans[0].start, alias_start);
+    assert_eq!(diag.suggested_fixes.len(), 1);
+    let fix = &diag.suggested_fixes[0];
+    assert_eq!(fix.replacement.as_deref(), Some("a.util"));
+    assert_eq!(fix.start, Some(alias_start));
+    assert_eq!(fix.end, Some(alias_start + "util".len()));
+
+    // Both modules declare `same`: no fix, both full paths in the help.
+    let diags = check("import a.util;\nimport b.util;\n\nfn main() -> Int {\n    util.same()\n}\n");
+    assert_eq!(diags.len(), 1, "diagnostics={diags:#?}");
+    assert_eq!(diags[0].code, "E2104");
+    assert!(diags[0].suggested_fixes.is_empty());
+    assert_eq!(
+        diags[0].help,
+        vec!["write the full module path instead of 'util': `a.util.same(...)` or `b.util.same(...)`"
+            .to_string()]
+    );
+
+    // Neither declares the function.
+    let diags =
+        check("import a.util;\nimport b.util;\n\nfn main() -> Int {\n    util.three()\n}\n");
+    assert_eq!(diags.len(), 1, "diagnostics={diags:#?}");
+    assert_eq!(diags[0].code, "E2104");
+    assert!(
+        diags[0].help[0].contains("none of them declares 'three'"),
+        "{diags:#?}"
+    );
+
+    // The alias used as a value is ambiguous too.
+    let diags = check(
+        "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    let f = util.one;\n    0\n}\n",
+    );
+    assert_eq!(diags.len(), 1, "diagnostics={diags:#?}");
+    assert_eq!(diags[0].code, "E2104");
+
+    // A local named like the alias is not an alias use.
+    let diags = check(
+        "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    let util = 3;\n    util + a.util.one()\n}\n",
+    );
+    assert!(diags.is_empty(), "diagnostics={diags:#?}");
+}
+
+#[test]
+fn unit_shared_import_alias_is_reported_in_the_module_that_uses_it() {
+    // `c.mid` imports both `util` modules and uses the short alias; the
+    // entry module imports only `a.util`, so its `util` is not ambiguous.
+    let three_way_c = "module c.util;\n\npub fn same() -> Int {\n    1000\n}\n";
+    let mid = "module c.mid;\nimport a.util;\nimport b.util;\nimport c.util;\n\npub fn total() -> Int {\n    util.same()\n}\n";
+    let out = frontend_for_modules(&[
+        (
+            "main.aic",
+            "import a.util;\nimport c.mid;\n\nfn main() -> Int {\n    util.one() + mid.total()\n}\n",
+        ),
+        ("a/util.aic", SHARED_TAIL_A_UTIL),
+        ("b/util.aic", SHARED_TAIL_B_UTIL),
+        ("c/util.aic", three_way_c),
+        ("c/mid.aic", mid),
+    ]);
+    let errors = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "diagnostics={errors:#?}");
+    assert_eq!(errors[0].code, "E2104");
+    assert_eq!(
+        errors[0].message,
+        "ambiguous module alias 'util': imports 'a.util', 'b.util' and 'c.util' all end in 'util'"
+    );
+    assert!(errors[0].spans[0].file.ends_with("mid.aic"), "{errors:#?}");
+}
+
 #[test]
 fn unit_pub_and_pub_crate_functions_are_cross_module_accessible() {
     let dir = tempdir().expect("tempdir");

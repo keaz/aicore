@@ -1073,3 +1073,40 @@ fn integer_literals_above_int64_max_check_and_build_alike() {
         front.diagnostics
     );
 }
+
+#[test]
+fn imports_sharing_a_last_segment_build_through_full_paths() {
+    // `import a.util; import b.util;` used to fail `aic check` with E2104
+    // at the imports, whatever the calls were. Full-path calls now check
+    // and build, also when both modules declare a function of the same
+    // name and when the shared tail is a std module's (`std.vec`).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let files = [
+        (
+            "main.aic",
+            "import std.vec;\nimport app.vec;\nimport a.util;\nimport b.util;\n\nfn main() -> Int {\n    let v: Vec[Int] = std.vec.new_vec();\n    let w = std.vec.push(v, a.util.same());\n    std.vec.vec_len(w) + app.vec.extra() + b.util.same()\n}\n",
+        ),
+        ("a/util.aic", "module a.util;\n\npub fn same() -> Int {\n    1\n}\n"),
+        ("b/util.aic", "module b.util;\n\npub fn same() -> Int {\n    2\n}\n"),
+        ("app/vec.aic", "module app.vec;\n\npub fn extra() -> Int {\n    39\n}\n"),
+    ];
+    for (path, text) in files {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        fs::write(&file, text).expect("write module");
+    }
+    let path = dir.path().join("main.aic");
+    let front = run_frontend(&path).expect("frontend");
+    assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
+    assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
+
+    // The short alias stays an error in `aic check`, so it never reaches
+    // code generation.
+    fs::write(
+        &path,
+        "import a.util;\nimport b.util;\n\nfn main() -> Int {\n    util.same()\n}\n",
+    )
+    .expect("write main");
+    let front = run_frontend(&path).expect("frontend");
+    assert_eq!(error_codes(&front), vec!["E2104".to_string()]);
+}

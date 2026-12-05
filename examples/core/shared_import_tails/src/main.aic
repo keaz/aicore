@@ -1,0 +1,17 @@
+module shared_tails.main;
+
+import geometry.util;
+import report;
+import std.io;
+import text.util;
+
+// `geometry.util` and `text.util` both end in `util`. Importing both is
+// fine; each call names its module by the full path. The short alias
+// `util` would be ambiguous (E2104, see `main_invalid.aic`).
+fn main() -> Int effects { io } capabilities { io } {
+    let doubled = geometry.util.scale(5);
+    let bumped = text.util.scale(5);
+    let total = report.summary(4, 5);
+    print_int(doubled + bumped + total);
+    0
+}

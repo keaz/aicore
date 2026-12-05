@@ -1,0 +1,11 @@
+module shared_tails.main_invalid;
+
+import geometry.util;
+import text.util;
+
+// Both imports end in `util`, so the short alias names neither module and
+// `aic check` reports E2104 here. Only `geometry.util` declares `area`, so
+// the diagnostic's fix rewrites the call to `geometry.util.area(2, 3)`.
+fn main() -> Int {
+    util.area(2, 3)
+}

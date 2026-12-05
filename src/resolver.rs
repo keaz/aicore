@@ -791,21 +791,6 @@ pub fn resolve_with_package_context(
             visible_functions.extend(names.iter().cloned());
         }
     }
-    for alias in &ambiguous_import_aliases {
-        diagnostics.push(
-            Diagnostic::error(
-                "E2104",
-                format!(
-                    "ambiguous import alias '{}': multiple imports share this tail segment",
-                    alias
-                ),
-                file,
-                program.span,
-            )
-            .with_help("use fully-qualified module prefixes in call sites"),
-        );
-    }
-
     for module_name in module_functions.keys() {
         module_imports_map.entry(module_name.clone()).or_default();
         module_import_aliases
@@ -1081,9 +1066,11 @@ fn method_name_key(name: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use crate::{ir_builder::build, parser::parse};
 
-    use super::resolve;
+    use super::{resolve, resolve_with_item_modules_and_imports};
 
     #[test]
     fn resolves_top_level_symbols() {
@@ -1156,5 +1143,50 @@ mod tests {
         let ir = build(&program.expect("program"));
         let (_res, diags) = resolve(&ir, "test.aic");
         assert!(diags.iter().any(|d| d.code == "E1105"));
+    }
+
+    #[test]
+    fn imports_sharing_a_last_segment_are_not_a_diagnostic() {
+        // The checker reports E2104 only where the shared alias is used.
+        let src = "import a.util;\nimport b.util;\nimport c.other;\nfn main() -> Int { 0 }";
+        let (program, d) = parse(src, "test.aic");
+        assert!(d.is_empty(), "diags={d:#?}");
+        let ir = build(&program.expect("program"));
+        let (res, diags) = resolve(&ir, "test.aic");
+        assert!(diags.is_empty(), "diags={diags:#?}");
+        assert!(res.ambiguous_import_aliases.contains("util"));
+        assert!(!res.import_aliases.contains_key("util"));
+        assert_eq!(
+            res.import_aliases.get("other").map(String::as_str),
+            Some("c.other")
+        );
+        assert!(res.imports.contains("a.util") && res.imports.contains("b.util"));
+    }
+
+    #[test]
+    fn shared_last_segment_is_tracked_per_module() {
+        // `c.mid` imports both `util` modules; the entry module only one.
+        let src = "import a.util;\nfn main() -> Int { 0 }";
+        let (program, d) = parse(src, "test.aic");
+        assert!(d.is_empty(), "diags={d:#?}");
+        let ir = build(&program.expect("program"));
+        let module_imports = BTreeMap::from([
+            ("<root>".to_string(), BTreeSet::from(["a.util".to_string()])),
+            (
+                "c.mid".to_string(),
+                BTreeSet::from(["a.util".to_string(), "b.util".to_string()]),
+            ),
+        ]);
+        let (res, diags) =
+            resolve_with_item_modules_and_imports(&ir, "test.aic", None, Some(&module_imports));
+        assert!(diags.is_empty(), "diags={diags:#?}");
+        assert_eq!(
+            res.import_aliases.get("util").map(String::as_str),
+            Some("a.util")
+        );
+        assert!(res.ambiguous_import_aliases.is_empty());
+        assert!(res.module_ambiguous_import_aliases["c.mid"].contains("util"));
+        assert!(!res.module_import_aliases["c.mid"].contains_key("util"));
+        assert!(res.module_ambiguous_import_aliases["<root>"].is_empty());
     }
 }

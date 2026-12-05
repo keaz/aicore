@@ -1,0 +1,9 @@
+module report;
+
+import geometry.util;
+import text.util;
+
+// Any module can import both `util` modules, not only the entry module.
+pub fn summary(width: Int, height: Int) -> Int {
+    geometry.util.area(width, height) + text.util.padding(10, width)
+}

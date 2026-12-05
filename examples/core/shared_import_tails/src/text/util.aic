@@ -1,0 +1,16 @@
+module text.util;
+
+// Text layout helpers. `scale` has the same name as in `geometry.util`;
+// a full-path call reaches this module's function.
+
+pub fn padding(width: Int, used: Int) -> Int {
+    if used >= width {
+        0
+    } else {
+        width - used
+    }
+}
+
+pub fn scale(value: Int) -> Int {
+    value + 1
+}

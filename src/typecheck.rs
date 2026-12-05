@@ -7892,6 +7892,19 @@ impl<'a> Checker<'a> {
                 let resolved_name = if qualified {
                     let qualifier = &call_path[..call_path.len() - 1];
                     let Some(module) = self.resolve_qualifier_module(qualifier) else {
+                        if let [alias] = qualifier {
+                            let modules = self.ambiguous_alias_modules(alias);
+                            if !modules.is_empty() {
+                                let diagnostic = self.ambiguous_module_alias_diagnostic(
+                                    alias,
+                                    &modules,
+                                    Some(&name),
+                                    callee.span,
+                                );
+                                self.diagnostics.push(diagnostic);
+                                return "<?>".to_string();
+                            }
+                        }
                         self.diagnostics.push(
                             Diagnostic::error(
                                 "E2102",
@@ -10269,6 +10282,18 @@ impl<'a> Checker<'a> {
                 format!("{}[{}]", name, applied.join(", "))
             }
             ir::ExprKind::FieldAccess { base, field } => {
+                if let ir::ExprKind::Var(alias) = &base.kind {
+                    if !locals.contains_key(alias) && !self.const_types.contains_key(alias) {
+                        let modules = self.ambiguous_alias_modules(alias);
+                        if !modules.is_empty() {
+                            let diagnostic = self.ambiguous_module_alias_diagnostic(
+                                alias, &modules, None, base.span,
+                            );
+                            self.diagnostics.push(diagnostic);
+                            return "<?>".to_string();
+                        }
+                    }
+                }
                 let base_ty = self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
                 self.field_projection_type(&base_ty, field, expr.span)
             }
@@ -10585,26 +10610,26 @@ impl<'a> Checker<'a> {
         ret_ty
     }
 
+    /// The module a call qualifier names: the import whose last segment is
+    /// a one-segment qualifier (`util` for `import a.util;`), else the
+    /// module whose full path is the qualifier (`a.util`, or `util` for
+    /// `import util;`). A last segment that several imports share names
+    /// none of them; only the full paths resolve, and
+    /// `ambiguous_alias_modules` lists the candidates.
     fn resolve_qualifier_module(&self, qualifier: &[String]) -> Option<String> {
         if qualifier.is_empty() {
             return None;
         }
 
-        if qualifier.len() == 1 {
-            let alias = &qualifier[0];
-            let alias_is_ambiguous = self
-                .ambiguous_aliases_for_current_module()
-                .map(|set| set.contains(alias))
-                .unwrap_or_else(|| self.resolution.ambiguous_import_aliases.contains(alias));
-            if alias_is_ambiguous {
-                return None;
-            }
-            if let Some(module) = self
-                .module_aliases_for_current_module()
-                .and_then(|aliases| aliases.get(alias))
-                .or_else(|| self.resolution.import_aliases.get(alias))
-            {
-                return Some(module.clone());
+        if let [alias] = qualifier {
+            if !self.alias_is_ambiguous(alias) {
+                if let Some(module) = self
+                    .module_aliases_for_current_module()
+                    .and_then(|aliases| aliases.get(alias))
+                    .or_else(|| self.resolution.import_aliases.get(alias))
+                {
+                    return Some(module.clone());
+                }
             }
         }
 
@@ -10614,6 +10639,105 @@ impl<'a> Checker<'a> {
         }
 
         None
+    }
+
+    /// Whether two or more imports of the current module end in `alias`.
+    fn alias_is_ambiguous(&self, alias: &str) -> bool {
+        self.ambiguous_aliases_for_current_module()
+            .map(|set| set.contains(alias))
+            .unwrap_or_else(|| self.resolution.ambiguous_import_aliases.contains(alias))
+    }
+
+    /// The imports of the current module whose last segment is `alias`, in
+    /// sorted order, when two or more share it; empty otherwise.
+    fn ambiguous_alias_modules(&self, alias: &str) -> Vec<String> {
+        if !self.alias_is_ambiguous(alias) {
+            return Vec::new();
+        }
+        self.imports_for_current_module()
+            .iter()
+            .filter(|import| import.rsplit('.').next() == Some(alias))
+            .cloned()
+            .collect()
+    }
+
+    /// E2104 for a short module alias (`util`) that several imports of the
+    /// current module end in (`a.util`, `b.util`). `member` is the function
+    /// called through the alias. When exactly one of the modules declares
+    /// it, the help names that module's full path and a fix writes it in.
+    fn ambiguous_module_alias_diagnostic(
+        &self,
+        alias: &str,
+        modules: &[String],
+        member: Option<&str>,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        let quoted = modules
+            .iter()
+            .map(|module| format!("'{module}'"))
+            .collect::<Vec<_>>();
+        let listed = match quoted.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {}", rest.join(", "), last),
+            _ => quoted.join(""),
+        };
+        let quantifier = if modules.len() == 2 { "both" } else { "all" };
+        let diag = Diagnostic::error(
+            "E2104",
+            format!(
+                "ambiguous module alias '{alias}': imports {listed} {quantifier} end in '{alias}'"
+            ),
+            self.file,
+            span,
+        );
+        let module_paths = modules
+            .iter()
+            .map(|module| format!("`{module}`"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let Some(member) = member else {
+            return diag.with_help(format!(
+                "write the full module path instead of '{alias}' ({module_paths})"
+            ));
+        };
+        let declaring = modules
+            .iter()
+            .filter(|module| {
+                self.resolution
+                    .module_functions
+                    .get(*module)
+                    .is_some_and(|names| names.contains(member))
+            })
+            .collect::<Vec<_>>();
+        match declaring.as_slice() {
+            [] => diag.with_help(format!(
+                "write the full module path instead of '{alias}' ({module_paths}); \
+                 none of them declares '{member}'"
+            )),
+            [module] => {
+                let diag = diag.with_help(format!(
+                    "only '{module}' declares '{member}'; write `{module}.{member}(...)`"
+                ));
+                match self.identifier_range_in(span, alias, false) {
+                    Some((start, end)) => diag.with_fix(SuggestedFix {
+                        message: format!("replace '{alias}' with '{module}'"),
+                        replacement: Some((*module).clone()),
+                        start: Some(start),
+                        end: Some(end),
+                    }),
+                    None => diag,
+                }
+            }
+            _ => {
+                let paths = declaring
+                    .iter()
+                    .map(|module| format!("`{module}.{member}(...)`"))
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                diag.with_help(format!(
+                    "write the full module path instead of '{alias}': {paths}"
+                ))
+            }
+        }
     }
 
     fn is_module_qualified_callee(
@@ -10631,7 +10755,10 @@ impl<'a> Checker<'a> {
         if qualifier.len() == 1 && locals.contains_key(&qualifier[0]) {
             return false;
         }
+        // A shared alias is still a module qualifier, so that the call
+        // reports E2104 rather than a method call on an unknown local.
         self.resolve_qualifier_module(qualifier).is_some()
+            || matches!(qualifier, [alias] if self.alias_is_ambiguous(alias))
     }
 
     #[allow(clippy::too_many_arguments)]

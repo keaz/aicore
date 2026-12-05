@@ -16533,6 +16533,52 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_imports_sharing_a_last_segment_call_each_module_by_full_path() {
+    // `a.util` and `b.util` both end in `util` and both declare `same`.
+    // Full-path calls reach their own module, from the entry module and
+    // from `c.mid`, which imports both; `util` (the full path of module
+    // `util`) names that module, not `a.util`.
+    let src = r#"import std.io;
+import a.util;
+import b.util;
+import c.mid;
+import util;
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(a.util.same());
+    print_int(b.util.same());
+    print_int(a.util.one() + b.util.two());
+    print_int(mid.total());
+    print_int(util.same());
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_modules(
+        src,
+        &[
+            (
+                "a/util.aic",
+                "module a.util;\n\npub fn one() -> Int {\n    1\n}\n\npub fn same() -> Int {\n    10\n}\n",
+            ),
+            (
+                "b/util.aic",
+                "module b.util;\n\npub fn two() -> Int {\n    2\n}\n\npub fn same() -> Int {\n    30\n}\n",
+            ),
+            (
+                "c/mid.aic",
+                "module c.mid;\nimport a.util;\nimport b.util;\n\npub fn total() -> Int {\n    a.util.same() * 100 + b.util.same()\n}\n",
+            ),
+            (
+                "util.aic",
+                "module util;\n\npub fn same() -> Int {\n    7\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "10\n30\n3\n1030\n7\n");
+}
+
+#[test]
 fn exec_same_named_methods_on_different_types_reach_their_own_type() {
     let src = r#"import std.io;
 

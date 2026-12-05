@@ -1,0 +1,12 @@
+module geometry.util;
+
+// Geometry helpers. `text.util` also ends in `util`, so a module that
+// imports both calls these by their full path: `geometry.util.area(...)`.
+
+pub fn area(width: Int, height: Int) -> Int {
+    width * height
+}
+
+pub fn scale(value: Int) -> Int {
+    value * 2
+}

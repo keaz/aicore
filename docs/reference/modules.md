@@ -12,7 +12,7 @@ import_decl      = "import" module_path ";" ;
 module_path      = ident ("." ident)* ;
 
 qualified_call   = module_ref "." ident "(" arg_list? ")" ;
-module_ref       = module_path | ident ;   (* the full path `util.math`, or its last segment `math` *)
+module_ref       = module_path | ident ;   (* the full path `util.math`, or its last segment `math` when no other import ends in it *)
 unqualified_call = ident "(" arg_list? ")" ;
 visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `struct`, `enum`, `trait`, `impl` *)
 ```
@@ -67,7 +67,12 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   If more than one candidate remains at the winning level (for example two imported user modules both define `size`, or `std.vec` and `std.map` both provide `get` and the program defines none), the call is ambiguous (`E2104`); qualify it as `module.name(...)`. The same order applies to a function used as a value (`apply(count, 1)`). Code generation lowers the call to the function the checker picked, with that function's own signature, so a user `first(v: Vec[Int]) -> Int` next to std `first[T](v: Vec[T]) -> Option[T]` builds and runs the user function; this holds when both functions are generic too.
 - Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body.
 - Unqualified callable names become diagnostics when ambiguous across imported modules (`E2104`).
-- Two imports with the same last segment (`import a.util; import b.util;`) are rejected with `E2104` at the import, even when every call uses the full path (`a.util.f()`). Rename one of the modules.
+- Imports that share a last segment: a module can import two modules whose paths end in the same segment (`import a.util; import b.util;`, or a user `app.vec` next to `std.vec`). The imports themselves are not an error, even when nothing from either module is used.
+  - Call each module by its full path: `a.util.one() + b.util.two()`. This also holds when both modules declare a function of the same name; `a.util.same()` and `b.util.same()` reach their own module in `aic check` and `aic build`.
+  - The short alias `util` names neither module. Using it (`util.one()`, or `util.one` as a value) is `E2104` at that use, for example ``ambiguous module alias 'util': imports 'a.util' and 'b.util' both end in 'util'``. When exactly one of the modules declares the called function, the help names it (``only 'a.util' declares 'one'; write `a.util.one(...)` ``) and the diagnostic carries a fix that replaces `util` with `a.util`. Otherwise the help lists the full paths to choose from.
+  - Ambiguity is per module: only the imports of the module that uses the alias count. If `c.mid` imports both `util` modules and the entry module imports only `a.util`, `util.one()` works in the entry module and is `E2104` in `c.mid`.
+  - A one-segment qualifier that is itself the full path of an imported module names that module: with `import util; import a.util;`, `util.f()` calls module `util` and `a.util.f()` calls `a.util`.
+  - A local binding with the alias's name shadows it (`let util = 3; util + 1` is a local).
 
 ## Example
 
@@ -92,6 +97,18 @@ fn main() -> Int {
 
 `main` returns `0`. Calling `math.helper(1)` from `src/main.aic` is `E2102`, because `helper` is not `pub`.
 
+Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `src/main_invalid.aic` shows the `E2104` for the short alias:
+
+```aic fragment
+// src/main.aic
+import geometry.util;
+import text.util;
+
+fn main() -> Int {
+    geometry.util.scale(5) + text.util.scale(5)   // `util.scale(5)` is E2104
+}
+```
+
 An import that no file provides is `E2100`:
 
 ```aic error=E2100
@@ -106,6 +123,6 @@ fn main() -> Int { 0 }
 - `E2101`: non-entry module missing `module` declaration
 - `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
-- `E2104`: ambiguous import alias, callable, or enum variant
+- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, or an enum variant
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
