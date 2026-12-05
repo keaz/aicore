@@ -4681,24 +4681,14 @@ impl<'a> Generator<'a> {
         expected_ty.filter(|ty| is_integral_type(ty)).cloned()
     }
 
-    fn int_literal_llvm_repr(&self, expr: &ir::Expr, fallback: i64) -> String {
-        expr.int_literal_metadata()
-            .and_then(|meta| parse_raw_int_literal_magnitude(&meta.raw_literal_text))
-            .map(|magnitude| magnitude.to_string())
-            .unwrap_or_else(|| fallback.to_string())
-    }
-
     /// The constant for `-literal` on the signed type `ty`, when the negated
     /// literal is within the type's range. A negated literal is a constant,
     /// so `-128i8` is `Int8`'s minimum even though `128i8` alone does not fit.
     fn negated_int_literal_repr(&self, inner: &ir::Expr, ty: &LType) -> Option<String> {
-        let ir::ExprKind::Int(value, _) = &inner.kind else {
+        let ir::ExprKind::Int(magnitude, _) = &inner.kind else {
             return None;
         };
-        let magnitude = match inner.int_literal_metadata() {
-            Some(meta) => parse_raw_int_literal_magnitude(&meta.raw_literal_text)?,
-            None => u128::try_from(*value).ok()?,
-        };
+        let magnitude = *magnitude;
         let bits = integer_width_bits(ty)?;
         // The magnitude of a signed type's minimum is 2^(bits - 1).
         if magnitude > 1u128 << (bits - 1) {
@@ -4785,9 +4775,11 @@ impl<'a> Generator<'a> {
                 let literal_ty = self
                     .int_literal_type_hint(expr, expected_ty)
                     .unwrap_or(LType::Int);
+                // The literal holds its exact value; LLVM reads an unsigned
+                // constant such as `i64 18446744073709551615` as its bits.
                 Some(Value {
                     ty: literal_ty,
-                    repr: Some(self.int_literal_llvm_repr(expr, *v)),
+                    repr: Some(v.to_string()),
                 })
             }
             ir::ExprKind::Float(v, ..) => {
@@ -8835,8 +8827,4 @@ fn type_nesting_depth(ty: &str) -> usize {
         }
     }
     max
-}
-
-pub(super) fn parse_raw_int_literal_magnitude(text: &str) -> Option<u128> {
-    crate::lexer::parse_int_literal_text(text)
 }

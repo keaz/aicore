@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub const CURRENT_IR_SCHEMA_VERSION: u32 = 1;
 pub use crate::ast::{
     FloatLiteralKind, FloatLiteralMetadata, FloatLiteralSuffix, FloatLiteralWidth, IntLiteralKind,
-    IntLiteralMetadata, IntLiteralSignedness, IntLiteralSuffix, IntLiteralWidth,
+    IntLiteralMetadata, IntLiteralSignedness, IntLiteralSuffix, IntLiteralWidth, IntPatternValue,
 };
 
 pub fn canonical_primitive_type_name(name: &str) -> &str {
@@ -480,9 +480,13 @@ impl Expr {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ExprKind {
-    /// Integer literal; the metadata is present when the literal has a
-    /// type suffix such as `65u8`.
-    Int(i64, Option<Box<IntLiteralMetadata>>),
+    /// Integer literal: its exact magnitude as written (a `-` before it is
+    /// a separate `Unary` negation) and, when the literal has a type suffix
+    /// such as `65u8`, the suffix metadata.
+    Int(
+        #[serde(with = "crate::ast::int_literal_value_serde")] u128,
+        Option<Box<IntLiteralMetadata>>,
+    ),
     /// Float literal; the metadata is present for `f32`/`f64` suffixes.
     Float(f64, Option<Box<FloatLiteralMetadata>>),
     Bool(bool),
@@ -617,7 +621,9 @@ pub struct StructPatternField {
 pub enum PatternKind {
     Wildcard,
     Var(String),
-    Int(i64, Option<Box<IntLiteralMetadata>>),
+    /// Integer literal pattern; a `-` before the literal is part of the
+    /// value (`-128i8`).
+    Int(IntPatternValue, Option<Box<IntLiteralMetadata>>),
     Bool(bool),
     Char(char),
     String(String),

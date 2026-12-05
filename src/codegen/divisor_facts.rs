@@ -106,7 +106,7 @@ pub(crate) fn divisor_fact(expr: &ir::Expr, params: &BTreeMap<String, DivisorFac
 pub(crate) fn plain_int_literal(expr: &ir::Expr) -> Option<i128> {
     match &expr.kind {
         ir::ExprKind::Int(value, ..) if expr.int_literal_metadata().is_none() => {
-            Some(*value as i128)
+            i128::try_from(*value).ok()
         }
         ir::ExprKind::Unary {
             op: UnaryOp::Neg,

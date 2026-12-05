@@ -224,11 +224,9 @@ pub fn eval_expr(
 ) -> Result<Option<ConstValue>, ConstEvalError> {
     let value = match &expr.kind {
         ir::ExprKind::Int(value, meta) => {
-            let exact = match meta {
-                Some(meta) => crate::lexer::parse_int_literal_text(&meta.raw_literal_text)
-                    .and_then(|v| i128::try_from(v).ok()),
-                None => Some(*value as i128),
-            };
+            // The literal holds its exact value; only `UInt128` values above
+            // `i128::MAX` do not fit the evaluator's `i128`.
+            let exact = i128::try_from(*value).ok();
             let kind = meta.as_deref().map(|meta| literal_suffix_kind(meta.kind));
             let Some(exact) = exact else {
                 return Err(ConstEvalError {
@@ -258,6 +256,12 @@ pub fn eval_expr(
                 })
             }
         },
+        ir::ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } if matches!(inner.kind, ir::ExprKind::Int(..)) => {
+            eval_negated_literal(inner, expected, expr.span)?
+        }
         ir::ExprKind::Unary { op, expr: inner } => {
             let Some(value) = eval_expr(inner, expected, lookup)? else {
                 return Ok(None);
@@ -282,6 +286,33 @@ pub fn eval_expr(
         }
     };
     Ok(Some(value))
+}
+
+/// `-literal`, a constant whose magnitude may be one past its kind's
+/// maximum: `-128i8`, `-9223372036854775808` (`Int`'s minimum) and
+/// `-170141183460469231731687303715884105728i128`.
+fn eval_negated_literal(
+    literal: &ir::Expr,
+    expected: Option<IntKind>,
+    span: Span,
+) -> Result<ConstValue, ConstEvalError> {
+    let ir::ExprKind::Int(magnitude, meta) = &literal.kind else {
+        return Err(ConstEvalError {
+            kind: ConstEvalErrorKind::UnsupportedExpr(expr_form_name(&literal.kind)),
+            span,
+        });
+    };
+    let kind = meta.as_deref().map(|meta| literal_suffix_kind(meta.kind));
+    let kind_for_check = kind.or(expected).unwrap_or(IntKind::INT);
+    match 0i128.checked_sub_unsigned(*magnitude) {
+        Some(value) if kind_for_check.contains(value) => Ok(ConstValue::Int { value, kind }),
+        _ => Err(ConstEvalError {
+            kind: ConstEvalErrorKind::Overflow {
+                kind: kind_for_check,
+            },
+            span,
+        }),
+    }
 }
 
 /// Outcome of [`literal_binary_overflow`].
@@ -334,10 +365,7 @@ enum LiteralFail {
 
 fn literal_magnitude(expr: &ir::Expr) -> Option<u128> {
     match &expr.kind {
-        ir::ExprKind::Int(value, meta) => match meta {
-            Some(meta) => crate::lexer::parse_int_literal_text(&meta.raw_literal_text),
-            None => u128::try_from(*value).ok(),
-        },
+        ir::ExprKind::Int(value, _) => Some(*value),
         _ => None,
     }
 }
@@ -733,8 +761,16 @@ mod tests {
         }
     }
 
-    fn int(v: i64) -> Expr {
+    fn int(v: u128) -> Expr {
         expr(ExprKind::Int(v, None))
+    }
+
+    /// `-magnitude`, as the parser builds a negative literal.
+    fn neg(magnitude: u128) -> Expr {
+        expr(ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: Box::new(int(magnitude)),
+        })
     }
 
     fn bin(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
@@ -766,6 +802,37 @@ mod tests {
             Ok(ConstValue::Int { value, .. }) => value,
             other => panic!("expected an integer, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn negated_literals_reach_each_signed_minimum() {
+        // #516: `-literal` is a constant whose magnitude may be one past the
+        // kind's maximum.
+        let int128 = IntKind {
+            signed: true,
+            bits: 128,
+        };
+        assert_eq!(
+            int_value(eval(&neg(1 << 63), Some(IntKind::INT))),
+            i128::from(i64::MIN)
+        );
+        assert_eq!(int_value(eval(&neg(1 << 127), Some(int128))), i128::MIN);
+        assert_eq!(
+            eval(&neg((1 << 63) + 1), Some(IntKind::INT)),
+            Err(ConstEvalErrorKind::Overflow { kind: IntKind::INT })
+        );
+        assert_eq!(
+            eval(&neg(1), Some(U8)),
+            Err(ConstEvalErrorKind::Overflow { kind: U8 })
+        );
+        let u64_kind = IntKind {
+            signed: false,
+            bits: 64,
+        };
+        assert_eq!(
+            int_value(eval(&int(u128::from(u64::MAX)), Some(u64_kind))),
+            i128::from(u64::MAX)
+        );
     }
 
     #[test]
@@ -803,7 +870,7 @@ mod tests {
             Err(ConstEvalErrorKind::Overflow { kind: U8 })
         );
         assert_eq!(
-            eval(&bin(BinOp::Div, int(i64::MIN), int(-1)), None),
+            eval(&bin(BinOp::Div, neg(1 << 63), neg(1)), None),
             Err(ConstEvalErrorKind::Overflow { kind: IntKind::INT })
         );
         assert_eq!(
@@ -814,8 +881,8 @@ mod tests {
             eval(&bin(BinOp::Mod, int(1), int(0)), None),
             Err(ConstEvalErrorKind::ModuloByZero)
         );
-        assert_eq!(int_value(eval(&bin(BinOp::Mod, int(-7), int(2)), None)), -1);
-        assert_eq!(int_value(eval(&bin(BinOp::Div, int(-7), int(2)), None)), -3);
+        assert_eq!(int_value(eval(&bin(BinOp::Mod, neg(7), int(2)), None)), -1);
+        assert_eq!(int_value(eval(&bin(BinOp::Div, neg(7), int(2)), None)), -3);
     }
 
     #[test]
@@ -831,9 +898,9 @@ mod tests {
                 kind: I8
             })
         );
-        assert_eq!(int_value(eval(&bin(BinOp::Shr, int(-8), int(1)), None)), -4);
+        assert_eq!(int_value(eval(&bin(BinOp::Shr, neg(8), int(1)), None)), -4);
         assert_eq!(
-            int_value(eval(&bin(BinOp::Ushr, int(-1), int(60)), None)),
+            int_value(eval(&bin(BinOp::Ushr, neg(1), int(60)), None)),
             15
         );
         assert_eq!(

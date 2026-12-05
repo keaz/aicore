@@ -1962,7 +1962,9 @@ fn access_path(expr: &Expr) -> Option<Vec<String>> {
 
 fn literal_value(expr: &Expr) -> Option<LiteralValue> {
     match &expr.kind {
-        ExprKind::Int(value, ..) => Some(LiteralValue::Int(*value)),
+        // Synthesized values are `Int`s; a literal outside `Int`'s range
+        // gives no value to derive one from.
+        ExprKind::Int(value, ..) => i64::try_from(*value).ok().map(LiteralValue::Int),
         ExprKind::Float(value, ..) => Some(LiteralValue::Float(*value)),
         ExprKind::Bool(value) => Some(LiteralValue::Bool(*value)),
         ExprKind::Char(value) => Some(LiteralValue::Char(*value)),

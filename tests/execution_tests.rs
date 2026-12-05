@@ -20710,6 +20710,108 @@ fn main() -> Int {
 }
 
 #[test]
+fn exec_integer_literals_above_int64_max_print_their_exact_values() {
+    // #516: `UInt64` / `USize` maximum and `Int64` minimum literals, in every
+    // position a literal takes its type from: annotations, suffixes, consts,
+    // field defaults, arguments, returns, patterns and contracts.
+    let source = r#"
+import std.io;
+
+const U64_MAX: UInt64 = 18446744073709551615;
+const INT_MIN: Int = -9223372036854775808;
+
+struct Limits {
+    top: USize = 18446744073709551615,
+    low: Int64 = -9223372036854775808i64,
+}
+
+fn usize_max() -> USize {
+    18446744073709551615
+}
+
+fn classify(x: UInt64) -> Int {
+    match x {
+        18446744073709551615 => 2,
+        9223372036854775808..=18446744073709551614 => 1,
+        _ => 0,
+    }
+}
+
+fn is_min(x: Int) -> Bool {
+    match x {
+        -9223372036854775808 => true,
+        _ => false,
+    }
+}
+
+fn halve(x: UInt64) -> UInt64 requires x >= 9223372036854775808 {
+    x / 2
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let a: UInt64 = 18446744073709551615u64;
+    let b: USize = 9223372036854775808;
+    let c: UInt = 0xFFFF_FFFF_FFFF_FFFF;
+    let d = -9223372036854775808i64;
+    let e: Int = -9223372036854775808;
+    let wide: UInt128 = 340282366920938463463374607431768211455;
+    let narrow: Int128 = -170141183460469231731687303715884105728;
+    let limits = Limits {};
+    let top = limits.top;
+    let low = limits.low;
+    println_str(f"{a} {b} {c}");
+    println_str(f"{d} {e}");
+    println_str(f"{U64_MAX} {INT_MIN} {top} {low} {usize_max()}");
+    println_str(f"{wide} {narrow}");
+    let below: UInt64 = 18446744073709551615 - 1;
+    let wrapped: UInt64 = 18446744073709551615u64.wrapping_add(1);
+    let half = halve(18446744073709551615);
+    println_str(f"{below} {wrapped} {half}");
+    let kinds = classify(18446744073709551615) * 100 + classify(9223372036854775808) * 10 + classify(7);
+    let mins = if is_min(-9223372036854775808) && !is_min(-9223372036854775807) { 1 } else { 0 };
+    println_str(f"{kinds} {mins}");
+    let wider: UInt128 = 18446744073709551615;
+    println_str(f"{wider + 1}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(
+        stdout,
+        "18446744073709551615 9223372036854775808 18446744073709551615\n\
+         -9223372036854775808 -9223372036854775808\n\
+         18446744073709551615 -9223372036854775808 18446744073709551615 -9223372036854775808 18446744073709551615\n\
+         340282366920938463463374607431768211455 -170141183460469231731687303715884105728\n\
+         18446744073709551614 0 9223372036854775807\n\
+         210 1\n\
+         18446744073709551616\n"
+    );
+}
+
+#[test]
+fn exec_contract_with_literal_above_int64_max_is_checked_at_run_time() {
+    // The verifier reasons in `Int`, so a clause with a wider literal stays a
+    // run-time check, and that check compares the exact unsigned value.
+    let source = r#"
+fn halve(x: UInt64) -> UInt64 requires x >= 9223372036854775808 {
+    x / 2
+}
+
+fn main() -> Int {
+    let h = halve(9223372036854775807);
+    0
+}
+"#;
+    let (code, _stdout, stderr) = compile_and_run(source);
+    assert_ne!(code, 0, "stderr={stderr}");
+    assert!(
+        stderr.contains("contract_violation{kind:requires,owner:halve}"),
+        "stderr={stderr}"
+    );
+}
+
+#[test]
 fn exec_size_integer_family_runtime_and_uint_alias_behavior() {
     let src = r#"
 import std.io;

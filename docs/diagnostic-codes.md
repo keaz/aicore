@@ -45,7 +45,7 @@ Codes that are registered but not reported by the Rust compiler:
 
 Recent core-language additions:
 
-- `E0004`: malformed integer literal (`0x` with no digits, or a value out of `i64` range without an `i128`/`u128` suffix).
+- `E0004`: integer literal above `UInt128`'s maximum, which no integer type holds, or an integer attribute argument outside `Int`'s range. A literal outside its own type (`9223372036854775808` where an `Int` is expected, `256u8`) is `E1204`.
 - `E0005`: unsupported escape sequence or malformed `\u{...}` escape in a string, char or template literal.
 - `E0006`: string, char or template literal not closed before the end of the line or file.
 - `E0007`: float literal text that does not convert to `f64`. Unreachable from source: the lexer only collects text Rust always parses.

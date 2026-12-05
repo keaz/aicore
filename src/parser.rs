@@ -2,7 +2,9 @@ use std::cell::Cell;
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, SuggestedFix};
-use crate::lexer::{lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, Token, TokenKind};
+use crate::lexer::{
+    lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
+};
 use crate::span::Span;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
@@ -854,6 +856,42 @@ impl<'a> Parser<'a> {
         attrs
     }
 
+    /// The `Int` value of an integer attribute argument, `-` included.
+    /// Attribute arguments are `Int`s, so a value outside `Int`'s range is
+    /// `E0004`.
+    fn attribute_int_value(
+        &mut self,
+        negative: bool,
+        literal: &IntLiteralToken,
+        span: Span,
+    ) -> Option<i64> {
+        let value = if negative {
+            u64::try_from(literal.value)
+                .ok()
+                .and_then(|magnitude| 0i64.checked_sub_unsigned(magnitude))
+        } else {
+            i64::try_from(literal.value).ok()
+        };
+        if value.is_none() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0004",
+                    format!(
+                        "integer literal '{}{}' is out of range for an attribute argument (expected {}..={})",
+                        if negative { "-" } else { "" },
+                        literal.raw_text,
+                        i64::MIN,
+                        i64::MAX
+                    ),
+                    self.file,
+                    span,
+                )
+                .with_help("attribute arguments are `Int` values"),
+            );
+        }
+        value
+    }
+
     fn parse_attribute_value(&mut self) -> Option<AttributeValue> {
         let token = self.current().clone();
         match token.kind {
@@ -866,8 +904,9 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Int(value) => {
                 self.bump();
+                let value = self.attribute_int_value(false, &value, token.span)?;
                 Some(AttributeValue {
-                    kind: AttributeValueKind::Int(value.value),
+                    kind: AttributeValueKind::Int(value),
                     span: token.span,
                 })
             }
@@ -878,9 +917,11 @@ impl<'a> Parser<'a> {
                 match next.kind {
                     TokenKind::Int(value) => {
                         self.bump();
+                        let span = Span::new(start, next.span.end);
+                        let value = self.attribute_int_value(true, &value, span)?;
                         Some(AttributeValue {
-                            kind: AttributeValueKind::Int(0 - value.value),
-                            span: Span::new(start, next.span.end),
+                            kind: AttributeValueKind::Int(value),
+                            span,
                         })
                     }
                     _ => {
@@ -3089,7 +3130,7 @@ impl<'a> Parser<'a> {
                             span: token.span,
                         });
                     }
-                    TokenKind::Int(literal) if literal.value >= 0 && literal.suffix.is_none() => {
+                    TokenKind::Int(literal) if literal.suffix.is_none() => {
                         self.bump();
                         path.push(PlaceProjection::Field {
                             name: literal.value.to_string(),
@@ -3793,7 +3834,7 @@ impl<'a> Parser<'a> {
                         self.bump();
                         (name, span)
                     }
-                    TokenKind::Int(literal) if literal.value >= 0 && literal.suffix.is_none() => {
+                    TokenKind::Int(literal) if literal.suffix.is_none() => {
                         let span = self.current_span();
                         self.bump();
                         (literal.value.to_string(), span)
@@ -4904,7 +4945,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn make_int_expr(&self, value: i64, span: Span) -> Expr {
+    fn make_int_expr(&self, value: u128, span: Span) -> Expr {
         Expr {
             kind: ExprKind::Int(value, None),
             span,
@@ -5477,12 +5518,7 @@ impl<'a> Parser<'a> {
                     literal.raw_value_span,
                     literal.raw_text,
                 );
-                let value = if negative {
-                    literal.value.checked_neg()?
-                } else {
-                    literal.value
-                };
-                PatternKind::Int(value, meta)
+                PatternKind::Int(IntPatternValue::new(negative, literal.value), meta)
             }
             TokenKind::Float(literal) => PatternKind::Float(if negative {
                 -literal.value
@@ -7232,6 +7268,93 @@ fn f(method: String, c: Char, u: User) -> Int {
     }
 
     #[test]
+    fn literals_above_int64_max_keep_their_exact_value() {
+        // #516: expression literals hold their exact magnitude; patterns and
+        // range bounds hold their exact signed value, `-` included.
+        let src = "fn f(n: UInt64, m: Int, w: UInt128) -> Int {\n\
+                   let a = 18446744073709551615;\n\
+                   let b = -9223372036854775808;\n\
+                   match n { 18446744073709551615 => 1, 9223372036854775808..=18446744073709551614 => 2, _ => 0 }\n\
+                   + match m { -9223372036854775808 => 1, _ => 0 }\n\
+                   + match w { 340282366920938463463374607431768211455 => 1, _ => 0 }\n\
+                   }";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let program = program.expect("program");
+        let Item::Function(f) = &program.items[0] else {
+            panic!("expected function");
+        };
+        let Stmt::Let { expr: a, .. } = &f.body.stmts[0] else {
+            panic!("expected let");
+        };
+        assert!(matches!(a.kind, ExprKind::Int(v, None) if v == u128::from(u64::MAX)));
+        let Stmt::Let { expr: b, .. } = &f.body.stmts[1] else {
+            panic!("expected let");
+        };
+        let ExprKind::Unary {
+            op: crate::ast::UnaryOp::Neg,
+            expr: inner,
+        } = &b.kind
+        else {
+            panic!("expected negation, got {:?}", b.kind);
+        };
+        assert!(matches!(inner.kind, ExprKind::Int(v, None) if v == 1u128 << 63));
+
+        let mut patterns = Vec::new();
+        fn collect(expr: &Expr, out: &mut Vec<PatternKind>) {
+            match &expr.kind {
+                ExprKind::Match { arms, .. } => {
+                    out.extend(arms.iter().map(|arm| arm.pattern.kind.clone()))
+                }
+                ExprKind::Binary { lhs, rhs, .. } => {
+                    collect(lhs, out);
+                    collect(rhs, out);
+                }
+                _ => {}
+            }
+        }
+        collect(f.body.tail.as_deref().expect("tail"), &mut patterns);
+        let u64_max = crate::ast::IntPatternValue::new(false, u128::from(u64::MAX));
+        assert!(matches!(&patterns[0], PatternKind::Int(v, None) if *v == u64_max));
+        assert!(matches!(
+            &patterns[1],
+            PatternKind::Range { start: Some(RangeBound::Int(lo)), end: Some(RangeBound::Int(hi)), inclusive: true }
+                if *lo == crate::ast::IntPatternValue::new(false, 1u128 << 63)
+                    && *hi == crate::ast::IntPatternValue::new(false, u128::from(u64::MAX) - 1)
+        ));
+        assert!(matches!(
+            &patterns[3],
+            PatternKind::Int(v, None) if v.is_negative() && v.magnitude() == 1u128 << 63
+                && v.to_i128() == Some(i128::from(i64::MIN))
+        ));
+        assert!(matches!(
+            &patterns[5],
+            PatternKind::Int(v, None) if *v == crate::ast::IntPatternValue::new(false, u128::MAX)
+                && v.to_i128().is_none()
+        ));
+    }
+
+    #[test]
+    fn attribute_integer_arguments_must_fit_int() {
+        let (_, diagnostics) = parse(
+            "#[deprecated(-9223372036854775808)] fn a() -> Int { 0 }",
+            "test.aic",
+        );
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        for src in [
+            "#[deprecated(9223372036854775808)] fn a() -> Int { 0 }",
+            "#[deprecated(-9223372036854775809)] fn a() -> Int { 0 }",
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            assert!(
+                diagnostics.iter().any(|d| d.code == "E0004"
+                    && d.message.contains("out of range for an attribute argument")),
+                "{src}: {diagnostics:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn parses_range_float_negative_and_binding_patterns() {
         let src = "fn f(n: Int) -> Int { match n { -5..=-1 => 1, 0..10 => 2, 100.. => 3, ..=-6 => 4, x @ 10..=99 => x, -7 => 5, _ => 0 } }";
         let (program, diagnostics) = parse(src, "test.aic");
@@ -7245,42 +7368,35 @@ fn f(method: String, c: Char, u: User) -> Int {
             panic!("expected match");
         };
         let kinds: Vec<&PatternKind> = arms.iter().map(|arm| &arm.pattern.kind).collect();
+        let int_bound = |value: i64| {
+            Some(RangeBound::Int(crate::ast::IntPatternValue::from_i64(
+                value,
+            )))
+        };
         assert!(matches!(
             kinds[0],
-            PatternKind::Range {
-                start: Some(RangeBound::Int(-5)),
-                end: Some(RangeBound::Int(-1)),
-                inclusive: true
-            }
+            PatternKind::Range { start, end, inclusive: true }
+                if *start == int_bound(-5) && *end == int_bound(-1)
         ));
         assert!(matches!(
             kinds[1],
-            PatternKind::Range {
-                start: Some(RangeBound::Int(0)),
-                end: Some(RangeBound::Int(10)),
-                inclusive: false
-            }
+            PatternKind::Range { start, end, inclusive: false }
+                if *start == int_bound(0) && *end == int_bound(10)
         ));
         assert!(matches!(
             kinds[2],
-            PatternKind::Range {
-                start: Some(RangeBound::Int(100)),
-                end: None,
-                ..
-            }
+            PatternKind::Range { start, end: None, .. } if *start == int_bound(100)
         ));
         assert!(matches!(
             kinds[3],
-            PatternKind::Range {
-                start: None,
-                end: Some(RangeBound::Int(-6)),
-                inclusive: true
-            }
+            PatternKind::Range { start: None, end, inclusive: true } if *end == int_bound(-6)
         ));
         assert!(
             matches!(kinds[4], PatternKind::Binding { name, pattern } if name == "x" && matches!(pattern.kind, PatternKind::Range { .. }))
         );
-        assert!(matches!(kinds[5], PatternKind::Int(-7, _)));
+        assert!(
+            matches!(kinds[5], PatternKind::Int(v, _) if *v == crate::ast::IntPatternValue::from_i64(-7))
+        );
 
         let (program, diagnostics) = parse(
             "fn g(c: Char, x: Float64) -> Int { match c { 'a'..='z' => 1, _ => 0 } + match x { -0.5 => 1, 2.5 => 2, _ => 0 } }",

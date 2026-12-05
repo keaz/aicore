@@ -2361,14 +2361,14 @@ impl<'a> Printer<'a> {
             ir::PatternKind::Var(v) => self.out.push_str(v),
             ir::PatternKind::Int(v, ..) => {
                 let value = *v;
-                if let Some(text) = self.literal_text(
-                    pattern.span,
-                    |kind| matches!(kind, TokenKind::Int(token) if token.value == value),
-                ) {
+                if let Some(text) = self.literal_text(pattern.span, |kind| {
+                    matches!(kind, TokenKind::Int(token)
+                        if !value.is_negative() && token.value == value.magnitude())
+                }) {
                     self.out.push_str(text);
                 } else if let Some(meta) = pattern.int_literal_metadata() {
                     // A negative literal pattern keeps the digits of its token.
-                    if value < 0 && !meta.raw_literal_text.starts_with('-') {
+                    if value.is_negative() && !meta.raw_literal_text.starts_with('-') {
                         self.out.push('-');
                     }
                     self.out.push_str(&meta.raw_literal_text);
@@ -3402,7 +3402,6 @@ fn starts_with_prefix_operator(expr: &ir::Expr) -> bool {
         ir::ExprKind::Unary { .. } | ir::ExprKind::Borrow { .. } | ir::ExprKind::Await { .. } => {
             true
         }
-        ir::ExprKind::Int(v, ..) => *v < 0,
         ir::ExprKind::Float(v, ..) => v.is_sign_negative(),
         _ => false,
     }

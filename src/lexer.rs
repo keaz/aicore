@@ -65,7 +65,9 @@ impl FloatLiteralSuffixToken {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntLiteralToken {
-    pub value: i64,
+    /// The exact value of the digits (`u128`); whether it fits the
+    /// literal's type is checked by the type checker (`E1204`).
+    pub value: u128,
     pub raw_value_span: Span,
     pub raw_text: String,
     pub suffix: Option<IntLiteralSuffixToken>,
@@ -758,29 +760,25 @@ impl<'a> Lexer<'a> {
         suffix: Option<IntLiteralSuffixToken>,
         consumed_suffix: bool,
     ) {
+        // Every value up to `UInt128`'s maximum is lexed; the type checker
+        // reports a value outside the literal's type (`E1204`).
         let Some(raw_value) = parse_int_literal_text(&raw_text) else {
-            self.error(
-                "E0004",
-                format!("invalid integer literal '{}'", raw_text),
-                Span::new(start, raw_end),
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E0004",
+                    format!("invalid integer literal '{}'", raw_text),
+                    self.file,
+                    Span::new(start, raw_end),
+                )
+                .with_help(format!(
+                    "an integer literal must be at most {} (`UInt128`'s maximum)",
+                    u128::MAX
+                )),
             );
             return;
         };
-        if raw_value > i64::MAX as u128
-            && !matches!(
-                suffix,
-                Some(IntLiteralSuffixToken::I128 | IntLiteralSuffixToken::U128)
-            )
-        {
-            self.error(
-                "E0004",
-                format!("invalid integer literal '{}'", raw_text),
-                Span::new(start, raw_end),
-            );
-            return;
-        }
         let token = IntLiteralToken {
-            value: raw_value as i64,
+            value: raw_value,
             raw_value_span: Span::new(start, raw_end),
             raw_text,
             suffix,
@@ -1458,7 +1456,7 @@ mod tests {
             "test.aic",
         );
         assert!(diags.is_empty(), "{diags:#?}");
-        let ints: Vec<(i64, String)> = tokens
+        let ints: Vec<(u128, String)> = tokens
             .iter()
             .filter_map(|t| match &t.kind {
                 TokenKind::Int(lit) => Some((lit.value, lit.raw_text.clone())),
@@ -1494,7 +1492,7 @@ mod tests {
             ("0x_", "E0003", "has no digits"),
             ("0b", "E0003", "has no digits"),
             (
-                "1_000_000_000_000_000_000_000",
+                "340_282_366_920_938_463_463_374_607_431_768_211_456",
                 "E0004",
                 "invalid integer literal",
             ),
@@ -1716,15 +1714,54 @@ mod tests {
     }
 
     #[test]
+    fn lexes_literals_above_int64_max_with_their_exact_value() {
+        // The lexer keeps every value up to `UInt128`'s maximum; the type
+        // checker decides whether it fits the literal's type (#516).
+        let src = "18446744073709551615u64 9223372036854775808 9223372036854775808i64 \
+                   0xFFFF_FFFF_FFFF_FFFF 1_000_000_000_000_000_000_000 \
+                   340282366920938463463374607431768211455";
+        let (tokens, diags) = lex(src, "test.aic");
+        assert!(diags.is_empty(), "diags={diags:#?}");
+        let ints: Vec<(u128, Option<IntLiteralSuffixToken>)> = tokens
+            .iter()
+            .filter_map(|t| match &t.kind {
+                TokenKind::Int(lit) => Some((lit.value, lit.suffix)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ints,
+            vec![
+                (u128::from(u64::MAX), Some(IntLiteralSuffixToken::U64)),
+                (1u128 << 63, None),
+                (1u128 << 63, Some(IntLiteralSuffixToken::I64)),
+                (u128::from(u64::MAX), None),
+                (1_000_000_000_000_000_000_000, None),
+                (u128::MAX, None),
+            ]
+        );
+    }
+
+    #[test]
     fn reports_out_of_range_u128_literal_deterministically() {
-        let src = "let too_big = 340282366920938463463374607431768211456u128;";
-        let (_tokens, diags) = lex(src, "test.aic");
-        assert!(diags.iter().any(|d| {
-            d.code == "E0004"
-                && d.message.contains("invalid integer literal")
-                && d.message
-                    .contains("340282366920938463463374607431768211456")
-        }));
+        for src in [
+            "let too_big = 340282366920938463463374607431768211456u128;",
+            "let too_big = 340282366920938463463374607431768211456;",
+        ] {
+            let (_tokens, diags) = lex(src, "test.aic");
+            assert!(
+                diags.iter().any(|d| {
+                    d.code == "E0004"
+                        && d.message.contains("invalid integer literal")
+                        && d.message
+                            .contains("340282366920938463463374607431768211456")
+                        && d.help
+                            .iter()
+                            .any(|help| help.contains("340282366920938463463374607431768211455"))
+                }),
+                "{src}: {diags:#?}"
+            );
+        }
     }
 
     #[test]

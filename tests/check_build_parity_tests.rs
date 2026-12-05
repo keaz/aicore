@@ -1016,3 +1016,60 @@ fn bounded_struct_and_enum_parameters_agree_between_check_and_build() {
         assert_eq!(error_codes(&front), expected, "{source}");
     }
 }
+
+#[test]
+fn integer_literals_above_int64_max_check_and_build_alike() {
+    // #516: literals up to `UInt64`'s maximum and down to `Int64`'s minimum
+    // were E0004 in the lexer. Every program `aic check` accepts must lower;
+    // a literal outside its type fails `aic check` with a stable code.
+    let valid = [
+        "fn main() -> Int { let x: UInt64 = 18446744073709551615u64; 0 }\n",
+        "fn main() -> Int { let x: USize = 9223372036854775808; 0 }\n",
+        "fn main() -> Int { let m = -9223372036854775808i64; 0 }\n",
+        "fn main() -> Int { let m: Int = -9223372036854775808; if m < 0 { 0 } else { 1 } }\n",
+        "const TOP: UInt64 = 18446744073709551615;\nconst LOW: Int = -9223372036854775808;\nstruct Limits { top: UInt64 = 18446744073709551615, low: Int64 = -9223372036854775808i64 }\nfn main() -> Int { let l = Limits {}; if l.top == TOP && l.low == -9223372036854775808i64 && LOW < 0 { 0 } else { 1 } }\n",
+        "fn top() -> UInt64 { 18446744073709551615 }\nfn pick(x: UInt64) -> Int { match x { 18446744073709551615 => 2, 9223372036854775808..=18446744073709551614 => 1, _ => 0 } }\nfn main() -> Int { pick(top()) + pick(9223372036854775808) }\n",
+        "fn low(x: Int) -> Int { match x { -9223372036854775808 => 1, _ => 0 } }\nfn main() -> Int { low(-9223372036854775808) }\n",
+        "fn half(x: UInt64) -> UInt64 requires x >= 9223372036854775808 { x / 2 }\nfn main() -> Int { if half(18446744073709551615) == 9223372036854775807 { 0 } else { 1 } }\n",
+        "fn main() -> Int { let a: Int128 = -170141183460469231731687303715884105728; let b: UInt128 = 340282366920938463463374607431768211455; if a < 0 && b > 0 { 0 } else { 1 } }\n",
+    ];
+    for source in valid {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        ("fn main() -> Int { let x = 9223372036854775808; 0 }\n", "E1204"),
+        ("fn main() -> Int { let x: UInt64 = 18446744073709551616; 0 }\n", "E1204"),
+        ("fn main() -> Int { let x = 18446744073709551616u64; 0 }\n", "E1204"),
+        ("fn main() -> Int { let x = 9223372036854775808i64; 0 }\n", "E1204"),
+        ("fn main() -> Int { let x: Int = -9223372036854775809; 0 }\n", "E1204"),
+        ("const C: UInt64 = 18446744073709551616;\nfn main() -> Int { 0 }\n", "E1204"),
+        ("fn f(x: UInt64) -> Int { match x { 18446744073709551616 => 1, _ => 0 } }\nfn main() -> Int { f(1) }\n", "E1234"),
+    ];
+    for (source, code) in invalid {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).iter().any(|c| c == code),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+    let (front, _path, _dir) = frontend_for_source(
+        "fn main() -> Int { let x = 340282366920938463463374607431768211456; 0 }\n",
+    );
+    assert!(
+        error_codes(&front).iter().any(|c| c == "E0004"),
+        "{:#?}",
+        front.diagnostics
+    );
+}

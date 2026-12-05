@@ -46,11 +46,39 @@ initializer or struct field default that overflows is `E1317` instead. A
 literal division by zero (`5 / 0`) is not caught by `aic check`; it panics at
 run time.
 
-Known gap: an unsigned literal above `Int64`'s maximum
-(`9223372036854775807`) is rejected with `E0004` for `UInt64`, `USize` and
-`UInt` (`18446744073709551615u64` does not compile), although `UInt128`
-literals use the full range. Compute such values instead, for example
-`0u64.wrapping_sub(1)` for `UInt64`'s maximum.
+## Literal ranges
+
+An integer literal can be any value of its type. Its type is its suffix's
+type (`18446744073709551615u64`), else the type the context expects (an
+annotation, a parameter, a return type, a field, the other operand), else
+`Int`. So `UInt64`, `USize` and `UInt` literals go up to
+`18446744073709551615`, and a negated literal reaches each signed minimum:
+`-9223372036854775808` for `Int` and `Int64`, `-128i8`,
+`-170141183460469231731687303715884105728` for `Int128`. Literal patterns
+and range-pattern bounds follow the same rule
+(`9223372036854775808..=18446744073709551615` on a `UInt64`).
+
+```aic
+const U64_MAX: UInt64 = 18446744073709551615;
+
+fn is_int_min(x: Int) -> Bool {
+    match x {
+        -9223372036854775808 => true,
+        _ => false,
+    }
+}
+```
+
+A literal outside its type is the compile-time error `E1204` (`E1234` for a
+pattern), with the type's range: `let x = 9223372036854775808;` (an `Int`),
+`let y: UInt64 = 18446744073709551616;`, `9223372036854775808i64` (only
+`-9223372036854775808i64` fits). A value above `UInt128`'s maximum is `E0004`.
+`aic check`, `aic build`, `const` evaluation and `aic fmt` use the same
+exact value. Two limits remain: `const` evaluation holds values in `Int128`'s
+range, so a `UInt128` constant above `Int128`'s maximum is `E1317` (a `let`
+binding takes it); and the contract verifier reasons in `Int`, so a
+`requires` or `ensures` clause with a literal outside `Int`'s range stays a
+run-time check (`E4003` note).
 
 ## Explicit overflow policies
 

@@ -536,6 +536,198 @@ impl FloatLiteralSuffix {
     }
 }
 
+/// The value of an integer literal pattern or of a range-pattern bound: the
+/// literal's exact magnitude and whether a `-` was written before it. Every
+/// value of every integer type fits, from `Int128`'s minimum to `UInt128`'s
+/// maximum. `-0` is stored as `0`.
+///
+/// It serializes as a JSON number when it fits `i64` and as a decimal
+/// string (`"18446744073709551615"`, `"-170141183460469231731687303715884105728"`)
+/// otherwise, so JSON readers that hold numbers as `i64`/`u64` keep it exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IntPatternValue {
+    negative: bool,
+    magnitude: u128,
+}
+
+impl IntPatternValue {
+    pub fn new(negative: bool, magnitude: u128) -> Self {
+        Self {
+            negative: negative && magnitude != 0,
+            magnitude,
+        }
+    }
+
+    pub fn from_i64(value: i64) -> Self {
+        Self::new(value < 0, u128::from(value.unsigned_abs()))
+    }
+
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    pub fn magnitude(self) -> u128 {
+        self.magnitude
+    }
+
+    /// The value as an `i128`, when it fits: every value except the upper
+    /// half of `UInt128` and magnitudes no integer type holds.
+    pub fn to_i128(self) -> Option<i128> {
+        if self.negative {
+            0i128.checked_sub_unsigned(self.magnitude)
+        } else {
+            i128::try_from(self.magnitude).ok()
+        }
+    }
+
+    /// The value's 128-bit two's-complement bits read as an `i128`: the
+    /// value itself when it fits `i128`, while `UInt128`'s upper half
+    /// wraps to negative numbers.
+    pub fn to_i128_wrapping(self) -> i128 {
+        let bits = self.magnitude as i128;
+        if self.negative {
+            bits.wrapping_neg()
+        } else {
+            bits
+        }
+    }
+}
+
+impl Ord for IntPatternValue {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self.negative, other.negative) {
+            (false, false) => self.magnitude.cmp(&other.magnitude),
+            (true, true) => other.magnitude.cmp(&self.magnitude),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for IntPatternValue {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for IntPatternValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-{}", self.magnitude)
+        } else {
+            write!(f, "{}", self.magnitude)
+        }
+    }
+}
+
+impl std::str::FromStr for IntPatternValue {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        digits
+            .parse::<u128>()
+            .map(|magnitude| Self::new(negative, magnitude))
+            .map_err(|_| format!("invalid integer pattern value '{text}'"))
+    }
+}
+
+impl Serialize for IntPatternValue {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.to_i128().and_then(|value| i64::try_from(value).ok()) {
+            Some(value) => serializer.serialize_i64(value),
+            None => serializer.serialize_str(&self.to_string()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for IntPatternValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = IntPatternValue;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an integer or a decimal integer string")
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(IntPatternValue::from_i64(value))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(IntPatternValue::new(false, u128::from(value)))
+            }
+
+            fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Self::Value, E> {
+                Ok(IntPatternValue::new(value < 0, value.unsigned_abs()))
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, value: u128) -> Result<Self::Value, E> {
+                Ok(IntPatternValue::new(false, value))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                value.parse().map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+/// Serde for the magnitude of an integer literal expression (`u128`): a
+/// JSON number when it fits `u64`, a decimal string otherwise.
+pub mod int_literal_value_serde {
+    pub fn serialize<S: serde::Serializer>(value: &u128, serializer: S) -> Result<S::Ok, S::Error> {
+        match u64::try_from(*value) {
+            Ok(value) => serializer.serialize_u64(value),
+            Err(_) => serializer.serialize_str(&value.to_string()),
+        }
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<u128, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = u128;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a non-negative integer or a decimal integer string")
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<u128, E> {
+                u128::try_from(value)
+                    .map_err(|_| E::custom(format!("integer literal value {value} is negative")))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<u128, E> {
+                Ok(u128::from(value))
+            }
+
+            fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<u128, E> {
+                u128::try_from(value)
+                    .map_err(|_| E::custom(format!("integer literal value {value} is negative")))
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, value: u128) -> Result<u128, E> {
+                Ok(value)
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<u128, E> {
+                value
+                    .parse()
+                    .map_err(|_| E::custom(format!("invalid integer literal value '{value}'")))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloatLiteralKind {
     pub width: FloatLiteralWidth,
@@ -726,9 +918,13 @@ pub struct Expr {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ExprKind {
-    /// Integer literal; the metadata is present when the literal has a
-    /// type suffix such as `65u8`.
-    Int(i64, Option<Box<IntLiteralMetadata>>),
+    /// Integer literal: its exact magnitude as written (a `-` before it is
+    /// a separate `Unary` negation) and, when the literal has a type suffix
+    /// such as `65u8`, the suffix metadata.
+    Int(
+        #[serde(with = "int_literal_value_serde")] u128,
+        Option<Box<IntLiteralMetadata>>,
+    ),
     /// Float literal; the metadata is present for `f32`/`f64` suffixes.
     Float(f64, Option<Box<FloatLiteralMetadata>>),
     Bool(bool),
@@ -884,7 +1080,7 @@ pub struct StructPatternField {
 /// A bound of a range pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RangeBound {
-    Int(i64),
+    Int(IntPatternValue),
     Char(char),
 }
 
@@ -916,7 +1112,9 @@ pub fn render_range_pattern(
 pub enum PatternKind {
     Wildcard,
     Var(String),
-    Int(i64, Option<Box<IntLiteralMetadata>>),
+    /// Integer literal pattern; a `-` before the literal is part of the
+    /// value (`-128i8`).
+    Int(IntPatternValue, Option<Box<IntLiteralMetadata>>),
     Bool(bool),
     Char(char),
     String(String),
@@ -984,5 +1182,95 @@ impl Pattern {
             PatternKind::Int(_, meta) => meta.as_deref().cloned(),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int_pattern_values_order_and_convert_exactly() {
+        let u128_max = IntPatternValue::new(false, u128::MAX);
+        let i128_min = IntPatternValue::new(true, 1u128 << 127);
+        let i64_min = IntPatternValue::from_i64(i64::MIN);
+        let u64_max = IntPatternValue::new(false, u128::from(u64::MAX));
+        let mut values = vec![
+            u128_max,
+            IntPatternValue::from_i64(0),
+            i64_min,
+            u64_max,
+            i128_min,
+        ];
+        values.sort();
+        assert_eq!(
+            values,
+            vec![
+                i128_min,
+                i64_min,
+                IntPatternValue::from_i64(0),
+                u64_max,
+                u128_max
+            ]
+        );
+        assert_eq!(IntPatternValue::new(true, 0), IntPatternValue::from_i64(0));
+        assert_eq!(i64_min.to_i128(), Some(i128::from(i64::MIN)));
+        assert_eq!(i128_min.to_i128(), Some(i128::MIN));
+        assert_eq!(u128_max.to_i128(), None);
+        assert_eq!(u128_max.to_i128_wrapping(), -1);
+        assert_eq!(IntPatternValue::new(true, u128::MAX).to_i128(), None);
+        assert_eq!(i64_min.to_string(), "-9223372036854775808");
+        assert_eq!(
+            "-170141183460469231731687303715884105728".parse::<IntPatternValue>(),
+            Ok(i128_min)
+        );
+        assert!("12x".parse::<IntPatternValue>().is_err());
+    }
+
+    #[test]
+    fn literal_values_serialize_as_numbers_or_exact_strings() {
+        // Values that fit a JSON reader's `i64`/`u64` stay numbers, so IR
+        // from programs without wide literals is unchanged; wider values
+        // are decimal strings and survive `serde_json::Value`.
+        let patterns = vec![
+            PatternKind::Int(IntPatternValue::from_i64(-7), None),
+            PatternKind::Int(IntPatternValue::new(false, u128::from(u64::MAX)), None),
+            PatternKind::Int(IntPatternValue::new(true, 1u128 << 127), None),
+        ];
+        let json = serde_json::to_string(&patterns).expect("serialize");
+        assert_eq!(
+            json,
+            r#"[{"Int":[-7,null]},{"Int":["18446744073709551615",null]},{"Int":["-170141183460469231731687303715884105728",null]}]"#
+        );
+        let value = serde_json::to_value(&patterns).expect("to value");
+        let back: Vec<PatternKind> = serde_json::from_value(value).expect("from value");
+        for (before, after) in patterns.iter().zip(&back) {
+            match (before, after) {
+                (PatternKind::Int(a, _), PatternKind::Int(b, _)) => assert_eq!(a, b),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+
+        let exprs = vec![
+            ExprKind::Int(7, None),
+            ExprKind::Int(u128::from(u64::MAX), None),
+            ExprKind::Int(u128::MAX, None),
+        ];
+        let json = serde_json::to_string(&exprs).expect("serialize");
+        assert_eq!(
+            json,
+            r#"[{"Int":[7,null]},{"Int":[18446744073709551615,null]},{"Int":["340282366920938463463374607431768211455",null]}]"#
+        );
+        let value = serde_json::to_value(&exprs).expect("to value");
+        let back: Vec<ExprKind> = serde_json::from_value(value).expect("from value");
+        let values = back
+            .iter()
+            .map(|kind| match kind {
+                ExprKind::Int(value, _) => *value,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(values, vec![7, u128::from(u64::MAX), u128::MAX]);
+        assert!(serde_json::from_str::<ExprKind>(r#"{"Int":[-1,null]}"#).is_err());
     }
 }

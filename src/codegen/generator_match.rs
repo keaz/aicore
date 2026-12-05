@@ -197,18 +197,10 @@ impl<'a> Generator<'a> {
                 if !is_integral_type(&value.ty) {
                     return self.pattern_type_error(pattern, "integer", &value.ty);
                 }
-                // The metadata keeps only the digits; a negative literal
-                // pattern (`-3`) carries its sign in the value.
-                let text = pattern
-                    .int_literal_metadata()
-                    .filter(|_| *literal >= 0)
-                    .and_then(|meta| {
-                        super::generator_core::parse_raw_int_literal_magnitude(
-                            &meta.raw_literal_text,
-                        )
-                    })
-                    .map(|magnitude| magnitude.to_string())
-                    .unwrap_or_else(|| literal.to_string());
+                // The pattern holds its exact signed value; LLVM reads an
+                // unsigned constant such as `i64 18446744073709551615` as its
+                // bits.
+                let text = literal.to_string();
                 let cond = self.new_temp();
                 fctx.lines.push(format!(
                     "  {} = icmp eq {} {}, {}",

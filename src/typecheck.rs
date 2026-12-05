@@ -7071,54 +7071,17 @@ impl<'a> Checker<'a> {
         parse_float_kind(&normalized).map(|kind| float_kind_type_name(kind).to_string())
     }
 
-    fn parse_raw_int_literal_magnitude(text: &str) -> Option<u128> {
-        crate::lexer::parse_int_literal_text(text)
-    }
-
-    fn non_negative_integer_literal_value(
-        &self,
-        value: i64,
-        metadata: Option<&ir::IntLiteralMetadata>,
-    ) -> Option<IntegerLiteralValue> {
-        if let Some(meta) = metadata {
-            return Self::parse_raw_int_literal_magnitude(&meta.raw_literal_text)
-                .map(IntegerLiteralValue::NonNegative);
-        }
-        if value < 0 {
-            return None;
-        }
-        Some(IntegerLiteralValue::NonNegative(value as u128))
-    }
-
-    fn negative_integer_literal_value(
-        &self,
-        value: i64,
-        metadata: Option<&ir::IntLiteralMetadata>,
-    ) -> Option<IntegerLiteralValue> {
-        if let Some(meta) = metadata {
-            return Self::parse_raw_int_literal_magnitude(&meta.raw_literal_text)
-                .map(IntegerLiteralValue::NegativeMagnitude);
-        }
-        if value < 0 {
-            return None;
-        }
-        Some(IntegerLiteralValue::NegativeMagnitude(value as u128))
-    }
-
+    /// The exact value of an integer literal, `-literal` included. The
+    /// literal holds its exact magnitude, so the value is exact on every
+    /// width (`UInt64`'s maximum, `Int64`'s and `Int128`'s minimum).
     fn expr_int_literal_value(&self, expr: &ir::Expr) -> Option<IntegerLiteralValue> {
         match &expr.kind {
-            ir::ExprKind::Int(value, ..) => {
-                let metadata = expr.int_literal_metadata();
-                self.non_negative_integer_literal_value(*value, metadata.as_ref())
-            }
+            ir::ExprKind::Int(value, ..) => Some(IntegerLiteralValue::NonNegative(*value)),
             ir::ExprKind::Unary {
                 op: crate::ast::UnaryOp::Neg,
                 expr: inner,
             } => match inner.kind {
-                ir::ExprKind::Int(value, ..) => {
-                    let metadata = inner.int_literal_metadata();
-                    self.negative_integer_literal_value(value, metadata.as_ref())
-                }
+                ir::ExprKind::Int(value, ..) => Some(IntegerLiteralValue::NegativeMagnitude(value)),
                 _ => None,
             },
             _ => None,
@@ -7174,83 +7137,64 @@ impl<'a> Checker<'a> {
     fn check_int_literal_expr(
         &mut self,
         expr: &ir::Expr,
-        value: i64,
+        value: u128,
         expected_ty: Option<&str>,
     ) -> String {
-        let expected_int = self.integer_expected_type_hint(expected_ty);
-        let metadata = expr.int_literal_metadata();
-        if let Some(meta) = metadata.as_ref() {
-            let literal_ty = integer_kind_type_name(integer_kind_from_literal_kind(meta.kind));
-            let literal_value = self
-                .non_negative_integer_literal_value(value, Some(meta))
-                .unwrap_or(IntegerLiteralValue::NonNegative(value.max(0) as u128));
-            self.validate_integer_literal_range(
-                literal_value,
-                literal_ty,
-                expr.span,
-                "E1204",
-                &format!(
-                    "integer literal '{}' with suffix '{}'",
-                    meta.raw_literal_text, meta.suffix_text
-                ),
-            );
-            literal_ty.to_string()
-        } else if let Some(expected) = expected_int {
-            let literal_value = self
-                .non_negative_integer_literal_value(value, None)
-                .unwrap_or(IntegerLiteralValue::NonNegative(value.max(0) as u128));
-            self.validate_integer_literal_range(
-                literal_value,
-                &expected,
-                expr.span,
-                "E1204",
-                &format!("integer literal '{}'", value),
-            );
-            expected
-        } else {
-            "Int".to_string()
-        }
+        self.check_integer_literal(expr, IntegerLiteralValue::NonNegative(value), expected_ty)
     }
 
     fn check_negated_int_literal_expr(
         &mut self,
         literal_expr: &ir::Expr,
-        value: i64,
+        value: u128,
         expected_ty: Option<&str>,
     ) -> String {
-        let expected_int = self.integer_expected_type_hint(expected_ty);
-        let metadata = literal_expr.int_literal_metadata();
-        if let Some(meta) = metadata.as_ref() {
+        self.check_integer_literal(
+            literal_expr,
+            IntegerLiteralValue::NegativeMagnitude(value),
+            expected_ty,
+        )
+    }
+
+    /// Types an integer literal (`value` carries the sign of `-literal`)
+    /// and reports `E1204` when the value is outside that type. A suffix
+    /// fixes the type; an unsuffixed literal takes the expected integer type,
+    /// or `Int` when none is expected.
+    fn check_integer_literal(
+        &mut self,
+        literal_expr: &ir::Expr,
+        value: IntegerLiteralValue,
+        expected_ty: Option<&str>,
+    ) -> String {
+        let sign = match value {
+            IntegerLiteralValue::NonNegative(_) => "",
+            IntegerLiteralValue::NegativeMagnitude(_) => "-",
+        };
+        if let Some(meta) = literal_expr.int_literal_metadata() {
             let literal_ty = integer_kind_type_name(integer_kind_from_literal_kind(meta.kind));
-            let literal_value = self
-                .negative_integer_literal_value(value, Some(meta))
-                .unwrap_or(IntegerLiteralValue::NegativeMagnitude(value.max(0) as u128));
             self.validate_integer_literal_range(
-                literal_value,
+                value,
                 literal_ty,
                 literal_expr.span,
                 "E1204",
                 &format!(
-                    "integer literal '-{}' with suffix '{}'",
+                    "integer literal '{sign}{}' with suffix '{}'",
                     meta.raw_literal_text, meta.suffix_text
                 ),
             );
-            literal_ty.to_string()
-        } else if let Some(expected) = expected_int {
-            let literal_value = self
-                .negative_integer_literal_value(value, None)
-                .unwrap_or(IntegerLiteralValue::NegativeMagnitude(value.max(0) as u128));
-            self.validate_integer_literal_range(
-                literal_value,
-                &expected,
-                literal_expr.span,
-                "E1204",
-                &format!("integer literal '-{}'", value),
-            );
-            expected
-        } else {
-            "Int".to_string()
+            return literal_ty.to_string();
         }
+        let literal_ty = self
+            .integer_expected_type_hint(expected_ty)
+            .unwrap_or_else(|| "Int".to_string());
+        self.validate_integer_literal_range(
+            value,
+            &literal_ty,
+            literal_expr.span,
+            "E1204",
+            &format!("integer literal '{}'", integer_literal_value_text(value)),
+        );
+        literal_ty
     }
 
     fn check_float_literal_expr(&self, expected_ty: Option<&str>) -> String {
@@ -12489,21 +12433,12 @@ impl<'a> Checker<'a> {
                 let pattern_meta = pattern.int_literal_metadata();
                 // A negative literal pattern (`-3`) keeps only its digits in
                 // the metadata; its value carries the sign.
-                let signed_value = |checker: &Self, meta: Option<&ir::IntLiteralMetadata>| {
-                    if *v < 0 {
-                        IntegerLiteralValue::NegativeMagnitude(u128::from(v.unsigned_abs()))
-                    } else {
-                        checker
-                            .non_negative_integer_literal_value(*v, meta)
-                            .unwrap_or(IntegerLiteralValue::NonNegative((*v).max(0) as u128))
-                    }
-                };
+                let pattern_value = integer_pattern_literal_value(*v);
                 if let Some(meta) = pattern_meta.as_ref() {
                     let suffix_ty =
                         integer_kind_type_name(integer_kind_from_literal_kind(meta.kind));
-                    let literal_value = signed_value(self, Some(meta));
                     self.validate_integer_literal_range(
-                        literal_value,
+                        pattern_value,
                         suffix_ty,
                         pattern.span,
                         "E1234",
@@ -12514,7 +12449,6 @@ impl<'a> Checker<'a> {
                     );
                 }
 
-                let pattern_value = signed_value(self, pattern_meta.as_ref());
                 self.validate_integer_literal_range(
                     pattern_value,
                     &normalized_scrutinee_ty,
@@ -13144,7 +13078,7 @@ impl<'a> Checker<'a> {
             ir::PatternKind::Binding { pattern, .. } => self.pattern_to_usefulness(pattern, &ty),
             ir::PatternKind::Int(value, ..) => match parse_integer_kind(&ty) {
                 Some(kind) => {
-                    let encoded = encode_pattern_int(kind, i128::from(*value));
+                    let encoded = encode_pattern_int(kind, value.to_i128_wrapping());
                     Pat::Ctor(Ctor::Range(encoded, encoded), Vec::new())
                 }
                 None => Pat::Wild,
@@ -13173,7 +13107,7 @@ impl<'a> Checker<'a> {
                 let kind = parse_integer_kind(&ty);
                 let encode = |bound: &RangeBound| match (bound, kind) {
                     (RangeBound::Int(value), Some(kind)) => {
-                        Some(encode_pattern_int(kind, i128::from(*value)))
+                        Some(encode_pattern_int(kind, value.to_i128_wrapping()))
                     }
                     (RangeBound::Char(value), None) => Some(i128::from(u32::from(*value))),
                     _ => None,
@@ -14725,13 +14659,8 @@ impl<'a> Checker<'a> {
         for bound in [start, end].into_iter().flatten() {
             match bound {
                 RangeBound::Int(value) if is_int => {
-                    let literal = if *value < 0 {
-                        IntegerLiteralValue::NegativeMagnitude(u128::from(value.unsigned_abs()))
-                    } else {
-                        IntegerLiteralValue::NonNegative(*value as u128)
-                    };
                     ok &= self.validate_integer_literal_range(
-                        literal,
+                        integer_pattern_literal_value(*value),
                         normalized_scrutinee_ty,
                         span,
                         "E1234",
@@ -14766,8 +14695,10 @@ impl<'a> Checker<'a> {
             }
         }
         let as_number = |bound: &RangeBound| match bound {
-            RangeBound::Int(value) => i128::from(*value),
-            RangeBound::Char(value) => i128::from(u32::from(*value)),
+            RangeBound::Int(value) => *value,
+            RangeBound::Char(value) => {
+                crate::ast::IntPatternValue::new(false, u128::from(u32::from(*value)))
+            }
         };
         if let (true, Some(lo), Some(hi)) = (ok, start, end) {
             let (lo, hi) = (as_number(lo), as_number(hi));
@@ -16667,6 +16598,15 @@ fn integer_kind_range_text(kind: IntegerKind) -> (String, String) {
             signed: false,
             bits,
         } => ("0".to_string(), integer_unsigned_max(bits).to_string()),
+    }
+}
+
+/// The value of an integer literal pattern or range-pattern bound.
+fn integer_pattern_literal_value(value: crate::ast::IntPatternValue) -> IntegerLiteralValue {
+    if value.is_negative() {
+        IntegerLiteralValue::NegativeMagnitude(value.magnitude())
+    } else {
+        IntegerLiteralValue::NonNegative(value.magnitude())
     }
 }
 
@@ -20442,6 +20382,161 @@ fn main() -> Int {
                 .any(|d| d.code == "E1204" && d.message.contains("UInt128")),
             "diags={:#?}",
             out.diagnostics
+        );
+    }
+
+    fn literal_check_diagnostics(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
+        let (program, d1) = parse(src, "test.aic");
+        assert!(d1.is_empty(), "parse diagnostics={d1:#?}");
+        let ir = build(&program.expect("program"));
+        let (res, d2) = resolve(&ir, "test.aic");
+        assert!(d2.is_empty(), "resolve diagnostics={d2:#?}");
+        check(&ir, &res, "test.aic").diagnostics
+    }
+
+    #[test]
+    fn literals_above_int64_max_fit_unsigned_64_bit_types_and_int64_minimum() {
+        // #516: the full range of every 64-bit type, suffixed or not.
+        let src = r#"
+fn pick(x: UInt64) -> Int {
+    match x {
+        18446744073709551615 => 2,
+        9223372036854775808..=18446744073709551614 => 1,
+        _ => 0,
+    }
+}
+
+fn low(x: Int) -> Int {
+    match x {
+        -9223372036854775808 => 1,
+        _ => 0,
+    }
+}
+
+fn wide() -> UInt64 {
+    18446744073709551615
+}
+
+fn main() -> Int {
+    let a: UInt64 = 18446744073709551615u64;
+    let b: USize = 9223372036854775808;
+    let c: UInt = 18446744073709551615;
+    let d = -9223372036854775808i64;
+    let e: Int = -9223372036854775808;
+    let f: Int64 = -9223372036854775808;
+    let g: UInt64 = 0xFFFF_FFFF_FFFF_FFFF;
+    let h: Int128 = -170141183460469231731687303715884105728;
+    let i: UInt128 = 340282366920938463463374607431768211455;
+    let j = -9223372036854775808;
+    let k = 9223372036854775807;
+    pick(18446744073709551615) + low(-9223372036854775808)
+}
+"#;
+        let diagnostics = literal_check_diagnostics(src);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| !matches!(d.severity, crate::diagnostics::Severity::Error)),
+            "diags={diagnostics:#?}"
+        );
+    }
+
+    #[test]
+    fn literals_outside_their_type_are_e1204_and_e1234() {
+        for (src, needle) in [
+            // No expected type: the literal is an `Int`.
+            (
+                "fn main() -> Int { let x = 9223372036854775808; 0 }",
+                "'9223372036854775808' is out of range for type 'Int'",
+            ),
+            (
+                "fn main() -> Int { let x = -9223372036854775809; 0 }",
+                "'-9223372036854775809' is out of range for type 'Int'",
+            ),
+            (
+                "fn main() -> Int { let x: UInt64 = 18446744073709551616; 0 }",
+                "'18446744073709551616' is out of range for type 'UInt64'",
+            ),
+            (
+                "fn main() -> Int { let x: USize = 18446744073709551616; 0 }",
+                "out of range for type 'USize'",
+            ),
+            (
+                "fn main() -> Int { let x = 18446744073709551616u64; 0 }",
+                "'18446744073709551616' with suffix 'u64' is out of range for type 'UInt64'",
+            ),
+            (
+                "fn main() -> Int { let x = 9223372036854775808i64; 0 }",
+                "'9223372036854775808' with suffix 'i64' is out of range for type 'Int64'",
+            ),
+            (
+                "fn main() -> Int { let x = -9223372036854775809i64; 0 }",
+                "'-9223372036854775809' with suffix 'i64' is out of range for type 'Int64'",
+            ),
+            (
+                "fn main() -> Int { let x: UInt64 = -1; 0 }",
+                "'-1' is out of range for type 'UInt64'",
+            ),
+            (
+                "fn take(x: Int) -> Int { x } fn main() -> Int { take(18446744073709551615) }",
+                "'18446744073709551615' is out of range for type 'Int'",
+            ),
+        ] {
+            let diagnostics = literal_check_diagnostics(src);
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.code == "E1204" && d.message.contains(needle)),
+                "{src}\n{diagnostics:#?}"
+            );
+        }
+        for (src, needle) in [
+            (
+                "fn f(x: UInt64) -> Int { match x { 18446744073709551616 => 1, _ => 0 } }",
+                "'18446744073709551616' is out of range for type 'UInt64'",
+            ),
+            (
+                "fn f(x: Int) -> Int { match x { -9223372036854775809 => 1, _ => 0 } }",
+                "'-9223372036854775809' is out of range for type 'Int'",
+            ),
+            (
+                "fn f(x: Int) -> Int { match x { 0..=9223372036854775808 => 1, _ => 0 } }",
+                "range pattern bound '9223372036854775808' is out of range for type 'Int'",
+            ),
+            (
+                "fn f(x: UInt128) -> Int { match x { -1 => 1, _ => 0 } }",
+                "'-1' is out of range for type 'UInt128'",
+            ),
+        ] {
+            let diagnostics = literal_check_diagnostics(src);
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.code == "E1234" && d.message.contains(needle)),
+                "{src}\n{diagnostics:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn range_patterns_above_int64_max_order_exactly() {
+        // A bound order that only `u128` comparison gets right: before
+        // #516 these bounds did not fit the pattern's `i64`.
+        let diagnostics = literal_check_diagnostics(
+            "fn f(x: UInt64) -> Int { match x { 18446744073709551615..=9223372036854775808 => 1, _ => 0 } }",
+        );
+        assert!(
+            diagnostics.iter().any(|d| d.code == "E1309"),
+            "{diagnostics:#?}"
+        );
+        let diagnostics = literal_check_diagnostics(
+            "fn f(x: UInt128) -> Int { match x { 170141183460469231731687303715884105728..=340282366920938463463374607431768211455 => 1, _ => 0 } }",
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| !matches!(d.severity, crate::diagnostics::Severity::Error)),
+            "{diagnostics:#?}"
         );
     }
 

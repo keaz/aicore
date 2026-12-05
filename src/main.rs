@@ -4227,7 +4227,9 @@ fn eval_repl_expr(
     use aicore::ast::{BinOp, ExprKind, UnaryOp};
 
     match &expr.kind {
-        ExprKind::Int(v, ..) => Ok(ReplValue::Int(*v)),
+        ExprKind::Int(v, ..) => i64::try_from(*v).map(ReplValue::Int).map_err(|_| {
+            format!("integer literal {v} is out of range for Int (the repl evaluates Int values)")
+        }),
         ExprKind::Float(v, ..) => Ok(ReplValue::Float(*v)),
         ExprKind::Bool(v) => Ok(ReplValue::Bool(*v)),
         ExprKind::Char(v) => Ok(ReplValue::Int(*v as i64)),
@@ -4238,6 +4240,20 @@ fn eval_repl_expr(
             .map(|binding| binding.value.clone())
             .ok_or_else(|| format!("unknown variable `{name}`")),
         ExprKind::Unary { op, expr } => {
+            // `-literal` is a constant, so `-9223372036854775808` is
+            // `Int`'s minimum although `9223372036854775808` alone is not
+            // an `Int`.
+            if let (UnaryOp::Neg, ExprKind::Int(magnitude, ..)) = (op, &expr.kind) {
+                return u64::try_from(*magnitude)
+                    .ok()
+                    .and_then(|magnitude| 0i64.checked_sub_unsigned(magnitude))
+                    .map(ReplValue::Int)
+                    .ok_or_else(|| {
+                        format!(
+                            "integer literal -{magnitude} is out of range for Int (the repl evaluates Int values)"
+                        )
+                    });
+            }
             let value = eval_repl_expr(expr, env)?;
             match op {
                 UnaryOp::Neg => match value {

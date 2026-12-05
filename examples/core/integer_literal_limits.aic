@@ -1,0 +1,67 @@
+module examples.core.integer_literal_limits;
+
+import std.io;
+
+// Integer literals cover the full range of their type: `UInt64` and `USize`
+// up to 18446744073709551615, and `Int64` / `Int` down to
+// -9223372036854775808 (a negated literal is a constant, so the minimum
+// does not trap). An unsuffixed literal takes the expected type, or `Int`
+// when nothing is expected. See `integer_literal_limits_invalid.aic` for
+// literals outside their type (E1204).
+
+const U64_MAX: UInt64 = 18446744073709551615;
+
+const INT_MIN: Int = -9223372036854775808;
+
+struct Limits {
+    top: USize = 18446744073709551615,
+    low: Int64 = -9223372036854775808i64,
+}
+
+fn usize_max() -> USize {
+    18446744073709551615
+}
+
+fn bucket(x: UInt64) -> Int {
+    match x {
+        18446744073709551615 => 2,
+        9223372036854775808..=18446744073709551614 => 1,
+        _ => 0,
+    }
+}
+
+fn is_int_min(x: Int) -> Bool {
+    match x {
+        -9223372036854775808 => true,
+        _ => false,
+    }
+}
+
+// The verifier reasons in `Int`, so this clause stays a run-time check of
+// the exact unsigned value.
+fn halve_upper(x: UInt64) -> UInt64 requires x >= 9223372036854775808 {
+    x / 2
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let suffixed: UInt64 = 18446744073709551615u64;
+    let size: USize = 9223372036854775808;
+    let hex: USize = 0xFFFF_FFFF_FFFF_FFFF;
+    let min64 = -9223372036854775808i64;
+    let min: Int = -9223372036854775808;
+    let limits = Limits {};
+    let top = limits.top;
+    let low = limits.low;
+    println_str(f"{suffixed} {size} {hex} {usize_max()} {top}");
+    println_str(f"{U64_MAX} {INT_MIN} {low}");
+    let buckets = bucket(18446744073709551615) * 10 + bucket(9223372036854775808);
+    let mins = if is_int_min(min) && !is_int_min(-9223372036854775807) {
+        1
+    } else {
+        0
+    };
+    let half = halve_upper(18446744073709551615);
+    println_str(f"{buckets} {mins} {half}");
+    println_str(f"{suffixed} {min64}");
+    0
+}

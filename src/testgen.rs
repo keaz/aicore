@@ -1279,9 +1279,11 @@ fn path_name(expr: &Expr) -> Option<String> {
     }
 }
 
+/// An integer literal's value when it fits `Int`, the type generated
+/// tests use.
 fn int_literal(expr: &Expr) -> Option<i64> {
     match expr.kind {
-        ExprKind::Int(value, ..) => Some(value),
+        ExprKind::Int(value, ..) => i64::try_from(value).ok(),
         _ => None,
     }
 }

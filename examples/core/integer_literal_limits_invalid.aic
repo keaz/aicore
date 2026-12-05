@@ -1,0 +1,18 @@
+module examples.core.integer_literal_limits_invalid;
+
+// Each literal is outside the type it gets, so `aic check` reports E1204
+// with the type's range. See `integer_literal_limits.aic` for the limits
+// that are accepted.
+
+fn main() -> Int {
+    // No type is expected, so the literal is an `Int`: use a `UInt64`
+    // annotation or the `u64` suffix for values above Int64's maximum.
+    let untyped = 9223372036854775808;
+    // One past `UInt64`'s maximum.
+    let past_max: UInt64 = 18446744073709551616;
+    // `i64` reaches 9223372036854775808 only as `-9223372036854775808i64`.
+    let positive_min = 9223372036854775808i64;
+    // One below `Int`'s minimum.
+    let below_min: Int = -9223372036854775809;
+    0
+}

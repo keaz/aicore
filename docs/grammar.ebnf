@@ -415,8 +415,9 @@ hex_digit          = ? "0" to "9", "a" to "f" or "A" to "F" ? ;
 bin_digit          = "0" | "1" ;
 oct_digit          = ? "0" to "7" ? ;
 
-(* `_` separates digits. The value must fit in Int64 unless the suffix
-   is i128 or u128 (E0004). *)
+(* `_` separates digits. The value must be at most UInt128's maximum
+   (E0004). It must also fit the literal's type: its suffix's type, else
+   the expected integer type, else Int (E1204). *)
 int                = int_digits int_suffix? ;
 int_digits         = dec_digits
                    | "0" ( "x" | "X" ) "_"* hex_digit ( hex_digit | "_" )*

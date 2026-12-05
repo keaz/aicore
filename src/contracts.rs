@@ -523,10 +523,30 @@ fn extract_var_const_cmp(
     op: BinOp,
 ) -> Option<(String, BinOp, i64)> {
     match (&lhs.kind, &rhs.kind) {
-        (ir::ExprKind::Var(name), ir::ExprKind::Int(value, ..)) => Some((name.clone(), op, *value)),
-        (ir::ExprKind::Int(value, ..), ir::ExprKind::Var(name)) => {
-            Some((name.clone(), flip_cmp(op)?, *value))
+        (ir::ExprKind::Var(name), ir::ExprKind::Int(..)) => {
+            Some((name.clone(), op, int_literal_i64(rhs)?))
         }
+        (ir::ExprKind::Int(..), ir::ExprKind::Var(name)) => {
+            Some((name.clone(), flip_cmp(op)?, int_literal_i64(lhs)?))
+        }
+        _ => None,
+    }
+}
+
+/// The value of an integer literal or a negated integer literal (`-5`,
+/// `-9223372036854775808`) when it fits `i64`, the range the verifier
+/// reasons in. Wider literals (`18446744073709551615` for a `UInt64`) are not
+/// constants here, so a clause that uses one keeps its run-time check.
+fn int_literal_i64(expr: &ir::Expr) -> Option<i64> {
+    match &expr.kind {
+        ir::ExprKind::Int(value, ..) => i64::try_from(*value).ok(),
+        ir::ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => match &inner.kind {
+            ir::ExprKind::Int(value, ..) => 0i64.checked_sub_unsigned(u64::try_from(*value).ok()?),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -704,8 +724,11 @@ fn eval_int_range(
     env: &RangeEnv,
     result_expr: Option<&ir::Expr>,
 ) -> Option<IntRange> {
+    if let Some(value) = int_literal_i64(expr) {
+        return Some(IntRange::singleton(value));
+    }
     match &expr.kind {
-        ir::ExprKind::Int(value, ..) => Some(IntRange::singleton(*value)),
+        ir::ExprKind::Int(..) => None,
         ir::ExprKind::Var(name) if name == "result" => {
             let value = result_expr?;
             eval_int_range(value, env, None)
@@ -1363,8 +1386,11 @@ enum Value {
 }
 
 fn eval_const(expr: &ir::Expr) -> Option<Value> {
+    if let Some(value) = int_literal_i64(expr) {
+        return Some(Value::Int(value));
+    }
     match &expr.kind {
-        ir::ExprKind::Int(v, ..) => Some(Value::Int(*v)),
+        ir::ExprKind::Int(..) => None,
         ir::ExprKind::Bool(v) => Some(Value::Bool(*v)),
         ir::ExprKind::Unary { op, expr } => {
             let v = eval_const(expr)?;
