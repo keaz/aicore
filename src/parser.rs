@@ -4945,13 +4945,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn make_int_expr(&self, value: u128, span: Span) -> Expr {
-        Expr {
-            kind: ExprKind::Int(value, None),
-            span,
-        }
-    }
-
     fn int_literal_suffix_to_ast(
         suffix: IntLiteralSuffixToken,
     ) -> (IntLiteralSuffix, IntLiteralKind, &'static str) {
@@ -5228,8 +5221,10 @@ impl<'a> Parser<'a> {
     }
 
     /// `for i in a..b` counts `cur` from `a` while `cur < end`. `a..=b`
-    /// also stops after `end` without computing `end + 1` (which may not
-    /// exist): a `done` flag is set instead of incrementing at the end.
+    /// also stops after `end` without computing the value after `end`
+    /// (which may not exist): a `done` flag is set instead of stepping at
+    /// the end. The step is `cur = $for_range_step(cur)`, the next integer
+    /// or `Char` value (see [`FOR_RANGE_STEP_BUILTIN`]).
     fn desugar_for_range(
         &mut self,
         binding: String,
@@ -5244,23 +5239,27 @@ impl<'a> Parser<'a> {
         let cur_name = self.make_for_name("range_cur", id);
         let end_name = self.make_for_name("range_end", id);
         let done_name = self.make_for_name("range_done", id);
+        // The step's span is the range `a..b`: a bound type that cannot be
+        // counted (E1311) is reported there.
+        let bounds_span = Span::new(start_expr.span.start, end_expr.span.end);
 
         let increment = Stmt::Assign {
             target: cur_name.clone(),
             path: Vec::new(),
             op: None,
             expr: Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::Add,
-                    lhs: Box::new(self.make_var_expr(cur_name.clone(), span)),
-                    rhs: Box::new(self.make_int_expr(1, span)),
+                kind: ExprKind::Call {
+                    callee: Box::new(self.make_var_expr(FOR_RANGE_STEP_BUILTIN, bounds_span)),
+                    args: vec![self.make_var_expr(cur_name.clone(), bounds_span)],
+                    arg_names: Vec::new(),
+                    type_args: Vec::new(),
                 },
-                span,
+                span: bounds_span,
             },
             span,
         };
         let advance = if inclusive {
-            // `if cur == end { done = true; } else { cur = cur + 1; }`
+            // `if cur == end { done = true; } else { cur = $for_range_step(cur); }`
             Stmt::Expr {
                 expr: Expr {
                     kind: ExprKind::If {

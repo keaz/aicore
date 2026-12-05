@@ -26,11 +26,24 @@ Built-in implementations:
 
 - `Iterable` and `Iterator` for `Vec[T]`, `Set[T]` and `Deque[T]` (items `T`) and for `Map[K, V]` (items `MapEntry[K, V]`, with fields `key` and `value`)
 - `Iterator` for `LazyIter[T, S]`
-- `Iterator` for `Range[Int]`, in `std.range`
+- `Iterator` for `Range[Int]`, in `std.range`. A `for` loop also iterates a `Range` of any other integer type or of `Char` (see below); the compiler steps those ranges itself, since std declares no `next` for them.
 
 ## For-In Desugaring
 
-`for value in a..b { ... }` and `for value in a..=b { ... }`, with the range written in the loop head, count directly from `a` to `b` and need no import. An inclusive range up to the type's maximum ends without overflow. A `Char` range in the loop head (`for c in 'a'..'z'`) is not supported yet: it is rejected with `E1230`.
+`for value in a..b { ... }` and `for value in a..=b { ... }`, with the range written in the loop head, count directly from `a` to `b` and need no import. The bounds are integers of any type (`Int`, `Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`) or `Char`s, and `value` has the bounds' type. `..` excludes `b` and `..=` includes it; when `a` is past the end the body never runs. An inclusive range up to the type's maximum ends there without overflow (`for b in 0u8..=255u8` runs 256 times, `for c in '\u{10FFFE}'..='\u{10FFFF}'` twice). A `Char` range skips the surrogate code points U+D800 to U+DFFF, which are not `Char` values: after `'\u{D7FF}'` comes `'\u{E000}'`. Bounds of any other type cannot be counted (`for x in 0.5..2.5` is `E1311`, as for a range value).
+
+```aic
+fn letters() -> Int {
+    let mut count = 0;
+    for c in 'a'..='z' {
+        count += 1;
+    }
+    for b in 250u8..=255u8 {
+        count += 1;
+    }
+    count
+}
+```
 
 Every other `for value in source { ... }` lowers to a compiler-generated loop:
 
@@ -38,7 +51,33 @@ Every other `for value in source { ... }` lowers to a compiler-generated loop:
 2. Each pass calls `let step = aic_for_next_iter(iter);`, which is `iter.next()`.
 3. `step.item` is matched: on `None` the loop ends; on `Some(value)` the loop stores `step.iter` back into `iter` and runs the body with `value` bound.
 
-So `for` works on collections (`iter`), on iterator states (`next`), and on `Range[Int]` values (`let r = 0..3; for i in r { .. }`, with `import std.range`). Range values of other element types are not iterable yet (`E1214`/`E1269`).
+So `for` works on collections (`iter`), on iterator states (`next`), and on `Range` values (`let r = 0..3; for i in r { .. }`, with `import std.range`). A `Range[Int]` uses std's `Iterator` impl; a `Range` of any other integer type or of `Char` is stepped by the compiler in the same way, as the loop head does it (`..` and `..=`, empty ranges, the type's maximum, the surrogate gap). The range can be stored in a variable, borrowed (`for c in &r`), passed to a function and returned from one:
+
+```aic
+import std.range;
+
+fn count_all(r: Range[Char]) -> Int {
+    let mut n = 0;
+    for c in r {
+        n += 1;
+    }
+    n
+}
+
+fn high_bytes() -> Range[UInt8] {
+    250u8..=255u8
+}
+
+fn demo() -> Int {
+    let mut n = count_all('a'..'d');
+    for b in high_bytes() {
+        n += 1;
+    }
+    n
+}
+```
+
+A `Range` whose elements cannot be counted is not iterable (`E1228`): `range.new_range(0.5, 2.5, false)` builds a `Range[Float64]`, and a generic `Range[T]` is not iterable either. When `next` returns a state of another type than the iterator (`fn next(self: Counter) -> IterStep[Int, Other]`), the loop reports `E1269` and names both types.
 
 ## Lazy Adapters
 

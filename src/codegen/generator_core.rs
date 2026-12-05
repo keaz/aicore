@@ -6120,6 +6120,9 @@ impl<'a> Generator<'a> {
         if let Some(target) = name.strip_prefix(crate::ast::CAST_BUILTIN_PREFIX) {
             return self.gen_numeric_conversion_call("exact", target, args, span, fctx);
         }
+        if name == crate::ast::FOR_RANGE_STEP_BUILTIN {
+            return self.gen_for_range_step_call(args, span, fctx);
+        }
         if name == crate::ast::DISPLAY_BUILTIN {
             return self.gen_display(args, span, fctx);
         }
@@ -7366,6 +7369,9 @@ impl<'a> Generator<'a> {
             return None;
         }
         let receiver = self.gen_expr(&args[0], fctx)?;
+        if let Some(elem) = native_range_element(&receiver.ty) {
+            return self.gen_native_range_next(receiver, elem, span, fctx);
+        }
         let receiver_name = self.method_receiver_type_name(&receiver, args[0].span)?;
         let next_assoc = format!("{receiver_name}::next");
         if !self.has_callable_name(&next_assoc) {
@@ -7386,6 +7392,231 @@ impl<'a> Generator<'a> {
         // `for` desugaring: the checker resolved no call here, so the callee
         // is found by its `Type::next` name.
         self.gen_named_function_call_with_values(&next_assoc, None, vec![receiver], span, fctx)
+    }
+
+    /// `$for_range_step(cur)`: the counter step of `for x in a..b`. The
+    /// loop runs it only while `cur` is below the range's end, so the next
+    /// value always exists.
+    fn gen_for_range_step_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [cur] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "range `for` step expects one argument",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let cur = self.gen_expr(cur, fctx)?;
+        let Some(next) = self.gen_range_successor(&cur, fctx) else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!(
+                    "range `for` step expects an integer or Char counter, found '{}'",
+                    render_type(&cur.ty)
+                ),
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        Some(Value {
+            ty: cur.ty,
+            repr: Some(next),
+        })
+    }
+
+    /// The register holding the value after `value` (an integer, or a
+    /// `Char`), or `None` for any other type. The addition wraps at the
+    /// type's maximum; callers use the result only below it. A `Char` skips
+    /// the surrogate gap: the value after U+D7FF is U+E000.
+    fn gen_range_successor(&mut self, value: &Value, fctx: &mut FnCtx) -> Option<String> {
+        let is_integer = matches!(
+            value.ty,
+            LType::Int
+                | LType::ISize
+                | LType::USize
+                | LType::Int8
+                | LType::Int16
+                | LType::Int32
+                | LType::Int64
+                | LType::Int128
+                | LType::UInt8
+                | LType::UInt16
+                | LType::UInt32
+                | LType::UInt64
+                | LType::UInt128
+        );
+        if !is_integer && value.ty != LType::Char {
+            return None;
+        }
+        let ty = llvm_type(&value.ty);
+        let repr = value
+            .repr
+            .clone()
+            .unwrap_or_else(|| default_value(&value.ty));
+        let next = self.new_temp();
+        fctx.lines.push(format!("  {next} = add {ty} {repr}, 1"));
+        if is_integer {
+            return Some(next);
+        }
+        let in_gap = self.new_temp();
+        fctx.lines.push(format!(
+            "  {in_gap} = icmp eq i32 {next}, {SURROGATE_FIRST}"
+        ));
+        let skipped = self.new_temp();
+        fctx.lines.push(format!(
+            "  {skipped} = select i1 {in_gap}, i32 {SURROGATE_AFTER}, i32 {next}"
+        ));
+        Some(skipped)
+    }
+
+    /// `aic_for_next_iter(r)` for a `Range[E]` whose `E` is an integer type
+    /// other than `Int`, or `Char` (std's `Iterator` impl covers
+    /// `Range[Int]` only). It builds `IterStep[E, Range[E]]` the way std's
+    /// `range_next` does: an empty range yields `None` and itself; the last
+    /// value of an inclusive range yields that value and the empty exclusive
+    /// range that starts at it, so the value after the type's maximum is
+    /// never stored; any other value yields it and the range from the next
+    /// value.
+    fn gen_native_range_next(
+        &mut self,
+        range: Value,
+        elem: LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let LType::Struct(range_layout) = &range.ty else {
+            return None;
+        };
+        let range_layout = range_layout.clone();
+        let step_repr = format!(
+            "IterStep[{}, {}]",
+            render_type(&elem),
+            render_type(&range.ty)
+        );
+        let Some(LType::Struct(step_layout)) = self.parse_type_repr(&step_repr, span) else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!("range `for` loop needs the struct '{step_repr}' from std.iterator"),
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let field_index = |layout: &StructLayoutType, name: &str| {
+            layout.fields.iter().position(|field| field.name == name)
+        };
+        let (Some(start_idx), Some(end_idx), Some(incl_idx), Some(item_idx), Some(iter_idx)) = (
+            field_index(&range_layout, "start"),
+            field_index(&range_layout, "end"),
+            field_index(&range_layout, "inclusive"),
+            field_index(&step_layout, "item"),
+            field_index(&step_layout, "iter"),
+        ) else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!(
+                    "range `for` loop expects '{}' and '{step_repr}' to have std's fields",
+                    range_layout.repr
+                ),
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let item_ty = step_layout.fields[item_idx].ty.clone();
+        if step_layout.fields[iter_idx].ty != range.ty {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!(
+                    "range `for` loop expects '{step_repr}' to hold '{}'",
+                    range_layout.repr
+                ),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+
+        let range_ty = llvm_type(&range.ty);
+        let range_repr = range
+            .repr
+            .clone()
+            .unwrap_or_else(|| default_value(&range.ty));
+        let field = |gen: &mut Self, idx: usize, fctx: &mut FnCtx| {
+            let reg = gen.new_temp();
+            fctx.lines.push(format!(
+                "  {reg} = extractvalue {range_ty} {range_repr}, {idx}"
+            ));
+            reg
+        };
+        let start = field(self, start_idx, fctx);
+        let end = field(self, end_idx, fctx);
+        let inclusive = field(self, incl_idx, fctx);
+
+        let ty = llvm_type(&elem);
+        let (gt, ge) = if is_unsigned_integer_type(&elem) || elem == LType::Char {
+            ("ugt", "uge")
+        } else {
+            ("sgt", "sge")
+        };
+        let emit = |gen: &mut Self, fctx: &mut FnCtx, rhs: String| {
+            let reg = gen.new_temp();
+            fctx.lines.push(format!("  {reg} = {rhs}"));
+            reg
+        };
+        let after_end = emit(self, fctx, format!("icmp {gt} {ty} {start}, {end}"));
+        let at_or_after_end = emit(self, fctx, format!("icmp {ge} {ty} {start}, {end}"));
+        let empty = emit(
+            self,
+            fctx,
+            format!("select i1 {inclusive}, i1 {after_end}, i1 {at_or_after_end}"),
+        );
+        let has_item = emit(self, fctx, format!("xor i1 {empty}, true"));
+        let at_end = emit(self, fctx, format!("icmp eq {ty} {start}, {end}"));
+        let last = emit(self, fctx, format!("and i1 {inclusive}, {at_end}"));
+        let keep_start = emit(self, fctx, format!("or i1 {empty}, {last}"));
+        let start_value = Value {
+            ty: elem.clone(),
+            repr: Some(start.clone()),
+        };
+        let successor = self.gen_range_successor(&start_value, fctx)?;
+        let next_start = emit(
+            self,
+            fctx,
+            format!("select i1 {keep_start}, {ty} {start}, {ty} {successor}"),
+        );
+        let not_last = emit(self, fctx, format!("xor i1 {last}, true"));
+        let next_inclusive = emit(self, fctx, format!("and i1 {inclusive}, {not_last}"));
+
+        let mut range_fields = vec![None; range_layout.fields.len()];
+        range_fields[start_idx] = Some(Value {
+            ty: elem.clone(),
+            repr: Some(next_start),
+        });
+        range_fields[end_idx] = Some(Value {
+            ty: elem.clone(),
+            repr: Some(end),
+        });
+        range_fields[incl_idx] = Some(Value {
+            ty: LType::Bool,
+            repr: Some(next_inclusive),
+        });
+        let range_fields = range_fields.into_iter().collect::<Option<Vec<_>>>()?;
+        let next_range = self.build_struct_value(&range_layout, &range_fields, span, fctx)?;
+        let item = self.wrap_option_with_condition(&item_ty, start_value, &has_item, span, fctx)?;
+
+        let mut step_fields = vec![None; step_layout.fields.len()];
+        step_fields[item_idx] = Some(item);
+        step_fields[iter_idx] = Some(next_range);
+        let step_fields = step_fields.into_iter().collect::<Option<Vec<_>>>()?;
+        self.build_struct_value(&step_layout, &step_fields, span, fctx)
     }
 
     pub(super) fn gen_named_function_call_with_values(
@@ -8827,4 +9058,44 @@ fn type_nesting_depth(ty: &str) -> usize {
         }
     }
     max
+}
+
+/// The first surrogate code point (U+D800), which no `Char` holds.
+const SURROGATE_FIRST: u32 = 0xD800;
+/// The first code point after the surrogates (U+E000).
+const SURROGATE_AFTER: u32 = 0xE000;
+
+/// The element type of a `Range[E]` value that `for` steps natively: an
+/// integer type other than `Int`, or `Char`. `Range[Int]` uses std's
+/// `Iterator` impl (`Range::next`).
+fn native_range_element(ty: &LType) -> Option<LType> {
+    let LType::Struct(layout) = ty else {
+        return None;
+    };
+    if base_type_name(&layout.repr) != "Range" {
+        return None;
+    }
+    let elem = layout
+        .fields
+        .iter()
+        .find(|field| field.name == "start")?
+        .ty
+        .clone();
+    matches!(
+        elem,
+        LType::ISize
+            | LType::USize
+            | LType::Int8
+            | LType::Int16
+            | LType::Int32
+            | LType::Int64
+            | LType::Int128
+            | LType::UInt8
+            | LType::UInt16
+            | LType::UInt32
+            | LType::UInt64
+            | LType::UInt128
+            | LType::Char
+    )
+    .then_some(elem)
 }

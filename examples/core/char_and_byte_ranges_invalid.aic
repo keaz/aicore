@@ -1,0 +1,19 @@
+module examples.core.char_and_byte_ranges_invalid;
+
+import std.range;
+
+// `for` counts integer and `Char` values only. See `char_and_byte_ranges.aic`
+// for the ranges that are accepted.
+
+fn main() -> Int {
+    // E1311: a `Float64` range in the loop head cannot be counted.
+    for x in 0.5..2.5 {
+        ();
+    };
+    // E1228: neither can a `Range[Float64]` value.
+    let halves = range.new_range(0.5, 2.5, false);
+    for x in halves {
+        ();
+    };
+    0
+}

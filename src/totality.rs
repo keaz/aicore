@@ -182,15 +182,15 @@ pub fn for_each_child<'a>(expr: &'a ir::Expr, f: &mut dyn FnMut(Child<'a>)) {
 /// The loop that `for i in a..b` / `for i in a..=b` desugars to:
 ///
 /// ```text
-/// loop { if cur < end { let i = cur; cur = cur + 1; body } else { break } }
+/// loop { if cur < end { let i = cur; cur = $for_range_step(cur); body } else { break } }
 /// loop { if !done && cur <= end {
-///            let i = cur; if cur == end { done = true } else { cur = cur + 1 }; body
+///            let i = cur; if cur == end { done = true } else { cur = $for_range_step(cur) }; body
 ///        } else { break } }
 /// ```
+///
+/// The step runs only while `cur < end`, so it never passes the counter
+/// type's maximum.
 pub struct RangeForLoop {
-    /// The `cur + 1` node. It cannot overflow: it runs only while
-    /// `cur < end`, and `end` fits the counter's type.
-    pub increment: ir::NodeId,
     /// `true` when the body never assigns the hidden counter, end or done
     /// binding, so the counter strictly grows toward the fixed end and the
     /// loop terminates.
@@ -229,8 +229,8 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
     if !is_var(bound, &cur) {
         return None;
     }
-    let increment = match (advance, &done) {
-        (ir::Stmt::Assign { .. }, None) => counter_increment(advance, &cur)?,
+    match (advance, &done) {
+        (ir::Stmt::Assign { .. }, None) if counter_step(advance, &cur) => {}
         (ir::Stmt::Expr { expr, .. }, Some(done)) => {
             let ir::ExprKind::If {
                 cond,
@@ -256,13 +256,12 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
             let [step] = step_block.stmts.as_slice() else {
                 return None;
             };
-            if !is_var(lhs, &cur) || !is_var(rhs, &end) || !sets_done {
+            if !is_var(lhs, &cur) || !is_var(rhs, &end) || !sets_done || !counter_step(step, &cur) {
                 return None;
             }
-            counter_increment(step, &cur)?
         }
         _ => return None,
-    };
+    }
     let mut hidden = BTreeSet::from([cur, end]);
     hidden.extend(done);
     let tail_assigns = then_block
@@ -270,10 +269,7 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
         .as_deref()
         .is_some_and(|tail| expr_assigns_any(tail, &hidden));
     let terminates = !user_body.iter().any(|stmt| stmt_assigns_any(stmt, &hidden)) && !tail_assigns;
-    Some(RangeForLoop {
-        increment,
-        terminates,
-    })
+    Some(RangeForLoop { terminates })
 }
 
 /// `cur < end`, `cur <= end`, or `!done && cur <= end`, with the hidden
@@ -317,8 +313,8 @@ fn hidden_pair(cur: &str, end: &str) -> Option<(String, String)> {
         .then(|| (cur.to_string(), end.to_string()))
 }
 
-/// The `cur + 1` node of `cur = cur + 1`.
-fn counter_increment(stmt: &ir::Stmt, cur: &str) -> Option<ir::NodeId> {
+/// Whether `stmt` is the counter step `cur = $for_range_step(cur)`.
+fn counter_step(stmt: &ir::Stmt, cur: &str) -> bool {
     let ir::Stmt::Assign {
         target,
         path,
@@ -327,21 +323,15 @@ fn counter_increment(stmt: &ir::Stmt, cur: &str) -> Option<ir::NodeId> {
         ..
     } = stmt
     else {
-        return None;
+        return false;
     };
-    let ir::ExprKind::Binary {
-        op: BinOp::Add,
-        lhs,
-        rhs,
-    } = &expr.kind
-    else {
-        return None;
+    let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return false;
     };
-    (target == cur
+    target == cur
         && path.is_empty()
-        && is_var(lhs, cur)
-        && matches!(rhs.kind, ir::ExprKind::Int(1, _)))
-    .then_some(expr.node)
+        && is_var(callee, crate::ast::FOR_RANGE_STEP_BUILTIN)
+        && matches!(args.as_slice(), [arg] if is_var(arg, cur))
 }
 
 fn var_name(expr: &ir::Expr) -> Option<&str> {

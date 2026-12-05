@@ -22302,6 +22302,108 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_char_and_fixed_width_integer_ranges_drive_for() {
+    // #518: `Char` ranges in the loop head, and `Range[Char]` / `Range[UInt8]`
+    // and other fixed-width ranges as values (stored, passed, returned,
+    // borrowed with `&`), with `..` and `..=`, empty ranges, the surrogate
+    // gap and type maxima.
+    let src = r#"
+import std.io;
+import std.char;
+import std.range;
+
+fn spell(r: Range[Char]) -> String {
+    let mut out = "";
+    for c in r {
+        out = f"{out}{c}";
+    }
+    f"[{out}]"
+}
+
+fn top_bytes() -> Range[UInt8] {
+    253u8..=255u8
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut head = "";
+    for c in 'a'..'e' {
+        head = f"{head}{c}";
+    }
+    for c in 'x'..='z' {
+        head = f"{head}{c}";
+    }
+    print_str(f"{head}\n");
+    let r = 'a'..'c';
+    print_str(f"{spell(r)}{spell('p'..='r')}{spell('c'..'c')}{spell('d'..='c')}\n");
+    for c in '\u{D7FE}'..='\u{E001}' {
+        print_int(char_to_int(c));
+    }
+    let top = '\u{10FFFE}'..='\u{10FFFF}';
+    for c in top {
+        print_int(char_to_int(c));
+    }
+    for c in '\u{10FFFE}'..='\u{10FFFF}' {
+        print_int(char_to_int(c));
+    }
+    let small = 1u8..3u8;
+    for b in small {
+        print_int(b as Int);
+    }
+    let ints = 7..=8;
+    for b in &small {
+        print_int(b as Int);
+    }
+    for i in &ints {
+        print_int(i);
+    }
+    for b in top_bytes() {
+        print_int(b as Int);
+    }
+    let mut total = 0;
+    for b in 0u8..=255u8 {
+        total += b as Int;
+    }
+    let all: Range[UInt8] = 0u8..=255u8;
+    for b in all {
+        total += b as Int;
+    }
+    print_int(total);
+    for i in -2i8..=1i8 {
+        print_int(i as Int);
+    }
+    let edge = 126i8..=127i8;
+    for i in edge {
+        print_int(i as Int);
+    }
+    let mut count = 0;
+    let wide = 18446744073709551614u64..=18446744073709551615u64;
+    for v in wide {
+        count += 1;
+    }
+    for v in 340282366920938463463374607431768211454u128..=340282366920938463463374607431768211455u128 {
+        count += 1;
+    }
+    let empty: Range[UInt8] = 5u8..5u8;
+    for b in empty {
+        count += 100;
+    }
+    let backwards: Range[Int16] = 5i16..=4i16;
+    for v in backwards {
+        count += 100;
+    }
+    print_int(count);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "abcdxyz\n[ab][pqr][][]\n55294\n55295\n57344\n57345\n1114110\n1114111\n1114110\n1114111\n1\n2\n1\n2\n7\n8\n253\n254\n255\n65280\n-2\n-1\n0\n1\n126\n127\n4\n"
+    );
+}
+
+#[test]
 fn exec_out_of_range_slices_panic() {
     for (body, expected_stdout) in [
         (

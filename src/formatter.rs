@@ -3221,11 +3221,11 @@ fn extract_range_for(stmts: &[ir::Stmt], loop_body: &ir::Block) -> Option<Render
     let is_increment = |stmt: &ir::Stmt| {
         matches!(stmt, ir::Stmt::Assign {
             target, path, expr, ..
-        } if path.is_empty() && target == cur_name && is_increment_expr(expr, cur_name))
+        } if path.is_empty() && target == cur_name && is_range_step_expr(expr, cur_name))
     };
     match (&then_block.stmts[1], done_name) {
         (stmt, None) if is_increment(stmt) => {}
-        // `if cur == end { done = true; } else { cur = cur + 1; }`
+        // `if cur == end { done = true; } else { cur = $for_range_step(cur); }`
         (ir::Stmt::Expr { expr, .. }, Some(done)) => {
             let ir::ExprKind::If {
                 cond,
@@ -3306,6 +3306,15 @@ fn is_increment_expr(expr: &ir::Expr, target: &str) -> bool {
     *op == BinOp::Add
         && matches!(&lhs.kind, ir::ExprKind::Var(name) if name == target)
         && matches!(&rhs.kind, ir::ExprKind::Int(1, ..))
+}
+
+/// `$for_range_step(target)`, the counter step of a range `for` loop.
+fn is_range_step_expr(expr: &ir::Expr, target: &str) -> bool {
+    let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return false;
+    };
+    is_var(callee, crate::ast::FOR_RANGE_STEP_BUILTIN)
+        && matches!(args.as_slice(), [arg] if is_var(arg, target))
 }
 
 fn render_float_literal(value: f64) -> String {
@@ -3484,7 +3493,7 @@ mod tests {
 
     #[test]
     fn ranges_and_new_patterns_round_trip() {
-        let src = "fn f(n: Int, v: Vec[Int], x: Float64) -> Int {\n    let r = n + 1..n * 2;\n    let s = v[2..];\n    let t = v[..=3];\n    let w = v[..];\n    for i in 0..=n {\n        print_int(i);\n    };\n    for j in 1..n {\n        print_int(j);\n    };\n    let c = match x {\n        -1.5 => 1,\n        _ => 0,\n    };\n    match n {\n        -5..=-1 => 1,\n        0..10 => 2,\n        big @ 100.. => big,\n        ..=-6 => 4,\n        -7 => 5,\n        _ => 0,\n    }\n}\n";
+        let src = "fn f(n: Int, v: Vec[Int], x: Float64) -> Int {\n    let r = n + 1..n * 2;\n    let s = v[2..];\n    let t = v[..=3];\n    let w = v[..];\n    for i in 0..=n {\n        print_int(i);\n    };\n    for j in 1..n {\n        print_int(j);\n    };\n    for ch in 'a'..='z' {\n        print_char(ch);\n    };\n    for b in 0u8..255u8 {\n        print_byte(b);\n    };\n    let c = match x {\n        -1.5 => 1,\n        _ => 0,\n    };\n    match n {\n        -5..=-1 => 1,\n        0..10 => 2,\n        big @ 100.. => big,\n        ..=-6 => 4,\n        -7 => 5,\n        _ => 0,\n    }\n}\n";
         assert_eq!(fmt(src), src);
     }
 

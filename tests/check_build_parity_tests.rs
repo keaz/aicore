@@ -1110,3 +1110,59 @@ fn imports_sharing_a_last_segment_build_through_full_paths() {
     let front = run_frontend(&path).expect("frontend");
     assert_eq!(error_codes(&front), vec!["E2104".to_string()]);
 }
+
+#[test]
+fn char_and_fixed_width_integer_ranges_check_and_build_alike() {
+    // #518: `for c in 'a'..'c'` was E1230 (`Char + Int` in the counter
+    // step), and a `Range[Char]` or `Range[UInt8]` value was E1214 plus
+    // E1269 on the hidden `aic_for_iter_0`. Every program `aic check`
+    // accepts must lower; a range of values that cannot be counted fails
+    // `aic check` with a stable code.
+    let valid = [
+        "fn main() -> Int { let mut n = 0; for c in 'a'..'c' { n = n + 1; }; for c in 'a'..='z' { n = n + 1; }; n }\n",
+        "import std.range;\nfn main() -> Int { let r = 'a'..'c'; for ch in r { () }; 0 }\n",
+        "import std.range;\nfn main() -> Int { let r = 1u8..3u8; for b in r { () }; 0 }\n",
+        "import std.range;\nfn letters(r: Range[Char]) -> Int { let mut n = 0; for c in r { n = n + 1; }; n }\nfn bytes() -> Range[UInt8] { 0u8..=255u8 }\nfn main() -> Int { let mut n = letters('a'..='c'); for b in bytes() { n = n + 1; }; n }\n",
+        "fn main() -> Int { let mut n = 0; for b in 250u8..=255u8 { n = n + 1; }; for c in '\\u{D7FF}'..='\\u{E000}' { n = n + 1; }; for c in '\\u{10FFFE}'..='\\u{10FFFF}' { n = n + 1; }; n }\n",
+        "import std.range;\nfn main() -> Int { let a = -2i8..=1i8; let b = 65534u16..=65535u16; let c = 0i32..3i32; let d = 18446744073709551614u64..=18446744073709551615u64; let e = 340282366920938463463374607431768211454u128..=340282366920938463463374607431768211455u128; let lo: ISize = -1; let hi: USize = 2; let z: USize = 0; let mut n = 0; for v in a { n = n + 1; }; for v in b { n = n + 1; }; for v in c { n = n + 1; }; for v in d { n = n + 1; }; for v in e { n = n + 1; }; for v in lo..=lo { n = n + 1; }; for v in z..hi { n = n + 1; }; n }\n",
+        "total fn walk() -> Int { for c in 'a'..='z' { () }; for b in 0u8..=255u8 { () }; 0 }\nfn main() -> Int { walk() }\n",
+        "import std.range;\nfn main() -> Int { let c = 'a'..'c'; let r = 1..3; let mut n = 0; for x in &c { n = n + 1; }; for i in &r { n = n + i; }; n }\n",
+    ];
+    for source in valid {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        ("fn main() -> Int { for x in 1.0..3.0 { () }; 0 }\n", "E1311"),
+        ("fn main() -> Int { for s in \"a\"..\"c\" { () }; 0 }\n", "E1311"),
+        ("import std.range;\nfn main() -> Int { let r = range.new_range(1.5, 2.5, false); for x in r { () }; 0 }\n", "E1228"),
+        ("import std.range;\nfn f[T](r: Range[T]) -> Int { for x in r { () }; 0 }\nfn main() -> Int { 0 }\n", "E1228"),
+    ];
+    for (source, code) in invalid {
+        let (front, _path, _dir) = frontend_for_source(source);
+        let codes = error_codes(&front);
+        assert!(
+            codes.iter().any(|c| c == code),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(
+            front
+                .diagnostics
+                .iter()
+                .all(|d| !d.message.contains("aic_for_")),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

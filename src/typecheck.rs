@@ -297,6 +297,22 @@ impl MutableReceiverCall {
     }
 }
 
+/// Name prefix of the hidden iterator binding of `for x in items` (see
+/// `Parser::desugar_for_iter`).
+const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
+
+/// How `for x in r` steps through a `Range` value `r`.
+enum RangeIteration {
+    /// `Range[Int]`, or an element type that is not known yet: std's
+    /// `Iterator` impl for `Range[Int]` (`Range::next`).
+    Std,
+    /// Any other integer type, or `Char`: the compiler steps the range
+    /// (`aic_for_next_iter` builds the `IterStep[E, Range[E]]`). Holds `E`.
+    Native(String),
+    /// An element type that cannot be counted (`Float`, `String`, ...).
+    NotIterable(String),
+}
+
 /// The catch-all arm the parser adds when it desugars `if let`, `while let`
 /// or `let ... else` into a `match`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,9 +510,6 @@ struct TotalContext {
     /// Parameter ranges and divisor facts implied by the `requires` clause.
     range_facts: BTreeMap<String, crate::codegen::overflow_facts::Range>,
     divisor_facts: BTreeMap<String, crate::codegen::divisor_facts::DivisorFact>,
-    /// `+` nodes that cannot overflow by construction: the counter step of a
-    /// desugared `for i in a..b`.
-    exempt_nodes: BTreeSet<ir::NodeId>,
     /// Call nodes already accepted or reported.
     classified_calls: BTreeSet<ir::NodeId>,
     /// Nesting depth of closure bodies. A total function cannot call a
@@ -6620,7 +6633,27 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                     }
-                    if !self.types_compatible(&target_ty, &expr_ty) {
+                    if !self.types_compatible(&target_ty, &expr_ty)
+                        && path.is_empty()
+                        && target.starts_with(FOR_ITER_BINDING_PREFIX)
+                    {
+                        // `iter = step.iter` of a `for` loop over an
+                        // iterator: name the iterator's types, not the
+                        // hidden binding.
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E1269",
+                                format!(
+                                    "the `next` of the `for` loop's iterator '{target_ty}' returns the iterator state '{expr_ty}'"
+                                ),
+                                self.file,
+                                *span,
+                            )
+                            .with_help(format!(
+                                "`next` must return `IterStep[Item, {target_ty}]`, with the iterator's own type as the new state"
+                            )),
+                        );
+                    } else if !self.types_compatible(&target_ty, &expr_ty) {
                         self.push_type_mismatch(
                             &target_ty,
                             &expr_ty,
@@ -7551,6 +7584,15 @@ impl<'a> Checker<'a> {
                             );
                         }
                         crate::ast::INDEX_PANIC_BUILTIN => return NEVER_TYPE.to_string(),
+                        crate::ast::FOR_RANGE_STEP_BUILTIN => {
+                            return self.check_for_range_step(
+                                args,
+                                locals,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
+                        }
                         crate::ast::RANGE_BUILTIN | crate::ast::RANGE_INCLUSIVE_BUILTIN => {
                             return self.check_range_value(
                                 expr,
@@ -9484,17 +9526,23 @@ impl<'a> Checker<'a> {
                 let mut arm_types = Vec::new();
                 let match_ty = self.normalize_type(&scrutinee_ty);
                 let column = vec![match_ty.clone()];
+                // The scrutinee failed to check and its error is reported:
+                // its arms' patterns cannot be judged against it, so they
+                // only bind their names (a `for` loop over a source that is
+                // not iterable matches on `step.item`).
+                let failed_scrutinee = match_ty == "<?>";
                 // Unguarded arms seen so far, as rows of the usefulness matrix.
                 let mut covered: Vec<Vec<match_usefulness::Pat>> = Vec::new();
 
                 for arm in arms {
                     let arm_pat = self.pattern_to_usefulness(&arm.pattern, &match_ty);
-                    let redundant = !match_usefulness::is_useful(
-                        &covered,
-                        std::slice::from_ref(&arm_pat),
-                        &column,
-                        self,
-                    );
+                    let redundant = !failed_scrutinee
+                        && !match_usefulness::is_useful(
+                            &covered,
+                            std::slice::from_ref(&arm_pat),
+                            &column,
+                            self,
+                        );
                     if redundant {
                         // The catch-all arm of a desugared `if let`,
                         // `while let` or `let ... else` is unreachable when
@@ -9524,12 +9572,20 @@ impl<'a> Checker<'a> {
                     }
                     let mut arm_scope = locals.clone();
                     let mut bound_names = BTreeSet::new();
-                    self.check_pattern(
-                        &arm.pattern,
-                        &scrutinee_ty,
-                        &mut arm_scope,
-                        &mut bound_names,
-                    );
+                    if failed_scrutinee {
+                        let mut names = BTreeSet::new();
+                        collect_pattern_bindings(&arm.pattern, &mut names);
+                        for name in names {
+                            arm_scope.insert(name, "<?>".to_string());
+                        }
+                    } else {
+                        self.check_pattern(
+                            &arm.pattern,
+                            &scrutinee_ty,
+                            &mut arm_scope,
+                            &mut bound_names,
+                        );
+                    }
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(
                             guard,
@@ -11594,6 +11650,10 @@ impl<'a> Checker<'a> {
 
         let source = &args[0];
         let source_ty = self.check_expr(source, locals, allowed_effects, ctx, contract_mode);
+        // The source failed to check; its error is reported.
+        if source_ty == "<?>" {
+            return source_ty;
+        }
         let normalized = self.normalize_type(&source_ty);
         let receiver_ty = match base_type_name(&normalized) {
             "Ref" | "RefMut" => extract_generic_args(&normalized)
@@ -11602,6 +11662,32 @@ impl<'a> Checker<'a> {
             _ => normalized,
         };
         let receiver_name = base_type_name(&receiver_ty).to_string();
+        if receiver_name == "Range" {
+            match self.range_iteration(&receiver_ty) {
+                // The range, also behind `&r`, is its own iterator state;
+                // `aic_for_next_iter` steps it (see
+                // `check_for_next_iter_call`).
+                RangeIteration::Native(_) => return receiver_ty,
+                RangeIteration::Std if self.functions.contains_key("Range::next") => {
+                    return receiver_ty;
+                }
+                RangeIteration::Std => {}
+                RangeIteration::NotIterable(elem) => {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E1228",
+                            format!(
+                                "for-in source of type '{receiver_ty}' is not iterable: a range iterates integer or char values, found '{elem}'"
+                            ),
+                            self.file,
+                            call_expr.span,
+                        )
+                        .with_help("build the range from integer or char bounds"),
+                    );
+                    return "<?>".to_string();
+                }
+            }
+        }
         let iter_assoc = format!("{receiver_name}::iter");
         if self.functions.contains_key(&iter_assoc) {
             return self.check_method_call(
@@ -11670,6 +11756,22 @@ impl<'a> Checker<'a> {
             ));
             return "<?>".to_string();
         }
+        // A `Range` of a non-`Int` integer type or of `Char` is stepped by
+        // the compiler; std's `Iterator` impl covers `Range[Int]` only.
+        if let ir::ExprKind::Var(name) = &args[0].kind {
+            let state_ty = locals
+                .get(name)
+                .map(|ty| self.normalize_type(ty))
+                .filter(|ty| base_type_name(ty) == "Range");
+            if let Some(state_ty) = state_ty {
+                if let RangeIteration::Native(elem) = self.range_iteration(&state_ty) {
+                    self.check_expr(&args[0], locals, allowed_effects, ctx, contract_mode);
+                    let step_ty = format!("IterStep[{elem}, {state_ty}]");
+                    self.record_instantiation_from_applied_type(&step_ty, call_expr.span);
+                    return step_ty;
+                }
+            }
+        }
         self.check_method_call(
             &args[0],
             "next",
@@ -11682,6 +11784,54 @@ impl<'a> Checker<'a> {
             contract_mode,
             expected_ty,
         )
+    }
+
+    /// How a `for` loop steps through a value of the `Range` type `range_ty`.
+    fn range_iteration(&self, range_ty: &str) -> RangeIteration {
+        let elem = extract_generic_args(range_ty)
+            .and_then(|args| args.first().cloned())
+            .map(|elem| self.normalize_type(&elem))
+            .unwrap_or_else(|| "<?>".to_string());
+        if contains_unresolved_type(&elem) || elem == "Int" {
+            RangeIteration::Std
+        } else if parse_integer_kind(&elem).is_some() || elem == "Char" {
+            RangeIteration::Native(elem)
+        } else {
+            RangeIteration::NotIterable(elem)
+        }
+    }
+
+    /// `$for_range_step(cur)`: the counter step of `for x in a..b`. It is
+    /// the next value of the counter, which must be an integer or a `Char`.
+    fn check_for_range_step(
+        &mut self,
+        args: &[ir::Expr],
+        locals: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) -> String {
+        let [cur] = args else {
+            return "<?>".to_string();
+        };
+        let cur_ty = self.check_expr(cur, locals, allowed_effects, ctx, contract_mode);
+        if contains_unresolved_type(&cur_ty) {
+            return "<?>".to_string();
+        }
+        let normalized = self.normalize_type(&cur_ty);
+        if parse_integer_kind(&normalized).is_some() || normalized == "Char" {
+            return cur_ty;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1311",
+                format!("range bounds must be integers or chars, found '{cur_ty}'"),
+                self.file,
+                cur.span,
+            )
+            .with_help("a `for` loop over a range counts integer or char values"),
+        );
+        "<?>".to_string()
     }
 
     fn check_struct_default_call(
@@ -17491,7 +17641,6 @@ impl Checker<'_> {
             symbol: func.symbol,
             range_facts,
             divisor_facts,
-            exempt_nodes: BTreeSet::new(),
             classified_calls: BTreeSet::new(),
             closure_depth: 0,
         });
@@ -17616,13 +17765,7 @@ impl Checker<'_> {
         if !self.total_active() {
             return;
         }
-        let range = crate::totality::range_for_loop(body);
-        // The counter step runs only while `cur < end`, so it never
-        // overflows, even when the body assigns the counter.
-        if let (Some(range), Some(total)) = (&range, self.total.as_mut()) {
-            total.exempt_nodes.insert(range.increment);
-        }
-        match range {
+        match crate::totality::range_for_loop(body) {
             Some(range) if range.terminates => {}
             Some(_) => self.report_total_nontermination(
                 span,
@@ -17852,13 +17995,6 @@ impl Checker<'_> {
         };
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                if self
-                    .total
-                    .as_ref()
-                    .is_some_and(|total| total.exempt_nodes.contains(&expr.node))
-                {
-                    return;
-                }
                 let proven =
                     crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
                         .is_some_and(|ty_range| {
@@ -18696,6 +18832,110 @@ fn main() -> Int { byte(1u8) + small(0i8) + wide(0) + letter('a') + bound(None) 
         // Range values and slices come from std.range.
         let codes = error_codes("fn main() -> Int { let r = 0..3; 0 }");
         assert!(codes.contains(&"E1304".to_string()), "{codes:?}");
+    }
+
+    fn error_diagnostics(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
+        let (program, d1) = parse(src, "test.aic");
+        assert!(d1.is_empty(), "parse diagnostics: {d1:#?}");
+        let ir = build(&program.expect("program"));
+        let (res, d2) = resolve(&ir, "test.aic");
+        assert!(d2.is_empty(), "resolve diagnostics: {d2:#?}");
+        check(&ir, &res, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    #[test]
+    fn for_loops_count_char_and_fixed_width_integer_ranges() {
+        // #518: the counter steps with `$for_range_step`, typed by the
+        // bounds, so `Char` counters no longer hit `Char + Int` (E1230).
+        for src in [
+            "fn main() -> Int { for c in 'a'..'c' { let x: Char = c; }; 0 }",
+            "fn main() -> Int { for c in 'a'..='z' { () }; 0 }",
+            "fn main() -> Int { for b in 0u8..=255u8 { let x: UInt8 = b; }; 0 }",
+            "fn main() -> Int { for v in -3i64..=3i64 { () }; 0 }",
+            "fn main() -> Int { let n: USize = 3; let z: USize = 0; for v in z..n { () }; 0 }",
+        ] {
+            assert!(error_codes(src).is_empty(), "{src}");
+        }
+        // Bounds that cannot be counted are E1311 at the range, as for a
+        // range value.
+        let src = "fn main() -> Int { for x in 1.0..3.0 { () }; 0 }";
+        let found = error_diagnostics(src);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].code, "E1311");
+        assert!(found[0].message.contains("Float"), "{found:#?}");
+        let bounds = src.find("1.0..3.0").expect("bounds");
+        assert_eq!(found[0].spans[0].start, bounds, "{found:#?}");
+        assert_eq!(
+            error_codes("fn main() -> Int { for s in \"a\"..=\"c\" { () }; 0 }"),
+            vec!["E1311".to_string()]
+        );
+    }
+
+    /// Error diagnostics of `src` checked with std loaded, from a temporary
+    /// file (the `for` loop helpers are checked against the source text).
+    fn frontend_errors(src: &str) -> Vec<crate::diagnostics::Diagnostic> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        std::fs::write(&path, src).expect("write source");
+        crate::driver::run_frontend(&path)
+            .expect("frontend")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    #[test]
+    fn range_values_of_char_and_fixed_width_integers_are_iterable() {
+        for src in [
+            "import std.range;\nfn main() -> Int { let r = 'a'..'c'; for c in r { let x: Char = c; }; 0 }",
+            "import std.range;\nfn f(r: Range[UInt8]) -> Int { for b in r { let x: UInt8 = b; }; 0 }\nfn main() -> Int { f(1u8..=3u8) }",
+            "import std.range;\nfn f(r: Range[Int128]) -> Range[Int128] { for v in r { let x: Int128 = v; }; r }\nfn main() -> Int { 0 }",
+            "import std.range;\nfn main() -> Int { let r = 1..3; let mut n = 0; for v in r { n = n + v; }; n }",
+        ] {
+            let found = frontend_errors(src);
+            assert!(found.is_empty(), "{src}\n{found:#?}");
+        }
+        // A range of values that cannot be counted is not iterable, and no
+        // diagnostic names the hidden `aic_for_*` bindings.
+        for src in [
+            "import std.range;\nfn main() -> Int { let r = range.new_range(1.5, 2.5, false); for x in r { () }; 0 }",
+            "import std.range;\nfn f[T](r: Range[T]) -> Int { for x in r { () }; 0 }\nfn main() -> Int { 0 }",
+        ] {
+            let found = frontend_errors(src);
+            assert_eq!(
+                found.first().map(|d| d.code.as_str()),
+                Some("E1228"),
+                "{found:#?}"
+            );
+            assert!(
+                found.iter().all(|d| !d.message.contains("aic_for_")),
+                "{found:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn iterator_state_mismatch_names_the_iterator_types() {
+        // `next` returns a state of another type: the loop's `iter =
+        // step.iter` used to report E1269 on `aic_for_iter_0`.
+        let src = "import std.iterator;\n\
+             struct Counter { n: Int }\n\
+             struct Other { m: Int }\n\
+             impl Counter { fn next(self: Counter) -> IterStep[Int, Other] { IterStep { item: None, iter: Other { m: 0 } } } }\n\
+             fn main() -> Int { let c = Counter { n: 0 }; for x in c { () }; 0 }";
+        let found = frontend_errors(src);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].code, "E1269");
+        assert!(!found[0].message.contains("aic_for_"), "{found:#?}");
+        assert!(
+            found[0].message.contains("'Counter'") && found[0].message.contains("'Other'"),
+            "{found:#?}"
+        );
     }
 
     #[test]
@@ -21978,6 +22218,10 @@ mod total_function_tests {
     #[test]
     fn range_for_loops_terminate_but_other_loops_do_not() {
         assert_clean("total fn f(n: Int) -> Int { let mut s = 0; for i in 0..10 { s = s.saturating_add(i); }; s }");
+        // Char and fixed-width counters step with `$for_range_step` too.
+        assert_clean(
+            "total fn f() -> Int { for c in 'a'..='z' { () }; for b in 0u8..=255u8 { () }; 0 }",
+        );
         assert_codes(
             "total fn f(n: Int) -> Int { let mut i = 0; while i < n { i = i.saturating_add(1); }; i }",
             &["E2014"],

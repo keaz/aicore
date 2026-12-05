@@ -802,6 +802,14 @@ pub const RANGE_TO_BUILTIN: &str = "$range_to";
 pub const RANGE_TO_INCLUSIVE_BUILTIN: &str = "$range_to_inclusive";
 pub const RANGE_FULL_BUILTIN: &str = "$range_full";
 
+/// Builtin callee of the counter step of `for x in a..b` (and `a..=b`): the
+/// parser's desugaring advances the hidden counter with
+/// `cur = $for_range_step(cur)`. It is the next value of an integer or
+/// `Char` (a `Char` skips the surrogate gap, `'\u{D7FF}'` to `'\u{E000}'`),
+/// and runs only while `cur` is below the range's end, so it never passes the
+/// type's maximum.
+pub const FOR_RANGE_STEP_BUILTIN: &str = "$for_range_step";
+
 /// Builtin callee the checker wraps around a non-String interpolation
 /// argument (`f"{n}"` with an `Int`): it renders the value as text.
 pub const DISPLAY_BUILTIN: &str = "$display";

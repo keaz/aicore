@@ -84,7 +84,7 @@ Recent core-language additions:
 - `E1104`: trait impl arity mismatch.
 - `E1105`: conflicting duplicate trait impl.
 - `E1208`, `E1218`: an unknown variable or call target. Both carry a "did you mean" help line and a machine-applicable fix when a visible name is close (`countr` for `count`) or a std alias exists (`println` -> `println_str`, `Vec::new` -> `vec.new_vec`, plus `import std.io;` when the module is missing). See `aic diag apply-fixes` in `docs/cli-contract.md`.
-- `E1228`: unknown type name in a signature, field, payload, alias, annotation, impl header, or trait method signature; also an unknown struct field or out-of-range tuple index, an unknown method for the receiver type, an unknown `dyn` trait in a method call, or a `for` source without `iter()`/`next()`. For unknown type names the help line suggests the closest known type (`I32` -> `Int32`, `Strng` -> `String`, `bool` -> `Bool`). Unknown fields and methods get a "did you mean" help line and a machine-applicable fix (`p.agee` -> `p.age`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`).
+- `E1228`: unknown type name in a signature, field, payload, alias, annotation, impl header, or trait method signature; also an unknown struct field or out-of-range tuple index, an unknown method for the receiver type, an unknown `dyn` trait in a method call, or a `for` source without `iter()`/`next()` (also a `Range` value whose elements are not integers or chars, such as `Range[Float64]`). For unknown type names the help line suggests the closest known type (`I32` -> `Int32`, `Strng` -> `String`, `bool` -> `Bool`). Unknown fields and methods get a "did you mean" help line and a machine-applicable fix (`p.agee` -> `p.age`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`).
 - `E1250`: a generic type with the wrong number of type arguments (`Option[Int, Int]`, `Fn` without a return type), or type arguments on a type that takes none: a primitive (`Int[Bool]`, `Float64[Bool]`, `String[Int]`), a struct or enum declared without generic parameters, or a generic parameter (`T[Int]`). It is reported wherever a type is written, including `as` targets and explicit call type arguments. The message has the form `generic arity mismatch for 'Int': expected 0, found 1`.
 - `E1256`: `await` used outside an async function.
 - `E1290`: non-exhaustive match over a tuple, struct, integer, string, char, or other type outside the `Bool`/`Option`/`Result`/enum codes (`E1246`-`E1249`); the message lists witness patterns such as `(Red, false)` or `_`.
@@ -114,7 +114,7 @@ Recent core-language additions:
 - `E1308`: a loop label that an enclosing loop already uses.
 - `E1309`: a range pattern that matches no value (`5..=1`, `3..3`).
 - `E1310` (parser): a malformed range pattern or range expression (`..5` in a pattern, `..=` without an end, mixed int/char bounds, float bounds).
-- `E1311`: a range used as a value without both bounds (`2..`), or with bounds that are not integers or chars.
+- `E1311`: a range used as a value without both bounds (`2..`), or with bounds that are not integers or chars, as a value or in a `for` loop head (`for x in 0.5..2.5`).
 - Tuple and unit structs reuse existing codes: `E1213` (wrong number of values in `Meters(..)`, or `Origin()`), `E1242` (wrong number of sub-patterns), `E1226` (field type mismatch).
 - `E1312`: explicit type arguments (`f::[T](..)`) that do not fit the callee: wrong count, a non-generic callee, a trait-bound or built-in method, an empty list, or no call arguments after them.
 - `E1305`: a numeric conversion that is not available: `x as T` that could change a value (narrowing, sign change, `Int64` to `Float64`, float to integer) or involves a non-numeric type, or a conversion method that does not exist for its target (`to_int`, `checked_to_f64`, `wrapping_to_` with floats).
@@ -148,7 +148,7 @@ Recent core-language additions:
 - `E1266`: assignment to, or `&mut self` method call on, a binding not declared `let mut` (or `self` without a `&mut self` receiver).
 - `E1267`: mutable borrow of immutable binding.
 - `E1268`: borrow operand is not a local variable or field path (for example `&(1 + 2)`).
-- `E1269`: assignment type mismatch.
+- `E1269`: assignment type mismatch; also a `for` loop over an iterator whose `next` returns a state of another type than the iterator (the message names both types).
 - `E1270`: match guard expression must be `Bool`.
 - `E1271`: or-pattern alternatives bind different variable sets, or an or-pattern has fewer than two alternatives.
 - `E1272`: or-pattern alternatives bind a variable with incompatible types.
@@ -281,7 +281,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1308` | Loop label already used by an enclosing loop. | Give the inner loop a different label. |
 | `E1309` | Range pattern matches no value. | Write the lower bound first; `a..b` excludes `b`. |
 | `E1310` | Malformed range pattern or range expression. | Use `lo..=hi`, `lo..hi`, `lo..` or `..=hi` with integer or char bounds. |
-| `E1311` | Open range used as a value, or non-integer range bounds. | Give both bounds (`a..b`); use open ranges only as slice indexes. |
+| `E1311` | Open range used as a value, or range bounds that are not integers or chars (also in a `for` loop head). | Give both bounds (`a..b`); use open ranges only as slice indexes; count integers or chars. |
 | `E1312` | Explicit type arguments do not fit the callee. | Give one type per generic parameter, in order, directly before the call's arguments. |
 | `E1305` | Lossy or non-numeric `as`, or an unavailable conversion method. | Use `checked_to_*` (Option), `saturating_to_*` or `wrapping_to_*` for integers, `to_f32` / `to_f64` for floats. |
 | `E1302` | `let ... else` block does not diverge. | End the block with `return`, `break`, `continue` or `panic(...)`. |

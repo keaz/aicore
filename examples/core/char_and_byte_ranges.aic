@@ -1,0 +1,67 @@
+module examples.core.char_and_byte_ranges;
+
+import std.char;
+import std.io;
+import std.range;
+
+// `for` counts through `Char` ranges and every integer range, in the loop
+// head (`for c in 'a'..='z'`) and as a `Range` value that is stored, passed
+// and returned. `..` excludes the end and `..=` includes it; an empty range
+// runs no iteration. A `Char` range skips the surrogate gap (U+D800 to
+// U+DFFF), and an inclusive range that ends at its type's maximum stops
+// there (`0u8..=255u8` runs 256 times). See `char_and_byte_ranges_invalid.aic`
+// for ranges that cannot be counted (E1311, E1228).
+
+fn spell(r: Range[Char]) -> String {
+    let mut out = "";
+    for c in r {
+        out = f"{out}{c}";
+    };
+    out
+}
+
+fn high_bytes() -> Range[UInt8] {
+    250u8..=255u8
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let alphabet = spell('a'..='z');
+    print_str(f"{alphabet}\n");
+    let digits = '0'..'5';
+    print_str(f"{spell(digits)}{spell('q'..'q')}\n");
+
+    let mut gap = 0;
+    for c in '\u{D7FE}'..='\u{E001}' {
+        gap += 1;
+    };
+    let mut last = 0;
+    for c in '\u{10FFFE}'..='\u{10FFFF}' {
+        last = char_to_int(c);
+    };
+
+    let mut byte_sum = 0;
+    for b in 0u8..=255u8 {
+        byte_sum += b as Int;
+    };
+    let mut high = 0;
+    for b in high_bytes() {
+        high += 1;
+    };
+    let small: Range[Int8] = 126i8..=127i8;
+    let mut small_count = 0;
+    for v in small {
+        small_count += 1;
+    };
+
+    // 4 code points around the gap, U+10FFFF, 0 + 1 + ... + 255, 6 high
+    // bytes and 2 values up to Int8's maximum.
+    print_int(gap);
+    print_int(last);
+    print_int(byte_sum);
+    if gap == 4 && last == 1114111 && byte_sum == 32640 && high == 6 && small_count == 2 {
+        print_int(42);
+    } else {
+        print_int(0);
+    };
+    0
+}
