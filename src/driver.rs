@@ -254,7 +254,11 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
         &typecheck.variant_struct_inits,
         &typecheck.pattern_rewrites,
     );
-    apply_let_binding_types(&mut ir, &typecheck.let_binding_types);
+    apply_let_binding_types(
+        &mut ir,
+        &typecheck.let_binding_types,
+        &typecheck.let_types_from_later_use,
+    );
     ir.expr_type_hints = typecheck.expr_type_hints.clone();
     apply_call_arg_orders(&mut ir, &typecheck.call_arg_orders);
     apply_call_symbols(&mut ir, &typecheck.call_symbols);
@@ -625,17 +629,20 @@ fn apply_typed_hole_types(program: &mut ir::Program, holes: &typecheck::TypedHol
 }
 
 /// Let binding types to write into the IR: untyped lets in async functions
-/// (whose frames need concrete local types) and lets annotated with a `_`
-/// hole in any function.
-struct LetTypeFill {
+/// (whose frames need concrete local types), lets annotated with a `_`
+/// hole, and untyped lets whose type only a later use fixed (#513), in any
+/// function.
+struct LetTypeFill<'a> {
     types: BTreeMap<ir::SymbolId, ir::TypeId>,
     hole_type_ids: BTreeSet<ir::TypeId>,
+    from_later_use: &'a BTreeSet<ir::SymbolId>,
     fill_untyped: bool,
 }
 
 fn apply_let_binding_types(
     program: &mut ir::Program,
     let_binding_types: &BTreeMap<ir::SymbolId, String>,
+    from_later_use: &BTreeSet<ir::SymbolId>,
 ) {
     let types = let_binding_types
         .iter()
@@ -650,11 +657,13 @@ fn apply_let_binding_types(
     let async_fill = LetTypeFill {
         types: types.clone(),
         hole_type_ids: hole_type_ids.clone(),
+        from_later_use,
         fill_untyped: true,
     };
     let sync_fill = LetTypeFill {
         types,
         hole_type_ids,
+        from_later_use,
         fill_untyped: false,
     };
     let pick = |is_async: bool| if is_async { &async_fill } else { &sync_fill };
@@ -679,14 +688,17 @@ fn apply_let_binding_types(
     }
 }
 
-fn apply_let_binding_types_in_block(block: &mut ir::Block, let_binding_types: &LetTypeFill) {
+fn apply_let_binding_types_in_block(block: &mut ir::Block, let_binding_types: &LetTypeFill<'_>) {
     for stmt in &mut block.stmts {
         match stmt {
             ir::Stmt::Let {
                 symbol, ty, expr, ..
             } => {
                 let replace = match ty {
-                    None => let_binding_types.fill_untyped,
+                    None => {
+                        let_binding_types.fill_untyped
+                            || let_binding_types.from_later_use.contains(symbol)
+                    }
                     Some(declared) => let_binding_types.hole_type_ids.contains(declared),
                 };
                 if replace {
@@ -712,7 +724,7 @@ fn apply_let_binding_types_in_block(block: &mut ir::Block, let_binding_types: &L
     }
 }
 
-fn apply_let_binding_types_in_expr(expr: &mut ir::Expr, let_binding_types: &LetTypeFill) {
+fn apply_let_binding_types_in_expr(expr: &mut ir::Expr, let_binding_types: &LetTypeFill<'_>) {
     match &mut expr.kind {
         ir::ExprKind::Call { callee, args, .. } => {
             apply_let_binding_types_in_expr(callee, let_binding_types);

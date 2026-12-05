@@ -69,6 +69,11 @@ pub struct TypecheckOutput {
     pub call_graph: BTreeMap<String, Vec<String>>,
     pub holes: Vec<TypedHole>,
     pub let_binding_types: BTreeMap<ir::SymbolId, String>,
+    /// Unannotated `let` bindings whose type only a later use fixed
+    /// (`let v = vec.new_vec(); vec.push(v, 1)`). Their entry in
+    /// `let_binding_types` is that type, and the driver writes it into the
+    /// binding so code generation lowers the initializer as that type.
+    pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -150,6 +155,35 @@ struct DeferredHole {
     file: String,
     span: crate::span::Span,
     context: String,
+}
+
+fn same_typed_hole(left: &TypedHole, right: &TypedHole) -> bool {
+    left.file == right.file
+        && left.span == right.span
+        && left.context == right.context
+        && left.inferred == right.inferred
+}
+
+/// An unannotated `let` whose initializer type still has holes
+/// (`let v = vec.new_vec();`). A later use in its block, or in an `if`,
+/// loop or `{ }` body inside it, can fix the type (`vec.push(v, 1)`). When
+/// the binding's scope ends,
+/// `finish_pending_let` checks the initializer again with that type, as if
+/// it were the binding's annotation.
+struct PendingLet<'b> {
+    symbol: ir::SymbolId,
+    name: String,
+    span: crate::span::Span,
+    expr: &'b ir::Expr,
+    /// Names this `let` and the later `let`s of its block bind, with the
+    /// binding each name had at this `let` (`None` when it had none). The
+    /// initializer is checked again with these bindings.
+    hidden: BTreeMap<String, Option<String>>,
+    /// What the first check of the initializer reported. Checking it again
+    /// with the fixed type replaces these; an initializer that reported an
+    /// error is not checked again.
+    init_diagnostics: Vec<Diagnostic>,
+    init_holes: Vec<TypedHole>,
 }
 
 pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> TypecheckOutput {
@@ -374,6 +408,7 @@ struct Checker<'a> {
     current_item_index: usize,
     typed_holes: Vec<TypedHole>,
     let_binding_types: BTreeMap<ir::SymbolId, String>,
+    let_types_from_later_use: BTreeSet<ir::SymbolId>,
     fn_param_holes: BTreeMap<(String, usize), DeferredHole>,
     fn_param_inferred: BTreeMap<(String, usize), String>,
     fn_return_holes: BTreeMap<String, DeferredHole>,
@@ -1022,6 +1057,7 @@ impl<'a> Checker<'a> {
             effect_reasons: BTreeMap::new(),
             call_graph: BTreeMap::new(),
             let_binding_types: BTreeMap::new(),
+            let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             current_function: None,
             pending_match_arm_fixes: Vec::new(),
@@ -2323,6 +2359,7 @@ impl<'a> Checker<'a> {
             call_graph,
             holes: self.typed_holes,
             let_binding_types: self.let_binding_types,
+            let_types_from_later_use: self.let_types_from_later_use,
             call_arg_orders: self.call_arg_orders,
             call_symbols: self.call_symbols,
             call_target_modules: self.call_target_modules,
@@ -6407,7 +6444,7 @@ impl<'a> Checker<'a> {
         contract_mode: bool,
     ) -> String {
         let mut scope = locals.clone();
-        let mut pending_unresolved_lets: Vec<(String, crate::span::Span)> = Vec::new();
+        let mut pending_lets: Vec<PendingLet<'_>> = Vec::new();
         let expected_ret_ty = self.normalize_type(ret_type);
         // `return` targets the enclosing function, not this block's expected type.
         let fn_ret_ty = ctx.fn_ret.clone().unwrap_or_else(|| ret_type.to_string());
@@ -6468,9 +6505,19 @@ impl<'a> Checker<'a> {
                         } else {
                             expected_ann_ty
                         };
+                        self.hide_name_from_pending_lets(
+                            &mut pending_lets,
+                            name,
+                            &mut scope,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                         self.let_binding_types.insert(*symbol, binding_ty.clone());
                         scope.insert(name.clone(), binding_ty);
                     } else {
+                        let diagnostics_start = self.diagnostics.len();
+                        let holes_start = self.typed_holes.len();
                         let mut expr_ty =
                             self.check_expr(expr, &mut scope, allowed_effects, ctx, contract_mode);
                         if self.is_never_type(&expr_ty) {
@@ -6483,12 +6530,29 @@ impl<'a> Checker<'a> {
                         // (in this initializer or in a binding it uses);
                         // E1204 would only repeat it.
                         let init_failed = expr_ty == "<?>" && self.error_count() > 0;
-                        if contains_unresolved_type(&expr_ty) && !init_failed {
-                            pending_unresolved_lets.push((name.clone(), *span));
-                        }
+                        let pending = contains_unresolved_type(&expr_ty) && !init_failed;
                         self.check_struct_let_pattern(name, &expr_ty, *span);
-                        self.let_binding_types.insert(*symbol, expr_ty.clone());
-                        scope.insert(name.clone(), expr_ty);
+                        self.hide_name_from_pending_lets(
+                            &mut pending_lets,
+                            name,
+                            &mut scope,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
+                        let previous = scope.insert(name.clone(), expr_ty.clone());
+                        self.let_binding_types.insert(*symbol, expr_ty);
+                        if pending {
+                            pending_lets.push(PendingLet {
+                                symbol: *symbol,
+                                name: name.clone(),
+                                span: *span,
+                                expr,
+                                hidden: BTreeMap::from([(name.clone(), previous)]),
+                                init_diagnostics: self.diagnostics[diagnostics_start..].to_vec(),
+                                init_holes: self.typed_holes[holes_start..].to_vec(),
+                            });
+                        }
                     }
                 }
                 ir::Stmt::Assign {
@@ -6606,26 +6670,212 @@ impl<'a> Checker<'a> {
             "()".to_string()
         };
 
-        for (name, span) in pending_unresolved_lets {
-            if let Some(ty) = scope.get(&name) {
-                if contains_unresolved_type(ty) {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1204",
-                            format!(
-                                "cannot infer concrete type for let binding '{}' (inferred '{}')",
-                                name, ty
-                            ),
-                            self.file,
-                            span,
-                        )
-                        .with_help("add an explicit type annotation on the binding"),
-                    );
-                }
+        // Later bindings first: checking an initializer again can fix the
+        // type of an earlier binding it uses (`let a = None; let b = a;`).
+        while let Some(pending) = pending_lets.pop() {
+            self.finish_pending_let(pending, &mut scope, allowed_effects, ctx, contract_mode);
+        }
+
+        // A use in a nested `if`, loop or `{ }` body also fixes the type of
+        // a binding outside it (`while ... { v = vec.push(v, i); }`). Closure
+        // bodies and `match` arms are checked with a copy of the bindings,
+        // so their uses do not.
+        let bound_here = block
+            .stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                ir::Stmt::Let { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let fixed_outer = scope
+            .iter()
+            .filter(|(name, ty)| {
+                !bound_here.contains(name.as_str())
+                    && !contains_unresolved_type(ty)
+                    && locals.get(*name).is_some_and(|outer| {
+                        contains_unresolved_type(outer) && self.types_compatible(ty, outer)
+                    })
+            })
+            .map(|(name, ty)| (name.clone(), ty.clone()))
+            .collect::<Vec<_>>();
+        locals.extend(fixed_outer);
+
+        result_ty
+    }
+
+    /// A `let` binding `name` ends the scope of a pending binding of the
+    /// same name, so that binding's type is final. Other pending bindings
+    /// remember what `name` meant at their own `let`.
+    fn hide_name_from_pending_lets(
+        &mut self,
+        pending_lets: &mut Vec<PendingLet<'_>>,
+        name: &str,
+        scope: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) {
+        if let Some(index) = pending_lets.iter().position(|pending| pending.name == name) {
+            let pending = pending_lets.remove(index);
+            self.finish_pending_let(pending, scope, allowed_effects, ctx, contract_mode);
+        }
+        for pending in pending_lets.iter_mut() {
+            pending
+                .hidden
+                .entry(name.to_string())
+                .or_insert_with(|| scope.get(name).cloned());
+        }
+    }
+
+    /// Settles the type of an unannotated `let` whose initializer type had
+    /// holes. If a later use fixed the type, the initializer is checked
+    /// again with it as the expected type, exactly as an annotation would
+    /// be, and the driver writes the type into the binding (#513). Code
+    /// generation then lowers the initializer (`vec.new_vec()`, `None`, a
+    /// generic call) as that type, and the checker records the generic
+    /// instances it needs. A type that is still incomplete is E1204.
+    fn finish_pending_let(
+        &mut self,
+        pending: PendingLet<'_>,
+        scope: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) {
+        let Some(final_ty) = scope.get(&pending.name).cloned() else {
+            return;
+        };
+        if contains_unresolved_type(&final_ty) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1204",
+                    format!(
+                        "cannot infer concrete type for let binding '{}' (inferred '{}')",
+                        pending.name, final_ty
+                    ),
+                    self.file,
+                    pending.span,
+                )
+                .with_help("add an explicit type annotation on the binding"),
+            );
+            return;
+        }
+        // An initializer that is wrong on its own keeps its error: a later
+        // use does not stand in for a closure parameter's type (`E1280`)
+        // or an inner binding's annotation (`E1204`).
+        if pending
+            .init_diagnostics
+            .iter()
+            .any(|diag| matches!(diag.severity, crate::diagnostics::Severity::Error))
+        {
+            return;
+        }
+
+        let mut init_scope = scope.clone();
+        for (name, ty) in &pending.hidden {
+            match ty {
+                Some(ty) => init_scope.insert(name.clone(), ty.clone()),
+                None => init_scope.remove(name),
+            };
+        }
+        // The second check replaces the warnings and typed holes the first
+        // one reported, and classifies the calls of a `total fn` again.
+        self.withdraw_findings(&pending.init_diagnostics, &pending.init_holes);
+        let classified_calls = self
+            .total
+            .as_mut()
+            .map(|total| std::mem::take(&mut total.classified_calls));
+        let diagnostics_start = self.diagnostics.len();
+        let holes_start = self.typed_holes.len();
+        let init_ty = self.check_expr_with_expected(
+            pending.expr,
+            &mut init_scope,
+            allowed_effects,
+            ctx,
+            contract_mode,
+            Some(&final_ty),
+        );
+        if let (Some(total), Some(classified_calls)) = (self.total.as_mut(), classified_calls) {
+            total.classified_calls.extend(classified_calls);
+        }
+        self.drop_repeated_findings(diagnostics_start, holes_start);
+
+        // The initializer may have fixed the type of a binding it uses.
+        for (name, ty) in init_scope {
+            if pending.hidden.contains_key(&name) || contains_unresolved_type(&ty) {
+                continue;
+            }
+            let Some(current) = scope.get(&name).cloned() else {
+                continue;
+            };
+            if contains_unresolved_type(&current) && self.types_compatible(&ty, &current) {
+                scope.insert(name, ty);
             }
         }
 
-        result_ty
+        if !self.types_compatible(&final_ty, &init_ty) {
+            self.push_type_mismatch(
+                &final_ty,
+                &init_ty,
+                Diagnostic::error(
+                    "E1204",
+                    format!(
+                        "let binding '{}' has type '{}' from a later use, but its initializer has type '{}'",
+                        pending.name, final_ty, init_ty
+                    ),
+                    self.file,
+                    pending.span,
+                )
+                .with_help("add a type annotation to the binding, or change the later use"),
+            );
+            return;
+        }
+        self.check_struct_let_pattern(&pending.name, &final_ty, pending.span);
+        self.let_binding_types.insert(pending.symbol, final_ty);
+        self.let_types_from_later_use.insert(pending.symbol);
+    }
+
+    /// Removes one earlier report of each of these diagnostics and typed
+    /// holes.
+    fn withdraw_findings(&mut self, diagnostics: &[Diagnostic], holes: &[TypedHole]) {
+        for diag in diagnostics {
+            if let Some(index) = self.diagnostics.iter().rposition(|seen| seen == diag) {
+                self.diagnostics.remove(index);
+            }
+        }
+        for hole in holes {
+            if let Some(index) = self
+                .typed_holes
+                .iter()
+                .rposition(|seen| same_typed_hole(seen, hole))
+            {
+                self.typed_holes.remove(index);
+            }
+        }
+    }
+
+    /// Checking an expression again can repeat a report made elsewhere;
+    /// drops the diagnostics and typed holes from `diagnostics_start` and
+    /// `holes_start` on that repeat an earlier one.
+    fn drop_repeated_findings(&mut self, diagnostics_start: usize, holes_start: usize) {
+        let (before, after) = self.diagnostics.split_at(diagnostics_start);
+        let fresh = after
+            .iter()
+            .filter(|diag| !before.contains(diag))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.diagnostics.truncate(diagnostics_start);
+        self.diagnostics.extend(fresh);
+
+        let (before, after) = self.typed_holes.split_at(holes_start);
+        let fresh = after
+            .iter()
+            .filter(|hole| !before.iter().any(|seen| same_typed_hole(seen, hole)))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.typed_holes.truncate(holes_start);
+        self.typed_holes.extend(fresh);
     }
 
     /// Closures capture outer bindings by value. Assigning to a captured
@@ -22190,6 +22440,213 @@ mod try_error_type_tests {
                 .flat_map(|d| d.help.iter())
                 .all(|help| help.starts_with("align Result error types explicitly")),
             "{found:#?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod let_later_use_tests {
+    //! An unannotated `let` whose initializer type has holes
+    //! (`let v = new_list();`) takes its type from a later use (PARITY-T12,
+    //! #513). The checker used to accept the use and keep the incomplete
+    //! type for the binding, so code generation could not lower the
+    //! initializer (`E5012`, then `E5001`). It now checks the initializer
+    //! again with the fixed type, records the generic instances that needs,
+    //! and reports the binding for the driver to write into the IR.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::{check, TypecheckOutput};
+
+    const PRELUDE: &str = "struct Stack[T] { top: Option[T], size: Int }\n\
+         enum Tree[T] { Leaf, Node(T) }\n\
+         fn empty[T]() -> Stack[T] { Stack { top: None, size: 0 } }\n\
+         fn push[T](s: Stack[T], x: T) -> Stack[T] { Stack { top: Some(x), size: s.size + 1 } }\n\
+         fn ints(s: Stack[Int]) -> Int { s.size }\n\
+         fn strings(s: Stack[String]) -> Int { s.size }\n\
+         fn take_text(o: Option[String]) -> Int { match o { Some(_) => 1, None => 0 } }\n";
+
+    fn run(body: &str) -> TypecheckOutput {
+        let src = format!("{PRELUDE}{body}");
+        let (program, parse_diags) = parse(&src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+    }
+
+    fn errors(out: &TypecheckOutput) -> Vec<&Diagnostic> {
+        out.diagnostics
+            .iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    /// Types of the bindings a later use typed, sorted.
+    fn later_use_types(out: &TypecheckOutput) -> Vec<String> {
+        let mut types = out
+            .let_types_from_later_use
+            .iter()
+            .map(|symbol| out.let_binding_types[symbol].clone())
+            .collect::<Vec<_>>();
+        types.sort();
+        types
+    }
+
+    fn assert_typed(body: &str, expected: &[&str]) -> TypecheckOutput {
+        let out = run(body);
+        assert!(errors(&out).is_empty(), "{body}\n{:#?}", out.diagnostics);
+        assert_eq!(later_use_types(&out), expected, "{body}");
+        out
+    }
+
+    fn assert_codes(body: &str, expected: &[&str]) {
+        let out = run(body);
+        let codes = errors(&out)
+            .iter()
+            .map(|d| d.code.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{body}\n{:#?}", out.diagnostics);
+    }
+
+    #[test]
+    fn a_later_use_types_the_binding_and_records_the_generic_instance() {
+        let out = assert_typed(
+            "fn main() -> Int {\n    let s = empty();\n    let t = push(s, 42);\n    ints(t)\n}\n",
+            &["Stack[Int]"],
+        );
+        // Code generation instantiates `empty[Int]`; before, the only call
+        // of `empty` had no concrete type argument and none was recorded.
+        assert!(
+            out.generic_instantiations
+                .iter()
+                .any(|inst| inst.name == "empty" && inst.type_args == ["Int"]),
+            "{:#?}",
+            out.generic_instantiations
+        );
+    }
+
+    #[test]
+    fn constructors_and_user_generics_take_the_type_of_a_later_use() {
+        assert_typed(
+            "fn main() -> Int {\n    let o = None;\n    take_text(o)\n}\n",
+            &["Option[String]"],
+        );
+        assert_typed(
+            "fn f(r: Result[Int, String]) -> Int { match r { Ok(v) => v, Err(_) => 0 } }\n\
+             fn main() -> Int {\n    let r = Ok(4);\n    f(r)\n}\n",
+            &["Result[Int, String]"],
+        );
+        // An annotated later binding and a function's tail are uses too.
+        assert_typed(
+            "fn main() -> Int {\n    let s = empty();\n    let u: Stack[String] = s;\n    strings(u)\n}\n",
+            &["Stack[String]"],
+        );
+        assert_typed(
+            "fn make() -> Stack[Bool] {\n    let s = empty();\n    s\n}\nfn main() -> Int { 0 }\n",
+            &["Stack[Bool]"],
+        );
+    }
+
+    #[test]
+    fn a_use_in_a_nested_block_or_loop_types_an_outer_binding() {
+        assert_typed(
+            "fn main() -> Int {\n    let mut s = empty();\n    let mut i = 0;\n    while i < 3 {\n        s = push(s, i);\n        i = i + 1;\n    }\n    0\n}\n",
+            &["Stack[Int]"],
+        );
+        assert_typed(
+            "fn main() -> Int {\n    let s = empty();\n    if true { let n = strings(s); }\n    0\n}\n",
+            &["Stack[String]"],
+        );
+        // Uses in both branches must agree.
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    if true { let a = ints(s); } else { let b = strings(s); }\n    0\n}\n",
+            &["E1214"],
+        );
+    }
+
+    #[test]
+    fn initializers_are_checked_again_with_the_fixed_type() {
+        // `b`'s initializer is `a`, so checking it again types `a` as well.
+        assert_typed(
+            "fn main() -> Int {\n    let a = None;\n    let b = a;\n    take_text(b)\n}\n",
+            &["Option[String]", "Option[String]"],
+        );
+        // Shadowing ends the first binding's scope only after its last use.
+        assert_typed(
+            "fn main() -> Int {\n    let s = empty();\n    let s = push(s, \"a\");\n    strings(s)\n}\n",
+            &["Stack[String]"],
+        );
+    }
+
+    #[test]
+    fn checking_an_initializer_again_does_not_repeat_its_reports() {
+        let out = assert_typed(
+            "fn main() -> Int {\n    let s = { let k: _ = 3; push(empty(), k) };\n    let o = { let w: _ = true; None };\n    take_text(o) + ints(s)\n}\n",
+            &["Option[String]"],
+        );
+        let hole_warnings = out.diagnostics.iter().filter(|d| d.code == "E6003").count();
+        assert_eq!(hole_warnings, 2, "{:#?}", out.diagnostics);
+        assert_eq!(out.holes.len(), 2, "{:#?}", out.holes);
+    }
+
+    #[test]
+    fn bindings_no_later_use_types_are_still_e1204() {
+        // No use at all.
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    0\n}\n",
+            &["E1204"],
+        );
+        // The binding is hidden by a new one before any use.
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    let s = 5;\n    s\n}\n",
+            &["E1204"],
+        );
+        // A closure body or `match` arm checks a copy of the bindings.
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    let f = |x: Int| -> Int { ints(push(s, x)) };\n    f(1)\n}\n",
+            &["E1204"],
+        );
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    match Some(1) { Some(v) => ints(push(s, v)), None => 0 }\n}\n",
+            &["E1204"],
+        );
+        // An initializer that is wrong on its own keeps its error; it is not
+        // checked again with the type of the later use.
+        assert_codes(
+            "fn main() -> Int {\n    let s = { let inner = empty(); inner };\n    ints(s)\n}\n",
+            &["E1204"],
+        );
+        assert_codes(
+            "fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }\n\
+             fn main() -> Int {\n    let inc = |x| -> Int { x + 1 };\n    apply(inc, 41)\n}\n",
+            &["E1280"],
+        );
+        assert_codes(
+            "fn depth(t: Tree[Bool]) -> Int { match t { Leaf => 0, Node(_) => 1 } }\n\
+             fn main() -> Int {\n    let t = Leaf;\n    depth(t)\n}\n",
+            &["E1212"],
+        );
+        // A generic parameter of the enclosing function does not fix it.
+        assert_codes(
+            "fn wrap[T](x: T) -> Stack[T] {\n    let s = empty();\n    push(s, x)\n}\nfn main() -> Int { 0 }\n",
+            &["E1204"],
+        );
+    }
+
+    #[test]
+    fn conflicting_later_uses_are_reported_at_the_second_use() {
+        assert_codes(
+            "fn main() -> Int {\n    let s = empty();\n    ints(s) + strings(s)\n}\n",
+            &["E1214"],
         );
     }
 }

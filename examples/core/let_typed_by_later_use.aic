@@ -1,0 +1,58 @@
+module examples.core.let_typed_by_later_use;
+
+import std.io;
+import std.map;
+import std.vec;
+
+// An unannotated `let` can take its type from a later use. `vec.new_vec()`,
+// `map.new_map()`, `None` and a generic call whose type parameter only
+// appears in its result have no complete type of their own; the first use
+// that needs a concrete type fixes it, and the initializer is built as that
+// type. The use can come after other uses, in a later shadowing `let`, or
+// in an `if`, `while` or `for` body.
+
+struct Stack[T] {
+    items: Vec[T],
+}
+
+fn empty[T]() -> Stack[T] {
+    Stack {items: vec.new_vec()}
+}
+
+fn push_on[T](stack: Stack[T], item: T) -> Stack[T] {
+    Stack {items: vec.push(stack.items, item)}
+}
+
+fn label(name: Option[String]) -> Int {
+    match name {
+        Some(_) => 1,
+        None => 2,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // `Vec[Int]`, from the `push` in the loop body.
+    let mut squares = vec.new_vec();
+    for i in 1..4 {
+        squares = vec.push(squares, i * i);
+    };
+
+    // `Map[String, Int]`, from the `insert` in the shadowing `let`.
+    let scores = map.new_map();
+    let scores = map.insert(scores, "ada", 30);
+    let ada = match map.get(scores, "ada") {
+        Some(score) => score,
+        None => 0,
+    };
+
+    // `Option[String]`, from the argument of `label`.
+    let missing = None;
+
+    // `Stack[Bool]`, from `push_on` in the shadowing `let`.
+    let flags = empty();
+    let flags = push_on(flags, true);
+
+    // 3 + 30 + 2 + 1 + 6 = 42.
+    print_int(vec.vec_len(squares) + ada + label(missing) + vec.vec_len(flags.items) + 6);
+    0
+}

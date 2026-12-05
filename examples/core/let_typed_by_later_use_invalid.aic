@@ -1,0 +1,29 @@
+module examples.core.let_typed_by_later_use_invalid;
+
+import std.vec;
+
+// A binding whose type nothing fixes is E1204: add an annotation
+// (`let v: Vec[Int] = vec.new_vec();`) or a use that fixes the type. See
+// `let_typed_by_later_use.aic`.
+
+fn hidden() -> Int {
+    // The second `v` hides the first before any use: E1204. Before #513
+    // this passed `aic check` and `aic build` failed with E5012.
+    let v = vec.new_vec();
+    let v = 5;
+    v
+}
+
+fn in_closure() -> Int {
+    // A closure body checks a copy of the outer bindings, so its use does
+    // not fix `v`: E1204.
+    let v = vec.new_vec();
+    let count = |x: Int| -> Int {
+        vec.vec_len(vec.push(v, x))
+    };
+    count(1)
+}
+
+fn main() -> Int {
+    hidden() + in_closure()
+}

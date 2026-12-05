@@ -276,9 +276,8 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Local `let` inference and generic-argument inference from direct call arguments and from the expected type (`let o: Option[Int] = mk();`) are supported. A generic constructor passed directly as an argument is inferred from its sibling arguments (`vec.push(vec.new_vec(), 42)`).
   - Inference failures produce deterministic errors (`E1204`, `E1212`); closure params without an explicit type or an expected `Fn` type fail (`E1280`).
-  - Known gap: the checker also completes a `let` from a later use (`let v = vec.new_vec(); let w = vec.push(v, 42);` passes `aic check`), but code generation does not, and `aic build` fails with `E5012`/`E5001`. Annotate such a `let` until this is fixed.
+  - An unannotated `let` whose initializer type is incomplete takes its type from a later use (`let v = vec.new_vec(); let w = vec.push(v, 42);` makes `v` a `Vec[Int]`), in the same block or in an `if`, loop or `{ }` body inside it. The checker checks the initializer again with that type and code generation lowers it as that type, so `aic check` and `aic build` agree (#513). A binding no use fixes is `E1204`; uses in a closure body or `match` arm do not count.
 - Target behavior:
-  - Make code generation use the types the checker infers from later uses, or reject those programs in `aic check`.
   - Improve `Option`/`Result` contextual inference in match/branch contexts.
   - Never guess on ambiguity: unresolved or conflicting constraints must emit clear diagnostics.
   - Borrow/effect checks run on finalized inferred types and retain existing safety guarantees.
@@ -300,7 +299,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 | Case | Source sketch | Expected |
 | --- | --- | --- |
 | Closure context inference | closure passed to typed `Fn(...) -> ...` callee | Parameter types inferred (implemented) |
-| Generic usage inference | `let v = new_vec(); push(v, 42);` | Concrete `Vec[Int]` inferred by `aic check` and `aic build` (check only today) |
+| Generic usage inference | `let v = new_vec(); push(v, 42);` | Concrete `Vec[Int]` inferred by `aic check` and `aic build` (implemented, #513) |
 | Option/Result context | pattern/match-driven inference | Correct variant typing |
 | Ambiguous case | insufficient constraints | Explicit deterministic diagnostic |
 | Conflicting constraints | incompatible later uses | Conflict diagnostic |
@@ -310,7 +309,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - [ ] Define inference boundary rules (what is local, what is out-of-scope).
 - [x] Infer closure parameter types from an expected `Fn` type.
-- [ ] Make usage-driven inference reach code generation (check/build parity).
+- [x] Make usage-driven inference reach code generation (check/build parity, #513).
 - [ ] Preserve deterministic ordering in solver decisions and diagnostics.
 - [ ] Validate inferred types before effect/borrow analysis; reject unresolved outputs.
 - [ ] Add focused unit tests for each inference class and ambiguity path.

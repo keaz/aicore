@@ -833,3 +833,64 @@ fn try_with_identical_or_converted_error_types_builds() {
     );
     assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
 }
+
+#[test]
+fn lets_typed_by_a_later_use_build() {
+    // #513: an unannotated `let` whose initializer type has holes took its
+    // type from a later use in `aic check`, but code generation lowered the
+    // initializer without that type: `vec.new_vec()` failed with `E5012`
+    // (`aic_vec_new_intrinsic`) and every later use with `E5001`. The
+    // checker now checks the initializer again with the fixed type, and
+    // the driver writes the type into the binding.
+    let cases = [
+        // The program from the issue.
+        "import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let w = vec.push(v, 42);\n    0\n}\n",
+        // `Option`, `Result`, `Map` and user generic functions, structs and
+        // enums.
+        "fn take(o: Option[String]) -> Int { match o { Some(_) => 1, None => 0 } }\nfn main() -> Int {\n    let o = None;\n    take(o)\n}\n",
+        "fn take(r: Result[Int, String]) -> Int { match r { Ok(v) => v, Err(_) => 0 } }\nfn main() -> Int {\n    let r = Ok(4);\n    take(r)\n}\n",
+        "import std.map;\nfn main() -> Int {\n    let m = map.new_map();\n    let m2 = map.insert(m, \"a\", 41);\n    match map.get(m2, \"a\") { Some(x) => x + 1, None => 0 }\n}\n",
+        "struct Pair[T] { a: T, b: T }\nfn make[T]() -> Option[T] { None }\nfn take(o: Option[Pair[Int]]) -> Int { match o { Some(p) => p.a, None => 5 } }\nfn main() -> Int {\n    let o = make();\n    take(o)\n}\n",
+        "import std.vec;\nstruct Stack[T] { items: Vec[T] }\nfn empty[T]() -> Stack[T] { Stack { items: vec.new_vec() } }\nfn push_on[T](s: Stack[T], x: T) -> Stack[T] { Stack { items: vec.push(s.items, x) } }\nfn main() -> Int {\n    let s = empty();\n    let t = push_on(s, \"a\");\n    vec.vec_len(t.items)\n}\n",
+        "enum Tree[T] { Leaf, Node(T) }\nfn leaf[T]() -> Tree[T] { Leaf }\nfn depth(t: Tree[String]) -> Int { match t { Leaf => 0, Node(_) => 1 } }\nfn main() -> Int {\n    let t = leaf();\n    depth(t)\n}\n",
+        // Uses before the one that fixes the type, method calls, shadowing,
+        // chains of bindings and a use in a loop body.
+        "import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let n = vec.vec_len(v);\n    let v = vec.push(v, 1u8);\n    let w = v.push(2u8);\n    n + w.len()\n}\n",
+        "fn take(o: Option[String]) -> Int { match o { Some(_) => 1, None => 0 } }\nfn main() -> Int {\n    let a = None;\n    let b = a;\n    take(b)\n}\n",
+        "import std.vec;\nfn main() -> Int {\n    let mut v = vec.new_vec();\n    for i in 0..3 { v = vec.push(v, i); }\n    let w = vec.new_vec();\n    vec.vec_len(v) + vec.vec_len(vec.push(w, \"x\"))\n}\n",
+        // A closure body and an `async fn` have their own bindings.
+        "import std.vec;\nfn main() -> Int {\n    let f = |x: Int| -> Int {\n        let v = vec.new_vec();\n        vec.vec_len(vec.push(v, x))\n    };\n    f(1)\n}\n",
+        "import std.vec;\nasync fn count() -> Int {\n    let v = vec.new_vec();\n    let w = vec.push(v, 42);\n    vec.vec_len(w)\n}\nfn main() -> Int { 0 }\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn lets_no_later_use_types_still_fail_check() {
+    // A binding whose type nothing fixes is still `E1204` in `aic check`;
+    // before #513, a binding hidden by a new one of the same name before any
+    // use passed the checker and failed the build with `E5012`.
+    let cases = [
+        ("import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    0\n}\n", "E1204"),
+        ("import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let v = 5;\n    v\n}\n", "E1204"),
+        ("import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let f = |x: Int| -> Int { vec.vec_len(vec.push(v, x)) };\n    f(1)\n}\n", "E1204"),
+        ("import std.vec;\nfn wrap[T](x: T) -> Vec[T] {\n    let v = vec.new_vec();\n    vec.push(v, x)\n}\nfn main() -> Int { 0 }\n", "E1204"),
+        ("import std.vec;\nfn ints(v: Vec[Int]) -> Int { 0 }\nfn strs(v: Vec[String]) -> Int { 0 }\nfn main() -> Int {\n    let v = vec.new_vec();\n    ints(v) + strs(v)\n}\n", "E1214"),
+    ];
+    for (source, code) in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(error_codes(&front), vec![code.to_string()], "{source}");
+    }
+}

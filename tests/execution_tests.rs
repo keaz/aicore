@@ -22805,3 +22805,84 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
+
+#[test]
+fn exec_lets_typed_by_a_later_use_build_and_run() {
+    // #513: an unannotated `let` typed only by a later use passed `aic check`
+    // and failed `aic build` (`E5012` for `aic_vec_new_intrinsic`, then
+    // `E5001`). Each program now builds and runs.
+    let cases = [
+        (
+            "import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let w = vec.push(v, 42);\n    0\n}\n",
+            0,
+        ),
+        (
+            "import std.vec;\nfn main() -> Int {\n    let v = vec.new_vec();\n    let w = vec.push(v, 42);\n    match vec.get(w, 0) { Some(x) => x, None => 0 }\n}\n",
+            42,
+        ),
+        (
+            "import std.map;\nfn main() -> Int {\n    let m = map.new_map();\n    let m2 = map.insert(m, \"a\", 41);\n    match map.get(m2, \"a\") { Some(x) => x + 1, None => 0 }\n}\n",
+            42,
+        ),
+        (
+            "fn take(o: Option[String]) -> Int { match o { Some(_) => 1, None => 7 } }\nfn main() -> Int {\n    let o = None;\n    take(o)\n}\n",
+            7,
+        ),
+        (
+            "struct Pair[T] { a: T, b: T }\nfn make[T](a: T, b: T, keep: Bool) -> Option[Pair[T]] { if keep { Some(Pair { a: a, b: b }) } else { None } }\nfn none_of[T]() -> Option[T] { None }\nfn sum(o: Option[Pair[Int]]) -> Int { match o { Some(p) => p.a + p.b, None => 0 } }\nfn main() -> Int {\n    let o = none_of();\n    let p = make(40, 2, true);\n    sum(o) + sum(p)\n}\n",
+            42,
+        ),
+        (
+            "enum Tree[T] { Leaf, Node(T) }\nfn leaf[T]() -> Tree[T] { Leaf }\nfn depth(t: Tree[String]) -> Int { match t { Leaf => 9, Node(_) => 1 } }\nfn main() -> Int {\n    let t = leaf();\n    depth(t)\n}\n",
+            9,
+        ),
+    ];
+    for (src, expected) in cases {
+        let (code, stdout, stderr) = compile_and_run(src);
+        assert_eq!(code, expected, "{src}\nstdout={stdout} stderr={stderr}");
+    }
+}
+
+#[test]
+fn exec_lets_typed_in_loops_shadows_and_chains_run() {
+    let src = r#"
+import std.io;
+import std.vec;
+import std.map;
+
+struct Stack[T] { items: Vec[T] }
+
+fn empty[T]() -> Stack[T] { Stack { items: vec.new_vec() } }
+fn push_on[T](s: Stack[T], x: T) -> Stack[T] { Stack { items: vec.push(s.items, x) } }
+fn first_word(o: Option[String]) -> String { match o { Some(s) => s, None => "none" } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut squares = vec.new_vec();
+    for i in 1..4 {
+        squares = vec.push(squares, i * i);
+    }
+    print_int(vec.vec_len(squares));
+
+    let names = vec.new_vec();
+    let before = vec.vec_len(names);
+    let names = vec.push(names, "ada");
+    let names = names.push("grace");
+    print_int(before + names.len());
+
+    let a = None;
+    let b = a;
+    println_str(first_word(b));
+
+    let s = empty();
+    let s = push_on(s, 2.5);
+    print_int(vec.vec_len(s.items));
+
+    let counts = map.new_map();
+    let counts = map.insert(counts, "x", 40);
+    match map.get(counts, "x") { Some(n) => n + vec.vec_len(squares) - 1, None => 0 }
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 42, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "3\n2\nnone\n1\n", "stderr={stderr}");
+}
