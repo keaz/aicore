@@ -9668,7 +9668,18 @@ impl<'a> Checker<'a> {
 
                 let expr_err = &args[1];
                 let fn_err = &fn_args[1];
-                if !self.types_compatible(fn_err, expr_err) {
+                if !self.try_error_types_match(fn_err, expr_err) {
+                    let help = match (parse_integer_kind(fn_err), parse_integer_kind(expr_err)) {
+                        (Some(fn_kind), Some(expr_kind)) => format!(
+                            "`?` returns the error value unchanged and does not {} it; convert it first: `.map_err(|e: {expr_err}| -> {fn_err} {{ e as {fn_err} }})?`",
+                            if integer_conversion_is_lossless(fn_kind, expr_kind) {
+                                "widen"
+                            } else {
+                                "convert"
+                            }
+                        ),
+                        _ => "align Result error types explicitly; implicit error conversions are not allowed (convert the error with `map_err` before `?`)".to_string(),
+                    };
                     self.diagnostics.push(
                         Diagnostic::error(
                             "E1262",
@@ -9679,9 +9690,7 @@ impl<'a> Checker<'a> {
                             self.file,
                             expr.span,
                         )
-                        .with_help(
-                            "align Result error types explicitly; implicit error conversions are not allowed",
-                        ),
+                        .with_help(help),
                     );
                 }
 
@@ -15009,6 +15018,19 @@ impl<'a> Checker<'a> {
         self.types_compatible_with_dyn(expected, found)
     }
 
+    /// Whether `?` can pass an operand's error type `found` to an enclosing
+    /// function whose `Result` error type is `expected`. `?` returns the
+    /// error value unchanged, so the two must be the same type after alias
+    /// expansion: no integer widening (`Int8` for `Int`, `Int64` for `Int`),
+    /// no `dyn` coercion (`Sq` for `dyn Shape`), at the top level or in any
+    /// type argument. A hole (`<?>`) still matches. Error conversion is
+    /// TRAIT-T9 (#485).
+    fn try_error_types_match(&self, expected: &str, found: &str) -> bool {
+        let expected_norm = self.normalize_type(expected);
+        let found_norm = self.normalize_type(found);
+        types_match_exactly(&expected_norm, &found_norm)
+    }
+
     /// Pushes a type mismatch `diagnostic`. When `found` differs from
     /// `expected` only in the integer width of a type argument
     /// (`Vec[UInt8]` for `Vec[Int]`), a help line says that widening
@@ -15099,6 +15121,45 @@ fn type_compatible(expected: &str, found: &str) -> bool {
         .iter()
         .zip(found_args.iter())
         .all(|(exp, got)| type_argument_compatible(exp, got))
+}
+
+/// Whether two normalized types are the same type: equal, or equal up to
+/// holes (`<?>`), the spelling of a numeric type (`Float` and `Float64`)
+/// and the module qualification of a `dyn` trait, at every level of type
+/// arguments. Unlike `type_compatible`, nothing widens or coerces.
+fn types_match_exactly(expected: &str, found: &str) -> bool {
+    if expected == found || expected == "<?>" || found == "<?>" {
+        return true;
+    }
+    if let (Some(expected_kind), Some(found_kind)) =
+        (parse_integer_kind(expected), parse_integer_kind(found))
+    {
+        return integer_kinds_match_exact(expected_kind, found_kind);
+    }
+    if let (Some(expected_kind), Some(found_kind)) =
+        (parse_float_kind(expected), parse_float_kind(found))
+    {
+        return expected_kind == found_kind;
+    }
+    match (parse_dyn_trait_name(expected), parse_dyn_trait_name(found)) {
+        (Some(expected_trait), Some(found_trait)) => {
+            let unqualified = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
+            return unqualified(&expected_trait) == unqualified(&found_trait);
+        }
+        (None, None) => {}
+        _ => return false,
+    }
+    let (Some(expected_args), Some(found_args)) =
+        (extract_generic_args(expected), extract_generic_args(found))
+    else {
+        return false;
+    };
+    base_type_name(expected) == base_type_name(found)
+        && expected_args.len() == found_args.len()
+        && expected_args
+            .iter()
+            .zip(found_args.iter())
+            .all(|(expected_arg, found_arg)| types_match_exactly(expected_arg, found_arg))
 }
 
 /// The first pair of integer type arguments (expected, found) when the two
@@ -21933,5 +21994,202 @@ mod non_generic_type_argument_tests {
                    }\n";
         let found = errors(src);
         assert!(found.is_empty(), "{found:#?}");
+    }
+}
+
+#[cfg(test)]
+mod try_error_type_tests {
+    //! `?` returns the operand's error value unchanged (PARITY-T11, #512),
+    //! so the operand's error type must be the enclosing function's error
+    //! type exactly. A `Result[Int, Int8]` operand in a function returning
+    //! `Result[Int, Int]` passed `aic check` and failed `aic build` with
+    //! E5022; it is now E1262.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    const PRELUDE: &str = "struct Wrap[T] { value: T }\n\
+         enum Slot[T] { Full(T), Empty }\n\
+         trait Shape { fn area(self) -> Int; }\n\
+         struct Sq { s: Int }\n\
+         impl Shape[Sq] { fn area(self: Sq) -> Int { self.s } }\n\
+         type Code = Int;\n";
+
+    fn errors(body: &str) -> Vec<Diagnostic> {
+        let src = format!("{PRELUDE}{body}");
+        let (program, parse_diags) = parse(&src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn assert_e1262_only(body: &str) {
+        let found = errors(body);
+        let codes = found.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, vec!["E1262"], "{body}\n{found:#?}");
+    }
+
+    fn assert_clean(body: &str) {
+        let found = errors(body);
+        assert!(
+            found.is_empty(),
+            "expected no errors for:\n{body}\n{found:#?}"
+        );
+    }
+
+    #[test]
+    fn issue_program_fails_check() {
+        assert_e1262_only(
+            "fn a(r: Result[Int, Int8]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+    }
+
+    #[test]
+    fn every_widening_or_narrowing_error_type_is_rejected() {
+        for (found, expected) in [
+            ("Int8", "Int"),
+            ("UInt8", "Int"),
+            ("Int16", "Int32"),
+            ("UInt32", "UInt64"),
+            ("Int32", "Int64"),
+            ("Int64", "Int"),
+            ("Int", "Int64"),
+            ("Int", "Int8"),
+            ("UInt8", "UInt16"),
+            ("ISize", "Int"),
+            ("Float32", "Float64"),
+        ] {
+            assert_e1262_only(&format!(
+                "fn a(r: Result[Int, {found}]) -> Result[Int, {expected}] {{ let v = r?; Ok(v) }}\nfn main() -> Int {{ 0 }}\n"
+            ));
+        }
+    }
+
+    #[test]
+    fn widening_inside_type_arguments_is_rejected() {
+        assert_e1262_only(
+            "fn a(r: Result[Int, Option[Int8]]) -> Result[Int, Option[Int]] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        assert_e1262_only(
+            "fn a(r: Result[Int, Wrap[UInt8]]) -> Result[Int, Wrap[Int]] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        assert_e1262_only(
+            "fn a(r: Result[Int, (Int8, Int)]) -> Result[Int, (Int, Int)] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+    }
+
+    #[test]
+    fn widening_inside_generic_code_is_rejected() {
+        // A generic function whose concrete error types differ.
+        assert_e1262_only(
+            "fn lift[T](r: Result[T, Int8]) -> Result[T, Int] { let v = r?; Ok(v) }\nfn main() -> Int { match lift(Ok(3)) { Ok(v) => v, Err(_) => 1 } }\n",
+        );
+        // An error type built from the generic parameter.
+        assert_e1262_only(
+            "fn lift[T](r: Result[Int, Slot[Int8]], t: T) -> Result[Int, Slot[Int]] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        // A method of a generic struct.
+        assert_e1262_only(
+            "impl Wrap {\n    fn take[T](self: Wrap[T], r: Result[T, UInt8]) -> Result[T, UInt16] { let v = r?; Ok(v) }\n}\nfn main() -> Int { 0 }\n",
+        );
+        // Two different type parameters.
+        assert_e1262_only(
+            "fn pass[A, B](r: Result[Int, A]) -> Result[Int, B] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+    }
+
+    #[test]
+    fn widening_in_closures_is_rejected() {
+        assert_e1262_only(
+            "fn main() -> Int {\n    let f = |r: Result[Int, Int8]| -> Result[Int, Int] { let v = r?; Ok(v) };\n    0\n}\n",
+        );
+    }
+
+    #[test]
+    fn concrete_error_is_not_coerced_to_dyn() {
+        assert_e1262_only(
+            "fn a(r: Result[Int, Sq]) -> Result[Int, dyn Shape] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        assert_e1262_only(
+            "fn a(r: Result[Int, Option[Sq]]) -> Result[Int, Option[dyn Shape]] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+    }
+
+    #[test]
+    fn identical_error_types_are_accepted() {
+        assert_clean(
+            "fn a(r: Result[Int, Int8]) -> Result[Int, Int8] { let v = r?; Ok(v) }\n\
+             fn b(r: Result[Int, Wrap[UInt8]]) -> Result[Int, Wrap[UInt8]] { let v = r?; Ok(v) }\n\
+             fn c(r: Result[Int, dyn Shape]) -> Result[Int, dyn Shape] { let v = r?; Ok(v) }\n\
+             fn d(r: Result[Int, Code]) -> Result[Int, Int] { let v = r?; Ok(v) }\n\
+             fn e[E](r: Result[Int, E]) -> Result[Int, E] { let v = r?; Ok(v) }\n\
+             fn f[T](r: Result[T, (Int8, String)]) -> Result[Int, (Int8, String)] { let v = r?; Ok(1) }\n\
+             fn main() -> Int {\n    let g = |r: Result[Int, UInt8]| -> Result[Int, UInt8] { let v = r?; Ok(v) };\n    0\n}\n",
+        );
+    }
+
+    #[test]
+    fn explicit_conversions_are_accepted() {
+        // A returned `Err(e)` payload still widens where its type is fixed
+        // (PARITY-T7, #508). `map_err` needs `std.result`; the parity tests
+        // cover it.
+        assert_clean(
+            "fn b(r: Result[Int, Int8]) -> Result[Int, Int] {\n    let v = match r { Ok(v) => v, Err(e) => return Err(e) };\n    Ok(v)\n}\n\
+             fn main() -> Int { 0 }\n",
+        );
+    }
+
+    #[test]
+    fn integer_mismatch_help_suggests_map_err() {
+        let found = errors(
+            "fn a(r: Result[Int, Int8]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        let help = found
+            .iter()
+            .flat_map(|d| d.help.iter())
+            .next()
+            .unwrap_or_else(|| panic!("no help: {found:#?}"));
+        assert!(
+            help.contains("does not widen it")
+                && help.contains("`.map_err(|e: Int8| -> Int { e as Int })?`"),
+            "{help}"
+        );
+        // A narrowing pair says "convert", not "widen".
+        let found = errors(
+            "fn a(r: Result[Int, Int]) -> Result[Int, Int8] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        assert!(
+            found
+                .iter()
+                .flat_map(|d| d.help.iter())
+                .any(|help| help.contains("does not convert it")
+                    && help.contains("`.map_err(|e: Int| -> Int8 { e as Int8 })?`")),
+            "{found:#?}"
+        );
+        // Other mismatches keep the general help.
+        let found = errors(
+            "fn a(r: Result[Int, Bool]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        );
+        assert!(
+            found
+                .iter()
+                .flat_map(|d| d.help.iter())
+                .all(|help| help.starts_with("align Result error types explicitly")),
+            "{found:#?}"
+        );
     }
 }

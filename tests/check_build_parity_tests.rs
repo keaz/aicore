@@ -763,3 +763,73 @@ fn generic_types_next_to_non_generic_ones_still_build() {
     );
     assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
 }
+
+#[test]
+fn try_error_types_that_only_widen_fail_check() {
+    // #512: `?` on a `Result[Int, Int8]` in a function returning
+    // `Result[Int, Int]` passed `aic check`, and `aic build` failed with
+    // `E5022` and two `E5001`s. `?` returns the error unchanged, so the error
+    // types must be identical; `aic check` now reports `E1262`.
+    let cases = [
+        // The program from the issue.
+        "fn a(r: Result[Int, Int8]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        // Same width, different integer type.
+        "fn a(r: Result[Int, Int64]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { match a(Err(5)) { Ok(v) => v, Err(e) => e } }\n",
+        // Generic instantiations: a generic function, a generic struct method
+        // and a nested type argument.
+        "fn lift[T](r: Result[T, Int8]) -> Result[T, Int] { let v = r?; Ok(v) }\nfn main() -> Int { match lift(Ok(3)) { Ok(v) => v, Err(_) => 1 } }\n",
+        "struct Wrap[T] { value: T }\nimpl Wrap {\n    fn take[T](self: Wrap[T], r: Result[T, UInt8]) -> Result[T, UInt16] { let v = r?; Ok(v) }\n}\nfn main() -> Int {\n    let w = Wrap { value: 1 };\n    match w.take(Ok(2)) { Ok(v) => v, Err(_) => 0 }\n}\n",
+        "fn a(r: Result[Int, Option[Int8]]) -> Result[Int, Option[Int]] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+        // A closure and a `dyn` error.
+        "fn main() -> Int {\n    let f = |r: Result[Int, Int8]| -> Result[Int, Int] { let v = r?; Ok(v) };\n    match f(Ok(4)) { Ok(v) => v, Err(_) => 1 }\n}\n",
+        "trait Shape { fn area(self) -> Int; }\nstruct Sq { s: Int }\nimpl Shape[Sq] { fn area(self: Sq) -> Int { self.s } }\nfn a(r: Result[Int, Sq]) -> Result[Int, dyn Shape] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
+    ];
+    for source in cases {
+        let (front, _path, _dir) = frontend_for_source(source);
+        let codes = error_codes(&front);
+        assert_eq!(codes, vec!["E1262".to_string()], "{source}");
+    }
+}
+
+#[test]
+fn try_with_identical_or_converted_error_types_builds() {
+    // The fixes `E1262` suggests build: convert the error with `map_err`, or
+    // return `Err(e)` from a `match` (the payload widens); identical error
+    // types, aliases and generic error parameters pass through `?`.
+    let source = "import std.result;\n\
+                  trait Shape { fn area(self) -> Int; }\n\
+                  struct Sq { s: Int }\n\
+                  impl Shape[Sq] { fn area(self: Sq) -> Int { self.s } }\n\
+                  type Code = Int;\n\
+                  fn small(x: Int) -> Result[Int, Int8] { if x > 0 { Ok(x) } else { Err(7) } }\n\
+                  fn mapped(x: Int) -> Result[Int, Int] {\n\
+                      let v = small(x).map_err(|e: Int8| -> Int { e as Int })?;\n\
+                      Ok(v)\n\
+                  }\n\
+                  fn matched(x: Int) -> Result[Int, Int] {\n\
+                      let v = match small(x) { Ok(v) => v, Err(e) => return Err(e) };\n\
+                      Ok(v)\n\
+                  }\n\
+                  fn same(r: Result[Int, Int8]) -> Result[Int, Int8] { let v = r?; Ok(v) }\n\
+                  fn aliased(r: Result[Int, Code]) -> Result[Int, Int] { let v = r?; Ok(v) }\n\
+                  fn shaped(r: Result[Int, dyn Shape]) -> Result[Int, dyn Shape] { let v = r?; Ok(v) }\n\
+                  fn generic[E](r: Result[Int, E]) -> Result[Int, E] { let v = r?; Ok(v) }\n\
+                  fn main() -> Int {\n\
+                      let a = match mapped(0) { Ok(v) => v, Err(e) => e };\n\
+                      let b = match matched(2) { Ok(v) => v, Err(e) => e };\n\
+                      let c = match same(small(3)) { Ok(v) => v, Err(_) => 0 };\n\
+                      let d = match aliased(Ok(4)) { Ok(v) => v, Err(e) => e };\n\
+                      let e = match generic(small(5)) { Ok(v) => v, Err(_) => 0 };\n\
+                      let f = |r: Result[Int, UInt8]| -> Result[Int, UInt8] { let v = r?; Ok(v) };\n\
+                      let six: Result[Int, UInt8] = Ok(6);\n\
+                      let g = match f(six) { Ok(v) => v, Err(_) => 0 };\n\
+                      a + b + c + d + e + g\n\
+                  }\n";
+    let (front, path, _dir) = frontend_for_source(source);
+    assert!(
+        error_codes(&front).is_empty(),
+        "{source}\n{:#?}",
+        front.diagnostics
+    );
+    assert_eq!(codegen_error_codes(&front, &path), Vec::<String>::new());
+}

@@ -1,0 +1,60 @@
+module examples.core.try_error_type_widening_invalid;
+
+// `?` returns the operand's error value unchanged, so its error type must
+// be the enclosing function's error type exactly. Each marked line passed
+// `aic check` before, and `aic build` then failed with E5022; now
+// `aic check` reports E1262. See `try_error_types.aic` for the fixes.
+
+trait Shape {
+    fn area(self) -> Int;
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
+}
+
+fn small(code: Int) -> Result[Int, Int8] {
+    if code > 0 {
+        Ok(code)
+    } else {
+        Err(1)
+    }
+}
+
+// An `Int8` error does not widen to `Int`.
+fn widen(code: Int) -> Result[Int, Int] {
+    let v = small(code)?; // E1262
+    Ok(v)
+}
+
+// `Int64` is not `Int` either.
+fn same_width(r: Result[Int, Int64]) -> Result[Int, Int] {
+    let v = r?; // E1262
+    Ok(v)
+}
+
+// Inside generic code.
+fn lift[T](r: Result[T, UInt8]) -> Result[T, UInt16] {
+    let v = r?; // E1262
+    Ok(v)
+}
+
+// A concrete error is not coerced to a `dyn` error.
+fn boxed(r: Result[Int, Square]) -> Result[Int, dyn Shape] {
+    let v = r?; // E1262
+    Ok(v)
+}
+
+fn main() -> Int {
+    let f = |r: Result[Int, Int8]| -> Result[Int, Int] {
+        let v = r?; // E1262
+        Ok(v)
+    };
+    0
+}

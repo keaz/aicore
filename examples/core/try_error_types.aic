@@ -1,0 +1,71 @@
+module examples.core.try_error_types;
+
+import std.io;
+import std.result;
+
+// `?` returns the error value unchanged, so the operand's error type must
+// be the enclosing function's error type exactly. An `Int8` error does not
+// widen to `Int` through `?` (E1262). Convert the error first with
+// `map_err`, or match and return `Err(e)`: a returned `Err` payload widens
+// where its type is fixed.
+
+fn digit(code: Int) -> Result[Int, Int8] {
+    if code >= 0 && code <= 9 {
+        Ok(code)
+    } else {
+        Err(1)
+    }
+}
+
+// Same error type: `?` passes the error through.
+fn twice(code: Int) -> Result[Int, Int8] {
+    let d = digit(code)?;
+    Ok(d * 2)
+}
+
+// Different error type: convert it before `?`.
+fn widened(code: Int) -> Result[Int, Int] {
+    let d = digit(code).map_err(|e: Int8| -> Int {
+        e as Int + 100
+    })?;
+    Ok(d + 10)
+}
+
+// Or match and return the error yourself.
+fn matched(code: Int) -> Result[Int, Int] {
+    let d = match digit(code) {
+        Ok(value) => value,
+        Err(e) => return Err(e),
+    };
+    Ok(d + 1)
+}
+
+// A generic function passes its own error type through.
+fn passthrough[E](result: Result[Int, E]) -> Result[Int, E] {
+    let value = result?;
+    Ok(value + 1)
+}
+
+fn value_or(result: Result[Int, Int], fallback: Int) -> Int {
+    match result {
+        Ok(value) => value,
+        Err(e) => fallback + e,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let a = match twice(4) {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    let b = value_or(widened(3), 0);
+    let c = value_or(widened(42), 0);
+    let d = value_or(matched(12), 0);
+    let e = match passthrough(digit(2)) {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    // 8 + 13 + 101 + 1 + 3 = 126; 126 - 84 = 42.
+    print_int(a + b + c + d + e - 84);
+    0
+}

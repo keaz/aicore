@@ -141,7 +141,7 @@ Recent core-language additions:
 - `E1259`: generic bound names an unknown trait or a trait whose arity is not 1.
 - `E1260`: `?` operand is not `Result[T, E]`.
 - `E1261`: `?` used outside a function body or in a function without a `Result` return type.
-- `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function).
+- `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.
 - `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while another borrow is active).
 - `E1264`: immutable borrow while mutable borrow is active.
 - `E1265`: assignment while borrow is active.

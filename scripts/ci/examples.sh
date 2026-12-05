@@ -201,6 +201,7 @@ check_pass=(
   "examples/core/integer_width_type_arguments.aic"
   "examples/core/unit_values.aic"
   "examples/core/type_argument_arity.aic"
+  "examples/core/try_error_types.aic"
   "examples/core/explicit_type_arguments.aic"
   "examples/core/tuple_structs.aic"
   "examples/core/string_ergonomics.aic"
@@ -260,6 +261,8 @@ fmt_check_pass=(
   "examples/core/repeated_contract_clauses.aic"
   "examples/core/repeated_contract_clause_violation.aic"
   "examples/core/unit_values.aic"
+  "examples/core/try_error_types.aic"
+  "examples/core/try_error_type_widening_invalid.aic"
 )
 # Files whose formatted copy must stay valid, keep every comment, and be a
 # fixed point of `aic fmt` (the checked-in file itself is not rewritten).
@@ -315,6 +318,7 @@ check_fail=(
   "examples/core/pub_crate_boundary/app_invalid"
   "examples/core/integer_width_type_arguments_invalid.aic"
   "examples/core/non_generic_type_arguments_invalid.aic"
+  "examples/core/try_error_type_widening_invalid.aic"
 )
 run_pass=(
   "examples/option_match.aic"
@@ -469,6 +473,7 @@ run_pass=(
   "examples/core/integer_width_type_arguments.aic"
   "examples/core/unit_values.aic"
   "examples/core/type_argument_arity.aic"
+  "examples/core/try_error_types.aic"
   "examples/core/explicit_type_arguments.aic"
   "examples/core/tuple_structs.aic"
   "examples/core/string_ergonomics.aic"
@@ -1088,6 +1093,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/core/integer_width_type_arguments.aic" "42"
     expect_run_value "examples/core/unit_values.aic" "42"
     expect_run_value "examples/core/type_argument_arity.aic" "42"
+    expect_run_value "examples/core/try_error_types.aic" "42"
     expect_run_value "examples/core/explicit_type_arguments.aic" "42"
     expect_run_value "examples/core/tuple_structs.aic" "42"
     expect_run_value "examples/core/string_ergonomics.aic" "42"
