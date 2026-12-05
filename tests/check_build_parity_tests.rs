@@ -894,3 +894,62 @@ fn lets_no_later_use_types_still_fail_check() {
         assert_eq!(error_codes(&front), vec![code.to_string()], "{source}");
     }
 }
+
+#[test]
+fn bound_trait_methods_build_whatever_the_parameter_is_called() {
+    // #514: a method of a bound trait type-checked only when the function's
+    // type parameter had the trait's parameter name: with `trait Show[T]`,
+    // `fn s[X: Show](y: X) -> Int { y.show() }` was `E1214` (`receiver for
+    // 'Show::show' expected 'T', found 'X'`). Each program must now pass
+    // `aic check` and lower in code generation.
+    const TRAITS: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
+         trait Combine[T] { fn combine(self: T, other: T) -> T; fn wrap(self: T) -> Option[T]; }\n\
+         struct Meter { value: Int }\n\
+         impl Show[Int] { fn show(self: Int) -> Int { self } }\n\
+         impl Show[Meter] { fn show(self: Meter) -> Int { self.value } }\n\
+         impl Combine[Int] {\n\
+             fn combine(self: Int, other: Int) -> Int { self + other }\n\
+             fn wrap(self: Int) -> Option[Int] { Some(self) }\n\
+         }\n\
+         impl Combine[Meter] {\n\
+             fn combine(self: Meter, other: Meter) -> Meter { Meter { value: self.value + other.value } }\n\
+             fn wrap(self: Meter) -> Option[Meter] { Some(self) }\n\
+         }\n";
+    let bodies = [
+        // The program from the issue.
+        "fn s[X: Show](y: X) -> Int { y.show() }\nfn main() -> Int { s(1) }\n",
+        // A `where` clause.
+        "fn w[Item](y: Item) -> Int where Item: Show { y.show() }\nfn main() -> Int { w(Meter { value: 1 }) }\n",
+        // Two parameters bound by one trait, and two bounds on one parameter.
+        "fn two[A: Show, B: Show](a: A, b: B) -> Int { a.show() + b.show() }\nfn main() -> Int { two(1, Meter { value: 2 }) }\n",
+        "fn both[V: Combine + Show, W: Show](v: V, w: W) -> Int {\n    let c = v.combine(v);\n    c.show() + w.show()\n}\nfn main() -> Int { both(Meter { value: 3 }, 4) }\n",
+        // The trait's parameter in a parameter, a return and inside `Option`,
+        // with the function's own `T` bound by another trait.
+        "fn f[A: Combine, T: Show](a: A, t: T) -> Int {\n    let w: Option[A] = a.combine(a).wrap();\n    match w { Some(_) => t.show(), None => 0 }\n}\nfn main() -> Int { f(Meter { value: 1 }, 2) + f(3, Meter { value: 4 }) }\n",
+        // Inherent impl methods with bounded method parameters.
+        "struct Holder { base: Int }\nimpl Holder { fn total[Q: Show](self: Holder, q: Q) -> Int { self.base + q.show() } }\nstruct Wrap[E] { inner: E }\nimpl Wrap { fn shown[V: Show](self: Wrap[V]) -> Int { self.inner.show() } }\nfn main() -> Int { Holder { base: 1 }.total(2) + Wrap { inner: Meter { value: 3 } }.shown() }\n",
+        // A closure and a loop in the generic body.
+        "fn looped[Item: Combine + Show](x: Item) -> Int {\n    let f = |z: Item| -> Int { z.show() };\n    let mut total = 0;\n    for i in 0..2 { total = total + x.combine(x).show(); }\n    f(x) + total\n}\nfn main() -> Int { looped(Meter { value: 3 }) }\n",
+    ];
+    for body in bodies {
+        let source = format!("{TRAITS}{body}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    // A method that is on no bound of the parameter is still rejected.
+    let source = format!(
+        "{TRAITS}fn s[X: Combine](y: X) -> Int {{ y.show() }}\nfn main() -> Int {{ s(1) }}\n"
+    );
+    let (front, _path, _dir) = frontend_for_source(&source);
+    assert_eq!(error_codes(&front), vec!["E1228".to_string()], "{source}");
+}

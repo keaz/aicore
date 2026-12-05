@@ -48,7 +48,8 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
   - bound traits must exist (`E1259`)
   - a bound `T: Show` needs a trait with exactly one type parameter, which stands for the implementing type: `trait Show[T] { fn show(self: T) -> Int; }` (`E1259` for other arities). A trait without type parameters, the kind `dyn` needs, cannot be a bound, and a trait with a type parameter cannot be used as `dyn` (`E1370`)
   - concrete substitutions must have matching `impl Trait[ConcreteType];` (`E1258`)
-- Known gap: a trait method call on a bounded value (`x.show()`) type-checks only when the function's type parameter has the same name as the trait's type parameter. With `trait Show[T]`, `fn f[T: Show](x: T)` works, but `fn f[X: Show](x: X)` fails with `E1214` (`receiver for 'Show::show' expected 'T', found 'X'`). For the same reason one function cannot call `show` on two different type parameters bounded by `Show`.
+- A method of a bound trait can be called on a bounded value (`x.show()`) whatever the type parameter is called. In the method's signature, the trait's own type parameter (and `Self`) stands for the bounded parameter: with `trait Combine[T] { fn combine(self: T, other: T) -> T; }`, `a.combine(b)` in `fn f[X: Combine](a: X, b: X)` takes an `X` and returns an `X`. This holds for bounds in `[...]` and in `where` clauses, for several bounds on one parameter (`X: Combine + Show`), for several parameters bounded by one trait (`fn two[A: Show, B: Show]`, where `A` and `B` stay different types, so `a.combine(b)` is `E1214`), and for bounded parameters of `impl` methods. A method that is not declared on any bound of the parameter is `E1228`.
+- Known gap: a bounded type parameter cannot be passed on to another bounded generic function. `fn outer[T: Show](y: T) -> Int { inner(y) }` with `fn inner[T: Show](y: T) -> Int` is `E1258` (`type 'T' does not satisfy trait bound 'T: Show'`), because the bound check looks only at `impl` blocks. Call the trait's methods in `outer` itself.
 - Resolver enforces impl coherence for identical `(trait, type-argument tuple)` combinations (`E1105`).
 - Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise) and can expose generic behavior through method-level generics: `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`.
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
@@ -64,7 +65,7 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 
 ## Example
 
-A bound trait takes the implementing type as its type parameter, and the bounded function parameter uses the same name (`T`):
+A bound trait takes the implementing type as its type parameter. The bounded function parameter can have any name (`T` in `eval`, `X` in `eval_where`):
 
 ```aic
 import std.vec;
@@ -89,7 +90,7 @@ fn unbox[T](b: Box[T]) -> T { b.value }
 
 fn eval[T: Score](x: T) -> Int { x.score() }
 
-fn eval_where[T](x: T) -> Int where T: Score { x.score() + 1 }
+fn eval_where[X](x: X) -> Int where X: Score { x.score() + 1 }
 
 fn pair[A, B](a: A, b: B) -> (A, B) { (a, b) }
 

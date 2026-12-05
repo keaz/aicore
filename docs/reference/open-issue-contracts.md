@@ -115,7 +115,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 - Current behavior:
   - Traits can declare methods, and trait impl blocks can provide method bodies.
   - Trait-bound generic method invocation (`x.method()`) is supported for static dispatch. The bound trait takes the implementing type as its one type parameter (`trait Display[T] { fn to_string(self: T) -> String; }`).
-  - Known gap: the bounded type parameter must have the same name as the trait's type parameter (`fn show[T: Display](x: T)`); another name fails with `E1214` (see [Generics](./generics.md)).
+  - The bounded type parameter can have any name (`fn show[X: Display](x: X)`): the trait's own type parameter stands for it in the method's signature (see [Generics](./generics.md)).
   - `dyn Trait` syntax is supported for object-safe trait method dispatch. A `dyn` trait has no type parameters, so one trait cannot be both a generic bound and a `dyn` type.
 - Target behavior:
   - Expand dyn dispatch coverage where needed without weakening current object-safety guarantees.

@@ -258,6 +258,23 @@ pub fn validate_type_fast(
     checker.preflight_validate_type(ty)
 }
 
+/// A method found on a trait that bounds a type parameter of the current
+/// function (`y.show()` for `fn s[X: Show](y: X)`).
+#[derive(Debug, Clone)]
+struct TraitBoundMethod {
+    trait_name: String,
+    method: FunctionInfo,
+    /// `Self` and a one-parameter trait's own parameter, both bound to the
+    /// receiver type whatever the trait and the function call their
+    /// parameters.
+    bindings: BTreeMap<String, String>,
+    /// All of the trait's parameters, which the caller substitutes in the
+    /// method's signature. A trait with another number of parameters cannot
+    /// be a bound (`E1259`); its parameters stay unbound and read as holes,
+    /// not as names.
+    trait_generics: Vec<String>,
+}
+
 /// A call of a `&mut self` method.
 #[derive(Debug, Clone)]
 struct MutableReceiverCall {
@@ -10765,8 +10782,12 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        if let Some((trait_name, method_sig, mut type_bindings)) =
-            self.find_trait_bound_method(&receiver_ty, field)
+        if let Some(TraitBoundMethod {
+            trait_name,
+            method: method_sig,
+            bindings: mut type_bindings,
+            trait_generics,
+        }) = self.find_trait_bound_method(&receiver_ty, field)
         {
             if method_sig.mutable_receiver {
                 self.mutable_receiver_calls.insert(
@@ -10780,7 +10801,12 @@ impl<'a> Checker<'a> {
             type_bindings
                 .entry("Self".to_string())
                 .or_insert_with(|| receiver_ty.clone());
-            let generic_params = method_sig.generics.iter().cloned().collect::<BTreeSet<_>>();
+            // The trait's own type parameters and `Self` are replaced too, so
+            // `self: T` of `trait Show[T]` reads as the bounded parameter
+            // whatever the function calls it (`fn s[X: Show](y: X)`).
+            let mut generic_params = method_sig.generics.iter().cloned().collect::<BTreeSet<_>>();
+            generic_params.extend(trait_generics);
+            generic_params.insert("Self".to_string());
             let params = method_sig
                 .param_types
                 .iter()
@@ -11653,11 +11679,13 @@ impl<'a> Checker<'a> {
         ))
     }
 
+    /// Finds `method_name` on a trait that bounds the type parameter
+    /// `receiver_ty` of the current function.
     fn find_trait_bound_method(
         &self,
         receiver_ty: &str,
         method_name: &str,
-    ) -> Option<(String, FunctionInfo, BTreeMap<String, String>)> {
+    ) -> Option<TraitBoundMethod> {
         let receiver_base = base_type_name(receiver_ty);
         let current = self.current_function.as_ref()?;
         // In a file with a `module` line the key is `module::name`, which
@@ -11676,7 +11704,12 @@ impl<'a> Checker<'a> {
             if trait_info.generics.len() == 1 {
                 bindings.insert(trait_info.generics[0].clone(), receiver_ty.to_string());
             }
-            return Some((bound_trait.clone(), method.clone(), bindings));
+            return Some(TraitBoundMethod {
+                trait_name: bound_trait.clone(),
+                method: method.clone(),
+                bindings,
+                trait_generics: trait_info.generics.clone(),
+            });
         }
         None
     }
@@ -22647,6 +22680,177 @@ mod let_later_use_tests {
         assert_codes(
             "fn main() -> Int {\n    let s = empty();\n    ints(s) + strings(s)\n}\n",
             &["E1214"],
+        );
+    }
+}
+
+#[cfg(test)]
+mod trait_bound_method_tests {
+    //! A method of a bound trait is resolved with the trait's own type
+    //! parameter (and `Self`) replaced by the bounded type parameter
+    //! (TRAIT-T10, #514). Before, `self: T` of `trait Show[T]` stayed `T`,
+    //! so `fn s[X: Show](y: X) -> Int { y.show() }` was `E1214`
+    //! (`receiver for 'Show::show' expected 'T', found 'X'`) and worked only
+    //! when the function's parameter was also called `T`.
+
+    use crate::diagnostics::{Diagnostic, Severity};
+    use crate::{ir_builder::build, parser::parse, resolver::resolve};
+
+    use super::check;
+
+    const PRELUDE: &str = "trait Show[T] { fn show(self: T) -> Int; }\n\
+         trait Combine[T] {\n\
+             fn combine(self: T, other: T) -> T;\n\
+             fn wrap(self: T) -> Option[T];\n\
+             fn apply[U](self: T, f: Fn(T) -> U) -> U;\n\
+         }\n\
+         trait Size[S] { fn size(self) -> Int; fn twice(self: Self) -> Self; }\n\
+         struct Meter { value: Int }\n\
+         impl Show[Int] { fn show(self: Int) -> Int { self } }\n\
+         impl Show[Meter] { fn show(self: Meter) -> Int { self.value } }\n\
+         impl Combine[Int] {\n\
+             fn combine(self: Int, other: Int) -> Int { self + other }\n\
+             fn wrap(self: Int) -> Option[Int] { Some(self) }\n\
+             fn apply[U](self: Int, f: Fn(Int) -> U) -> U { f(self) }\n\
+         }\n\
+         impl Size[Int] { fn size(self) -> Int { self } fn twice(self: Int) -> Int { self * 2 } }\n";
+
+    fn errors(body: &str) -> Vec<Diagnostic> {
+        let src = format!("{PRELUDE}{body}");
+        let (program, parse_diags) = parse(&src, "test.aic");
+        assert!(
+            parse_diags.is_empty(),
+            "parse diagnostics: {parse_diags:#?}"
+        );
+        let ir = build(&program.expect("program"));
+        let (resolution, resolve_diags) = resolve(&ir, "test.aic");
+        assert!(
+            resolve_diags.is_empty(),
+            "resolve diagnostics: {resolve_diags:#?}"
+        );
+        check(&ir, &resolution, "test.aic")
+            .diagnostics
+            .into_iter()
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .collect()
+    }
+
+    fn assert_ok(body: &str) {
+        let found = errors(body);
+        assert!(found.is_empty(), "{body}\n{found:#?}");
+    }
+
+    fn assert_codes(body: &str, expected: &[&str]) -> Vec<Diagnostic> {
+        let found = errors(body);
+        let codes = found.iter().map(|d| d.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{body}\n{found:#?}");
+        found
+    }
+
+    #[test]
+    fn bound_methods_resolve_whatever_the_parameter_is_called() {
+        // The program from the issue, and the same with the trait's name.
+        assert_ok("fn s[X: Show](y: X) -> Int { y.show() }\nfn main() -> Int { s(1) }\n");
+        assert_ok("fn s[T: Show](y: T) -> Int { y.show() }\nfn main() -> Int { s(1) }\n");
+        // A `where` clause, a bare `self` receiver and `Self` in a signature.
+        assert_ok("fn w[Item](y: Item) -> Int where Item: Show { y.show() }\n");
+        assert_ok("fn z[N: Size](n: N) -> N { let d: N = n.twice(); d }\nfn k[N: Size](n: N) -> Int { n.size() }\n");
+    }
+
+    #[test]
+    fn several_bounds_and_parameters_resolve_separately() {
+        // Two parameters bound by the same trait, and one with two bounds.
+        assert_ok(
+            "fn two[A: Show, B: Show](a: A, b: B) -> Int { a.show() + b.show() }\n\
+             fn main() -> Int { two(1, Meter { value: 2 }) }\n",
+        );
+        assert_ok(
+            "fn both[A: Combine + Size, B: Size](a: A, b: B) -> Int {\n\
+                 let c: A = a.combine(a);\n\
+                 c.size() + b.size()\n\
+             }\n\
+             fn main() -> Int { both(1, 2) }\n",
+        );
+        // `T` of the function is bound by `Size`; `Combine`'s own `T` stands
+        // for `A`, not for the function's `T`.
+        assert_ok(
+            "fn collide[A: Combine, T: Size](a: A, t: T) -> A {\n\
+                 let t2: T = t.twice();\n\
+                 let n: Int = t2.size();\n\
+                 a.combine(a)\n\
+             }\n\
+             fn main() -> Int { collide(1, 2) }\n",
+        );
+    }
+
+    #[test]
+    fn trait_parameter_in_parameters_and_returns_is_the_bounded_type() {
+        assert_ok(
+            "fn f[X: Combine](a: X, b: X) -> Option[X] {\n\
+                 let c: X = a.combine(b);\n\
+                 let n: Int = c.apply(|v: X| -> Int { 1 });\n\
+                 let w: Option[X] = c.wrap();\n\
+                 w\n\
+             }\n",
+        );
+        // Inherent impl methods, including one on a generic struct whose
+        // method parameter has another name than the struct's.
+        assert_ok("struct Holder { base: Int }\n\
+             impl Holder { fn total[Q: Show](self: Holder, q: Q) -> Int { self.base + q.show() } }\n\
+             struct Wrap[E] { inner: E }\n\
+             impl Wrap { fn shown[V: Show](self: Wrap[V]) -> Int { self.inner.show() } }\n\
+             fn main() -> Int { Holder { base: 1 }.total(2) + Wrap { inner: Meter { value: 3 } }.shown() }\n");
+    }
+
+    #[test]
+    fn substituted_signatures_still_reject_wrong_types() {
+        let found = assert_codes(
+            "fn bad[X: Combine](a: X) -> X { a.combine(1) }\n",
+            &["E1214"],
+        );
+        assert!(
+            found[0]
+                .message
+                .contains("argument 1 to 'Combine::combine' expected 'X', found 'Int'"),
+            "{found:#?}"
+        );
+        // Two parameters bound by one trait are different types.
+        let found = assert_codes(
+            "fn mixed[A: Combine, B: Combine](a: A, b: B) -> A { a.combine(b) }\n",
+            &["E1214"],
+        );
+        assert!(
+            found[0].message.contains("expected 'A', found 'B'"),
+            "{found:#?}"
+        );
+        let found = assert_codes(
+            "fn ret[X: Combine](a: X) -> Int { a.combine(a) }\n",
+            &["E1202"],
+        );
+        assert!(found[0].message.contains("body has type 'X'"), "{found:#?}");
+        assert_codes(
+            "fn ann[A: Combine, B: Combine](a: A) -> Int { let c: B = a.combine(a); 0 }\n",
+            &["E1204"],
+        );
+    }
+
+    #[test]
+    fn methods_not_on_any_bound_are_still_rejected() {
+        assert_codes("fn s[X: Show](y: X) -> Int { y.missing() }\n", &["E1228"]);
+        // `size` is declared on `Size`, which does not bound `X`.
+        assert_codes("fn s[X: Show](y: X) -> Int { y.size() }\n", &["E1228"]);
+        assert_codes("fn s[X](y: X) -> Int { y.show() }\n", &["E1228"]);
+    }
+
+    #[test]
+    fn a_trait_with_two_parameters_is_not_a_bound_and_adds_no_cascade() {
+        // `E1259` rejects the bound; the method's unbound trait parameters
+        // read as holes, so neither the receiver (`T`) nor the result
+        // (`Output`) adds an `E1214` or `E1202`.
+        assert_codes(
+            "trait Area[T, Output] { fn area(self: T) -> Output; }\n\
+             fn f[X: Area](x: X) -> Int { x.area() }\n",
+            &["E1259"],
         );
     }
 }

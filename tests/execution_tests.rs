@@ -1694,6 +1694,63 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_bound_trait_methods_run_whatever_the_parameter_is_called() {
+    // #514: `fn s[X: Show](y: X)` failed `aic check` with `E1214` because
+    // `Show`'s own parameter `T` was not replaced by `X`.
+    let src = r#"
+import std.io;
+
+trait Show[T] {
+    fn show(self: T) -> Int;
+}
+
+trait Combine[T] {
+    fn combine(self: T, other: T) -> T;
+}
+
+struct Meter { value: Int }
+
+impl Show[Int] {
+    fn show(self: Int) -> Int { self }
+}
+
+impl Show[Meter] {
+    fn show(self: Meter) -> Int { self.value }
+}
+
+impl Combine[Meter] {
+    fn combine(self: Meter, other: Meter) -> Meter {
+        Meter { value: self.value + other.value }
+    }
+}
+
+fn s[X: Show](y: X) -> Int {
+    y.show()
+}
+
+fn two[A: Show, B: Show](a: A, b: B) -> Int {
+    a.show() * 100 + b.show()
+}
+
+fn sum_twice[Item](x: Item) -> Int where Item: Combine + Show {
+    let doubled = x.combine(x);
+    doubled.show()
+}
+
+fn main() -> Int effects { io } capabilities { io  } {
+    print_int(s(7));
+    print_int(two(Meter { value: 4 }, 2));
+    print_int(two(3, Meter { value: 5 }));
+    print_int(sum_twice(Meter { value: 21 }));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "7\n402\n305\n42\n");
+}
+
+#[test]
 fn exec_async_trait_method_static_dispatch_returns_deterministic_value() {
     let src = r#"
 import std.io;
