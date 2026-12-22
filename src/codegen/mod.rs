@@ -2506,6 +2506,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let tls_flags = runtime_tls_compile_flags();
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
+    if wasm_target || runtime.check_leaks || runtime.asan {
+        llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
+    }
     if wasm_target {
         llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
     }

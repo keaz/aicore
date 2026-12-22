@@ -464,11 +464,56 @@ impl<'a> Generator<'a> {
                 format!("define internal void @{name}(i8* %ptr) {{"),
                 "entry:".to_string(),
             ];
-            push_unless_null("%ptr", call, &mut body);
+            if type_erased {
+                push_unless_null("%ptr", call, &mut body);
+            } else {
+                self.push_inline_count(kind, call, &mut body);
+            }
             body.extend(["  ret void".to_string(), "}".to_string()]);
             self.deferred_fn_defs.push(body);
         }
         lines.push(format!("  call void @{name}(i8* {ptr})"));
+    }
+
+    /// Changes the count of the block at `%ptr` without a call, so that LLVM
+    /// can remove a copy whose end it sees. The runtime does the rest: the end
+    /// of the last reference, and every change when it checks memory use.
+    fn push_inline_count(&mut self, kind: GlueKind, call: &str, lines: &mut Vec<String>) {
+        if self.null_checked_fns.insert("inline_counts") {
+            self.globals.push(INLINE_COUNTS.to_string());
+        }
+        let (is_last, step) = match kind {
+            GlueKind::Retain => ("false", 1),
+            _ => ("%is_one", -1),
+        };
+        lines.extend(
+            [
+                "  %is_null = icmp eq i8* %ptr, null",
+                "  br i1 %is_null, label %return, label %block",
+                "block:",
+                "  %inline = load i1, i1* @aic_mem_inline_counts",
+                "  br i1 %inline, label %read, label %call",
+                "read:",
+                "  %header = getelementptr inbounds i8, i8* %ptr, i64 -16",
+                "  %slot = bitcast i8* %header to i64*",
+                "  %count = load i64, i64* %slot",
+                "  %is_one = icmp eq i64 %count, 1",
+                &format!("  br i1 {is_last}, label %call, label %other"),
+                // The count of static data is negative and never changes.
+                "other:",
+                "  %is_static = icmp slt i64 %count, 0",
+                "  br i1 %is_static, label %return, label %change",
+                "change:",
+                &format!("  %next = add i64 %count, {step}"),
+                "  store i64 %next, i64* %slot",
+                "  br label %return",
+                "call:",
+                &format!("  {call}"),
+                "  br label %return",
+                "return:",
+            ]
+            .map(str::to_string),
+        );
     }
 
     /// The function that retains, releases or deep-copies a value of `ty`,
@@ -2445,6 +2490,15 @@ fn part_at(ty: &LType, path: &[String]) -> Option<(Vec<usize>, LType)> {
 /// Runs `call` unless `ptr` is null, once per function. The check is in generated
 /// code, so that the optimizer can remove the release of a value that moved
 /// away.
+/// Whether generated code changes reference counts itself.
+const INLINE_COUNTS: &str = "@aic_mem_inline_counts = internal constant i1 true";
+
+/// Leaves every count to the runtime, which can then check each block, or whose
+/// block layout the generated code does not know (the host of a wasm module).
+pub(super) fn count_in_runtime(llvm_ir: &str) -> String {
+    llvm_ir.replacen(INLINE_COUNTS, &INLINE_COUNTS.replace("true", "false"), 1)
+}
+
 fn push_unless_null(ptr: &str, call: &str, lines: &mut Vec<String>) {
     lines.push(format!("  %is_null = icmp eq i8* {ptr}, null"));
     lines.push("  br i1 %is_null, label %return, label %counted".to_string());

@@ -652,6 +652,17 @@ if true { 0 } else { 1 }
         "expected one release per local, last local first\nllvm={}",
         output.llvm_ir
     );
+
+    // Generated code changes counts itself, except when the runtime checks
+    // each block.
+    let counts = |llvm: &str, inline: bool| {
+        llvm.contains(&format!(
+            "@aic_mem_inline_counts = internal constant i1 {inline}"
+        ))
+    };
+    assert!(counts(&output.llvm_ir, true));
+    let checked = super::generator_memory::count_in_runtime(&output.llvm_ir);
+    assert!(counts(&checked, false) && !counts(&checked, true));
 }
 
 /// The body of the function `name` in the module.
