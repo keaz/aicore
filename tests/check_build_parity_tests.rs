@@ -1205,7 +1205,7 @@ fn underscore_discards_check_and_build_alike() {
         ("fn main() -> Int { let _ = None; 0 }\n", "E1204"),
         ("fn main() -> Int { let _ = missing(); 0 }\n", "E1218"),
         ("fn main() -> Int { for _ in 5 { }; 0 }\n", "E1228"),
-        ("struct P { x: Int }\nfn main() -> Int { let p = P { x: 1 }; let q = p; let _ = p; q.x }\n", "E1277"),
+        ("struct FileHandle { handle: Int }\nfn main() -> Int { let p = FileHandle { handle: 0 }; let q = p; let _ = p; q.handle }\n", "E1277"),
     ];
     for (source, code) in invalid {
         let (front, _path, _dir) = frontend_for_source(source);

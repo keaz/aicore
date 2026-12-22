@@ -107,6 +107,7 @@
         "src/lexer.rs",
         "src/mangle.rs",
         "src/match_usefulness.rs",
+        "src/ownership.rs",
         "src/parser.rs",
         "src/resolver.rs",
         "src/span.rs",

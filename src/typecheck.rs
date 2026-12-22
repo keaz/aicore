@@ -15,6 +15,11 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// compatible with every type, so a diverging branch never constrains the
 /// type of the other branch.
 const NEVER_TYPE: &str = "!";
+
+/// Types of most expressions; no analysis after the type check needs them.
+fn is_plain_scalar_type(ty: &str) -> bool {
+    matches!(ty, "Int" | "Bool" | "String" | "()" | "Char" | "Float64")
+}
 /// Builtin that panics with its message and never returns (`! effects { panic }`).
 pub(crate) const UNREACHABLE_BUILTIN: &str = "unreachable";
 /// Codes of non-exhaustive `match` diagnostics.
@@ -104,6 +109,11 @@ pub struct TypecheckOutput {
     /// including the ones inferred from context or from the body. The
     /// driver writes them into closures that omit them.
     pub closure_signatures: BTreeMap<ir::NodeId, ClosureSignature>,
+    /// The type of every expression that is not a plain scalar or string, for
+    /// the ownership analysis (`crate::ownership`).
+    pub expr_types: BTreeMap<ir::NodeId, String>,
+    /// Type aliases by name: their type parameters and their target.
+    pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
 }
 
 /// The checked types of a closure.
@@ -197,8 +207,16 @@ impl PendingLet<'_> {
     }
 }
 
+/// Checks one program on its own: its types, and the ownership of its
+/// resource handles. The driver runs the two steps separately, because it
+/// needs the program that the ownership analysis reads.
 pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> TypecheckOutput {
-    check_with_context(program, resolution, file, None, None)
+    let mut output = check_with_context(program, resolution, file, None, None);
+    let mut checked = program.clone();
+    crate::driver::apply_typecheck_output(&mut checked, &output);
+    let found = crate::ownership::check(&mut checked, &output, file, None, None);
+    output.diagnostics.extend(found);
+    output
 }
 
 pub fn check_with_context(
@@ -460,6 +478,7 @@ struct Checker<'a> {
     typed_holes: Vec<TypedHole>,
     let_binding_types: BTreeMap<ir::SymbolId, String>,
     let_types_from_later_use: BTreeSet<ir::SymbolId>,
+    expr_types: BTreeMap<ir::NodeId, String>,
     fn_param_holes: BTreeMap<(String, usize), DeferredHole>,
     fn_param_inferred: BTreeMap<(String, usize), String>,
     fn_return_holes: BTreeMap<String, DeferredHole>,
@@ -586,7 +605,6 @@ struct FunctionSpanInfo {
 struct BorrowState {
     active_by_target: BTreeMap<String, Vec<ActiveBorrow>>,
     persistent_by_owner: BTreeMap<ir::SymbolId, PersistentBorrow>,
-    moved_by_binding: BTreeMap<String, crate::span::Span>,
 }
 
 #[derive(Debug, Clone)]
@@ -1105,6 +1123,7 @@ impl<'a> Checker<'a> {
             effect_reasons: BTreeMap::new(),
             call_graph: BTreeMap::new(),
             let_binding_types: BTreeMap::new(),
+            expr_types: BTreeMap::new(),
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             current_function: None,
@@ -2462,6 +2481,12 @@ impl<'a> Checker<'a> {
             pattern_rewrites: self.pattern_rewrites,
             expr_rewrites: self.expr_rewrites,
             closure_signatures: self.closure_signatures,
+            expr_types: self.expr_types,
+            type_aliases: self
+                .type_aliases
+                .into_iter()
+                .map(|(name, alias)| (name, (alias.generics, alias.target)))
+                .collect(),
         }
     }
 
@@ -5414,7 +5439,6 @@ impl<'a> Checker<'a> {
         binding_types: &mut BTreeMap<String, String>,
     ) {
         let mut introduced_bindings: Vec<(String, Option<bool>)> = Vec::new();
-        let mut introduced_move_states: Vec<(String, Option<crate::span::Span>)> = Vec::new();
         let mut introduced_type_states: Vec<(String, Option<String>)> = Vec::new();
         let mut introduced_persistent_borrows: Vec<ir::SymbolId> = Vec::new();
 
@@ -5454,7 +5478,6 @@ impl<'a> Checker<'a> {
                             self.check_borrow_expr(expr, mutability, state, binding_types);
                         self.release_temp_borrows(&temp_borrows, state);
                     }
-                    self.track_move_in_let_binding(name, expr, state, mutability, binding_types);
                     let previous = mutability.insert(name.clone(), *mutable);
                     introduced_bindings.push((name.clone(), previous));
                     let inferred_type = ty
@@ -5463,8 +5486,6 @@ impl<'a> Checker<'a> {
                         .unwrap_or_else(|| "<?>".to_string());
                     let previous_type = binding_types.insert(name.clone(), inferred_type);
                     introduced_type_states.push((name.clone(), previous_type));
-                    let previous_move = state.moved_by_binding.remove(name);
-                    introduced_move_states.push((name.clone(), previous_move));
                 }
                 ir::Stmt::Assign {
                     target,
@@ -5514,11 +5535,6 @@ impl<'a> Checker<'a> {
                             Diagnostic::error("E1266", message, self.file, *span).with_help(help),
                         );
                     }
-                    if !path.is_empty() || op.is_some() {
-                        // A place or compound assignment reads the current
-                        // value, so the root must still hold one.
-                        self.check_use_after_move(target, *span, state);
-                    }
                     if let Some((conflict_target, conflict)) =
                         self.find_first_overlapping_borrow(target, state)
                     {
@@ -5549,7 +5565,6 @@ impl<'a> Checker<'a> {
                         self.diagnostics.push(diag);
                     }
                     if path.is_empty() && op.is_none() {
-                        state.moved_by_binding.remove(target);
                         if let Some(inferred) = self.infer_binding_type(expr, binding_types) {
                             binding_types.insert(target.clone(), inferred);
                         }
@@ -5607,13 +5622,6 @@ impl<'a> Checker<'a> {
                 mutability.remove(&name);
             }
         }
-        for (name, previous_move) in introduced_move_states.into_iter().rev() {
-            if let Some(previous_move) = previous_move {
-                state.moved_by_binding.insert(name, previous_move);
-            } else {
-                state.moved_by_binding.remove(&name);
-            }
-        }
         for (name, previous_type) in introduced_type_states.into_iter().rev() {
             if let Some(previous_type) = previous_type {
                 binding_types.insert(name, previous_type);
@@ -5656,25 +5664,12 @@ impl<'a> Checker<'a> {
                 );
                 self.check_borrow_expr(inner, mutability, state, binding_types)
             }
-            ir::ExprKind::Call {
-                callee,
-                args,
-                arg_names,
-                ..
-            } => {
+            ir::ExprKind::Call { callee, args, .. } => {
                 let mut borrows = self.check_borrow_expr(callee, mutability, state, binding_types);
                 for arg in args {
                     borrows.extend(self.check_borrow_expr(arg, mutability, state, binding_types));
                 }
                 self.check_mutable_receiver_call(expr, callee, args, mutability, state);
-                self.track_call_boundary_moves(
-                    callee,
-                    args,
-                    arg_names,
-                    state,
-                    mutability,
-                    binding_types,
-                );
                 borrows
             }
             ir::ExprKind::TemplateLiteral { args, .. } => {
@@ -5723,11 +5718,6 @@ impl<'a> Checker<'a> {
                     &mut else_state,
                     &mut else_types,
                 );
-                let mut merged_moves = then_state.moved_by_binding.clone();
-                for (name, moved_span) in else_state.moved_by_binding {
-                    merged_moves.entry(name).or_insert(moved_span);
-                }
-                state.moved_by_binding = merged_moves;
                 Vec::new()
             }
             ir::ExprKind::While { cond, body, .. } => {
@@ -5772,7 +5762,6 @@ impl<'a> Checker<'a> {
                 let scrutinee_borrows =
                     self.check_borrow_expr(scrutinee, mutability, state, binding_types);
                 self.release_temp_borrows(&scrutinee_borrows, state);
-                let mut merged_moves: Option<BTreeMap<String, crate::span::Span>> = None;
                 for arm in arms {
                     let mut arm_mutability = mutability.clone();
                     let mut arm_state = state.clone();
@@ -5784,16 +5773,6 @@ impl<'a> Checker<'a> {
                         &mut arm_types,
                     );
                     self.release_temp_borrows(&arm_borrows, &mut arm_state);
-                    if let Some(existing) = &mut merged_moves {
-                        for (name, moved_span) in arm_state.moved_by_binding {
-                            existing.entry(name).or_insert(moved_span);
-                        }
-                    } else {
-                        merged_moves = Some(arm_state.moved_by_binding.clone());
-                    }
-                }
-                if let Some(merged) = merged_moves {
-                    state.moved_by_binding = merged;
                 }
                 Vec::new()
             }
@@ -5834,11 +5813,8 @@ impl<'a> Checker<'a> {
             | ir::ExprKind::Bool(_)
             | ir::ExprKind::Char(_)
             | ir::ExprKind::String(_)
-            | ir::ExprKind::Unit => Vec::new(),
-            ir::ExprKind::Var(name) => {
-                self.check_use_after_move(name, expr.span, state);
-                Vec::new()
-            }
+            | ir::ExprKind::Unit
+            | ir::ExprKind::Var(_) => Vec::new(),
         }
     }
 
@@ -5929,10 +5905,6 @@ impl<'a> Checker<'a> {
         state: &mut BorrowState,
     ) -> bool {
         let root = binding_root(target);
-        if state.moved_by_binding.contains_key(root) {
-            self.check_use_after_move(root, span, state);
-            return false;
-        }
         if mutable && !mutability.get(root).copied().unwrap_or(false) {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -6103,35 +6075,6 @@ impl<'a> Checker<'a> {
         None
     }
 
-    fn check_use_after_move(
-        &mut self,
-        target: &str,
-        span: crate::span::Span,
-        state: &BorrowState,
-    ) -> bool {
-        let root = binding_root(target);
-        let Some(moved_at) = state.moved_by_binding.get(root) else {
-            return true;
-        };
-
-        let mut diag = Diagnostic::error(
-            "E1277",
-            format!("use of moved value '{}'", root),
-            self.file,
-            span,
-        )
-        .with_help("reinitialize the binding before using it again");
-        diag.spans.push(DiagnosticSpan {
-            file: self.file.to_string(),
-            start: moved_at.start,
-            end: moved_at.end,
-            label: Some("value moved here".to_string()),
-            ..DiagnosticSpan::default()
-        });
-        self.diagnostics.push(diag);
-        false
-    }
-
     fn infer_binding_type(
         &self,
         expr: &ir::Expr,
@@ -6148,91 +6091,6 @@ impl<'a> Checker<'a> {
             ir::ExprKind::Unit => Some("()".to_string()),
             _ => None,
         }
-    }
-
-    fn track_move_in_let_binding(
-        &mut self,
-        binding_name: &str,
-        expr: &ir::Expr,
-        state: &mut BorrowState,
-        mutability: &BTreeMap<String, bool>,
-        binding_types: &BTreeMap<String, String>,
-    ) {
-        let ir::ExprKind::Var(source) = &expr.kind else {
-            return;
-        };
-        if source == binding_name || !mutability.contains_key(source) {
-            return;
-        }
-        self.track_move_of_local_binding(source, expr.span, state, mutability, binding_types);
-    }
-
-    fn track_move_of_local_binding(
-        &mut self,
-        source: &str,
-        move_span: crate::span::Span,
-        state: &mut BorrowState,
-        mutability: &BTreeMap<String, bool>,
-        binding_types: &BTreeMap<String, String>,
-    ) -> bool {
-        if state.moved_by_binding.contains_key(source) || !mutability.contains_key(source) {
-            return false;
-        }
-        let Some(source_ty) = binding_types.get(source) else {
-            return false;
-        };
-        let source_base = base_type_name(source_ty);
-        let movable = self.visible_struct_info(source_base).is_some()
-            || self.visible_enum_info(source_base).is_some();
-        if !movable {
-            return false;
-        }
-
-        if let Some((borrow_target, borrow)) = self.find_first_overlapping_borrow(source, state) {
-            let mut diag = Diagnostic::error(
-                "E1278",
-                format!(
-                    "cannot move '{}' while it is borrowed as '{}'",
-                    source, borrow_target
-                ),
-                self.file,
-                move_span,
-            )
-            .with_help("end the borrow before moving this value");
-            diag.spans.push(DiagnosticSpan {
-                file: self.file.to_string(),
-                start: borrow.span.start,
-                end: borrow.span.end,
-                label: Some("active borrow starts here".to_string()),
-                ..DiagnosticSpan::default()
-            });
-            self.diagnostics.push(diag);
-            return false;
-        }
-        state.moved_by_binding.insert(source.to_string(), move_span);
-        true
-    }
-
-    fn track_call_boundary_moves(
-        &mut self,
-        callee: &ir::Expr,
-        args: &[ir::Expr],
-        arg_names: &[Option<String>],
-        state: &mut BorrowState,
-        mutability: &BTreeMap<String, bool>,
-        binding_types: &BTreeMap<String, String>,
-    ) {
-        let _ = callee;
-        let _ = args;
-        let _ = arg_names;
-        let _ = state;
-        let _ = mutability;
-        let _ = binding_types;
-        // Current ownership checking intentionally avoids treating ordinary
-        // by-value calls as moves until interprocedural ownership contracts are
-        // modeled explicitly. The broader execution suite expects helper calls
-        // over Vec/Arc/router/concurrency values to remain usable after the
-        // call, while direct local moves are still tracked elsewhere.
     }
 
     fn check_struct_invariant(&mut self, strukt: &ir::StructDef) {
@@ -7367,6 +7225,9 @@ impl<'a> Checker<'a> {
             ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
         ) {
             self.record_branching_expr_type(expr.node, &ty, expected_ty);
+        }
+        if !is_plain_scalar_type(&ty) {
+            self.expr_types.insert(expr.node, ty.clone());
         }
         if !contract_mode && self.total_active() {
             match &expr.kind {
@@ -21293,7 +21154,7 @@ fn main() -> Int {
             // A borrowed root cannot be assigned through.
             ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let r = &p; p.x = 2; 0 }", "E1265"),
             // A moved root has no value to update.
-            ("struct P { x: String } fn main() -> Int { let mut p = P { x: \"a\" }; let q = p; p.x = \"b\"; 0 }", "E1277"),
+            ("struct FileHandle { handle: Int } struct P { x: String, f: FileHandle } fn main() -> Int { let mut p = P { x: \"a\", f: FileHandle { handle: 0 } }; let q = p; p.x = \"b\"; 0 }", "E1277"),
             // Closures cannot update captured variables.
             ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let f = || -> Int { p.x = 2; 0 }; 0 }", "E1289"),
         ];
@@ -21814,7 +21675,7 @@ fn main() -> Int {
             // The root must be mutable.
             ("fn main() -> Int { let n = 1; n += 1; n }", "E1266"),
             // ... and still hold a value.
-            ("struct P { x: Int, s: String } fn main() -> Int { let mut p = P { x: 1, s: \"a\" }; let q = p; p.x += 1; 0 }", "E1277"),
+            ("struct FileHandle { handle: Int } struct P { x: Int, f: FileHandle } fn main() -> Int { let mut p = P { x: 1, f: FileHandle { handle: 0 } }; let q = p; p.x += 1; 0 }", "E1277"),
         ];
         for (src, code) in cases {
             let codes = error_codes(src);

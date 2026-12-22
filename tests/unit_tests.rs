@@ -2352,10 +2352,11 @@ fn main() -> Int {
 #[test]
 fn unit_use_after_move_reports_e1277() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     let moved = b;
     b.value
 }
@@ -2369,10 +2370,11 @@ fn main() -> Int {
 #[test]
 fn unit_use_after_move_across_if_join_reports_e1277() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     if true {
         let moved = b;
         moved.value
@@ -2391,10 +2393,11 @@ fn main() -> Int {
 #[test]
 fn unit_use_after_move_across_match_join_reports_e1277() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     match true {
         true => if true {
             let moved = b;
@@ -2416,10 +2419,11 @@ fn main() -> Int {
 #[test]
 fn unit_move_while_borrowed_reports_e1278() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     let keep = &b;
     let moved = b;
     moved.value
@@ -2432,17 +2436,18 @@ fn main() -> Int {
 }
 
 #[test]
-fn unit_use_after_move_across_by_value_call_is_not_enforced_yet() {
+fn unit_call_that_only_uses_a_handle_does_not_move_it() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
-fn take_box(x: BoxedInt) -> Int {
+fn read_value(x: Opened) -> Int {
     x.value
 }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
-    let moved = take_box(b);
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
+    let moved = read_value(b);
     b.value
 }
 "#;
@@ -2457,18 +2462,19 @@ fn main() -> Int {
 }
 
 #[test]
-fn unit_move_into_by_value_call_while_borrowed_is_not_enforced_yet() {
+fn unit_call_that_only_uses_a_borrowed_handle_is_allowed() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
-fn take_box(x: BoxedInt) -> Int {
+fn read_value(x: Opened) -> Int {
     x.value
 }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     let keep = &b;
-    take_box(b)
+    read_value(b)
 }
 "#;
     let ir = lower(src);
@@ -2482,18 +2488,19 @@ fn main() -> Int {
 }
 
 #[test]
-fn unit_reinitialize_after_by_value_call_move_is_allowed() {
+fn unit_reinitialize_after_by_value_call_is_allowed() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
-fn take_box(x: BoxedInt) -> Int {
+fn read_value(x: Opened) -> Int {
     x.value
 }
 
 fn main() -> Int {
-    let mut b = BoxedInt { value: 1 };
-    let first = take_box(b);
-    b = BoxedInt { value: first + 1 };
+    let mut b = Opened { file: FileHandle { handle: 0 }, value: 1 };
+    let first = read_value(b);
+    b = Opened { file: FileHandle { handle: 0 }, value: first + 1 };
     b.value
 }
 "#;
@@ -2580,13 +2587,14 @@ fn main() -> Int {
 #[test]
 fn unit_reinitialize_after_move_is_allowed() {
     let src = r#"
-struct BoxedInt { value: Int }
+struct FileHandle { handle: Int }
+struct Opened { file: FileHandle, value: Int }
 
 fn main() -> Int {
-    let mut b = BoxedInt { value: 1 };
+    let mut b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     let moved = b;
     let first = moved.value;
-    b = BoxedInt { value: first + 1 };
+    b = Opened { file: FileHandle { handle: 0 }, value: first + 1 };
     b.value
 }
 "#;
@@ -2598,6 +2606,42 @@ fn main() -> Int {
             d.code.as_str(),
             "E1263" | "E1264" | "E1265" | "E1277" | "E1278"
         )),
+        "diags={:#?}",
+        out.diagnostics
+    );
+}
+
+#[test]
+fn unit_values_without_a_handle_are_never_moved() {
+    let src = r#"
+struct Plain { value: Int }
+
+fn make() -> Plain {
+    Plain { value: 1 }
+}
+
+fn main() -> Int {
+    let mut h: Plain = make();
+    let g = h;
+    let keep = &g;
+    let k = g;
+    if true {
+        let inner = h;
+        inner.value
+    } else {
+        0
+    };
+    h.value = 2;
+    h.value + g.value + k.value
+}
+"#;
+    let ir = lower(src);
+    let (res, _) = resolve(&ir, "unit.aic");
+    let out = check(&ir, &res, "unit.aic");
+    assert!(
+        !out.diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_str(), "E1277" | "E1278")),
         "diags={:#?}",
         out.diagnostics
     );

@@ -20,6 +20,7 @@ use crate::effects::{
 use crate::ir;
 use crate::ir_builder;
 use crate::machine_paths;
+use crate::ownership;
 use crate::package_loader;
 use crate::package_loader::LoadOptions;
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
@@ -151,6 +152,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
                 types: Vec::new(),
                 generic_instantiations: Vec::new(),
                 expr_type_hints: Default::default(),
+                ownership: Default::default(),
                 span: crate::span::Span::new(0, 0),
             },
             resolution: Resolution {
@@ -233,38 +235,15 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
         Some(&load.module_files),
     );
     timings.typecheck_ms = elapsed_ms(typecheck_started);
-    ir.generic_instantiations = typecheck.generic_instantiations.clone();
-    apply_typed_hole_types(&mut ir, &typecheck.hole_types);
-    apply_expr_rewrites(&mut ir, &typecheck.expr_rewrites);
-    for item in &mut ir.items {
-        if let ir::Item::Struct(strukt) = item {
-            let fields = strukt
-                .fields
-                .iter()
-                .map(|f| f.name.clone())
-                .collect::<Vec<_>>();
-            if let Some(invariant) = strukt.invariant.as_mut() {
-                ir::resolve_invariant_self(invariant, &fields);
-            }
-        }
-    }
-    apply_closure_signatures(&mut ir, &typecheck.closure_signatures);
-    apply_variant_callees(&mut ir, &typecheck.variant_callees);
-    apply_struct_variants(
-        &mut ir,
-        &typecheck.variant_struct_inits,
-        &typecheck.pattern_rewrites,
-    );
-    apply_let_binding_types(
-        &mut ir,
-        &typecheck.let_binding_types,
-        &typecheck.let_types_from_later_use,
-    );
-    ir.expr_type_hints = typecheck.expr_type_hints.clone();
-    apply_call_arg_orders(&mut ir, &typecheck.call_arg_orders);
-    apply_call_symbols(&mut ir, &typecheck.call_symbols);
-    apply_call_target_modules(&mut ir, &typecheck.call_target_modules);
+    apply_typecheck_output(&mut ir, &typecheck);
     diagnostics.extend(typecheck.diagnostics.iter().cloned());
+    diagnostics.extend(ownership::check(
+        &mut ir,
+        &typecheck,
+        &file,
+        Some(&item_modules),
+        Some(&load.module_files),
+    ));
 
     let verify_started = Instant::now();
     diagnostics.extend(verify_static_with_context(
@@ -336,6 +315,38 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
 
 pub fn has_errors(diags: &[Diagnostic]) -> bool {
     diags.iter().any(|d| matches!(d.severity, Severity::Error))
+}
+
+/// Writes into the program what the type checker resolved: inferred types,
+/// rewritten expressions, call targets and argument orders.
+pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOutput) {
+    ir.generic_instantiations = checked.generic_instantiations.clone();
+    apply_typed_hole_types(ir, &checked.hole_types);
+    apply_expr_rewrites(ir, &checked.expr_rewrites);
+    for item in &mut ir.items {
+        if let ir::Item::Struct(strukt) = item {
+            let fields = strukt
+                .fields
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>();
+            if let Some(invariant) = strukt.invariant.as_mut() {
+                ir::resolve_invariant_self(invariant, &fields);
+            }
+        }
+    }
+    apply_closure_signatures(ir, &checked.closure_signatures);
+    apply_variant_callees(ir, &checked.variant_callees);
+    apply_struct_variants(ir, &checked.variant_struct_inits, &checked.pattern_rewrites);
+    apply_let_binding_types(
+        ir,
+        &checked.let_binding_types,
+        &checked.let_types_from_later_use,
+    );
+    ir.expr_type_hints = checked.expr_type_hints.clone();
+    apply_call_arg_orders(ir, &checked.call_arg_orders);
+    apply_call_symbols(ir, &checked.call_symbols);
+    apply_call_target_modules(ir, &checked.call_target_modules);
 }
 
 fn apply_call_arg_orders(program: &mut ir::Program, orders: &BTreeMap<ir::NodeId, Vec<usize>>) {

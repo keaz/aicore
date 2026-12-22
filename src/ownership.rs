@@ -1,0 +1,3051 @@
+//! Ownership of resource handles (ADR 0001, rules 4 to 6).
+//!
+//! A resource handle (`Map`, `FileHandle`, a future, ...) and every value that
+//! contains one has a single owner. This pass follows such values through each
+//! function: it reports a use after a move (`E1277`), a move of a borrowed
+//! value (`E1278`), a move out of something that keeps its value (`E1327`) and
+//! a generic call that would copy a handle (`E1328`). Values without a handle
+//! are shared and never tracked.
+//!
+//! It also decides what each function does with its parameters, because a
+//! signature does not say it: a call *takes over* an argument when the callee
+//! closes it, stores it or passes it on to something that does, and only
+//! *uses* it otherwise. A result can be the argument itself (`map.insert`
+//! returns its map); keeping such a result moves the argument, and dropping it
+//! leaves the argument where it was. The code generator reads the same
+//! summaries (`ir::Program::ownership`).
+//!
+//! The pass runs on the final IR, after the driver applied what the type
+//! checker resolved, and uses the checker's type of every expression.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ast::DISCARD_BINDING;
+use crate::diagnostics::{Diagnostic, DiagnosticSpan};
+use crate::ir;
+use crate::span::Span;
+use crate::typecheck::TypecheckOutput;
+
+/// The std types that the compiler closes when their owner goes away.
+pub const HANDLE_TYPES: &[&str] = &[
+    "Arc",
+    "Async",
+    "ByteBuffer",
+    "FileHandle",
+    "IntChannel",
+    "IntMutex",
+    "IntRwLock",
+    "Map",
+    "Set",
+    "TcpReader",
+    "TlsStream",
+];
+
+/// The calls a `for` loop turns into: one before the loop, and one for each
+/// round.
+const FOR_ITERATOR: &str = "aic_for_into_iter";
+const FOR_NEXT: &str = "aic_for_next_iter";
+
+/// Loop bodies are analyzed until the state at the loop head stops changing.
+/// Each round can only add moves, so a few rounds are enough; the limit only
+/// guards against a mistake in the join.
+const MAX_LOOP_ROUNDS: usize = 12;
+
+/// Function summaries only grow, one parameter or result at a time.
+const MAX_SUMMARY_ROUNDS: usize = 24;
+
+/// What a call does with one argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParamMode {
+    /// The callee only uses the value; the caller stays its owner.
+    #[default]
+    Use,
+    /// The callee takes the value over.
+    Take,
+}
+
+/// What a function does with the handles it gets and returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FnOwnership {
+    pub params: Vec<ParamMode>,
+    /// Parameters whose handles the result can contain, with the field paths
+    /// they come from. Keeping the result moves them out of the argument.
+    pub returned: BTreeMap<usize, BTreeSet<Vec<String>>>,
+    /// Parameters the result only refers to: their owner does not change.
+    pub viewed: BTreeSet<usize>,
+    /// The parts of each parameter that the function reads. A caller can pass
+    /// a value whose other parts were moved out.
+    read: BTreeMap<usize, BTreeSet<Vec<String>>>,
+    /// The result refers to a value that something else keeps, such as the
+    /// value inside an `Arc`.
+    pub borrowed_result: bool,
+    /// Type parameters whose values the body copies, with the reason.
+    copied_type_params: BTreeMap<String, CopyReason>,
+}
+
+impl FnOwnership {
+    pub fn takes(&self, index: usize) -> bool {
+        self.params.get(index) == Some(&ParamMode::Take)
+    }
+
+    fn take(&mut self, index: usize) {
+        if self.params.len() <= index {
+            self.params.resize(index + 1, ParamMode::Use);
+        }
+        self.params[index] = ParamMode::Take;
+    }
+
+    fn join(&mut self, other: &FnOwnership) {
+        for (index, mode) in other.params.iter().enumerate() {
+            if *mode == ParamMode::Take {
+                self.take(index);
+            }
+        }
+        for (index, paths) in &other.returned {
+            self.returned
+                .entry(*index)
+                .or_default()
+                .extend(paths.iter().cloned());
+        }
+        self.viewed.extend(other.viewed.iter().copied());
+        for (index, paths) in &other.read {
+            self.read
+                .entry(*index)
+                .or_default()
+                .extend(paths.iter().cloned());
+        }
+        self.borrowed_result |= other.borrowed_result;
+        for (name, reason) in &other.copied_type_params {
+            self.copied_type_params
+                .entry(name.clone())
+                .or_insert_with(|| reason.clone());
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CopyReason {
+    file: String,
+    span: Span,
+}
+
+/// Analyzes every function of `program`, stores what each one does with its
+/// handles in `program.ownership`, and returns the errors.
+pub fn check(
+    program: &mut ir::Program,
+    checked: &TypecheckOutput,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
+    analysis.solve_summaries();
+    let mut diagnostics = analysis.report();
+    // A call on a closed channel or lock is already an error of its own.
+    diagnostics.retain(|found| {
+        found.code != "E1277"
+            || !checked.diagnostics.iter().any(|known| {
+                known.code == "E2006"
+                    && known
+                        .spans
+                        .first()
+                        .zip(found.spans.first())
+                        .is_some_and(|(known, found)| {
+                            known.start <= found.start && found.end <= known.end
+                        })
+            })
+    });
+    program.ownership = analysis.summaries;
+    diagnostics
+}
+
+/// Whether a type holds a handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Holds {
+    No,
+    /// Only when one of these type parameters is bound to a handle type.
+    Generic(BTreeSet<String>),
+    Yes,
+}
+
+impl Holds {
+    fn join(self, other: Holds) -> Holds {
+        match (self, other) {
+            (Holds::Yes, _) | (_, Holds::Yes) => Holds::Yes,
+            (Holds::No, other) | (other, Holds::No) => other,
+            (Holds::Generic(mut left), Holds::Generic(right)) => {
+                left.extend(right);
+                Holds::Generic(left)
+            }
+        }
+    }
+
+    fn any(&self) -> bool {
+        *self != Holds::No
+    }
+
+    /// `None` when no value of the type holds a handle.
+    fn only_if(self) -> Option<OnlyIf> {
+        match self {
+            Holds::No => None,
+            Holds::Generic(params) => Some(Some(params)),
+            Holds::Yes => Some(None),
+        }
+    }
+}
+
+type RootId = usize;
+
+/// A binding, or the part of it at a path of field names. The payload of a
+/// variant is the step `Variant.0`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    root: RootId,
+    path: Vec<String>,
+}
+
+impl Place {
+    fn root(root: RootId) -> Self {
+        Place {
+            root,
+            path: Vec::new(),
+        }
+    }
+
+    fn child(&self, step: impl Into<String>) -> Self {
+        let mut path = self.path.clone();
+        path.push(step.into());
+        Place {
+            root: self.root,
+            path,
+        }
+    }
+
+    fn join(&self, path: &[String]) -> Self {
+        let mut joined = self.path.clone();
+        joined.extend(path.iter().cloned());
+        Place {
+            root: self.root,
+            path: joined,
+        }
+    }
+
+    /// Whether `self` is `other` or a part of it.
+    fn is_within(&self, other: &Place) -> bool {
+        self.root == other.root && self.path.starts_with(&other.path)
+    }
+
+    fn overlaps(&self, other: &Place) -> bool {
+        self.is_within(other) || other.is_within(self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RootKind {
+    Local,
+    Param(usize),
+    /// `&mut self`: the caller's value, updated in place.
+    MutableSelf,
+    /// The value of an expression that no binding owns.
+    Temporary,
+    /// A variable of the function around a closure.
+    Captured,
+}
+
+#[derive(Debug, Clone)]
+struct Root {
+    name: String,
+    ty: String,
+    kind: RootKind,
+    /// The places a pattern binding stands for: moving the binding moves
+    /// them.
+    origins: BTreeSet<Place>,
+}
+
+/// Why a place no longer holds its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Moved {
+    span: Span,
+    how: MovedHow,
+    only_if: OnlyIf,
+}
+
+/// The type parameters that decide whether a type holds a handle at all;
+/// `None` when it certainly does.
+type OnlyIf = Option<BTreeSet<String>>;
+
+/// The owners of values that the current code only refers to.
+type Views = BTreeMap<Owner, OnlyIf>;
+
+fn join_views(views: &mut Views, more: impl IntoIterator<Item = (Owner, OnlyIf)>) {
+    for (owner, only_if) in more {
+        match views.entry(owner) {
+            Entry::Vacant(entry) => {
+                entry.insert(only_if);
+            }
+            Entry::Occupied(mut entry) => {
+                let joined = match (entry.get(), only_if) {
+                    (Some(known), Some(more)) => Some(known.union(&more).cloned().collect()),
+                    _ => None,
+                };
+                entry.insert(joined);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MovedHow {
+    /// Moved into a binding, a new value or a result.
+    Value,
+    Call(String),
+    Closure,
+    /// Used up by a `for` loop.
+    Loop,
+    /// The binding referred to a value of this owner, which is gone.
+    OwnerGone(String),
+}
+
+/// The owner of a value that the current code only refers to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Place(Place),
+    Other(String),
+}
+
+/// A handle that came in through a parameter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Carried {
+    param: usize,
+    path: Vec<String>,
+}
+
+/// What the analysis knows about the value of an expression that can hold a
+/// handle. All parts can be present at once: they are the possibilities of
+/// different branches, or the parts of one new value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Flow {
+    /// Still in these places; taking the value moves it out of them.
+    places: BTreeSet<Place>,
+    /// Belongs to the expression itself.
+    owned: bool,
+    /// Belongs to these owners; the value cannot be kept past them.
+    views: Views,
+    /// Handles of parameters inside an owned value.
+    carried: BTreeSet<Carried>,
+    /// `&place` and `&mut place`.
+    borrows: BTreeMap<Place, Span>,
+}
+
+impl Flow {
+    fn owned() -> Self {
+        Flow {
+            owned: true,
+            ..Flow::default()
+        }
+    }
+
+    fn join(&mut self, other: Flow) {
+        self.places.extend(other.places);
+        self.owned |= other.owned;
+        join_views(&mut self.views, other.views);
+        self.carried.extend(other.carried);
+        self.borrows.extend(other.borrows);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct State {
+    unreachable: bool,
+    moved: BTreeMap<Place, Moved>,
+    /// Bindings that refer to a value of another owner.
+    views: BTreeMap<RootId, Views>,
+    carried: BTreeMap<RootId, BTreeSet<Carried>>,
+    borrows: BTreeMap<RootId, BTreeMap<Place, Span>>,
+}
+
+impl State {
+    fn join(&mut self, other: State) {
+        if other.unreachable {
+            return;
+        }
+        if self.unreachable {
+            *self = other;
+            return;
+        }
+        for (place, moved) in other.moved {
+            self.moved.entry(place).or_insert(moved);
+        }
+        for (root, owners) in other.views {
+            join_views(self.views.entry(root).or_default(), owners);
+        }
+        for (root, carried) in other.carried {
+            self.carried.entry(root).or_default().extend(carried);
+        }
+        for (root, places) in other.borrows {
+            self.borrows.entry(root).or_default().extend(places);
+        }
+    }
+
+    fn forget_root(&mut self, root: RootId) {
+        self.moved.retain(|place, _| place.root != root);
+        self.views.remove(&root);
+        self.carried.remove(&root);
+        self.borrows.remove(&root);
+    }
+}
+
+/// What happens to the value of an expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Value,
+    /// An expression statement, or a branch of one: nothing keeps the value.
+    Nothing,
+}
+
+struct LoopFrame {
+    label: Option<String>,
+    /// Number of scopes outside the loop.
+    depth: usize,
+    breaks: State,
+    continues: State,
+    result: Flow,
+}
+
+struct FnInfo<'a> {
+    func: &'a ir::Function,
+    file: String,
+    /// The type whose `Drop::drop` this is.
+    drops: bool,
+}
+
+struct StructFacts {
+    generics: Vec<String>,
+    fields: Vec<(String, String)>,
+}
+
+struct EnumFacts {
+    generics: Vec<String>,
+    variants: Vec<(String, Option<String>)>,
+}
+
+struct Analysis<'a> {
+    checked: &'a TypecheckOutput,
+    types: BTreeMap<ir::TypeId, String>,
+    structs: BTreeMap<String, Vec<StructFacts>>,
+    enums: BTreeMap<String, Vec<EnumFacts>>,
+    drop_types: BTreeSet<String>,
+    functions: BTreeMap<ir::SymbolId, FnInfo<'a>>,
+    by_name: BTreeMap<String, Vec<ir::SymbolId>>,
+    /// The implementations a call of a trait method can reach.
+    trait_methods: BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
+    summaries: BTreeMap<ir::SymbolId, FnOwnership>,
+}
+
+impl<'a> Analysis<'a> {
+    fn new(
+        program: &'a ir::Program,
+        checked: &'a TypecheckOutput,
+        file: &str,
+        item_modules: Option<&[Option<Vec<String>>]>,
+        module_files: Option<&BTreeMap<String, String>>,
+    ) -> Self {
+        let item_file = |index: usize| {
+            let module = item_modules
+                .and_then(|modules| modules.get(index))
+                .and_then(|module| module.as_ref())
+                .or(program.module.as_ref())
+                .map(|module| module.join("."));
+            module
+                .and_then(|module| module_files?.get(&module))
+                .cloned()
+                .unwrap_or_else(|| file.to_string())
+        };
+        let types: BTreeMap<_, _> = program
+            .types
+            .iter()
+            .map(|def| (def.id, def.repr.clone()))
+            .collect();
+        let mut analysis = Analysis {
+            checked,
+            types,
+            structs: BTreeMap::new(),
+            enums: BTreeMap::new(),
+            drop_types: BTreeSet::new(),
+            functions: BTreeMap::new(),
+            by_name: BTreeMap::new(),
+            trait_methods: BTreeMap::new(),
+            summaries: BTreeMap::new(),
+        };
+        let mut implementations: BTreeMap<(String, String), Vec<ir::SymbolId>> = BTreeMap::new();
+        for (index, item) in program.items.iter().enumerate() {
+            match item {
+                ir::Item::Struct(def) => analysis
+                    .structs
+                    .entry(def.name.clone())
+                    .or_default()
+                    .push(StructFacts {
+                        generics: generic_names(&def.generics),
+                        fields: def
+                            .fields
+                            .iter()
+                            .map(|field| (field.name.clone(), analysis.types[&field.ty].clone()))
+                            .collect(),
+                    }),
+                ir::Item::Enum(def) => {
+                    analysis
+                        .enums
+                        .entry(def.name.clone())
+                        .or_default()
+                        .push(EnumFacts {
+                            generics: generic_names(&def.generics),
+                            variants: def
+                                .variants
+                                .iter()
+                                .map(|variant| {
+                                    let payload =
+                                        variant.payload.map(|ty| analysis.types[&ty].clone());
+                                    (variant.name.clone(), payload)
+                                })
+                                .collect(),
+                        })
+                }
+                ir::Item::Function(func) => analysis.add_function(item_file(index), func, false),
+                ir::Item::Impl(def) => {
+                    let is_drop = !def.is_inherent && last_segment(&def.trait_name) == "Drop";
+                    let target = def
+                        .target
+                        .or_else(|| def.trait_args.first().copied())
+                        .and_then(|ty| analysis.types.get(&ty).cloned());
+                    if let (true, Some(target)) = (is_drop, &target) {
+                        analysis
+                            .drop_types
+                            .insert(last_segment(base_of(target)).to_string());
+                    }
+                    for method in &def.methods {
+                        analysis.add_function(item_file(index), method, is_drop);
+                        if !def.is_inherent {
+                            implementations
+                                .entry((
+                                    last_segment(&def.trait_name).to_string(),
+                                    method_name(&method.name).to_string(),
+                                ))
+                                .or_default()
+                                .push(method.symbol);
+                        }
+                    }
+                }
+                ir::Item::Trait(_) => {}
+            }
+        }
+        for item in &program.items {
+            let ir::Item::Trait(def) = item else {
+                continue;
+            };
+            for method in &def.methods {
+                let key = (
+                    last_segment(&def.name).to_string(),
+                    method_name(&method.name).to_string(),
+                );
+                let found = implementations.get(&key).cloned().unwrap_or_default();
+                analysis.trait_methods.insert(method.symbol, found);
+            }
+        }
+        analysis
+    }
+
+    fn add_function(&mut self, file: String, func: &'a ir::Function, drops: bool) {
+        self.functions
+            .insert(func.symbol, FnInfo { func, file, drops });
+        self.by_name
+            .entry(func.name.clone())
+            .or_default()
+            .push(func.symbol);
+    }
+
+    /// Computes the summary of every function. They depend on each other, so
+    /// this repeats until nothing changes; a summary only ever grows.
+    fn solve_summaries(&mut self) {
+        let symbols: Vec<_> = self.functions.keys().copied().collect();
+        let mut pending = Vec::new();
+        for symbol in symbols {
+            let func = self.functions[&symbol].func;
+            let mut summary = FnOwnership {
+                params: vec![ParamMode::Use; func.params.len()],
+                ..FnOwnership::default()
+            };
+            if let Some(known) = known_summary(&func.name) {
+                summary.join(&known);
+                self.summaries.insert(symbol, summary);
+                continue;
+            }
+            if func.is_async {
+                // The frame of the future owns what the call passes.
+                summary.params.fill(ParamMode::Take);
+            }
+            self.summaries.insert(symbol, summary);
+            if !func.is_intrinsic && !func.is_extern && self.touches_handles(func) {
+                pending.push(symbol);
+            }
+        }
+        for _ in 0..MAX_SUMMARY_ROUNDS {
+            let mut changed = false;
+            for symbol in &pending {
+                let found = Walker::new(self, &self.functions[symbol], false).run();
+                let summary = self.summaries.get_mut(symbol).expect("summary exists");
+                let before = summary.clone();
+                summary.join(&found.0);
+                changed |= *summary != before;
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    fn report(&self) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for info in self.functions.values() {
+            let func = info.func;
+            if func.is_intrinsic || func.is_extern || !self.touches_handles(func) {
+                continue;
+            }
+            diagnostics.extend(Walker::new(self, info, true).run().1);
+        }
+        diagnostics
+    }
+
+    /// Whether any value in the function can hold a handle. Most functions
+    /// have none and need no analysis.
+    fn touches_handles(&self, func: &ir::Function) -> bool {
+        let generics: BTreeSet<_> = func.generics.iter().map(|g| g.name.clone()).collect();
+        let holds = |ty: &str| self.holds(ty, &generics).any();
+        if func
+            .params
+            .iter()
+            .any(|param| self.types.get(&param.ty).is_some_and(|ty| holds(ty)))
+        {
+            return true;
+        }
+        let mut found = false;
+        visit_block(&func.body, &mut |expr| {
+            found |= self
+                .checked
+                .expr_types
+                .get(&expr.node)
+                .is_some_and(|ty| holds(ty));
+        });
+        found
+    }
+
+    fn holds(&self, ty: &str, generics: &BTreeSet<String>) -> Holds {
+        self.holds_at(ty, generics, &mut Vec::new())
+    }
+
+    fn holds_at(&self, ty: &str, generics: &BTreeSet<String>, open: &mut Vec<String>) -> Holds {
+        let ty = ty.trim();
+        if ty.starts_with("dyn ") || ty == "()" {
+            return Holds::No;
+        }
+        let base = base_of(ty);
+        if generics.contains(base) {
+            return Holds::Generic(BTreeSet::from([base.to_string()]));
+        }
+        let short = last_segment(base);
+        if HANDLE_TYPES.contains(&short) {
+            return Holds::Yes;
+        }
+        if matches!(short, "Fn" | "Ref" | "RefMut") {
+            return Holds::No;
+        }
+        let args = type_args(ty);
+        if matches!(short, "Vec" | "Tuple" | "Option" | "Result") {
+            return args.iter().fold(Holds::No, |found, arg| {
+                found.join(self.holds_at(arg, generics, open))
+            });
+        }
+        if open.iter().any(|seen| seen == ty) || open.len() > 24 {
+            return Holds::No;
+        }
+        open.push(ty.to_string());
+        let mut found = Holds::No;
+        if let Some((params, target)) = self.alias(short) {
+            found = self.holds_at(&substitute(target, params, &args), generics, open);
+        } else {
+            for def in self.structs.get(short).into_iter().flatten() {
+                for (_, field) in &def.fields {
+                    let field = substitute(field, &def.generics, &args);
+                    found = found.join(self.holds_at(&field, generics, open));
+                }
+            }
+            for def in self.enums.get(short).into_iter().flatten() {
+                for payload in def
+                    .variants
+                    .iter()
+                    .filter_map(|(_, payload)| payload.as_ref())
+                {
+                    let payload = substitute(payload, &def.generics, &args);
+                    found = found.join(self.holds_at(&payload, generics, open));
+                }
+            }
+        }
+        open.pop();
+        found
+    }
+
+    fn alias(&self, name: &str) -> Option<(&[String], &str)> {
+        self.checked
+            .type_aliases
+            .get(name)
+            .map(|(params, target)| (params.as_slice(), target.as_str()))
+    }
+
+    fn expand(&self, ty: &str) -> String {
+        let mut current = ty.trim().to_string();
+        for _ in 0..16 {
+            let Some((params, target)) = self.alias(last_segment(base_of(&current))) else {
+                break;
+            };
+            current = substitute(target, params, &type_args(&current));
+        }
+        current
+    }
+
+    fn field_type(&self, ty: &str, field: &str) -> Option<String> {
+        let ty = self.expand(ty);
+        let args = type_args(&ty);
+        let short = last_segment(base_of(&ty));
+        if short == "Tuple" {
+            return args.get(field.parse::<usize>().ok()?).cloned();
+        }
+        self.structs.get(short)?.iter().find_map(|def| {
+            let (_, field_ty) = def.fields.iter().find(|(name, _)| name == field)?;
+            Some(substitute(field_ty, &def.generics, &args))
+        })
+    }
+
+    /// The payload type of a variant; `None` when it has no payload.
+    fn payload_type(&self, ty: &str, variant: &str) -> Option<String> {
+        let ty = self.expand(ty);
+        let args = type_args(&ty);
+        let short = last_segment(base_of(&ty));
+        let variant = last_segment(variant);
+        match (short, variant) {
+            ("Option", "Some") | ("Result", "Ok") => return args.first().cloned(),
+            ("Result", "Err") => return args.get(1).cloned(),
+            _ => {}
+        }
+        self.enums.get(short)?.iter().find_map(|def| {
+            let (_, payload) = def.variants.iter().find(|(name, _)| name == variant)?;
+            Some(substitute(payload.as_ref()?, &def.generics, &args))
+        })
+    }
+
+    fn is_variant(&self, name: &str) -> bool {
+        let variant = last_segment(name);
+        matches!(variant, "Some" | "None" | "Ok" | "Err")
+            || self
+                .enums
+                .values()
+                .flatten()
+                .any(|def| def.variants.iter().any(|(name, _)| name == variant))
+    }
+
+    fn has_drop(&self, ty: &str) -> bool {
+        self.drop_types
+            .contains(last_segment(base_of(&self.expand(ty))))
+    }
+
+    /// The functions a call of `symbol` can reach. A trait method stands for
+    /// all its implementations.
+    fn targets_of(&self, symbol: ir::SymbolId) -> Vec<ir::SymbolId> {
+        match self.trait_methods.get(&symbol) {
+            Some(implementations) => implementations.clone(),
+            None => vec![symbol],
+        }
+    }
+
+    fn join_summaries(&self, symbols: &[ir::SymbolId]) -> FnOwnership {
+        let mut joined = FnOwnership::default();
+        for summary in symbols.iter().filter_map(|s| self.summaries.get(s)) {
+            joined.join(summary);
+        }
+        if symbols.len() > 1 {
+            // Type parameters of different functions have nothing in common.
+            joined.copied_type_params.clear();
+        }
+        joined
+    }
+}
+
+/// The parts a call site needs from its callee.
+struct Callee {
+    name: String,
+    summary: FnOwnership,
+    signature: Option<Signature>,
+    has_receiver_base: bool,
+    mutable_receiver: bool,
+    /// The summary comes from the body of the one function the call can reach.
+    body_known: bool,
+}
+
+impl Callee {
+    /// The parts of an argument that must be there. A call that takes the
+    /// argument over, or whose code is not known, needs all of it.
+    fn parts_read(&self, index: usize) -> Vec<Vec<String>> {
+        if !self.body_known || self.summary.takes(index) {
+            return vec![Vec::new()];
+        }
+        let read = self.summary.read.get(&index);
+        read.map(|paths| paths.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+struct Signature {
+    generics: Vec<String>,
+    params: Vec<String>,
+}
+
+struct Walker<'w, 'a> {
+    analysis: &'w Analysis<'a>,
+    info: &'w FnInfo<'a>,
+    report: bool,
+    generics: BTreeSet<String>,
+    roots: Vec<Root>,
+    /// A binding keeps its root when a loop body is analyzed again.
+    root_ids: BTreeMap<(u8, u32, String), RootId>,
+    scopes: Vec<BTreeMap<String, RootId>>,
+    /// Roots each scope ends, in declaration order.
+    scope_roots: Vec<Vec<RootId>>,
+    state: State,
+    /// The code that is analyzed now, for owners that end without a statement.
+    here: Span,
+    loops: Vec<LoopFrame>,
+    /// Bodies of closures around the current code.
+    closures: usize,
+    summary: FnOwnership,
+    diagnostics: BTreeMap<(usize, String, String), Diagnostic>,
+}
+
+impl<'w, 'a> Walker<'w, 'a> {
+    fn new(analysis: &'w Analysis<'a>, info: &'w FnInfo<'a>, report: bool) -> Self {
+        let generics = info.func.generics.iter().map(|g| g.name.clone()).collect();
+        Walker {
+            analysis,
+            info,
+            report,
+            generics,
+            roots: Vec::new(),
+            root_ids: BTreeMap::new(),
+            scopes: Vec::new(),
+            scope_roots: Vec::new(),
+            state: State::default(),
+            here: info.func.span,
+            loops: Vec::new(),
+            closures: 0,
+            summary: FnOwnership {
+                params: vec![ParamMode::Use; info.func.params.len()],
+                ..FnOwnership::default()
+            },
+            diagnostics: BTreeMap::new(),
+        }
+    }
+
+    fn run(mut self) -> (FnOwnership, Vec<Diagnostic>) {
+        self.open_scope();
+        for (index, param) in self.info.func.params.iter().enumerate() {
+            let kind = if param.mutable_receiver {
+                RootKind::MutableSelf
+            } else {
+                RootKind::Param(index)
+            };
+            let ty = self.type_of_id(param.ty);
+            self.bind((0, param.symbol.0), &param.name, ty, kind);
+        }
+        let body = &self.info.func.body;
+        self.open_scope();
+        self.eval_stmts(body);
+        let tail = body.tail.as_deref();
+        let result = tail.map(|tail| (self.eval(tail, Want::Value), tail));
+        let ret = self.type_of_id(self.info.func.ret_type);
+        if let Some((flow, tail)) = result {
+            self.return_value(flow, &self.expr_type(tail), &ret, tail.span);
+        } else {
+            self.check_function_exit();
+        }
+        (
+            self.summary,
+            self.diagnostics.into_values().collect::<Vec<_>>(),
+        )
+    }
+
+    // ---- types ----
+
+    fn type_of_id(&self, id: ir::TypeId) -> String {
+        self.analysis
+            .types
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "<?>".to_string())
+    }
+
+    fn holds(&self, ty: &str) -> Holds {
+        self.analysis.holds(ty, &self.generics)
+    }
+
+    fn expr_type(&self, expr: &ir::Expr) -> String {
+        if let Some(ty) = self.analysis.checked.expr_types.get(&expr.node) {
+            return ty.clone();
+        }
+        match &expr.kind {
+            ir::ExprKind::Var(name) => self
+                .lookup(name)
+                .map(|root| self.roots[root].ty.clone())
+                .unwrap_or_default(),
+            ir::ExprKind::FieldAccess { base, field } => self
+                .analysis
+                .field_type(&self.expr_type(base), field)
+                .unwrap_or_default(),
+            ir::ExprKind::StructInit { name, .. } => name.clone(),
+            ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => block
+                .tail
+                .as_ref()
+                .map(|tail| self.expr_type(tail))
+                .unwrap_or_else(|| "()".to_string()),
+            ir::ExprKind::Call {
+                symbol: Some(symbol),
+                ..
+            } => self
+                .analysis
+                .functions
+                .get(symbol)
+                .map(|info| self.type_of_id(info.func.ret_type))
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    // ---- bindings ----
+
+    fn open_scope(&mut self) {
+        self.scopes.push(BTreeMap::new());
+        self.scope_roots.push(Vec::new());
+    }
+
+    fn close_scope(&mut self) {
+        self.scopes.pop();
+        let ended = self.scope_roots.pop().unwrap_or_default();
+        let mut state = std::mem::take(&mut self.state);
+        self.end_roots(&ended, &mut state);
+        self.state = state;
+    }
+
+    /// The bindings `ended` go away: whatever still refers to their values
+    /// must not be used any more.
+    fn end_roots(&self, ended: &[RootId], state: &mut State) {
+        for root in ended.iter().rev() {
+            self.lose_owner(&Place::root(*root), state, self.here);
+        }
+        for root in ended {
+            state.forget_root(*root);
+        }
+    }
+
+    /// The state after leaving every scope from `depth` on.
+    fn state_outside(&self, depth: usize) -> State {
+        let mut state = self.state.clone();
+        for ended in self.scope_roots[depth..].iter().rev() {
+            self.end_roots(ended, &mut state);
+        }
+        state
+    }
+
+    fn new_root(
+        &mut self,
+        key: (u8, u32),
+        name: &str,
+        ty: String,
+        kind: RootKind,
+        origins: BTreeSet<Place>,
+    ) -> RootId {
+        let key = (key.0, key.1, name.to_string());
+        let root = Root {
+            name: name.to_string(),
+            ty,
+            kind,
+            origins,
+        };
+        let id = match self.root_ids.get(&key) {
+            Some(id) => {
+                self.roots[*id] = root;
+                *id
+            }
+            None => {
+                self.roots.push(root);
+                self.root_ids.insert(key, self.roots.len() - 1);
+                self.roots.len() - 1
+            }
+        };
+        self.state.forget_root(id);
+        self.scope_roots.last_mut().expect("open scope").push(id);
+        id
+    }
+
+    fn bind(&mut self, key: (u8, u32), name: &str, ty: String, kind: RootKind) -> RootId {
+        let id = self.new_root(key, name, ty, kind, BTreeSet::new());
+        self.scopes
+            .last_mut()
+            .expect("open scope")
+            .insert(name.to_string(), id);
+        id
+    }
+
+    fn lookup(&self, name: &str) -> Option<RootId> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    fn describe(&self, place: &Place) -> String {
+        let root = &self.roots[place.root];
+        let mut text = root.name.clone();
+        for step in place.path.iter().filter(|step| !step.contains('.')) {
+            text.push('.');
+            text.push_str(step);
+        }
+        text
+    }
+
+    /// The place, and the places it stands for when it is a pattern binding.
+    fn with_origins(&self, place: &Place) -> Vec<Place> {
+        let mut places = vec![place.clone()];
+        for origin in &self.roots[place.root].origins {
+            places.extend(self.with_origins(&origin.join(&place.path)));
+        }
+        places
+    }
+
+    fn place_type(&self, place: &Place) -> Option<String> {
+        let mut ty = self.roots[place.root].ty.clone();
+        for step in &place.path {
+            ty = self.step_type(&ty, step)?;
+        }
+        Some(ty)
+    }
+
+    fn step_type(&self, ty: &str, step: &str) -> Option<String> {
+        match step.split_once('.') {
+            Some((variant, _)) => self.analysis.payload_type(ty, variant),
+            None => self.analysis.field_type(ty, step),
+        }
+    }
+
+    fn carried_by(&self, place: &Place) -> BTreeSet<Carried> {
+        let mut carried = BTreeSet::new();
+        for place in self.with_origins(place) {
+            if let RootKind::Param(param) = self.roots[place.root].kind {
+                carried.insert(Carried {
+                    param,
+                    path: place.path.clone(),
+                });
+            }
+            if let Some(more) = self.state.carried.get(&place.root) {
+                carried.extend(more.iter().cloned());
+            }
+        }
+        carried
+    }
+
+    fn views_of(&self, place: &Place) -> Views {
+        let mut views = Views::new();
+        for place in self.with_origins(place) {
+            let more = self.state.views.get(&place.root).cloned();
+            join_views(&mut views, more.unwrap_or_default());
+        }
+        views
+    }
+
+    /// Who owns the value in `place`: a pattern binding stands for another
+    /// place, and a binding can refer to a value of another owner.
+    fn owners_of(&self, place: &Place) -> BTreeSet<Owner> {
+        let root = &self.roots[place.root];
+        let mut owners: BTreeSet<_> = self.views_of(place).into_keys().collect();
+        for origin in &root.origins {
+            owners.extend(self.owners_of(&origin.join(&place.path)));
+        }
+        if owners.is_empty() {
+            owners.insert(Owner::Place(place.clone()));
+        }
+        owners
+    }
+
+    /// Whether the value in `place` belongs to another owner, or to the
+    /// closure around the code.
+    fn is_kept(&self, place: &Place) -> bool {
+        self.with_origins(place)
+            .iter()
+            .any(|place| self.roots[place.root].kind == RootKind::Captured)
+            || !self.views_of(place).is_empty()
+    }
+
+    // ---- diagnostics ----
+
+    fn error(
+        &mut self,
+        code: &str,
+        message: String,
+        span: Span,
+        help: String,
+    ) -> Option<&mut Diagnostic> {
+        if !self.report || self.state.unreachable {
+            return None;
+        }
+        let key = (span.start, code.to_string(), message.clone());
+        let diagnostic = Diagnostic::error(code, message, &self.info.file, span).with_help(help);
+        Some(self.diagnostics.entry(key).or_insert(diagnostic))
+    }
+
+    fn note(diagnostic: Option<&mut Diagnostic>, file: &str, span: Span, label: String) {
+        let Some(diagnostic) = diagnostic else {
+            return;
+        };
+        let label = Some(label);
+        if diagnostic
+            .spans
+            .iter()
+            .any(|note| note.start == span.start && note.label == label)
+        {
+            return;
+        }
+        diagnostic.spans.push(DiagnosticSpan {
+            file: file.to_string(),
+            start: span.start,
+            end: span.end,
+            label,
+            ..DiagnosticSpan::default()
+        });
+    }
+
+    /// The body copies a value of these type parameters.
+    fn copies_type_params(&mut self, params: &BTreeSet<String>, span: Span) {
+        if self.state.unreachable {
+            return;
+        }
+        for param in params {
+            let reason = CopyReason {
+                file: self.info.file.clone(),
+                span,
+            };
+            self.summary
+                .copied_type_params
+                .entry(param.clone())
+                .or_insert(reason);
+        }
+    }
+
+    // ---- uses and moves ----
+
+    /// Reads `place`: it and everything in it must still be there.
+    fn use_place(&mut self, place: &Place, span: Span) {
+        self.use_parts(place, &[Vec::new()], span);
+    }
+
+    /// Reads these parts of `place`. The place itself must not be moved; other
+    /// parts of it can be.
+    fn use_parts(&mut self, place: &Place, parts: &[Vec<String>], span: Span) {
+        if self.state.unreachable {
+            return;
+        }
+        for alias in self.with_origins(place) {
+            let read: Vec<Place> = parts.iter().map(|part| alias.join(part)).collect();
+            if let RootKind::Param(param) = self.roots[alias.root].kind {
+                let paths = read.iter().map(|place| place.path.clone());
+                self.summary.read.entry(param).or_default().extend(paths);
+            }
+            let hit = self
+                .state
+                .moved
+                .iter()
+                .find(|(moved, _)| {
+                    alias.is_within(moved) || read.iter().any(|read| moved.overlaps(read))
+                })
+                .map(|(moved, why)| (moved.clone(), why.clone()));
+            let Some((moved, why)) = hit else {
+                continue;
+            };
+            if let Some(params) = &why.only_if {
+                self.copies_type_params(params, span);
+                return;
+            }
+            self.report_use_after_move(place, &alias, &moved, &why, span);
+            if self.report {
+                // One error for one move is enough.
+                for alias in self.with_origins(place) {
+                    self.state.moved.retain(|moved, _| !moved.overlaps(&alias));
+                }
+            }
+            return;
+        }
+    }
+
+    fn report_use_after_move(
+        &mut self,
+        place: &Place,
+        alias: &Place,
+        moved: &Place,
+        why: &Moved,
+        span: Span,
+    ) {
+        let name = self.describe(place);
+        let moved_name = self.describe(moved);
+        let partial = moved.path.len() > alias.path.len();
+        let message = match (&why.how, partial) {
+            (MovedHow::OwnerGone(owner), _) => {
+                format!("use of moved value '{name}': its owner '{owner}' no longer holds it")
+            }
+            (_, true) if moved_name != name => {
+                format!("use of moved value '{name}': '{moved_name}' was moved out of it")
+            }
+            _ => format!("use of moved value '{name}'"),
+        };
+        let help = match &why.how {
+            MovedHow::Call(callee) => format!(
+                "'{callee}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
+            ),
+            MovedHow::Closure => format!(
+                "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"
+            ),
+            MovedHow::Loop => format!(
+                "a `for` loop uses up a value with a resource handle; use '{moved_name}' before the loop, or assign a new value to it"
+            ),
+            MovedHow::OwnerGone(owner) => {
+                format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
+            }
+            MovedHow::Value => format!(
+                "a value with a resource handle has one owner: use the new owner, or assign a new value to '{moved_name}' before using it again"
+            ),
+        };
+        let mut label = match &why.how {
+            MovedHow::Call(callee) => format!("value moved here, into '{callee}'"),
+            MovedHow::Closure => "value moved here, into the closure".to_string(),
+            MovedHow::Loop => "value moved here, into the `for` loop".to_string(),
+            MovedHow::OwnerGone(owner) => format!("'{owner}' gives up the value here"),
+            MovedHow::Value => "value moved here".to_string(),
+        };
+        if why.span.start >= span.start && !self.loops.is_empty() {
+            label.push_str(", in the previous iteration of the loop");
+        }
+        let file = self.info.file.clone();
+        let diagnostic = self.error("E1277", message, span, help);
+        Self::note(diagnostic, &file, why.span, label);
+    }
+
+    /// Moves the value out of `place`.
+    fn move_place(&mut self, place: &Place, span: Span, how: &MovedHow) {
+        if self.state.unreachable {
+            return;
+        }
+        let holds = match self.place_type(place) {
+            Some(ty) => self.holds(&ty),
+            None => Holds::Yes,
+        };
+        let Some(only_if) = holds.only_if() else {
+            return;
+        };
+        let places = self.with_origins(place);
+        for alias in &places {
+            if !self.check_can_move(place, alias, span, &only_if) {
+                return;
+            }
+        }
+        for alias in &places {
+            let mut state = std::mem::take(&mut self.state);
+            self.lose_owner(alias, &mut state, span);
+            self.state = state;
+        }
+        for alias in places {
+            self.state.moved.retain(|moved, _| !moved.is_within(&alias));
+            self.state.moved.insert(
+                alias,
+                Moved {
+                    span,
+                    how: how.clone(),
+                    only_if: only_if.clone(),
+                },
+            );
+        }
+    }
+
+    fn check_can_move(
+        &mut self,
+        place: &Place,
+        alias: &Place,
+        span: Span,
+        only_if: &OnlyIf,
+    ) -> bool {
+        let borrow = self
+            .state
+            .borrows
+            .values()
+            .flatten()
+            .find(|(borrowed, _)| borrowed.overlaps(alias))
+            .map(|(borrowed, span)| (borrowed.clone(), *span));
+        if let Some((borrowed, borrowed_at)) = borrow {
+            if let Some(params) = only_if {
+                self.copies_type_params(params, span);
+                return false;
+            }
+            let message = format!(
+                "cannot move '{}' while it is borrowed as '{}'",
+                self.describe(place),
+                self.describe(&borrowed)
+            );
+            let file = self.info.file.clone();
+            let diagnostic = self.error(
+                "E1278",
+                message,
+                span,
+                "end the borrow before moving this value".to_string(),
+            );
+            let label = "active borrow starts here".to_string();
+            Self::note(diagnostic, &file, borrowed_at, label);
+            return false;
+        }
+        if self.roots[alias.root].kind == RootKind::Captured {
+            let owner = "the closure".to_string();
+            self.report_kept(&self.describe(place), &owner, span, only_if);
+            return false;
+        }
+        // `drop` needs the whole value, so nothing may leave it before.
+        if !self.info.drops {
+            let mut ty = self.roots[alias.root].ty.clone();
+            for (depth, step) in alias.path.iter().enumerate() {
+                if self.analysis.has_drop(&ty) {
+                    let whole = Place {
+                        root: alias.root,
+                        path: alias.path[..depth].to_vec(),
+                    };
+                    let message = format!(
+                        "cannot move '{}' out of '{}': type '{}' has a `drop` method, which needs the whole value",
+                        self.describe(place),
+                        self.describe(&whole),
+                        ty
+                    );
+                    if let Some(params) = only_if {
+                        self.copies_type_params(params, span);
+                    } else {
+                        let help = format!(
+                            "move '{}' as a whole, or move the field inside `drop`",
+                            self.describe(&whole)
+                        );
+                        self.error("E1327", message, span, help);
+                    }
+                    return false;
+                }
+                let Some(next) = self.step_type(&ty, step) else {
+                    break;
+                };
+                ty = next;
+            }
+        }
+        true
+    }
+
+    /// Reports that a value which `owner` keeps is moved out of it.
+    fn report_kept(&mut self, name: &str, owner: &str, span: Span, only_if: &OnlyIf) {
+        if let Some(params) = only_if {
+            self.copies_type_params(params, span);
+            return;
+        }
+        let what = if name.is_empty() {
+            "this value".to_string()
+        } else {
+            format!("'{name}'")
+        };
+        let message = format!("cannot move {what}: it belongs to {owner}, which keeps it");
+        let help = format!("use the value while {owner} holds it, or move {owner} as a whole");
+        self.error("E1327", message, span, help);
+    }
+
+    fn describe_owner(&self, owner: &Owner) -> String {
+        match owner {
+            Owner::Place(place) if self.roots[place.root].kind == RootKind::Temporary => {
+                "a temporary value".to_string()
+            }
+            Owner::Place(place) if self.roots[place.root].kind == RootKind::Captured => {
+                "the closure".to_string()
+            }
+            Owner::Place(place) => format!("'{}'", self.describe(place)),
+            Owner::Other(what) => what.clone(),
+        }
+    }
+
+    /// The value in `place` goes away: bindings that refer to it are stale.
+    fn lose_owner(&self, place: &Place, state: &mut State, span: Span) {
+        let mut stale = Vec::new();
+        for (root, owners) in &state.views {
+            if *root == place.root {
+                continue;
+            }
+            let lost = owners
+                .iter()
+                .find(|(owner, _)| matches!(owner, Owner::Place(owner) if owner.overlaps(place)));
+            if let Some((_, only_if)) = lost {
+                stale.push((*root, only_if.clone()));
+            }
+        }
+        for (root, only_if) in stale {
+            state.moved.entry(Place::root(root)).or_insert(Moved {
+                span,
+                how: MovedHow::OwnerGone(self.describe(place)),
+                only_if,
+            });
+        }
+    }
+
+    /// Takes the value: its places give it up. What is left belongs to the
+    /// expression, except for the parts another owner keeps.
+    fn take(&mut self, flow: Flow, span: Span, how: &MovedHow) -> Flow {
+        let mut taken = Flow {
+            owned: flow.owned,
+            views: flow.views,
+            carried: flow.carried,
+            borrows: flow.borrows,
+            places: BTreeSet::new(),
+        };
+        for place in &flow.places {
+            taken.carried.extend(self.carried_by(place));
+            join_views(&mut taken.views, self.views_of(place));
+            self.move_place(place, span, how);
+            taken.owned = true;
+        }
+        taken
+    }
+
+    /// Takes the value for something that keeps it: a call that takes it
+    /// over, a container, a closure. The value cannot belong to anyone else.
+    fn absorb(&mut self, flow: Flow, span: Span, how: &MovedHow) {
+        let name = match flow.places.iter().next() {
+            Some(place) if flow.places.len() == 1 => self.describe(place),
+            _ => String::new(),
+        };
+        let taken = self.take(flow, span, how);
+        if self.state.unreachable {
+            return;
+        }
+        self.refuse_views(&name, &taken.views, span, |_| true);
+        for carried in taken.carried {
+            self.summary.take(carried.param);
+        }
+    }
+
+    // ---- statements ----
+
+    fn eval_stmts(&mut self, block: &ir::Block) {
+        for stmt in &block.stmts {
+            self.eval_stmt(stmt);
+        }
+    }
+
+    fn eval_stmt(&mut self, stmt: &ir::Stmt) {
+        match stmt {
+            ir::Stmt::Let {
+                symbol,
+                name,
+                ty,
+                expr,
+                span,
+                ..
+            } => {
+                if name == DISCARD_BINDING {
+                    self.eval(expr, Want::Nothing);
+                    return;
+                }
+                let declared = ty.map(|id| self.type_of_id(id));
+                let expr_ty = self.expr_type(expr);
+                let binding_ty = match declared {
+                    Some(declared) if !declared.contains("<?>") => declared,
+                    _ => expr_ty.clone(),
+                };
+                let flow = self.eval(expr, Want::Value);
+                let (how, from) = match &expr.kind {
+                    ir::ExprKind::Call { callee, args, .. }
+                        if callee_name(callee) == FOR_ITERATOR && !args.is_empty() =>
+                    {
+                        (MovedHow::Loop, args[0].span)
+                    }
+                    _ => (MovedHow::Value, expr.span),
+                };
+                let flow = self.keep(flow, &expr_ty, &binding_ty, from, &how);
+                self.refuse_lost_views(&flow, *span);
+                let root = self.bind((1, symbol.0), name, binding_ty, RootKind::Local);
+                self.store_flow(root, flow);
+            }
+            ir::Stmt::Assign {
+                target,
+                path,
+                op,
+                expr,
+                span,
+            } => self.eval_assign(target, path, op.is_some(), expr, *span),
+            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
+                self.eval(expr, Want::Nothing);
+            }
+            ir::Stmt::Return { expr, .. } => self.eval_return(expr.as_ref()),
+        }
+    }
+
+    /// Reports a value that one of these owners keeps, where the code would
+    /// need to own it.
+    fn refuse_views(
+        &mut self,
+        name: &str,
+        views: &Views,
+        span: Span,
+        refuse: impl Fn(&Owner) -> bool,
+    ) {
+        for (owner, only_if) in views {
+            if refuse(owner) {
+                let owner = self.describe_owner(owner);
+                self.report_kept(name, &owner, span, only_if);
+            }
+        }
+    }
+
+    /// A binding outlives the temporary values of its statement, so it cannot
+    /// refer to one of them, nor to a value that was moved away since.
+    fn refuse_lost_views(&mut self, flow: &Flow, span: Span) {
+        let lost: BTreeSet<Owner> = flow
+            .views
+            .keys()
+            .filter(|owner| match owner {
+                Owner::Place(place) => {
+                    self.roots[place.root].kind == RootKind::Temporary || self.is_moved(place)
+                }
+                Owner::Other(_) => false,
+            })
+            .cloned()
+            .collect();
+        self.refuse_views("", &flow.views, span, |owner| lost.contains(owner));
+    }
+
+    fn is_moved(&self, place: &Place) -> bool {
+        self.state.moved.keys().any(|moved| moved.overlaps(place))
+    }
+
+    fn store_flow(&mut self, root: RootId, flow: Flow) {
+        if !flow.borrows.is_empty() {
+            self.state.borrows.insert(root, flow.borrows);
+        }
+        if !self.holds(&self.roots[root].ty).any() {
+            return;
+        }
+        if !flow.views.is_empty() {
+            self.state.views.insert(root, flow.views);
+        }
+        if !flow.carried.is_empty() {
+            self.state.carried.insert(root, flow.carried);
+        }
+    }
+
+    /// Takes a value of type `from` for a slot of type `to`. Turning it into
+    /// a `dyn` value boxes it, and the box keeps the handle.
+    fn keep(&mut self, flow: Flow, from: &str, to: &str, span: Span, how: &MovedHow) -> Flow {
+        if self.boxes_handle(from, to) {
+            self.absorb(flow, span, how);
+            return Flow::default();
+        }
+        if !self.holds(to).any() && !self.holds(from).any() {
+            return Flow {
+                borrows: flow.borrows,
+                ..Flow::default()
+            };
+        }
+        self.take(flow, span, how)
+    }
+
+    fn boxes_handle(&self, from: &str, to: &str) -> bool {
+        self.analysis.expand(to).starts_with("dyn ") && self.holds(from).any()
+    }
+
+    fn eval_assign(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        compound: bool,
+        expr: &ir::Expr,
+        span: Span,
+    ) {
+        let flow = self.eval(expr, Want::Value);
+        let Some(root) = self.lookup(target) else {
+            return;
+        };
+        let mut place = Place::root(root);
+        let mut into_element = false;
+        for projection in path {
+            match projection {
+                ir::PlaceProjection::Field { name, .. } if !into_element => {
+                    place = place.child(name.clone());
+                }
+                ir::PlaceProjection::Field { .. } => {}
+                ir::PlaceProjection::Index { .. } => into_element = true,
+            }
+        }
+        let expr_ty = self.expr_type(expr);
+        if compound {
+            self.use_place(&place, span);
+            return;
+        }
+        let place_ty = self.place_type(&place).unwrap_or_default();
+        if !self.holds(&place_ty).any() && !self.holds(&expr_ty).any() {
+            if !path.is_empty() {
+                self.use_place(&place, span);
+            }
+            return;
+        }
+        let caller_owns = match self.roots[root].kind {
+            RootKind::MutableSelf | RootKind::Param(_) => !path.is_empty(),
+            RootKind::Captured => true,
+            RootKind::Local | RootKind::Temporary => false,
+        };
+        let taken = if into_element || caller_owns || self.boxes_handle(&expr_ty, &place_ty) {
+            self.absorb(flow, expr.span, &MovedHow::Value);
+            Flow::owned()
+        } else {
+            self.take(flow, expr.span, &MovedHow::Value)
+        };
+        self.refuse_lost_views(&taken, expr.span);
+        if self.state.unreachable {
+            return;
+        }
+        if into_element {
+            self.use_place(&place, span);
+            return;
+        }
+        if !place.path.is_empty() {
+            // The fields around the assigned one must still be there.
+            let parent = Place {
+                root,
+                path: place.path[..place.path.len() - 1].to_vec(),
+            };
+            let gone = self.state.moved.keys().any(|moved| parent.is_within(moved));
+            if gone {
+                self.use_place(&parent, span);
+                return;
+            }
+        }
+        let mut state = std::mem::take(&mut self.state);
+        self.lose_owner(&place, &mut state, span);
+        // A pattern binding on the old value has lost it.
+        let bindings: Vec<RootId> = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.values().copied())
+            .filter(|other| {
+                self.roots[*other]
+                    .origins
+                    .iter()
+                    .any(|origin| origin.overlaps(&place))
+            })
+            .collect();
+        for binding in bindings {
+            let Some(only_if) = self.holds(&self.roots[binding].ty).only_if() else {
+                continue;
+            };
+            state.moved.entry(Place::root(binding)).or_insert(Moved {
+                span,
+                how: MovedHow::OwnerGone(self.describe(&place)),
+                only_if,
+            });
+            self.roots[binding].origins.clear();
+        }
+        state.moved.retain(|moved, _| !moved.is_within(&place));
+        self.state = state;
+        if path.is_empty() {
+            self.state.views.remove(&root);
+            self.state.carried.remove(&root);
+            self.state.borrows.remove(&root);
+            self.store_flow(root, taken);
+        } else {
+            if !taken.views.is_empty() {
+                join_views(self.state.views.entry(root).or_default(), taken.views);
+            }
+            if !taken.carried.is_empty() {
+                self.state
+                    .carried
+                    .entry(root)
+                    .or_default()
+                    .extend(taken.carried);
+            }
+        }
+    }
+
+    fn eval_return(&mut self, expr: Option<&ir::Expr>) {
+        match expr {
+            Some(expr) => {
+                let flow = self.eval(expr, Want::Value);
+                let ty = self.expr_type(expr);
+                let ret = self.type_of_id(self.info.func.ret_type);
+                self.return_value(flow, &ty, &ret, expr.span);
+            }
+            None => self.check_function_exit(),
+        }
+        self.state.unreachable = true;
+    }
+
+    /// The value leaves the function, or the closure around the code.
+    fn return_value(&mut self, flow: Flow, ty: &str, ret: &str, span: Span) {
+        if self.state.unreachable {
+            return;
+        }
+        if self.closures > 0 {
+            // The caller of a closure owns the result. What the closure
+            // captured stays with it.
+            self.absorb(flow, span, &MovedHow::Value);
+            return;
+        }
+        if self.info.func.is_async || self.boxes_handle(ty, ret) {
+            self.absorb(flow, span, &MovedHow::Value);
+            self.check_function_exit();
+            return;
+        }
+        if !self.holds(ty).any() {
+            self.check_function_exit();
+            return;
+        }
+        let taken = self.take(flow, span, &MovedHow::Value);
+        for carried in &taken.carried {
+            let paths = self.summary.returned.entry(carried.param).or_default();
+            paths.insert(carried.path.clone());
+        }
+        self.refuse_lost_views(&taken, span);
+        for (owner, only_if) in &taken.views {
+            if matches!(owner, Owner::Place(place) if self.is_moved(place)) {
+                continue;
+            }
+            match self.outer_owner(owner) {
+                OuterOwner::Param(param) => {
+                    self.summary.viewed.insert(param);
+                }
+                OuterOwner::Other => self.summary.borrowed_result = true,
+                OuterOwner::Inner => {
+                    let owner = self.describe_owner(owner);
+                    self.report_kept("", &owner, span, only_if);
+                }
+            }
+        }
+        self.check_function_exit();
+    }
+
+    /// Whether an owner outlives the current function.
+    fn outer_owner(&self, owner: &Owner) -> OuterOwner {
+        let Owner::Place(place) = owner else {
+            return OuterOwner::Other;
+        };
+        match self.roots[place.root].kind {
+            RootKind::Param(param) => OuterOwner::Param(param),
+            RootKind::MutableSelf => OuterOwner::Param(0),
+            _ => match self.state.carried.get(&place.root) {
+                Some(carried) if !carried.is_empty() => {
+                    OuterOwner::Param(carried.iter().next().expect("not empty").param)
+                }
+                _ => OuterOwner::Inner,
+            },
+        }
+    }
+
+    /// A `&mut self` method must leave the caller's value complete.
+    fn check_function_exit(&mut self) {
+        if self.state.unreachable || self.closures > 0 {
+            return;
+        }
+        let missing: Vec<_> = self
+            .state
+            .moved
+            .iter()
+            .filter(|(place, _)| self.roots[place.root].kind == RootKind::MutableSelf)
+            .map(|(place, why)| (place.clone(), why.clone()))
+            .collect();
+        for (place, why) in missing {
+            if let Some(params) = &why.only_if {
+                self.copies_type_params(params, why.span);
+                continue;
+            }
+            let name = self.describe(&place);
+            self.error(
+                "E1327",
+                format!("cannot move '{name}' out of `&mut self`: the caller keeps the value"),
+                why.span,
+                format!("assign a new value to '{name}' before the method returns, or take `self` by value"),
+            );
+        }
+    }
+
+    // ---- expressions ----
+
+    fn eval_block(&mut self, block: &ir::Block, want: Want) -> Flow {
+        self.open_scope();
+        self.eval_stmts(block);
+        let mut result = Flow::default();
+        if let Some(tail) = &block.tail {
+            let flow = self.eval(tail, want);
+            result = self.finish_branch(flow, tail, want);
+        }
+        let ending = self.scope_roots.last().cloned().unwrap_or_default();
+        if let Some(tail) = &block.tail {
+            let is_inner = |owner: &Owner| matches!(owner, Owner::Place(place) if ending.contains(&place.root));
+            self.refuse_views("", &result.views, tail.span, is_inner);
+            result.views.retain(|owner, _| !is_inner(owner));
+        }
+        self.here = Span::new(block.span.end.saturating_sub(1), block.span.end);
+        self.close_scope();
+        result
+    }
+
+    /// The value of a branch or block moves to the expression around it.
+    fn finish_branch(&mut self, flow: Flow, value: &ir::Expr, want: Want) -> Flow {
+        if want == Want::Nothing || !self.holds(&self.expr_type(value)).any() {
+            return Flow {
+                borrows: flow.borrows,
+                ..Flow::default()
+            };
+        }
+        self.take(flow, value.span, &MovedHow::Value)
+    }
+
+    /// The place an expression names, without reading it.
+    fn place_of(&self, expr: &ir::Expr) -> Option<Place> {
+        match &expr.kind {
+            ir::ExprKind::Var(name) => self.lookup(name).map(Place::root),
+            ir::ExprKind::FieldAccess { base, field } => {
+                self.place_of(base).map(|base| base.child(field.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn eval(&mut self, expr: &ir::Expr, want: Want) -> Flow {
+        self.here = expr.span;
+        match &expr.kind {
+            ir::ExprKind::Int(..)
+            | ir::ExprKind::Float(..)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::String(_)
+            | ir::ExprKind::Unit => Flow::default(),
+            ir::ExprKind::Var(_) => self.eval_place(expr),
+            ir::ExprKind::FieldAccess { base, field } => {
+                if self.place_of(expr).is_some() {
+                    return self.eval_place(expr);
+                }
+                let flow = self.eval(base, Want::Value);
+                if !self.holds(&self.expr_type(expr)).any() {
+                    return Flow::default();
+                }
+                self.project(flow, field, &self.expr_type(expr))
+            }
+            ir::ExprKind::TemplateLiteral { args, .. } => {
+                for arg in args {
+                    self.eval(arg, Want::Value);
+                }
+                Flow::default()
+            }
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol,
+                ..
+            } => self.eval_call(expr, callee, args, *symbol),
+            ir::ExprKind::Closure { params, body, .. } => {
+                self.eval_closure(expr, params, body);
+                Flow::default()
+            }
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.eval(cond, Want::Value);
+                let before = self.state.clone();
+                self.state.unreachable |= matches!(cond.kind, ir::ExprKind::Bool(false));
+                let mut result = self.eval_block(then_block, want);
+                let after_then = std::mem::replace(&mut self.state, before);
+                // A `for` loop runs its body under `if true`.
+                self.state.unreachable |= matches!(cond.kind, ir::ExprKind::Bool(true));
+                result.join(self.eval_block(else_block, want));
+                self.state.join(after_then);
+                result
+            }
+            ir::ExprKind::While { cond, body, label } => {
+                self.eval_loop(label.as_deref(), Some(cond), body)
+            }
+            ir::ExprKind::Loop { body, label } => self.eval_loop(label.as_deref(), None, body),
+            ir::ExprKind::Break { expr: value, label } => {
+                let mut flow = Flow::default();
+                if let Some(value) = value {
+                    let found = self.eval(value, Want::Value);
+                    flow = self.finish_branch(found, value, Want::Value);
+                }
+                if let Some(index) = self.loop_index(label.as_deref()) {
+                    let state = self.state_outside(self.loops[index].depth);
+                    self.loops[index].breaks.join(state);
+                    self.loops[index].result.join(flow);
+                }
+                self.state.unreachable = true;
+                Flow::default()
+            }
+            ir::ExprKind::Continue { label } => {
+                if let Some(index) = self.loop_index(label.as_deref()) {
+                    let state = self.state_outside(self.loops[index].depth);
+                    self.loops[index].continues.join(state);
+                }
+                self.state.unreachable = true;
+                Flow::default()
+            }
+            ir::ExprKind::Return { expr: value } => {
+                self.eval_return(value.as_deref());
+                Flow::default()
+            }
+            ir::ExprKind::Match {
+                expr: scrutinee,
+                arms,
+            } => self.eval_match(expr, scrutinee, arms, want),
+            ir::ExprKind::Binary { op, lhs, rhs } => {
+                self.eval(lhs, Want::Value);
+                if matches!(op, crate::ast::BinOp::And | crate::ast::BinOp::Or) {
+                    let short = self.state.clone();
+                    self.eval(rhs, Want::Value);
+                    self.state.join(short);
+                } else {
+                    self.eval(rhs, Want::Value);
+                }
+                Flow::default()
+            }
+            ir::ExprKind::Unary { expr: inner, .. } => {
+                self.eval(inner, Want::Value);
+                Flow::default()
+            }
+            ir::ExprKind::Borrow { expr: inner, .. } => {
+                let flow = self.eval(inner, Want::Value);
+                let mut borrows: BTreeMap<_, _> = flow
+                    .places
+                    .into_iter()
+                    .map(|place| (place, expr.span))
+                    .collect();
+                borrows.extend(self.place_of(inner).map(|place| (place, expr.span)));
+                Flow {
+                    borrows,
+                    ..Flow::default()
+                }
+            }
+            ir::ExprKind::Await { expr: inner } => {
+                let flow = self.eval(inner, Want::Value);
+                let ty = self.expr_type(inner);
+                if self.holds(&ty).any() {
+                    self.absorb(flow, inner.span, &MovedHow::Call("await".to_string()));
+                }
+                self.owned_if_handle(expr)
+            }
+            ir::ExprKind::Try { expr: inner } => {
+                let flow = self.eval(inner, Want::Value);
+                self.check_function_exit();
+                if !self.holds(&self.expr_type(expr)).any() {
+                    return Flow::default();
+                }
+                let ty = self.analysis.expand(&self.expr_type(inner));
+                let step = if last_segment(base_of(&ty)) == "Option" {
+                    "Some.0"
+                } else {
+                    "Ok.0"
+                };
+                self.project(flow, step, &self.expr_type(expr))
+            }
+            ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
+                self.eval_block(block, want)
+            }
+            ir::ExprKind::StructInit { name, fields } => self.eval_struct(expr, name, fields),
+        }
+    }
+
+    fn owned_if_handle(&self, expr: &ir::Expr) -> Flow {
+        if self.holds(&self.expr_type(expr)).any() {
+            Flow::owned()
+        } else {
+            Flow::default()
+        }
+    }
+
+    fn eval_place(&mut self, expr: &ir::Expr) -> Flow {
+        let Some(place) = self.place_of(expr) else {
+            return Flow::default();
+        };
+        self.eval_parts(expr, place, &[Vec::new()])
+    }
+
+    /// The value of a place of which only these parts are read.
+    fn eval_parts(&mut self, expr: &ir::Expr, place: Place, parts: &[Vec<String>]) -> Flow {
+        self.here = expr.span;
+        self.use_parts(&place, parts, expr.span);
+        if !self.holds(&self.expr_type(expr)).any() {
+            return Flow::default();
+        }
+        Flow {
+            views: self.views_of(&place),
+            places: BTreeSet::from([place]),
+            ..Flow::default()
+        }
+    }
+
+    /// A part of a value.
+    fn project(&self, flow: Flow, step: &str, part_ty: &str) -> Flow {
+        let holds = self.holds(part_ty);
+        let places = flow.places.iter().map(|place| place.child(step)).collect();
+        // The part refers to another value only if it holds a handle itself.
+        let views = flow
+            .views
+            .into_iter()
+            .filter_map(|(owner, only_if)| match (&holds, only_if) {
+                (Holds::No, _) => None,
+                (Holds::Generic(params), None) => Some((owner, Some(params.clone()))),
+                (_, only_if) => Some((owner, only_if)),
+            })
+            .collect();
+        Flow {
+            places,
+            views,
+            ..flow
+        }
+    }
+
+    fn eval_struct(
+        &mut self,
+        expr: &ir::Expr,
+        name: &str,
+        fields: &[(String, ir::Expr, Span)],
+    ) -> Flow {
+        let ty = self.expr_type(expr);
+        let mut result = Flow::default();
+        for (field, value, _) in fields {
+            let flow = self.eval(value, Want::Value);
+            let value_ty = self.expr_type(value);
+            let field_ty = self
+                .analysis
+                .field_type(&ty, field)
+                .unwrap_or_else(|| value_ty.clone());
+            result.join(self.keep(flow, &value_ty, &field_ty, value.span, &MovedHow::Value));
+        }
+        self.finish_new_value(result, &ty, name, expr.span)
+    }
+
+    /// A new value of a type with a `drop` method owns its parts for good:
+    /// `drop` can close them.
+    fn finish_new_value(&mut self, flow: Flow, ty: &str, name: &str, span: Span) -> Flow {
+        if !self.holds(ty).any() {
+            return Flow::default();
+        }
+        if self.analysis.has_drop(ty) || self.analysis.has_drop(name) {
+            self.absorb(flow, span, &MovedHow::Value);
+            return Flow::owned();
+        }
+        Flow {
+            owned: true,
+            ..flow
+        }
+    }
+
+    fn eval_closure(&mut self, expr: &ir::Expr, params: &[ir::ClosureParam], body: &ir::Block) {
+        let mut captured = Vec::new();
+        for name in free_variables(params, body) {
+            let Some(root) = self.lookup(&name) else {
+                continue;
+            };
+            let ty = self.roots[root].ty.clone();
+            let place = Place::root(root);
+            if self.holds(&ty).any() {
+                self.use_place(&place, expr.span);
+                let flow = Flow {
+                    views: self.views_of(&place),
+                    places: BTreeSet::from([place]),
+                    ..Flow::default()
+                };
+                self.absorb(flow, expr.span, &MovedHow::Closure);
+            }
+            captured.push((name, ty));
+        }
+        let outer = std::mem::take(&mut self.state);
+        self.state.unreachable = outer.unreachable;
+        let scopes = std::mem::take(&mut self.scopes);
+        let scope_roots = std::mem::take(&mut self.scope_roots);
+        let loops = std::mem::take(&mut self.loops);
+        self.closures += 1;
+        self.open_scope();
+        for (name, ty) in captured {
+            self.bind((2, expr.node.0), &name, ty, RootKind::Captured);
+        }
+        for param in params {
+            let ty = param
+                .ty
+                .map(|id| self.type_of_id(id))
+                .unwrap_or_else(|| "<?>".to_string());
+            self.bind((3, expr.node.0), &param.name, ty, RootKind::Local);
+        }
+        self.open_scope();
+        self.eval_stmts(body);
+        if let Some(tail) = &body.tail {
+            let flow = self.eval(tail, Want::Value);
+            let ty = self.expr_type(tail);
+            self.return_value(flow, &ty, &ty, tail.span);
+        }
+        self.closures -= 1;
+        self.loops = loops;
+        self.scope_roots = scope_roots;
+        self.scopes = scopes;
+        self.state = outer;
+    }
+
+    fn loop_index(&self, label: Option<&str>) -> Option<usize> {
+        match label {
+            None => self.loops.len().checked_sub(1),
+            Some(label) => self
+                .loops
+                .iter()
+                .rposition(|frame| frame.label.as_deref() == Some(label)),
+        }
+    }
+
+    fn eval_loop(
+        &mut self,
+        label: Option<&str>,
+        cond: Option<&ir::Expr>,
+        body: &ir::Block,
+    ) -> Flow {
+        let report = std::mem::replace(&mut self.report, false);
+        let mut head = self.state.clone();
+        for _ in 0..MAX_LOOP_ROUNDS {
+            self.state = head.clone();
+            let (back, _, _) = self.eval_loop_round(label, cond, body);
+            let mut next = head.clone();
+            next.join(back);
+            if next == head {
+                break;
+            }
+            head = next;
+        }
+        self.report = report;
+        self.state = head;
+        let (_, exit, result) = self.eval_loop_round(label, cond, body);
+        self.state = exit;
+        result
+    }
+
+    /// One pass over the loop: the state at its end, the state after it, and
+    /// the value `break` gives it.
+    fn eval_loop_round(
+        &mut self,
+        label: Option<&str>,
+        cond: Option<&ir::Expr>,
+        body: &ir::Block,
+    ) -> (State, State, Flow) {
+        let unreachable = State {
+            unreachable: true,
+            ..State::default()
+        };
+        self.loops.push(LoopFrame {
+            label: label.map(str::to_string),
+            depth: self.scopes.len(),
+            breaks: unreachable.clone(),
+            continues: unreachable.clone(),
+            result: Flow::default(),
+        });
+        let mut exit = unreachable;
+        if let Some(cond) = cond {
+            self.eval(cond, Want::Value);
+            if !matches!(cond.kind, ir::ExprKind::Bool(true)) {
+                exit = self.state.clone();
+            }
+        }
+        self.eval_block(body, Want::Nothing);
+        let frame = self.loops.pop().expect("loop frame");
+        let mut back = std::mem::take(&mut self.state);
+        back.join(frame.continues);
+        exit.join(frame.breaks);
+        (back, exit, frame.result)
+    }
+
+    fn eval_match(
+        &mut self,
+        expr: &ir::Expr,
+        scrutinee: &ir::Expr,
+        arms: &[ir::MatchArm],
+        want: Want,
+    ) -> Flow {
+        self.open_scope();
+        let flow = self.eval(scrutinee, Want::Value);
+        let ty = self.expr_type(scrutinee);
+        let flow = self.settle(flow, &ty, (4, expr.node.0));
+        let mut pending = std::mem::take(&mut self.state);
+        let mut after = State {
+            unreachable: true,
+            ..State::default()
+        };
+        let mut result = Flow::default();
+        for arm in arms {
+            self.state = pending.clone();
+            self.open_scope();
+            self.bind_pattern(&arm.pattern, &flow, &ty);
+            if let Some(guard) = &arm.guard {
+                self.eval(guard, Want::Value);
+                let depth = self.scopes.len() - 1;
+                pending.join(self.state_outside(depth));
+            }
+            let value = self.eval(&arm.body, want);
+            result.join(self.finish_branch(value, &arm.body, want));
+            self.close_scope();
+            after.join(std::mem::take(&mut self.state));
+        }
+        if arms.is_empty() {
+            after = pending;
+        }
+        self.state = after;
+        self.close_scope();
+        result
+    }
+
+    /// Gives a value that belongs to the expression a place of its own, so
+    /// that patterns can name its parts.
+    fn settle(&mut self, flow: Flow, ty: &str, key: (u8, u32)) -> Flow {
+        if !flow.owned || !self.holds(ty).any() {
+            return flow;
+        }
+        let root = self.new_root(
+            key,
+            "<temporary>",
+            ty.to_string(),
+            RootKind::Temporary,
+            BTreeSet::new(),
+        );
+        if !flow.carried.is_empty() {
+            self.state.carried.insert(root, flow.carried);
+        }
+        if !flow.views.is_empty() {
+            self.state.views.insert(root, flow.views.clone());
+        }
+        let mut places = flow.places;
+        places.insert(Place::root(root));
+        Flow {
+            places,
+            owned: false,
+            views: flow.views,
+            carried: BTreeSet::new(),
+            borrows: flow.borrows,
+        }
+    }
+
+    fn bind_pattern(&mut self, pattern: &ir::Pattern, flow: &Flow, ty: &str) {
+        match &pattern.kind {
+            ir::PatternKind::Var(name) => self.bind_part(pattern.node, name, flow, ty),
+            ir::PatternKind::Binding {
+                name,
+                pattern: inner,
+            } => {
+                self.bind_part(pattern.node, name, flow, ty);
+                self.bind_pattern(inner, flow, ty);
+            }
+            ir::PatternKind::Or { patterns } => {
+                for alternative in patterns {
+                    self.bind_pattern(alternative, flow, ty);
+                }
+            }
+            ir::PatternKind::Variant { name, args } => {
+                let payload = self.analysis.payload_type(ty, name).unwrap_or_default();
+                let step = format!("{}.0", last_segment(name));
+                let part = self.project(flow.clone(), &step, &payload);
+                if let [arg] = args.as_slice() {
+                    self.bind_pattern(arg, &part, &payload);
+                    return;
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let step = index.to_string();
+                    let arg_ty = self
+                        .analysis
+                        .field_type(&payload, &step)
+                        .unwrap_or_default();
+                    let part = self.project(part.clone(), &step, &arg_ty);
+                    self.bind_pattern(arg, &part, &arg_ty);
+                }
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    let field_ty = self
+                        .analysis
+                        .field_type(ty, &field.name)
+                        .unwrap_or_default();
+                    let part = self.project(flow.clone(), &field.name, &field_ty);
+                    self.bind_pattern(&field.pattern, &part, &field_ty);
+                }
+            }
+            ir::PatternKind::Wildcard
+            | ir::PatternKind::Int(..)
+            | ir::PatternKind::Bool(_)
+            | ir::PatternKind::Char(_)
+            | ir::PatternKind::String(_)
+            | ir::PatternKind::Unit
+            | ir::PatternKind::Float(_)
+            | ir::PatternKind::Range { .. } => {}
+        }
+    }
+
+    fn bind_part(&mut self, node: ir::NodeId, name: &str, flow: &Flow, ty: &str) {
+        let tracked = self.holds(ty).any();
+        // The alternatives of an or-pattern bind the same name.
+        let known = self
+            .scopes
+            .last()
+            .and_then(|scope| scope.get(name).copied());
+        if let (Some(root), true) = (known, tracked) {
+            self.roots[root].origins.extend(flow.places.iter().cloned());
+            return;
+        }
+        let root = self.bind((5, node.0), name, ty.to_string(), RootKind::Local);
+        if !tracked {
+            return;
+        }
+        self.roots[root].origins = flow.places.clone();
+        if !flow.views.is_empty() {
+            self.state.views.insert(root, flow.views.clone());
+        }
+    }
+
+    // ---- calls ----
+
+    fn eval_call(
+        &mut self,
+        expr: &ir::Expr,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
+    ) -> Flow {
+        let name = callee_name(callee);
+        if symbol.is_none() {
+            if self.calls_function_value(callee) {
+                self.eval(callee, Want::Value);
+                for arg in args {
+                    let flow = self.eval(arg, Want::Value);
+                    let ty = self.expr_type(arg);
+                    if self.holds(&ty).any() {
+                        self.absorb(flow, arg.span, &MovedHow::Call(name.clone()));
+                    }
+                }
+                return self.owned_if_handle(expr);
+            }
+            if self.analysis.is_variant(&name) && self.function_named(&name).is_empty() {
+                return self.eval_variant(expr, &name, args);
+            }
+        }
+        let resolved = self.resolve_callee(callee, args, symbol, &name);
+        let mut operands: Vec<&ir::Expr> = Vec::new();
+        if resolved.has_receiver_base {
+            if let ir::ExprKind::FieldAccess { base, .. } = &callee.kind {
+                operands.push(base);
+            }
+        }
+        operands.extend(args);
+        self.eval_operands(expr, &resolved, &operands)
+    }
+
+    fn calls_function_value(&self, callee: &ir::Expr) -> bool {
+        match &callee.kind {
+            ir::ExprKind::Var(name) => self.lookup(name).is_some(),
+            ir::ExprKind::FieldAccess { .. } => {
+                last_segment(base_of(&self.expr_type(callee))) == "Fn"
+                    && self.place_of(callee).is_some()
+            }
+            _ => true,
+        }
+    }
+
+    fn function_named(&self, name: &str) -> &[ir::SymbolId] {
+        self.analysis
+            .by_name
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    fn eval_variant(&mut self, expr: &ir::Expr, name: &str, args: &[ir::Expr]) -> Flow {
+        let ty = self.expr_type(expr);
+        let payload = self.analysis.payload_type(&ty, name);
+        let mut result = Flow::default();
+        for (index, arg) in args.iter().enumerate() {
+            let flow = self.eval(arg, Want::Value);
+            let arg_ty = self.expr_type(arg);
+            let slot_ty = match &payload {
+                Some(payload) if args.len() == 1 => payload.clone(),
+                Some(payload) => self
+                    .analysis
+                    .field_type(payload, &index.to_string())
+                    .unwrap_or_else(|| arg_ty.clone()),
+                None => arg_ty.clone(),
+            };
+            result.join(self.keep(flow, &arg_ty, &slot_ty, arg.span, &MovedHow::Value));
+        }
+        if args.is_empty() {
+            return result;
+        }
+        let mut finished = self.finish_new_value(result.clone(), &ty, "", expr.span);
+        if result == Flow::default() {
+            finished.owned = false;
+        }
+        finished
+    }
+
+    fn resolve_callee(
+        &self,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
+        name: &str,
+    ) -> Callee {
+        let is_method_syntax = matches!(&callee.kind, ir::ExprKind::FieldAccess { base, .. }
+            if !is_module_path(base, &|name| self.lookup(name).is_some()));
+        let display_name = match name {
+            FOR_ITERATOR | FOR_NEXT => "for",
+            _ => name,
+        };
+        let targets = match symbol {
+            Some(symbol) => self.analysis.targets_of(symbol),
+            None => self.named_targets(name, args, is_method_syntax),
+        };
+        let infos: Vec<_> = targets
+            .iter()
+            .filter_map(|symbol| self.analysis.functions.get(symbol))
+            .collect();
+        let only_target = match infos.as_slice() {
+            [info] => Some(info.func),
+            _ => None,
+        };
+        let mut summary = known_summary(name).unwrap_or_default();
+        summary.join(&self.analysis.join_summaries(&targets));
+        if targets.is_empty() && matches!(name, FOR_ITERATOR | FOR_NEXT) {
+            // The value is its own iterator.
+            summary.returned.insert(0, BTreeSet::from([Vec::new()]));
+        }
+        let signature = only_target.map(|func| Signature {
+            generics: generic_names(&func.generics),
+            params: func
+                .params
+                .iter()
+                .map(|param| self.type_of_id(param.ty))
+                .collect(),
+        });
+        Callee {
+            name: display_name.to_string(),
+            has_receiver_base: is_method_syntax
+                && infos
+                    .first()
+                    .is_none_or(|info| info.func.params.len() != args.len()),
+            mutable_receiver: infos.iter().any(|info| {
+                let receiver = info.func.params.first();
+                receiver.is_some_and(|param| param.mutable_receiver)
+            }),
+            body_known: only_target
+                .is_some_and(|func| !func.is_intrinsic && !func.is_extern && !func.is_async),
+            summary,
+            signature,
+        }
+    }
+
+    /// The functions a call without a resolved target can reach: the iterator
+    /// methods behind a `for` loop, or a method of a trait that bounds a type
+    /// parameter or of a `dyn` value, where any implementation can run.
+    fn named_targets(
+        &self,
+        name: &str,
+        args: &[ir::Expr],
+        is_method_syntax: bool,
+    ) -> Vec<ir::SymbolId> {
+        let method = match name {
+            FOR_ITERATOR => "iter",
+            FOR_NEXT => "next",
+            _ if is_method_syntax => {
+                let suffix = format!("::{name}");
+                return self
+                    .analysis
+                    .by_name
+                    .iter()
+                    .filter(|(candidate, _)| candidate.ends_with(&suffix))
+                    .flat_map(|(_, symbols)| symbols.iter().copied())
+                    .collect();
+            }
+            _ => return Vec::new(),
+        };
+        let ty = args.first().map(|arg| self.expr_type(arg));
+        let ty = self.analysis.expand(&ty.unwrap_or_default());
+        let base = last_segment(base_of(&ty));
+        self.function_named(&format!("{base}::{method}")).to_vec()
+    }
+
+    fn eval_operands(&mut self, expr: &ir::Expr, callee: &Callee, operands: &[&ir::Expr]) -> Flow {
+        let mut flows = Vec::with_capacity(operands.len());
+        let mut types = Vec::with_capacity(operands.len());
+        let how = MovedHow::Call(callee.name.clone());
+        let mut call_borrows = Vec::new();
+        for (index, operand) in operands.iter().enumerate() {
+            let parts = callee.parts_read(index);
+            let flow = match self.place_of(operand) {
+                Some(place) => self.eval_parts(operand, place, &parts),
+                None => self.eval(operand, Want::Value),
+            };
+            let ty = self.expr_type(operand);
+            if !flow.borrows.is_empty() {
+                // `&x` lasts for the whole call.
+                let root = self.new_root(
+                    (6, operand.node.0),
+                    "<borrow>",
+                    "()".to_string(),
+                    RootKind::Temporary,
+                    BTreeSet::new(),
+                );
+                self.state.borrows.insert(root, flow.borrows.clone());
+                call_borrows.push(root);
+            }
+            let boxed = callee
+                .signature
+                .as_ref()
+                .and_then(|sig| sig.params.get(index))
+                .is_some_and(|param| self.boxes_handle(&ty, param));
+            let flow = if !self.holds(&ty).any() {
+                Flow::default()
+            } else if callee.summary.takes(index) || boxed {
+                self.absorb(flow, operand.span, &how);
+                Flow::owned()
+            } else {
+                self.settle(flow, &ty, (7, operand.node.0))
+            };
+            flows.push(flow);
+            types.push(ty);
+        }
+        // A later operand can move what an earlier one still refers to.
+        for (index, operand) in operands.iter().enumerate() {
+            if callee.summary.takes(index) {
+                continue;
+            }
+            for place in flows[index].places.clone() {
+                self.use_parts(&place, &callee.parts_read(index), operand.span);
+            }
+        }
+        if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
+            // The method can replace any part of the receiver.
+            for place in flow.places.clone() {
+                let mut state = std::mem::take(&mut self.state);
+                self.lose_owner(&place, &mut state, expr.span);
+                self.state = state;
+            }
+        }
+        for root in call_borrows {
+            self.state.borrows.remove(&root);
+        }
+        self.check_copied_type_params(expr, callee, &types);
+        if is_never(&self.expr_type(expr)) {
+            self.state.unreachable = true;
+            return Flow::default();
+        }
+        if !self.holds(&self.expr_type(expr)).any() {
+            return Flow::default();
+        }
+        self.call_result(callee, flows, &self.expr_type(expr))
+    }
+
+    fn call_result(&self, callee: &Callee, flows: Vec<Flow>, ty: &str) -> Flow {
+        let summary = &callee.summary;
+        let only_if = self.holds(ty).only_if().unwrap_or_default();
+        let mut result = Flow {
+            owned: true,
+            ..Flow::default()
+        };
+        for (index, paths) in &summary.returned {
+            if summary.takes(*index) {
+                continue;
+            }
+            let Some(flow) = flows.get(*index) else {
+                continue;
+            };
+            for place in &flow.places {
+                if self.is_kept(place) {
+                    // The result names a value that its owner keeps.
+                    let owners = self.owners_of(place).into_iter();
+                    let owners = owners.map(|owner| (owner, only_if.clone()));
+                    join_views(&mut result.views, owners);
+                } else {
+                    let places = paths.iter().map(|path| place.join(path));
+                    result.places.extend(places);
+                }
+            }
+            join_views(&mut result.views, flow.views.clone());
+        }
+        for index in &summary.viewed {
+            let Some(flow) = flows.get(*index) else {
+                continue;
+            };
+            for place in &flow.places {
+                let owners = self.owners_of(place).into_iter();
+                let owners = owners.map(|owner| (owner, only_if.clone()));
+                join_views(&mut result.views, owners);
+            }
+            join_views(&mut result.views, flow.views.clone());
+        }
+        if summary.borrowed_result {
+            let owner = Owner::Other("the shared value".to_string());
+            join_views(&mut result.views, [(owner, only_if)]);
+        }
+        result
+    }
+
+    /// A generic function that copies values of a type parameter cannot be
+    /// called with a handle type for it.
+    fn check_copied_type_params(&mut self, expr: &ir::Expr, callee: &Callee, types: &[String]) {
+        let Some(signature) = &callee.signature else {
+            return;
+        };
+        if callee.summary.copied_type_params.is_empty() {
+            return;
+        }
+        let mut bindings = BTreeMap::new();
+        for (param, found) in signature.params.iter().zip(types) {
+            unify(param, found, &signature.generics, &mut bindings);
+        }
+        for (param, reason) in &callee.summary.copied_type_params {
+            let Some(bound) = bindings.get(param) else {
+                continue;
+            };
+            match self.holds(bound) {
+                Holds::No => {}
+                Holds::Generic(params) => self.copies_type_params(&params, expr.span),
+                Holds::Yes => {
+                    let message = format!(
+                        "'{}' copies values of its type parameter '{param}', but a value of type '{bound}' has a single owner",
+                        callee.name
+                    );
+                    let diagnostic = self.error(
+                        "E1328",
+                        message,
+                        expr.span,
+                        "call a function that moves the value, or keep the handle outside and pass a value that can be shared".to_string(),
+                    );
+                    Self::note(
+                        diagnostic,
+                        &reason.file,
+                        reason.span,
+                        format!("a value of type '{param}' is copied here"),
+                    );
+                }
+            }
+        }
+    }
+}
+
+enum OuterOwner {
+    Param(usize),
+    Other,
+    Inner,
+}
+
+/// What the intrinsics and a few std functions do, which no body shows.
+fn known_summary(name: &str) -> Option<FnOwnership> {
+    let mut summary = FnOwnership::default();
+    let (takes, returned, viewed): (&[usize], &[usize], &[usize]) = match name {
+        "aic_buffer_close_intrinsic"
+        | "aic_conc_close_channel_intrinsic"
+        | "aic_conc_mutex_close_intrinsic"
+        | "aic_conc_rwlock_close_intrinsic"
+        | "aic_conc_detach_intrinsic"
+        | "aic_fs_file_close_intrinsic"
+        | "aic_io_file_close_intrinsic"
+        | "aic_map_close_intrinsic"
+        | "aic_conc_payload_store_value_intrinsic"
+        | "aic_conc_arc_new_value_intrinsic"
+        | "aic_vec_of_intrinsic"
+        | "aic_vec_pop_intrinsic"
+        | "aic_vec_remove_at_intrinsic"
+        | "aic_vec_reverse_intrinsic"
+        | "aic_vec_clear_intrinsic"
+        | "aic_vec_reserve_intrinsic"
+        | "aic_vec_shrink_to_fit_intrinsic" => (&[0], &[], &[]),
+        "aic_conc_tl_set_intrinsic" => (&[1], &[], &[]),
+        "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
+        "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),
+        "aic_map_insert_intrinsic" | "aic_map_remove_intrinsic" => (&[], &[0], &[]),
+        "aic_vec_get_intrinsic"
+        | "aic_vec_first_intrinsic"
+        | "aic_vec_last_intrinsic"
+        | "aic_vec_slice_intrinsic" => (&[], &[], &[0]),
+        "aic_conc_arc_get_value_intrinsic"
+        | "aic_conc_tl_get_intrinsic"
+        | "aic_conc_payload_view_value_intrinsic" => {
+            summary.borrowed_result = true;
+            (&[], &[], &[])
+        }
+        _ => return None,
+    };
+    for index in takes {
+        summary.take(*index);
+    }
+    for index in returned {
+        summary
+            .returned
+            .insert(*index, BTreeSet::from([Vec::new()]));
+    }
+    summary.viewed.extend(viewed);
+    Some(summary)
+}
+
+fn is_never(ty: &str) -> bool {
+    ty == "!"
+}
+
+fn generic_names(generics: &[ir::GenericParam]) -> Vec<String> {
+    generics.iter().map(|param| param.name.clone()).collect()
+}
+
+fn callee_name(callee: &ir::Expr) -> String {
+    match &callee.kind {
+        ir::ExprKind::Var(name) => name.clone(),
+        ir::ExprKind::FieldAccess { field, .. } => field.clone(),
+        _ => "the function value".to_string(),
+    }
+}
+
+fn method_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// The name without its module or type path.
+fn last_segment(name: &str) -> &str {
+    let name = name.rsplit("::").next().unwrap_or(name);
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+fn base_of(ty: &str) -> &str {
+    ty.split('[').next().unwrap_or(ty).trim()
+}
+
+fn type_args(ty: &str) -> Vec<String> {
+    let (Some(start), Some(end)) = (ty.find('['), ty.rfind(']')) else {
+        return Vec::new();
+    };
+    if end <= start {
+        return Vec::new();
+    }
+    let mut args = Vec::new();
+    let mut depth = 0usize;
+    let mut current = String::new();
+    for ch in ty[start + 1..end].chars() {
+        match ch {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(current.trim().to_string());
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    if !current.trim().is_empty() {
+        args.push(current.trim().to_string());
+    }
+    args
+}
+
+/// Replaces the type parameters `params` in `ty` with `args`.
+fn substitute(ty: &str, params: &[String], args: &[String]) -> String {
+    if params.is_empty() || args.is_empty() {
+        return ty.to_string();
+    }
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        match params.iter().position(|param| param == word) {
+            Some(index) if index < args.len() => out.push_str(&args[index]),
+            _ => out.push_str(word),
+        }
+        word.clear();
+    };
+    for ch in ty.chars() {
+        if ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':') {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// Binds the type parameters of `param` to the matching parts of `found`.
+fn unify(param: &str, found: &str, generics: &[String], bindings: &mut BTreeMap<String, String>) {
+    let param = param.trim();
+    if generics.iter().any(|name| name == param) {
+        if !found.is_empty() && !found.contains("<?>") {
+            bindings
+                .entry(param.to_string())
+                .or_insert_with(|| found.to_string());
+        }
+        return;
+    }
+    if last_segment(base_of(param)) != last_segment(base_of(found)) {
+        return;
+    }
+    for (param, found) in type_args(param).iter().zip(type_args(found)) {
+        unify(param, &found, generics, bindings);
+    }
+}
+
+/// Whether `base` in `base.name(...)` is a module path, not a value.
+fn is_module_path(base: &ir::Expr, is_local: &dyn Fn(&str) -> bool) -> bool {
+    match &base.kind {
+        ir::ExprKind::Var(name) => !is_local(name),
+        ir::ExprKind::FieldAccess { base, .. } => is_module_path(base, is_local),
+        _ => false,
+    }
+}
+
+fn visit_block(block: &ir::Block, visit: &mut dyn FnMut(&ir::Expr)) {
+    for stmt in &block.stmts {
+        match stmt {
+            ir::Stmt::Let { expr, .. }
+            | ir::Stmt::Assign { expr, .. }
+            | ir::Stmt::Expr { expr, .. }
+            | ir::Stmt::Assert { expr, .. } => visit_expr(expr, visit),
+            ir::Stmt::Return { expr, .. } => {
+                if let Some(expr) = expr {
+                    visit_expr(expr, visit);
+                }
+            }
+        }
+    }
+    if let Some(tail) = &block.tail {
+        visit_expr(tail, visit);
+    }
+}
+
+fn visit_expr(expr: &ir::Expr, visit: &mut dyn FnMut(&ir::Expr)) {
+    visit(expr);
+    match &expr.kind {
+        ir::ExprKind::Call { callee, args, .. } => {
+            visit_expr(callee, visit);
+            args.iter().for_each(|arg| visit_expr(arg, visit));
+        }
+        ir::ExprKind::TemplateLiteral { args, .. } => {
+            args.iter().for_each(|arg| visit_expr(arg, visit));
+        }
+        ir::ExprKind::Closure { body, .. }
+        | ir::ExprKind::Loop { body, .. }
+        | ir::ExprKind::UnsafeBlock { block: body }
+        | ir::ExprKind::Block { block: body } => visit_block(body, visit),
+        ir::ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            visit_expr(cond, visit);
+            visit_block(then_block, visit);
+            visit_block(else_block, visit);
+        }
+        ir::ExprKind::While { cond, body, .. } => {
+            visit_expr(cond, visit);
+            visit_block(body, visit);
+        }
+        ir::ExprKind::Break { expr: value, .. } | ir::ExprKind::Return { expr: value } => {
+            if let Some(value) = value {
+                visit_expr(value, visit);
+            }
+        }
+        ir::ExprKind::Match { expr, arms } => {
+            visit_expr(expr, visit);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    visit_expr(guard, visit);
+                }
+                visit_expr(&arm.body, visit);
+            }
+        }
+        ir::ExprKind::Binary { lhs, rhs, .. } => {
+            visit_expr(lhs, visit);
+            visit_expr(rhs, visit);
+        }
+        ir::ExprKind::Unary { expr, .. }
+        | ir::ExprKind::Borrow { expr, .. }
+        | ir::ExprKind::Await { expr }
+        | ir::ExprKind::Try { expr }
+        | ir::ExprKind::FieldAccess { base: expr, .. } => visit_expr(expr, visit),
+        ir::ExprKind::StructInit { fields, .. } => {
+            fields
+                .iter()
+                .for_each(|(_, value, _)| visit_expr(value, visit));
+        }
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
+        | ir::ExprKind::Bool(_)
+        | ir::ExprKind::Char(_)
+        | ir::ExprKind::String(_)
+        | ir::ExprKind::Unit
+        | ir::ExprKind::Var(_)
+        | ir::ExprKind::Continue { .. } => {}
+    }
+}
+
+/// The names a closure body uses that neither its parameters nor its own
+/// bindings define, in name order. Names of functions are among them.
+fn free_variables(params: &[ir::ClosureParam], body: &ir::Block) -> BTreeSet<String> {
+    let bound = params.iter().map(|param| param.name.clone()).collect();
+    let mut free = FreeVariables {
+        scopes: vec![bound],
+        found: BTreeSet::new(),
+    };
+    free.block(body);
+    free.found
+}
+
+struct FreeVariables {
+    scopes: Vec<BTreeSet<String>>,
+    found: BTreeSet<String>,
+}
+
+impl FreeVariables {
+    fn name(&mut self, name: &str) {
+        if !self.scopes.iter().any(|scope| scope.contains(name)) {
+            self.found.insert(name.to_string());
+        }
+    }
+
+    fn define(&mut self, name: &str) {
+        self.scopes
+            .last_mut()
+            .expect("open scope")
+            .insert(name.to_string());
+    }
+
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self)) {
+        self.scopes.push(BTreeSet::new());
+        visit(self);
+        self.scopes.pop();
+    }
+
+    fn block(&mut self, block: &ir::Block) {
+        self.scoped(|free| {
+            for stmt in &block.stmts {
+                match stmt {
+                    ir::Stmt::Let { name, expr, .. } => {
+                        free.expr(expr);
+                        free.define(name);
+                    }
+                    ir::Stmt::Assign { target, expr, .. } => {
+                        free.name(target);
+                        free.expr(expr);
+                    }
+                    ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => free.expr(expr),
+                    ir::Stmt::Return { expr, .. } => {
+                        if let Some(expr) = expr {
+                            free.expr(expr);
+                        }
+                    }
+                }
+            }
+            if let Some(tail) = &block.tail {
+                free.expr(tail);
+            }
+        });
+    }
+
+    fn pattern(&mut self, pattern: &ir::Pattern) {
+        match &pattern.kind {
+            ir::PatternKind::Var(name) => self.define(name),
+            ir::PatternKind::Binding { name, pattern } => {
+                self.define(name);
+                self.pattern(pattern);
+            }
+            ir::PatternKind::Or { patterns } | ir::PatternKind::Variant { args: patterns, .. } => {
+                patterns.iter().for_each(|pattern| self.pattern(pattern));
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                fields.iter().for_each(|field| self.pattern(&field.pattern));
+            }
+            _ => {}
+        }
+    }
+
+    fn expr(&mut self, expr: &ir::Expr) {
+        match &expr.kind {
+            ir::ExprKind::Var(name) => self.name(name),
+            ir::ExprKind::Closure { params, body, .. } => self.scoped(|free| {
+                params.iter().for_each(|param| free.define(&param.name));
+                free.block(body);
+            }),
+            ir::ExprKind::Match { expr, arms } => {
+                self.expr(expr);
+                for arm in arms {
+                    self.scoped(|free| {
+                        free.pattern(&arm.pattern);
+                        if let Some(guard) = &arm.guard {
+                            free.expr(guard);
+                        }
+                        free.expr(&arm.body);
+                    });
+                }
+            }
+            ir::ExprKind::Call { callee, args, .. } => {
+                self.expr(callee);
+                args.iter().for_each(|arg| self.expr(arg));
+            }
+            ir::ExprKind::TemplateLiteral { args, .. } => {
+                args.iter().for_each(|arg| self.expr(arg));
+            }
+            ir::ExprKind::Loop { body, .. }
+            | ir::ExprKind::UnsafeBlock { block: body }
+            | ir::ExprKind::Block { block: body } => self.block(body),
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                self.block(else_block);
+            }
+            ir::ExprKind::While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            ir::ExprKind::Break { expr: value, .. } | ir::ExprKind::Return { expr: value } => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            ir::ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ir::ExprKind::Unary { expr, .. }
+            | ir::ExprKind::Borrow { expr, .. }
+            | ir::ExprKind::Await { expr }
+            | ir::ExprKind::Try { expr }
+            | ir::ExprKind::FieldAccess { base: expr, .. } => self.expr(expr),
+            ir::ExprKind::StructInit { fields, .. } => {
+                fields.iter().for_each(|(_, value, _)| self.expr(value));
+            }
+            ir::ExprKind::Int(..)
+            | ir::ExprKind::Float(..)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::String(_)
+            | ir::ExprKind::Unit
+            | ir::ExprKind::Continue { .. } => {}
+        }
+    }
+}

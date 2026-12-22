@@ -33,6 +33,7 @@ pub mod mangle;
 pub mod match_usefulness;
 pub mod metrics;
 pub mod migration;
+pub mod ownership;
 pub mod package_loader;
 pub mod package_registry;
 pub mod package_workflow;

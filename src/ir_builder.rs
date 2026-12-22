@@ -40,6 +40,7 @@ pub fn build(program: &ast::Program) -> ir::Program {
         types: builder.types,
         generic_instantiations: Vec::new(),
         expr_type_hints: Default::default(),
+        ownership: Default::default(),
         span: program.span,
     }
 }

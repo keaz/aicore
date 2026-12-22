@@ -51,19 +51,15 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Ok(value) => value,
         Err(_) => empty_reader(),
     };
-    let head = request_stream_head(reader);
-    let head_ok = if len(head.method) == 4 &&
-        len(head.path) == 7 &&
-        head.content_length == 11 &&
-        head.chunked == false {
+    // The reader keeps its head, so read the fields in place.
+    let head_ok = if len(reader.head.method) == 4 &&
+        len(reader.head.path) == 7 &&
+        reader.head.content_length == 11 &&
+        reader.head.chunked == false {
         1
     } else {
         0
     };
-
-    // Maps inside a request stay open until the program closes them.
-    map.close_map(head.query);
-    map.close_map(head.headers);
 
     let mut current = reader;
     let mut collected = bytes.empty();
