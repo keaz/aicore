@@ -373,7 +373,7 @@ Sunset policy:
   - `channel_int`, `buffered_channel_int`, and `channel_int_buffered` create bounded buffered channels.
   - Capacity must be positive and within runtime limits.
 - Generic channel payload transport:
-  - `send[T]` stores typed payload snapshots in concurrency payload slots via binary-safe value codec intrinsics.
+  - `send[T]` stores a deep copy of the value in a concurrency payload slot: the receiver gets storage of its own, because reference counts are not atomic (see [Memory](reference/memory.md)). Values that are never received are released when the channel is closed.
   - Channel runtime transports payload IDs across thread boundaries.
   - `ConcurrencyPayloadIdU32` wrappers provide the fixed-width view; legacy `Int` payload-id paths remain for ABI parity.
   - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` decode payload snapshots back to `T` with runtime size checks.
@@ -494,9 +494,11 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_rwlock_write_unlock`
 - `aic_rt_conc_rwlock_close`
 - `aic_rt_conc_payload_store`
+- `aic_rt_conc_payload_store_block`
 - `aic_rt_conc_payload_take`
 - `aic_rt_conc_payload_drop`
 - `aic_rt_conc_arc_new`
+- `aic_rt_conc_arc_new_block`
 - `aic_rt_conc_arc_clone`
 - `aic_rt_conc_arc_get`
 - `aic_rt_conc_arc_strong_count`

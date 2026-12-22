@@ -214,11 +214,12 @@ Stable `run` flags include:
 - `--offline`
 - `--sandbox` (`none|ci|strict`)
 - `--sandbox-config` (JSON policy file path)
-- `--check-leaks` (debug-mode leak tracking; exits non-zero on leaks)
+- `--check-leaks` (tracks every heap block; exits non-zero on leaks, double release and use after free)
 - `--asan` (compile/run with AddressSanitizer instrumentation)
 
 Environment toggles:
 
+- `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
 - `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
 - `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths.
 

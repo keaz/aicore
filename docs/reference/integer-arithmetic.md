@@ -176,6 +176,13 @@ When the full runtime is linked as well, its strong `aic_rt_panic` replaces
 the fallback, which adds the `AIC_BACKTRACE` stack trace. Executables
 (`--artifact exe`) always link the runtime and have no fallback.
 
+A module that copies or releases shared values gets weak fallbacks of the
+reference counting functions in the same way (see
+[Memory](./memory.md)). Pass a `String` from C to an exported AICore function
+only when its data was allocated by `aic_rt_heap_alloc` or `aic_rt_string_clone`,
+or is empty: the function owns its parameters and releases them, so the block
+needs the runtime's header. A plain C string has none.
+
 ## Shifts and bitwise operators
 
 `<<`, `>>`, `>>>`, `&`, `|`, `^` and `~` are not arithmetic and do not trap.

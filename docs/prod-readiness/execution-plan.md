@@ -357,13 +357,27 @@ Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfe
 
 Notes:
 
-- **3.1** A loop that builds a 1,000-item `Vec[String]` leaks 1,009 allocations today (`aic run --check-leaks`). Freeing must be correct without elision; elision is 3.2.
+- **3.1** A loop that builds a 1,000-item `Vec[String]` leaked 1,009 allocations before this item (`aic run --check-leaks`). Freeing must be correct without elision; elision is 3.2.
 - **3.2** Also covers two REL-T2 audit findings: moves are missed for locals without a written type, and cleanup is skipped for a local passed in a `let` initializer ([comment on #471](https://github.com/keaz/aicore/issues/471#issuecomment-7413789240)).
 - **3.3** With multi-field variants (#454), `enum Tree { Node(Tree, Tree) }` reports `E1294` (recursive type not supported). Point that diagnostic at `Box`.
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
 3.1 and 3.2 can run in parallel, then 3.3 and 3.4. 3.5 follows 3.1. Wave 4 items that do not need memory work can run alongside.
+
+### Wave 3 progress
+
+| Item | Issue | State |
+|---|---|---|
+| 3.1 | [#470] | Done locally (not pushed); `99fccc2` and `cbe6af5` on branch `claude/mem-t2-heap-release-a93e2d`; see the note below. |
+
+- **3.1** Heap memory is freed. `String`, `Bytes`, `Vec` buffers, closure environments, `dyn` boxes, and everything that contains them follow ADR 0001: a copy adds a reference, a change copies storage that another value still uses, and the last copy frees it. This covers locals, parameters, temporaries, expression statements, `let _`, overwritten bindings and fields, the parts that a destructuring `let` skips, `for` items, captures, collection elements, values stored in `Map`, `Set`, channels, mutexes, `RwLock`, `Arc` and thread-locals, async frames, and every early exit. A workload of 1,000,000 passes over strings and vectors peaks at the same heap size as one of 1,000 passes (about 1.5 KB). `Drop` of a type without handles runs once, for the last copy; types with handles keep the single-owner rule. `make examples-leak-check` (new, part of `make ci`, about 30 s) runs every example with leak, double-release and use-after-free detection.
+  - *Defects fixed on the way:* `let k = { let z = f(); z };` dropped the value twice; an `async fn` dropped its locals twice and could close a map it still used; reassigning a `let mut` local or field did not drop the old value; `Mutex[Map[..]]` lost its map after `guard_set` and `unlock_guard`; `let` slots in a loop took new stack space on every pass; `let _ = g();` with a closure or `dyn` value `g` did not clean up its result; a refused HTTP request kept its header map.
+  - *Changed on the way:* values of `Mutex`, `RwLock` and `Arc` are deep copies instead of JSON text. `Vec` has no JSON form (`E1319`): before, `json.encode` wrote the address of the buffer. A `String` that a C function returns is copied.
+  - *Speed:* `aic bench` is unchanged (codegen 0.42 ms before, 0.44 ms after; budgets untouched). In `--release` programs, building strings and structs is about 35% faster, `v[i] = x` on a 3,000-item vector about 24 times faster, `for x in v` about 5 times slower and passing a string through a small function about 12 times slower (8 ns more for each pass), because each copy updates a count. Last-use transfer (3.2) removes those updates.
+  - *Left for 3.2:* last-use transfer; handles that sit in a field, payload, container, mutex or closure, or that an expression statement returns, are not closed (the four entries of `LEAK_ALLOWLIST` in `scripts/ci/leak-gate.py`, and the request and response maps in `std.http_server.async_serve_connection`); a handle moved on one branch only; a handle passed to a function that returns another handle of the same type (`set.union(a, b)`) counts as moved.
+  - *Found, not fixed:* a scalar operand that is still needed after an `await` in the same expression (`a + await two()`) passes `aic check` and fails in clang; `f"{v[2]}"` with an element that is not a `String` passes `aic check` and fails with `E5012`; the tables of maps, buffers and files have no lock, so opening them from two threads at once is a race; decoding JSON into a handle type makes a second owner; a `drop` with effects needs no declared effect in the function that owns the value.
+  - No new diagnostic codes. Example `examples/core/constant_memory.aic` (prints 200000 last).
 
 ## Wave 4: Traits
 
@@ -385,7 +399,7 @@ Notes:
 - **4.2** Default bodies report `E1098` today.
 - **4.4** `impl[T] Wrapper[T]` is a parse error today.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
-- **4.9** Replaces the JSON copy at thread boundaries and keeps the ADR concurrency rule.
+- **4.9** Keeps the ADR concurrency rule. The JSON copy at thread boundaries is already gone (see the 3.1 note); the fallible constructors are left.
 
 4.1, 4.2, 4.3, 4.4 and 4.8 do not depend on Wave 3. They all touch trait resolution in `src/typecheck.rs`, so run at most two at a time.
 

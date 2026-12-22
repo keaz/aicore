@@ -149,7 +149,7 @@ In `src/codegen/`:
 
 ### Runtime ABI and debug mapping
 
-- `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap)
+- `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap); its data is a counted block (see [Heap Memory](#heap-memory-mem-t2-470))
 - Runtime map entry storage applies small-string optimization (SSO) for map string fields:
   - inline threshold: `<= 23` bytes
   - larger strings remain heap-backed
@@ -1018,6 +1018,53 @@ Verifier-focused examples:
 - The memory model is hybrid reference counting: [ADR 0001](adr/0001-memory-model.md). Shared values (`String`, `Bytes`, `Vec`, closures, `Box[T]`, and aggregates containing them) are copied in O(1), changed copy-on-write, and freed when their last copy is gone; last uses transfer ownership without count updates; resource handles stay single-owner with moves and explicit close.
 - Work in MEM-T2 to MEM-T6 and TRAIT-T8 follows the "Consequences for the follow-up issues" section of the ADR; do not introduce Rust-style move errors for shared values.
 
+## Heap Memory (MEM-T2, #470)
+
+User-facing rules: `docs/reference/memory.md`. The module documentation of `src/codegen/generator_memory.rs` states the lowering rules next to the code.
+
+**Blocks.** Every heap block of the runtime has a 16-byte header in front of its data (`AicRtBlock` in `src/codegen/runtime/part01.c`): the reference count, then one word that a `Vec` buffer uses for the number of initialized elements (`meta.committed`) and a type-erased box for its routines (`meta.ops`). A negative count marks static data: a string literal is emitted as `{ i64 -1, i64 0, [L x i8] }`, and retain and release ignore it. Inside the runtime `malloc`, `calloc`, `realloc` and `free` are macros for counted blocks. Memory that libc or another library allocated must go back through `aic_rt_sys_free`. Counts are not atomic.
+
+**Two layers.** They are independent, and a value can need both.
+
+- *Counted layer*: `String`, `Bytes`, `Vec`, closure environments, `dyn` boxes, and drop cells. `type_has_shared` is true for every type that holds one. A *drop cell* is a hidden last field of a type that has a user `Drop` impl and holds no handle: a counted block without data, so that the release glue of the last copy knows to call `drop`.
+- *Resource layer*: handles, futures, and user `Drop` types that hold a handle (`type_needs_explicit_drop`). They have one owner, tracked per local with the static flag `skip_resource_cleanup`. Moves of a `let` initializer are marked by `mark_locals_moved_into`, which checks that the new value can hold the local.
+
+**Ownership of values in generated code.**
+
+- `gen_expr` returns a value that is valid until the innermost `DropScope` ends: borrowed from a place, or an owned temporary registered with `temp_value`.
+- Whoever keeps a value takes it with `own_value`, which hands over a temporary or adds a reference. Never call `own_value` on a new owned value that was not registered: it would add a second reference, which nobody releases.
+- Code that runs conditionally or repeatedly is generated between `open_region` and `close_region`. Coerce the result to the slot's type before `close_region`.
+- A call result is owned by the caller. A function owns its parameters. Runtime functions and `extern "C"` functions borrow their arguments. `&mut self` is a pointer and is not counted.
+- `operand_hazard` marks an operand that is followed by one that can assign to a local: it needs a reference of its own.
+- In an `async fn`, temporaries live in frame slots that are zero unless they own a value, so dropping a suspended frame releases all of them. Clear the slot when the value is handed over.
+- A scope ends with its temporaries (newest first), then its locals in reverse lexical order (resource action, then release).
+
+**Glue.** `memory_glue(kind, ty)` emits `@aic_mem_retain_N`, `@aic_mem_release_N` and `@aic_mem_clone_N` once per type. `clone` is the deep copy for values that cross threads. `elem_ops_operand` gives the runtime the three routines for `Vec` elements, and `box_ops_operand` those for a type-erased box (map values, channel payloads, mutex values, `Arc`).
+
+**`Vec` buffers.** A buffer owns its first `committed` elements, whatever length the values that share it have. `committed` replaces the former frontier table: a value whose length equals it may write the next slot in place. A front-removal view stores its offset in the upper bits of `cap` (`AIC_RT_VEC_CAP_MASK`), so the base buffer can be found for retain and release. `aic_rt_vec_element_mut` makes a buffer unique before an element is changed.
+
+**Adding a runtime function that takes or returns a shared value.**
+
+1. Borrow the arguments. To keep one after the call, copy it or add a reference (`aic_rt_retain`, `aic_rt_vec_retain`, or `aic_rt_box_clone` when another thread can see it).
+2. Return new storage: allocate with `malloc` (the macro) or `aic_rt_string_clone`. Never return a pointer into an argument, a static buffer or memory from libc.
+3. Set every out pointer to `NULL` first (`AIC_RT_CLEAR_OUT(out)`). On failure it must be `NULL` or a valid block, because the generated code releases it either way.
+4. Mark an array that becomes a `Vec` with `aic_rt_vec_adopt(ptr, len)`.
+5. In the lowering, register the result with `temp_value`, or build an `Option`/`Result` with `select_result` or `wrap_option_with_condition`, which take an owned payload. When the result can alias an argument or an element of a container, use `wrap_borrowed_option` or `share_value`. Release or register every out string that is not returned.
+6. A table that stores typed values must release them with `aic_rt_box_release` when the entry is removed, replaced or closed. If nothing can close it, release it in `aic_rt_release_process_values`.
+7. Run a program that uses the function, on its success and failure paths, with `--check-leaks`.
+
+A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot.
+
+**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` holds the leaks that wait for MEM-T3.
+
+**Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
+
+**Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
+
+**Left for MEM-T3 (#471).** Last-use transfer, and handles in fields, payloads, containers, mutexes and closures.
+
+Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_last_copy` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
+
 ## String Ergonomics (SYNTAX-T12, #463)
 
 - Language surface: `String + String`, string ordering, raw (`r"..."`, `r#"..."#`) and multiline (`"""..."""`) literals, interpolation of numbers, `Bool` and `Char`; `std.string` gains `byte_count`, `char_count` and `compare` (`byte_len`/`concat` would clash with `std.bytes` names in modules that import both). Rules: `docs/reference/expressions.md`, `docs/reference/syntax.md`.
@@ -1105,12 +1152,13 @@ Verifier-focused examples:
 - Checker: `check_block` records the type of a `_` symbol (async frames and code generation need it) but adds nothing to the scope. A value whose type later uses would have to fix goes through `finish_pending_discard` and is `E1204` with its own message (not when the value is a local, which reports itself). `check_borrow_block` checks uses of moved locals in the initializer, releases its borrows at once and records no move.
 - Code generation (`src/codegen/generator_discard.rs`): `gen_discard` replaces the slot, scope and move handling of a named `let`.
   - `collect_leaves` finds the expressions that can produce the value (`if`/`match` branches, block tails, `break` values) before generating anything, with the locals each may take the value from (`ValueSource`). The plan lives in `FnCtx::discard`; `gen_expr_with_expected` calls `settle_discard_leaf` right after a leaf is generated, while the scopes around it are open.
-  - A leaf is *kept* when a source's type can hold the value's type (`type_can_hold`: same type, field, enum payload or type argument; a closure or `dyn` value may hold anything), unless it is a struct literal. Otherwise it is new: the droppable locals placed into it are marked moved (`mark_symbol_moved`, applied again after `if`/`match` restore the drop scopes) and the value is dropped at the end of the statement with `emit_drop_action`, the helper `emit_scope_drops_at` uses.
+  - Only what needs an action in the resource layer is settled here; shared values are released by the statement's `DropScope` (see [Heap Memory](#heap-memory-mem-t2-470)).
+  - A leaf is *kept* when a source's type can hold the value's type (`type_can_hold`: same type, field, enum payload or type argument), unless it is a struct literal. A source that is itself a closure or `dyn` value keeps nothing: what a call returns belongs to the caller. Otherwise it is new: the droppable locals placed into it are marked moved (`mark_symbol_moved`, applied again after `if`/`match` restore the drop scopes) and the value is dropped at the end of the statement with `emit_drop_action`, the helper `emit_scope_drops_at` uses.
   - When leaves disagree, each stores an `i1` flag in an entry slot and the drop branches on it.
   - `collect_async_locals_in_block` reserves no frame slot for `_`.
   - `$for_discard_item` drops the item unless the iterator state's type can hold it.
 - REPL: `let _ = expr` evaluates and shows the value without defining a name.
-- Known limits: the result of calling a closure or `dyn` local is always kept, so a new value it returns is not cleaned up; containers (`Result`, `Vec`, tuples) have no cleanup until MEM-T2 (#470); a local moved into a new value on one branch only is not cleaned up on the others, as for a named `let` (#471).
+- Known limits: a container (`Result`, `Vec`, tuple, plain struct) does not close the handles in it, and a handle moved into a new value on one branch only is not closed on the others, as for a named `let` (#471).
 - Verification: parser `underscore_discards_in_let_and_for`, `misplaced_underscores_report_one_error`; formatter `discards_round_trip`; `underscore_discards_check_and_build_alike` in `tests/check_build_parity_tests.rs`; the grammar conformance suite; drop order in `tests/execution_tests.rs` (`exec_let_underscore_drops_a_new_value_at_the_end_of_the_statement`, `exec_let_underscore_drops_once_on_every_branch`, `exec_for_underscore_discards_each_item_before_the_body`, `exec_let_underscore_with_handles_and_futures`); `repl_let_underscore_binds_nothing` in `tests/e7_cli_tests.rs`. Examples: `examples/core/discard_bindings.aic`, `examples/core/discard_bindings_invalid.aic`.
 
 ### Heads, Assignment Indexes, `pub (..)` Fields and the Receiver Comma (SYNTAX-T21, #520)
