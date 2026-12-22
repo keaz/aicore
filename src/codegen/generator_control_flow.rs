@@ -337,7 +337,7 @@ impl<'a> Generator<'a> {
         for (idx, field) in layout.fields.iter().enumerate() {
             let provided_value = provided.get(&field.name).map(|(value, field_span)| {
                 let value = self.widen_integer_field_value(value, &field.ty, *field_span, fctx);
-                (self.own_value(value, fctx), *field_span)
+                (self.own_operand(value, fctx), *field_span)
             });
             let rendered = if let Some((value, field_span)) = provided_value.as_ref() {
                 if value.ty != field.ty {
@@ -508,7 +508,7 @@ impl<'a> Generator<'a> {
         for (idx, field) in layout.fields.iter().enumerate() {
             let provided_value = provided
                 .get(&idx)
-                .map(|(value, field_span)| (self.own_value(value.clone(), fctx), *field_span));
+                .map(|(value, field_span)| (self.own_operand(value.clone(), fctx), *field_span));
             let rendered = if let Some((value, field_span)) = provided_value.as_ref() {
                 if value.ty != field.ty {
                     self.diagnostics.push(Diagnostic::error(

@@ -90,8 +90,10 @@ impl<'a> Generator<'a> {
             builtin_call_arg_types: BTreeMap::new(),
             generic_fn_numeric_params: BTreeMap::new(),
             memory_glue_fns: BTreeMap::new(),
+            null_checked_fns: BTreeSet::new(),
             memory_ops_globals: BTreeMap::new(),
             assigning_exprs: BTreeMap::new(),
+            last_uses: crate::last_use::LastUses::of_program(program),
         }
     }
 
@@ -8373,31 +8375,9 @@ impl<'a> Generator<'a> {
         let env_ty = LType::Struct(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
         let mut env = "undef".to_string();
-        let moved = self
-            .program
-            .ownership
-            .moves
-            .get(&node)
-            .cloned()
-            .unwrap_or_default();
         for (idx, (name, local)) in captures.iter().enumerate() {
             let slot_llvm = llvm_slot_type(&local.ty);
-            let ptr = self.local_ptr(local, fctx);
-            let captured = self.new_temp();
-            fctx.lines.push(format!(
-                "  {captured} = load {slot_llvm}, {slot_llvm}* {ptr}"
-            ));
-            self.track_local(node, local, &captured, fctx);
-            let value = Value {
-                ty: local.ty.clone(),
-                repr: Some(captured),
-            };
-            let value = if moved.contains(std::slice::from_ref(name)) {
-                self.move_out(&value, fctx);
-                self.own_value(value, fctx)
-            } else {
-                self.emit_retain(&value, fctx)
-            };
+            let value = self.capture_local(node, name, local, fctx);
             let captured = slot_repr(&value, &local.ty);
             let next = self.new_temp();
             fctx.lines.push(format!(

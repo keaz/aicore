@@ -1796,7 +1796,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let value = self.own_value(value, fctx);
+        let value = self.own_operand(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_ptr_slot = self.new_temp();
@@ -1933,7 +1933,7 @@ impl<'a> Generator<'a> {
         )?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let elem_llvm = llvm_slot_type(&elem_ty);
@@ -1942,11 +1942,26 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {out_ptr} = bitcast {elem_llvm}* {out_slot} to i8*"
         ));
-        let found = self.new_temp();
+        let index = index_value.repr.as_deref().unwrap_or("0");
+        // A `for` loop takes the first element on every turn.
+        let after_call = (index == "0" && elem_ops == "null").then(|| {
+            self.take_first_uncounted(&elem_llvm, &out_slot, &ptr_slot, &len_slot, &cap_slot, fctx)
+        });
+        let mut found = self.new_temp();
         fctx.lines.push(format!(
-            "  {found} = call i64 @aic_rt_vec_take_at(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {}, i64 {elem_size}, i8* {out_ptr}, i8* {elem_ops})",
-            index_value.repr.as_deref().unwrap_or("0"),
+            "  {found} = call i64 @aic_rt_vec_take_at(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {index}, i64 {elem_size}, i8* {out_ptr}, i8* {elem_ops})"
         ));
+        if let Some((taken_label, done_label)) = after_call {
+            let called = found;
+            found = self.new_temp();
+            fctx.lines.push(format!("  br label %{done_label}"));
+            fctx.lines.push(format!("{done_label}:"));
+            fctx.lines.push(format!(
+                "  {found} = phi i64 [ 1, %{taken_label} ], [ {called}, %{} ]",
+                fctx.current_label
+            ));
+            fctx.current_label = done_label;
+        }
         let has_value = self.new_temp();
         fctx.lines
             .push(format!("  {has_value} = icmp ne i64 {found}, 0"));
@@ -1978,6 +1993,58 @@ impl<'a> Generator<'a> {
             ty: result_ty,
             repr: Some(result),
         })
+    }
+
+    /// What `aic_rt_vec_take_at` does for the first element, without a call,
+    /// for elements that are not counted: the value becomes a view that starts
+    /// one element later. The code that follows runs in the other cases (no
+    /// element, or an offset that does not fit). Returns the labels of the
+    /// block that took the element and of the block where both paths meet.
+    fn take_first_uncounted(
+        &mut self,
+        elem_llvm: &str,
+        out_slot: &str,
+        ptr_slot: &str,
+        len_slot: &str,
+        cap_slot: &str,
+        fctx: &mut FnCtx,
+    ) -> (String, String) {
+        use generator_memory::{VEC_CAPACITY_BITS, VEC_MAX_OFFSET};
+        let taken_label = self.new_label("take_first");
+        let call_label = self.new_label("take_call");
+        let done_label = self.new_label("take_done");
+        let [len, cap, offset, fits, has_items, inline] = [(); 6].map(|()| self.new_temp());
+        let [ptr, first, item, next_first, next_ptr, next_len, next_cap] =
+            [(); 7].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {len} = load i64, i64* {len_slot}"),
+            format!("  {cap} = load i64, i64* {cap_slot}"),
+            format!("  {offset} = lshr i64 {cap}, {VEC_CAPACITY_BITS}"),
+            format!("  {fits} = icmp ult i64 {offset}, {VEC_MAX_OFFSET}"),
+            format!("  {has_items} = icmp sgt i64 {len}, 0"),
+            format!("  {inline} = and i1 {fits}, {has_items}"),
+            format!("  br i1 {inline}, label %{taken_label}, label %{call_label}"),
+            format!("{taken_label}:"),
+            format!("  {ptr} = load i8*, i8** {ptr_slot}"),
+            format!("  {first} = bitcast i8* {ptr} to {elem_llvm}*"),
+            format!("  {item} = load {elem_llvm}, {elem_llvm}* {first}"),
+            format!("  store {elem_llvm} {item}, {elem_llvm}* {out_slot}"),
+            format!("  {next_first} = getelementptr {elem_llvm}, {elem_llvm}* {first}, i64 1"),
+            format!("  {next_ptr} = bitcast {elem_llvm}* {next_first} to i8*"),
+            format!("  store i8* {next_ptr}, i8** {ptr_slot}"),
+            format!("  {next_len} = sub i64 {len}, 1"),
+            format!("  store i64 {next_len}, i64* {len_slot}"),
+            // One more element to skip, and one less after it.
+            format!(
+                "  {next_cap} = add i64 {cap}, {}",
+                (1_i64 << VEC_CAPACITY_BITS) - 1
+            ),
+            format!("  store i64 {next_cap}, i64* {cap_slot}"),
+            format!("  br label %{done_label}"),
+            format!("{call_label}:"),
+        ]);
+        fctx.current_label = call_label;
+        (taken_label, done_label)
     }
 
     pub(super) fn gen_vec_first_call(
@@ -2132,10 +2199,10 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let value = self.own_value(value, fctx);
+        let value = self.own_operand(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2166,7 +2233,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "pop", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2223,12 +2290,12 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let value = self.own_value(value, fctx);
+        let value = self.own_operand(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         // `set` returns a new Vec; the runtime copies a buffer that other
         // values share, so they keep their contents.
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _updated = self.new_temp();
@@ -2292,10 +2359,10 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let value = self.own_value(value, fctx);
+        let value = self.own_operand(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2343,7 +2410,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "remove_at", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2495,7 +2562,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "reverse", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2602,8 +2669,8 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let right = self.own_value(right, fctx);
-        let left = self.own_value(left, fctx);
+        let right = self.own_operand(right, fctx);
+        let left = self.own_operand(left, fctx);
         let (right_ptr, right_len, right_cap) =
             self.vec_ptr_len_cap_i8(&right, args[1].span, fctx)?;
         let (ptr_slot, len_slot, cap_slot) =
@@ -2645,7 +2712,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "clear", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         fctx.lines.push(format!(
@@ -2685,7 +2752,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "reserve", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2722,7 +2789,7 @@ impl<'a> Generator<'a> {
             self.vec_element_info(&vec_value.ty, "shrink_to_fit", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let vec_value = self.own_value(vec_value, fctx);
+        let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();

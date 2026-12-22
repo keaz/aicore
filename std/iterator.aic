@@ -812,7 +812,18 @@ impl Iterator[LazyIter[T, S], T] {
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
     fn next[T, S](self: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
-        lazy_next(self)
+        // Like `lazy_next(self)`, which would get a copy of the whole iterator:
+        // a closure is not handed over at its last use. The state is, so a
+        // `for` loop over a `Vec` takes the items out of it without counting.
+        let step_fn = self.next_fn;
+        let step = step_fn(self.state);
+        IterStep {
+            item: step.item,
+            iter: LazyIter {
+                state: step.iter,
+                next_fn: step_fn,
+            },
+        }
     }
 }
 

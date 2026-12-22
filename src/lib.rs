@@ -26,6 +26,7 @@ pub mod impact;
 pub mod intrinsic_verifier;
 pub mod ir;
 pub mod ir_builder;
+pub mod last_use;
 pub mod lexer;
 pub mod lsp;
 pub mod machine_paths;

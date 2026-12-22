@@ -31,13 +31,23 @@
 //!   pass recorded no move, the keeper gets an alias. The generator knows the
 //!   place of every value that holds a handle (see [`ValuePlace`]).
 //!
+//! The last use of a shared value takes it out of its place in the same way
+//! (ADR 0001, rule 4): the keeper gets the reference of the local instead of a
+//! new one. `last_use.rs` finds the last uses. A value that may run a `drop`
+//! method when it is released is left out, because `drop` has to run at the end
+//! of the local's scope (see [`Generator::type_is_transferable`]).
+//!
 //! In an `async` function temporaries live in the frame, because a register
 //! does not survive a suspension. A frame slot is zero unless it owns a value,
 //! and releasing a zeroed value does nothing, so dropping a suspended frame
 //! can release all of them.
 
 use super::*;
+use crate::last_use::LastUse;
 use crate::ownership::MovedParts;
+
+/// The parameter that points to the caller's value in a `&mut self` method.
+const BY_REF_RECEIVER: &str = "%arg0";
 
 const ELEM_OPS_TYPE: &str = "{ void (i8*)*, void (i8*)*, void (i8*, i8*)* }";
 const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
@@ -49,12 +59,22 @@ const DYN_VALUE_DATA_INDEX: usize = 0;
 /// the frame of a future.
 const ASYNC_VALUE_DROP_INDEX: usize = 2;
 
+/// The number of low bits of a `Vec`'s `cap` word that hold the capacity
+/// (`AIC_RT_VEC_CAP_BITS` in the runtime). The others count the elements of the
+/// buffer before the first one of the value.
+pub(super) const VEC_CAPACITY_BITS: u32 = 40;
+
 /// The bits of a `Vec`'s `cap` word that hold the capacity
 /// (`AIC_RT_VEC_CAP_MASK` in the runtime).
-pub(super) const VEC_CAPACITY_MASK: i64 = (1 << 40) - 1;
+pub(super) const VEC_CAPACITY_MASK: i64 = (1 << VEC_CAPACITY_BITS) - 1;
+
+/// The largest number of elements a `Vec` value can skip
+/// (`AIC_RT_VEC_MAX_OFFSET` in the runtime).
+pub(super) const VEC_MAX_OFFSET: i64 = (1 << 22) - 1;
 
 /// The bit that marks a handle as a second reference to a resource that
-/// something else owns (`AIC_RT_HANDLE_ALIAS` in the runtime).
+/// something else owns. The runtime never gives out an id with this bit, and
+/// generated code removes it before it passes an id on.
 const HANDLE_ALIAS_BIT: i64 = 1 << 62;
 
 /// An owned temporary of a [`DropScope`].
@@ -67,15 +87,20 @@ pub(super) struct TempSlot {
     pub(super) slot: Option<String>,
 }
 
-/// Where a value that holds a handle was read from, and what moves out of
-/// there when something keeps the value.
+/// Where a value was read from, and what moves out of there when something
+/// keeps the value. Known for values that hold a handle and for last uses.
 #[derive(Debug, Clone)]
 pub(super) struct ValuePlace {
     root: Local,
     /// LLVM field indices from the root to the value.
     path: Vec<usize>,
-    /// The parts of the value that move; the empty path is the whole value.
+    /// The parts of the value that move, for a value that holds a handle; the
+    /// empty path is the whole value.
     moved: MovedParts,
+    /// Set when this is the last use of the value.
+    last_use: Option<LastUse>,
+    /// Whether the last use of a part of the value may take that part.
+    can_transfer: bool,
 }
 
 /// Memory-management state of the function being generated.
@@ -84,7 +109,7 @@ pub(super) struct MemCtx {
     /// An operand evaluated later can assign to a local, so a value read from
     /// a local now needs a reference of its own.
     pub(super) operand_hazard: bool,
-    /// The place of each value that holds a handle, by register.
+    /// The places of values, by register.
     places: BTreeMap<String, ValuePlace>,
     /// Pointers to the locals whose whole value certainly moved away here, so
     /// that no code is needed to release them.
@@ -222,6 +247,47 @@ impl<'a> Generator<'a> {
                 .iter()
                 .filter_map(|variant| variant.payload.as_ref())
                 .any(|payload| self.type_holds_handle_at(payload, span, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// Whether the last use of a value of `ty` may hand it over: releasing it
+    /// runs no `drop` method and closes no handle, so that nobody can tell when
+    /// it is released. A closure or a `dyn` value can hold anything. One that a
+    /// `for` loop steps through goes from one hidden local to the next, and is
+    /// released when the loop ends either way.
+    fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
+        !self.release_is_visible(ty, of_for_loop, &mut BTreeSet::new())
+    }
+
+    fn release_is_visible(
+        &mut self,
+        ty: &LType,
+        of_for_loop: bool,
+        seen: &mut BTreeSet<String>,
+    ) -> bool {
+        if drop_cell_index(ty).is_some() || handle_leaf(ty).is_some() {
+            return true;
+        }
+        match ty {
+            LType::Fn(_) | LType::DynTrait(_) => !of_for_loop,
+            LType::Async(_) => true,
+            // A type can only contain itself through a `Vec`, `Fn` or `dyn`.
+            LType::Struct(layout) if is_vec_type(ty) => {
+                seen.insert(layout.repr.clone())
+                    && self
+                        .vec_element_type(&layout.repr, no_span())
+                        .is_some_and(|elem| self.release_is_visible(&elem, of_for_loop, seen))
+            }
+            LType::Struct(layout) => layout
+                .fields
+                .iter()
+                .any(|field| self.release_is_visible(&field.ty, of_for_loop, seen)),
+            LType::Enum(layout) => layout
+                .variants
+                .iter()
+                .filter_map(|variant| variant.payload.as_ref())
+                .any(|payload| self.release_is_visible(payload, of_for_loop, seen)),
             _ => false,
         }
     }
@@ -374,22 +440,34 @@ impl<'a> Generator<'a> {
         type_erased: bool,
         lines: &mut Vec<String>,
     ) {
-        match (kind, type_erased) {
-            (GlueKind::Retain, _) => {
-                self.declare_runtime("declare void @aic_rt_retain(i8*)");
-                lines.push(format!("  call void @aic_rt_retain(i8* {ptr})"));
-            }
-            (_, true) => {
-                self.declare_runtime("declare void @aic_rt_box_release(i8*)");
-                lines.push(format!("  call void @aic_rt_box_release(i8* {ptr})"));
-            }
-            (_, false) => {
-                self.declare_runtime("declare void @aic_rt_release(i8*, void (i8*)*)");
-                lines.push(format!(
-                    "  call void @aic_rt_release(i8* {ptr}, void (i8*)* null)"
-                ));
-            }
+        let (name, decl, call) = match (kind, type_erased) {
+            (GlueKind::Retain, _) => (
+                "aic_mem_retain",
+                "declare void @aic_rt_retain(i8*)",
+                "call void @aic_rt_retain(i8* %ptr)",
+            ),
+            (_, true) => (
+                "aic_mem_release_box",
+                "declare void @aic_rt_box_release(i8*)",
+                "call void @aic_rt_box_release(i8* %ptr)",
+            ),
+            (_, false) => (
+                "aic_mem_release",
+                "declare void @aic_rt_release(i8*, void (i8*)*)",
+                "call void @aic_rt_release(i8* %ptr, void (i8*)* null)",
+            ),
+        };
+        if self.null_checked_fns.insert(name) {
+            self.declare_runtime(decl);
+            let mut body = vec![
+                format!("define internal void @{name}(i8* %ptr) {{"),
+                "entry:".to_string(),
+            ];
+            push_unless_null("%ptr", call, &mut body);
+            body.extend(["  ret void".to_string(), "}".to_string()]);
+            self.deferred_fn_defs.push(body);
         }
+        lines.push(format!("  call void @{name}(i8* {ptr})"));
     }
 
     /// The function that retains, releases or deep-copies a value of `ty`,
@@ -739,14 +817,14 @@ impl<'a> Generator<'a> {
         let (size, ops) = self.vec_elem_size_and_ops(&layout.repr);
         if kind == GlueKind::Retain {
             self.declare_runtime("declare void @aic_rt_vec_retain(i8*, i64, i64)");
-            lines.push(format!(
-                "  call void @aic_rt_vec_retain(i8* {ptr}, i64 {cap}, i64 {size})"
-            ));
+            let call = format!("call void @aic_rt_vec_retain(i8* {ptr}, i64 {cap}, i64 {size})");
+            push_unless_null(&ptr, &call, lines);
         } else {
             self.declare_runtime("declare void @aic_rt_vec_release(i8*, i64, i64, i8*)");
-            lines.push(format!(
-                "  call void @aic_rt_vec_release(i8* {ptr}, i64 {cap}, i64 {size}, i8* {ops})"
-            ));
+            let call = format!(
+                "call void @aic_rt_vec_release(i8* {ptr}, i64 {cap}, i64 {size}, i8* {ops})"
+            );
+            push_unless_null(&ptr, &call, lines);
         }
     }
 
@@ -1188,6 +1266,8 @@ impl<'a> Generator<'a> {
                     // Nobody else owns a temporary, so whoever keeps a part
                     // of it takes that part.
                     moved: MovedParts::from([Vec::new()]),
+                    last_use: None,
+                    can_transfer: false,
                 },
             );
         }
@@ -1207,9 +1287,24 @@ impl<'a> Generator<'a> {
     }
 
     /// The value for whoever keeps it: the temporary itself when the innermost
-    /// scope owns it, what moves out of its place when it holds a handle, and
-    /// a copy with references of its own otherwise.
+    /// scope owns it, what moves out of its place when it holds a handle or is
+    /// used for the last time, and a copy with references of its own otherwise.
     pub(super) fn own_value(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
+        self.own_value_at(value, false, fctx)
+    }
+
+    /// Like `own_value`, for an operand of an expression whose other operands
+    /// are all evaluated.
+    pub(super) fn own_operand(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
+        self.own_value_at(value, true, fctx)
+    }
+
+    fn own_value_at(
+        &mut self,
+        value: Value,
+        operands_are_evaluated: bool,
+        fctx: &mut FnCtx,
+    ) -> Value {
         let Some(repr) = value.repr.clone() else {
             return value;
         };
@@ -1233,18 +1328,33 @@ impl<'a> Generator<'a> {
                 None => value,
             };
         }
-        let moved_from = fctx
-            .mem
-            .places
-            .get(&repr)
-            .filter(|place| !place.moved.is_empty())
-            .cloned();
-        match moved_from {
-            Some(place) if self.type_holds_handle(&value.ty, no_span()) => {
-                self.take_from_place(value, &place, fctx)
+        let Some(place) = fctx.mem.places.get(&repr).cloned() else {
+            return self.emit_retain(&value, fctx);
+        };
+        if self.type_holds_handle(&value.ty, no_span()) {
+            if place.moved.is_empty() {
+                return self.emit_retain(&value, fctx);
             }
-            _ => self.emit_retain(&value, fctx),
+            return self.take_from_place(value, &place, fctx);
         }
+        let takes = place.last_use.is_some_and(|last_use| {
+            (operands_are_evaluated || !last_use.after_operands)
+                && self.type_is_transferable(&value.ty, last_use.of_for_loop)
+        });
+        if !takes {
+            return self.emit_retain(&value, fctx);
+        }
+        // The value is still valid here, but its place is empty.
+        fctx.mem.places.remove(&repr);
+        self.take_place(&place, &value.ty, fctx)
+    }
+
+    /// Takes the whole value out of `place`.
+    fn take_place(&mut self, place: &ValuePlace, ty: &LType, fctx: &mut FnCtx) -> Value {
+        let ptr = self.place_ptr(place, fctx);
+        let taken = self.take_slot(&ptr, ty, fctx);
+        self.note_moved(place, fctx);
+        taken
     }
 
     /// Loads the value in a slot that owns it and leaves zero there.
@@ -1271,10 +1381,7 @@ impl<'a> Generator<'a> {
     /// rest.
     fn take_from_place(&mut self, value: Value, place: &ValuePlace, fctx: &mut FnCtx) -> Value {
         if place.moved.contains(&Vec::new()) {
-            let ptr = self.place_ptr(place, fctx);
-            let taken = self.take_slot(&ptr, &value.ty, fctx);
-            self.note_moved(place, fctx);
-            return taken;
+            return self.take_place(place, &value.ty, fctx);
         }
         let llvm_ty = llvm_type(&value.ty);
         let mut rest = coerce_repr(&value, &value.ty);
@@ -1359,17 +1466,75 @@ impl<'a> Generator<'a> {
         repr: &str,
         fctx: &mut FnCtx,
     ) {
-        if self.type_holds_handle(&local.ty, no_span()) {
-            let moved = self.moved_parts(node);
-            fctx.mem.places.insert(
-                repr.to_string(),
-                ValuePlace {
-                    root: local.clone(),
-                    path: Vec::new(),
-                    moved,
-                },
-            );
+        let last_use = self.last_uses.of_expr(node);
+        let starts_last_use = last_use.is_some() || self.last_uses.starts_at(node);
+        let can_transfer = starts_last_use && Self::owns_slot(local, fctx);
+        let holds_handle = self.type_holds_handle(&local.ty, no_span());
+        if !can_transfer && !holds_handle {
+            return;
         }
+        fctx.mem.places.insert(
+            repr.to_string(),
+            ValuePlace {
+                root: local.clone(),
+                path: Vec::new(),
+                moved: self.moved_parts(node),
+                last_use: last_use.filter(|_| can_transfer),
+                can_transfer: can_transfer && drop_cell_index(&local.ty).is_none(),
+            },
+        );
+    }
+
+    /// The value of `local` for the environment of the closure `node`, which
+    /// captures it.
+    pub(super) fn capture_local(
+        &mut self,
+        node: ir::NodeId,
+        name: &str,
+        local: &Local,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let moves = self.moved_parts(node).contains(&vec![name.to_string()]);
+        let takes = if self.type_holds_handle(&local.ty, no_span()) {
+            moves
+        } else {
+            self.last_uses.captures(node, name)
+                && Self::owns_slot(local, fctx)
+                && self.type_is_transferable(&local.ty, false)
+        };
+        if takes {
+            let place = ValuePlace {
+                root: local.clone(),
+                path: Vec::new(),
+                moved: MovedParts::new(),
+                last_use: None,
+                can_transfer: false,
+            };
+            return self.take_place(&place, &local.ty, fctx);
+        }
+        let llvm_ty = llvm_slot_type(&local.ty);
+        let ptr = self.local_ptr(local, fctx);
+        let captured = self.new_temp();
+        fctx.lines
+            .push(format!("  {captured} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        let value = Value {
+            ty: local.ty.clone(),
+            repr: Some(captured),
+        };
+        self.emit_retain(&value, fctx)
+    }
+
+    /// Whether the function may leave the slot of `local` empty. A binding that
+    /// stands for a part of a matched value has no slot of its own.
+    fn owns_slot(local: &Local, fctx: &FnCtx) -> bool {
+        local.ptr == BY_REF_RECEIVER
+            || fctx.drop_scopes.iter().any(|scope| {
+                scope
+                    .locals
+                    .values()
+                    .chain(&scope.bindings)
+                    .any(|slot| slot.ptr == local.ptr)
+            })
     }
 
     fn moved_parts(&self, node: ir::NodeId) -> MovedParts {
@@ -1406,9 +1571,13 @@ impl<'a> Generator<'a> {
             .and_then(|value| fctx.mem.places.get(value));
         if let Some(place) = place {
             let step = part_name(&value.ty, index);
+            let path_end = node.and_then(|node| self.last_uses.of_expr(node));
             let mut part = ValuePlace {
                 root: place.root.clone(),
                 path: place.path.clone(),
+                last_use: place.last_use.or(path_end).filter(|_| place.can_transfer),
+                // `drop` reads the whole value.
+                can_transfer: place.can_transfer && drop_cell_index(ty).is_none(),
                 moved: place
                     .moved
                     .iter()
@@ -1892,7 +2061,7 @@ impl<'a> Generator<'a> {
         {
             self.emit_retain(&value, fctx)
         } else {
-            self.own_value(value, fctx)
+            self.own_operand(value, fctx)
         };
         slot_operand(&value, param)
     }
@@ -2230,6 +2399,18 @@ fn part_at(ty: &LType, path: &[String]) -> Option<(Vec<usize>, LType)> {
         current = part;
     }
     Some((indices, current))
+}
+
+/// Runs `call` unless `ptr` is null, once per function. The check is in generated
+/// code, so that the optimizer can remove the release of a value that moved
+/// away.
+fn push_unless_null(ptr: &str, call: &str, lines: &mut Vec<String>) {
+    lines.push(format!("  %is_null = icmp eq i8* {ptr}, null"));
+    lines.push("  br i1 %is_null, label %return, label %counted".to_string());
+    lines.push("counted:".to_string());
+    lines.push(format!("  {call}"));
+    lines.push("  br label %return".to_string());
+    lines.push("return:".to_string());
 }
 
 /// For type lookups that cannot fail with a diagnostic of their own.

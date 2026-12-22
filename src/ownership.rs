@@ -43,6 +43,9 @@ pub const HANDLE_TYPES: &[&str] = &[
     "TlsStream",
 ];
 
+/// The name of tuples in patterns.
+const TUPLE_PATTERN: &str = "Tuple";
+
 /// The calls a `for` loop turns into: one before the loop, and one for each
 /// round.
 const FOR_ITERATOR: &str = "aic_for_into_iter";
@@ -2371,22 +2374,16 @@ impl<'w, 'a> Walker<'w, 'a> {
                     self.bind_pattern(alternative, flow, ty);
                 }
             }
+            ir::PatternKind::Variant { name, args } if name == TUPLE_PATTERN => {
+                self.bind_elements(args, flow, ty);
+            }
             ir::PatternKind::Variant { name, args } => {
                 let payload = self.analysis.payload_type(ty, name).unwrap_or_default();
                 let step = format!("{}.0", last_segment(name));
                 let part = self.project(flow.clone(), &step, &payload);
-                if let [arg] = args.as_slice() {
-                    self.bind_pattern(arg, &part, &payload);
-                    return;
-                }
-                for (index, arg) in args.iter().enumerate() {
-                    let step = index.to_string();
-                    let arg_ty = self
-                        .analysis
-                        .field_type(&payload, &step)
-                        .unwrap_or_default();
-                    let part = self.project(part.clone(), &step, &arg_ty);
-                    self.bind_pattern(arg, &part, &arg_ty);
+                match args.as_slice() {
+                    [arg] => self.bind_pattern(arg, &part, &payload),
+                    args => self.bind_elements(args, &part, &payload),
                 }
             }
             ir::PatternKind::Struct { fields, .. } => {
@@ -2407,6 +2404,16 @@ impl<'w, 'a> Walker<'w, 'a> {
             | ir::PatternKind::Unit
             | ir::PatternKind::Float(_)
             | ir::PatternKind::Range { .. } => {}
+        }
+    }
+
+    /// Binds the elements of a tuple of type `ty`.
+    fn bind_elements(&mut self, elements: &[ir::Pattern], flow: &Flow, ty: &str) {
+        for (index, element) in elements.iter().enumerate() {
+            let step = index.to_string();
+            let element_ty = self.analysis.field_type(ty, &step).unwrap_or_default();
+            let part = self.project(flow.clone(), &step, &element_ty);
+            self.bind_pattern(element, &part, &element_ty);
         }
     }
 

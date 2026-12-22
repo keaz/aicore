@@ -95,6 +95,7 @@ test:
 test-unit:
 	$(CARGO) test --locked --lib
 	$(CARGO) test --locked --test unit_tests
+	$(CARGO) test --locked --test ownership_tests
 	$(CARGO) test --locked --test repo_hygiene_tests
 	$(CARGO) test --locked --test diagnostic_catalog_tests
 
@@ -105,6 +106,7 @@ test-golden:
 test-exec:
 	$(CARGO) test --locked --test execution_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test memory_management_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e7:
 	$(CARGO) test --locked --test e7_cli_tests

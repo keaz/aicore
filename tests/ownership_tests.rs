@@ -234,6 +234,26 @@ fn moves_follow_control_flow() {
             &["E1277 use of moved value 'o' [m: value moved here, into 'finish']"],
         ),
         (
+            "tuple pattern",
+            "fn main() -> Int { let t = (open(), 1); let n = match t { (m, k) => finish(m) + k }; match t { (m, k) => size_of(m) + n + k } }",
+            &["E1277 use of moved value 't': 't.0' was moved out of it [m: value moved here, into 'finish']"],
+        ),
+        (
+            "payload with two fields",
+            "enum Slot { Two(Int, Map[String, Int]), Empty }\nfn main() -> Int { let s = Two(1, open()); let n = match s { Two(k, m) => finish(m) + k, Empty => 0 }; match s { Two(k, m) => size_of(m) + n + k, Empty => n } }",
+            &["E1277 use of moved value 's': 's.1' was moved out of it [m: value moved here, into 'finish']"],
+        ),
+        (
+            "struct pattern",
+            "fn main() -> Int { let h = Holder { m: open(), n: 1 }; let k = match h { Holder { m, n } => finish(m) + n }; k + size_of(h.m) }",
+            &["E1277 use of moved value 'h.m' [m: value moved here, into 'finish']"],
+        ),
+        (
+            "destructuring `let`",
+            "fn main() -> Int { let t = (open(), open()); let (a, b) = t; finish(a) + size_of(b) + size_of(t.1) }",
+            &["E1277 use of moved value 't.1'"],
+        ),
+        (
             "pattern binding that only looks",
             "fn main() -> Int { let o = Some(open()); let n = match o { Some(m) => size_of(m), None => 0 }; match o { Some(m) => size_of(m) + n, None => n } }",
             &[],

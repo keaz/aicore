@@ -1,0 +1,649 @@
+//! Cleanup of resource handles and last-use transfer at run time (MEM-T3, #471).
+//!
+//! `Res` holds a map and prints when it is closed, so the expected output of
+//! each program states what is closed, how often and in which order. Programs
+//! run under `aic run --check-leaks`: handles that are open at exit, leaked
+//! blocks, double releases and uses after a release fail the test.
+//!
+//! The compile-time side, which moves are errors, is in `ownership_tests.rs`.
+
+use std::process::Command;
+
+use tempfile::tempdir;
+
+/// `look` and `rename` only use their argument. `take` keeps it in a vector,
+/// so it owns the argument and closes it when it returns.
+const PRELUDE: &str = r#"
+import std.bytes;
+import std.concurrent;
+import std.deque;
+import std.http_server;
+import std.io;
+import std.map;
+import std.net;
+import std.set;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Res { name: String, m: Map[Int, Int] }
+impl Drop[Res] {
+    fn drop(self: Res) -> () effects { io } { println_str(f"close {self.name}"); }
+}
+struct Pair { a: Res, b: Res }
+
+fn open(name: String) -> Res { Res { name: name, m: map.new_map() } }
+fn look(r: Res) -> () effects { io } capabilities { io } {
+    println_str(f"look {r.name} {map.size(r.m)}");
+}
+fn rename(r: Res) -> () effects { io } capabilities { io } {
+    let same = r;
+    println_str(f"rename {same.name}");
+}
+fn take(r: Res) -> () effects { io } capabilities { io } {
+    let held = vec.vec_of(r);
+    println_str(f"take {held.len}");
+}
+fn pass(r: Res) -> Res { r }
+fn check(fails: Bool) -> Result[Int, String] { if fails { Err("failed") } else { Ok(1) } }
+fn say(result: Result[Int, String]) -> () effects { io } capabilities { io } {
+    match result { Ok(n) => println_str(f"ok {n}"), Err(e) => println_str(e) }
+}
+"#;
+
+fn assert_output(source: &str, expected: &str) {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .arg("--check-leaks")
+        .env("AIC_LEAK_TRACE", "1")
+        .output()
+        .expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected: Vec<&str> = expected.split(';').map(str::trim).collect();
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+}
+
+#[test]
+fn locals_and_unused_results_close_once() {
+    assert_output(
+        r#"
+fn main() -> Int effects { io } capabilities { io } {
+    let a = open("a");
+    let b = open("b");
+    look(a);
+    rename(b);
+    let c = pass(open("c"));
+    let d = c;
+    look(d);
+    open("statement");
+    let _ = open("discarded");
+    let e = open("first e");
+    let e = open("second e");
+    { let e = open("inner e"); look(e); };
+    let f = { let kept = open("f"); let gone = open("g"); kept };
+    println_str("end");
+    0
+}
+"#,
+        "look a 0; rename b; look c 0; close statement; close discarded; look inner e 0; \
+         close inner e; close g; end; close f; close second e; close first e; close c; \
+         close b; close a",
+    );
+}
+
+#[test]
+fn a_call_closes_what_it_takes_and_nothing_else() {
+    assert_output(
+        r#"
+fn both(a: Res, n: Int, b: Res) -> Int effects { io } capabilities { io } { take(b); look(a); n }
+fn call(fails: Bool) -> Result[Int, String] effects { io } capabilities { io } {
+    Ok(both(open("a"), check(fails)?, open("b")))
+}
+fn part(fails: Bool) -> Result[Res, String] { if fails { Err("no part") } else { Ok(open("p2")) } }
+fn build(fails: Bool) -> Result[Pair, String] { Ok(Pair { a: open("p1"), b: part(fails)? }) }
+fn choose(p: Pair, first: Bool) -> Res { if first { p.a } else { p.b } }
+fn id[T](x: T) -> T { x }
+fn down(n: Int, r: Res) -> Res { if n == 0 { r } else { down(n - 1, r) } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    say(call(true));
+    say(call(false));
+    match build(true) { Ok(p) => look(p.a), Err(e) => println_str(e) };
+    match build(false) { Ok(p) => take(p.b), Err(e) => println_str(e) };
+    let chosen = choose(Pair { a: open("c1"), b: open("c2") }, false);
+    look(id(id(open("generic"))));
+    look(Pair { a: open("f1"), b: open("f2") }.b);
+    take(Pair { a: open("g1"), b: open("g2") }.b);
+    let deep = down(5, open("recursive"));
+    println_str("end");
+    0
+}
+"#,
+        "close a; failed; take 1; close b; look a 0; close a; ok 1; \
+         close p1; no part; take 1; close p2; close p1; close c1; \
+         look generic 0; close generic; look f2 0; close f2; close f1; \
+         take 1; close g2; close g1; end; close recursive; close c2",
+    );
+}
+
+#[test]
+fn a_handle_moved_on_one_branch_closes_on_the_others() {
+    assert_output(
+        r#"
+fn branch(moves: Bool) -> () effects { io } capabilities { io } {
+    let r = open("r");
+    let s = open("s");
+    if moves { take(r); } else { look(r); };
+    println_str("joined");
+}
+fn arms(n: Int) -> () effects { io } capabilities { io } {
+    let p = Pair { a: open("pa"), b: open("pb") };
+    match n { 0 => take(p.a), 1 => take(p.b), _ => () };
+    println_str("matched");
+}
+fn guarded(o: Option[Int]) -> () effects { io } capabilities { io } {
+    let r = open("g");
+    match o { Some(v) if v > 5 => take(r), Some(_) => look(r), None => () };
+    println_str("guarded");
+}
+fn nested(a: Bool, b: Bool) -> () effects { io } capabilities { io } {
+    let r = open("n");
+    if a { if b { take(r); } else { () }; } else { let keep = r; look(keep); };
+    println_str("nested");
+}
+fn value(first: Bool) -> Res {
+    let x = open("x");
+    let y = open("y");
+    if first { x } else { y }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    branch(true); branch(false);
+    arms(0); arms(1); arms(2);
+    guarded(Some(9)); guarded(Some(1)); guarded(None());
+    nested(true, true); nested(true, false); nested(false, true);
+    look(value(true));
+    take(value(false));
+    0
+}
+"#,
+        "take 1; close r; joined; close s; look r 0; joined; close s; close r; \
+         take 1; close pa; matched; close pb; take 1; close pb; matched; close pa; \
+         matched; close pa; close pb; take 1; close g; guarded; look g 0; guarded; close g; \
+         guarded; close g; take 1; close n; nested; nested; close n; look n 0; close n; nested; \
+         close y; look x 0; close x; close x; take 1; close y",
+    );
+}
+
+#[test]
+fn early_exits_close_what_is_still_owned() {
+    assert_output(
+        r#"
+fn question(fails: Bool) -> Result[Int, String] effects { io } capabilities { io } {
+    let r = open("q1");
+    let s = open("q2");
+    take(s);
+    let n = check(fails)?;
+    take(r);
+    Ok(n)
+}
+fn returns(early: Bool) -> Int effects { io } capabilities { io } {
+    let r = open("r");
+    if early { return 1; } else { () };
+    take(r);
+    println_str("late");
+    2
+}
+fn unwrap(fails: Bool) -> Result[Res, String] {
+    let outer = open("outer");
+    let inner = (if fails { Err("bad") } else { Ok(open("inner")) })?;
+    Ok(inner)
+}
+fn main() -> Int effects { io } capabilities { io } {
+    say(question(true)); say(question(false));
+    print_int(returns(true)); print_int(returns(false));
+    match unwrap(true) { Ok(r) => look(r), Err(e) => println_str(e) };
+    match unwrap(false) { Ok(r) => look(r), Err(e) => println_str(e) };
+    0
+}
+"#,
+        "take 1; close q2; close q1; failed; take 1; close q2; take 1; close q1; ok 1; \
+         close r; 1; take 1; close r; late; 2; close outer; bad; close outer; look inner 0; \
+         close inner",
+    );
+}
+
+#[test]
+fn loops_close_the_handles_of_every_round() {
+    assert_output(
+        r#"
+fn refill(n: Int) -> () effects { io } capabilities { io } {
+    let mut r = open("l0");
+    let mut i = 0;
+    while i < n {
+        i = i + 1;
+        if i == 2 { continue; } else { () };
+        take(r);
+        r = open(f"l{i}");
+    };
+    println_str("refilled");
+}
+fn leave(moves: Bool) -> () effects { io } capabilities { io } {
+    let r = open("b");
+    while true {
+        if moves { take(r); break; } else { () };
+        break;
+    };
+    println_str("left");
+}
+fn main() -> Int effects { io } capabilities { io } {
+    refill(0); refill(3);
+    leave(true); leave(false);
+    let mut round = 0;
+    let mut current = open("c0");
+    loop {
+        round = round + 1;
+        current = open(f"c{round}");
+        let own = open(f"t{round}");
+        if round == 2 { break; } else { () };
+    };
+    look(current);
+    let result = loop { let kept = open("kept"); let gone = open("gone"); break kept; };
+    'outer: while true {
+        let o = open("o");
+        while true { let n = open("n"); break 'outer; };
+    };
+    let v = [open("v0"), open("v1"), open("v2"), open("v3")];
+    for r in v {
+        if r.name == "v1" { continue; } else { () };
+        if r.name == "v2" { break; } else { () };
+        look(r);
+    };
+    println_str("end");
+    0
+}
+"#,
+        "refilled; close l0; take 1; close l0; take 1; close l1; refilled; close l3; \
+         take 1; close b; left; left; close b; \
+         close c0; close t1; close c1; close t2; look c2 0; close gone; close n; close o; \
+         look v0 0; close v0; close v1; close v2; close v3; end; close kept; close c2",
+    );
+}
+
+#[test]
+fn parts_of_a_value_close_with_their_new_owner() {
+    assert_output(
+        r#"
+struct Deep { p: Pair, o: Option[Res] }
+enum Slot { Held(Res), Two(Res, Int), Empty }
+fn main() -> Int effects { io } capabilities { io } {
+    let p = Pair { a: open("pa"), b: open("pb") };
+    take(p.a);
+    look(p.b);
+    let t = (open("t0"), open("t1"));
+    take(t.1);
+    let (u0, u1) = (open("u0"), open("u1"));
+    let o: Option[Res] = Some(open("option"));
+    let e = Held(open("held"));
+    let w = Two(open("two"), 3);
+    let r: Result[Res, Res] = Err(open("error"));
+    match w { Two(r, n) => { print_int(n); take(r); }, _ => () };
+    match e { Held(r) => look(r), Two(r, _) => take(r), Empty => () };
+    match o { Some(r) => take(r), None => () };
+    match r { Ok(r) => take(r), Err(r) => look(r) };
+    let d = Deep { p: Pair { a: open("da"), b: open("db") }, o: Some(open("do")) };
+    match d.o { Some(r) => look(r), None => () };
+    take(d.p.b);
+    println_str("end");
+    0
+}
+"#,
+        "take 1; close pa; look pb 0; take 1; close t1; 3; take 1; close two; look held 0; \
+         take 1; close option; look error 0; look do 0; take 1; close db; end; close da; \
+         close do; close error; close held; close u1; close u0; close t0; close pb",
+    );
+}
+
+#[test]
+fn assignments_and_mutable_methods_close_what_they_replace() {
+    assert_output(
+        r#"
+struct Slot { r: Res, n: Int }
+struct Pool { items: Vec[Res], spare: Option[Res] }
+impl Pool {
+    fn add(&mut self, r: Res) -> () { self.items = vec.push(self.items, r); }
+    fn set_spare(&mut self, r: Res) -> () { self.spare = Some(r); }
+    fn count(self) -> Int { self.items.len }
+    fn drain(self) -> Vec[Res] { self.items }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let mut s = Slot { r: open("s0"), n: 1 };
+    s.r = open("s1");
+    println_str("assigned");
+    s.n = s.n + 1;
+    take(s.r);
+    s.r = open("s2");
+    let moved = s;
+    look(moved.r);
+    let mut p = Pool { items: vec.new_vec(), spare: None() };
+    p.add(open("p1"));
+    p.add(open("p2"));
+    p.set_spare(open("spare1"));
+    p.set_spare(open("spare2"));
+    print_int(p.count());
+    let items = p.drain();
+    print_int(items.len);
+    println_str("end");
+    0
+}
+"#,
+        "close s0; assigned; take 1; close s1; look s2 0; close spare1; 2; 2; end; \
+         close p1; close p2; close spare2; close s2",
+    );
+}
+
+#[test]
+fn vectors_and_deques_own_their_elements() {
+    assert_output(
+        r#"
+fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [open("a"), open("b"), open("c")];
+    match vec.get(v, 1) { Some(r) => look(r), None => () };
+    println_str("set");
+    v = vec.set(v, 1, open("B"));
+    v[0] = open("A");
+    println_str("pop");
+    v = vec.pop(v);
+    println_str("insert");
+    v = vec.insert(v, 0, open("z"));
+    v = vec.remove_at(v, 1);
+    v = vec.reverse(v);
+    let w = vec.append(v, vec.vec_of(open("w")));
+    for r in w { look(r); };
+    println_str("deque");
+    let mut d: Deque[Res] = deque.new_deque();
+    d = deque.push_back(d, open("d1"));
+    d = deque.push_back(d, open("d2"));
+    d = deque.push_front(d, open("d0"));
+    let (first, rest) = deque.pop_front(d);
+    match first { Some(r) => take(r), None => () };
+    let (last, others) = deque.pop_back(rest);
+    println_str("end");
+    0
+}
+"#,
+        "look b 0; set; close b; close a; pop; close c; insert; close A; look B 0; close B; \
+         look z 0; close z; look w 0; close w; deque; take 1; close d0; end; close d1; close d2",
+    );
+}
+
+#[test]
+fn closures_and_trait_objects_own_what_they_hold() {
+    assert_output(
+        r#"
+trait Shape { fn area(self: Self) -> Int; }
+struct Square { r: Res, n: Int }
+impl Shape[Square] { fn area(self: Square) -> Int { self.n + map.size(self.r.m) } }
+fn call(f: Fn() -> Int) -> Int { f() }
+fn sum(shapes: Vec[dyn Shape]) -> Int {
+    let mut total = 0;
+    for s in shapes { total = total + s.area(); };
+    total
+}
+fn counter(r: Res) -> Fn() -> Int { || -> Int { map.size(r.m) + 1 } }
+fn main() -> Int effects { io } capabilities { io } {
+    let a = open("a");
+    let f = || -> Int { map.size(a.m) };
+    let g = f;
+    print_int(f() + call(f) + g());
+    if true {
+        let b = open("b");
+        let h = || -> Int { map.size(b.m) + 1 };
+        print_int(call(h));
+    } else { () };
+    print_int(counter(open("returned"))());
+    let first: dyn Shape = Square { r: open("d1"), n: 4 };
+    print_int(first.area());
+    let shapes: Vec[dyn Shape] = vec.push(vec.vec_of(first), Square { r: open("d2"), n: 5 });
+    print_int(sum(shapes));
+    println_str("end");
+    0
+}
+"#,
+        "0; 1; close b; 1; close returned; 4; 9; end; close d2; close d1; close a",
+    );
+}
+
+#[test]
+fn async_frames_close_what_they_own() {
+    assert_output(
+        r#"
+async fn small(n: Int) -> Int { n + 1 }
+async fn work(r: Res, n: Int) -> Int effects { io } capabilities { io } {
+    look(r);
+    let extra = open(f"extra{n}");
+    let v = await small(n);
+    println_str("resumed");
+    take(extra);
+    v
+}
+async fn give(r: Res) -> Res { await small(1); r }
+async fn branch(moves: Bool) -> Int effects { io } capabilities { io } {
+    let r = open("r");
+    if moves { take(r); } else { () };
+    let n = await small(2);
+    println_str("after");
+    n
+}
+async fn main() -> Int effects { io } capabilities { io } {
+    print_int(await work(open("w1"), 1));
+    let never_awaited = work(open("w2"), 2);
+    let given = await give(open("given"));
+    look(given);
+    print_int(await branch(true));
+    print_int(await branch(false));
+    let future = work(open("w3"), 3);
+    let moved = future;
+    print_int(await moved);
+    println_str("end");
+    0
+}
+"#,
+        "look w1 0; resumed; take 1; close extra1; close w1; 2; look given 0; take 1; close r; \
+         after; 3; after; close r; 3; look w3 0; resumed; take 1; close extra3; close w3; 4; \
+         end; close given; close w2",
+    );
+}
+
+#[test]
+fn concurrency_values_close_with_their_last_owner() {
+    // The `Arc` ends with its second owner. Nothing owns a mutex or a
+    // reader-writer lock, so what they hold is closed when the process ends.
+    assert_output(
+        r#"
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let shared = arc_new(open("arc"));
+    let second = arc_clone(shared);
+    match arc_get(second) { Ok(r) => look(r), Err(_) => println_str("no arc") };
+    let guarded = new_mutex(open("m1"));
+    match lock(guarded) {
+        Ok(guard) => { look(guard_value(guard)); unlock_guard(guard_set(guard, open("m2"))); },
+        Err(_) => println_str("no lock"),
+    };
+    println_str("unlocked");
+    let rw = new_rwlock(open("rw"));
+    match read_lock(rw) { Ok(r) => look(r), Err(_) => println_str("no read") };
+    let (tx, rx): (Sender[Res], Receiver[Res]) = buffered_channel(2);
+    match send(tx, open("sent")) { Ok(_) => (), Err(_) => println_str("not sent") };
+    match recv(rx) { Ok(r) => take(r), Err(_) => println_str("not received") };
+    let _ = close_sender(tx);
+    let _ = close_receiver(rx);
+    let counts: Map[Int, Int] = map.insert(map.new_map(), 1, 5);
+    let task = spawn_named("worker", || -> Int { map.size(counts) + 1 });
+    match join_value(task) { Ok(v) => print_int(v), Err(_) => println_str("not joined") };
+    println_str("end");
+    0
+}
+"#,
+        "look arc 0; look m1 0; close m1; unlocked; look rw 0; take 1; close sent; 2; end; \
+         close arc; close m2; close rw",
+    );
+}
+
+#[test]
+fn std_functions_leave_no_handle_behind() {
+    // Only the open-handle report can tell here: these handles print nothing.
+    assert_output(
+        r#"
+fn words(first: String) -> Set[String] { set.add(set.add(set.new_set(), first), "both") }
+fn main() -> Int effects { io } capabilities { io } {
+    let a = words("a");
+    let b = words("b");
+    let all = set.union(a, b);
+    let common = set.intersection(a, b);
+    print_int(set.set_size(all) * 100 + set.set_size(common) * 10 + set.set_size(a));
+    let m: Map[String, Int] = map.new_map();
+    map.insert(m, "k", 1);
+    let n = map.insert(map.insert(m, "l", 2), "k", 3);
+    print_int(map.size(n));
+    map.insert(map.new_map(), 1, 1);
+    let closed: Map[Int, Int] = map.new_map();
+    map.close_map(closed);
+    0
+}
+"#,
+        "312; 2",
+    );
+}
+
+#[test]
+fn a_served_connection_closes_its_maps() {
+    assert_output(
+        r#"
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
+    let sent = tcp_send(client, bytes.from_string("GET /hi?x=1 HTTP/1.1\r\nHost: a\r\n\r\n"));
+    let served = http_server.async_serve(listener, 4096, 1000, 1000, |request: Request| -> ResponseView {
+        http_server.text_response(200, request.path)
+    });
+    match served { Ok(n) => println_str(f"served {n > 0}"), Err(_) => println_str("failed") };
+    let client_closed = tcp_close(client);
+    let listener_closed = http_server.close(listener);
+    0
+}
+"#,
+        "served true",
+    );
+}
+
+#[test]
+fn a_last_use_hands_the_value_over_without_a_visible_change() {
+    assert_output(
+        r#"
+struct Doc { title: String, lines: Vec[String] }
+impl Doc {
+    fn add(&mut self, line: String) -> Int { self.lines = vec.push(self.lines, line); self.lines.len }
+}
+fn text(n: Int) -> String { f"text {n}" }
+fn show(v: Vec[String]) -> () effects { io } capabilities { io } {
+    let mut out = "";
+    for s in v { out = f"{out}[{s}]"; };
+    println_str(out);
+}
+fn count(v: Vec[String], n: Int) -> Int { v.len * 10 + n }
+fn twice(s: String) -> Vec[String] { [s, s] }
+fn grow(v: Vec[String], n: Int) -> Vec[String] ensures result.len == v.len + n {
+    let mut out = v;
+    for i in 0..n { out = vec.push(out, text(i)); };
+    out
+}
+fn first(v: Vec[String]) -> Result[String, String] {
+    let head = match vec.get(v, 0) { Some(s) => Ok(s), None => Err("empty") }?;
+    Ok(head)
+}
+fn main() -> Int effects { io } capabilities { io } {
+    // Copies stay independent whichever of them is used last.
+    let base = twice(text(1));
+    let mut copy = base;
+    copy[0] = "changed";
+    show(copy);
+    show(base);
+
+    // An operand evaluated later changes or reads the variable.
+    let mut v = twice(text(2));
+    print_int(count(v, { v = vec.vec_of("new"); v.len }));
+    v = vec.append(v, v);
+    v = vec.push(v, f"{v.len}");
+    show(v);
+
+    // The last use on one path is not the last one on another.
+    let mut kept = text(3);
+    let mut round = 0;
+    while round < 4 {
+        round = round + 1;
+        if round == 2 { continue; };
+        let taken = kept;
+        if round == 3 { kept = text(round); };
+        println_str(taken);
+    };
+
+    // Fields, and methods that change their receiver.
+    let mut doc = Doc { title: text(4), lines: grow(vec.new_vec(), 2) };
+    let title = doc.title;
+    doc.title = f"{title}!";
+    print_int(doc.add(title) + doc.add(doc.title));
+    let lines = doc.lines;
+    show(lines);
+
+    // Patterns and closures.
+    let mut found = Some(text(5));
+    match found { Some(s) => { found = None(); println_str(s); }, None => () };
+    let words = twice(text(6));
+    let read = || -> Int { words.len };
+    print_int(read() + read());
+    match first(twice(text(7))) { Ok(s) => println_str(s), Err(e) => println_str(e) };
+    match first(vec.new_vec()) { Ok(s) => println_str(s), Err(e) => println_str(e) };
+    0
+}
+"#,
+        "[changed][text 1]; [text 1][text 1]; 21; [new][new][2]; text 3; text 3; text 3; \
+         7; [text 0][text 1][text 4][text 4!]; text 5; 4; text 7; empty",
+    );
+}
+
+#[test]
+fn drop_runs_at_the_end_of_the_scope_after_a_last_use() {
+    // `Tag` holds no handle, so its copies share one value. The last copy
+    // drops it, and a last use must not make that happen earlier.
+    assert_output(
+        r#"
+struct Tag { name: String }
+impl Drop[Tag] { fn drop(self: Tag) -> () effects { io } { println_str(f"drop {self.name}"); } }
+struct Box { tag: Tag, n: Int }
+fn use_tag(t: Tag) -> () effects { io } capabilities { io } { println_str(f"use {t.name}"); }
+fn main() -> Int effects { io } capabilities { io } {
+    let a = Tag { name: "a" };
+    let b = Box { tag: Tag { name: "b" }, n: 1 };
+    use_tag(a);
+    use_tag(b.tag);
+    let v = vec.vec_of(Tag { name: "v" });
+    for t in v { use_tag(t); };
+    let f = || -> () { let held = a; () };
+    println_str("end");
+    0
+}
+"#,
+        "use a; use b; use v; end; drop v; drop b; drop a",
+    );
+}

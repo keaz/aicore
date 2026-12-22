@@ -638,11 +638,11 @@ if true { 0 } else { 1 }
     assert_eq!(locals.len(), 2, "llvm={}", output.llvm_ir);
 
     // Each release loads the local, takes the block pointer out of it and
-    // hands it to the runtime.
+    // hands it to the function that gives up one reference.
     let lines: Vec<&str> = main_block.lines().map(str::trim).collect();
     let released: Vec<&str> = lines
         .windows(3)
-        .filter(|window| window[2].starts_with("call void @aic_rt_release(i8* "))
+        .filter(|window| window[2].starts_with("call void @aic_mem_release(i8* "))
         .filter_map(|window| window[0].split_once(", { i8*, i64, i64 }* %"))
         .map(|(_, slot)| slot)
         .collect();

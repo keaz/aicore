@@ -104,6 +104,7 @@
         "src/formatter.rs",
         "src/ir.rs",
         "src/ir_builder.rs",
+        "src/last_use.rs",
         "src/lexer.rs",
         "src/mangle.rs",
         "src/match_usefulness.rs",

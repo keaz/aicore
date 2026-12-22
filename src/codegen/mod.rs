@@ -3938,10 +3938,14 @@ struct Generator<'a> {
     generic_fn_numeric_params: BTreeMap<ir::SymbolId, Vec<Option<LType>>>,
     /// Retain, release and deep-copy functions, by kind and type.
     memory_glue_fns: BTreeMap<(generator_memory::GlueKind, String), String>,
+    /// The null-checked functions around the runtime's reference counting that
+    /// are generated so far.
+    null_checked_fns: BTreeSet<&'static str>,
     /// Element and box operation records the runtime calls back through.
     memory_ops_globals: BTreeMap<String, String>,
     /// Expressions known to contain (or not) an assignment to a local.
     assigning_exprs: BTreeMap<ir::NodeId, bool>,
+    last_uses: crate::last_use::LastUses,
 }
 
 #[derive(Debug, Clone)]
