@@ -66,7 +66,7 @@ pub struct Program {
     /// What each function does with the resource handles it gets. Filled by
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]
-    pub ownership: BTreeMap<SymbolId, crate::ownership::FnOwnership>,
+    pub ownership: crate::ownership::Ownership,
 }
 
 pub fn migrate_json_to_current(input: &str) -> anyhow::Result<Program> {

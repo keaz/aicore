@@ -7799,11 +7799,12 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
+    let closed = IntChannel { handle: ch.handle };
     let close_ch = match close_channel(ch) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let recv_closed = match recv_int(ch, 20) {
+    let recv_closed = match recv_int(closed, 20) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
@@ -7901,6 +7902,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
+    let closed1 = IntChannel { handle: ch1.handle };
     let close1 = match close_channel(ch1) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
@@ -7909,7 +7911,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let closed_recv = match try_recv_int(ch1) {
+    let closed_recv = match try_recv_int(closed1) {
         Ok(_) => 0,
         Err(err) => if channel_err_code(err) == 1 { 1 } else { 0 },
     };
@@ -18244,8 +18246,9 @@ fn main() -> Int effects { io } capabilities { io  } {
     let write_marker_ok = is_ok_unit(buf_write_u8(growable, marker_value));
     let cap_limit_hit = is_overflow(buf_write_i32_be(growable, cap_probe));
 
+    let closed = ByteBuffer { handle: growable.handle };
     let close_ok = is_ok_true(buf_close(growable));
-    let write_after_close_invalid = is_invalid_input(buf_write_u8(growable, post_close_probe));
+    let write_after_close_invalid = is_invalid_input(buf_write_u8(closed, post_close_probe));
 
     if write_payload_ok && write_marker_ok && cap_limit_hit && close_ok && write_after_close_invalid {
         print_int(42);
@@ -18330,8 +18333,9 @@ fn main() -> Int effects { io } capabilities { io  } {
     let patched_len = u32_or(buf_read_u32_be(frame), fallback_u32);
     let u64 = u64_or(buf_read_u64_le(frame), fallback_u64);
 
-    let closed = new_buffer(8);
-    let _closed_once = buf_close(closed);
+    let open = new_buffer(8);
+    let closed = ByteBuffer { handle: open.handle };
+    let _closed_once = buf_close(open);
     let invalid_u16_write = is_invalid_input_unit(buf_write_u16_be(closed, closed_write_value));
     let invalid_patch_offset = is_invalid_input_unit(buf_patch_u32_be(frame, 200, invalid_patch_value));
 

@@ -13,7 +13,8 @@
 //! *uses* it otherwise. A result can be the argument itself (`map.insert`
 //! returns its map); keeping such a result moves the argument, and dropping it
 //! leaves the argument where it was. The code generator reads the same
-//! summaries (`ir::Program::ownership`).
+//! summaries, and the expressions that move a value out of a place
+//! (`ir::Program::ownership`).
 //!
 //! The pass runs on the final IR, after the driver applied what the type
 //! checker resolved, and uses the checker's type of every expression.
@@ -54,6 +55,20 @@ const MAX_LOOP_ROUNDS: usize = 12;
 
 /// Function summaries only grow, one parameter or result at a time.
 const MAX_SUMMARY_ROUNDS: usize = 24;
+
+/// The parts of the value of an expression, as field paths, that move out of
+/// the place it names. The empty path stands for the whole value.
+pub type MovedParts = BTreeSet<Vec<String>>;
+
+/// The result of the pass, for the code generator.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ownership {
+    pub functions: BTreeMap<ir::SymbolId, FnOwnership>,
+    /// The expressions that move a value out of a place. Every other
+    /// expression that names a place leaves the value there. For a closure,
+    /// the paths are the names of the variables that move into it.
+    pub moves: BTreeMap<ir::NodeId, MovedParts>,
+}
 
 /// What a call does with one argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -131,7 +146,7 @@ struct CopyReason {
 }
 
 /// Analyzes every function of `program`, stores what each one does with its
-/// handles in `program.ownership`, and returns the errors.
+/// handles and where they move in `program.ownership`, and returns the errors.
 pub fn check(
     program: &mut ir::Program,
     checked: &TypecheckOutput,
@@ -141,7 +156,7 @@ pub fn check(
 ) -> Vec<Diagnostic> {
     let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
     analysis.solve_summaries();
-    let mut diagnostics = analysis.report();
+    let (mut diagnostics, moves) = analysis.report();
     // A call on a closed channel or lock is already an error of its own.
     diagnostics.retain(|found| {
         found.code != "E1277"
@@ -156,7 +171,10 @@ pub fn check(
                         })
             })
     });
-    program.ownership = analysis.summaries;
+    program.ownership = Ownership {
+        functions: analysis.summaries,
+        moves,
+    };
     diagnostics
 }
 
@@ -260,7 +278,22 @@ struct Root {
     kind: RootKind,
     /// The places a pattern binding stands for: moving the binding moves
     /// them.
-    origins: BTreeSet<Place>,
+    origins: Places,
+}
+
+/// Places a value is in, with the expressions that read them.
+type Places = BTreeMap<Place, BTreeSet<Source>>;
+
+/// An expression that reads a place. When its value is taken, this is where
+/// the generated code moves it out.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Source {
+    node: ir::NodeId,
+    /// The part of the expression's value that is in the place.
+    part: Vec<String>,
+    /// The expression is an argument, and the value a part of what the call
+    /// returns.
+    is_argument: bool,
 }
 
 /// Why a place no longer holds its value.
@@ -327,7 +360,7 @@ struct Carried {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Flow {
     /// Still in these places; taking the value moves it out of them.
-    places: BTreeSet<Place>,
+    places: Places,
     /// Belongs to the expression itself.
     owned: bool,
     /// Belongs to these owners; the value cannot be kept past them.
@@ -347,7 +380,9 @@ impl Flow {
     }
 
     fn join(&mut self, other: Flow) {
-        self.places.extend(other.places);
+        for (place, sources) in other.places {
+            self.places.entry(place).or_default().extend(sources);
+        }
         self.owned |= other.owned;
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
@@ -592,10 +627,10 @@ impl<'a> Analysis<'a> {
         for _ in 0..MAX_SUMMARY_ROUNDS {
             let mut changed = false;
             for symbol in &pending {
-                let found = Walker::new(self, &self.functions[symbol], false).run();
+                let found = Walker::analyze(self, &self.functions[symbol], false).summary;
                 let summary = self.summaries.get_mut(symbol).expect("summary exists");
                 let before = summary.clone();
-                summary.join(&found.0);
+                summary.join(&found);
                 changed |= *summary != before;
             }
             if !changed {
@@ -604,16 +639,19 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn report(&self) -> Vec<Diagnostic> {
+    fn report(&self) -> (Vec<Diagnostic>, BTreeMap<ir::NodeId, MovedParts>) {
         let mut diagnostics = Vec::new();
+        let mut moves = BTreeMap::new();
         for info in self.functions.values() {
             let func = info.func;
             if func.is_intrinsic || func.is_extern || !self.touches_handles(func) {
                 continue;
             }
-            diagnostics.extend(Walker::new(self, info, true).run().1);
+            let found = Walker::analyze(self, info, true);
+            diagnostics.extend(found.diagnostics.into_values());
+            moves.extend(found.moves);
         }
-        diagnostics
+        (diagnostics, moves)
     }
 
     /// Whether any value in the function can hold a handle. Most functions
@@ -827,9 +865,28 @@ struct Walker<'w, 'a> {
     closures: usize,
     summary: FnOwnership,
     diagnostics: BTreeMap<(usize, String, String), Diagnostic>,
+    moves: BTreeMap<ir::NodeId, MovedParts>,
+    /// Arguments that the result of their call takes along, because something
+    /// keeps the result. This is known only after the code behind the call was
+    /// analyzed, so it comes from an earlier pass over the function.
+    kept_arguments: BTreeMap<ir::NodeId, MovedParts>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
+    fn analyze(analysis: &'w Analysis<'a>, info: &'w FnInfo<'a>, report: bool) -> Self {
+        let mut kept_arguments = BTreeMap::new();
+        loop {
+            let mut walker = Walker::new(analysis, info, report);
+            walker.kept_arguments = std::mem::take(&mut kept_arguments);
+            let known = walker.kept_arguments.clone();
+            walker.run();
+            if walker.kept_arguments == known {
+                return walker;
+            }
+            kept_arguments = walker.kept_arguments;
+        }
+    }
+
     fn new(analysis: &'w Analysis<'a>, info: &'w FnInfo<'a>, report: bool) -> Self {
         let generics = info.func.generics.iter().map(|g| g.name.clone()).collect();
         Walker {
@@ -850,10 +907,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 ..FnOwnership::default()
             },
             diagnostics: BTreeMap::new(),
+            moves: BTreeMap::new(),
+            kept_arguments: BTreeMap::new(),
         }
     }
 
-    fn run(mut self) -> (FnOwnership, Vec<Diagnostic>) {
+    fn run(&mut self) {
         self.open_scope();
         for (index, param) in self.info.func.params.iter().enumerate() {
             let kind = if param.mutable_receiver {
@@ -875,10 +934,6 @@ impl<'w, 'a> Walker<'w, 'a> {
         } else {
             self.check_function_exit();
         }
-        (
-            self.summary,
-            self.diagnostics.into_values().collect::<Vec<_>>(),
-        )
     }
 
     // ---- types ----
@@ -968,7 +1023,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         name: &str,
         ty: String,
         kind: RootKind,
-        origins: BTreeSet<Place>,
+        origins: Places,
     ) -> RootId {
         let key = (key.0, key.1, name.to_string());
         let root = Root {
@@ -994,7 +1049,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn bind(&mut self, key: (u8, u32), name: &str, ty: String, kind: RootKind) -> RootId {
-        let id = self.new_root(key, name, ty, kind, BTreeSet::new());
+        let id = self.new_root(key, name, ty, kind, Places::new());
         self.scopes
             .last_mut()
             .expect("open scope")
@@ -1022,10 +1077,21 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// The place, and the places it stands for when it is a pattern binding.
     fn with_origins(&self, place: &Place) -> Vec<Place> {
         let mut places = vec![place.clone()];
-        for origin in &self.roots[place.root].origins {
+        for origin in self.roots[place.root].origins.keys() {
             places.extend(self.with_origins(&origin.join(&place.path)));
         }
         places
+    }
+
+    /// The arguments whose call returned the value in `place`, which a pattern
+    /// took apart.
+    fn argument_sources(&self, place: &Place) -> BTreeSet<Source> {
+        let mut found = BTreeSet::new();
+        for (origin, sources) in &self.roots[place.root].origins {
+            found.extend(sources.iter().filter(|source| source.is_argument).cloned());
+            found.extend(self.argument_sources(origin));
+        }
+        found
     }
 
     fn place_type(&self, place: &Place) -> Option<String> {
@@ -1073,7 +1139,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn owners_of(&self, place: &Place) -> BTreeSet<Owner> {
         let root = &self.roots[place.root];
         let mut owners: BTreeSet<_> = self.views_of(place).into_keys().collect();
-        for origin in &root.origins {
+        for origin in root.origins.keys() {
             owners.extend(self.owners_of(&origin.join(&place.path)));
         }
         if owners.is_empty() {
@@ -1243,8 +1309,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         Self::note(diagnostic, &file, why.span, label);
     }
 
-    /// Moves the value out of `place`.
-    fn move_place(&mut self, place: &Place, span: Span, how: &MovedHow) {
+    /// Moves the value that `sources` read out of `place`.
+    fn move_place(
+        &mut self,
+        place: &Place,
+        sources: &BTreeSet<Source>,
+        span: Span,
+        how: &MovedHow,
+    ) {
         if self.state.unreachable {
             return;
         }
@@ -1276,6 +1348,18 @@ impl<'w, 'a> Walker<'w, 'a> {
                     only_if: only_if.clone(),
                 },
             );
+        }
+        for source in sources.iter().chain(&self.argument_sources(place)) {
+            self.moves
+                .entry(source.node)
+                .or_default()
+                .insert(source.part.clone());
+            if source.is_argument {
+                self.kept_arguments
+                    .entry(source.node)
+                    .or_default()
+                    .insert(source.part.clone());
+            }
         }
     }
 
@@ -1414,12 +1498,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             views: flow.views,
             carried: flow.carried,
             borrows: flow.borrows,
-            places: BTreeSet::new(),
+            places: Places::new(),
         };
-        for place in &flow.places {
+        for (place, sources) in &flow.places {
             taken.carried.extend(self.carried_by(place));
             join_views(&mut taken.views, self.views_of(place));
-            self.move_place(place, span, how);
+            self.move_place(place, sources, span, how);
             taken.owned = true;
         }
         taken
@@ -1428,7 +1512,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// Takes the value for something that keeps it: a call that takes it
     /// over, a container, a closure. The value cannot belong to anyone else.
     fn absorb(&mut self, flow: Flow, span: Span, how: &MovedHow) {
-        let name = match flow.places.iter().next() {
+        let name = match flow.places.keys().next() {
             Some(place) if flow.places.len() == 1 => self.describe(place),
             _ => String::new(),
         };
@@ -1647,7 +1731,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             .filter(|other| {
                 self.roots[*other]
                     .origins
-                    .iter()
+                    .keys()
                     .any(|origin| origin.overlaps(&place))
             })
             .collect();
@@ -1932,7 +2016,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let flow = self.eval(inner, Want::Value);
                 let mut borrows: BTreeMap<_, _> = flow
                     .places
-                    .into_iter()
+                    .into_keys()
                     .map(|place| (place, expr.span))
                     .collect();
                 borrows.extend(self.place_of(inner).map(|place| (place, expr.span)));
@@ -1961,7 +2045,16 @@ impl<'w, 'a> Walker<'w, 'a> {
                 } else {
                     "Ok.0"
                 };
-                self.project(flow, step, &self.expr_type(expr))
+                let mut part = self.project(flow, step, &self.expr_type(expr));
+                for sources in part.places.values_mut() {
+                    // `?` itself moves the payload out of the place.
+                    sources.insert(Source {
+                        node: expr.node,
+                        part: Vec::new(),
+                        is_argument: false,
+                    });
+                }
+                part
             }
             ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
                 self.eval_block(block, want)
@@ -1992,17 +2085,30 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(&self.expr_type(expr)).any() {
             return Flow::default();
         }
+        let source = Source {
+            node: expr.node,
+            part: Vec::new(),
+            is_argument: false,
+        };
         Flow {
             views: self.views_of(&place),
-            places: BTreeSet::from([place]),
+            places: Places::from([(place, BTreeSet::from([source]))]),
             ..Flow::default()
         }
     }
 
-    /// A part of a value.
+    /// A part of a value. The expression that reads the part is the one that
+    /// moves it; only an argument moves when its call begins.
     fn project(&self, flow: Flow, step: &str, part_ty: &str) -> Flow {
         let holds = self.holds(part_ty);
-        let places = flow.places.iter().map(|place| place.child(step)).collect();
+        let places = flow
+            .places
+            .into_iter()
+            .map(|(place, mut sources)| {
+                sources.retain(|source| source.is_argument);
+                (place.child(step), sources)
+            })
+            .collect();
         // The part refers to another value only if it holds a handle itself.
         let views = flow
             .views
@@ -2066,9 +2172,15 @@ impl<'w, 'a> Walker<'w, 'a> {
             let place = Place::root(root);
             if self.holds(&ty).any() {
                 self.use_place(&place, expr.span);
+                // The code generator reads which variables move in, by name.
+                let source = Source {
+                    node: expr.node,
+                    part: vec![name.clone()],
+                    is_argument: false,
+                };
                 let flow = Flow {
                     views: self.views_of(&place),
-                    places: BTreeSet::from([place]),
+                    places: Places::from([(place, BTreeSet::from([source]))]),
                     ..Flow::default()
                 };
                 self.absorb(flow, expr.span, &MovedHow::Closure);
@@ -2225,7 +2337,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             "<temporary>",
             ty.to_string(),
             RootKind::Temporary,
-            BTreeSet::new(),
+            Places::new(),
         );
         if !flow.carried.is_empty() {
             self.state.carried.insert(root, flow.carried);
@@ -2234,7 +2346,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.state.views.insert(root, flow.views.clone());
         }
         let mut places = flow.places;
-        places.insert(Place::root(root));
+        places.insert(Place::root(root), BTreeSet::new());
         Flow {
             places,
             owned: false,
@@ -2306,7 +2418,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             .last()
             .and_then(|scope| scope.get(name).copied());
         if let (Some(root), true) = (known, tracked) {
-            self.roots[root].origins.extend(flow.places.iter().cloned());
+            for (place, sources) in &flow.places {
+                let known = self.roots[root].origins.entry(place.clone());
+                known.or_default().extend(sources.iter().cloned());
+            }
             return;
         }
         let root = self.bind((5, node.0), name, ty.to_string(), RootKind::Local);
@@ -2491,10 +2606,19 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn eval_operands(&mut self, expr: &ir::Expr, callee: &Callee, operands: &[&ir::Expr]) -> Flow {
         let mut flows = Vec::with_capacity(operands.len());
         let mut types = Vec::with_capacity(operands.len());
-        let how = MovedHow::Call(callee.name.clone());
+        let how = match callee.name.as_str() {
+            "for" => MovedHow::Loop,
+            name => MovedHow::Call(name.to_string()),
+        };
         let mut call_borrows = Vec::new();
+        let mut moved = vec![false; operands.len()];
         for (index, operand) in operands.iter().enumerate() {
             let parts = callee.parts_read(index);
+            let operand = match (callee.summary.takes(index), handle_owner(operand)) {
+                // `close(stream.handle)` closes `stream`.
+                (true, Some(owner)) if self.holds(&self.expr_type(owner)).any() => owner,
+                _ => operand,
+            };
             let flow = match self.place_of(operand) {
                 Some(place) => self.eval_parts(operand, place, &parts),
                 None => self.eval(operand, Want::Value),
@@ -2507,7 +2631,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     "<borrow>",
                     "()".to_string(),
                     RootKind::Temporary,
-                    BTreeSet::new(),
+                    Places::new(),
                 );
                 self.state.borrows.insert(root, flow.borrows.clone());
                 call_borrows.push(root);
@@ -2522,6 +2646,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             } else if callee.summary.takes(index) || boxed {
                 self.absorb(flow, operand.span, &how);
                 Flow::owned()
+            } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
+                moved[index] = true;
+                self.move_with_result(flow, &kept, operand.span, &how)
             } else {
                 self.settle(flow, &ty, (7, operand.node.0))
             };
@@ -2530,16 +2657,16 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         // A later operand can move what an earlier one still refers to.
         for (index, operand) in operands.iter().enumerate() {
-            if callee.summary.takes(index) {
+            if callee.summary.takes(index) || moved[index] {
                 continue;
             }
-            for place in flows[index].places.clone() {
+            for place in flows[index].places.clone().into_keys() {
                 self.use_parts(&place, &callee.parts_read(index), operand.span);
             }
         }
         if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
             // The method can replace any part of the receiver.
-            for place in flow.places.clone() {
+            for place in flow.places.clone().into_keys() {
                 let mut state = std::mem::take(&mut self.state);
                 self.lose_owner(&place, &mut state, expr.span);
                 self.state = state;
@@ -2556,10 +2683,42 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(&self.expr_type(expr)).any() {
             return Flow::default();
         }
-        self.call_result(callee, flows, &self.expr_type(expr))
+        self.call_result(callee, operands, flows, &self.expr_type(expr))
     }
 
-    fn call_result(&self, callee: &Callee, flows: Vec<Flow>, ty: &str) -> Flow {
+    /// An argument whose parts `kept` the result of the call takes along.
+    fn move_with_result(
+        &mut self,
+        flow: Flow,
+        kept: &MovedParts,
+        span: Span,
+        how: &MovedHow,
+    ) -> Flow {
+        let mut left = Flow {
+            places: Places::new(),
+            ..flow
+        };
+        for (place, sources) in flow.places {
+            if self.is_kept(&place) {
+                left.places.insert(place, sources);
+                continue;
+            }
+            for part in kept {
+                let part = place.join(part);
+                left.carried.extend(self.carried_by(&part));
+                self.move_place(&part, &BTreeSet::new(), span, how);
+            }
+        }
+        left
+    }
+
+    fn call_result(
+        &self,
+        callee: &Callee,
+        operands: &[&ir::Expr],
+        flows: Vec<Flow>,
+        ty: &str,
+    ) -> Flow {
         let summary = &callee.summary;
         let only_if = self.holds(ty).only_if().unwrap_or_default();
         let mut result = Flow {
@@ -2573,15 +2732,25 @@ impl<'w, 'a> Walker<'w, 'a> {
             let Some(flow) = flows.get(*index) else {
                 continue;
             };
-            for place in &flow.places {
+            result.carried.extend(flow.carried.iter().cloned());
+            for (place, sources) in &flow.places {
+                let argument_sources = sources.iter().filter(|source| source.is_argument);
+                let argument_sources: Vec<_> = argument_sources.cloned().collect();
                 if self.is_kept(place) {
                     // The result names a value that its owner keeps.
                     let owners = self.owners_of(place).into_iter();
                     let owners = owners.map(|owner| (owner, only_if.clone()));
                     join_views(&mut result.views, owners);
                 } else {
-                    let places = paths.iter().map(|path| place.join(path));
-                    result.places.extend(places);
+                    for path in paths {
+                        let sources = result.places.entry(place.join(path)).or_default();
+                        sources.extend(argument_sources.iter().cloned());
+                        sources.insert(Source {
+                            node: operands[*index].node,
+                            part: path_of_fields(path),
+                            is_argument: true,
+                        });
+                    }
                 }
             }
             join_views(&mut result.views, flow.views.clone());
@@ -2590,7 +2759,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             let Some(flow) = flows.get(*index) else {
                 continue;
             };
-            for place in &flow.places {
+            for place in flow.places.keys() {
                 let owners = self.owners_of(place).into_iter();
                 let owners = owners.map(|owner| (owner, only_if.clone()));
                 join_views(&mut result.views, owners);
@@ -2647,6 +2816,23 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 }
 
+/// `x` in `x.handle`.
+fn handle_owner(expr: &ir::Expr) -> Option<&ir::Expr> {
+    match &expr.kind {
+        ir::ExprKind::FieldAccess { base, field } if field == "handle" => Some(base),
+        _ => None,
+    }
+}
+
+/// The part of `path` before the first payload: the generated code moves a
+/// payload together with the enum around it.
+fn path_of_fields(path: &[String]) -> Vec<String> {
+    path.iter()
+        .take_while(|step| !step.contains('.'))
+        .cloned()
+        .collect()
+}
+
 enum OuterOwner {
     Param(usize),
     Other,
@@ -2654,7 +2840,7 @@ enum OuterOwner {
 }
 
 /// What the intrinsics and a few std functions do, which no body shows.
-fn known_summary(name: &str) -> Option<FnOwnership> {
+pub fn known_summary(name: &str) -> Option<FnOwnership> {
     let mut summary = FnOwnership::default();
     let (takes, returned, viewed): (&[usize], &[usize], &[usize]) = match name {
         "aic_buffer_close_intrinsic"
@@ -2664,6 +2850,8 @@ fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_detach_intrinsic"
         | "aic_fs_file_close_intrinsic"
         | "aic_io_file_close_intrinsic"
+        | "aic_io_tcp_close_intrinsic"
+        | "aic_tls_close_intrinsic"
         | "aic_map_close_intrinsic"
         | "aic_conc_payload_store_value_intrinsic"
         | "aic_conc_arc_new_value_intrinsic"

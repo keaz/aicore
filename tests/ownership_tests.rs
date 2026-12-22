@@ -130,7 +130,7 @@ fn a_handle_moves_once_on_every_path() {
         (
             "result that is the argument",
             "fn main() -> Int { let a = open(); let b = map.insert(a, \"k\", 1); size_of(a) + size_of(b) }",
-            &["E1277 use of moved value 'a' [map.insert(a, \"k\", 1): value moved here]"],
+            &["E1277 use of moved value 'a' [a: value moved here, into 'insert']"],
         ),
         (
             "result that is the argument, not kept",
@@ -140,7 +140,7 @@ fn a_handle_moves_once_on_every_path() {
         (
             "return",
             "fn pass(m: Map[String, Int]) -> Map[String, Int] { m }\nfn main() -> Int { let a = open(); let b = pass(a); size_of(a) + size_of(b) }",
-            &["E1277 use of moved value 'a' [pass(a): value moved here]"],
+            &["E1277 use of moved value 'a' [a: value moved here, into 'pass']"],
         ),
         (
             "struct field",

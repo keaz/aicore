@@ -273,6 +273,10 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     for helper in helper_functions {
         lowered.items.push(ir::Item::Function(helper));
     }
+    // The ownership analysis ran before this lowering.
+    for node in alloc.moved_nodes {
+        lowered.ownership.moves.insert(node, [Vec::new()].into());
+    }
 
     lowered
 }
@@ -939,7 +943,7 @@ fn build_invariant_helpers(
                         (
                             param.name.clone(),
                             ir::Expr {
-                                node: ir::NodeId(alloc.next_node()),
+                                node: ir::NodeId(alloc.next_moved_node()),
                                 kind: ir::ExprKind::Var(param.name.clone()),
                                 span: param.span,
                             },
@@ -1094,7 +1098,7 @@ fn rewrite_struct_inits_in_expr(
                 else {
                     return;
                 };
-                args.push(clone_expr(value, alloc));
+                args.push(value.clone());
             }
             expr.kind = ir::ExprKind::Call {
                 callee: Box::new(ir::Expr {
@@ -1366,7 +1370,7 @@ fn lower_exit_with_ensures(
         .collect::<Vec<_>>();
     let return_stmt = ir::Stmt::Return {
         expr: Some(ir::Expr {
-            node: ir::NodeId(alloc.next_node()),
+            node: ir::NodeId(alloc.next_moved_node()),
             kind: ir::ExprKind::Var(result_name),
             span,
         }),
@@ -1432,6 +1436,8 @@ struct IdAlloc {
     next_symbol: u32,
     next_node: u32,
     next_type: u32,
+    /// The new expressions that move a value out of a local.
+    moved_nodes: Vec<ir::NodeId>,
 }
 
 impl IdAlloc {
@@ -1443,6 +1449,7 @@ impl IdAlloc {
             next_symbol,
             next_node,
             next_type,
+            moved_nodes: Vec::new(),
         }
     }
 
@@ -1456,6 +1463,13 @@ impl IdAlloc {
         let out = self.next_node;
         self.next_node += 1;
         out
+    }
+
+    /// The node of an expression whose value leaves the local it names.
+    fn next_moved_node(&mut self) -> u32 {
+        let node = self.next_node();
+        self.moved_nodes.push(ir::NodeId(node));
+        node
     }
 
     fn next_type(&mut self) -> u32 {
