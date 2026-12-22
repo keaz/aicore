@@ -19,8 +19,9 @@
 //! The pass runs on the final IR, after the driver applied what the type
 //! checker resolved, and uses the checker's type of every expression.
 
+use std::cell::RefCell;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::DISCARD_BINDING;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
@@ -56,8 +57,10 @@ const FOR_NEXT: &str = "aic_for_next_iter";
 /// guards against a mistake in the join.
 const MAX_LOOP_ROUNDS: usize = 12;
 
-/// Function summaries only grow, one parameter or result at a time.
-const MAX_SUMMARY_ROUNDS: usize = 24;
+/// The longest field path in a function summary. A longer one stands for the
+/// whole value at this depth. Only a recursive type (`E1294`) has paths without
+/// end.
+const MAX_SUMMARY_PATH: usize = 16;
 
 /// The parts of the value of an expression, as field paths, that move out of
 /// the place it names. The empty path stands for the whole value.
@@ -120,18 +123,19 @@ impl FnOwnership {
                 self.take(index);
             }
         }
+        let shorten = |path: &Vec<String>| path[..path.len().min(MAX_SUMMARY_PATH)].to_vec();
         for (index, paths) in &other.returned {
             self.returned
                 .entry(*index)
                 .or_default()
-                .extend(paths.iter().cloned());
+                .extend(paths.iter().map(shorten));
         }
         self.viewed.extend(other.viewed.iter().copied());
         for (index, paths) in &other.read {
             self.read
                 .entry(*index)
                 .or_default()
-                .extend(paths.iter().cloned());
+                .extend(paths.iter().map(shorten));
         }
         self.borrowed_result |= other.borrowed_result;
         for (name, reason) in &other.copied_type_params {
@@ -479,6 +483,12 @@ struct Analysis<'a> {
     /// The implementations a call of a trait method can reach.
     trait_methods: BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
     summaries: BTreeMap<ir::SymbolId, FnOwnership>,
+    /// The functions with a body that handles go through.
+    tracked: Vec<ir::SymbolId>,
+    /// The functions whose summaries were read, see `solve_summaries`.
+    summaries_read: RefCell<BTreeSet<ir::SymbolId>>,
+    /// Answers of `holds`, by the type parameters in scope and the type.
+    known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
 }
 
 impl<'a> Analysis<'a> {
@@ -515,6 +525,9 @@ impl<'a> Analysis<'a> {
             by_name: BTreeMap::new(),
             trait_methods: BTreeMap::new(),
             summaries: BTreeMap::new(),
+            tracked: Vec::new(),
+            summaries_read: RefCell::default(),
+            known_holds: RefCell::default(),
         };
         let mut implementations: BTreeMap<(String, String), Vec<ir::SymbolId>> = BTreeMap::new();
         for (index, item) in program.items.iter().enumerate() {
@@ -602,55 +615,55 @@ impl<'a> Analysis<'a> {
             .push(func.symbol);
     }
 
-    /// Computes the summary of every function. They depend on each other, so
-    /// this repeats until nothing changes; a summary only ever grows.
+    /// Computes the summary of every function. They depend on each other, so a
+    /// function is analyzed again when a summary that it read has changed. This
+    /// ends because a summary only ever grows.
     fn solve_summaries(&mut self) {
         let symbols: Vec<_> = self.functions.keys().copied().collect();
-        let mut pending = Vec::new();
         for symbol in symbols {
             let func = self.functions[&symbol].func;
             let mut summary = FnOwnership {
                 params: vec![ParamMode::Use; func.params.len()],
                 ..FnOwnership::default()
             };
+            if !func.is_intrinsic && !func.is_extern && self.touches_handles(func) {
+                self.tracked.push(symbol);
+            }
             if let Some(known) = known_summary(&func.name) {
                 summary.join(&known);
-                self.summaries.insert(symbol, summary);
-                continue;
-            }
-            if func.is_async {
+            } else if func.is_async {
                 // The frame of the future owns what the call passes.
                 summary.params.fill(ParamMode::Take);
             }
             self.summaries.insert(symbol, summary);
-            if !func.is_intrinsic && !func.is_extern && self.touches_handles(func) {
-                pending.push(symbol);
-            }
         }
-        for _ in 0..MAX_SUMMARY_ROUNDS {
-            let mut changed = false;
+        let mut pending = self.tracked.clone();
+        pending.retain(|symbol| known_summary(&self.functions[symbol].func.name).is_none());
+        let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
+        while !pending.is_empty() {
+            let mut again = BTreeSet::new();
             for symbol in &pending {
+                again.remove(symbol);
                 let found = Walker::analyze(self, &self.functions[symbol], false).summary;
+                for callee in self.summaries_read.take() {
+                    readers.entry(callee).or_default().insert(*symbol);
+                }
                 let summary = self.summaries.get_mut(symbol).expect("summary exists");
                 let before = summary.clone();
                 summary.join(&found);
-                changed |= *summary != before;
+                if *summary != before {
+                    again.extend(readers.get(symbol).into_iter().flatten().copied());
+                }
             }
-            if !changed {
-                break;
-            }
+            pending = again.into_iter().collect();
         }
     }
 
     fn report(&self) -> (Vec<Diagnostic>, BTreeMap<ir::NodeId, MovedParts>) {
         let mut diagnostics = Vec::new();
         let mut moves = BTreeMap::new();
-        for info in self.functions.values() {
-            let func = info.func;
-            if func.is_intrinsic || func.is_extern || !self.touches_handles(func) {
-                continue;
-            }
-            let found = Walker::analyze(self, info, true);
+        for symbol in &self.tracked {
+            let found = Walker::analyze(self, &self.functions[symbol], true);
             diagnostics.extend(found.diagnostics.into_values());
             moves.extend(found.moves);
         }
@@ -681,7 +694,16 @@ impl<'a> Analysis<'a> {
     }
 
     fn holds(&self, ty: &str, generics: &BTreeSet<String>) -> Holds {
-        self.holds_at(ty, generics, &mut Vec::new())
+        let known = self.known_holds.borrow();
+        if let Some(holds) = known.get(generics).and_then(|types| types.get(ty)) {
+            return holds.clone();
+        }
+        drop(known);
+        let holds = self.holds_at(ty, generics, &mut Vec::new());
+        let mut known = self.known_holds.borrow_mut();
+        let types = known.entry(generics.clone()).or_default();
+        types.insert(ty.to_string(), holds.clone());
+        holds
     }
 
     fn holds_at(&self, ty: &str, generics: &BTreeSet<String>, open: &mut Vec<String>) -> Holds {
@@ -808,6 +830,7 @@ impl<'a> Analysis<'a> {
     }
 
     fn join_summaries(&self, symbols: &[ir::SymbolId]) -> FnOwnership {
+        self.summaries_read.borrow_mut().extend(symbols);
         let mut joined = FnOwnership::default();
         for summary in symbols.iter().filter_map(|s| self.summaries.get(s)) {
             joined.join(summary);

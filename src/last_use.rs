@@ -575,7 +575,7 @@ impl Lowering<'_> {
                         if let Mark::Expr { after_operands, .. } = &mut mark {
                             *after_operands = true;
                         }
-                        after.push(Step::Use(place, Some(mark).filter(|_| !updates)));
+                        after.push(Step::Use(place, (!updates).then_some(mark)));
                     }
                     step => steps.push(step),
                 }

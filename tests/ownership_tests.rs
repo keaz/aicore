@@ -345,6 +345,11 @@ fn parts_move_on_their_own() {
             &["E1277 use of moved value 'h': 'h.m' was moved out of it [h.m: value moved here]"],
         ),
         (
+            "part of a recursive type",
+            "struct Node { next: Option[Node], m: Map[String, Int] }\nfn last(n: Node) -> Node { match n.next { Some(k) => last(k), None => n } }\nfn main() -> Int { let n = Node { next: None, m: open() }; size_of(last(n).m) }",
+            &["E1294 recursive type 'Node' is not supported yet: it contains itself via Node.next: Option[Node]"],
+        ),
+        (
             "field out of a type with drop",
             "struct Guard { m: Map[String, Int] }\nimpl Drop[Guard] { fn drop(self: Guard) -> () { () } }\nfn main() -> Int { let g = Guard { m: open() }; let m = g.m; size_of(m) }",
             &["E1327 cannot move 'g.m' out of 'g': type 'Guard' has a `drop` method, which needs the whole value"],
