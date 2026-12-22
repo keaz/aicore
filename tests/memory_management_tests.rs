@@ -634,6 +634,34 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 }
 
 #[test]
+fn an_open_handle_is_reported() {
+    // The `Arc` has no owner that could close it while it waits in the channel.
+    let output = run_with_leak_check(
+        r#"
+import std.concurrent;
+
+fn main() -> Int effects { concurrency } capabilities { concurrency } {
+    let (tx, rx): (Sender[Arc[Int]], Receiver[Arc[Int]]) = buffered_channel(2);
+    send(tx, arc_new(5));
+    send(tx, arc_new(6));
+    0
+}
+"#,
+        &[],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
+    let report = stderr
+        .lines()
+        .find(|line| line.contains("open_handle_detected"))
+        .unwrap_or_else(|| panic!("no report in {stderr}"));
+    let report: serde_json::Value = serde_json::from_str(report).expect("report json");
+    assert_eq!(report["count"], 2);
+    assert_eq!(report["handles"]["Arc"], 2);
+}
+
+#[test]
 fn results_of_closure_and_trait_object_calls_are_discarded() {
     // What a closure or `dyn` value returns belongs to the caller, as with
     // `let x = open();`.

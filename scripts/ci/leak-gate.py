@@ -2,9 +2,9 @@
 """Leak gate: runs every example program under `aic run --check-leaks`.
 
 The gate takes every `examples/**/*.aic` file that has a `main` function. A
-program passes when it finishes and the runtime reports no live heap block. It
-fails when it leaks, and also when the runtime detects a double release, a use
-of a released block or a write to one.
+program passes when it finishes and the runtime reports no live heap block and
+no open resource handle. It fails when it leaks, and also when the runtime
+detects a double release, a use of a released block or a write to one.
 
 `AIC_LEAK_STATS=1` makes the runtime print a `memory_usage` record when a
 program finishes. A program without that record was not checked. It must then
@@ -31,24 +31,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 60
 
-# Programs that may leak, each with the reason. A resource handle (map, set,
-# buffer, channel, `Arc`) has one owner, and the compiler closes it when that
-# owner is a local. It does not track yet that a handle moved into a call, a
-# closure or a field. That is MEM-T3 (#471), which must empty this list.
-LEAK_ALLOWLIST = {
-    "examples/core/closure_pattern_bindings.aic": (
-        "#471: a task closure captures an `Arc`, and nothing closes a captured handle"
-    ),
-    "examples/data/set_ops.aic": (
-        "#471: `set.union(a, b)` may return one of its arguments, so both count as moved"
-    ),
-    "examples/io/arc_mutex_shared_ownership.aic": (
-        "#471: task closures capture `Arc` handles, and a mutex holds the only copy of a map"
-    ),
-    "examples/io/http_server_async_api.aic": (
-        "#471: `async_serve` hands the maps of a request and a response to a closure"
-    ),
-}
+# Programs that may leak, each with the reason. Every value has an owner that
+# releases it, so nothing belongs here: fix the leak instead.
+LEAK_ALLOWLIST: dict[str, str] = {}
 
 # Examples that do not pass `aic check`, on purpose.
 CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
@@ -75,7 +60,7 @@ SKIPPED = {
 
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)
 MEMORY_ERROR = re.compile(r'^.*"memory_error_detected".*$', re.MULTILINE)
-LEAK = re.compile(r'^.*"memory_leak_detected".*$', re.MULTILINE)
+LEAK = re.compile(r'^.*"(?:memory_leak|open_handle)_detected".*$', re.MULTILINE)
 USAGE = '"code":"memory_usage"'
 
 
