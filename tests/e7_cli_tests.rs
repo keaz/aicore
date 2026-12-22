@@ -596,8 +596,25 @@ fn write_leak_clean_project(root: &std::path::Path) {
         root.join("src/main.aic"),
         concat!(
             "module leak.clean;\n",
-            "fn main() -> Int {\n",
-            "    0\n",
+            "import std.io;\n",
+            "import std.map;\n",
+            "import std.vec;\n",
+            "struct Entry { name: String, tags: Vec[String] }\n",
+            "fn entry(i: Int) -> Entry {\n",
+            "    Entry { name: f\"entry {i}\", tags: [f\"tag {i}\"] }\n",
+            "}\n",
+            "fn main() -> Int effects { io } capabilities { io } {\n",
+            "    let index: Map[String, Int] = map.new_map();\n",
+            "    let mut entries: Vec[Entry] = vec.new_vec();\n",
+            "    for i in 0..10 {\n",
+            "        let item = entry(i);\n",
+            "        let _ = map.insert(index, item.name, i);\n",
+            "        entries = vec.push(entries, item);\n",
+            "    }\n",
+            "    let suffix = f\"of {entries.len}\";\n",
+            "    let describe = |e: Entry| -> String { f\"{e.name} {e.tags[0]} {suffix}\" };\n",
+            "    println_str(describe(entries[9]));\n",
+            "    if map.size(index) == 10 { 0 } else { 1 }\n",
             "}\n",
         ),
     )
@@ -610,11 +627,12 @@ fn write_leak_positive_project(root: &std::path::Path) {
         root.join("src/main.aic"),
         concat!(
             "module leak.positive;\n",
-            "fn main() -> Int {\n",
-            "    let offset = 1;\n",
-            "    let plus_offset = |x: Int| -> Int { x + offset };\n",
-            "    let out = plus_offset(41);\n",
-            "    if out == 42 { 0 } else { 1 }\n",
+            "import std.concurrent;\n",
+            // A channel stays open until the program closes it.
+            "fn main() -> Int effects { concurrency } capabilities { concurrency } {\n",
+            "    let (tx, rx): (Sender[String], Receiver[String]) = buffered_channel(2);\n",
+            "    send(tx, \"never received\");\n",
+            "    0\n",
             "}\n",
         ),
     )
@@ -6473,6 +6491,11 @@ fn run_check_leaks_reports_clean_exit_without_leak_diagnostic() {
     assert!(
         !stderr.contains("memory_leak_detected"),
         "unexpected leak report for clean program: {stderr}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "entry 9 tag 9 of 10\n",
+        "stderr={stderr}"
     );
 }
 

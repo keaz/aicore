@@ -1,0 +1,779 @@
+//! Reference-counted heap memory (#470, ADR 0001).
+//!
+//! Every program runs under `aic run --check-leaks`. That build of the runtime
+//! reports blocks that are still live at exit, and stops at a double release,
+//! a use of a released block and a write to a released block. A test
+//! therefore fails on a leak as well as on a value that is freed too early.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use tempfile::tempdir;
+
+fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    run_file_with_leak_check(&file, args, env)
+}
+
+fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    command.arg("run").arg(file).arg("--check-leaks");
+    if !args.is_empty() {
+        command.arg("--").args(args);
+    }
+    command
+        .env("AIC_LEAK_TRACE", "1")
+        .envs(env.iter().copied())
+        .output()
+        .expect("run aic")
+}
+
+fn assert_clean_output(source: &str, expected: &[&str]) {
+    let output = run_with_leak_check(source, &[], &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+}
+
+/// `Noisy` prints when its last copy goes away.
+const NOISY: &str = r#"
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+
+struct Noisy { name: String }
+
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } { println_str(f"drop {self.name}"); }
+}
+
+fn make(name: String) -> Noisy { Noisy { name: name } }
+"#;
+
+fn assert_drop_order(body: &str, expected: &[&str]) {
+    assert_clean_output(&format!("{NOISY}{body}"), expected);
+}
+
+fn memory_usage(source: &str, iterations: &str) -> (String, u64, u64) {
+    let output = run_with_leak_check(source, &[iterations], &[("AIC_LEAK_STATS", "1")]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+    let line = stderr
+        .lines()
+        .find(|line| line.contains("\"memory_usage\""))
+        .unwrap_or_else(|| panic!("missing memory_usage in {stderr}"));
+    let usage: serde_json::Value = serde_json::from_str(line).expect("usage json");
+    (
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        usage["allocations"].as_u64().expect("allocations"),
+        usage["peak_bytes"].as_u64().expect("peak_bytes"),
+    )
+}
+
+#[test]
+fn million_iteration_string_and_vec_workload_runs_in_constant_memory() {
+    let source = r#"
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Row { id: Int, name: String, tags: Vec[String] }
+
+fn row(i: Int) -> Row { Row { id: i, name: f"row {i}", tags: [f"tag {i}", "static"] } }
+fn weight(r: Row) -> Int { len(r.name) + r.tags.len }
+
+fn work(n: Int) -> Int {
+    let mut total = 0;
+    let mut text = "";
+    let mut rows: Vec[Row] = vec.new_vec();
+    let mut i = 0;
+    while i < n {
+        text = f"{text}x";
+        if len(text) > 16 { text = ""; }
+        rows = vec.push(rows, row(i));
+        if rows.len == 8 { rows = vec.new_vec(); }
+        let parts = string.split(string.to_upper(f"value {i}"), " ");
+        let label = match vec.get(parts, 1) { Some(p) => p, None => "" };
+        total = total + weight(row(i)) + len(label) % 3;
+        i = i + 1;
+    }
+    total
+}
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    print_int(work(match string.parse_int(text) { Ok(n) => n, Err(_) => 0 }));
+    0
+}
+"#;
+    let (_, small_allocations, small_peak) = memory_usage(source, "1000");
+    let (total, allocations, peak) = memory_usage(source, "1000000");
+    assert_eq!(total, "12078080");
+    assert!(
+        allocations > small_allocations * 900,
+        "the workload must allocate in every iteration: {small_allocations} and {allocations}"
+    );
+    // The numbers in the strings are three digits longer; nothing else grows.
+    assert!(
+        peak < small_peak + 512,
+        "peak grew from {small_peak} to {peak} bytes"
+    );
+}
+
+#[test]
+fn copies_share_storage_and_changes_stay_private() {
+    assert_clean_output(
+        r#"
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Item { name: String, tags: Vec[String] }
+struct Shelf { items: Vec[Item], labels: Vec[Vec[Int]] }
+
+fn rename(shelf: Shelf, name: String) -> Shelf {
+    let mut own = shelf;
+    own.items[0].name = name;
+    own.items[0].tags[1] = f"{name}-tag";
+    own.labels[1][0] = 99;
+    own
+}
+
+fn grow(values: Vec[Int]) -> Vec[Int] {
+    let mut own = values;
+    for i in 0..5 { own = vec.push(own, i * 100); }
+    own
+}
+
+fn show(shelf: Shelf) -> () effects { io } capabilities { io } {
+    let label = shelf.labels[1][0];
+    println_str(f"{shelf.items[0].name} {shelf.items[0].tags[1]} {label}");
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let base = Shelf {
+        items: [Item { name: f"book{1}", tags: ["a", f"b{2}"] }],
+        labels: [[1, 2], [3, 4]],
+    };
+    let changed = rename(base, f"film{3}");
+    let again = rename(changed, "game");
+    show(base);
+    show(changed);
+    show(again);
+    let numbers = [1, 2, 3];
+    let grown = grow(numbers);
+    let other = grow(grown);
+    let last = other[12];
+    println_str(f"{numbers.len} {grown.len} {other.len} {last}");
+    let data = bytes.from_string(f"abc{4}");
+    let joined = bytes.concat(data, data);
+    println_str(f"{bytes.byte_len(data)} {bytes.byte_len(joined)}");
+    let popped = vec.pop(grown);
+    let front = vec.remove_at(grown, 0);
+    let (first, second) = (grown[0], front[0]);
+    println_str(f"{grown.len} {popped.len} {front.len} {first} {second}");
+    0
+}
+"#,
+        &[
+            "book1 b2 3",
+            "film3 film3-tag 99",
+            "game game-tag 99",
+            "3 8 13 400",
+            "4 8",
+            "8 7 7 1 2",
+        ],
+    );
+}
+
+#[test]
+fn locals_fields_and_overwritten_values_drop_in_order() {
+    assert_drop_order(
+        r#"
+struct Pair { left: Noisy, right: Noisy }
+
+fn keep(n: Noisy) -> Noisy { n }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let first = make("first");
+    let mut second = make("second");
+    second = make("second again");
+    println_str("overwritten");
+    let mut pair = Pair { left: make("left"), right: make("right") };
+    pair.left = make("left again");
+    println_str("field");
+    let copy = keep(first);
+    let block = { let inner = make("inner"); let gone = make("gone"); inner };
+    println_str(f"block {block.name}");
+    make("statement");
+    let _ = make("discarded");
+    let (kept, _) = (make("kept"), make("skipped"));
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "drop second",
+            "overwritten",
+            "drop left",
+            "field",
+            "drop gone",
+            "block inner",
+            "drop statement",
+            "drop discarded",
+            "drop skipped",
+            "end",
+            "drop kept",
+            "drop inner",
+            "drop left again",
+            "drop right",
+            "drop second again",
+            "drop first",
+        ],
+    );
+}
+
+#[test]
+fn early_exits_release_what_is_in_scope() {
+    assert_drop_order(
+        r#"
+fn check(ok: Bool, name: String) -> Result[Noisy, String] {
+    if ok { Ok(make(name)) } else { Err(f"no {name}") }
+}
+
+fn steps(ok: Bool) -> Result[Int, String] effects { io } capabilities { io } {
+    let held = make("held");
+    let a = check(true, "a")?;
+    let b = check(ok, "b")?;
+    println_str(f"both {a.name} {b.name}");
+    Ok(1)
+}
+
+fn search(names: Vec[String], wanted: String) -> Noisy effects { io } capabilities { io } {
+    for name in names {
+        let seen = make(f"seen {name}");
+        if name == "skip" { continue; }
+        if name == wanted { return make(f"found {name}"); }
+    }
+    make("none")
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let bad = steps(false);
+    println_str(match bad { Ok(_) => "ok", Err(e) => e });
+    let good = steps(true);
+    let found = search(["x", "skip", "y", "z"], "y");
+    println_str(found.name);
+    let mut n = 0;
+    let value = loop {
+        let temp = make(f"round {n}");
+        n = n + 1;
+        if n == 2 { break make("broken out"); }
+    };
+    println_str(value.name);
+    'outer: for i in 0..3 {
+        let outer = make(f"outer {i}");
+        for j in 0..3 {
+            let inner = make(f"inner {i}{j}");
+            if j == 1 { continue 'outer; }
+            if i == 1 { break 'outer; }
+        }
+    }
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "drop a",
+            "drop held",
+            "no b",
+            "both a b",
+            "drop b",
+            "drop a",
+            "drop held",
+            "drop seen x",
+            "drop seen skip",
+            "drop seen y",
+            "found y",
+            "drop round 0",
+            "drop round 1",
+            "broken out",
+            "drop inner 00",
+            "drop inner 01",
+            "drop outer 0",
+            "drop inner 10",
+            "drop outer 1",
+            "end",
+            "drop broken out",
+            "drop found y",
+        ],
+    );
+}
+
+#[test]
+fn collections_enums_and_patterns_own_their_parts() {
+    assert_drop_order(
+        r#"
+enum Shape { Dot(Noisy), Line(Noisy, Noisy), Empty }
+
+fn describe(shape: Shape) -> String {
+    match shape {
+        Dot(n) => n.name,
+        Line(a, _) => a.name,
+        Empty => "empty",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let nested = [[make("a")], [make("b"), make("c")]];
+    let second = nested[1];
+    println_str(f"{second.len} {second[0].name}");
+    let shapes = [Dot(make("dot")), Line(make("from"), make("to")), Empty];
+    for shape in shapes { println_str(describe(shape)); }
+    let maybe = Some(make("maybe"));
+    if let Some(inner) = maybe { println_str(inner.name); }
+    let mut items = [make("one"), make("two")];
+    items[0] = make("three");
+    println_str("replaced");
+    items = [];
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "2 b",
+            "dot",
+            "from",
+            "empty",
+            "maybe",
+            "drop one",
+            "replaced",
+            "drop three",
+            "drop two",
+            "end",
+            "drop maybe",
+            "drop dot",
+            "drop from",
+            "drop to",
+            "drop a",
+            "drop b",
+            "drop c",
+        ],
+    );
+}
+
+#[test]
+fn closures_keep_their_captures_until_the_last_copy() {
+    assert_drop_order(
+        r#"
+fn greeter(name: String) -> Fn(String) -> String {
+    let greeting = f"hello {name}";
+    |suffix: String| -> String { f"{greeting}{suffix}" }
+}
+
+fn holder() -> Fn() -> Int {
+    let held = make("captured");
+    let numbers = [1, 2, 3];
+    let inner = || -> Int { numbers.len + len(held.name) };
+    || -> Int { inner() + 1 }
+}
+
+fn apply(f: Fn() -> Int, times: Int) -> Int {
+    if times == 0 { 0 } else { f() + apply(f, times - 1) }
+}
+
+struct Handler { name: String, run: Fn(String) -> String }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let greet = greeter(f"w{0}rld");
+    let handlers = [Handler { name: "a", run: greet }, Handler { name: "b", run: greeter("x") }];
+    for handler in handlers { println_str(handler.run("!")); }
+    println_str(greet("?"));
+    {
+        let work = holder();
+        println_int(apply(work, 3));
+    }
+    println_str("end");
+    0
+}
+
+fn println_int(n: Int) -> () effects { io } capabilities { io } { println_str(f"{n}"); }
+"#,
+        &[
+            "hello w0rld!",
+            "hello x!",
+            "hello w0rld?",
+            "36",
+            "drop captured",
+            "end",
+        ],
+    );
+}
+
+#[test]
+fn trait_objects_generics_and_recursion_release_their_values() {
+    assert_drop_order(
+        r#"
+trait Animal { fn name(self: Self) -> String; fn part(self: Self) -> Noisy; }
+struct Dog { tag: Noisy }
+struct Cat { names: Vec[String] }
+impl Animal[Dog] {
+    fn name(self: Dog) -> String { self.tag.name }
+    fn part(self: Dog) -> Noisy { self.tag }
+}
+impl Animal[Cat] {
+    fn name(self: Cat) -> String { self.names[0] }
+    fn part(self: Cat) -> Noisy { make(f"cat {self.names[1]}") }
+}
+
+struct Wrapper[T] { value: T, history: Vec[T] }
+fn wrap[T](value: T) -> Wrapper[T] { Wrapper { value: value, history: [value, value] } }
+fn latest[T](w: Wrapper[T]) -> T { w.history[1] }
+
+fn repeat(text: String, n: Int) -> String {
+    if n == 0 { "" } else { f"{text}{repeat(text, n - 1)}" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let dog: dyn Animal = Dog { tag: make("rex") };
+    let cat: dyn Animal = Cat { names: [f"tom{1}", "tail"] };
+    let animals = [dog, cat];
+    let again = animals;
+    for animal in again { println_str(f"{animal.name()} {animal.part().name}"); }
+    let words = wrap(repeat("ab", 3));
+    println_str(latest(words));
+    let noisy = latest(wrap(make("wrapped")));
+    println_str(noisy.name);
+    0
+}
+"#,
+        &[
+            "rex rex",
+            "tom1 cat tail",
+            "drop cat tail",
+            "ababab",
+            "wrapped",
+            "drop wrapped",
+            "drop rex",
+        ],
+    );
+}
+
+#[test]
+fn async_frames_release_captures_and_locals_once() {
+    assert_drop_order(
+        r#"
+async fn leaf(name: String) -> Noisy { let local = make(f"local {name}"); make(name) }
+
+async fn middle(n: Noisy, fail: Bool) -> Result[Int, String] effects { io } capabilities { io } {
+    let before = make("before");
+    let got = await leaf("leaf");
+    if fail { return Err(f"failed with {got.name}"); }
+    println_str(f"{n.name} {got.name}");
+    Ok(len(got.name))
+}
+
+async fn count(limit: Int) -> Int {
+    let mut words: Vec[String] = vec.new_vec();
+    for i in 0..limit { words = vec.push(words, f"w{i}"); let one = await size(words); }
+    words.len
+}
+async fn size(words: Vec[String]) -> Int { words.len }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let ok = await middle(make("argument"), false);
+    println_str("--");
+    let failed = await middle(make("second"), true);
+    println_str(match failed { Ok(_) => "ok", Err(e) => e });
+    let never = middle(make("never awaited"), false);
+    let n = await count(20);
+    println_str(f"{n}");
+    0
+}
+"#,
+        &[
+            "drop local leaf",
+            "argument leaf",
+            "drop leaf",
+            "drop before",
+            "drop argument",
+            "--",
+            "drop local leaf",
+            "drop leaf",
+            "drop before",
+            "drop second",
+            "failed with leaf",
+            "20",
+            "drop never awaited",
+        ],
+    );
+}
+
+#[test]
+fn values_that_cross_threads_are_independent_copies() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Job { id: Int, words: Vec[String] }
+
+fn total(job: Job) -> Int {
+    let mut n = job.id;
+    for word in job.words { n = n + len(word); }
+    n
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let shared = Job { id: 1, words: [f"one{1}", "two"] };
+    let mut sum = 0;
+    for i in 0..20 {
+        let task: Task[Int] = spawn_named(f"worker{i}", || -> Int { total(shared) + i });
+        for _ in 0..50 { sum = sum + total(shared) % 2; }
+        sum = sum + (match join_value(task) { Ok(n) => n, Err(_) => 0 });
+    }
+    println_str(f"{sum}");
+
+    let (tx, rx): (Sender[Job], Receiver[Job]) = buffered_channel(8);
+    for i in 0..5 { send(tx, Job { id: i, words: [f"job{i}"] }); }
+    for _ in 0..3 {
+        match recv(rx) { Ok(job) => println_str(f"{job.id} {job.words[0]}"), Err(_) => () };
+    }
+    // Two values are still in the channel when it closes.
+    let _closed = close_receiver(rx);
+
+    let counter: Mutex[Job] = new_mutex(shared);
+    for i in 0..3 {
+        match lock(counter) {
+            Ok(guard) => {
+                let old = guard.value;
+                let next = Job { id: old.id + 1, words: vec.push(old.words, f"new{i}") };
+                unlock_guard(guard_set(guard, next));
+            },
+            Err(_) => (),
+        };
+    }
+    match lock(counter) {
+        Ok(guard) => {
+            println_str(f"{guard.value.id} {guard.value.words.len} {shared.words.len}");
+            unlock_guard(guard);
+        },
+        Err(_) => (),
+    };
+    0
+}
+"#,
+        &["350", "0 job0", "1 job1", "2 job2", "4 5 2"],
+    );
+}
+
+#[test]
+fn map_and_set_values_are_owned_by_the_handle() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.map;
+import std.set;
+import std.vec;
+
+fn fill(n: Int) -> Map[String, String] {
+    let m: Map[String, String] = map.new_map();
+    for i in 0..n { let _ = map.insert(m, f"k{i % 3}", f"v{i}"); }
+    m
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for _ in 0..10 { let m = fill(4); }
+    let m = fill(7);
+    let _ = map.remove(m, "k0");
+    let value = match map.get(m, "k1") { Some(v) => v, None => "none" };
+    println_str(f"{map.size(m)} {value} {map.keys(m).len} {map.entries(m)[1].value}");
+    let mut words: Set[String] = set.new_set();
+    for i in 0..5 { words = set.add(words, f"w{i % 2}"); }
+    println_str(f"{set.set_size(words)}");
+    0
+}
+"#,
+        &["2 v4 2 v5", "2"],
+    );
+}
+
+#[test]
+fn an_open_channel_is_reported_as_a_leak() {
+    let output = run_with_leak_check(
+        r#"
+import std.concurrent;
+
+fn main() -> Int effects { concurrency } capabilities { concurrency } {
+    let (tx, rx): (Sender[String], Receiver[String]) = buffered_channel(2);
+    send(tx, "left behind");
+    0
+}
+"#,
+        &[],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
+    assert!(stderr.contains("\"memory_leak_detected\""), "{stderr}");
+    assert!(stderr.contains("left behind"), "{stderr}");
+}
+
+#[test]
+fn results_of_closure_and_trait_object_calls_are_discarded() {
+    // What a closure or `dyn` value returns belongs to the caller, as with
+    // `let x = open();`.
+    assert_clean_output(
+        r#"
+import std.io;
+import std.map;
+
+struct Conn { data: Map[String, Int] }
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+impl Drop[Conn] {
+    fn drop(self: Conn) -> () effects { io } {
+        println_str(f"close {map.size(self.data)}");
+        map.close_map(self.data);
+    }
+}
+
+fn connect(size: Int) -> Conn {
+    let data: Map[String, Int] = map.new_map();
+    for i in 0..size { let _ = map.insert(data, f"k{i}", i); }
+    Conn { data: data }
+}
+
+trait Opener { fn open(self: Self) -> Conn; }
+struct Sized { size: Int }
+impl Opener[Sized] { fn open(self: Sized) -> Conn { connect(self.size) } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let open = || -> Conn { connect(1) };
+    let _ = open();
+    println_str("closure");
+    let opener: dyn Opener = Sized { size: 2 };
+    let _ = opener.open();
+    println_str("trait object");
+    let _: Map[String, Int] = (|| -> Map[String, Int] { map.new_map() })();
+    let kept = connect(3);
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "close 1",
+            "closure",
+            "close 2",
+            "trait object",
+            "end",
+            "close 3",
+        ],
+    );
+}
+
+#[test]
+fn a_refused_http_request_leaves_nothing_behind() {
+    assert_clean_output(
+        r#"
+import std.bytes;
+import std.http_server;
+import std.io;
+import std.net;
+
+fn attempt(listener: Int, addr: String, text: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
+    let server = match http_server.async_accept(listener, 1000) { Ok(h) => h, Err(_) => 0 };
+    let _sent = tcp_send(client, bytes.from_string(text));
+    let refused = match http_server.async_read_request(server, 4096, 1000) { Ok(_) => 0, Err(_) => 1 };
+    let _client = tcp_close(client);
+    let _server = http_server.close(server);
+    refused
+}
+
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
+    let method = attempt(listener, addr, "BREW /pot HTTP/1.1\r\nHost: a\r\n\r\n");
+    let length = attempt(listener, addr, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: x\r\n\r\n");
+    let _closed = http_server.close(listener);
+    print_int(method * 10 + length);
+    0
+}
+"#,
+        &["11"],
+    );
+}
+
+#[test]
+fn long_loops_do_not_use_more_stack() {
+    assert_clean_output(
+        r#"
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    let mut i = 0;
+    while i < 3000000 {
+        let quad = (i, i + 1, i + 2, i + 3);
+        let wrapped = Some(quad);
+        total = total + (match wrapped { Some(q) => q.3, None => 0 }) % 2;
+        i = i + 1;
+    }
+    print_int(total);
+    0
+}
+"#,
+        &["1500000"],
+    );
+}
+
+#[test]
+fn vectors_have_no_json_form() {
+    // JSON text would have to carry the address of the buffer, which keeps no
+    // reference to it.
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(
+        &file,
+        r#"
+import std.json;
+import std.vec;
+
+struct Basket { name: String, items: Vec[String] }
+
+fn main() -> Int {
+    let direct = json.encode([1, 2, 3]);
+    let nested = json.encode(Basket { name: "a", items: ["b"] });
+    0
+}
+"#,
+    )
+    .expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("check")
+        .arg(&file)
+        .output()
+        .expect("run aic");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(text.matches("error[E1319]").count(), 2, "{text}");
+}

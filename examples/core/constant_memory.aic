@@ -1,0 +1,78 @@
+module examples.core.constant_memory;
+
+// A long-running program in constant memory.
+//
+// Every pass allocates strings, vectors, structs and a closure. Each value is
+// freed when its last copy goes away: at the end of its scope, or when a new
+// value takes its place. Run it with
+//
+//     AIC_LEAK_STATS=1 aic run examples/core/constant_memory.aic --check-leaks
+//
+// and `peak_bytes` stays the same whatever the number of passes is.
+
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+struct Event {
+    id: Int,
+    name: String,
+    tags: Vec[String],
+}
+
+fn event(id: Int) -> Event {
+    Event {id: id, name: f"event-{id % 100}", tags: [f"shard-{id % 4}", "new"]}
+}
+
+// The caller keeps its own `tags`: `vec.push` copies what others still use.
+fn mark_seen(source: Event) -> Event {
+    let mut seen = source;
+    seen.tags = vec.push(seen.tags, "seen");
+    seen
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let counts: Map[String, Int] = map.new_map();
+    let mut recent: Vec[Event] = vec.new_vec();
+    let mut log = "";
+    let mut tags = 0;
+
+    for id in 0..200000 {
+        let original = event(id);
+        let seen = mark_seen(original);
+        tags += seen.tags.len - original.tags.len;
+
+        let shard = original.tags[0];
+        let count = match map.get(counts, shard) {
+            Some(n) => n,
+            None => 0,
+        };
+        let _ = map.insert(counts, shard, count + 1);
+
+        // Keep at most 16 events and 64 characters of log.
+        recent = if recent.len == 16 {
+            [seen]
+        } else {
+            vec.push(recent, seen)
+        };
+        let describe = |suffix: String| -> String {
+            f"{original.name}{suffix}"
+        };
+        let line = describe(";");
+        log = if len(log) > 64 {
+            ""
+        } else {
+            f"{log}{line}"
+        };
+    };
+
+    let shard_total = match map.get(counts, "shard-3") {
+        Some(n) => n,
+        None => 0,
+    };
+    println_str(f"shards {map.size(counts)}, events in shard-3 {shard_total}");
+    println_str(f"recent {recent.len}, last {recent[recent.len - 1].name}");
+    print_int(tags);
+    0
+}

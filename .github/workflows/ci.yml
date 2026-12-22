@@ -107,6 +107,9 @@ jobs:
       - name: Example runs
         run: make examples-run
 
+      - name: Example leak check
+        run: make examples-leak-check
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 

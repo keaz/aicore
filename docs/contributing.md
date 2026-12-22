@@ -58,6 +58,7 @@ make init
 6. Validate example behavior for language/runtime changes
 - `make examples-check`
 - `make examples-run`
+- `make examples-leak-check`
 
 `make examples-check` runs `aic check` on every `*.aic` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the
@@ -65,6 +66,13 @@ exact codes it reports in `scripts/ci/example-check-failures.txt` (diagnostic
 demonstrations, `aic test` files, tool inputs). A new example that fails on
 purpose needs an entry with a reason; an entry whose file now passes, reports
 other codes, or no longer exists fails the gate.
+
+`make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
+has a `main` function with `aic run --check-leaks`. It fails when a program
+leaks, releases a block twice or uses a freed block. A new example must close
+the resource handles it opens. An example that stops with a panic on purpose
+needs an entry in `NOT_CHECKED`, with the reason. `LEAK_ALLOWLIST` is only for
+leaks that a tracked issue covers.
 
 These gates are safe to run at the same time from several checkouts or
 worktrees. `scripts/ci/examples.sh` and the Makefile targets keep every
