@@ -23,7 +23,7 @@ type_list      = type ("," type)* ","? ;
 struct_decl    = "struct" ident generics? ( "{" fields "}" ("invariant" expr)?
                                           | "(" tuple_fields ")" ("invariant" expr)? ";"
                                           | ";" ) ;           (* a unit struct has no invariant *)
-tuple_fields   = visibility? type ("," visibility? type)* ","? ;
+tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int, Int)` is a public tuple field *)
 ```
 
 ## Semantics and Rules

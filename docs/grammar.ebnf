@@ -41,21 +41,14 @@
 
    Parser rules that depend on names or on nearby tokens. The parser
    reports them as errors, but EBNF cannot state them:
-   L1 In an `if` or `while` condition, a `match` scrutinee or a contract,
-      a name directly followed by `{}` is read as an empty struct
-      literal, so `if ready {}` is an error. Write `if (ready) {}`.
-      (This does not apply to a `for`, `if let` or `while let` head.)
-   L2 A type after `as` that ends in a name cannot be followed by `<`:
+   L1 A type after `as` that ends in a name cannot be followed by `<`:
       `a as Int < b` reads `<` as the start of type arguments (E1323).
       Write `(a as Int) < b`.
-   L3 In an assignment target, an index must not contain `{` or `}`. The
-      parser finds an assignment by looking ahead for the assignment
-      operator, and it stops looking at these tokens.
-   L4 In `let PATTERN = value else { ... };`, `value` must not end with
+   L2 In `let PATTERN = value else { ... };`, `value` must not end with
       an `if` that has no `else`, because that `if` takes the `else`.
-   L5 Each name in a `where` clause must be a generic parameter of the
+   L3 Each name in a `where` clause must be a generic parameter of the
       same declaration (E1259).
-   L6 The framework attributes `get`, `post`, `put`, `patch`, `delete`,
+   L4 The framework attributes `get`, `post`, `put`, `patch`, `delete`,
       `filter`, `body`, `header`, `path`, `query` and `validate` have
       fixed targets and argument shapes (E1096, E1097).
 
@@ -65,12 +58,12 @@
    because they are rarely useful and would need many extra rules:
    - a closure, `break`, `continue` or `return` as the operand of another
      operator, as in `1 + return 2` (write `1 + (return 2)`);
-   - a struct literal, `if`, `match`, a loop or an `unsafe` block at the
-     top level of a condition, scrutinee, contract or struct invariant
-     (write it in parentheses). Inside a `for`, `if let` or `while let`
-     head, the parser also rejects struct literals inside such blocks;
-   - a method receiver followed by a parameter without a comma, as in
-     `fn f(self x: Int)`;
+   - an `if`, `match`, a loop or an `unsafe` block at the top level of a
+     head (see section 7) or struct invariant (write it in parentheses);
+   - a struct literal with fields, `P { x: 1 }`, at the top level of an
+     `if` or `while` condition, a `match` scrutinee, a contract or a
+     struct invariant, and an empty one, `P {}`, in a struct invariant
+     (write it in parentheses);
    - a tuple type or an `Fn` type as the target of an `impl`;
    - a `where` clause after empty generics `[]`.
 
@@ -157,6 +150,8 @@ method_signature   = generics? "(" method_params? ")" "->" type
                    | "[" generic_list "]" "(" method_params? ")" "->" type where_clause ;
 method_params      = attribute* receiver ( "," param_list? )?
                    | param_list ;
+(* The comma between the receiver and the first parameter is required
+   (E1024). *)
 receiver           = "self" | "&" "self" | "&" "mut" "self" ;
 
 
@@ -167,12 +162,9 @@ struct_body        = "{" ( field ( "," field )* ","? )? "}" ( "invariant" head_e
                    | "(" tuple_field ( "," tuple_field )* ","? ")" ( "invariant" expr )? ";"
                    | ";" ;
 field              = attribute* visibility? ident ":" type ( "=" expr )? ;
-(* After `pub`, a `(` starts `pub(crate)`, so a parenthesized field type
-   needs `pub(crate)` or no visibility. *)
-tuple_field        = attribute* ( "pub" type_np
-                                | "pub" "(" "crate" ")" type
-                                | "priv" type
-                                | type ) ;
+(* `pub (Int, Int)` is a public field with a tuple type. `pub(name) T` with
+   any other name than `crate` is a misspelt `pub(crate)` (E1090). *)
+tuple_field        = attribute* visibility? type ;
 
 enum_decl          = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
 variant            = attribute* ident variant_payload? ;
@@ -344,11 +336,13 @@ value_operand      = prefix_op+ postfix_expr ( "as" type )*
 
 (* ===== 7. Heads and statement starts ===== *)
 
-(* A condition, scrutinee, contract or struct invariant is followed by a
-   `{`, so at its top level it has no struct literal, no block-like
-   expression, no closure and no jump. Inside parentheses, brackets and
-   call arguments the full `expr` is allowed again. `scrutinee` is a
-   `for`, `if let` or `while let` head, where rule L1 does not apply. *)
+(* A block follows a head: a condition, a scrutinee or a contract. The
+   first `{` at its top level starts that block, so a head has no struct
+   literal, no block-like expression, no closure and no jump there: in
+   `if ready {}` the condition is `ready` and the block is empty. Inside
+   parentheses, brackets and call arguments the full `expr` is allowed
+   again: `if (Flags {}).on {}`. A struct invariant follows the same rule.
+   `scrutinee` is a `for`, `if let` or `while let` head. *)
 head_expr          = head_binary ( range_op head_binary )? ;
 scrutinee          = head_expr ;
 head_binary        = head_operand ( binary_op head_operand )* ;

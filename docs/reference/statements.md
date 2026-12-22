@@ -55,6 +55,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - the assigned value must match the place's type (`E1269`)
   - the root must not be borrowed (`E1265`) or moved by `let q = p;` (`E1277`, see [Memory](./memory.md)); a closure cannot assign through a captured variable (`E1289`)
   - writes through `Ref`/`RefMut` values are rejected (`E1298`)
+  - an index is any expression, also a block, `if` or `match`: `v[{ let last = v.len() - 1; last }] = x;`
   - order: index expressions left to right, then the right-hand side, then the store
   - a `Vec` element write copies the buffer first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
   - after the store, every struct on the path that declares an `invariant` is checked again; a violation panics with `contract_violation{kind:invariant,owner:<Struct>}`

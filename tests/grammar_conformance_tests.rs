@@ -1024,8 +1024,8 @@ impl Rng {
 
 /// Spellings for token rules. Identifier spellings are chosen once per
 /// program, so a `where` clause always names a declared generic parameter
-/// (rule L5). None of them is a keyword, a contextual keyword, a framework
-/// attribute name (rule L6) or a spelling the parser recovers from (`var`,
+/// (rule L3). None of them is a keyword, a contextual keyword, a framework
+/// attribute name (rule L4) or a spelling the parser recovers from (`var`,
 /// `elif`).
 const IDENT_SAMPLES: &[&str] = &["x", "item_2", "Value", "T", "_tmp"];
 const BINDING_IDENT_SAMPLES: &[&str] = &["x", "item_2", "_tmp"];
@@ -1257,48 +1257,22 @@ impl<'g> Generator<'g> {
     }
 }
 
-/// The rule from the grammar header (L1 to L4) that a generated program
+/// The rule from the grammar header (L1 and L2) that a generated program
 /// breaks, if any. These are parser rules that depend on nearby tokens, so
 /// EBNF cannot state them; such programs are not valid AICore and are
 /// skipped.
 fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'static str> {
     for (i, token) in tokens.iter().enumerate() {
-        let next = |k: usize| tokens.get(i + k);
-        // L1: in a condition, `match` scrutinee or contract, a name before
-        // `{}` is an empty struct literal. `for`, `if let` and `while let`
-        // heads (`scrutinee`) do not read struct literals.
-        if token.token_rule == Some("ident")
-            && token.innermost(grammar) == "path_expr"
-            && next(1).is_some_and(|t| {
-                t.text == "{" && matches!(t.innermost(grammar), "block" | "match_expr")
-            })
-            && next(2).is_some_and(|t| t.text == "}")
-        {
-            let head = token
-                .stack
-                .iter()
-                .rposition(|&r| grammar.rules[r].name == "head_expr");
-            let in_scrutinee = head.is_some_and(|pos| {
-                pos > 0 && grammar.rules[token.stack[pos - 1]].name == "scrutinee"
-            });
-            if !in_scrutinee {
-                return Some("L1 name before `{}` in a condition");
-            }
-        }
-        // L2: a cast type that ends in a name, followed by `<`.
+        // L1: a cast type that ends in a name, followed by `<`.
         if token.text == "<"
             && token.innermost(grammar) == "binary_op"
             && i > 0
             && tokens[i - 1].token_rule == Some("ident")
             && tokens[i - 1].innermost(grammar) == "type_path"
         {
-            return Some("L2 `<` after a cast type");
+            return Some("L1 `<` after a cast type");
         }
-        // L3: braces in the index of an assignment target.
-        if (token.text == "{" || token.text == "}") && token.inside(grammar, "place_projection") {
-            return Some("L3 braces in an assignment index");
-        }
-        // L4: `let P = value else { .. };` where `value` ends with an `if`
+        // L2: `let P = value else { .. };` where `value` ends with an `if`
         // without `else`.
         if token.text == "else"
             && token.innermost(grammar) == "let_stmt"
@@ -1307,7 +1281,7 @@ fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'sta
             && tokens[i - 1].innermost(grammar) == "block"
             && tokens[i - 1].rule_at(grammar, 1) == "if_expr"
         {
-            return Some("L4 `if` without `else` before `else` of let-else");
+            return Some("L2 `if` without `else` before `else` of let-else");
         }
     }
     None
@@ -1486,7 +1460,7 @@ fn generated_programs_parse_without_errors() {
         attempts += 1;
         assert!(
             attempts <= MAX_ATTEMPTS,
-            "only {accepted} of {attempts} generated programs followed rules L1-L4: {skipped:?}"
+            "only {accepted} of {attempts} generated programs followed rules L1 and L2: {skipped:?}"
         );
         let tokens = generator.program();
         if let Some(rule) = broken_lookahead_rule(&grammar, &tokens) {
@@ -1594,7 +1568,15 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn g() -> Int { let s = f\"{1 + 2}\"; 0 }",
         "fn main() -> Int { let _ = 1; let _: Int = 2; 0 }",
         "fn main() -> Int { for _ in 0..3 {}; 0 }",
+        "struct S(pub (Int, Int), pub(crate) (Int, Int), pub (), pub (Int), pub Int);",
+        "impl P { fn f(self) -> Int { 0 } fn g(&mut self, x: Int) -> Int { x } }",
+        "fn f(v: Vec[Int]) -> () { v[{0}] = 2; v[{ let i = 0; i }].x[{0}] += 1; }",
+        "fn f(x: Bool) -> Int { if x {} else if x {} while x {} match x {} 0 }",
+        "fn f(x: Bool) -> () requires x {}",
+        "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }",
     ] {
+        let (_, diagnostics) = parse(source, "accepted.aic");
+        assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
         assert_eq!(recognize_source(&recognizer, source), Ok(()), "{source}");
     }
     // Each of these is also rejected by the parser.
@@ -1605,7 +1587,11 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn main() -> Int { let mut _ = 1; 0 }",
         "fn main() -> Int { let x = _; 0 }",
         "fn main() -> Int { for mut _ in 0..3 {}; 0 }",
-        "struct S(pub (Int, Int));",
+        "struct S(pub(crat) Int);",
+        "impl P { fn f(self x: Int) -> Int { x } }",
+        "trait T[A] { fn f(&self x: Int) -> Int; }",
+        "fn main() -> Int { if P {}.on { 1 } else { 0 } }",
+        "fn f(v: Vec[Int]) -> () { v[{0] = 2; }",
         "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }",
         "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",
         "fn main() -> Int { loop { break 'a: loop {} } }",

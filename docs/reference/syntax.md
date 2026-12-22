@@ -28,7 +28,7 @@ These names are contextual keywords. They are ordinary identifiers except in one
 - `total` directly before `fn` or `unsafe fn` marks a total function.
 - `as` after an operand starts a cast.
 - `Fn` before `(` in a type starts a function type.
-- `self` without `: Type` as the first method parameter is the receiver.
+- `self` without `: Type` as the first method parameter is the receiver. A `,` separates it from the next parameter, as between any two parameters: `fn plus(self, n: Int)`. A missing `,` is `E1024` with a fix that inserts it.
 
 ```ebnf
 ident   = ascii_letter ident_char* | "_" ( ascii_letter | digit ) ident_char* ;
@@ -125,6 +125,7 @@ highest
 - A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
 - An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
 - `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits and impls. `pub` on a `type` alias or a `const` is an error (`E1091`).
+- Struct fields take the same modifiers. In a tuple struct, `pub (` can also start a public field with a tuple type: `struct Span(pub (Int, Int), pub(crate) Int);`. A word other than `crate` before a type, as in `pub(crat) Int`, is a misspelt `pub(crate)` (`E1090`).
 - `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
 - An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. Generics (`E1065`), capabilities and contracts (`E1066`) are errors.
 - An `intrinsic fn` declaration is a signature that ends with `;`. A body or a contract is an error (`E1093`). It may declare generic parameters and effects. The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
@@ -144,7 +145,7 @@ highest
 - A block is a list of statements, optionally followed by a tail expression that gives the block its value.
 - `let`, assignments and expression statements end with `;`. A missing `;` after `let` is `E1033` and after an assignment is `E1062`; both come with a fix.
 - `return` needs a `;` unless it is the last thing in its block (`E1034`).
-- Assignment is a statement, never an expression. The target is a name with optional projections: `p.x = 1;`, `t.0 = 1;`, `v[i] = 1;`. The operators are `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=`.
+- Assignment is a statement, never an expression. The target is a name with optional projections: `p.x = 1;`, `t.0 = 1;`, `v[i] = 1;`. An index is any expression, also one with braces: `v[{ let last = v.len() - 1; last }] = 1;`. The operators are `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=`.
 - `if`, `match`, `while`, `loop`, `for`, a block and an `unsafe` block are block-like. As a statement, a block-like expression needs no `;`. The parser continues an expression as far as it can, so if the next statement starts with `(`, `[`, `-`, `&` or `|`, end the block-like statement with `;`.
 - `let` takes a name, or a pattern that matches every value: `let (a, b) = pair;`, `let Point { x, y: py, .. } = p;`, `let whole @ (a, b) = pair;`. A pattern that may fail needs `else` with a block that does not finish normally: `let Some(v) = o else { return 0; };`. Without it, the pattern is an error (`E1110`).
 - `let _ = value;` evaluates the value and binds no name, and `for _ in items` runs its body once per item. `_` is not a name: it cannot be read (`E1041`) or made mutable (`let mut _`, `E1031`). See [Statements](./statements.md) for when a discarded value is cleaned up.
@@ -155,8 +156,9 @@ highest
 - `while`, `loop`, `for`, `break`, `continue` and `return` are expressions. `loop` gives the value of `break value`.
 - `if let PATTERN = value { .. } else { .. }` and `while let PATTERN = value { .. }` match one pattern.
 - A loop label is written `'name:` before `while`, `loop` or `for` (`E1306` elsewhere). `break 'name` and `continue 'name` refer to it.
-- In an `if` or `while` condition, a `match` scrutinee or a contract, a struct literal must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`. In a `for`, `if let` or `while let` head, the parser rejects it otherwise.
-- Known limitation: in an `if` or `while` condition, a `match` scrutinee or a contract, a name directly followed by `{}` is read as an empty struct literal, so `if ready {}` is an error. Write `if (ready) {}` or put something in the block.
+- A block follows the *head* of an `if`, `while`, `for`, `match`, `if let` or `while let`, and a contract. The `{` after a name in a head starts that block: `if ready {}` tests `ready` and has an empty block, and `for i in items {}` has an empty body. Elsewhere, `ready {}` is an empty struct literal.
+- A struct literal in a head must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`, `match (Flags {}) { .. }`. Inside other brackets, as in `if check(Flags {}) { .. }`, it needs none.
+- Before [#520](https://github.com/keaz/aicore/issues/520), `Flags {}` without parentheses was a struct literal in an `if` or `while` condition, a `match` scrutinee and a contract. Code such as `if Flags {}.on { .. }` is now a parse error: write `if (Flags {}).on { .. }`.
 - `as` casts bind tighter than binary operators and looser than prefix operators: `-x as Int64` is `(-x) as Int64`. A cast type that ends in a name cannot be followed by `<`, because `<` would start type arguments: write `(a as Int) < b`.
 - A range is `a..b` or `a..=b`. Open ranges (`a..`, `..b`, `..=b`, `..`) are only valid as a slice index, as in `v[2..]` (`E1311`).
 - A closure is `|x| expr`, `|x: Int| -> Int { .. }` or `|| expr`. A closure with a return type needs a block body (`E1074`). A body that starts with `{` is a block body.

@@ -902,6 +902,10 @@ struct Printer<'a> {
     /// Hidden payload structs of struct-like enum variants, by name; they
     /// are printed inside their enum, not as items.
     payload_structs: BTreeMap<String, ir::StructDef>,
+    /// Set at the top level of a head (a condition, scrutinee or contract):
+    /// a `{` after it starts a block, so struct literals, blocks and closures
+    /// are printed in parentheses there. Brackets and blocks clear it.
+    in_head: bool,
 }
 
 impl<'a> Printer<'a> {
@@ -912,6 +916,7 @@ impl<'a> Printer<'a> {
             source,
             place_indexes: BTreeMap::new(),
             payload_structs: struct_variant_payloads(program),
+            in_head: false,
         }
     }
 
@@ -1397,11 +1402,11 @@ impl<'a> Printer<'a> {
         // print them as the clauses the source wrote (#504).
         for req in f.requires_clauses() {
             self.out.push_str(" requires ");
-            self.expr(req, 0, 0);
+            self.head(req, 0, 0);
         }
         for ens in f.ensures_clauses() {
             self.out.push_str(" ensures ");
-            self.expr(ens, 0, 0);
+            self.head(ens, 0, 0);
         }
     }
 
@@ -1488,7 +1493,7 @@ impl<'a> Printer<'a> {
         self.out.push('}');
         if let Some(inv) = &s.invariant {
             self.out.push_str(" invariant ");
-            self.expr(inv, 0, 0);
+            self.head(inv, 0, 0);
         }
         self.trailing(s.span.end);
         self.out.push('\n');
@@ -1666,6 +1671,12 @@ impl<'a> Printer<'a> {
     // ---- blocks and statements -------------------------------------------
 
     fn block(&mut self, block: &ir::Block, indent: usize) {
+        let in_head = std::mem::replace(&mut self.in_head, false);
+        self.block_contents(block, indent);
+        self.in_head = in_head;
+    }
+
+    fn block_contents(&mut self, block: &ir::Block, indent: usize) {
         self.out.push('{');
         self.trailing_after_open_brace(Some(block.span.start));
         self.out.push('\n');
@@ -1681,7 +1692,16 @@ impl<'a> Printer<'a> {
                 }
             }
             let span = stmt_span(&block.stmts[idx]);
-            let regions = stmt_nested_regions(&block.stmts[idx]);
+            let mut regions = stmt_nested_regions(&block.stmts[idx]);
+            if let ir::Stmt::Assign { path, .. } = &block.stmts[idx] {
+                for projection in path {
+                    if let ir::PlaceProjection::Index { binding, .. } = projection {
+                        if let Some(index) = self.place_indexes.get(binding) {
+                            nested_regions(index, &mut regions);
+                        }
+                    }
+                }
+            }
             self.leading_hoisted(span, &regions, inner, prev);
             self.push_indent(inner);
             idx += if let Some(group) = let_else_group(&block.stmts[idx..]) {
@@ -1849,13 +1869,50 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Prints an expression that a block follows: a condition, a scrutinee,
+    /// a contract or a struct invariant.
+    fn head(&mut self, expr: &ir::Expr, parent_prec: u8, indent: usize) {
+        let in_head = std::mem::replace(&mut self.in_head, true);
+        self.expr(expr, parent_prec, indent);
+        self.in_head = in_head;
+    }
+
+    /// Prints an expression inside brackets, where the rules of a head do
+    /// not apply.
+    fn nested(&mut self, expr: &ir::Expr, indent: usize) {
+        let in_head = std::mem::replace(&mut self.in_head, false);
+        self.expr(expr, 0, indent);
+        self.in_head = in_head;
+    }
+
+    fn parenthesized(&mut self, expr: &ir::Expr, indent: usize) {
+        self.out.push('(');
+        self.nested(expr, indent);
+        self.out.push(')');
+    }
+
+    /// Prints `(` when `needed`. Returns the state for `close_paren`.
+    fn open_paren(&mut self, needed: bool) -> bool {
+        let in_head = self.in_head;
+        if needed {
+            self.out.push('(');
+            self.in_head = false;
+        }
+        in_head
+    }
+
+    fn close_paren(&mut self, needed: bool, in_head: bool) {
+        if needed {
+            self.out.push(')');
+        }
+        self.in_head = in_head;
+    }
+
     fn expr(&mut self, expr: &ir::Expr, parent_prec: u8, indent: usize) {
         // A prefix operator or a negative literal before `.field`, a call,
         // an index or `?` needs parens: `(-1).abs()`, not `-1.abs()`.
         if parent_prec >= POSTFIX_OPERAND_PREC && starts_with_prefix_operator(expr) {
-            self.out.push('(');
-            self.expr(expr, 0, indent);
-            self.out.push(')');
+            self.parenthesized(expr, indent);
             return;
         }
         if let Some(rendered_for) = extract_for_syntax(expr) {
@@ -1864,15 +1921,15 @@ impl<'a> Printer<'a> {
             self.out.push_str(&rendered_for.binding);
             self.out.push_str(" in ");
             match &rendered_for.iterable {
-                RenderedIterable::Expr(iterable) => self.expr(iterable, 0, indent),
+                RenderedIterable::Expr(iterable) => self.head(iterable, 0, indent),
                 RenderedIterable::Range {
                     start,
                     end,
                     inclusive,
                 } => {
-                    self.expr(start, RANGE_OPERAND_PREC, indent);
+                    self.head(start, RANGE_OPERAND_PREC, indent);
                     self.out.push_str(if *inclusive { "..=" } else { ".." });
-                    self.expr(end, RANGE_OPERAND_PREC, indent);
+                    self.head(end, RANGE_OPERAND_PREC, indent);
                 }
             }
             self.out.push(' ');
@@ -1883,7 +1940,7 @@ impl<'a> Printer<'a> {
             self.out.push_str("if let ");
             self.pattern(parts.pattern);
             self.out.push_str(" = ");
-            self.expr(parts.scrutinee, 0, indent);
+            self.head(parts.scrutinee, 0, indent);
             self.out.push(' ');
             self.block(parts.then_block, indent);
             let else_block = parts.else_block;
@@ -1907,9 +1964,13 @@ impl<'a> Printer<'a> {
             self.out.push_str("while let ");
             self.pattern(pattern);
             self.out.push_str(" = ");
-            self.expr(scrutinee, 0, indent);
+            self.head(scrutinee, 0, indent);
             self.out.push(' ');
             self.block(body, indent);
+            return;
+        }
+        if self.in_head && needs_parens_in_head(expr) {
+            self.parenthesized(expr, indent);
             return;
         }
 
@@ -1980,16 +2041,12 @@ impl<'a> Printer<'a> {
                 // unary ones; parenthesize wherever an operand of either is
                 // expected, so the printed form always parses back the same.
                 let needs_parens = parent_prec >= PREFIX_OPERAND_PREC;
-                if needs_parens {
-                    self.out.push('(');
-                }
+                let in_head = self.open_paren(needs_parens);
                 self.expr(&args[0], PREFIX_OPERAND_PREC, indent);
                 self.out.push_str(" as ");
                 self.out
                     .push_str(&format_type_repr(&name[ast::CAST_BUILTIN_PREFIX.len()..]));
-                if needs_parens {
-                    self.out.push(')');
-                }
+                self.close_paren(needs_parens, in_head);
             }
             ir::ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ir::ExprKind::Var(name) if range_builtin_parts(name, args.len()).is_some()) =>
             {
@@ -2001,9 +2058,7 @@ impl<'a> Printer<'a> {
                 };
                 // Ranges bind loosest.
                 let needs_parens = parent_prec > 0;
-                if needs_parens {
-                    self.out.push('(');
-                }
+                let in_head = self.open_paren(needs_parens);
                 let mut rest = args.iter();
                 if has_start {
                     if let Some(start) = rest.next() {
@@ -2014,9 +2069,7 @@ impl<'a> Printer<'a> {
                 if let Some(end) = rest.next() {
                     self.expr(end, RANGE_OPERAND_PREC, indent);
                 }
-                if needs_parens {
-                    self.out.push(')');
-                }
+                self.close_paren(needs_parens, in_head);
             }
             ir::ExprKind::Call { callee, args, .. }
                 if args.len() == 2
@@ -2024,7 +2077,7 @@ impl<'a> Printer<'a> {
             {
                 self.expr(&args[0], POSTFIX_OPERAND_PREC, indent);
                 self.out.push('[');
-                self.expr(&args[1], 0, indent);
+                self.nested(&args[1], indent);
                 self.out.push(']');
             }
             ir::ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ir::ExprKind::Var(name) if name == ast::VEC_LITERAL_BUILTIN) =>
@@ -2034,7 +2087,7 @@ impl<'a> Printer<'a> {
                     if idx > 0 {
                         self.out.push_str(", ");
                     }
-                    self.expr(arg, 0, indent);
+                    self.nested(arg, indent);
                 }
                 self.out.push(']');
             }
@@ -2071,7 +2124,7 @@ impl<'a> Printer<'a> {
                         self.out.push_str(name);
                         self.out.push_str(": ");
                     }
-                    self.expr(arg, 0, indent);
+                    self.nested(arg, indent);
                 }
                 self.out.push(')');
             }
@@ -2085,9 +2138,7 @@ impl<'a> Printer<'a> {
             }
             ir::ExprKind::Closure { .. } if parent_prec > 0 => {
                 // A closure as an operand (`(|x| x + 1)(2)`) keeps its parens.
-                self.out.push('(');
-                self.expr(expr, 0, indent);
-                self.out.push(')');
+                self.parenthesized(expr, indent);
             }
             ir::ExprKind::Closure {
                 params,
@@ -2130,7 +2181,7 @@ impl<'a> Printer<'a> {
                 else_block,
             } => {
                 self.out.push_str("if ");
-                self.expr(cond, 0, indent);
+                self.head(cond, 0, indent);
                 self.out.push(' ');
                 self.block(then_block, indent);
                 // `if` without `else`: the parser's empty, zero-width block.
@@ -2149,7 +2200,7 @@ impl<'a> Printer<'a> {
             ir::ExprKind::While { cond, body, label } => {
                 self.loop_label(label.as_deref());
                 self.out.push_str("while ");
-                self.expr(cond, 0, indent);
+                self.head(cond, 0, indent);
                 self.out.push(' ');
                 self.block(body, indent);
             }
@@ -2188,7 +2239,7 @@ impl<'a> Printer<'a> {
                 arms,
             } => {
                 self.out.push_str("match ");
-                self.expr(scrutinee, 0, indent);
+                self.head(scrutinee, 0, indent);
                 self.out.push_str(" {");
                 let open = self.open_brace_after(scrutinee.span.end);
                 if open.is_some_and(|open| open < expr.span.end) {
@@ -2207,10 +2258,10 @@ impl<'a> Printer<'a> {
                     self.pattern(&arm.pattern);
                     if let Some(guard) = &arm.guard {
                         self.out.push_str(" if ");
-                        self.expr(guard, 0, inner);
+                        self.nested(guard, inner);
                     }
                     self.out.push_str(" => ");
-                    self.expr(&arm.body, 0, inner);
+                    self.nested(&arm.body, inner);
                     self.out.push(',');
                     self.trailing(arm.span.end);
                     self.out.push('\n');
@@ -2223,17 +2274,13 @@ impl<'a> Printer<'a> {
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let (prec, op_str) = binop_info(*op);
                 let needs_paren = prec < parent_prec;
-                if needs_paren {
-                    self.out.push('(');
-                }
+                let in_head = self.open_paren(needs_paren);
                 self.expr(lhs, prec, indent);
                 self.out.push(' ');
                 self.out.push_str(op_str);
                 self.out.push(' ');
                 self.expr(rhs, prec + 1, indent);
-                if needs_paren {
-                    self.out.push(')');
-                }
+                self.close_paren(needs_paren, in_head);
             }
             ir::ExprKind::Unary { op, expr } => {
                 let token = match op {
@@ -2259,13 +2306,9 @@ impl<'a> Printer<'a> {
                         | ir::ExprKind::Match { .. }
                 );
                 self.out.push_str("await ");
-                if needs_paren {
-                    self.out.push('(');
-                }
+                let in_head = self.open_paren(needs_paren);
                 self.expr(expr, 9, indent);
-                if needs_paren {
-                    self.out.push(')');
-                }
+                self.close_paren(needs_paren, in_head);
             }
             ir::ExprKind::Try { expr } => {
                 let needs_paren = matches!(
@@ -2274,18 +2317,14 @@ impl<'a> Printer<'a> {
                         | ir::ExprKind::If { .. }
                         | ir::ExprKind::Match { .. }
                 );
-                if needs_paren {
-                    self.out.push('(');
-                }
+                let in_head = self.open_paren(needs_paren);
                 let prec = if needs_paren {
                     10
                 } else {
                     POSTFIX_OPERAND_PREC
                 };
                 self.expr(expr, prec, indent);
-                if needs_paren {
-                    self.out.push(')');
-                }
+                self.close_paren(needs_paren, in_head);
                 self.out.push('?');
             }
             ir::ExprKind::UnsafeBlock { block } => {
@@ -2307,7 +2346,7 @@ impl<'a> Printer<'a> {
                         if idx > 0 {
                             self.out.push_str(", ");
                         }
-                        self.expr(expr, 0, indent);
+                        self.nested(expr, indent);
                     }
                     if indexed.len() == 1 {
                         self.out.push(',');
@@ -2322,7 +2361,7 @@ impl<'a> Printer<'a> {
                         }
                         self.out.push_str(field);
                         self.out.push_str(": ");
-                        self.expr(expr, 0, indent);
+                        self.nested(expr, indent);
                     }
                     self.out.push('}');
                 }
@@ -2347,7 +2386,7 @@ impl<'a> Printer<'a> {
             let split_at = cursor + rel;
             escape_template_literal_segment_into(&mut self.out, &template[cursor..split_at]);
             self.out.push('{');
-            self.expr(arg, 0, indent);
+            self.nested(arg, indent);
             self.out.push('}');
             cursor = split_at + placeholder.len();
         }
@@ -3422,6 +3461,19 @@ fn range_builtin_parts(name: &str, argc: usize) -> Option<(bool, &'static str)> 
 /// prefix operators there need parens too.
 const POSTFIX_OPERAND_PREC: u8 = 12;
 
+/// Expressions that a head (a condition, scrutinee or contract) can only
+/// hold in parentheses, because the parser reads the `{` of the block that
+/// follows, or their own `{`, differently there.
+fn needs_parens_in_head(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::StructInit { name, .. } => name != TUPLE_INTERNAL_NAME,
+        ir::ExprKind::Block { .. } | ir::ExprKind::Closure { .. } => true,
+        // `if return {` would read the block as the returned value.
+        ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => expr.is_none(),
+        _ => false,
+    }
+}
+
 /// Expressions printed with a leading prefix operator.
 fn starts_with_prefix_operator(expr: &ir::Expr) -> bool {
     match &expr.kind {
@@ -4189,5 +4241,34 @@ impl Config {
         let (program, diagnostics) = parse(src, "test.aic");
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         assert_eq!(format_program(&build(&program.expect("program"))), src);
+    }
+
+    /// Formats `src` with and without its source text; both must give
+    /// `expected`, which must parse back to the same program.
+    fn assert_formats_to(src: &str, expected: &str) {
+        assert_eq!(fmt(src), expected);
+        assert_eq!(fmt(expected), expected);
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
+        assert_eq!(format_program(&build(&program.expect("program"))), expected);
+    }
+
+    #[test]
+    fn heads_with_empty_blocks_and_struct_literals_round_trip() {
+        assert_formats_to(
+            "struct A(pub (Int, Int), pub(crate) (Int, Int), pub ());\nstruct F { on: Bool = true } invariant (F {}).on\nfn f(x: Bool, y: Option[Int]) -> Int requires x ensures (F {}).on { if x {} else if (x) {} while x {} match (F {}) { F { on } => {} } for i in 0..n {} for i in (F { on: x }).items {} if let Some(a) = y {} while let Some(a) = y {} if (F {}) == g(F {}) && !(F {} == h) {} if ({ x }) {} if (|| x)() {} if F { on: x }.on {} 0 }",
+            "struct A(pub (Int, Int), pub(crate) (Int, Int), pub ());\n\nstruct F {\n    on: Bool = true,\n} invariant (F {}).on\n\nfn f(x: Bool, y: Option[Int]) -> Int requires x ensures (F {}).on {\n    if x {\n    } else if x {\n    };\n    while x {\n    };\n    match (F {}) {\n        F { on } => {\n        },\n    };\n    for i in 0..n {\n    };\n    for i in (F {on: x}).items {\n    };\n    if let Some(a) = y {\n    };\n    while let Some(a) = y {\n    };\n    if (F {}) == g(F {}) && !(F {} == h) {\n    };\n    if ({\n        x\n    }) {\n    };\n    if (|| x)() {\n    };\n    if (F {on: x}).on {\n    };\n    0\n}\n",
+        );
+    }
+
+    #[test]
+    fn braces_in_assignment_indexes_round_trip() {
+        assert_formats_to(
+            "fn f() -> Int { let mut v = w; v[{0}] = 2; v[{0}].x[{ let i = 1; i }] += 1; v[At {}.i] = 3; 0 }",
+            "fn f() -> Int {\n    let mut v = w;\n    v[{\n        0\n    }] = 2;\n    v[{\n        0\n    }].x[{\n        let i = 1;\n        i\n    }] += 1;\n    v[At {}.i] = 3;\n    0\n}\n",
+        );
+        // A comment inside the index block stays there.
+        let src = "fn f() -> Int {\n    let mut v = w;\n    // above\n    v[{\n        // the first one\n        0\n    }] = 2; // after\n    0\n}\n";
+        assert_eq!(fmt(src), src);
     }
 }

@@ -149,7 +149,7 @@ aic diag apply-fixes examples/agent/fixable_imports.aic --dry-run --json
 
 Behavior:
 
-- only parser-safe diagnostic codes are auto-applied (`E1033`, `E1034`, `E1041`, `E1062`)
+- only diagnostic codes on the safe list are auto-applied (`SAFE_FIX_CODES` in `src/diag_fixes.rs`, for example `E1024`, `E1033`, `E1034`, `E1041`, `E1062`)
 - edits are ordered deterministically by file/start/end/message
 - overlapping edits become `conflicts[]` and are never applied in write mode
 - dry-run computes deterministic plans without filesystem writes

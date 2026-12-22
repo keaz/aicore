@@ -1,0 +1,59 @@
+module examples.core.heads_indexes_and_pub_fields;
+
+// Where a `{` or `(` starts something else than it does elsewhere:
+//   if ready {}         the condition is `ready` and the block is empty
+//   if (Flags {}).on    a struct literal in a condition needs parentheses
+//   v[{ 0 }] = 2;       an index may contain blocks, `if` and `match`
+//   pub (Int, Int)      a public tuple struct field with a tuple type
+//   pub(crate) Int      a field that the whole package can use
+
+import std.io;
+import std.vec;
+
+struct Span(pub (Int, Int), pub(crate) Int, pub(crate) (Int, Int));
+
+struct Flags {
+    on: Bool = true,
+}
+
+struct Row {
+    cells: Vec[Int],
+}
+
+// The braces are the function body, not a struct literal `ready {}`.
+fn expects_ready(ready: Bool) -> () requires ready {}
+
+fn empty_blocks(ready: Bool, items: Vec[Int]) -> Int {
+    if ready {} else if !ready {}
+    let stop = false;
+    while stop {}
+    for _ in items {}
+    let missing: Option[Int] = None;
+    if let Some(n) = missing {}
+    while let Some(n) = missing {}
+    if (Flags {}).on {
+        4
+    } else {
+        0
+    }
+}
+
+fn index_blocks() -> Int {
+    let mut v = [1, 2, 3];
+    v[{ 0 }] = 5;
+    v[{ let last = v.len() - 1; last }] += 7;
+    v[if v[0] == 5 { 1 } else { 2 }] *= 4;
+    let mut rows = [Row { cells: [0, 0] }];
+    rows[{ 0 }].cells[match v[1] { 8 => 1, _ => 0 }] = 6;
+    // 5 + 8 + 10 + 0 + 6
+    v[0] + v[1] + v[2] + rows[0].cells[0] + rows[0].cells[1]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let ready = true;
+    expects_ready(ready);
+    let span = Span((1, 2), 3, (1, 2));
+    // 4 + 29 + 2 + 3 + 1 + 3
+    print_int(empty_blocks(ready, [1, 2]) + index_blocks() + span.0.1 + span.1 + span.2.0 + 3);
+    0
+}

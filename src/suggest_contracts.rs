@@ -820,7 +820,14 @@ fn render_expr(expr: &Expr, parent_prec: u8) -> Option<String> {
             for (field, value, _) in fields {
                 rendered_fields.push(format!("{field}: {}", render_expr(value, 0)?));
             }
-            Some(format!("{name} {{ {} }}", rendered_fields.join(", ")))
+            let literal = format!("{name} {{ {} }}", rendered_fields.join(", "));
+            // A contract is a head: a struct literal operand in it needs
+            // parentheses, or its `{` could start the function body.
+            Some(if parent_prec > 0 {
+                format!("({literal})")
+            } else {
+                literal
+            })
         }
         ExprKind::If { .. }
         | ExprKind::While { .. }

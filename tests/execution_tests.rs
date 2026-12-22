@@ -23529,3 +23529,59 @@ async fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+#[test]
+fn exec_braces_in_assignment_indexes_and_empty_head_blocks() {
+    // #520: the index block runs once, before the right-hand side, also in a
+    // compound assignment; `if x {}` tests `x` and runs an empty block.
+    let source = r#"
+import std.io;
+import std.vec;
+
+struct Item { qty: Int, tags: Vec[Int] }
+struct Pair(pub (Int, Int), pub(crate) (Int, Int));
+struct Flags { on: Bool = true }
+
+fn at(name: String, i: Int) -> Int effects { io } capabilities { io } {
+    println_str(f"{name} {i}");
+    i
+}
+
+fn check(name: String, value: Bool) -> Bool effects { io } capabilities { io } {
+    println_str(f"{name} {value}");
+    value
+}
+
+fn guarded(ready: Bool) -> () requires ready {}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [10, 20, 30];
+    v[{0}] = 2;
+    v[{ at("index", 0) }] += { at("value", 1) };
+    v[{ let i = 1; i + 1 }] = v[{0}] * 2;
+    let mut items = [Item { qty: 1, tags: [1, 2] }];
+    items[{0}].tags[{ let mut w = [0]; w[{0}] = 1; w[0] }] = 9;
+    items[{ 0 }].qty -= 5;
+    for value in [v[0], v[1], v[2], items[0].tags[1], items[0].qty] {
+        println_str(f"{value}");
+    }
+
+    let ready = true;
+    if ready {}
+    if check("if", false) || ready {} else if check("skipped", true) {}
+    let stop = false;
+    while stop {}
+    for i in v {}
+    guarded(ready);
+    if (Flags {}).on { println_str("flags"); }
+    let pair = Pair((1, 2), (3, 4));
+    pair.0.1 * 20 + pair.1.0 - 1
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 42, "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        stdout, "index 0\nvalue 1\n3\n20\n6\n9\n-4\nif false\nflags\n",
+        "stderr={stderr}"
+    );
+}

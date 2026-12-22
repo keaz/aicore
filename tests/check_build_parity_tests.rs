@@ -1216,3 +1216,50 @@ fn underscore_discards_check_and_build_alike() {
         );
     }
 }
+
+#[test]
+fn closed_parser_gaps_check_and_build_alike() {
+    // #520: `pub (Int, Int)` was E1090, braces in an assignment index E1030,
+    // and `if x {}` E1029 because `x {}` was read as a struct literal.
+    let valid = [
+        "struct S(pub (Int, Int), pub(crate) (Int, Int), pub(crate) Int, pub ());\nfn main() -> Int { let s = S((1, 2), (3, 4), 5, ()); s.0.1 + s.1.0 + s.2 }\n",
+        "struct W[T](pub (T, T));\nfn main() -> Int { let w = W((1, 2)); w.0.1 }\n",
+        "import std.vec;\nfn main() -> Int { let mut v = [1, 2]; v[{0}] = 2; v[{0}] += 1; v[{ let i = 0; i + 1 }] = 4; v[if v[{0}] == 3 { 0 } else { 1 }] *= 2; v[0] }\n",
+        "import std.vec;\nstruct Item { qty: Int, tags: Vec[Int] }\nfn main() -> Int { let mut v = [Item { qty: 1, tags: [1] }]; v[{0}].tags[{0}] = 3; v[{ 0 }].qty -= 1; v[0].qty }\n",
+        "fn f(x: Bool) -> Int { if x {} 0 }\nfn main() -> Int { f(true) }\n",
+        "fn f(x: Bool, y: Bool) -> () requires x { if y {} else if x {} else {} while y {} }\nfn g(x: Bool) -> () requires x ensures x {}\nfn main() -> Int { f(true, false); g(true); 0 }\n",
+        "import std.vec;\nfn main() -> Int { let xs = [1]; let n = 2; let o: Option[Int] = None; for i in xs {} for i in 0..n {} if let Some(a) = o {} while let Some(a) = o {} 0 }\n",
+        "struct F { on: Bool = true }\nfn main() -> Int { let f = F {}; if (F {}).on {} if match 1 { 1 => F {}, _ => f }.on { 1 } else { 0 } }\n",
+    ];
+    for source in valid {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        ("struct P { v: Int }\nimpl P { fn g(self x: Int) -> Int { self.v + x } }\nfn main() -> Int { let p = P { v: 1 }; p.g(2) }\n", "E1024"),
+        ("trait T[A] { fn g(self: A x: Int) -> Int; }\nfn main() -> Int { 0 }\n", "E1024"),
+        ("struct S(pub(crat) Int);\nfn main() -> Int { 0 }\n", "E1090"),
+        ("import std.vec;\nfn main() -> Int { let mut v = [1]; v[{true}] = 2; 0 }\n", "E1297"),
+        ("fn main() -> Int { let x = 1; if x {} 0 }\n", "E1219"),
+        ("fn main() -> Int { let x = true; match x {} 0 }\n", "E1246"),
+    ];
+    for (source, code) in invalid {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

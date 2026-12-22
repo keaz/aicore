@@ -168,7 +168,7 @@ fn main() -> Int {
 
 `main` returns `13` (`0 + 1 + 2 + 3 + 4` and `0 + 1 + 2`). An inherent method works the same way: `impl Counter { fn next(self) -> IterStep[Int, Counter] { .. } }` needs no type parameters.
 
-A struct literal in the `for` head must be in parentheses. Without them the parser reads its `{` as the start of the loop body:
+A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). Without them the parser reads its `{` as the start of the loop body:
 
 ```aic error=E1030
 struct Counter {

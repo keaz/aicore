@@ -300,11 +300,8 @@ struct Parser<'a> {
     /// Items synthesized while parsing another item (the payload structs of
     /// struct-like enum variants); emitted right after that item.
     pending_items: Vec<Item>,
-    disallow_struct_literal: bool,
-    /// Set while parsing an expression that a block follows (`if` and
-    /// `while` conditions, `match` scrutinees, contracts): a `{` there
-    /// starts that block, not a block expression operand.
-    disallow_block_expr: bool,
+    /// What a `{` means in the expression being parsed.
+    braces: BraceContext,
     // Termination guard: every token inspection counts as one step. Once the
     // token-proportional budget is spent the parser only sees EOF, so every
     // parsing loop unwinds and `E1099` is reported instead of hanging.
@@ -314,6 +311,25 @@ struct Parser<'a> {
     /// Byte offsets of `>` characters still to be consumed from a `>>` or
     /// `>>>` token that closed nested `<..>` type arguments (E1323).
     pending_angle_closes: Vec<usize>,
+}
+
+/// What a `{` means where an expression is parsed. Brackets and blocks inside
+/// the expression switch back to `Operand`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BraceContext {
+    /// `{ .. }` is a block expression, `name {}` and `name { field: .. }` are
+    /// struct literals.
+    Operand,
+    /// A struct invariant: struct literals, but no block expressions. No
+    /// block follows, so `name {}` is a literal.
+    Invariant,
+    /// An `if` or `while` condition, a `match` scrutinee or a contract: `{`
+    /// starts the block that follows, also in `ready {}`. Only
+    /// `name { field: .. }`, which cannot be a block, is a struct literal.
+    BeforeBlock,
+    /// A `for`, `if let` or `while let` head: `{` always starts the block
+    /// that follows.
+    BeforeBlockOnly,
 }
 
 enum ReturnInBlock {
@@ -363,8 +379,7 @@ impl<'a> Parser<'a> {
             for_counter: 0,
             tuple_binding_counter: 0,
             pending_items: Vec::new(),
-            disallow_struct_literal: false,
-            disallow_block_expr: false,
+            braces: BraceContext::Operand,
             steps: Cell::new(0),
             step_budget,
             stuck_at: Cell::new(0),
@@ -551,6 +566,55 @@ impl<'a> Parser<'a> {
             );
             None
         }
+    }
+
+    /// Parses the visibility of a tuple struct field. `pub (` starts either
+    /// `pub(crate)` or a parenthesized field type (`pub (Int, Int)`).
+    fn parse_tuple_field_visibility(&mut self) -> Visibility {
+        if self.at_kind(|k| matches!(k, TokenKind::KwPub)) && self.pub_before_paren_type() {
+            self.bump();
+            return Visibility::Public;
+        }
+        self.parse_visibility_modifier()
+    }
+
+    /// At `pub` of a tuple struct field: whether a `(` follows that opens the
+    /// field's type. It does not in `pub(crate) T` and in a misspelt
+    /// restriction like `pub(crat) T`, where the type comes after the `)`.
+    fn pub_before_paren_type(&self) -> bool {
+        let kind = |offset: usize| self.peek(offset).map(|token| &token.kind);
+        if !matches!(kind(1), Some(TokenKind::LParen)) {
+            return false;
+        }
+        if matches!(kind(2), Some(TokenKind::KwCrate)) {
+            return false;
+        }
+        // The parentheses of a restriction hold words, not a list or
+        // brackets. A type that never closes is reported by `parse_type`.
+        let mut after = 2;
+        while !matches!(kind(after), Some(TokenKind::RParen)) {
+            if matches!(
+                kind(after),
+                None | Some(
+                    TokenKind::Comma
+                        | TokenKind::LParen
+                        | TokenKind::LBracket
+                        | TokenKind::Semi
+                        | TokenKind::Eof
+                )
+            ) {
+                return true;
+            }
+            after += 1;
+        }
+        let empty = after == 2;
+        let type_follows = matches!(
+            kind(after + 1),
+            Some(
+                TokenKind::Ident(_) | TokenKind::LParen | TokenKind::KwDyn | TokenKind::Underscore
+            )
+        );
+        empty || !type_follows
     }
 
     fn parse_visibility_modifier(&mut self) -> Visibility {
@@ -1367,7 +1431,7 @@ impl<'a> Parser<'a> {
 
         let invariant = if self.at_kind(|k| matches!(k, TokenKind::KwInvariant)) {
             self.bump();
-            Some(self.parse_expr_before_block()?)
+            Some(self.parse_expr_in(BraceContext::Invariant)?)
         } else {
             None
         };
@@ -1401,7 +1465,7 @@ impl<'a> Parser<'a> {
                 let field_start = self.current_span().start;
                 let field_attrs = self.parse_attributes();
                 self.validate_attributes(&field_attrs, AttributeTarget::Field);
-                let field_visibility = self.parse_visibility_modifier();
+                let field_visibility = self.parse_tuple_field_visibility();
                 let ty = self.parse_type()?;
                 fields.push(Field {
                     name: fields.len().to_string(),
@@ -2276,10 +2340,10 @@ impl<'a> Parser<'a> {
                         mutable_receiver,
                         span,
                     });
-                    if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
-                        self.bump();
+                    if self.param_separator(span.end) {
+                        continue;
                     }
-                    continue;
+                    break;
                 }
                 if matches!(self.current().kind, TokenKind::Ident(ref name) if name == "self")
                     && !self
@@ -2296,10 +2360,10 @@ impl<'a> Parser<'a> {
                         mutable_receiver: false,
                         span,
                     });
-                    if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
-                        self.bump();
+                    if self.param_separator(span.end) {
+                        continue;
                     }
-                    continue;
+                    break;
                 }
             }
 
@@ -2318,9 +2382,7 @@ impl<'a> Parser<'a> {
                 mutable_receiver: false,
                 span: Span::new(start, ty.span.end),
             });
-            if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
-                self.bump();
-            } else {
+            if !self.param_separator(ty.span.end) {
                 break;
             }
         }
@@ -2330,6 +2392,46 @@ impl<'a> Parser<'a> {
             "expected ')' after parameters",
         )?;
         Some(params)
+    }
+
+    /// Consumes the `,` after the parameter or receiver that ends at
+    /// `param_end` and returns whether the parameter list goes on. When the
+    /// next parameter follows directly (`self x: Int`), the missing `,` is
+    /// reported with a fix and parsing goes on as if it were there.
+    fn param_separator(&mut self, param_end: usize) -> bool {
+        if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+            self.bump();
+            return true;
+        }
+        let param_follows = match &self.current().kind {
+            TokenKind::Ident(_) => matches!(
+                self.peek(1).map(|token| &token.kind),
+                Some(TokenKind::Colon)
+            ),
+            // An attribute of the next parameter: `self #[body] x: T`.
+            TokenKind::Hash => true,
+            _ => false,
+        };
+        if !param_follows {
+            return false;
+        }
+        let span = self.current_span();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1024",
+                "expected ',' or ')' after parameter",
+                self.file,
+                span,
+            )
+            .with_help("separate parameters, and a method receiver from the first one, with ','")
+            .with_fix(SuggestedFix {
+                message: "insert ',' between the parameters".to_string(),
+                replacement: Some(",".to_string()),
+                start: Some(param_end),
+                end: Some(param_end),
+            }),
+        );
+        true
     }
 
     fn self_type_expr(&self, span: Span) -> TypeExpr {
@@ -2548,10 +2650,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_block(&mut self) -> Option<Block> {
-        // Inside a block, `{` starts block expressions again.
-        let prev = std::mem::replace(&mut self.disallow_block_expr, false);
+        // Inside a block, `{` starts block expressions and struct literals
+        // again, also when the block is part of a head.
+        let braces = std::mem::replace(&mut self.braces, BraceContext::Operand);
         let block = self.parse_block_contents();
-        self.disallow_block_expr = prev;
+        self.braces = braces;
         block
     }
 
@@ -3329,7 +3432,8 @@ impl<'a> Parser<'a> {
                     | TokenKind::FatArrow
                     | TokenKind::Eof
             )
-        }) && !(self.disallow_block_expr && self.at_kind(|k| matches!(k, TokenKind::LBrace)))
+        }) && !(self.braces != BraceContext::Operand
+            && self.at_kind(|k| matches!(k, TokenKind::LBrace)))
     }
 
     fn parse_or(&mut self) -> Option<Expr> {
@@ -4124,7 +4228,7 @@ impl<'a> Parser<'a> {
                     span,
                 })
             }
-            TokenKind::LBrace if !self.disallow_block_expr => {
+            TokenKind::LBrace if self.braces == BraceContext::Operand => {
                 let block = self.parse_block()?;
                 Some(Expr {
                     span: block.span,
@@ -4158,14 +4262,7 @@ impl<'a> Parser<'a> {
                 {
                     self.report_macro_call(&full_name)?;
                 }
-                // `Enum::Variant { .. }` builds a struct-like variant; right
-                // after an `if`/`while` condition or `match` scrutinee the
-                // `{` starts the following block instead.
-                if !self.disallow_struct_literal
-                    && !(full_name.contains("::") && self.disallow_block_expr)
-                    && self.at_kind(|k| matches!(k, TokenKind::LBrace))
-                    && self.looks_like_struct_literal()
-                {
+                if self.at_struct_literal_body(&full_name) {
                     self.bump();
                     let mut fields = Vec::new();
                     while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
@@ -4176,7 +4273,7 @@ impl<'a> Parser<'a> {
                             "E1039",
                             "expected ':' after field name",
                         )?;
-                        let value = self.parse_expr()?;
+                        let value = self.parse_nested_expr()?;
                         fields.push((field_name, value.clone(), field_span.join(value.span)));
                         if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
                             self.bump();
@@ -4940,32 +5037,29 @@ impl<'a> Parser<'a> {
 
         Some((ch, cursor + 1 - index))
     }
+    /// Parses an expression with the given meaning of `{`.
+    fn parse_expr_in(&mut self, braces: BraceContext) -> Option<Expr> {
+        let prev = std::mem::replace(&mut self.braces, braces);
+        let expr = self.parse_expr();
+        self.braces = prev;
+        expr
+    }
+
+    /// Parses the expression of a `for`, `if let` or `while let` head.
     fn parse_expr_without_struct_literals(&mut self) -> Option<Expr> {
-        let prev = self.disallow_struct_literal;
-        self.disallow_struct_literal = true;
-        let expr = self.parse_expr_before_block();
-        self.disallow_struct_literal = prev;
-        expr
+        self.parse_expr_in(BraceContext::BeforeBlockOnly)
     }
 
-    /// Parses an expression inside parentheses (call arguments, tuples):
-    /// struct literals and block expressions are allowed again there.
+    /// Parses an expression inside brackets (parentheses, call arguments,
+    /// struct literal fields, `match` arms): struct literals and block
+    /// expressions are allowed again there.
     fn parse_nested_expr(&mut self) -> Option<Expr> {
-        let struct_literal = std::mem::replace(&mut self.disallow_struct_literal, false);
-        let block_expr = std::mem::replace(&mut self.disallow_block_expr, false);
-        let expr = self.parse_expr();
-        self.disallow_struct_literal = struct_literal;
-        self.disallow_block_expr = block_expr;
-        expr
+        self.parse_expr_in(BraceContext::Operand)
     }
 
-    /// Parses an expression that a block follows; see `disallow_block_expr`.
+    /// Parses an `if` or `while` condition, a `match` scrutinee or a contract.
     fn parse_expr_before_block(&mut self) -> Option<Expr> {
-        let prev = self.disallow_block_expr;
-        self.disallow_block_expr = true;
-        let expr = self.parse_expr();
-        self.disallow_block_expr = prev;
-        expr
+        self.parse_expr_in(BraceContext::BeforeBlock)
     }
 
     fn next_for_id(&mut self) -> usize {
@@ -5505,7 +5599,7 @@ impl<'a> Parser<'a> {
             let pattern = self.parse_pattern()?;
             let guard = if self.at_kind(|k| matches!(k, TokenKind::KwIf)) {
                 self.bump();
-                Some(self.parse_expr()?)
+                Some(self.parse_nested_expr()?)
             } else {
                 None
             };
@@ -5535,7 +5629,7 @@ impl<'a> Parser<'a> {
                     "expected '=>' in match arm",
                 )?;
             }
-            let body = self.parse_expr()?;
+            let body = self.parse_nested_expr()?;
             let arm_span = Span::new(arm_start, body.span.end);
             arms.push(MatchArm {
                 pattern,
@@ -6135,29 +6229,61 @@ impl<'a> Parser<'a> {
                     }
                     offset += 2;
                 }
-                Some(TokenKind::LBracket) => {
-                    let mut depth = 0usize;
-                    loop {
-                        match self.peek(offset).map(|token| &token.kind) {
-                            Some(TokenKind::LBracket) => depth += 1,
-                            Some(TokenKind::RBracket) => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            Some(TokenKind::Semi | TokenKind::LBrace | TokenKind::RBrace)
-                            | Some(TokenKind::Eof)
-                            | None => return false,
-                            Some(_) => {}
-                        }
-                        offset += 1;
-                    }
-                    offset += 1;
-                }
+                Some(TokenKind::LBracket) => match self.after_bracket_pair(offset) {
+                    Some(after) => offset = after,
+                    None => return false,
+                },
                 Some(kind) => return assignment_operator(kind).is_some(),
                 None => return false,
             }
+        }
+    }
+
+    /// The offset just after the bracket pair that opens at `offset`, or
+    /// `None` when the brackets inside it do not match or a `;` outside a
+    /// `{ .. }` block ends the statement first.
+    fn after_bracket_pair(&self, mut offset: usize) -> Option<usize> {
+        let mut closers = Vec::new();
+        loop {
+            match &self.peek(offset)?.kind {
+                TokenKind::LParen => closers.push(TokenKind::RParen),
+                TokenKind::LBracket => closers.push(TokenKind::RBracket),
+                TokenKind::LBrace => closers.push(TokenKind::RBrace),
+                kind @ (TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace) => {
+                    if closers.pop().as_ref() != Some(kind) {
+                        return None;
+                    }
+                }
+                TokenKind::Semi if closers.last() != Some(&TokenKind::RBrace) => return None,
+                TokenKind::Eof => return None,
+                _ => {}
+            }
+            offset += 1;
+            if closers.is_empty() {
+                return Some(offset);
+            }
+        }
+    }
+
+    /// Whether a `{` follows the path `name` and starts a struct literal
+    /// (see `BraceContext`). A qualified path in a head (`match E::V { .. }`)
+    /// needs parentheses to be one.
+    fn at_struct_literal_body(&self, name: &str) -> bool {
+        if !self.looks_like_struct_literal() {
+            return false;
+        }
+        let qualified = name.contains("::");
+        match self.braces {
+            BraceContext::Operand => true,
+            BraceContext::Invariant => !qualified,
+            BraceContext::BeforeBlock => {
+                let empty = matches!(
+                    self.peek(1).map(|token| &token.kind),
+                    Some(TokenKind::RBrace)
+                );
+                !qualified && !empty
+            }
+            BraceContext::BeforeBlockOnly => false,
         }
     }
 
@@ -9194,5 +9320,242 @@ fn g() -> () {
             format!("{}{replacement}{}", &src[..start], &src[end..]),
             "fn main() -> Int { let _ = 1; 0 }\n"
         );
+    }
+
+    fn error_codes(src: &str) -> Vec<String> {
+        let (_, diagnostics) = parse(src, "test.aic");
+        diagnostics.iter().map(|d| d.code.clone()).collect()
+    }
+
+    #[test]
+    fn missing_comma_after_a_receiver_is_one_error_with_a_fix() {
+        // #520: each of these was accepted, or cascaded, without the comma.
+        for (container, end) in [("impl P", " { x }"), ("trait T[A]", ";")] {
+            for receiver in ["self", "self: P", "&self", "&mut self"] {
+                for rest in ["x: Int", "#[body] x: Int", "x: Int, y: Int,"] {
+                    let src =
+                        format!("{container} {{ fn g({receiver} {rest}) -> Int{end} }} fn h() -> Int {{ 0 }}");
+                    let (program, diagnostics) = parse(&src, "test.aic");
+                    assert_eq!(diagnostics.len(), 1, "{src}\n{diagnostics:#?}");
+                    assert_eq!(diagnostics[0].code, "E1024", "{src}");
+                    assert_eq!(program.expect("program").items.len(), 2, "{src}");
+                    let fix = &diagnostics[0].suggested_fixes[0];
+                    let (start, stop) = (fix.start.expect("start"), fix.end.expect("end"));
+                    let replacement = fix.replacement.as_deref().expect("replacement");
+                    let fixed = format!("{}{replacement}{}", &src[..start], &src[stop..]);
+                    assert_eq!(
+                        fixed,
+                        src.replace(&format!("({receiver} "), &format!("({receiver}, "))
+                    );
+                    assert_eq!(error_codes(&fixed), Vec::<String>::new(), "{fixed}");
+                }
+                for rest in ["", ",", ", x: Int", ", x: Int, y: Int,"] {
+                    let src = format!("{container} {{ fn g({receiver}{rest}) -> Int{end} }}");
+                    assert_eq!(error_codes(&src), Vec::<String>::new(), "{src}");
+                }
+            }
+        }
+        for src in [
+            "fn f(a: Int b: Int) -> Int { a }",
+            "impl P { fn g(self x) -> Int { 0 } }",
+            "impl P { fn g(self &self) -> Int { 0 } }",
+        ] {
+            assert_eq!(error_codes(src), ["E1024"], "{src}");
+        }
+        // `mut self` is not a receiver form.
+        assert_eq!(
+            error_codes("impl P { fn g(mut self) -> Int { 0 } }"),
+            ["E1022"]
+        );
+    }
+
+    #[test]
+    fn pub_tuple_fields_take_parenthesized_types() {
+        let src = "struct S(pub (Int, Int), pub(crate) Int, pub(crate) (Int, Int), pub (Int), pub (), pub ((Int, Int), Int), pub (Fn(Int) -> Int), pub Int, priv (Int, Int), (Int, Int),);";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let program = program.expect("program");
+        let Item::Struct(s) = &program.items[0] else {
+            panic!("expected struct");
+        };
+        use crate::ast::Visibility::{Crate, Private, Public};
+        let fields = s
+            .fields
+            .iter()
+            .map(|field| (field.visibility, super::render_type_expr(&field.ty)))
+            .collect::<Vec<_>>();
+        let expected = [
+            (Public, "(Int, Int)"),
+            (Crate, "Int"),
+            (Crate, "(Int, Int)"),
+            (Public, "Int"),
+            (Public, "()"),
+            (Public, "((Int, Int), Int)"),
+            (Public, "Fn(Int) -> Int"),
+            (Public, "Int"),
+            (Private, "(Int, Int)"),
+            (Private, "(Int, Int)"),
+        ]
+        .map(|(visibility, ty)| (visibility, ty.to_string()));
+        assert_eq!(fields, expected);
+
+        for (field, code) in [
+            ("pub(crat) Int", "E1090"),
+            ("pub(crat) (Int, Int)", "E1090"),
+            ("pub(self) dyn Show", "E1090"),
+            ("pub(crate Int", "E1090"),
+            ("pub(crate)", "E1026"),
+            ("pub (Int, Int) Int", "E1014"),
+            ("pub () Int", "E1014"),
+            ("pub (Int, Int", "E1014"),
+        ] {
+            let src = format!("struct S({field});");
+            assert_eq!(error_codes(&src), [code], "{src}");
+        }
+        // Outside tuple fields, `pub (` is always a restriction.
+        assert_eq!(error_codes("struct S { pub (a): Int }"), ["E1090", "E1012"]);
+    }
+
+    #[test]
+    fn assignment_indexes_may_contain_braces() {
+        let stmts = body_stmts(
+            "fn f() -> () { v[{0}] = 1; v[{0}] += 1; v[{ let i = 1; i }].x[{0}][g({ 1 })].0 = 2; v[if c { 0 } else { 1 }] = 3; v[match k { 1 => 0, _ => 1 }] -= 4; v[At { i: 1 }.i] = 5; v[At {}.i] = 6; v[{ w[{0}] = 7; 0 }] = 8; }",
+        );
+        assert_eq!(
+            stmts.iter().map(rendered_place).collect::<Vec<_>>(),
+            [
+                "v[_]",
+                "v[_]",
+                "v[_].x[_][_].0",
+                "v[_]",
+                "v[_]",
+                "v[_]",
+                "v[_]",
+                "v[_]"
+            ]
+        );
+
+        let stmts = body_stmts("fn f() -> () { v[{0}]; v[{0}] == 1; v[{0}].go(); g(v[{0}]); }");
+        assert!(stmts.iter().all(|stmt| matches!(stmt, Stmt::Expr { .. })));
+
+        for (stmt, code) in [
+            ("v[{0] = 1;", "E1030"),
+            ("v[{0}) = 1;", "E1035"),
+            ("v[a; b] = 1;", "E1035"),
+            ("v[{0} = 1;", "E1035"),
+        ] {
+            let src = format!("fn f() -> () {{ {stmt} }}");
+            assert_eq!(
+                error_codes(&src).first().map(String::as_str),
+                Some(code),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_braces_after_a_head_are_its_block() {
+        let is_name =
+            |expr: &Expr, name: &str| matches!(&expr.kind, ExprKind::Var(found) if found == name);
+        let empty = |block: &crate::ast::Block| block.stmts.is_empty() && block.tail.is_none();
+        let exprs = |src: &str| {
+            body_stmts(src)
+                .into_iter()
+                .map(|stmt| match stmt {
+                    Stmt::Expr { expr, .. } => expr.kind,
+                    other => panic!("expected expression statement, found {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let kinds = exprs(
+            "fn f(x: Bool) -> Int { if x {} while x {} match x {} if x {} else if y {} else {} 0 }",
+        );
+        let ExprKind::If {
+            cond, then_block, ..
+        } = &kinds[0]
+        else {
+            panic!("{:?}", kinds[0]);
+        };
+        assert!(is_name(cond, "x") && empty(then_block));
+        let ExprKind::While { cond, body, .. } = &kinds[1] else {
+            panic!("{:?}", kinds[1]);
+        };
+        assert!(is_name(cond, "x") && empty(body));
+        let ExprKind::Match { expr, arms } = &kinds[2] else {
+            panic!("{:?}", kinds[2]);
+        };
+        assert!(is_name(expr, "x") && arms.is_empty());
+        let ExprKind::If { else_block, .. } = &kinds[3] else {
+            panic!("{:?}", kinds[3]);
+        };
+        let nested = &else_block.tail.as_ref().expect("else if").kind;
+        let ExprKind::If {
+            cond, then_block, ..
+        } = nested
+        else {
+            panic!("{nested:?}");
+        };
+        assert!(is_name(cond, "y") && empty(then_block));
+
+        // Operands, `for`, `if let`, `while let` and contracts.
+        for src in [
+            "fn f() -> Int { if a && x {} if !x {} if a == x {} if p.x {} if E::V {} 0 }",
+            "fn f() -> Int { for i in xs {} for i in 0..n {} for _ in xs {} 0 }",
+            "fn f() -> Int { if let Some(a) = x {} while let Some(a) = x {} 0 }",
+            "fn f(x: Bool) -> () requires x {}",
+            "fn f(x: Bool) -> () requires x ensures x {} fn g() -> Int { 0 }",
+        ] {
+            assert_eq!(error_codes(src), Vec::<String>::new(), "{src}");
+            let (program, _) = parse(src, "test.aic");
+            assert!(!format!("{program:?}").contains("StructInit"), "{src}");
+        }
+    }
+
+    #[test]
+    fn struct_literals_in_and_around_heads() {
+        let literals = |src: &str| {
+            let (program, diagnostics) = parse(src, "test.aic");
+            assert!(diagnostics.is_empty(), "{src}\n{diagnostics:#?}");
+            format!("{program:?}").matches("StructInit").count()
+        };
+        for (src, count) in [
+            // Outside a head.
+            ("fn f() -> Int { let a = x {}; g(x {}); x {} }", 3),
+            // In brackets inside a head.
+            (
+                "fn f() -> Int { if (x {}).on {} if c(x {}) {} if [x {}][0].on {} 0 }",
+                3,
+            ),
+            (
+                "fn f() -> Int { for i in (x {}) {} if let P { .. } = (x {}) {} 0 }",
+                2,
+            ),
+            // With fields, the braces cannot be a block.
+            ("fn f() -> Int { if x { a: y {} } == z {} 0 }", 2),
+            // Arms and blocks inside a head.
+            (
+                "fn f() -> Int { if match k { 1 if g(x {}) => x {}, _ => { x {} } }.on {} 0 }",
+                3,
+            ),
+            (
+                "fn f() -> Int { for i in if c { x { a: 1 }.items } else { x {}.items } {} 0 }",
+                2,
+            ),
+            // No block follows a struct invariant.
+            (
+                "struct S { a: Int } invariant a == x {}.a fn f() -> Int { 0 }",
+                1,
+            ),
+        ] {
+            assert_eq!(literals(src), count, "{src}");
+        }
+        // Without parentheses the braces are the block now.
+        for src in [
+            "fn f() -> Int { if x {}.on { 1 } else { 0 } }",
+            "fn f() -> Int { match x {} { _ => 1 } }",
+        ] {
+            assert!(!error_codes(src).is_empty(), "{src}");
+        }
     }
 }

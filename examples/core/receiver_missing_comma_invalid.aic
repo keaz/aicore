@@ -1,0 +1,31 @@
+module examples.core.receiver_missing_comma_invalid;
+
+// A `,` separates the method receiver from the first parameter. Each missing
+// comma is one E1024 with a fix that inserts it.
+
+struct Point {
+    x: Int,
+}
+
+trait Shift[T] {
+    fn shifted(self: T by: Int) -> T;
+}
+
+impl Point {
+    fn plus(self n: Int) -> Int {
+        self.x + n
+    }
+
+    fn times(&self n: Int) -> Int {
+        self.x * n
+    }
+
+    fn get(self) -> Int {
+        self.x
+    }
+}
+
+fn main() -> Int {
+    let p = Point { x: 1 };
+    p.plus(2) + p.times(3) + p.get()
+}

@@ -73,7 +73,7 @@ labeled_loop   = label ":" (while_expr | loop_expr | for_expr) ;
 label          = "'" ident ;
 while_expr     = "while" ("let" pattern "=")? expr block ;
 loop_expr      = "loop" block ;
-for_expr       = "for" ident "in" expr block ;     (* the `in` expression cannot be a bare struct literal *)
+for_expr       = "for" ident "in" expr block ;     (* no bare struct literal before a block, see below *)
 break_expr     = "break" label? expr? ;
 continue_expr  = "continue" label? ;
 return_expr    = "return" expr? ;
@@ -97,6 +97,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 ## Semantics and Rules
 
 - Binary operators are left-associative at each precedence tier.
+- In an expression that a block follows (an `if` or `while` condition, a `for` source, a `match`, `if let` or `while let` scrutinee), a struct literal must be in parentheses: `if (Flags {}).on { .. }`. In `if ready {}` the braces are the empty block. See [Syntax](./syntax.md#expressions).
 - Strings:
   - `a + b` (and `s += t`) concatenates two `String` values; `+` with a String and another type is `E1230` (use interpolation)
   - `<`, `<=`, `>`, `>=` order strings byte-wise, which for UTF-8 is Unicode code point order (`"apple" < "banana"`, `"é" > "z"`); `string.compare(a, b)` returns the same order as a negative, zero or positive `Int`
