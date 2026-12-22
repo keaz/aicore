@@ -90,6 +90,7 @@ impl<'a> Generator<'a> {
             builtin_call_arg_types: BTreeMap::new(),
             generic_fn_numeric_params: BTreeMap::new(),
             memory_glue_fns: BTreeMap::new(),
+            vec_contents: BTreeMap::new(),
             null_checked_fns: BTreeSet::new(),
             memory_ops_globals: BTreeMap::new(),
             assigning_exprs: BTreeMap::new(),

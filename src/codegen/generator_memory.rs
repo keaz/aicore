@@ -138,6 +138,33 @@ pub(super) fn llvm_size_of(llvm_ty: &str) -> String {
     format!("ptrtoint ({llvm_ty}* getelementptr ({llvm_ty}, {llvm_ty}* null, i64 1) to i64)")
 }
 
+/// What [`Generator::type_contains`] looks for in a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Content {
+    /// A resource handle or a future.
+    Handle,
+    /// A handle, or a closure or `dyn` value that may hold one.
+    PossibleHandle,
+    /// Something whose release can be noticed.
+    VisibleRelease,
+    /// The same for a value that a `for` loop steps through.
+    VisibleReleaseInFor,
+}
+
+impl Content {
+    fn is_directly(self, ty: &LType) -> bool {
+        let handle = matches!(ty, LType::Async(_)) || handle_leaf(ty).is_some();
+        let opaque = matches!(ty, LType::Fn(_) | LType::DynTrait(_));
+        let dropped = drop_cell_index(ty).is_some();
+        match self {
+            Content::Handle => handle,
+            Content::PossibleHandle => handle || opaque,
+            Content::VisibleRelease => handle || opaque || dropped,
+            Content::VisibleReleaseInFor => handle || dropped,
+        }
+    }
+}
+
 /// Whether `ty` is the std `Vec[T]`.
 pub(super) fn is_vec_type(ty: &LType) -> bool {
     let LType::Struct(layout) = ty else {
@@ -219,36 +246,8 @@ impl<'a> Generator<'a> {
 
     /// Whether a value of `ty` holds a resource handle or a future, which has
     /// a single owner (ADR 0001, rule 5).
-    pub(super) fn type_holds_handle(&mut self, ty: &LType, span: crate::span::Span) -> bool {
-        self.type_holds_handle_at(ty, span, 0)
-    }
-
-    fn type_holds_handle_at(&mut self, ty: &LType, span: crate::span::Span, depth: usize) -> bool {
-        if matches!(ty, LType::Async(_)) || handle_leaf(ty).is_some() {
-            return true;
-        }
-        // A type can only contain itself through a `Vec`, `Fn` or `dyn`.
-        if depth > 32 {
-            return false;
-        }
-        match ty {
-            LType::Struct(layout) if is_vec_type(ty) => {
-                match self.vec_element_type(&layout.repr, span) {
-                    Some(elem) => self.type_holds_handle_at(&elem, span, depth + 1),
-                    None => false,
-                }
-            }
-            LType::Struct(layout) => layout
-                .fields
-                .iter()
-                .any(|field| self.type_holds_handle_at(&field.ty, span, depth + 1)),
-            LType::Enum(layout) => layout
-                .variants
-                .iter()
-                .filter_map(|variant| variant.payload.as_ref())
-                .any(|payload| self.type_holds_handle_at(payload, span, depth + 1)),
-            _ => false,
-        }
+    pub(super) fn type_holds_handle(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::Handle, &mut BTreeSet::new())
     }
 
     /// Whether the last use of a value of `ty` may hand it over: releasing it
@@ -257,37 +256,51 @@ impl<'a> Generator<'a> {
     /// `for` loop steps through goes from one hidden local to the next, and is
     /// released when the loop ends either way.
     fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
-        !self.release_is_visible(ty, of_for_loop, &mut BTreeSet::new())
+        let visible = if of_for_loop {
+            Content::VisibleReleaseInFor
+        } else {
+            Content::VisibleRelease
+        };
+        !self.type_contains(ty, visible, &mut BTreeSet::new())
     }
 
-    fn release_is_visible(
-        &mut self,
-        ty: &LType,
-        of_for_loop: bool,
-        seen: &mut BTreeSet<String>,
-    ) -> bool {
-        if drop_cell_index(ty).is_some() || handle_leaf(ty).is_some() {
+    /// Whether `ty` or a type inside it is `content`. `seen` has the `Vec` types
+    /// of this search. The answer for a `Vec` is kept, because finding its
+    /// element type means parsing the type's text.
+    fn type_contains(&mut self, ty: &LType, content: Content, seen: &mut BTreeSet<String>) -> bool {
+        if content.is_directly(ty) {
             return true;
         }
         match ty {
-            LType::Fn(_) | LType::DynTrait(_) => !of_for_loop,
-            LType::Async(_) => true,
-            // A type can only contain itself through a `Vec`, `Fn` or `dyn`.
             LType::Struct(layout) if is_vec_type(ty) => {
-                seen.insert(layout.repr.clone())
-                    && self
-                        .vec_element_type(&layout.repr, no_span())
-                        .is_some_and(|elem| self.release_is_visible(&elem, of_for_loop, seen))
+                let module = self.current_type_module().map(str::to_string);
+                let key = (content, module, layout.repr.clone());
+                if let Some(known) = self.vec_contents.get(&key) {
+                    return *known;
+                }
+                if !seen.insert(layout.repr.clone()) {
+                    return false;
+                }
+                let outermost = seen.len() == 1;
+                let found = self
+                    .vec_element_type(&layout.repr, no_span())
+                    .is_some_and(|elem| self.type_contains(&elem, content, seen));
+                // Inside another `Vec`, the search may have skipped a type.
+                if outermost {
+                    self.vec_contents.insert(key, found);
+                    seen.clear();
+                }
+                found
             }
             LType::Struct(layout) => layout
                 .fields
                 .iter()
-                .any(|field| self.release_is_visible(&field.ty, of_for_loop, seen)),
+                .any(|field| self.type_contains(&field.ty, content, seen)),
             LType::Enum(layout) => layout
                 .variants
                 .iter()
                 .filter_map(|variant| variant.payload.as_ref())
-                .any(|payload| self.release_is_visible(payload, of_for_loop, seen)),
+                .any(|payload| self.type_contains(payload, content, seen)),
             _ => false,
         }
     }
@@ -300,14 +313,14 @@ impl<'a> Generator<'a> {
             LType::Struct(_) if is_vec_type(ty) => false,
             LType::Struct(layout) => {
                 handle_leaf(ty).is_some()
-                    || (layout.drop_cell && self.type_holds_handle(ty, no_span()))
+                    || (layout.drop_cell && self.type_holds_handle(ty))
                     || layout
                         .fields
                         .iter()
                         .any(|field| self.type_has_alias(&field.ty))
             }
             LType::Enum(layout) => {
-                (layout.drop_cell && self.type_holds_handle(ty, no_span()))
+                (layout.drop_cell && self.type_holds_handle(ty))
                     || layout
                         .variants
                         .iter()
@@ -553,7 +566,7 @@ impl<'a> Generator<'a> {
         ];
         let mut current = "%v".to_string();
         if let Some(cell_index) = drop_cell_index(ty) {
-            if self.type_holds_handle(ty, no_span()) {
+            if self.type_holds_handle(ty) {
                 // Only the owner runs `drop`.
                 let next = self.new_temp();
                 lines.push(format!(
@@ -857,7 +870,7 @@ impl<'a> Generator<'a> {
         lines: &mut Vec<String>,
     ) {
         let is_last = self.new_temp();
-        if self.type_holds_handle(ty, no_span()) {
+        if self.type_holds_handle(ty) {
             self.declare_runtime("declare i64 @aic_rt_drop_cell_release(i8*)");
             lines.push(format!(
                 "  {is_last} = call i64 @aic_rt_drop_cell_release(i8* {cell})"
@@ -1103,7 +1116,7 @@ impl<'a> Generator<'a> {
         ];
         let mut current = "%v".to_string();
         if let Some(cell_index) = drop_cell_index(ty) {
-            if self.type_holds_handle(ty, no_span()) {
+            if self.type_holds_handle(ty) {
                 // Both own the handles, and the last one to go runs `drop`.
                 self.declare_runtime("declare void @aic_rt_drop_cell_share(i8*)");
                 let cell = self.new_temp();
@@ -1323,7 +1336,7 @@ impl<'a> Generator<'a> {
         {
             return value;
         }
-        let holds_handle = self.type_holds_handle(&value.ty, no_span());
+        let holds_handle = self.type_holds_handle(&value.ty);
         let slot = if holds_handle || fctx.async_poll_ctx.is_some() {
             let slot = self.alloc_binding_slot(&value.ty, fctx);
             let llvm_ty = llvm_type(&value.ty);
@@ -1417,7 +1430,7 @@ impl<'a> Generator<'a> {
         let Some(place) = fctx.mem.places.get(&repr).cloned() else {
             return self.emit_retain(&value, fctx);
         };
-        if self.type_holds_handle(&value.ty, no_span()) {
+        if self.type_holds_handle(&value.ty) {
             if place.moved.is_empty() {
                 return self.emit_retain(&value, fctx);
             }
@@ -1480,7 +1493,7 @@ impl<'a> Generator<'a> {
             let Some((indices, ty)) = part_at(&value.ty, path) else {
                 continue;
             };
-            if !self.type_holds_handle(&ty, no_span()) {
+            if !self.type_holds_handle(&ty) {
                 continue;
             }
             let mut part_place = place.clone();
@@ -1555,7 +1568,7 @@ impl<'a> Generator<'a> {
         let last_use = self.last_uses.of_expr(node);
         let starts_last_use = last_use.is_some() || self.last_uses.starts_at(node);
         let can_transfer = starts_last_use && Self::owns_slot(local, fctx);
-        let holds_handle = self.type_holds_handle(&local.ty, no_span());
+        let holds_handle = self.type_holds_handle(&local.ty);
         if !can_transfer && !holds_handle {
             return;
         }
@@ -1581,7 +1594,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Value {
         let moves = self.moved_parts(node).contains(&vec![name.to_string()]);
-        let takes = if self.type_holds_handle(&local.ty, no_span()) {
+        let takes = if self.type_holds_handle(&local.ty) {
             moves
         } else {
             self.last_uses.captures(node, name)
@@ -1882,7 +1895,7 @@ impl<'a> Generator<'a> {
     /// Whether a pattern binds a name of type `ty` to the matched value itself
     /// instead of a copy.
     pub(super) fn binds_in_place(&mut self, ty: &LType) -> bool {
-        self.type_holds_handle(ty, no_span())
+        self.type_holds_handle(ty)
     }
 
     /// A slot for the address of a value of type `ty`, see `local_ptr`.
@@ -2082,14 +2095,12 @@ impl<'a> Generator<'a> {
             if scope
                 .temps
                 .iter()
-                .any(|temp| self.type_holds_handle(&temp.ty, no_span()))
+                .any(|temp| self.type_holds_handle(&temp.ty))
             {
                 return None;
             }
             for slot in scope.locals.values().chain(&scope.bindings) {
-                if fctx.mem.empty_slots.contains(&slot.ptr)
-                    || !self.type_holds_handle(&slot.ty, no_span())
-                {
+                if fctx.mem.empty_slots.contains(&slot.ptr) || !self.type_holds_handle(&slot.ty) {
                     continue;
                 }
                 handovers.insert(args.iter().position(|arg| {
@@ -2105,26 +2116,7 @@ impl<'a> Generator<'a> {
     /// Whether a value of `ty` can refer to a resource handle: it holds one,
     /// or a closure or `dyn` value that may hold one.
     fn type_may_use_handle(&mut self, ty: &LType) -> bool {
-        match ty {
-            LType::Fn(_) | LType::DynTrait(_) => true,
-            LType::Struct(layout) if !is_vec_type(ty) => {
-                layout
-                    .fields
-                    .iter()
-                    .any(|field| self.type_may_use_handle(&field.ty))
-                    || self.type_holds_handle(ty, no_span())
-            }
-            LType::Enum(layout) => layout
-                .variants
-                .iter()
-                .filter_map(|variant| variant.payload.as_ref())
-                .any(|payload| self.type_may_use_handle(payload)),
-            LType::Struct(layout) => match self.vec_element_type(&layout.repr, no_span()) {
-                Some(elem) => self.type_may_use_handle(&elem),
-                None => false,
-            },
-            _ => self.type_holds_handle(ty, no_span()),
-        }
+        self.type_contains(ty, Content::PossibleHandle, &mut BTreeSet::new())
     }
 
     /// The operand for the parameter `index` of the function `callee`, which
@@ -2143,7 +2135,7 @@ impl<'a> Generator<'a> {
             .is_some_and(|summary| summary.viewed.contains(&index));
         let value = if is_viewed
             && innermost_temp(fctx, &value).is_some()
-            && self.type_holds_handle(&value.ty, no_span())
+            && self.type_holds_handle(&value.ty)
         {
             self.emit_retain(&value, fctx)
         } else {

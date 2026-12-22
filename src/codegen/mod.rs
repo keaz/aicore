@@ -3941,6 +3941,8 @@ struct Generator<'a> {
     generic_fn_numeric_params: BTreeMap<ir::SymbolId, Vec<Option<LType>>>,
     /// Retain, release and deep-copy functions, by kind and type.
     memory_glue_fns: BTreeMap<(generator_memory::GlueKind, String), String>,
+    /// What the elements of a `Vec` type contain, by the module that names it.
+    vec_contents: BTreeMap<(generator_memory::Content, Option<String>, String), bool>,
     /// The null-checked functions around the runtime's reference counting that
     /// are generated so far.
     null_checked_fns: BTreeSet<&'static str>,
