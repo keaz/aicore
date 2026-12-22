@@ -54,8 +54,16 @@ impl<'a> Generator<'a> {
     }
 
     /// Declares the name a pattern binds. The binding holds its own reference,
-    /// which the arm's scope releases.
+    /// which the arm's scope releases. A binding that holds a handle is the
+    /// part of the matched value itself.
     fn bind_pattern_value(&mut self, name: &str, value: Value, fctx: &mut FnCtx) {
+        if self.binds_in_place(&value.ty) {
+            let ty = value.ty.clone();
+            let slot = self.alloc_address_slot(&ty, fctx);
+            self.store_address(value, &slot, fctx);
+            self.bind_address(name, ty, slot, fctx);
+            return;
+        }
         let value = self.own_value(value, fctx);
         let llvm_ty = llvm_slot_type(&value.ty);
         let ptr = self.alloc_binding_slot(&value.ty, fctx);
@@ -63,7 +71,7 @@ impl<'a> Generator<'a> {
             "  store {llvm_ty} {}, {llvm_ty}* {ptr}",
             slot_repr(&value, &value.ty)
         ));
-        self.bind_owned_slot(name, None, value.ty, ptr, fctx);
+        self.bind_owned_slot(name, value.ty, ptr, fctx);
     }
 
     fn gen_match_guard_branch(
@@ -101,7 +109,8 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) {
         let arm_scope = fctx.drop_scopes.len().saturating_sub(1);
-        if fctx.drop_scopes[arm_scope].bindings.is_empty() {
+        let scope = &fctx.drop_scopes[arm_scope];
+        if scope.bindings.is_empty() && scope.temps.is_empty() {
             fctx.lines.push(format!(
                 "  br i1 {guard}, label %{pass_label}, label %{fail_label}"
             ));
@@ -134,21 +143,13 @@ impl<'a> Generator<'a> {
                 if let (Some(payload_ty), Some(binding_pat)) = (&variant.payload, args.first()) {
                     match &binding_pat.kind {
                         ir::PatternKind::Var(name) => {
-                            let payload = self.new_temp();
-                            fctx.lines.push(format!(
-                                "  {} = extractvalue {} {}, {}",
-                                payload,
-                                llvm_type(&scrutinee.ty),
-                                scrutinee
-                                    .repr
-                                    .clone()
-                                    .unwrap_or_else(|| default_value(&scrutinee.ty)),
-                                variant_idx + 1
-                            ));
-                            let payload = Value {
-                                ty: payload_ty.clone(),
-                                repr: Some(payload),
-                            };
+                            let payload = self.extract_part(
+                                scrutinee,
+                                variant_idx + 1,
+                                payload_ty,
+                                None,
+                                fctx,
+                            );
                             self.bind_pattern_value(name, payload, fctx);
                         }
                         ir::PatternKind::Wildcard => {}
@@ -396,6 +397,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(repr),
         };
+        let value = self.literal_handle(value, fctx);
         let value = self.attach_drop_cell(value, fctx);
         Some(self.temp_value(value, fctx))
     }
@@ -563,6 +565,7 @@ impl<'a> Generator<'a> {
         &mut self,
         base: &ir::Expr,
         field: &str,
+        node: ir::NodeId,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
@@ -601,19 +604,13 @@ impl<'a> Generator<'a> {
                 repr: None,
             });
         }
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            reg,
-            llvm_type(&value.ty),
-            value.repr.unwrap_or_else(|| default_value(&value.ty)),
-            index
-        ));
+        let part = self.extract_part(&value, index, &field_layout.ty, Some(node), fctx);
         if field == "cap" && generator_memory::is_vec_type(&value.ty) {
             // The high bits count the elements removed from the front.
             let capacity = self.new_temp();
             fctx.lines.push(format!(
-                "  {capacity} = and i64 {reg}, {}",
+                "  {capacity} = and i64 {}, {}",
+                coerce_repr(&part, &LType::Int),
                 generator_memory::VEC_CAPACITY_MASK
             ));
             return Some(Value {
@@ -621,10 +618,7 @@ impl<'a> Generator<'a> {
                 repr: Some(capacity),
             });
         }
-        Some(Value {
-            ty: field_layout.ty.clone(),
-            repr: Some(reg),
-        })
+        Some(part)
     }
 
     pub(super) fn gen_variant_constructor(
@@ -881,6 +875,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_try(
         &mut self,
         inner_expr: &ir::Expr,
+        node: ir::NodeId,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
@@ -898,7 +893,7 @@ impl<'a> Generator<'a> {
             return None;
         };
         if base_type_name(&result_layout.repr) == "Option" {
-            return self.gen_option_try(result, &result_layout, span, fctx);
+            return self.gen_option_try(result, &result_layout, node, span, fctx);
         }
         if base_type_name(&result_layout.repr) != "Result" {
             self.diagnostics.push(Diagnostic::error(
@@ -1027,18 +1022,7 @@ impl<'a> Generator<'a> {
         ));
 
         fctx.lines.push(format!("{}:", err_label));
-        let err_payload = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            err_payload,
-            llvm_type(&result.ty),
-            result_repr.as_str(),
-            err_idx + 1
-        ));
-        let err_value = Value {
-            ty: err_payload_ty,
-            repr: Some(err_payload),
-        };
+        let err_value = self.extract_part(&result, err_idx + 1, &err_payload_ty, None, fctx);
         let err_value = self.own_value(err_value, fctx);
         let ret_enum = self.build_enum_variant_value(
             &fn_ret_layout,
@@ -1058,18 +1042,7 @@ impl<'a> Generator<'a> {
             });
         }
 
-        let ok_payload = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            ok_payload,
-            llvm_type(&result.ty),
-            result_repr.as_str(),
-            ok_idx + 1
-        ));
-        Some(Value {
-            ty: ok_payload_ty,
-            repr: Some(ok_payload),
-        })
+        Some(self.extract_part(&result, ok_idx + 1, &ok_payload_ty, Some(node), fctx))
     }
 
     /// The return of `?`. The code after it runs on the other path, so the
@@ -1089,6 +1062,7 @@ impl<'a> Generator<'a> {
         &mut self,
         option: Value,
         option_layout: &EnumLayoutType,
+        node: ir::NodeId,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
@@ -1177,18 +1151,7 @@ impl<'a> Generator<'a> {
                 repr: None,
             });
         }
-        let payload = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            payload,
-            llvm_type(&option.ty),
-            option_repr,
-            some_idx + 1
-        ));
-        Some(Value {
-            ty: some_payload_ty,
-            repr: Some(payload),
-        })
+        Some(self.extract_part(&option, some_idx + 1, &some_payload_ty, Some(node), fctx))
     }
 
     pub(super) fn build_enum_variant_value(
@@ -1299,6 +1262,8 @@ impl<'a> Generator<'a> {
         let saved_drop_scopes = fctx.drop_scopes.clone();
         let saved_terminated = fctx.terminated;
 
+        // A later round finds what the body assigned.
+        fctx.mem.empty_slots.clear();
         fctx.lines.push(format!("  br label %{}", cond_label));
         fctx.loop_stack.push(LoopFrame {
             source_label: source_label.map(str::to_string),
@@ -1389,6 +1354,8 @@ impl<'a> Generator<'a> {
         let saved_drop_scopes = fctx.drop_scopes.clone();
         let saved_terminated = fctx.terminated;
 
+        // A later round finds what the body assigned.
+        fctx.mem.empty_slots.clear();
         fctx.lines.push(format!("  br label %{}", body_label));
         fctx.loop_stack.push(LoopFrame {
             source_label: source_label.map(str::to_string),
@@ -1505,10 +1472,6 @@ impl<'a> Generator<'a> {
                     self.file,
                     span,
                 ));
-            }
-            if self.type_contains_explicit_drop(&value.ty) {
-                self.mark_locals_moved_into(break_expr, &value.ty, fctx);
-                self.flush_async_moves(fctx);
             }
             if let Some(slot) = fctx.loop_stack[loop_index].result_slot.clone() {
                 let value = self.own_value(value, fctx);
@@ -1732,6 +1695,27 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The value a `match` looks at. The arms bind the parts that hold handles
+    /// in place, so such a value needs storage that can be moved out of.
+    fn gen_scrutinee(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> Option<Value> {
+        let hazard = std::mem::take(&mut fctx.mem.operand_hazard);
+        let value = self.gen_expr(expr, fctx);
+        fctx.mem.operand_hazard = hazard;
+        let value = value?;
+        if self.binds_in_place(&value.ty) {
+            return Some(if self.has_place(&value, fctx) {
+                value
+            } else {
+                self.share_value(value, fctx)
+            });
+        }
+        Some(if hazard && generator_memory::is_place_expr(expr) {
+            self.share_value(value, fctx)
+        } else {
+            value
+        })
+    }
+
     pub(super) fn gen_match(
         &mut self,
         scrutinee_expr: &ir::Expr,
@@ -1739,7 +1723,7 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let scrutinee = self.gen_expr(scrutinee_expr, fctx)?;
+        let scrutinee = self.gen_scrutinee(scrutinee_expr, fctx)?;
         if self.match_needs_general_lowering(&scrutinee.ty, arms) {
             return self.gen_match_general(scrutinee, arms, expected_ty, scrutinee_expr.span, fctx);
         }
@@ -1835,6 +1819,8 @@ impl<'a> Generator<'a> {
             }
             self.close_region(None, fctx);
             fctx.lines.push(format!("  br label %{}", cont_label));
+        } else {
+            self.close_region(None, fctx);
         }
 
         fctx.vars = saved_scope.clone();
@@ -1858,6 +1844,8 @@ impl<'a> Generator<'a> {
             }
             self.close_region(None, fctx);
             fctx.lines.push(format!("  br label %{}", cont_label));
+        } else {
+            self.close_region(None, fctx);
         }
 
         fctx.vars = saved_scope;
@@ -2005,6 +1993,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{}", cont_label));
+            } else {
+                self.close_region(None, fctx);
             }
         }
 
@@ -2052,6 +2042,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{}", cont_label));
+            } else {
+                self.close_region(None, fctx);
             }
         }
 
@@ -2192,6 +2184,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{}", cont_label));
+            } else {
+                self.close_region(None, fctx);
             }
         }
 
@@ -2368,6 +2362,8 @@ impl<'a> Generator<'a> {
                     }
                     self.close_region(None, fctx);
                     fctx.lines.push(format!("  br label %{}", cont_label));
+                } else {
+                    self.close_region(None, fctx);
                 }
             }
         }
@@ -2492,6 +2488,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{}", cont_label));
+            } else {
+                self.close_region(None, fctx);
             }
         }
 
@@ -2625,6 +2623,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{}", cont_label));
+            } else {
+                self.close_region(None, fctx);
             }
         }
 
@@ -2955,21 +2955,7 @@ impl<'a> Generator<'a> {
         field_ty: &LType,
         fctx: &mut FnCtx,
     ) -> Value {
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            reg,
-            llvm_type(&value.ty),
-            value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&value.ty)),
-            index
-        ));
-        Value {
-            ty: field_ty.clone(),
-            repr: Some(reg),
-        }
+        self.extract_part(value, index, field_ty, None, fctx)
     }
 
     pub(super) fn select_bool_pattern<'p>(
@@ -3023,9 +3009,9 @@ impl<'a> Generator<'a> {
             fctx.vars.last_mut().expect("scope").insert(
                 binding.clone(),
                 Local {
-                    symbol: None,
                     ty: LType::Bool,
                     ptr,
+                    indirect: false,
                 },
             );
         }
@@ -3498,7 +3484,7 @@ impl<'a> Generator<'a> {
                 repr: render_applied_type(base, &args),
                 fields,
             };
-            return Some(self.with_drop_cell(LType::Struct(layout), span));
+            return Some(self.with_drop_cell(LType::Struct(layout)));
         }
 
         if let Some(template) = self.visible_enum_template(base).cloned() {
@@ -3546,7 +3532,7 @@ impl<'a> Generator<'a> {
                 repr: render_applied_type(base, &args),
                 variants,
             };
-            return Some(self.with_drop_cell(LType::Enum(layout), span));
+            return Some(self.with_drop_cell(LType::Enum(layout)));
         }
 
         None

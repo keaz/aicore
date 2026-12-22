@@ -2648,7 +2648,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 Flow::owned()
             } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
                 moved[index] = true;
-                self.move_with_result(flow, &kept, operand.span, &how)
+                self.move_with_result(flow, &kept, operand, &how)
             } else {
                 self.settle(flow, &ty, (7, operand.node.0))
             };
@@ -2691,7 +2691,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         &mut self,
         flow: Flow,
         kept: &MovedParts,
-        span: Span,
+        operand: &ir::Expr,
         how: &MovedHow,
     ) -> Flow {
         let mut left = Flow {
@@ -2703,10 +2703,17 @@ impl<'w, 'a> Walker<'w, 'a> {
                 left.places.insert(place, sources);
                 continue;
             }
-            for part in kept {
-                let part = place.join(part);
+            for path in kept {
+                let part = place.join(path);
                 left.carried.extend(self.carried_by(&part));
-                self.move_place(&part, &BTreeSet::new(), span, how);
+                let arguments = sources.iter().filter(|source| source.is_argument);
+                let mut moved: BTreeSet<Source> = arguments.cloned().collect();
+                moved.insert(Source {
+                    node: operand.node,
+                    part: path.clone(),
+                    is_argument: true,
+                });
+                self.move_place(&part, &moved, operand.span, how);
             }
         }
         left
@@ -2861,7 +2868,11 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_vec_reverse_intrinsic"
         | "aic_vec_clear_intrinsic"
         | "aic_vec_reserve_intrinsic"
-        | "aic_vec_shrink_to_fit_intrinsic" => (&[0], &[], &[]),
+        | "aic_vec_shrink_to_fit_intrinsic"
+        | "aic_vec_take_intrinsic"
+        | "aic_conc_own_handle_intrinsic"
+        | "aic_io_own_handle_intrinsic"
+        | "aic_tls_own_handle_intrinsic" => (&[0], &[], &[]),
         "aic_conc_tl_set_intrinsic" => (&[1], &[], &[]),
         "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
         "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),

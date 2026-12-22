@@ -540,9 +540,13 @@ typedef struct {
  * hold the slot index plus one, the upper bits the number of earlier uses. A
  * handle that is closed twice, or used after its close, then never reaches the
  * resource that took over the slot. The first use of slot i has the handle
- * i + 1. */
+ * i + 1. Bit 62 stays clear: generated code marks with it the copies of a
+ * handle that do not own the resource, and clears it before it calls the
+ * runtime. */
+#define AIC_RT_HANDLE_USE_MASK UINT32_C(0x3fffffff)
+
 static int64_t aic_rt_handle_make(int64_t index, uint32_t use) {
-    return (int64_t)((uint64_t)(use & UINT32_C(0x7fffffff)) << 32) | (index + 1);
+    return (int64_t)((uint64_t)(use & AIC_RT_HANDLE_USE_MASK) << 32) | (index + 1);
 }
 
 /* The slot index of `handle`, or -1 when no slot below `limit` can have it. */
@@ -553,7 +557,7 @@ static int64_t aic_rt_handle_index(int64_t handle, int64_t limit) {
 
 /* Whether `handle` belongs to the current use of its slot. */
 static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
-    return (uint32_t)((uint64_t)handle >> 32) == (use & UINT32_C(0x7fffffff));
+    return (uint32_t)((uint64_t)handle >> 32) == (use & AIC_RT_HANDLE_USE_MASK);
 }
 
 typedef struct {
@@ -972,6 +976,7 @@ static void aic_rt_leak_trace(const AicRtTrack* track) {
 }
 
 static void aic_rt_release_process_values(void);
+static int aic_rt_report_open_handles(void);
 
 static void aic_rt_leak_report_if_needed(void) {
     if (aic_rt_leak_report_disabled) {
@@ -1010,7 +1015,13 @@ static void aic_rt_leak_report_if_needed(void) {
     }
     aic_rt_leak_lock_release();
 
+    int open_handles = aic_rt_report_open_handles();
     if (leak_count == 0) {
+        if (open_handles) {
+            fflush(stderr);
+            fflush(stdout);
+            _Exit(1);
+        }
         return;
     }
 
@@ -1268,6 +1279,142 @@ void* aic_rt_box_clone(const void* ptr) {
     }
     const AicRtBoxOps* ops = aic_rt_block_checked(ptr, "clone")->meta.ops;
     return ops == NULL || ops->clone == NULL ? NULL : ops->clone(ptr);
+}
+
+/*
+ * Owners of resources.
+ *
+ * A handle or a future has one owner, which closes it. A deep copy for another
+ * thread, a mutex or an `Arc` makes a second owner; the last owner to go closes
+ * the resource then. Only resources with several owners are in this table, so
+ * a program that makes no such copy never takes the lock.
+ */
+typedef int64_t (*AicRtCloseFn)(int64_t handle);
+typedef void (*AicRtOwnedFn)(void);
+
+typedef struct AicRtSharedOwner {
+    struct AicRtSharedOwner* next;
+    int64_t key;     /* a handle, or the address of a frame or drop cell */
+    AicRtOwnedFn fn; /* tells the tables apart that `key` can belong to */
+    int64_t others;  /* the owners besides the one that is released last */
+} AicRtSharedOwner;
+
+#define AIC_RT_SHARED_OWNER_BUCKETS 256
+
+static AicRtSharedOwner* aic_rt_shared_owners[AIC_RT_SHARED_OWNER_BUCKETS];
+static _Atomic int64_t aic_rt_shared_owner_count = 0;
+static atomic_flag aic_rt_shared_owner_lock = ATOMIC_FLAG_INIT;
+
+static void aic_rt_shared_owner_lock_acquire(void) {
+    while (atomic_flag_test_and_set_explicit(&aic_rt_shared_owner_lock, memory_order_acquire)) {
+    }
+}
+
+static void aic_rt_shared_owner_lock_release(void) {
+    atomic_flag_clear_explicit(&aic_rt_shared_owner_lock, memory_order_release);
+}
+
+/* The link that points to the entry of `key`, or to the end of its bucket. */
+static AicRtSharedOwner** aic_rt_shared_owner_find(int64_t key, AicRtOwnedFn fn) {
+    uint64_t hash = (uint64_t)key * UINT64_C(0x9e3779b97f4a7c15);
+    AicRtSharedOwner** link = &aic_rt_shared_owners[hash >> 56];
+    while (*link != NULL && ((*link)->key != key || (*link)->fn != fn)) {
+        link = &(*link)->next;
+    }
+    return link;
+}
+
+static void aic_rt_shared_owner_remove(AicRtSharedOwner** link) {
+    AicRtSharedOwner* entry = *link;
+    *link = entry->next;
+    aic_rt_sys_free(entry);
+    (void)atomic_fetch_sub_explicit(&aic_rt_shared_owner_count, 1, memory_order_seq_cst);
+}
+
+static void aic_rt_shared_owner_add(int64_t key, AicRtOwnedFn fn) {
+    aic_rt_shared_owner_lock_acquire();
+    AicRtSharedOwner** link = aic_rt_shared_owner_find(key, fn);
+    if (*link == NULL) {
+        AicRtSharedOwner* entry =
+            (AicRtSharedOwner*)aic_rt_sys_calloc(1, sizeof(AicRtSharedOwner));
+        if (entry == NULL) {
+            fputs("AICore runtime: out of memory for a shared resource\n", stderr);
+            abort();
+        }
+        entry->key = key;
+        entry->fn = fn;
+        *link = entry;
+        (void)atomic_fetch_add_explicit(&aic_rt_shared_owner_count, 1, memory_order_seq_cst);
+    }
+    (*link)->others += 1;
+    aic_rt_shared_owner_lock_release();
+}
+
+/* Removes one owner. Returns 0 when it was the last one. */
+static int aic_rt_shared_owner_drop(int64_t key, AicRtOwnedFn fn) {
+    if (atomic_load_explicit(&aic_rt_shared_owner_count, memory_order_seq_cst) == 0) {
+        return 0;
+    }
+    aic_rt_shared_owner_lock_acquire();
+    AicRtSharedOwner** link = aic_rt_shared_owner_find(key, fn);
+    int others_remain = *link != NULL;
+    if (others_remain) {
+        (*link)->others -= 1;
+        if ((*link)->others == 0) {
+            aic_rt_shared_owner_remove(link);
+        }
+    }
+    aic_rt_shared_owner_lock_release();
+    return others_remain;
+}
+
+/* The owner of a handle goes: closes the resource unless it has other owners.
+ * The status of the close is lost, as nothing could handle it. */
+void aic_rt_handle_release(int64_t handle, AicRtCloseFn close_fn) {
+    if (!aic_rt_shared_owner_drop(handle, (AicRtOwnedFn)close_fn)) {
+        (void)close_fn(handle);
+    }
+}
+
+/* A second owner for the resource. */
+void aic_rt_handle_share(int64_t handle, AicRtCloseFn close_fn) {
+    aic_rt_shared_owner_add(handle, (AicRtOwnedFn)close_fn);
+}
+
+/* Closes the resource because the program asked for it. Its other owners are
+ * left with a handle that names nothing: closing that again does nothing. */
+int64_t aic_rt_handle_close(int64_t handle, AicRtCloseFn close_fn) {
+    int64_t status = close_fn(handle);
+    if (atomic_load_explicit(&aic_rt_shared_owner_count, memory_order_seq_cst) != 0) {
+        aic_rt_shared_owner_lock_acquire();
+        AicRtSharedOwner** link = aic_rt_shared_owner_find(handle, (AicRtOwnedFn)close_fn);
+        if (*link != NULL) {
+            aic_rt_shared_owner_remove(link);
+        }
+        aic_rt_shared_owner_lock_release();
+    }
+    return status;
+}
+
+/* A `Drop` value that holds a handle runs its `drop` once, for its last owner.
+ * The drop cell stands for it: copies that own nothing have none. */
+static void aic_rt_drop_cell_owner(void) {
+}
+
+void aic_rt_drop_cell_share(void* cell) {
+    if (cell != NULL) {
+        aic_rt_shared_owner_add((int64_t)(intptr_t)cell, aic_rt_drop_cell_owner);
+    }
+}
+
+/* Returns 1 when the last owner goes, which has to run `drop`. */
+int64_t aic_rt_drop_cell_release(void* cell) {
+    if (cell == NULL ||
+        aic_rt_shared_owner_drop((int64_t)(intptr_t)cell, aic_rt_drop_cell_owner)) {
+        return 0;
+    }
+    aic_rt_heap_free(cell);
+    return 1;
 }
 
 /* A deep copy of string or byte data. */
@@ -2563,6 +2710,33 @@ static int aic_rt_vec_extend(
     return 1;
 }
 
+/* Like aic_rt_vec_extend, but takes over the caller's reference to `value`: a
+ * buffer that nobody else reads is extended or moved without touching the
+ * counts of its elements. */
+static int aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRtElemOps* ops) {
+    unsigned char* base = value->base;
+    if (base != NULL && aic_rt_is_unique(base)) {
+        AicRtBlock* block = aic_rt_block_of(base);
+        if (need <= value->cap &&
+            block->meta.committed == (int64_t)(value->offset + value->len)) {
+            block->meta.committed = (int64_t)(value->offset + need);
+            return 1;
+        }
+        size_t min_cap =
+            need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
+        if (!aic_rt_vec_take(value, min_cap, ops)) {
+            return 0;
+        }
+        aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + need);
+        return 1;
+    }
+    if (!aic_rt_vec_extend(value, need, ops, 1)) {
+        return 0;
+    }
+    aic_rt_vec_drop_buffer(base, value->elem, ops);
+    return 1;
+}
+
 /* Adds a reference to a Vec value's buffer. */
 void aic_rt_vec_retain(const unsigned char* ptr, int64_t cap, int64_t elem_size) {
     aic_rt_retain(aic_rt_vec_base(ptr, cap, (size_t)elem_size));
@@ -2775,38 +2949,11 @@ int64_t aic_rt_vec_get(
 /*
  * Ownership in the functions below.
  *
- * `push` and `append` borrow the Vec value in the io slots and leave a value
- * with a new reference there. The other functions that change a Vec take over
- * the reference of the value in the io slots and leave the changed value with
- * exactly one reference in its place. An element passed by pointer always moves
- * into the callee, which releases it when it is not stored. `ops` is NULL for
- * elements that hold no shared values.
+ * The functions that change a Vec take over the reference of the value in the
+ * io slots and leave the changed value with exactly one reference in its place.
+ * An element passed by pointer always moves into the callee, which releases it
+ * when it is not stored. `ops` is NULL for elements that hold no shared values.
  */
-static int64_t aic_rt_vec_push_value(
-    unsigned char** io_ptr,
-    int64_t* io_len,
-    int64_t* io_cap,
-    int64_t elem_size,
-    const unsigned char* value_ptr,
-    const AicRtElemOps* ops,
-    int counted
-) {
-    AicVecParts value;
-    if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
-    }
-    size_t need = value.len + 1;
-    if (!aic_rt_vec_extend(&value, need, ops, counted)) {
-        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
-        aic_rt_retain(value.base);
-        return 1;
-    }
-    memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
-    value.len = need;
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
-}
-
 int64_t aic_rt_vec_push_counted(
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -2815,11 +2962,23 @@ int64_t aic_rt_vec_push_counted(
     const unsigned char* value_ptr,
     const AicRtElemOps* ops
 ) {
-    return aic_rt_vec_push_value(io_ptr, io_len, io_cap, elem_size, value_ptr, ops, 1);
+    AicVecParts value;
+    if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return 1;
+    }
+    size_t need = value.len + 1;
+    if (!aic_rt_vec_extend_owned(&value, need, ops)) {
+        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
+        return 1;
+    }
+    memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+    value.len = need;
+    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    return 0;
 }
 
-/* `push` for generated code that does not count references. The self-hosted
- * compiler emits calls to it. */
+/* `push` for generated code that does not count references: it borrows the Vec
+ * value. The self-hosted compiler emits calls to it. */
 int64_t aic_rt_vec_push(
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -2827,7 +2986,19 @@ int64_t aic_rt_vec_push(
     int64_t elem_size,
     const unsigned char* value_ptr
 ) {
-    return aic_rt_vec_push_value(io_ptr, io_len, io_cap, elem_size, value_ptr, NULL, 0);
+    AicVecParts value;
+    if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return 1;
+    }
+    size_t need = value.len + 1;
+    if (!aic_rt_vec_extend(&value, need, NULL, 0)) {
+        aic_rt_retain(value.base);
+        return 1;
+    }
+    memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+    value.len = need;
+    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    return 0;
 }
 
 int64_t aic_rt_vec_pop(
@@ -2916,14 +3087,12 @@ int64_t aic_rt_vec_insert(
     size_t idx = (size_t)index;
     size_t need = value.len + 1;
     if (idx == value.len) {
-        unsigned char* old_base = value.base;
-        if (!aic_rt_vec_extend(&value, need, ops, 1)) {
+        if (!aic_rt_vec_extend_owned(&value, need, ops)) {
             aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
             return 1;
         }
         memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
         value.len = need;
-        aic_rt_vec_drop_buffer(old_base, value.elem, ops);
         aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
         return 1;
     }
@@ -3003,6 +3172,47 @@ int64_t aic_rt_vec_remove_at(
     return 1;
 }
 
+/* Takes element `index` out of the Vec. The element moves to `out_value`, or a
+ * copy of it goes there when another value still reads the buffer. Returns 0,
+ * with a zeroed `out_value`, when the index is out of bounds. */
+int64_t aic_rt_vec_take_at(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t index,
+    int64_t elem_size,
+    unsigned char* out_value,
+    const AicRtElemOps* ops
+) {
+    AicVecParts value;
+    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return 0;
+    }
+    memset(out_value, 0, value.elem);
+    if (index < 0 || (size_t)index >= value.len) {
+        return 0;
+    }
+    unsigned char* slot = value.ptr + ((size_t)index * value.elem);
+    memcpy(out_value, slot, value.elem);
+    if (aic_rt_is_unique(value.base)) {
+        /* A zeroed slot holds nothing. */
+        memset(slot, 0, value.elem);
+    } else {
+        aic_rt_vec_elems_retain(ops, out_value, 1, value.elem);
+    }
+    if (index == 0 && value.offset < AIC_RT_VEC_MAX_OFFSET) {
+        /* See aic_rt_vec_remove_at. */
+        value.ptr += value.elem;
+        value.offset += 1;
+        value.len -= 1;
+        value.cap -= 1;
+        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        return 1;
+    }
+    (void)aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
+    return 1;
+}
+
 int64_t aic_rt_vec_reserve(
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -3053,10 +3263,23 @@ int64_t aic_rt_vec_shrink_to_fit(
         aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
         return 0;
     }
-    unsigned char* out =
-        aic_rt_vec_copy_buffer(value.ptr, value.len, value.len, value.elem, ops);
+    int unique = aic_rt_is_unique(value.base) != 0;
+    if (unique) {
+        aic_rt_vec_trim_tail(&value, ops);
+    }
+    unsigned char* out = aic_rt_vec_copy_buffer(
+        value.ptr,
+        value.len,
+        value.len,
+        value.elem,
+        unique ? NULL : ops
+    );
     if (out == NULL) {
         return 1;
+    }
+    if (unique) {
+        /* The elements moved; only skipped ones are left in the old buffer. */
+        aic_rt_block_of(value.base)->meta.committed = (int64_t)value.offset;
     }
     aic_rt_vec_drop_buffer(value.base, value.elem, ops);
     value.ptr = out;
@@ -3207,6 +3430,7 @@ int64_t aic_rt_vec_slice(
     return 0;
 }
 
+/* `append` takes over the reference of `other` too. */
 int64_t aic_rt_vec_append(
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -3226,26 +3450,31 @@ int64_t aic_rt_vec_append(
     if (!aic_rt_vec_validate_parts(other_ptr, other_len, other_cap, &other_len_n, &other_cap_n)) {
         other_len_n = 0;
     }
-    if (other_len_n == 0) {
-        aic_rt_retain(value.base);
-        return 0;
+    unsigned char* other_base = aic_rt_vec_base(other_ptr, other_cap, value.elem);
+    int64_t status = 0;
+    if (other_len_n > 0) {
+        size_t need = value.len + other_len_n;
+        /* `other` stays readable: its reference keeps the buffer from being
+         * unique when `value` shares it, an in-place append only writes slots
+         * that no value can read, and a copy leaves the old buffer alone. */
+        if (value.len > SIZE_MAX - other_len_n || other_len_n > SIZE_MAX / value.elem ||
+            !aic_rt_vec_extend_owned(&value, need, ops)) {
+            status = 1;
+        } else {
+            unsigned char* tail = value.ptr + (value.len * value.elem);
+            memmove(tail, other_ptr, other_len_n * value.elem);
+            if (aic_rt_is_unique(other_base)) {
+                /* The elements move; a zeroed slot holds nothing. */
+                memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
+            } else {
+                aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
+            }
+            value.len = need;
+            aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        }
     }
-    if (value.len > SIZE_MAX - other_len_n || other_len_n > SIZE_MAX / value.elem) {
-        return 1;
-    }
-    size_t need = value.len + other_len_n;
-    /* `other` stays readable: an in-place append only writes slots that no
-     * value can read, and a copy leaves the old buffer untouched. */
-    if (!aic_rt_vec_extend(&value, need, ops, 1)) {
-        aic_rt_retain(value.base);
-        return 1;
-    }
-    unsigned char* tail = value.ptr + (value.len * value.elem);
-    memmove(tail, other_ptr, other_len_n * value.elem);
-    aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
-    value.len = need;
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
+    aic_rt_vec_drop_buffer(other_base, value.elem, ops);
+    return status;
 }
 
 void aic_rt_vec_clear(

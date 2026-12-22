@@ -6092,3 +6092,74 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
     aic_rt_leak_report_disable();
     exit(1);
 }
+
+#ifdef AIC_RT_CHECK_LEAKS
+/* Reports the resources whose owner never closed them. A socket of a plain
+ * `Int` and a detached lock or channel have no owner, so they do not count. */
+static int aic_rt_report_open_handles(void) {
+    struct {
+        const char* kind;
+        size_t count;
+    } open[] = {
+        {"Map", 0},
+        {"ByteBuffer", 0},
+        {"FileHandle", 0},
+        {"TcpReader", 0},
+        {"TlsStream", 0},
+        {"IntChannel", 0},
+        {"IntMutex", 0},
+        {"IntRwLock", 0},
+        {"Arc", 0},
+    };
+    const size_t kinds = sizeof(open) / sizeof(open[0]);
+    for (size_t i = 0; i < aic_rt_maps_len; ++i) {
+        open[0].count += aic_rt_maps[i].in_use != 0;
+    }
+    for (size_t i = 0; i < aic_rt_buffers_len; ++i) {
+        open[1].count += aic_rt_buffers[i].in_use != 0;
+    }
+    for (int64_t i = 0; i < AIC_RT_FS_FILE_TABLE_CAP; ++i) {
+        open[2].count += aic_rt_fs_file_table[i].in_use != 0;
+    }
+#if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
+    for (int64_t i = 0; i < AIC_RT_NET_TABLE_CAP; ++i) {
+        open[3].count += aic_rt_net_table[i].active && aic_rt_net_table[i].owned;
+    }
+    for (int64_t i = 0; i < AIC_RT_TLS_TABLE_CAP; ++i) {
+        open[4].count += aic_rt_tls_table[i].active != 0;
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_CHANNEL_CAP; ++i) {
+        const AicConcChannelSlot* slot = &aic_rt_conc_channels[i];
+        open[5].count += slot->active && !slot->closed && !slot->detached;
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_MUTEX_CAP; ++i) {
+        const AicConcMutexSlot* slot = &aic_rt_conc_mutexes[i];
+        open[6].count += slot->active && !slot->closed && !slot->detached;
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_RWLOCK_CAP; ++i) {
+        const AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[i];
+        open[7].count += slot->active && !slot->closed && !slot->detached;
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_ARC_CAP; ++i) {
+        open[8].count += aic_rt_conc_arcs[i].active != 0;
+    }
+#endif
+    size_t total = 0;
+    for (size_t i = 0; i < kinds; ++i) {
+        total += open[i].count;
+    }
+    if (total == 0) {
+        return 0;
+    }
+    fprintf(stderr, "{\"code\":\"open_handle_detected\",\"count\":%zu,\"handles\":{", total);
+    const char* separator = "";
+    for (size_t i = 0; i < kinds; ++i) {
+        if (open[i].count > 0) {
+            fprintf(stderr, "%s\"%s\":%zu", separator, open[i].kind, open[i].count);
+            separator = ",";
+        }
+    }
+    fputs("}}\n", stderr);
+    return 1;
+}
+#endif

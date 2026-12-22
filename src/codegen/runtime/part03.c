@@ -3507,6 +3507,7 @@ typedef struct {
     int ready;
     int active;
     int closed;
+    int detached; /* see aic_rt_handle_detach */
     int wrapped;
     int64_t generation;
     int64_t waiters;
@@ -3524,6 +3525,7 @@ typedef struct {
     int active;
     int closed;
     int locked;
+    int detached; /* see aic_rt_handle_detach */
     int64_t value;
     pthread_mutex_t mutex;
     pthread_cond_t cond;
@@ -3533,6 +3535,7 @@ typedef struct {
     int active;
     int closed;
     int write_locked;
+    int detached; /* see aic_rt_handle_detach */
     int64_t value;
     pthread_rwlock_t rwlock;
     pthread_mutex_t meta_mutex;
@@ -4537,7 +4540,19 @@ void aic_rt_async_drop(void* frame, void* drop_fn_raw) {
         return;
     }
     AicAsyncDropFn drop_fn = (AicAsyncDropFn)drop_fn_raw;
-    drop_fn(frame);
+    if (!aic_rt_shared_owner_drop((int64_t)(intptr_t)frame, (AicRtOwnedFn)drop_fn)) {
+        drop_fn(frame);
+    }
+}
+
+/* A second owner for the frame of a future, see aic_rt_handle_share. */
+void aic_rt_async_share(void* frame, void* drop_fn_raw) {
+    if (frame != NULL && drop_fn_raw != NULL) {
+        aic_rt_shared_owner_add(
+            (int64_t)(intptr_t)frame,
+            (AicRtOwnedFn)(AicAsyncDropFn)drop_fn_raw
+        );
+    }
 }
 
 int64_t aic_rt_conc_cancel(int64_t handle, int64_t* out_cancelled);
@@ -4939,6 +4954,7 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
         }
         slot->active = 1;
         slot->closed = 0;
+        slot->detached = 0;
         slot->waiters = 0;
         slot->values = values;
         slot->cap = capacity;

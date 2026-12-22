@@ -120,8 +120,7 @@ fn push_back[T](d: Deque[T], value: T) -> Deque[T] {
 fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     if d.front.len > 0 {
         let idx = d.front.len - 1;
-        let value = aic_vec_get_intrinsic(d.front, idx);
-        let next_front = aic_vec_pop_intrinsic(d.front);
+        let (value, next_front) = aic_vec_take_intrinsic(d.front, idx);
         (
             value,
             Deque {
@@ -158,8 +157,7 @@ fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
 fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     if d.back.len > 0 {
         let idx = d.back.len - 1;
-        let value = aic_vec_get_intrinsic(d.back, idx);
-        let next_back = aic_vec_pop_intrinsic(d.back);
+        let (value, next_back) = aic_vec_take_intrinsic(d.back, idx);
         (
             value,
             Deque {

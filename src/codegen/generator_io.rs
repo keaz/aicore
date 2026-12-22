@@ -712,11 +712,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let fs_err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_fs_file_close(i64 {})",
-            fs_err, handle
-        ));
+        let fs_err = self.emit_handle_close("aic_rt_fs_file_close", &file, &handle, fctx);
         let io_err = self.map_fs_err_to_io_code(&fs_err, fctx);
         let ok_payload = Value {
             ty: LType::Bool,
@@ -882,12 +878,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let net_err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_net_tcp_close(i64 {})",
-            net_err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
+        let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
+        let net_err = self.emit_handle_close("aic_rt_net_tcp_close", &handle, &id, fctx);
         let io_err = self.map_net_err_to_io_code(&net_err, fctx);
         let ok_payload = Value {
             ty: LType::Bool,

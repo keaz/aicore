@@ -22,7 +22,6 @@ pub(crate) mod divisor_facts;
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
-use self::generator_discard::DiscardCtx;
 
 mod generator_arith;
 mod generator_collections;
@@ -31,7 +30,6 @@ mod generator_control_flow;
 mod generator_convert;
 mod generator_core;
 mod generator_crypto_web;
-mod generator_discard;
 mod generator_fs_env;
 mod generator_io;
 mod generator_json_regex;
@@ -1769,6 +1767,8 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_char_is_digit_intrinsic",
     "aic_char_is_whitespace_intrinsic",
     "aic_char_to_int_intrinsic",
+    "aic_conc_detach_intrinsic",
+    "aic_conc_own_handle_intrinsic",
     "aic_env_all_vars_intrinsic",
     "aic_env_arch_intrinsic",
     "aic_env_arg_at_intrinsic",
@@ -1831,6 +1831,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_io_mock_reader_install_intrinsic",
     "aic_io_mock_writer_take_stderr_intrinsic",
     "aic_io_mock_writer_take_stdout_intrinsic",
+    "aic_io_own_handle_intrinsic",
     "aic_io_panic_intrinsic",
     "aic_io_print_bool_intrinsic",
     "aic_io_print_float_intrinsic",
@@ -1959,6 +1960,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_time_parse_rfc3339_intrinsic",
     "aic_time_sleep_ms_intrinsic",
     "aic_time_string_replace_intrinsic",
+    "aic_tls_own_handle_intrinsic",
     "aic_url_net_addr_intrinsic",
     "aic_url_normalize_intrinsic",
     "aic_url_parse_intrinsic",
@@ -1981,6 +1983,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_vec_set_intrinsic",
     "aic_vec_shrink_to_fit_intrinsic",
     "aic_vec_slice_intrinsic",
+    "aic_vec_take_intrinsic",
 ];
 
 pub fn builtin_intrinsic_lowerings() -> &'static [&'static str] {
@@ -2158,9 +2161,10 @@ struct JsonObjectGetValue {
 
 #[derive(Debug, Clone)]
 struct Local {
-    symbol: Option<ir::SymbolId>,
     ty: LType,
     ptr: String,
+    /// `ptr` is a slot with the address of the value (see `local_ptr`).
+    indirect: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -3969,8 +3973,6 @@ struct FnCtx {
     range_facts: BTreeMap<String, overflow_facts::Range>,
     // Ranges of immutable integer `let` bindings, keyed by their slot.
     local_ranges: BTreeMap<String, overflow_facts::Range>,
-    // The `let _ = expr;` whose initializer is being generated.
-    discard: Option<DiscardCtx>,
     mem: generator_memory::MemCtx,
 }
 
@@ -4020,8 +4022,6 @@ struct AsyncPollCtx {
     spill_llvm: String,
     spill_ptr: String,
     spill_types: Vec<LType>,
-    /// Slot that tells whether the frame still owns the resource of a local.
-    live_flags: BTreeMap<ir::SymbolId, usize>,
 }
 
 struct CallSigOverrideGuard {
@@ -4072,18 +4072,18 @@ struct LoopFrame {
 struct DropScope {
     lexical_order: Vec<ir::SymbolId>,
     locals: BTreeMap<ir::SymbolId, DropSlot>,
-    /// Slots whose counted blocks the scope releases and whose resources
-    /// belong to someone else: parameters, captures and pattern bindings.
+    /// Parameters, captures and pattern bindings.
     bindings: Vec<DropSlot>,
     /// Owned temporaries.
     temps: Vec<generator_memory::TempSlot>,
+    /// For code that runs conditionally: `MemCtx::empty_slots` before it.
+    empty_before: Option<BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone)]
 struct DropSlot {
     ty: LType,
     ptr: String,
-    skip_resource_cleanup: bool,
 }
 
 /// A local that a `let` statement creates.
@@ -4096,26 +4096,16 @@ struct LetBinding {
 }
 
 impl LetBinding {
-    fn new(
-        symbol: ir::SymbolId,
-        name: &str,
-        ty: LType,
-        ptr: String,
-        skip_resource_cleanup: bool,
-    ) -> Self {
+    fn new(symbol: ir::SymbolId, name: &str, ty: LType, ptr: String) -> Self {
         LetBinding {
             symbol,
             name: name.to_string(),
             local: Local {
-                symbol: Some(symbol),
                 ty: ty.clone(),
                 ptr: ptr.clone(),
+                indirect: false,
             },
-            slot: DropSlot {
-                ty,
-                ptr,
-                skip_resource_cleanup,
-            },
+            slot: DropSlot { ty, ptr },
         }
     }
 }

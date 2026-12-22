@@ -14,7 +14,8 @@
 
 use super::*;
 
-/// One binding introduced by a pattern: the name and its entry-block slot.
+/// One binding introduced by a pattern: the name and its entry-block slot. The
+/// slot of a binding that holds a handle has the address of the matched part.
 struct PatternBinding {
     name: String,
     ty: LType,
@@ -68,8 +69,12 @@ impl<'a> Generator<'a> {
             fctx.vars.push(BTreeMap::new());
             self.open_region(fctx);
             for binding in bindings {
+                if self.binds_in_place(&binding.ty) {
+                    self.bind_address(&binding.name, binding.ty, binding.ptr, fctx);
+                    continue;
+                }
                 self.retain_slot(&binding.ptr, &binding.ty, fctx);
-                self.bind_owned_slot(&binding.name, None, binding.ty, binding.ptr, fctx);
+                self.bind_owned_slot(&binding.name, binding.ty, binding.ptr, fctx);
             }
 
             if let Some(guard) = &arm.guard {
@@ -107,6 +112,8 @@ impl<'a> Generator<'a> {
                 }
                 self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{cont_label}"));
+            } else {
+                self.close_region(None, fctx);
             }
             fctx.lines.push(format!("{next_label}:"));
             fctx.current_label = next_label;
@@ -165,14 +172,7 @@ impl<'a> Generator<'a> {
         match &pattern.kind {
             ir::PatternKind::Wildcard | ir::PatternKind::Unit => Some(()),
             ir::PatternKind::Var(name) => {
-                let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
-                fctx.lines.push(format!(
-                    "  store {} {}, {}* {}",
-                    llvm_slot_type(&value.ty),
-                    slot_repr(value, &value.ty),
-                    llvm_slot_type(&value.ty),
-                    ptr
-                ));
+                self.store_binding(name, value, bindings, fctx);
                 Some(())
             }
             ir::PatternKind::Bool(expected) => {
@@ -272,14 +272,7 @@ impl<'a> Generator<'a> {
                 Some(())
             }
             ir::PatternKind::Binding { name, pattern } => {
-                let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
-                fctx.lines.push(format!(
-                    "  store {} {}, {}* {}",
-                    llvm_slot_type(&value.ty),
-                    slot_repr(value, &value.ty),
-                    llvm_slot_type(&value.ty),
-                    ptr
-                ));
+                self.store_binding(name, value, bindings, fctx);
                 self.gen_pattern_test(pattern, value, fail_label, bindings, fctx)
             }
             ir::PatternKind::Char(expected) => {
@@ -432,6 +425,27 @@ impl<'a> Generator<'a> {
         }
     }
 
+    fn store_binding(
+        &mut self,
+        name: &str,
+        value: &Value,
+        bindings: &mut Vec<PatternBinding>,
+        fctx: &mut FnCtx,
+    ) {
+        let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
+        if self.binds_in_place(&value.ty) {
+            self.store_address(value.clone(), &ptr, fctx);
+            return;
+        }
+        fctx.lines.push(format!(
+            "  store {} {}, {}* {}",
+            llvm_slot_type(&value.ty),
+            slot_repr(value, &value.ty),
+            llvm_slot_type(&value.ty),
+            ptr
+        ));
+    }
+
     /// The entry-block slot for binding `name`, reusing the slot an earlier
     /// or-pattern alternative created for the same name.
     fn binding_slot(
@@ -444,7 +458,11 @@ impl<'a> Generator<'a> {
         if let Some(existing) = bindings.iter().find(|binding| binding.name == name) {
             return existing.ptr.clone();
         }
-        let ptr = self.alloc_binding_slot(ty, fctx);
+        let ptr = if self.binds_in_place(ty) {
+            self.alloc_address_slot(ty, fctx)
+        } else {
+            self.alloc_binding_slot(ty, fctx)
+        };
         bindings.push(PatternBinding {
             name: name.to_string(),
             ty: ty.clone(),
@@ -466,21 +484,7 @@ impl<'a> Generator<'a> {
                 repr: None,
             };
         }
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, {}",
-            reg,
-            llvm_type(&value.ty),
-            value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&value.ty)),
-            index
-        ));
-        Value {
-            ty: ty.clone(),
-            repr: Some(reg),
-        }
+        self.extract_part(value, index, ty, None, fctx)
     }
 
     /// Continues in a fresh block when `cond` holds, else jumps to `fail_label`.

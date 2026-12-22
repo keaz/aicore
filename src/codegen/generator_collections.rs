@@ -408,11 +408,8 @@ impl<'a> Generator<'a> {
             map_repr,
             handle_idx
         ));
-        let _err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_map_close(i64 {})",
-            _err, map_handle
-        ));
+        let map_handle = self.emit_handle_id(&map_handle, fctx);
+        self.emit_handle_close("aic_rt_map_close", &map_value, &map_handle, fctx);
         Some(Value {
             ty: LType::Unit,
             repr: None,
@@ -600,7 +597,7 @@ impl<'a> Generator<'a> {
             }
             _ => unreachable!(),
         }
-        Some(map_value)
+        Some(self.share_value(map_value, fctx))
     }
 
     pub(super) fn gen_map_get_call(
@@ -990,7 +987,7 @@ impl<'a> Generator<'a> {
             }
             _ => unreachable!(),
         }
-        Some(map_value)
+        Some(self.share_value(map_value, fctx))
     }
 
     pub(super) fn gen_map_size_call(
@@ -1353,6 +1350,7 @@ impl<'a> Generator<'a> {
             "aic_vec_clear_intrinsic" => "clear",
             "aic_vec_reserve_intrinsic" => "reserve",
             "aic_vec_shrink_to_fit_intrinsic" => "shrink_to_fit",
+            "aic_vec_take_intrinsic" => "take",
             _ => return None,
         };
         match canonical {
@@ -1377,6 +1375,7 @@ impl<'a> Generator<'a> {
             "clear" => Some(self.gen_vec_clear_call(args, span, fctx)),
             "reserve" => Some(self.gen_vec_reserve_call(args, span, fctx)),
             "shrink_to_fit" => Some(self.gen_vec_shrink_to_fit_call(args, span, fctx)),
+            "take" => Some(self.gen_vec_take_call(args, span, fctx)),
             _ => None,
         }
     }
@@ -1894,6 +1893,93 @@ impl<'a> Generator<'a> {
         )
     }
 
+    /// `aic_vec_take_intrinsic(v, i)`: the element at `i`, which moves out of
+    /// the Vec, together with the Vec without it.
+    pub(super) fn gen_vec_take_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        if args.len() != 2 {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "take expects two arguments",
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let vec_value = self.gen_expr(&args[0], fctx)?;
+        let index_value = self.gen_expr(&args[1], fctx)?;
+        if index_value.ty != LType::Int {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                "take expects Int index",
+                self.file,
+                args[1].span,
+            ));
+            return None;
+        }
+        let (elem_ty, elem_repr, _elem_kind) =
+            self.vec_element_info(&vec_value.ty, "take", args[0].span)?;
+        let option_ty = self.parse_type_repr(&format!("Option[{elem_repr}]"), span)?;
+        let result_ty = self.parse_type_repr(
+            &format!(
+                "{TUPLE_INTERNAL_NAME}[Option[{elem_repr}], {}]",
+                render_type(&vec_value.ty)
+            ),
+            span,
+        )?;
+        let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
+        let (ptr_slot, len_slot, cap_slot) =
+            self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
+        let elem_llvm = llvm_slot_type(&elem_ty);
+        let out_slot = self.alloc_entry_slot(&elem_ty, fctx);
+        let out_ptr = self.new_temp();
+        fctx.lines.push(format!(
+            "  {out_ptr} = bitcast {elem_llvm}* {out_slot} to i8*"
+        ));
+        let found = self.new_temp();
+        fctx.lines.push(format!(
+            "  {found} = call i64 @aic_rt_vec_take_at(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {}, i64 {elem_size}, i8* {out_ptr}, i8* {elem_ops})",
+            index_value.repr.as_deref().unwrap_or("0"),
+        ));
+        let has_value = self.new_temp();
+        fctx.lines
+            .push(format!("  {has_value} = icmp ne i64 {found}, 0"));
+        let item = self.new_temp();
+        fctx.lines.push(format!(
+            "  {item} = load {elem_llvm}, {elem_llvm}* {out_slot}"
+        ));
+        let item = Value {
+            ty: elem_ty,
+            repr: Some(item),
+        };
+        let item = self.wrap_option_with_condition(&option_ty, item, &has_value, span, fctx)?;
+        let rest =
+            self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)?;
+        let result_llvm = llvm_type(&result_ty);
+        let with_item = self.new_temp();
+        fctx.lines.push(format!(
+            "  {with_item} = insertvalue {result_llvm} undef, {} {}, 0",
+            llvm_type(&item.ty),
+            coerce_repr(&item, &item.ty)
+        ));
+        let result = self.new_temp();
+        fctx.lines.push(format!(
+            "  {result} = insertvalue {result_llvm} {with_item}, {} {}, 1",
+            llvm_type(&rest.ty),
+            coerce_repr(&rest, &rest.ty)
+        ));
+        Some(Value {
+            ty: result_ty,
+            repr: Some(result),
+        })
+    }
+
     pub(super) fn gen_vec_first_call(
         &mut self,
         args: &[ir::Expr],
@@ -2049,6 +2135,7 @@ impl<'a> Generator<'a> {
         let value = self.own_value(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
@@ -2515,6 +2602,8 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let right = self.own_value(right, fctx);
+        let left = self.own_value(left, fctx);
         let (right_ptr, right_len, right_cap) =
             self.vec_ptr_len_cap_i8(&right, args[1].span, fctx)?;
         let (ptr_slot, len_slot, cap_slot) =

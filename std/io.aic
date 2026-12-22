@@ -737,6 +737,24 @@ intrinsic fn aic_io_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: 
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_io_tcp_close_intrinsic(handle: Int) -> Result[Bool, IoError] effects { io };
 
+/// `aic_io_own_handle_intrinsic` in `std.io`.
+///
+/// Returns `handle` as the owner of the resource it names: the value closes the
+/// resource when it goes out of scope. A handle built with a struct literal is
+/// only a second reference, which closes nothing.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.io` and call `aic_io_own_handle_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// This function does not fail.
+intrinsic fn aic_io_own_handle_intrinsic[T](handle: T) -> T;
+
 /// `aic_io_mock_reader_install_intrinsic` in `std.io`.
 ///
 /// ## Example
@@ -1218,11 +1236,11 @@ fn stderr_writer() -> Writer {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_reader(handle: Int, max_bytes: Int, timeout_ms: Int) -> Reader {
-    ReadTcp(TcpReader {
+    ReadTcp(aic_io_own_handle_intrinsic(TcpReader {
         handle: handle,
         max_bytes: max_bytes,
         timeout_ms: timeout_ms,
-    })
+    }))
 }
 
 /// `tcp_writer` in `std.io`.
@@ -1312,11 +1330,7 @@ fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } {
 /// Returns module-defined error variants when the operation fails.
 fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } {
     match tcp_connect(addr, timeout_ms) {
-        Ok(handle) => Ok(ReadTcp(TcpReader {
-            handle: handle,
-            max_bytes: max_bytes,
-            timeout_ms: timeout_ms,
-        })),
+        Ok(handle) => Ok(tcp_reader(handle, max_bytes, timeout_ms)),
         Err(err) => Err(from_net_error(err)),
     }
 }

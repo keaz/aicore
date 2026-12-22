@@ -654,12 +654,67 @@ if true { 0 } else { 1 }
     );
 }
 
-#[test]
-fn file_handle_drop_emits_reverse_lexical_close_order() {
+/// The body of the function `name` in the module.
+fn function_body<'a>(llvm: &'a str, name: &str) -> &'a str {
+    let start = llvm
+        .match_indices("\ndefine ")
+        .map(|(start, _)| start + 1)
+        .find(|start| {
+            let header = llvm[*start..].lines().next().unwrap_or_default();
+            header.contains(&format!("@{name}("))
+        })
+        .unwrap_or_else(|| panic!("no function {name}\nllvm={llvm}"));
+    let end = llvm[start..].find("\n}").expect("end of the function");
+    &llvm[start..start + end]
+}
+
+/// The runtime functions that close the handles `body` releases, in order.
+/// Releases go through generated functions, which this follows.
+fn closed_handles(llvm: &str, body: &str) -> Vec<String> {
+    let mut closed = Vec::new();
+    for line in body.lines() {
+        if let Some((_, call)) = line.split_once("call void @aic_mem_release_") {
+            let id = call.split('(').next().expect("function name");
+            let glue = function_body(llvm, &format!("aic_mem_release_{id}"));
+            closed.extend(closed_handles(llvm, glue));
+        } else if line.contains("call void @aic_rt_handle_release(") {
+            let (_, close_fn) = line.rsplit_once('@').expect("close function");
+            closed.push(close_fn.trim_end_matches(')').to_string());
+        }
+    }
+    closed
+}
+
+fn llvm_of(src: &str) -> String {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("file_drop_order.aic");
-    fs::write(
-        &file,
+    let file = dir.path().join("handles.aic");
+    fs::write(&file, src).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics={:#?}",
+        front.diagnostics
+    );
+    let lowered = lower_runtime_asserts(&front.ir);
+    emit_llvm(&lowered, &file.to_string_lossy())
+        .expect("llvm")
+        .llvm_ir
+}
+
+/// Every way out of `body` closes exactly the handles `expected`.
+fn assert_every_return_closes(llvm: &str, body: &str, expected: &[&str]) {
+    let mut exits: Vec<&str> = body.split("\n  ret ").collect();
+    exits.pop();
+    assert!(!exits.is_empty(), "no return in\n{body}");
+    for exit in exits {
+        // The code after an earlier return starts with its own block.
+        assert_eq!(closed_handles(llvm, exit), expected, "function:\n{body}");
+    }
+}
+
+#[test]
+fn handles_are_closed_in_reverse_lexical_order() {
+    let llvm = llvm_of(
         r#"
 import std.fs;
 
@@ -669,116 +724,39 @@ let second = FileHandle { handle: 2 };
 if first.handle == 1 && second.handle == 2 { 0 } else { 1 }
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let lines: Vec<&str> = output.llvm_ir.lines().collect();
-    let main_start = lines
-        .iter()
-        .position(|line| line.starts_with("define i64 @aic_main() {"))
-        .expect("aic_main function");
-    let main_end = lines[main_start + 1..]
-        .iter()
-        .position(|line| line.trim() == "}")
-        .map(|idx| main_start + 1 + idx)
-        .expect("aic_main closing brace");
-    let main_lines = &lines[main_start..=main_end];
-
-    let lexical_locals: Vec<String> = main_lines
-        .iter()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.contains(" = alloca { i64 }") {
-                return None;
-            }
-            Some(
-                trimmed
-                    .split('=')
-                    .next()
-                    .expect("alloca lhs")
-                    .trim()
-                    .trim_start_matches('%')
-                    .to_string(),
-            )
-        })
+    let body = function_body(&llvm, "aic_main");
+    // The slots of the two locals, in the order of their first store.
+    let slots = |marker: &str| -> Vec<String> {
+        body.lines()
+            .filter(|line| line.contains(marker))
+            .filter_map(|line| line.rsplit_once("{ i64 }* "))
+            .map(|(_, slot)| slot.trim().to_string())
+            .collect()
+    };
+    let stored = slots("  store { i64 } %");
+    let lines: Vec<&str> = body.lines().collect();
+    let released: Vec<String> = lines
+        .windows(2)
+        .filter(|pair| pair[1].contains("call void @aic_mem_release_"))
+        .filter_map(|pair| pair[0].rsplit_once("{ i64 }* "))
+        .map(|(_, slot)| slot.trim().to_string())
         .collect();
-    assert!(
-        lexical_locals.len() >= 2,
-        "expected at least two FileHandle locals; llvm={}",
-        output.llvm_ir
-    );
-
-    let mut load_to_alloca: std::collections::BTreeMap<String, String> =
-        std::collections::BTreeMap::new();
-    let mut extract_to_load: std::collections::BTreeMap<String, String> =
-        std::collections::BTreeMap::new();
-    let mut close_order: Vec<String> = Vec::new();
-    for line in main_lines {
-        let trimmed = line.trim();
-        if let Some((lhs, tail)) = trimmed.split_once(" = load { i64 }, { i64 }* %") {
-            let src = tail
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches(',')
-                .to_string();
-            load_to_alloca.insert(lhs.trim_start_matches('%').to_string(), src);
-            continue;
-        }
-        if let Some((lhs, tail)) = trimmed.split_once(" = extractvalue { i64 } %") {
-            let src = tail
-                .split(',')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .trim_start_matches('%')
-                .to_string();
-            extract_to_load.insert(lhs.trim_start_matches('%').to_string(), src);
-            continue;
-        }
-        if let Some((_, tail)) = trimmed.split_once("@aic_rt_fs_file_close(i64 %") {
-            let handle_reg = tail
-                .split(')')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .trim_start_matches('%');
-            if let Some(load_reg) = extract_to_load.get(handle_reg) {
-                if let Some(alloca) = load_to_alloca.get(load_reg) {
-                    close_order.push(alloca.clone());
-                }
-            }
-        }
-    }
-
-    let filtered: Vec<String> = close_order
-        .iter()
-        .filter(|name| lexical_locals.iter().any(|local| local == *name))
-        .cloned()
+    let locals: Vec<String> = stored
+        .into_iter()
+        .filter(|slot| released.contains(slot))
         .collect();
-    let expected: Vec<String> = lexical_locals.iter().rev().cloned().collect();
+    assert_eq!(locals.len(), 2, "function:\n{body}");
     assert_eq!(
-        filtered,
-        expected,
-        "expected reverse lexical close order; lexical={lexical_locals:?}; close_order={close_order:?}\nllvm={}",
-        output.llvm_ir
+        released,
+        locals.into_iter().rev().collect::<Vec<_>>(),
+        "function:\n{body}"
     );
 }
 
 #[test]
-fn file_handle_drop_runs_before_early_return() {
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("file_drop_early_return.aic");
-    fs::write(
-        &file,
+fn a_handle_is_closed_before_an_early_return() {
+    let llvm = llvm_of(
         r#"
 import std.fs;
 
@@ -796,47 +774,14 @@ helper();
 0
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let mut checked = false;
-    for block in output.llvm_ir.split("\ndefine ") {
-        if !block.contains("@aic_rt_fs_file_close(") || !block.contains("ret void") {
-            continue;
-        }
-        let close_idx = block
-            .find("@aic_rt_fs_file_close(")
-            .expect("file close call index");
-        let ret_idx = block.find("ret void").expect("ret void index");
-        assert!(
-            close_idx < ret_idx,
-            "expected close before return; close_idx={close_idx}; ret_idx={ret_idx}\nllvm={}",
-            output.llvm_ir
-        );
-        checked = true;
-        break;
-    }
-    assert!(
-        checked,
-        "expected a function block with file-close call followed by ret void\nllvm={}",
-        output.llvm_ir
-    );
+    let body = function_body(&llvm, "aic_helper");
+    assert_every_return_closes(&llvm, body, &["aic_rt_fs_file_close"]);
 }
 
 #[test]
-fn file_handle_drop_runs_before_question_mark_error_return() {
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("file_drop_try_return.aic");
-    fs::write(
-        &file,
+fn a_handle_is_closed_before_a_question_mark_returns() {
+    let llvm = llvm_of(
         r#"
 import std.fs;
 
@@ -857,55 +802,14 @@ match helper() {
 }
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let mut checked = false;
-    for block in output.llvm_ir.split("\ndefine ") {
-        let is_helper = block
-            .lines()
-            .next()
-            .map(|line| line.contains("@aic_helper("))
-            .unwrap_or(false);
-        if !is_helper || !block.contains("@aic_rt_fs_file_close(") {
-            continue;
-        }
-        let close_idx = block
-            .find("@aic_rt_fs_file_close(")
-            .expect("file close call index");
-        let ret_idx = block[close_idx..]
-            .find("ret ")
-            .map(|idx| close_idx + idx)
-            .expect("ret after file close");
-        assert!(
-            close_idx < ret_idx,
-            "expected close before `?` return; close_idx={close_idx}; ret_idx={ret_idx}\nllvm={}",
-            output.llvm_ir
-        );
-        checked = true;
-        break;
-    }
-    assert!(
-        checked,
-        "expected helper block with file-close call followed by return\nllvm={}",
-        output.llvm_ir
-    );
+    let body = function_body(&llvm, "aic_helper");
+    assert_every_return_closes(&llvm, body, &["aic_rt_fs_file_close"]);
 }
 
 #[test]
-fn supported_handle_drop_is_lifo_and_skips_moved_sources() {
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("handle_drop_lifo_and_moves.aic");
-    fs::write(
-        &file,
+fn each_kind_of_handle_is_closed_by_its_last_owner_only() {
+    let llvm = llvm_of(
         r#"
 import std.fs;
 import std.concurrent;
@@ -932,94 +836,24 @@ let mutex = make_mutex();
 if file.handle + channel.handle + mutex.handle == 6 { 0 } else { 1 }
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-
-    let make_file_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("{ i64 } @aic_make_file("))
-        .expect("make_file block");
-    assert!(
-        !make_file_block.contains("@aic_rt_fs_file_close("),
-        "moved source in make_file should not be closed in callee\nllvm={}",
-        output.llvm_ir
-    );
-    let make_channel_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("{ i64 } @aic_make_channel("))
-        .expect("make_channel block");
-    assert!(
-        !make_channel_block.contains("@aic_rt_conc_close_channel("),
-        "moved source in make_channel should not be closed in callee\nllvm={}",
-        output.llvm_ir
-    );
-    let make_mutex_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("{ i64 } @aic_make_mutex("))
-        .expect("make_mutex block");
-    assert!(
-        !make_mutex_block.contains("@aic_rt_conc_mutex_close("),
-        "moved source in make_mutex should not be closed in callee\nllvm={}",
-        output.llvm_ir
-    );
-
-    let main_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("i64 @aic_main("))
-        .expect("aic_main block");
-    let mutex_close = main_block
-        .find("@aic_rt_conc_mutex_close(")
-        .expect("mutex close in main");
-    let channel_close = main_block
-        .find("@aic_rt_conc_close_channel(")
-        .expect("channel close in main");
-    let file_close = main_block
-        .find("@aic_rt_fs_file_close(")
-        .expect("file close in main");
-    assert!(
-        mutex_close < channel_close && channel_close < file_close,
-        "expected LIFO drop order in main (mutex -> channel -> file)\nllvm={}",
-        output.llvm_ir
-    );
+    for maker in ["aic_make_file", "aic_make_channel", "aic_make_mutex"] {
+        let body = function_body(&llvm, maker);
+        assert!(closed_handles(&llvm, body).is_empty(), "{maker}:\n{body}");
+    }
     assert_eq!(
-        main_block.matches("@aic_rt_conc_mutex_close(").count(),
-        1,
-        "expected one mutex close in main\nllvm={}",
-        output.llvm_ir
-    );
-    assert_eq!(
-        main_block.matches("@aic_rt_conc_close_channel(").count(),
-        1,
-        "expected one channel close in main\nllvm={}",
-        output.llvm_ir
-    );
-    assert_eq!(
-        main_block.matches("@aic_rt_fs_file_close(").count(),
-        1,
-        "expected one file close in main\nllvm={}",
-        output.llvm_ir
+        closed_handles(&llvm, function_body(&llvm, "aic_main")),
+        [
+            "aic_rt_conc_mutex_close",
+            "aic_rt_conc_close_channel",
+            "aic_rt_fs_file_close"
+        ]
     );
 }
 
 #[test]
-fn map_set_tcp_reader_drop_is_emitted_and_lifo() {
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("map_set_tcp_reader_drop_lifo.aic");
-    fs::write(
-        &file,
+fn collection_and_stream_handles_are_closed_in_reverse_order() {
+    let llvm = llvm_of(
         r#"
 import std.map;
 import std.set;
@@ -1034,66 +868,21 @@ let tls = TlsStream { handle: 44 };
 if map.handle + set.items.handle + reader.handle + tls.handle == 110 { 0 } else { 1 }
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
-    );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let main_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("i64 @aic_main("))
-        .expect("aic_main block");
-
-    let tls_close = main_block
-        .find("@aic_rt_tls_close(")
-        .expect("tls close call in main");
-    let tcp_close = main_block
-        .find("@aic_rt_net_tcp_close(")
-        .expect("tcp close call in main");
-    let map_close_positions = main_block
-        .match_indices("@aic_rt_map_close(")
-        .map(|(idx, _)| idx)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        map_close_positions.len(),
-        2,
-        "expected two map-close calls in main (Set inner map + Map local)\nllvm={}",
-        output.llvm_ir
-    );
-    assert!(
-        tls_close < tcp_close
-            && tcp_close < map_close_positions[0]
-            && map_close_positions[0] < map_close_positions[1],
-        "expected LIFO drop order tls -> reader -> set.items -> map\nllvm={}",
-        output.llvm_ir
     );
     assert_eq!(
-        main_block.matches("@aic_rt_tls_close(").count(),
-        1,
-        "expected one tls close in main\nllvm={}",
-        output.llvm_ir
-    );
-    assert_eq!(
-        main_block.matches("@aic_rt_net_tcp_close(").count(),
-        1,
-        "expected one tcp close in main\nllvm={}",
-        output.llvm_ir
+        closed_handles(&llvm, function_body(&llvm, "aic_main")),
+        [
+            "aic_rt_tls_close",
+            "aic_rt_net_tcp_close",
+            "aic_rt_map_close",
+            "aic_rt_map_close"
+        ]
     );
 }
 
 #[test]
-fn moved_map_and_set_sources_skip_close_in_callee() {
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("map_set_move_skip_drop.aic");
-    fs::write(
-        &file,
+fn a_returned_map_or_set_is_not_closed_by_the_function() {
+    let llvm = llvm_of(
         r#"
 import std.map;
 import std.set;
@@ -1114,48 +903,14 @@ let set = make_set();
 if map.handle + set.items.handle == 3 { 0 } else { 1 }
 }
 "#,
-    )
-    .expect("write source");
-
-    let front = run_frontend(&file).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics={:#?}",
-        front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
-    let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-
-    let make_map_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("{ i64 } @aic_make_map("))
-        .expect("make_map block");
-    assert!(
-        !make_map_block.contains("@aic_rt_map_close("),
-        "moved map source should not be closed in callee\nllvm={}",
-        output.llvm_ir
-    );
-    let make_set_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.contains("@aic_make_set("))
-        .expect("make_set block");
-    assert!(
-        !make_set_block.contains("@aic_rt_map_close("),
-        "moved set source should not be closed in callee\nllvm={}",
-        output.llvm_ir
-    );
-    let main_block = output
-        .llvm_ir
-        .split("\ndefine ")
-        .find(|block| block.starts_with("i64 @aic_main("))
-        .expect("aic_main block");
+    for maker in ["aic_make_map", "aic_make_set"] {
+        let body = function_body(&llvm, maker);
+        assert!(closed_handles(&llvm, body).is_empty(), "{maker}:\n{body}");
+    }
     assert_eq!(
-        main_block.matches("@aic_rt_map_close(").count(),
-        2,
-        "expected two map-close calls in main\nllvm={}",
-        output.llvm_ir
+        closed_handles(&llvm, function_body(&llvm, "aic_main")),
+        ["aic_rt_map_close", "aic_rt_map_close"]
     );
 }
 
@@ -3026,6 +2781,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         include_str!("generator_fs_env.rs"),
         include_str!("generator_io.rs"),
         include_str!("generator_json_regex.rs"),
+        include_str!("generator_memory.rs"),
         include_str!("generator_net_tls_buffer.rs"),
         include_str!("generator_path_proc.rs"),
         include_str!("generator_string_math.rs"),

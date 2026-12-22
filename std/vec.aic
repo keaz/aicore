@@ -312,6 +312,23 @@ intrinsic fn aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T];
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T];
 
+/// `aic_vec_take_intrinsic` in `std.vec`.
+///
+/// Takes the element at `index` out of `v` and returns it with the rest of the
+/// Vec. The element moves, so a handle in it gets a new owner.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.vec` and call `aic_vec_take_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `None` and the whole Vec when `index` is out of bounds.
+intrinsic fn aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]);
+
 /// `aic_vec_reserve_intrinsic` in `std.vec`.
 ///
 /// ## Example

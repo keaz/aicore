@@ -51,7 +51,7 @@ impl<'a> Generator<'a> {
         match &expr.kind {
             ir::ExprKind::Var(name) => {
                 let local = find_local(&fctx.vars, name)?;
-                Some((local.ptr, local.ty))
+                Some((self.local_ptr(&local, fctx), local.ty))
             }
             ir::ExprKind::FieldAccess { base, field } => {
                 let (base_ptr, base_ty) = self.place_address(base, fctx)?;
@@ -288,7 +288,9 @@ impl<'a> Generator<'a> {
         }
 
         let value = self.own_value(value, fctx);
-        self.assign_at(&local.ptr, &local.ty, path, &value, span, fctx);
+        let ptr = self.local_ptr(&local, fctx);
+        self.assign_at(&ptr, &local.ty, path, &value, span, fctx);
+        fctx.mem.empty_slots.remove(&local.ptr);
     }
 
     /// Current value of the place `local.path`.
@@ -298,13 +300,14 @@ impl<'a> Generator<'a> {
         path: &[ir::PlaceProjection],
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let ptr = self.local_ptr(local, fctx);
         let reg = self.new_temp();
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
             reg,
             llvm_type(&local.ty),
             llvm_type(&local.ty),
-            local.ptr
+            ptr
         ));
         let mut current = Value {
             ty: local.ty.clone(),

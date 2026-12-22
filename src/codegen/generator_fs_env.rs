@@ -777,11 +777,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_fs_file_close(i64 {})",
-            err, handle
-        ));
+        let err = self.emit_handle_close("aic_rt_fs_file_close", &file, &handle, fctx);
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),

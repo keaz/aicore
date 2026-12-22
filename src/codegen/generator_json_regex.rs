@@ -1222,8 +1222,8 @@ impl<'a> Generator<'a> {
         }
         // The encoders return text that belongs to temporaries of this call.
         let encoded = self.json_encode_value(&input, span, fctx)?;
-        self.emit_retain(&encoded.value, fctx);
-        self.wrap_json_result(&call_sig.ret, encoded.value, &encoded.err_code, span, fctx)
+        let text = self.emit_retain(&encoded.value, fctx);
+        self.wrap_json_result(&call_sig.ret, text, &encoded.err_code, span, fctx)
     }
 
     pub(super) fn gen_json_derive_decode_call(
@@ -1298,8 +1298,7 @@ impl<'a> Generator<'a> {
     fn own_decoded_value(&mut self, decoded: &ValueWithErr, fctx: &mut FnCtx) -> Value {
         let ty = decoded.value.ty.clone();
         if !self.type_has_drop_cell(&ty) {
-            self.emit_retain(&decoded.value, fctx);
-            return decoded.value.clone();
+            return self.emit_retain(&decoded.value, fctx);
         }
         let llvm_ty = llvm_type(&ty);
         let slot = self.alloc_entry_slot(&ty, fctx);

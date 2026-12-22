@@ -251,6 +251,29 @@ int64_t aic_rt_conc_rwlock_close(int64_t handle) {
     return 0;
 }
 
+/* std hands the resource out as a plain id (`Mutex[T]`, `Sender[T]`, ...): it has
+ * no owner that closes it, and it may stay open until the program ends. */
+void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
+    if (close_fn == aic_rt_conc_close_channel) {
+        AicConcChannelSlot* slot = NULL;
+        int lock_rc = 0;
+        if (aic_rt_conc_channel_lock(handle, &slot, &lock_rc) == AIC_RT_CONC_CHANNEL_LIVE) {
+            slot->detached = 1;
+            aic_rt_conc_channel_unlock(slot);
+        }
+    } else if (close_fn == aic_rt_conc_mutex_close) {
+        AicConcMutexSlot* slot = aic_rt_conc_get_mutex(handle);
+        if (slot != NULL) {
+            slot->detached = 1;
+        }
+    } else if (close_fn == aic_rt_conc_rwlock_close) {
+        AicConcRwLockSlot* slot = aic_rt_conc_get_rwlock(handle);
+        if (slot != NULL) {
+            slot->detached = 1;
+        }
+    }
+}
+
 /* Stores the counted block `block`, whose first `len` bytes are the payload.
  * The payload table owns it, or it is released here when there is no slot. */
 int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_payload_id) {
@@ -1042,6 +1065,7 @@ typedef struct {
     uint32_t use; /* see aic_rt_handle_make */
     aic_rt_socket_t fd;
     int kind;
+    int owned; /* a `TcpReader` closes it; other sockets are plain numbers */
 } AicNetSlot;
 
 static AicNetSlot aic_rt_net_table[AIC_RT_NET_TABLE_CAP];
@@ -1153,6 +1177,7 @@ static void aic_rt_net_reset_slot(AicNetSlot* slot) {
     slot->use += 1;
     slot->fd = AIC_RT_INVALID_SOCKET;
     slot->kind = 0;
+    slot->owned = 0;
 }
 
 static int64_t aic_rt_net_close_fd(aic_rt_socket_t fd) {
@@ -3456,6 +3481,14 @@ int64_t aic_rt_net_tcp_recv(
         *out_len = (int64_t)n;
     }
     return 0;
+}
+
+/* A `TcpReader` owns the socket from now on. */
+void aic_rt_net_tcp_own(int64_t handle) {
+    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    if (slot != NULL) {
+        slot->owned = 1;
+    }
 }
 
 int64_t aic_rt_net_tcp_close(int64_t handle) {

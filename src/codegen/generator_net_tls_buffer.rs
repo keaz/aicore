@@ -1718,12 +1718,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_tls_close(i64 {})",
-            err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
+        let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
+        let err = self.emit_handle_close("aic_rt_tls_close", &handle, &id, fctx);
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),
@@ -2870,11 +2866,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_buffer_close(i64 {})",
-            err, handle
-        ));
+        let err = self.emit_handle_close("aic_rt_buffer_close", &buffer, &handle, fctx);
         let result_ty = self.buffer_result_ty(name, span)?;
         let ok_payload = Value {
             ty: LType::Bool,
@@ -3733,13 +3725,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @{}(i64 {})",
-            err,
-            runtime_fn,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
+        let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
+        let err = self.emit_handle_close(runtime_fn, &handle, &id, fctx);
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),

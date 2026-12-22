@@ -2884,7 +2884,7 @@ impl<'a> Generator<'a> {
             ty: zero.ty,
             repr: Some(chosen),
         };
-        self.emit_retain(&payload, fctx);
+        let payload = self.emit_retain(&payload, fctx);
         self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx)
     }
 

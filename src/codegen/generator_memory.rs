@@ -19,12 +19,25 @@
 //! - A function owns its parameters and releases them when it exits. C
 //!   functions and runtime builtins borrow their arguments.
 //!
+//! A resource handle (a `Map`, a future, ...) is not counted: it has one owner,
+//! and releasing the owner closes it. The same rules apply, with two changes:
+//!
+//! - A copy is an *alias*. Its handle carries [`HANDLE_ALIAS_BIT`] (a future
+//!   has no drop function, a `Drop` value no drop cell), and releasing it does
+//!   nothing. So a handle is closed exactly once, whoever holds copies of it.
+//! - Keeping a value takes it out of the place it was read from, when the
+//!   ownership pass recorded that it moves there (`ir::Program::ownership`):
+//!   the place is zeroed, and releasing a zeroed value does nothing. Where the
+//!   pass recorded no move, the keeper gets an alias. The generator knows the
+//!   place of every value that holds a handle (see [`ValuePlace`]).
+//!
 //! In an `async` function temporaries live in the frame, because a register
 //! does not survive a suspension. A frame slot is zero unless it owns a value,
 //! and releasing a zeroed value does nothing, so dropping a suspended frame
 //! can release all of them.
 
 use super::*;
+use crate::ownership::MovedParts;
 
 const ELEM_OPS_TYPE: &str = "{ void (i8*)*, void (i8*)*, void (i8*, i8*)* }";
 const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
@@ -32,18 +45,37 @@ const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
 const FN_VALUE_ENV_INDEX: usize = 1;
 /// Field of `{ i8* data, i8* vtable }` that points to the boxed value.
 const DYN_VALUE_DATA_INDEX: usize = 0;
+/// Field of `{ i8* frame, i8* poll, i8* drop }` with the function that drops
+/// the frame of a future.
+const ASYNC_VALUE_DROP_INDEX: usize = 2;
 
 /// The bits of a `Vec`'s `cap` word that hold the capacity
 /// (`AIC_RT_VEC_CAP_MASK` in the runtime).
 pub(super) const VEC_CAPACITY_MASK: i64 = (1 << 40) - 1;
+
+/// The bit that marks a handle as a second reference to a resource that
+/// something else owns (`AIC_RT_HANDLE_ALIAS` in the runtime).
+const HANDLE_ALIAS_BIT: i64 = 1 << 62;
 
 /// An owned temporary of a [`DropScope`].
 #[derive(Debug, Clone)]
 pub(super) struct TempSlot {
     pub(super) ty: LType,
     pub(super) repr: String,
-    /// Index of the frame slot that holds the value, in an `async` function.
-    pub(super) spill: Option<usize>,
+    /// Pointer to the storage of the value, which it needs in an `async`
+    /// function (a frame slot) and when parts of it can move out.
+    pub(super) slot: Option<String>,
+}
+
+/// Where a value that holds a handle was read from, and what moves out of
+/// there when something keeps the value.
+#[derive(Debug, Clone)]
+pub(super) struct ValuePlace {
+    root: Local,
+    /// LLVM field indices from the root to the value.
+    path: Vec<usize>,
+    /// The parts of the value that move; the empty path is the whole value.
+    moved: MovedParts,
 }
 
 /// Memory-management state of the function being generated.
@@ -52,14 +84,11 @@ pub(super) struct MemCtx {
     /// An operand evaluated later can assign to a local, so a value read from
     /// a local now needs a reference of its own.
     pub(super) operand_hazard: bool,
-    /// Locals of an `async` function whose resource moved away, until
-    /// `flush_async_moves` records it in the frame.
-    pub(super) async_moves: Vec<ir::SymbolId>,
-    /// While the moves of an initializer are marked: the types that can take
-    /// over a local, one entry for the new value and one for each call around
-    /// the name. A local is moved when every entry has a type that can hold it.
-    /// Empty: every named local is moved.
-    pub(super) move_targets: Vec<Vec<LType>>,
+    /// The place of each value that holds a handle, by register.
+    places: BTreeMap<String, ValuePlace>,
+    /// Pointers to the locals whose whole value certainly moved away here, so
+    /// that no code is needed to release them.
+    pub(super) empty_slots: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +128,20 @@ pub(super) fn is_vec_type(ty: &LType) -> bool {
             .all(|(field, name)| field.name == name && field.ty == LType::Int)
 }
 
+/// The field with the handle and the runtime function that closes it, when `ty`
+/// is one of the std resource handles.
+pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
+    let LType::Struct(layout) = ty else {
+        return None;
+    };
+    let action = resource_drop_action_for_type(ty)?;
+    let index = layout
+        .fields
+        .iter()
+        .position(|field| field.name == "handle" && field.ty == LType::Int)?;
+    Some((index, resource_drop_runtime_fn(action)))
+}
+
 impl<'a> Generator<'a> {
     /// Whether a value of `ty` holds a drop cell, its own or that of a part it
     /// stores directly.
@@ -123,13 +166,15 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Whether a value of `ty` holds a counted heap block.
+    /// Whether copies of `ty` are tracked: the value holds a counted heap
+    /// block or a resource handle, and has to be released.
     pub(super) fn type_has_shared(&self, ty: &LType) -> bool {
         match ty {
-            LType::String | LType::Fn(_) | LType::DynTrait(_) => true,
+            LType::String | LType::Fn(_) | LType::DynTrait(_) | LType::Async(_) => true,
             LType::Struct(layout) => {
                 layout.drop_cell
                     || is_vec_type(ty)
+                    || handle_leaf(ty).is_some()
                     || layout
                         .fields
                         .iter()
@@ -154,7 +199,7 @@ impl<'a> Generator<'a> {
     }
 
     fn type_holds_handle_at(&mut self, ty: &LType, span: crate::span::Span, depth: usize) -> bool {
-        if matches!(ty, LType::Async(_)) || resource_drop_action_for_type(ty).is_some() {
+        if matches!(ty, LType::Async(_)) || handle_leaf(ty).is_some() {
             return true;
         }
         // A type can only contain itself through a `Vec`, `Fn` or `dyn`.
@@ -181,10 +226,37 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Gives the type a drop cell when it has a `Drop` impl and no resource
-    /// handle: its `drop` runs once, for the last copy of a value.
-    pub(super) fn with_drop_cell(&mut self, mut ty: LType, span: crate::span::Span) -> LType {
-        if self.drop_impl_method_for_type(&ty).is_none() || self.type_holds_handle(&ty, span) {
+    /// Whether a copy of a value of `ty` differs from the value itself: it
+    /// stores a handle directly, not only behind a counted block.
+    fn type_has_alias(&mut self, ty: &LType) -> bool {
+        match ty {
+            LType::Async(_) => true,
+            LType::Struct(_) if is_vec_type(ty) => false,
+            LType::Struct(layout) => {
+                handle_leaf(ty).is_some()
+                    || (layout.drop_cell && self.type_holds_handle(ty, no_span()))
+                    || layout
+                        .fields
+                        .iter()
+                        .any(|field| self.type_has_alias(&field.ty))
+            }
+            LType::Enum(layout) => {
+                (layout.drop_cell && self.type_holds_handle(ty, no_span()))
+                    || layout
+                        .variants
+                        .iter()
+                        .filter_map(|variant| variant.payload.as_ref())
+                        .any(|payload| self.type_has_alias(payload))
+            }
+            _ => false,
+        }
+    }
+
+    /// Gives the type a drop cell when it has a `Drop` impl: its `drop` runs
+    /// once, for the last copy of a shared value, or for the owner of a value
+    /// that holds a handle.
+    pub(super) fn with_drop_cell(&mut self, mut ty: LType) -> LType {
+        if self.drop_impl_method_for_type(&ty).is_none() {
             return ty;
         }
         match &mut ty {
@@ -206,58 +278,93 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Adds a reference to every counted block `value` holds.
-    pub(super) fn emit_retain(&mut self, value: &Value, fctx: &mut FnCtx) {
-        self.emit_count_change(GlueKind::Retain, value, fctx);
+    /// A copy of `value` with a reference of its own to every counted block.
+    /// Its handles are aliases: the value stays their owner.
+    pub(super) fn emit_retain(&mut self, value: &Value, fctx: &mut FnCtx) -> Value {
+        let Some(repr) = &value.repr else {
+            return value.clone();
+        };
+        if !self.type_has_shared(&value.ty) {
+            return value.clone();
+        }
+        let mut lines = Vec::new();
+        let copy = self.push_retain(&value.ty, repr, &mut lines);
+        fctx.lines.extend(lines);
+        Value {
+            ty: value.ty.clone(),
+            repr: Some(copy),
+        }
     }
 
-    /// Drops the references `value` holds.
+    /// Drops the references `value` holds and closes the handles it owns.
     pub(super) fn emit_release(&mut self, value: &Value, fctx: &mut FnCtx) {
-        self.emit_count_change(GlueKind::Release, value, fctx);
-    }
-
-    fn emit_count_change(&mut self, kind: GlueKind, value: &Value, fctx: &mut FnCtx) {
-        let Some(repr) = value.repr.clone() else {
+        let Some(repr) = &value.repr else {
             return;
         };
         if self.type_has_shared(&value.ty) {
             let mut lines = Vec::new();
-            self.push_count_change(kind, &value.ty, &repr, &mut lines);
+            self.push_release(&value.ty, repr, &mut lines);
             fctx.lines.extend(lines);
         }
     }
 
-    /// Emits the retain or release of `repr`, inline for a single block and
-    /// through the type's glue function otherwise.
-    fn push_count_change(
+    /// Emits the retain of `repr` and returns the copy, inline for a single
+    /// block and through the type's glue function otherwise.
+    pub(super) fn push_retain(
         &mut self,
-        kind: GlueKind,
         ty: &LType,
         repr: &str,
         lines: &mut Vec<String>,
-    ) {
-        let llvm_ty = llvm_type(ty);
-        match ty {
-            LType::String => {
-                let ptr = self.new_temp();
-                lines.push(format!("  {ptr} = extractvalue {llvm_ty} {repr}, 0"));
-                self.push_block_count_change(kind, &ptr, false, lines);
-            }
-            LType::Fn(_) | LType::DynTrait(_) => {
-                let ptr = self.new_temp();
-                let index = if matches!(ty, LType::Fn(_)) {
-                    FN_VALUE_ENV_INDEX
-                } else {
-                    DYN_VALUE_DATA_INDEX
-                };
-                lines.push(format!("  {ptr} = extractvalue {llvm_ty} {repr}, {index}"));
-                self.push_block_count_change(kind, &ptr, true, lines);
-            }
-            _ => {
-                let glue = self.memory_glue(kind, ty);
-                lines.push(format!("  call void @{glue}({llvm_ty} {repr})"));
-            }
+    ) -> String {
+        if !self.type_has_shared(ty) {
+            return repr.to_string();
         }
+        if let Some(block) = self.push_block_pointer(ty, repr, lines) {
+            self.push_block_count_change(GlueKind::Retain, &block, false, lines);
+            return repr.to_string();
+        }
+        let llvm_ty = llvm_type(ty);
+        let glue = self.memory_glue(GlueKind::Retain, ty);
+        if self.type_has_alias(ty) {
+            let copy = self.new_temp();
+            lines.push(format!(
+                "  {copy} = call {llvm_ty} @{glue}({llvm_ty} {repr})"
+            ));
+            return copy;
+        }
+        lines.push(format!("  call void @{glue}({llvm_ty} {repr})"));
+        repr.to_string()
+    }
+
+    fn push_release(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+        if let Some(block) = self.push_block_pointer(ty, repr, lines) {
+            let type_erased = !matches!(ty, LType::String);
+            self.push_block_count_change(GlueKind::Release, &block, type_erased, lines);
+            return;
+        }
+        let glue = self.memory_glue(GlueKind::Release, ty);
+        lines.push(format!("  call void @{glue}({} {repr})", llvm_type(ty)));
+    }
+
+    /// The counted block of a type that is a reference to a single one.
+    fn push_block_pointer(
+        &mut self,
+        ty: &LType,
+        repr: &str,
+        lines: &mut Vec<String>,
+    ) -> Option<String> {
+        let index = match ty {
+            LType::String => 0,
+            LType::Fn(_) => FN_VALUE_ENV_INDEX,
+            LType::DynTrait(_) => DYN_VALUE_DATA_INDEX,
+            _ => return None,
+        };
+        let ptr = self.new_temp();
+        lines.push(format!(
+            "  {ptr} = extractvalue {} {repr}, {index}",
+            llvm_type(ty)
+        ));
+        Some(ptr)
     }
 
     fn push_block_count_change(
@@ -295,39 +402,166 @@ impl<'a> Generator<'a> {
         let name = format!("aic_mem_{}_{}", kind.name(), self.memory_glue_fns.len());
         self.memory_glue_fns.insert(key, name.clone());
         let lines = match kind {
-            GlueKind::Retain | GlueKind::Release => self.count_glue_body(kind, ty, &name),
+            GlueKind::Retain => self.retain_glue_body(ty, &name),
+            GlueKind::Release => self.release_glue_body(ty, &name),
             GlueKind::Clone => self.clone_glue_body(ty, &name),
         };
         self.deferred_fn_defs.push(lines);
         name
     }
 
-    fn count_glue_body(&mut self, kind: GlueKind, ty: &LType, name: &str) -> Vec<String> {
+    /// `define T @retain(T %v)` returns the copy when it differs from the
+    /// value (see `type_has_alias`); `define void @retain(T %v)` otherwise.
+    fn retain_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
+        let llvm_ty = llvm_type(ty);
+        let has_alias = self.type_has_alias(ty);
+        let ret_ty = if has_alias { llvm_ty.as_str() } else { "void" };
+        let ret = |copy: &str| {
+            if has_alias {
+                format!("  ret {llvm_ty} {copy}")
+            } else {
+                "  ret void".to_string()
+            }
+        };
+        let mut lines = vec![
+            format!("define internal {ret_ty} @{name}({llvm_ty} %v) {{"),
+            "entry:".to_string(),
+        ];
+        let mut current = "%v".to_string();
+        if let Some(cell_index) = drop_cell_index(ty) {
+            if self.type_holds_handle(ty, no_span()) {
+                // Only the owner runs `drop`.
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} %v, i8* null, {cell_index}"
+                ));
+                current = next;
+            } else {
+                let cell = self.new_temp();
+                lines.push(format!(
+                    "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
+                ));
+                self.push_block_count_change(GlueKind::Retain, &cell, false, &mut lines);
+            }
+        }
+        match ty {
+            LType::Async(_) => {
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} %v, i8* null, {ASYNC_VALUE_DROP_INDEX}"
+                ));
+                current = next;
+            }
+            LType::Struct(_) if is_vec_type(ty) => {
+                self.push_vec_count_glue(GlueKind::Retain, ty, &mut lines);
+            }
+            LType::Struct(_) if handle_leaf(ty).is_some() => {
+                let (index, _) = handle_leaf(ty).expect("a handle type");
+                let handle = self.new_temp();
+                lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
+                let alias = self.push_handle_alias(&handle, &mut lines);
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} %v, i64 {alias}, {index}"
+                ));
+                current = next;
+            }
+            LType::Struct(layout) => {
+                for (index, field) in layout.fields.iter().enumerate() {
+                    current =
+                        self.push_part_retain(&llvm_ty, &field.ty, index, current, &mut lines);
+                }
+            }
+            LType::Enum(layout) => {
+                let shared = self.shared_payloads(layout);
+                self.push_tag_switch(&llvm_ty, &shared, &mut lines);
+                for (index, payload) in &shared {
+                    lines.push(format!("variant_{index}:"));
+                    let copy = self.push_part_retain(
+                        &llvm_ty,
+                        payload,
+                        index + 1,
+                        current.clone(),
+                        &mut lines,
+                    );
+                    lines.push(ret(&copy));
+                }
+                lines.push("done:".to_string());
+            }
+            _ => {}
+        }
+        lines.push(ret(&current));
+        lines.push("}".to_string());
+        lines
+    }
+
+    /// Retains the part of `%v` at `index` and puts the copy into `current`.
+    fn push_part_retain(
+        &mut self,
+        llvm_ty: &str,
+        part_ty: &LType,
+        index: usize,
+        current: String,
+        lines: &mut Vec<String>,
+    ) -> String {
+        if !self.type_has_shared(part_ty) {
+            return current;
+        }
+        let part = self.new_temp();
+        lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
+        let copy = self.push_retain(part_ty, &part, lines);
+        if copy == part {
+            return current;
+        }
+        let next = self.new_temp();
+        lines.push(format!(
+            "  {next} = insertvalue {llvm_ty} {current}, {} {copy}, {index}",
+            llvm_type(part_ty)
+        ));
+        next
+    }
+
+    /// `define void @release(T %v)`: a `Drop` value first runs its `drop`, and
+    /// the parts follow in the order of their declaration.
+    fn release_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
         let llvm_ty = llvm_type(ty);
         let mut lines = vec![
             format!("define internal void @{name}({llvm_ty} %v) {{"),
             "entry:".to_string(),
         ];
-        if is_vec_type(ty) {
-            self.push_vec_count_glue(kind, ty, &mut lines);
-            lines.push("  ret void".to_string());
-            lines.push("}".to_string());
-            return lines;
-        }
         if let Some(cell_index) = drop_cell_index(ty) {
             let cell = self.new_temp();
             lines.push(format!(
                 "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
             ));
-            if kind == GlueKind::Retain {
-                self.push_block_count_change(kind, &cell, false, &mut lines);
-            } else {
-                self.push_last_copy_drop(ty, &llvm_ty, &cell, cell_index, &mut lines);
-            }
+            self.push_last_copy_drop(ty, &llvm_ty, &cell, cell_index, &mut lines);
         }
         match ty {
-            LType::String | LType::Fn(_) | LType::DynTrait(_) => {
-                self.push_count_change(kind, ty, "%v", &mut lines);
+            LType::Async(_) => {
+                self.declare_runtime("declare void @aic_rt_async_drop(i8*, i8*)");
+                let frame = self.new_temp();
+                let drop_fn = self.new_temp();
+                lines.push(format!("  {frame} = extractvalue {llvm_ty} %v, 0"));
+                lines.push(format!(
+                    "  {drop_fn} = extractvalue {llvm_ty} %v, {ASYNC_VALUE_DROP_INDEX}"
+                ));
+                lines.push(format!(
+                    "  call void @aic_rt_async_drop(i8* {frame}, i8* {drop_fn})"
+                ));
+            }
+            LType::Struct(_) if is_vec_type(ty) => {
+                self.push_vec_count_glue(GlueKind::Release, ty, &mut lines);
+            }
+            LType::Struct(_) if handle_leaf(ty).is_some() => {
+                let (index, close_fn) = handle_leaf(ty).expect("a handle type");
+                let handle = self.new_temp();
+                lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
+                self.declare_runtime("declare void @aic_rt_handle_release(i64, i64 (i64)*)");
+                self.push_if_owned(&handle, &mut lines, |lines| {
+                    lines.push(format!(
+                        "  call void @aic_rt_handle_release(i64 {handle}, i64 (i64)* @{close_fn})"
+                    ));
+                });
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
@@ -336,7 +570,7 @@ impl<'a> Generator<'a> {
                     }
                     let part = self.new_temp();
                     lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
-                    self.push_count_change(kind, &field.ty, &part, &mut lines);
+                    self.push_release(&field.ty, &part, &mut lines);
                 }
             }
             LType::Enum(layout) => {
@@ -349,7 +583,7 @@ impl<'a> Generator<'a> {
                         "  {part} = extractvalue {llvm_ty} %v, {}",
                         index + 1
                     ));
-                    self.push_count_change(kind, payload, &part, &mut lines);
+                    self.push_release(payload, &part, &mut lines);
                     lines.push("  br label %done".to_string());
                 }
                 lines.push("done:".to_string());
@@ -359,6 +593,63 @@ impl<'a> Generator<'a> {
         lines.push("  ret void".to_string());
         lines.push("}".to_string());
         lines
+    }
+
+    /// Runs `body` only for a valid handle without the alias bit.
+    fn push_if_owned(
+        &mut self,
+        handle: &str,
+        lines: &mut Vec<String>,
+        body: impl FnOnce(&mut Vec<String>),
+    ) {
+        let from_zero = self.new_temp();
+        let owned = self.new_temp();
+        let owned_label = self.new_label("handle_owned");
+        let done_label = self.new_label("handle_done");
+        lines.push(format!("  {from_zero} = add i64 {handle}, -1"));
+        lines.push(format!(
+            "  {owned} = icmp ult i64 {from_zero}, {}",
+            HANDLE_ALIAS_BIT - 1
+        ));
+        lines.push(format!(
+            "  br i1 {owned}, label %{owned_label}, label %{done_label}"
+        ));
+        lines.push(format!("{owned_label}:"));
+        body(lines);
+        lines.push(format!("  br label %{done_label}"));
+        lines.push(format!("{done_label}:"));
+    }
+
+    /// The alias of a handle. An invalid handle (zero or an error) stays as it
+    /// is.
+    fn push_handle_alias(&mut self, handle: &str, lines: &mut Vec<String>) -> String {
+        self.push_for_valid_handle(handle, "or", HANDLE_ALIAS_BIT, lines)
+    }
+
+    fn push_for_valid_handle(
+        &mut self,
+        handle: &str,
+        op: &str,
+        operand: i64,
+        lines: &mut Vec<String>,
+    ) -> String {
+        let valid = self.new_temp();
+        let changed = self.new_temp();
+        let result = self.new_temp();
+        lines.push(format!("  {valid} = icmp sgt i64 {handle}, 0"));
+        lines.push(format!("  {changed} = {op} i64 {handle}, {operand}"));
+        lines.push(format!(
+            "  {result} = select i1 {valid}, i64 {changed}, i64 {handle}"
+        ));
+        result
+    }
+
+    /// The id of the resource that a handle or an alias of it names.
+    pub(super) fn emit_handle_id(&mut self, handle: &str, fctx: &mut FnCtx) -> String {
+        let mut lines = Vec::new();
+        let id = self.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, &mut lines);
+        fctx.lines.extend(lines);
+        id
     }
 
     /// The variants of `layout` whose payload is shared, by tag.
@@ -400,17 +691,24 @@ impl<'a> Generator<'a> {
         cell_index: usize,
         lines: &mut Vec<String>,
     ) {
-        self.declare_runtime("declare i64 @aic_rt_is_unique(i8*)");
-        self.declare_runtime("declare void @aic_rt_release(i8*, void (i8*)*)");
-        let unique = self.new_temp();
-        lines.push(format!(
-            "  {unique} = call i64 @aic_rt_is_unique(i8* {cell})"
-        ));
+        let is_last = self.new_temp();
+        if self.type_holds_handle(ty, no_span()) {
+            self.declare_runtime("declare i64 @aic_rt_drop_cell_release(i8*)");
+            lines.push(format!(
+                "  {is_last} = call i64 @aic_rt_drop_cell_release(i8* {cell})"
+            ));
+        } else {
+            self.declare_runtime("declare i64 @aic_rt_is_unique(i8*)");
+            self.declare_runtime("declare void @aic_rt_release(i8*, void (i8*)*)");
+            lines.push(format!(
+                "  {is_last} = call i64 @aic_rt_is_unique(i8* {cell})"
+            ));
+            lines.push(format!(
+                "  call void @aic_rt_release(i8* {cell}, void (i8*)* null)"
+            ));
+        }
         let last = self.new_temp();
-        lines.push(format!("  {last} = icmp ne i64 {unique}, 0"));
-        lines.push(format!(
-            "  call void @aic_rt_release(i8* {cell}, void (i8*)* null)"
-        ));
+        lines.push(format!("  {last} = icmp ne i64 {is_last}, 0"));
         lines.push(format!("  br i1 {last}, label %last_copy, label %fields"));
         lines.push("last_copy:".to_string());
         if let Some(method) = self.drop_impl_method_for_type(ty) {
@@ -465,7 +763,8 @@ impl<'a> Generator<'a> {
     }
 
     /// The `AicRtElemOps` record for `Vec` elements of type `ty`, as an `i8*`
-    /// operand; `null` for elements that hold no counted block.
+    /// operand; `null` for elements that need no release. `retain` turns the
+    /// element in its slot into a copy.
     pub(super) fn elem_ops_operand(&mut self, ty: &LType) -> String {
         if !self.type_has_shared(ty) {
             return "null".to_string();
@@ -485,7 +784,14 @@ impl<'a> Generator<'a> {
                     format!("  %typed = bitcast i8* %slot to {llvm_ty}*"),
                     format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"),
                 ];
-                self.push_count_change(kind, ty, "%v", &mut lines);
+                if kind == GlueKind::Release {
+                    self.push_release(ty, "%v", &mut lines);
+                } else {
+                    let copy = self.push_retain(ty, "%v", &mut lines);
+                    if copy != "%v" {
+                        lines.push(format!("  store {llvm_ty} {copy}, {llvm_ty}* %typed"));
+                    }
+                }
                 lines.push("  ret void".to_string());
                 lines.push("}".to_string());
                 self.deferred_fn_defs.push(lines);
@@ -529,7 +835,7 @@ impl<'a> Generator<'a> {
                     format!("  %typed = bitcast i8* %box to {llvm_ty}*"),
                     format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"),
                 ];
-                self.push_count_change(GlueKind::Release, ty, "%v", &mut lines);
+                self.push_release(ty, "%v", &mut lines);
                 lines.push("  ret void".to_string());
                 lines.push("}".to_string());
                 self.deferred_fn_defs.push(lines);
@@ -598,6 +904,11 @@ impl<'a> Generator<'a> {
     /// Allocates a counted block that owns `value` and returns its `i8*`.
     pub(super) fn emit_box_alloc(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
         let value = self.own_value(value.clone(), fctx);
+        self.emit_owned_box(&value, fctx)
+    }
+
+    /// Like `emit_box_alloc` for a value that is already owned.
+    pub(super) fn emit_owned_box(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
         let ops = self.box_ops_operand(&value.ty);
         let llvm_ty = llvm_slot_type(&value.ty);
         self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
@@ -611,13 +922,14 @@ impl<'a> Generator<'a> {
             .push(format!("  {typed} = bitcast i8* {raw} to {llvm_ty}*"));
         fctx.lines.push(format!(
             "  store {llvm_ty} {}, {llvm_ty}* {typed}",
-            slot_repr(&value, &value.ty)
+            slot_repr(value, &value.ty)
         ));
         raw
     }
 
     /// `define T @clone(T %v)`: a copy of the value that shares no storage
-    /// with it, for a value that moves to another thread.
+    /// with it, for a value that moves to another thread. The copy and the
+    /// value own its handles together: the last one to go closes them.
     fn clone_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
         let llvm_ty = llvm_type(ty);
         let mut lines = vec![
@@ -626,12 +938,22 @@ impl<'a> Generator<'a> {
         ];
         let mut current = "%v".to_string();
         if let Some(cell_index) = drop_cell_index(ty) {
-            let cell = self.push_new_drop_cell(&mut lines);
-            let next = self.new_temp();
-            lines.push(format!(
-                "  {next} = insertvalue {llvm_ty} {current}, i8* {cell}, {cell_index}"
-            ));
-            current = next;
+            if self.type_holds_handle(ty, no_span()) {
+                // Both own the handles, and the last one to go runs `drop`.
+                self.declare_runtime("declare void @aic_rt_drop_cell_share(i8*)");
+                let cell = self.new_temp();
+                lines.push(format!(
+                    "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
+                ));
+                lines.push(format!("  call void @aic_rt_drop_cell_share(i8* {cell})"));
+            } else {
+                let cell = self.push_new_drop_cell(&mut lines);
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} {current}, i8* {cell}, {cell_index}"
+                ));
+                current = next;
+            }
         }
         match ty {
             LType::String => {
@@ -673,6 +995,29 @@ impl<'a> Generator<'a> {
             }
             LType::Struct(layout) if is_vec_type(ty) => {
                 current = self.push_vec_clone(&layout.repr, &llvm_ty, &mut lines);
+            }
+            LType::Async(_) => {
+                self.declare_runtime("declare void @aic_rt_async_share(i8*, i8*)");
+                let frame = self.new_temp();
+                let drop_fn = self.new_temp();
+                lines.push(format!("  {frame} = extractvalue {llvm_ty} %v, 0"));
+                lines.push(format!(
+                    "  {drop_fn} = extractvalue {llvm_ty} %v, {ASYNC_VALUE_DROP_INDEX}"
+                ));
+                lines.push(format!(
+                    "  call void @aic_rt_async_share(i8* {frame}, i8* {drop_fn})"
+                ));
+            }
+            LType::Struct(_) if handle_leaf(ty).is_some() => {
+                let (index, close_fn) = handle_leaf(ty).expect("a handle type");
+                self.declare_runtime("declare void @aic_rt_handle_share(i64, i64 (i64)*)");
+                let handle = self.new_temp();
+                lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
+                self.push_if_owned(&handle, &mut lines, |lines| {
+                    lines.push(format!(
+                        "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
+                    ));
+                });
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
@@ -805,7 +1150,7 @@ impl<'a> Generator<'a> {
     /// Hands an owned value to the innermost scope, which releases it unless
     /// `own_value` takes it first.
     pub(super) fn temp_value(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
-        let Some(repr) = value.repr.clone() else {
+        let Some(mut repr) = value.repr.clone() else {
             return value;
         };
         if fctx.terminated
@@ -814,70 +1159,579 @@ impl<'a> Generator<'a> {
         {
             return value;
         }
-        let spill = self.spill_temp(&value.ty, &repr, fctx);
+        let holds_handle = self.type_holds_handle(&value.ty, no_span());
+        let slot = if holds_handle || fctx.async_poll_ctx.is_some() {
+            let slot = self.alloc_binding_slot(&value.ty, fctx);
+            let llvm_ty = llvm_type(&value.ty);
+            fctx.lines
+                .push(format!("  store {llvm_ty} {repr}, {llvm_ty}* {slot}"));
+            if holds_handle && !repr.starts_with('%') {
+                // A constant has no register to look its place up by.
+                repr = self.new_temp();
+                fctx.lines
+                    .push(format!("  {repr} = load {llvm_ty}, {llvm_ty}* {slot}"));
+            }
+            Some(slot)
+        } else {
+            None
+        };
+        if let Some(slot) = slot.as_ref().filter(|_| holds_handle) {
+            fctx.mem.places.insert(
+                repr.clone(),
+                ValuePlace {
+                    root: Local {
+                        ty: value.ty.clone(),
+                        ptr: slot.clone(),
+                        indirect: false,
+                    },
+                    path: Vec::new(),
+                    // Nobody else owns a temporary, so whoever keeps a part
+                    // of it takes that part.
+                    moved: MovedParts::from([Vec::new()]),
+                },
+            );
+        }
         fctx.drop_scopes
             .last_mut()
             .expect("a function has a drop scope")
             .temps
             .push(TempSlot {
                 ty: value.ty.clone(),
-                repr,
-                spill,
+                repr: repr.clone(),
+                slot,
             });
-        value
+        Value {
+            ty: value.ty,
+            repr: Some(repr),
+        }
     }
 
-    /// A reference to `value` for whoever keeps it: the temporary itself when
-    /// the innermost scope owns it, a new reference otherwise.
+    /// The value for whoever keeps it: the temporary itself when the innermost
+    /// scope owns it, what moves out of its place when it holds a handle, and
+    /// a copy with references of its own otherwise.
     pub(super) fn own_value(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
-        if value.repr.is_none() || fctx.terminated || !self.type_has_shared(&value.ty) {
+        let Some(repr) = value.repr.clone() else {
+            return value;
+        };
+        if fctx.terminated || !self.type_has_shared(&value.ty) {
             return value;
         }
-        let position = innermost_temp(fctx, &value);
-        if let Some(position) = position {
+        if let Some(position) = innermost_temp(fctx, &value) {
             let temp = fctx
                 .drop_scopes
                 .last_mut()
                 .expect("a function has a drop scope")
                 .temps
                 .remove(position);
-            self.clear_spill(&temp, fctx);
-        } else {
-            self.emit_retain(&value, fctx);
+            let place = fctx.mem.places.remove(&repr);
+            return match &temp.slot {
+                Some(slot) if place.is_some() => self.take_slot(slot, &value.ty, fctx),
+                Some(slot) => {
+                    self.clear_slot(slot, &value.ty, fctx);
+                    value
+                }
+                None => value,
+            };
         }
+        let moved_from = fctx
+            .mem
+            .places
+            .get(&repr)
+            .filter(|place| !place.moved.is_empty())
+            .cloned();
+        match moved_from {
+            Some(place) if self.type_holds_handle(&value.ty, no_span()) => {
+                self.take_from_place(value, &place, fctx)
+            }
+            _ => self.emit_retain(&value, fctx),
+        }
+    }
+
+    /// Loads the value in a slot that owns it and leaves zero there.
+    fn take_slot(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) -> Value {
+        let llvm_ty = llvm_type(ty);
+        let taken = self.new_temp();
+        fctx.lines
+            .push(format!("  {taken} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        self.clear_slot(ptr, ty, fctx);
+        Value {
+            ty: ty.clone(),
+            repr: Some(taken),
+        }
+    }
+
+    fn clear_slot(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) {
+        let llvm_ty = llvm_type(ty);
+        fctx.lines.push(format!(
+            "  store {llvm_ty} zeroinitializer, {llvm_ty}* {ptr}"
+        ));
+    }
+
+    /// Takes the parts of `value` that move out of `place`, and copies the
+    /// rest.
+    fn take_from_place(&mut self, value: Value, place: &ValuePlace, fctx: &mut FnCtx) -> Value {
+        if place.moved.contains(&Vec::new()) {
+            let ptr = self.place_ptr(place, fctx);
+            let taken = self.take_slot(&ptr, &value.ty, fctx);
+            self.note_moved(place, fctx);
+            return taken;
+        }
+        let llvm_ty = llvm_type(&value.ty);
+        let mut rest = coerce_repr(&value, &value.ty);
+        let mut parts: Vec<(Vec<String>, String, Value)> = Vec::new();
+        for path in &place.moved {
+            if parts.iter().any(|(taken, _, _)| path.starts_with(taken)) {
+                continue;
+            }
+            // A generic function records the moves of all its instances.
+            let Some((indices, ty)) = part_at(&value.ty, path) else {
+                continue;
+            };
+            if !self.type_holds_handle(&ty, no_span()) {
+                continue;
+            }
+            let mut part_place = place.clone();
+            part_place.path.extend(&indices);
+            let ptr = self.place_ptr(&part_place, fctx);
+            let part = self.take_slot(&ptr, &ty, fctx);
+            let indices = indices
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let next = self.new_temp();
+            fctx.lines.push(format!(
+                "  {next} = insertvalue {llvm_ty} {rest}, {} zeroinitializer, {indices}",
+                llvm_type(&ty)
+            ));
+            rest = next;
+            parts.push((path.clone(), indices, part));
+        }
+        let rest = Value {
+            ty: value.ty,
+            repr: Some(rest),
+        };
+        let mut result = self.emit_retain(&rest, fctx);
+        for (_, indices, part) in parts {
+            let next = self.new_temp();
+            fctx.lines.push(format!(
+                "  {next} = insertvalue {llvm_ty} {}, {} {}, {indices}",
+                coerce_repr(&result, &result.ty),
+                llvm_type(&part.ty),
+                coerce_repr(&part, &part.ty)
+            ));
+            result.repr = Some(next);
+        }
+        result
+    }
+
+    /// A pointer to the storage of `place`.
+    fn place_ptr(&mut self, place: &ValuePlace, fctx: &mut FnCtx) -> String {
+        let root = self.local_ptr(&place.root, fctx);
+        if place.path.is_empty() {
+            return root;
+        }
+        let root_ty = llvm_slot_type(&place.root.ty);
+        let indices = place
+            .path
+            .iter()
+            .map(|index| format!(", i32 {index}"))
+            .collect::<String>();
+        let ptr = self.new_temp();
+        fctx.lines.push(format!(
+            "  {ptr} = getelementptr inbounds {root_ty}, {root_ty}* {root}, i32 0{indices}"
+        ));
+        ptr
+    }
+
+    /// Remembers that a local gave its whole value away.
+    fn note_moved(&mut self, place: &ValuePlace, fctx: &mut FnCtx) {
+        if place.path.is_empty() && !place.root.indirect {
+            fctx.mem.empty_slots.insert(place.root.ptr.clone());
+        }
+    }
+
+    /// Records that `repr` was read from `local` by the expression `node`.
+    pub(super) fn track_local(
+        &mut self,
+        node: ir::NodeId,
+        local: &Local,
+        repr: &str,
+        fctx: &mut FnCtx,
+    ) {
+        if self.type_holds_handle(&local.ty, no_span()) {
+            let moved = self.moved_parts(node);
+            fctx.mem.places.insert(
+                repr.to_string(),
+                ValuePlace {
+                    root: local.clone(),
+                    path: Vec::new(),
+                    moved,
+                },
+            );
+        }
+    }
+
+    fn moved_parts(&self, node: ir::NodeId) -> MovedParts {
+        self.program
+            .ownership
+            .moves
+            .get(&node)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The part of `value` in the LLVM field `index`. `node` is the expression
+    /// that names it, when there is one.
+    pub(super) fn extract_part(
+        &mut self,
+        value: &Value,
+        index: usize,
+        ty: &LType,
+        node: Option<ir::NodeId>,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let mut repr = self.new_temp();
+        fctx.lines.push(format!(
+            "  {repr} = extractvalue {} {}, {index}",
+            llvm_type(&value.ty),
+            coerce_repr(value, &value.ty)
+        ));
+        if handle_leaf(&value.ty).is_some_and(|(handle, _)| handle == index) {
+            repr = self.emit_handle_id(&repr, fctx);
+        }
+        let place = value
+            .repr
+            .as_ref()
+            .and_then(|value| fctx.mem.places.get(value));
+        if let Some(place) = place {
+            let step = part_name(&value.ty, index);
+            let mut part = ValuePlace {
+                root: place.root.clone(),
+                path: place.path.clone(),
+                moved: place
+                    .moved
+                    .iter()
+                    .filter_map(|path| match path.split_first() {
+                        None => Some(Vec::new()),
+                        Some((first, rest)) => {
+                            (Some(first) == step.as_ref()).then(|| rest.to_vec())
+                        }
+                    })
+                    .collect(),
+            };
+            part.path.push(index);
+            if let Some(node) = node {
+                part.moved.extend(self.moved_parts(node));
+            }
+            fctx.mem.places.insert(repr.clone(), part);
+        }
+        Value {
+            ty: ty.clone(),
+            repr: Some(repr),
+        }
+    }
+
+    /// Makes whoever keeps `value` take it out of its place.
+    pub(super) fn move_out(&mut self, value: &Value, fctx: &mut FnCtx) {
+        if let Some(place) = value
+            .repr
+            .as_ref()
+            .and_then(|repr| fctx.mem.places.get_mut(repr))
+        {
+            place.moved.insert(Vec::new());
+        }
+    }
+
+    /// The runtime closed the handle `value` (or gave it up): its owner must
+    /// not close it again.
+    pub(super) fn consume_argument(&mut self, value: &Value, fctx: &mut FnCtx) {
+        if fctx.terminated {
+            return;
+        }
+        if let Some(position) = innermost_temp(fctx, value) {
+            let temp = fctx
+                .drop_scopes
+                .last_mut()
+                .expect("a function has a drop scope")
+                .temps
+                .remove(position);
+            if let Some(slot) = &temp.slot {
+                self.clear_slot(slot, &temp.ty, fctx);
+            }
+            return;
+        }
+        let place = value
+            .repr
+            .as_ref()
+            .and_then(|repr| fctx.mem.places.get(repr))
+            .filter(|place| place.moved.contains(&Vec::new()))
+            .cloned();
+        if let Some(place) = place {
+            let ptr = self.place_ptr(&place, fctx);
+            self.clear_slot(&ptr, &value.ty, fctx);
+            self.note_moved(&place, fctx);
+        }
+    }
+
+    /// Closes the handle with the id `id`, which `value` holds, for a call
+    /// that asks for it: the owner is left without a handle, and copies of it
+    /// in other threads have nothing left to close. Returns the status.
+    pub(super) fn emit_handle_close(
+        &mut self,
+        close_fn: &str,
+        value: &Value,
+        id: &str,
+        fctx: &mut FnCtx,
+    ) -> String {
+        self.declare_runtime("declare i64 @aic_rt_handle_close(i64, i64 (i64)*)");
+        let status = self.new_temp();
+        fctx.lines.push(format!(
+            "  {status} = call i64 @aic_rt_handle_close(i64 {id}, i64 (i64)* @{close_fn})"
+        ));
+        self.consume_argument(value, fctx);
+        status
+    }
+
+    /// A handle that the program builds from an id, `Map { handle: id }`, is
+    /// an alias: the program does not say who owns the resource.
+    pub(super) fn literal_handle(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
+        self.map_handle(value, fctx, Self::push_handle_alias)
+    }
+
+    fn map_handle(
+        &mut self,
+        value: Value,
+        fctx: &mut FnCtx,
+        change: impl FnOnce(&mut Self, &str, &mut Vec<String>) -> String,
+    ) -> Value {
+        let (Some((index, _)), Some(repr)) = (handle_leaf(&value.ty), value.repr.clone()) else {
+            return value;
+        };
+        let llvm_ty = llvm_type(&value.ty);
+        let handle = self.new_temp();
+        let mut lines = vec![format!(
+            "  {handle} = extractvalue {llvm_ty} {repr}, {index}"
+        )];
+        let changed = change(self, &handle, &mut lines);
+        let result = self.new_temp();
+        lines.push(format!(
+            "  {result} = insertvalue {llvm_ty} {repr}, i64 {changed}, {index}"
+        ));
+        fctx.lines.extend(lines);
+        Value {
+            ty: value.ty,
+            repr: Some(result),
+        }
+    }
+
+    /// The two runtime calls that std uses to say who owns a resource:
+    /// `aic_*_own_handle_intrinsic(h)` returns `h` as the owner, and
+    /// `aic_conc_detach_intrinsic(h)` takes `h` from its owner and returns the
+    /// id of the resource, which nobody closes automatically from then on.
+    pub(super) fn gen_handle_builtin_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        expected_ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Option<Option<Value>> {
+        let detach = match name {
+            "aic_conc_own_handle_intrinsic"
+            | "aic_io_own_handle_intrinsic"
+            | "aic_tls_own_handle_intrinsic" => false,
+            "aic_conc_detach_intrinsic" => true,
+            _ => return None,
+        };
+        let [arg] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                format!("{name} expects one argument"),
+                self.file,
+                span,
+            ));
+            return Some(None);
+        };
+        let Some(value) = self.gen_expr_with_expected(arg, expected_ty.filter(|_| !detach), fctx)
+        else {
+            return Some(None);
+        };
+        let Some((index, close_fn)) = handle_leaf(&value.ty) else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!(
+                    "{name} expects a resource handle, found '{}'",
+                    render_type(&value.ty)
+                ),
+                self.file,
+                arg.span,
+            ));
+            return Some(None);
+        };
+        if !detach {
+            let value = self.own_value(value, fctx);
+            if close_fn == "aic_rt_net_tcp_close" {
+                self.declare_runtime("declare void @aic_rt_net_tcp_own(i64)");
+            }
+            let owner = self.map_handle(value, fctx, |generator, handle, lines| {
+                let id = generator.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, lines);
+                if close_fn == "aic_rt_net_tcp_close" {
+                    lines.push(format!("  call void @aic_rt_net_tcp_own(i64 {id})"));
+                }
+                id
+            });
+            return Some(Some(owner));
+        }
+        let handle = self.new_temp();
+        fctx.lines.push(format!(
+            "  {handle} = extractvalue {} {}, {index}",
+            llvm_type(&value.ty),
+            coerce_repr(&value, &value.ty)
+        ));
+        let id = self.emit_handle_id(&handle, fctx);
+        self.declare_runtime("declare void @aic_rt_handle_detach(i64, i64 (i64)*)");
+        fctx.lines.push(format!(
+            "  call void @aic_rt_handle_detach(i64 {id}, i64 (i64)* @{close_fn})"
+        ));
+        self.consume_argument(&value, fctx);
+        Some(Some(Value {
+            ty: LType::Int,
+            repr: Some(id),
+        }))
+    }
+
+    /// The address of a local. A pattern binding that holds a handle stands
+    /// for a part of the matched value: its slot holds the address of the part.
+    pub(super) fn local_ptr(&mut self, local: &Local, fctx: &mut FnCtx) -> String {
+        if !local.indirect {
+            return local.ptr.clone();
+        }
+        let llvm_ty = llvm_slot_type(&local.ty);
+        let ptr = self.new_temp();
+        if fctx.async_poll_ctx.is_none() {
+            fctx.lines.push(format!(
+                "  {ptr} = load {llvm_ty}*, {llvm_ty}** {}",
+                local.ptr
+            ));
+            return ptr;
+        }
+        let address = self.new_temp();
+        fctx.lines
+            .push(format!("  {address} = load i64, i64* {}", local.ptr));
+        fctx.lines
+            .push(format!("  {ptr} = inttoptr i64 {address} to {llvm_ty}*"));
+        ptr
+    }
+
+    /// Whether a pattern binds a name of type `ty` to the matched value itself
+    /// instead of a copy.
+    pub(super) fn binds_in_place(&mut self, ty: &LType) -> bool {
+        self.type_holds_handle(ty, no_span())
+    }
+
+    /// A slot for the address of a value of type `ty`, see `local_ptr`.
+    pub(super) fn alloc_address_slot(&mut self, ty: &LType, fctx: &mut FnCtx) -> String {
+        if fctx.async_poll_ctx.is_some() {
+            return self.alloc_binding_slot(&LType::Int, fctx);
+        }
+        let slot = self.new_temp();
+        fctx.lines
+            .push(format!("  {slot} = alloca {}*", llvm_slot_type(ty)));
+        slot
+    }
+
+    /// Whether `value` was read from known storage.
+    pub(super) fn has_place(&self, value: &Value, fctx: &FnCtx) -> bool {
         value
+            .repr
+            .as_ref()
+            .is_some_and(|repr| fctx.mem.places.contains_key(repr))
+    }
+
+    /// Stores the address of `value` in a slot of `alloc_address_slot`.
+    pub(super) fn store_address(&mut self, value: Value, slot: &str, fctx: &mut FnCtx) {
+        // A borrowed value without storage: a copy gets some.
+        let value = if self.has_place(&value, fctx) {
+            value
+        } else {
+            self.share_value(value, fctx)
+        };
+        let Some(place) = value
+            .repr
+            .as_ref()
+            .and_then(|repr| fctx.mem.places.get(repr))
+            .cloned()
+        else {
+            return;
+        };
+        let llvm_ty = llvm_slot_type(&value.ty);
+        let ptr = self.place_ptr(&place, fctx);
+        if fctx.async_poll_ctx.is_none() {
+            fctx.lines
+                .push(format!("  store {llvm_ty}* {ptr}, {llvm_ty}** {slot}"));
+            return;
+        }
+        let address = self.new_temp();
+        fctx.lines
+            .push(format!("  {address} = ptrtoint {llvm_ty}* {ptr} to i64"));
+        fctx.lines
+            .push(format!("  store i64 {address}, i64* {slot}"));
+    }
+
+    /// Declares the pattern binding whose address is in `slot`.
+    pub(super) fn bind_address(&mut self, name: &str, ty: LType, slot: String, fctx: &mut FnCtx) {
+        fctx.vars.last_mut().expect("scope").insert(
+            name.to_string(),
+            Local {
+                ty,
+                ptr: slot,
+                indirect: true,
+            },
+        );
     }
 
     /// Opens a scope for code that runs conditionally or repeatedly.
     pub(super) fn open_region(&mut self, fctx: &mut FnCtx) {
+        fctx.drop_scopes.push(DropScope {
+            empty_before: Some(fctx.mem.empty_slots.clone()),
+            ..DropScope::default()
+        });
+    }
+
+    /// Opens a scope for the temporaries of code that always runs.
+    pub(super) fn open_statement(&mut self, fctx: &mut FnCtx) {
         fctx.drop_scopes.push(DropScope::default());
     }
 
-    /// Ends the scope of `open_region`. The result is owned and belongs to no
-    /// scope: store it, return it, or hand it on with `temp_value`.
+    /// Ends the scope of `open_region` or `open_statement`. The result is
+    /// owned and belongs to no scope: store it, return it, or hand it on with
+    /// `temp_value`.
     pub(super) fn close_region(&mut self, value: Option<Value>, fctx: &mut FnCtx) -> Option<Value> {
         let value = value.map(|value| self.own_value(value, fctx));
         if !fctx.terminated {
             let index = fctx.drop_scopes.len().saturating_sub(1);
             self.emit_scope_drops_at(index, fctx);
         }
-        fctx.drop_scopes.pop();
+        if let Some(before) = fctx.drop_scopes.pop().and_then(|scope| scope.empty_before) {
+            // On the other path the slots were not emptied, or filled again.
+            fctx.mem.empty_slots.retain(|slot| before.contains(slot));
+        }
         value
     }
 
     /// Releases the temporaries of a scope, newest first.
     pub(super) fn emit_temp_releases(&mut self, temps: &[TempSlot], fctx: &mut FnCtx) {
         for temp in temps.iter().rev() {
-            let repr = match temp.spill {
-                Some(index) => {
-                    let ptr = self.spill_slot_ptr(index, fctx);
+            let repr = match &temp.slot {
+                Some(slot) => {
                     let llvm_ty = llvm_type(&temp.ty);
                     let loaded = self.new_temp();
                     fctx.lines
-                        .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
-                    fctx.lines.push(format!(
-                        "  store {llvm_ty} zeroinitializer, {llvm_ty}* {ptr}"
-                    ));
+                        .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {slot}"));
+                    if fctx.async_poll_ctx.is_some() {
+                        self.clear_slot(slot, &temp.ty, fctx);
+                    }
                     loaded
                 }
                 None => temp.repr.clone(),
@@ -890,9 +1744,9 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Releases the counted blocks of a local at the end of its scope.
+    /// Releases the value of a local at the end of its scope.
     pub(super) fn emit_local_release(&mut self, slot: &DropSlot, fctx: &mut FnCtx) {
-        if !self.type_has_shared(&slot.ty) {
+        if !self.type_has_shared(&slot.ty) || fctx.mem.empty_slots.contains(&slot.ptr) {
             return;
         }
         let llvm_ty = llvm_type(&slot.ty);
@@ -902,10 +1756,7 @@ impl<'a> Generator<'a> {
             slot.ptr
         ));
         if fctx.async_poll_ctx.is_some() {
-            fctx.lines.push(format!(
-                "  store {llvm_ty} zeroinitializer, {llvm_ty}* {}",
-                slot.ptr
-            ));
+            self.clear_slot(&slot.ptr, &slot.ty, fctx);
         }
         let value = Value {
             ty: slot.ty.clone(),
@@ -914,7 +1765,8 @@ impl<'a> Generator<'a> {
         self.emit_release(&value, fctx);
     }
 
-    /// Adds a reference to the value in the slot `ptr`.
+    /// Turns the value in the slot `ptr`, which belongs to something else, into
+    /// a copy with references of its own.
     pub(super) fn retain_slot(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) {
         if !self.type_has_shared(ty) {
             return;
@@ -927,7 +1779,13 @@ impl<'a> Generator<'a> {
             ty: ty.clone(),
             repr: Some(loaded),
         };
-        self.emit_retain(&value, fctx);
+        let copy = self.emit_retain(&value, fctx);
+        if copy.repr != value.repr {
+            fctx.lines.push(format!(
+                "  store {llvm_ty} {}, {llvm_ty}* {ptr}",
+                coerce_repr(&copy, ty)
+            ));
+        }
     }
 
     /// Stores the owned `value` in the place `ptr` and releases what was there.
@@ -952,150 +1810,90 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn spill_temp(&mut self, ty: &LType, repr: &str, fctx: &mut FnCtx) -> Option<usize> {
-        let index = {
-            let ctx = fctx.async_poll_ctx.as_mut()?;
-            ctx.spill_types.push(ty.clone());
-            ctx.spill_types.len() - 1
-        };
-        let ptr = self.spill_slot_ptr(index, fctx);
-        let llvm_ty = llvm_type(ty);
-        fctx.lines
-            .push(format!("  store {llvm_ty} {repr}, {llvm_ty}* {ptr}"));
-        Some(index)
-    }
-
-    fn clear_spill(&mut self, temp: &TempSlot, fctx: &mut FnCtx) {
-        if let Some(index) = temp.spill {
-            let ptr = self.spill_slot_ptr(index, fctx);
-            let llvm_ty = llvm_type(&temp.ty);
-            fctx.lines.push(format!(
-                "  store {llvm_ty} zeroinitializer, {llvm_ty}* {ptr}"
-            ));
-        }
-    }
-
-    fn spill_slot_ptr(&mut self, index: usize, fctx: &mut FnCtx) -> String {
-        let (spill_llvm, spill_ptr) = fctx
-            .async_poll_ctx
-            .as_ref()
-            .map(|ctx| (ctx.spill_llvm.clone(), ctx.spill_ptr.clone()))
-            .expect("temporaries are spilled only in async functions");
-        let ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {ptr} = getelementptr inbounds {spill_llvm}, {spill_llvm}* {spill_ptr}, i32 0, i32 {index}"
-        ));
-        ptr
-    }
-
-    /// Records in the frame that the resources of moved `async` locals have
-    /// another owner, so that dropping the frame does not clean them up.
-    pub(super) fn flush_async_moves(&mut self, fctx: &mut FnCtx) {
-        for symbol in std::mem::take(&mut fctx.mem.async_moves) {
-            self.set_resource_live(symbol, false, fctx);
-        }
-    }
-
-    /// In an `async` function, stores whether the frame owns the resource of
-    /// the local `symbol`. The frame's drop function cleans up what it owns.
-    pub(super) fn set_resource_live(&mut self, symbol: ir::SymbolId, live: bool, fctx: &mut FnCtx) {
-        if fctx.terminated {
-            return;
-        }
-        let Some(ctx) = fctx.async_poll_ctx.as_mut() else {
-            return;
-        };
-        let index = match ctx.live_flags.get(&symbol) {
-            Some(index) => *index,
-            None if live => {
-                ctx.spill_types.push(LType::Bool);
-                let index = ctx.spill_types.len() - 1;
-                ctx.live_flags.insert(symbol, index);
-                index
-            }
-            None => return,
-        };
-        let ptr = self.spill_slot_ptr(index, fctx);
-        fctx.lines
-            .push(format!("  store i1 {}, i1* {ptr}", u8::from(live)));
-    }
-
-    /// Leaves the resources of the arguments to the future that a call of an
-    /// `async` function returned: its frame owns them from now on.
-    pub(super) fn move_resources_into_future(
+    /// The arguments that have to hand over a local for a tail call, which runs
+    /// after the cleanup of the caller's locals: every handle the function owns
+    /// must be one of them. `None` when the call has to come first.
+    pub(super) fn tail_call_handovers(
         &mut self,
         args: &[ir::Expr],
-        values: &[Value],
-        result: &LType,
-        fctx: &mut FnCtx,
-    ) {
-        if !matches!(result, LType::Async(_)) {
-            return;
+        params: &[LType],
+        fctx: &FnCtx,
+    ) -> Option<BTreeSet<usize>> {
+        let mut handovers = BTreeSet::new();
+        if !params.iter().any(|ty| self.type_may_use_handle(ty)) {
+            return Some(handovers);
         }
-        for (arg, value) in args.iter().zip(values) {
-            if self.type_contains_explicit_drop(&value.ty) {
-                self.mark_moved_resource_locals_in_expr(arg, fctx);
+        for scope in &fctx.drop_scopes {
+            if scope
+                .temps
+                .iter()
+                .any(|temp| self.type_holds_handle(&temp.ty, no_span()))
+            {
+                return None;
+            }
+            for slot in scope.locals.values().chain(&scope.bindings) {
+                if fctx.mem.empty_slots.contains(&slot.ptr)
+                    || !self.type_holds_handle(&slot.ty, no_span())
+                {
+                    continue;
+                }
+                handovers.insert(args.iter().position(|arg| {
+                    matches!(&arg.kind, ir::ExprKind::Var(name)
+                        if find_local(&fctx.vars, name)
+                            .is_some_and(|local| local.ptr == slot.ptr))
+                })?);
             }
         }
-        self.flush_async_moves(fctx);
-    }
-
-    /// `await` consumes the future of the local it names.
-    pub(super) fn move_awaited_local(&mut self, awaited: &ir::Expr, ty: &LType, fctx: &mut FnCtx) {
-        if let (ir::ExprKind::Var(name), LType::Async(_)) = (&awaited.kind, ty) {
-            self.mark_local_resource_moved(name, fctx);
-            self.flush_async_moves(fctx);
-        }
-    }
-
-    /// Whether a tail call with parameters of the types `params` would run
-    /// after the cleanup of a resource that an argument may use.
-    pub(super) fn tail_call_outlives_resource(&mut self, params: &[LType], fctx: &FnCtx) -> bool {
-        let owns_resource = fctx.drop_scopes.iter().any(|scope| {
-            scope
-                .locals
-                .values()
-                .any(|slot| !slot.skip_resource_cleanup && self.type_needs_explicit_drop(&slot.ty))
-        });
-        owns_resource
-            && params
-                .iter()
-                .any(|ty| self.type_may_use_handle(ty, crate::span::Span::new(0, 0)))
+        Some(handovers)
     }
 
     /// Whether a value of `ty` can refer to a resource handle: it holds one,
     /// or a closure or `dyn` value that may hold one.
-    fn type_may_use_handle(&mut self, ty: &LType, span: crate::span::Span) -> bool {
+    fn type_may_use_handle(&mut self, ty: &LType) -> bool {
         match ty {
             LType::Fn(_) | LType::DynTrait(_) => true,
             LType::Struct(layout) if !is_vec_type(ty) => {
                 layout
                     .fields
                     .iter()
-                    .any(|field| self.type_may_use_handle(&field.ty, span))
-                    || self.type_holds_handle(ty, span)
+                    .any(|field| self.type_may_use_handle(&field.ty))
+                    || self.type_holds_handle(ty, no_span())
             }
             LType::Enum(layout) => layout
                 .variants
                 .iter()
                 .filter_map(|variant| variant.payload.as_ref())
-                .any(|payload| self.type_may_use_handle(payload, span)),
-            LType::Struct(layout) => match self.vec_element_type(&layout.repr, span) {
-                Some(elem) => self.type_may_use_handle(&elem, span),
+                .any(|payload| self.type_may_use_handle(payload)),
+            LType::Struct(layout) => match self.vec_element_type(&layout.repr, no_span()) {
+                Some(elem) => self.type_may_use_handle(&elem),
                 None => false,
             },
-            _ => self.type_holds_handle(ty, span),
+            _ => self.type_holds_handle(ty, no_span()),
         }
     }
 
-    /// The operand for a parameter the callee owns.
+    /// The operand for the parameter `index` of the function `callee`, which
+    /// owns it. When the result refers to the argument, a temporary stays
+    /// here, so that it outlives the call.
     pub(super) fn owned_argument(
         &mut self,
         value: Value,
         param: &LType,
+        callee: Option<ir::SymbolId>,
+        index: usize,
         fctx: &mut FnCtx,
     ) -> String {
-        let value = self.own_value(value, fctx);
+        let is_viewed = callee
+            .and_then(|callee| self.program.ownership.functions.get(&callee))
+            .is_some_and(|summary| summary.viewed.contains(&index));
+        let value = if is_viewed
+            && innermost_temp(fctx, &value).is_some()
+            && self.type_holds_handle(&value.ty, no_span())
+        {
+            self.emit_retain(&value, fctx)
+        } else {
+            self.own_value(value, fctx)
+        };
         slot_operand(&value, param)
     }
 
@@ -1170,23 +1968,8 @@ impl<'a> Generator<'a> {
         self.temp_value(value, fctx);
     }
 
-    /// Retain of `repr` in a function that is built without an `FnCtx`.
-    pub(super) fn push_retain(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
-        if self.type_has_shared(ty) {
-            self.push_count_change(GlueKind::Retain, ty, repr, lines);
-        }
-    }
-
-    /// Declares a local whose counted blocks the innermost scope releases and
-    /// whose resources belong to the caller or to another local.
-    pub(super) fn bind_owned_slot(
-        &mut self,
-        name: &str,
-        symbol: Option<ir::SymbolId>,
-        ty: LType,
-        ptr: String,
-        fctx: &mut FnCtx,
-    ) {
+    /// Declares a local that the innermost scope releases.
+    pub(super) fn bind_owned_slot(&mut self, name: &str, ty: LType, ptr: String, fctx: &mut FnCtx) {
         if self.type_has_shared(&ty) {
             fctx.drop_scopes
                 .last_mut()
@@ -1195,68 +1978,89 @@ impl<'a> Generator<'a> {
                 .push(DropSlot {
                     ty: ty.clone(),
                     ptr: ptr.clone(),
-                    skip_resource_cleanup: true,
                 });
         }
-        fctx.vars
-            .last_mut()
-            .expect("scope")
-            .insert(name.to_string(), Local { symbol, ty, ptr });
-    }
-
-    /// Whether the resource of `local` was moved away on every path so far
-    /// that reaches this point, as far as the scopes know.
-    pub(super) fn local_resource_moved(&self, local: &Local, fctx: &FnCtx) -> bool {
-        local
-            .symbol
-            .and_then(|symbol| {
-                fctx.drop_scopes
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.locals.get(&symbol))
-            })
-            .is_some_and(|slot| slot.skip_resource_cleanup)
+        fctx.vars.last_mut().expect("scope").insert(
+            name.to_string(),
+            Local {
+                ty,
+                ptr,
+                indirect: false,
+            },
+        );
     }
 
     /// Replaces the value of a local with the owned `value` and releases the
-    /// old one. A resource the local still owns is cleaned up first, unless
-    /// the new value was computed from it (`m = insert(m, k, v)`).
-    /// `was_moved` tells whether it had moved away before the assignment.
-    pub(super) fn assign_local(
-        &mut self,
-        local: &Local,
-        value: &Value,
-        was_moved: bool,
-        fctx: &mut FnCtx,
-    ) {
+    /// old one.
+    pub(super) fn assign_local(&mut self, local: &Local, value: &Value, fctx: &mut FnCtx) {
         if fctx.terminated {
             return;
         }
-        let owner = local
-            .symbol
-            .filter(|_| self.type_needs_explicit_drop(&local.ty))
-            .and_then(|symbol| {
-                let depth = fctx
-                    .drop_scopes
-                    .iter()
-                    .rposition(|scope| scope.locals.contains_key(&symbol))?;
-                Some((symbol, depth))
-            });
-        if let Some((symbol, depth)) = owner {
-            let slot = fctx.drop_scopes[depth].locals[&symbol].clone();
-            // The statement's own scope is the only one inside the block that
-            // declares the local, so an earlier move is always overwritten.
-            let same_block = depth + 2 == fctx.drop_scopes.len();
-            if !slot.skip_resource_cleanup {
-                self.emit_drop_action(&slot, fctx);
-            } else if !was_moved || same_block {
-                if let Some(slot) = fctx.drop_scopes[depth].locals.get_mut(&symbol) {
-                    slot.skip_resource_cleanup = false;
-                }
-            }
-            self.set_resource_live(symbol, true, fctx);
+        let ptr = self.local_ptr(local, fctx);
+        self.emit_replace(&ptr, value, &local.ty, fctx);
+        fctx.mem.empty_slots.remove(&local.ptr);
+    }
+
+    /// Releases what the hidden item of `for _ in items` holds, before the
+    /// body runs: `$for_discard_item(item, iter)`.
+    pub(super) fn gen_for_discard_item_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [item, _] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "`for _` item discard expects two arguments",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        self.release_for_item(item, fctx);
+        Some(Value {
+            ty: LType::Unit,
+            repr: None,
+        })
+    }
+
+    /// Empties the two places of a `for _` loop that own the current item: the
+    /// hidden binding `aic_for_item_<id>` and the field `item` of the hidden
+    /// step `aic_for_step_<id>` (see `desugar_for_iter` in the parser).
+    fn release_for_item(&mut self, item: &ir::Expr, fctx: &mut FnCtx) {
+        let ir::ExprKind::Var(item_name) = &item.kind else {
+            return;
+        };
+        if let Some(local) = find_local(&fctx.vars, item_name).filter(|local| !local.indirect) {
+            self.release_place(&local.ptr, &local.ty, fctx);
         }
-        self.emit_replace(&local.ptr, value, &local.ty, fctx);
+        let step_name = item_name.replace("aic_for_item_", "aic_for_step_");
+        let Some(step) = find_local(&fctx.vars, &step_name) else {
+            return;
+        };
+        let LType::Struct(layout) = &step.ty else {
+            return;
+        };
+        let Some(index) = layout.fields.iter().position(|field| field.name == "item") else {
+            return;
+        };
+        let field_ptr = self.new_temp();
+        let step_ty = llvm_type(&step.ty);
+        fctx.lines.push(format!(
+            "  {field_ptr} = getelementptr inbounds {step_ty}, {step_ty}* {}, i32 0, i32 {index}",
+            step.ptr
+        ));
+        self.release_place(&field_ptr, &layout.fields[index].ty, fctx);
+    }
+
+    /// Releases the value stored at `ptr` before its scope ends and leaves an
+    /// empty value there.
+    fn release_place(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) {
+        if self.type_has_shared(ty) {
+            let held = self.take_slot(ptr, ty, fctx);
+            self.emit_release(&held, fctx);
+        }
     }
 
     /// Whether evaluating `expr` can assign to a local of the enclosing
@@ -1323,41 +2127,6 @@ impl<'a> Generator<'a> {
         result
     }
 
-    /// The types a call through `symbol` can return: one for a plain function,
-    /// one per instance for a generic one, none when the callee is not known.
-    pub(super) fn call_result_types(&self, symbol: Option<ir::SymbolId>) -> Vec<LType> {
-        let Some(symbol) = symbol else {
-            return Vec::new();
-        };
-        if let Some(instances) = self.generic_fn_instances_by_symbol.get(&symbol) {
-            return instances
-                .iter()
-                .map(|instance| instance.ret.clone())
-                .collect();
-        }
-        self.fn_sigs_by_symbol
-            .get(&symbol)
-            .map(|sig| vec![sig.ret.clone()])
-            .unwrap_or_default()
-    }
-
-    /// Whether the call `expr` hands a mutable reference to its callee.
-    pub(super) fn call_takes_mutable_reference(&self, expr: &ir::Expr) -> bool {
-        let ir::ExprKind::Call {
-            callee,
-            args,
-            symbol,
-            ..
-        } = &expr.kind
-        else {
-            return false;
-        };
-        self.calls_mutable_receiver(callee, *symbol)
-            || args
-                .iter()
-                .any(|arg| matches!(arg.kind, ir::ExprKind::Borrow { mutable: true, .. }))
-    }
-
     fn calls_mutable_receiver(&self, callee: &ir::Expr, symbol: Option<ir::SymbolId>) -> bool {
         symbol.is_some_and(|symbol| self.mutable_receiver_symbols.contains(&symbol))
             || self.calls_mutable_receiver_by_name(callee)
@@ -1388,8 +2157,9 @@ impl<'a> Generator<'a> {
             .is_some_and(|tail| self.expr_may_assign(tail))
     }
 
-    /// The operand hazard for the operands of `expr` (see `MemCtx`).
-    pub(super) fn operand_hazard(&mut self, expr: &ir::Expr, inherited: bool) -> bool {
+    /// The operand hazard for the operands of `expr` (see `MemCtx`). A path
+    /// such as `p.items` has none: its whole value gets the copy.
+    pub(super) fn operand_hazard(&mut self, expr: &ir::Expr) -> bool {
         match &expr.kind {
             ir::ExprKind::Call { callee, args, .. } => {
                 self.expr_may_assign(callee) || args.iter().any(|arg| self.expr_may_assign(arg))
@@ -1408,13 +2178,63 @@ impl<'a> Generator<'a> {
                             .is_some_and(|guard| self.expr_may_assign(guard))
                     })
             }
-            ir::ExprKind::Var(_)
-            | ir::ExprKind::Borrow { .. }
-            | ir::ExprKind::FieldAccess { .. }
-            | ir::ExprKind::Try { .. } => inherited,
             _ => false,
         }
     }
+}
+
+/// Whether `expr` names a variable or a part of one.
+pub(super) fn is_place_expr(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Var(_) => true,
+        ir::ExprKind::Borrow { expr, .. }
+        | ir::ExprKind::Try { expr }
+        | ir::ExprKind::FieldAccess { base: expr, .. } => is_place_expr(expr),
+        _ => false,
+    }
+}
+
+/// The name the ownership pass uses for the LLVM field `index` of `ty`.
+fn part_name(ty: &LType, index: usize) -> Option<String> {
+    match ty {
+        LType::Struct(layout) => layout.fields.get(index).map(|field| field.name.clone()),
+        LType::Enum(layout) => layout
+            .variants
+            .get(index.checked_sub(1)?)
+            .map(|variant| format!("{}.0", variant.name)),
+        _ => None,
+    }
+}
+
+/// The LLVM field indices and the type of the part of `ty` at `path`.
+fn part_at(ty: &LType, path: &[String]) -> Option<(Vec<usize>, LType)> {
+    let mut indices = Vec::new();
+    let mut current = ty.clone();
+    for step in path {
+        let (index, part) = match &current {
+            LType::Struct(layout) => {
+                let index = layout.fields.iter().position(|field| field.name == *step)?;
+                (index, layout.fields[index].ty.clone())
+            }
+            LType::Enum(layout) => {
+                let name = step.strip_suffix(".0")?;
+                let index = layout
+                    .variants
+                    .iter()
+                    .position(|variant| variant.name == name)?;
+                (index + 1, layout.variants[index].payload.clone()?)
+            }
+            _ => return None,
+        };
+        indices.push(index);
+        current = part;
+    }
+    Some((indices, current))
+}
+
+/// For type lookups that cannot fail with a diagnostic of their own.
+fn no_span() -> crate::span::Span {
+    crate::span::Span::new(0, 0)
 }
 
 /// Position of `value` among the temporaries of the innermost scope.
@@ -1440,7 +2260,7 @@ pub(super) fn hoist_allocas(lines: &mut Vec<String>) {
 }
 
 /// Index of the drop cell in the LLVM struct of `ty`, for a user type with a
-/// `Drop` impl that holds no resource handle.
+/// `Drop` impl.
 pub(super) fn drop_cell_index(ty: &LType) -> Option<usize> {
     match ty {
         LType::Struct(layout) if layout.drop_cell => Some(layout.fields.len()),

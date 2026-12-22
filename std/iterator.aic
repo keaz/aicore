@@ -339,15 +339,10 @@ fn from_state[T, S](state: S, next_fn: Fn(S) -> IterStep[T, S]) -> LazyIter[T, S
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]] {
-    match aic_vec_get_intrinsic(values, 0) {
-        Some(value) => IterStep {
-            item: Some(value),
-            iter: aic_vec_remove_at_intrinsic(values, 0),
-        },
-        None => IterStep {
-            item: None(),
-            iter: values,
-        },
+    let (item, rest) = aic_vec_take_intrinsic(values, 0);
+    IterStep {
+        item: item,
+        iter: rest,
     }
 }
 

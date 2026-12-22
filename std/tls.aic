@@ -369,6 +369,23 @@ intrinsic fn aic_tls_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, 
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_tls_close_intrinsic(handle: Int) -> Result[Bool, TlsError] effects { net };
+/// `aic_tls_own_handle_intrinsic` in `std.tls`.
+///
+/// Returns `handle` as the owner of the stream it names: the value closes the
+/// stream when it goes out of scope. A handle built with a struct literal is
+/// only a second reference, which closes nothing.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.tls` and call `aic_tls_own_handle_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// This function does not fail.
+intrinsic fn aic_tls_own_handle_intrinsic[T](handle: T) -> T;
 /// `aic_tls_peer_subject_intrinsic` in `std.tls`.
 ///
 /// ## Example
@@ -543,7 +560,7 @@ fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, 
         option_present(config.server_name),
     );
     match raw {
-        Ok(handle) => Ok(TlsStream { handle: handle }),
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -614,7 +631,7 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
         timeout_ms,
     );
     match raw {
-        Ok(handle) => Ok(TlsStream { handle: handle }),
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -644,7 +661,7 @@ fn tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) 
         timeout_ms,
     );
     match raw {
-        Ok(handle) => Ok(TlsStream { handle: handle }),
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
         Err(err) => Err(err),
     }
 }

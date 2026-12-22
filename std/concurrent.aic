@@ -591,6 +591,39 @@ intrinsic fn aic_conc_select_recv_int_intrinsic(ch1: IntChannel, ch2: IntChannel
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency };
+/// `aic_conc_own_handle_intrinsic` in `std.concurrent`.
+///
+/// Returns `handle` as the owner of the resource it names: the value closes the
+/// resource when it goes out of scope. A handle built with a struct literal is
+/// only a second reference, which closes nothing.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.concurrent` and call `aic_conc_own_handle_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// This function does not fail.
+intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
+/// `aic_conc_detach_intrinsic` in `std.concurrent`.
+///
+/// Takes a channel, mutex or reader-writer lock from its owner and returns its
+/// id. Nothing closes the resource automatically from then on.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.concurrent` and call `aic_conc_detach_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// This function does not fail.
+intrinsic fn aic_conc_detach_intrinsic[T](handle: T) -> Int effects { concurrency };
 /// `aic_conc_mutex_int_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -1735,10 +1768,13 @@ fn decode_rwlock_write_payload[T](
 /// Returns module-defined error variants when the operation fails.
 fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(1) {
-        Ok(ch) => (
-            Sender { handle: ch.handle },
-            Receiver { handle: ch.handle },
-        ),
+        Ok(ch) => {
+            let id = aic_conc_detach_intrinsic(ch);
+            (
+                Sender { handle: id },
+                Receiver { handle: id },
+            )
+        },
         Err(_) => (
             Sender { handle: 0 },
             Receiver { handle: 0 },
@@ -1760,10 +1796,13 @@ fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
 /// Returns module-defined error variants when the operation fails.
 fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(capacity) {
-        Ok(ch) => (
-            Sender { handle: ch.handle },
-            Receiver { handle: ch.handle },
-        ),
+        Ok(ch) => {
+            let id = aic_conc_detach_intrinsic(ch);
+            (
+                Sender { handle: id },
+                Receiver { handle: id },
+            )
+        },
         Err(_) => (
             Sender { handle: 0 },
             Receiver { handle: 0 },
@@ -1789,10 +1828,13 @@ fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { conc
 /// Returns `InvalidInput` or `Io` as described above.
 fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(capacity) {
-        Ok(ch) => Ok((
-            Sender { handle: ch.handle },
-            Receiver { handle: ch.handle },
-        )),
+        Ok(ch) => {
+            let id = aic_conc_detach_intrinsic(ch);
+            Ok((
+                Sender { handle: id },
+                Receiver { handle: id },
+            ))
+        },
         Err(err) => Err(err),
     }
 }
@@ -1801,10 +1843,13 @@ fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), Co
 fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency } {
     match conc_u32_to_int_result(capacity) {
         Ok(capacity_int) => match aic_conc_channel_int_buffered_intrinsic(capacity_int) {
-            Ok(ch) => (
-                Sender { handle: ch.handle },
-                Receiver { handle: ch.handle },
-            ),
+            Ok(ch) => {
+                let id = aic_conc_detach_intrinsic(ch);
+                (
+                    Sender { handle: id },
+                    Receiver { handle: id },
+                )
+            },
             Err(_) => (
                 Sender { handle: 0 },
                 Receiver { handle: 0 },
@@ -2839,7 +2884,7 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
 /// Returns module-defined error variants when the operation fails.
 fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
     match aic_conc_arc_new_value_intrinsic(value) {
-        Ok(handle) => Arc { handle: handle },
+        Ok(handle) => aic_conc_own_handle_intrinsic(Arc { handle: handle }),
         Err(_) => Arc { handle: 0 },
     }
 }
@@ -2858,7 +2903,7 @@ fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
 /// Returns module-defined error variants when the operation fails.
 fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency } {
     match aic_conc_arc_clone_intrinsic(a.handle) {
-        Ok(handle) => Arc { handle: handle },
+        Ok(handle) => aic_conc_own_handle_intrinsic(Arc { handle: handle }),
         Err(_) => Arc { handle: 0 },
     }
 }
@@ -3225,7 +3270,7 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
-            Ok(raw) => Mutex { handle: raw.handle },
+            Ok(raw) => Mutex { handle: aic_conc_detach_intrinsic(raw) },
             Err(_) => {
                 let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                 Mutex { handle: 0 }
@@ -3372,7 +3417,7 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
 fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
-            Ok(raw) => RwLock { handle: raw.handle },
+            Ok(raw) => RwLock { handle: aic_conc_detach_intrinsic(raw) },
             Err(_) => {
                 let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                 RwLock { handle: 0 }

@@ -256,6 +256,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_vec_set(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)\n");
+        text.push_str("declare i64 @aic_rt_vec_take_at(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_contains(i8*, i64, i64, i64, i64, i8*)\n");
@@ -1349,7 +1350,6 @@ impl<'a> Generator<'a> {
             divisor_facts: divisor_facts::requires_divisor_facts(func),
             range_facts: overflow_facts::requires_range_facts(func),
             local_ranges: BTreeMap::new(),
-            discard: None,
             mem: Default::default(),
         };
         fctx.lines.push("entry:".to_string());
@@ -1364,9 +1364,9 @@ impl<'a> Generator<'a> {
                 fctx.vars.last_mut().expect("scope").insert(
                     param.name.clone(),
                     Local {
-                        symbol: None,
                         ty,
                         ptr: "%arg0".to_string(),
+                        indirect: false,
                     },
                 );
                 continue;
@@ -1381,7 +1381,7 @@ impl<'a> Generator<'a> {
                 llvm_slot_type(&ty),
                 ptr
             ));
-            self.bind_owned_slot(&param.name, None, ty, ptr, &mut fctx);
+            self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
         }
 
         let expected_tail = async_inner_ret.as_ref().unwrap_or(&sig.ret);
@@ -1516,27 +1516,23 @@ impl<'a> Generator<'a> {
             return;
         };
         self.emit_async_constructor_wrapper(
-            func,
             sig,
             llvm_name,
             debug_scope,
             &frame_plan,
-            &poll,
             &poll_name,
             &drop_name,
         );
-        self.emit_async_drop_helper(func, sig, &frame_plan, &drop_name, &poll);
+        self.emit_async_drop_helper(sig, &frame_plan, &drop_name, &poll);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn emit_async_constructor_wrapper(
         &mut self,
-        func: &ir::Function,
         sig: &FnSig,
         llvm_name: &str,
         debug_scope: Option<usize>,
         frame_plan: &AsyncFramePlan,
-        poll: &AsyncPollCtx,
         poll_name: &str,
         drop_name: &str,
     ) {
@@ -1605,24 +1601,6 @@ impl<'a> Generator<'a> {
                 llvm_slot_type(param_ty),
                 field_ptr
             ));
-            // The frame owns the resources passed to it from the start.
-            let flag = func
-                .params
-                .get(idx)
-                .and_then(|param| poll.live_flags.get(&param.symbol));
-            if let Some(flag) = flag {
-                let flag_ptr = self.new_temp();
-                self.out.push(format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}, i32 {}",
-                    flag_ptr,
-                    frame_plan.frame_llvm,
-                    frame_plan.frame_llvm,
-                    frame_ptr,
-                    frame_plan.spill_index,
-                    flag
-                ));
-                self.out.push(format!("  store i1 1, i1* {flag_ptr}"));
-            }
         }
 
         let with_frame = self.new_temp();
@@ -1686,7 +1664,6 @@ impl<'a> Generator<'a> {
             divisor_facts: divisor_facts::requires_divisor_facts(func),
             range_facts: overflow_facts::requires_range_facts(func),
             local_ranges: BTreeMap::new(),
-            discard: None,
             mem: Default::default(),
         };
 
@@ -1734,9 +1711,9 @@ impl<'a> Generator<'a> {
             fctx.vars.last_mut().expect("scope").insert(
                 param.name.clone(),
                 Local {
-                    symbol: Some(param.symbol),
                     ty: param_ty,
                     ptr,
+                    indirect: false,
                 },
             );
             fctx.drop_scopes[0].locals.insert(
@@ -1751,7 +1728,6 @@ impl<'a> Generator<'a> {
                         .expect("param")
                         .ptr
                         .clone(),
-                    skip_resource_cleanup: false,
                 },
             );
             fctx.drop_scopes[0].lexical_order.push(param.symbol);
@@ -1763,15 +1739,6 @@ impl<'a> Generator<'a> {
             frame_plan.spill_index,
             &mut fctx,
         );
-        let mut spill_types = Vec::new();
-        let mut live_flags = BTreeMap::new();
-        for (param, ty) in func.params.iter().zip(&sig.params) {
-            if self.type_needs_explicit_drop(ty) {
-                live_flags.insert(param.symbol, spill_types.len());
-                spill_types.push(LType::Bool);
-            }
-        }
-
         fctx.lines.push(dispatch_placeholder.clone());
         fctx.lines.push(format!("{start_label}:"));
 
@@ -1787,8 +1754,7 @@ impl<'a> Generator<'a> {
             invalid_label: invalid_label.clone(),
             spill_llvm: frame_plan.spill_llvm.clone(),
             spill_ptr,
-            spill_types,
-            live_flags,
+            spill_types: Vec::new(),
         });
 
         fctx.tail_return_mode = true;
@@ -1851,7 +1817,6 @@ impl<'a> Generator<'a> {
 
     fn emit_async_drop_helper(
         &mut self,
-        func: &ir::Function,
         sig: &FnSig,
         frame_plan: &AsyncFramePlan,
         drop_name: &str,
@@ -1914,7 +1879,6 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
-            discard: None,
             mem: Default::default(),
         };
 
@@ -1947,9 +1911,8 @@ impl<'a> Generator<'a> {
                     let slot = DropSlot {
                         ty: LType::Async(Box::new(LType::Unit)),
                         ptr: typed,
-                        skip_resource_cleanup: false,
                     };
-                    self.emit_async_drop_action(&slot, &mut async_case_fctx);
+                    self.emit_local_release(&slot, &mut async_case_fctx);
                 }
                 AsyncPendingKind::NetInt => {
                     let typed = self.new_temp();
@@ -2125,19 +2088,13 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
-            discard: None,
             mem: Default::default(),
         };
-        // Whatever the frame still owns: a slot is zero, and a resource is
-        // marked as gone, once its value was released or moved away.
+        // Whatever the frame still owns: a slot is zero once its value was
+        // released or moved away.
         let mut slots = Vec::new();
-        for ((param, ty), index) in func
-            .params
-            .iter()
-            .zip(&sig.params)
-            .zip(&frame_plan.param_indices)
-        {
-            slots.push((param.symbol, ty.clone(), *index));
+        for (ty, index) in sig.params.iter().zip(&frame_plan.param_indices) {
+            slots.push((ty.clone(), *index));
         }
         for (symbol, index) in &frame_plan.local_indices {
             let ty = frame_plan
@@ -2145,7 +2102,7 @@ impl<'a> Generator<'a> {
                 .get(symbol)
                 .cloned()
                 .unwrap_or(LType::Unit);
-            slots.push((*symbol, ty, *index));
+            slots.push((ty, *index));
         }
         let frame_llvm = &frame_plan.frame_llvm;
         for (index, ty) in poll.spill_types.iter().enumerate().rev() {
@@ -2160,41 +2117,18 @@ impl<'a> Generator<'a> {
             let slot = DropSlot {
                 ty: ty.clone(),
                 ptr,
-                skip_resource_cleanup: true,
             };
             self.emit_local_release(&slot, &mut cleanup_fctx);
         }
-        for (symbol, ty, index) in slots.into_iter().rev() {
+        for (ty, index) in slots.into_iter().rev() {
+            if !self.type_has_shared(&ty) {
+                continue;
+            }
             let ptr = self.new_temp();
             cleanup_fctx.lines.push(format!(
                 "  {ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {index}"
             ));
-            let slot = DropSlot {
-                ty,
-                ptr,
-                skip_resource_cleanup: false,
-            };
-            if let Some(flag) = poll.live_flags.get(&symbol) {
-                let flag_ptr = self.new_temp();
-                cleanup_fctx.lines.push(format!(
-                    "  {flag_ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {}, i32 {flag}",
-                    frame_plan.spill_index
-                ));
-                let live = self.new_temp();
-                cleanup_fctx
-                    .lines
-                    .push(format!("  {live} = load i1, i1* {flag_ptr}"));
-                let drop_label = self.new_label("async_drop_live");
-                let done_label = self.new_label("async_drop_gone");
-                cleanup_fctx.lines.push(format!(
-                    "  br i1 {live}, label %{drop_label}, label %{done_label}"
-                ));
-                cleanup_fctx.lines.push(format!("{drop_label}:"));
-                self.emit_drop_action(&slot, &mut cleanup_fctx);
-                cleanup_fctx.lines.push(format!("  br label %{done_label}"));
-                cleanup_fctx.lines.push(format!("{done_label}:"));
-            }
-            self.emit_local_release(&slot, &mut cleanup_fctx);
+            self.emit_local_release(&DropSlot { ty, ptr }, &mut cleanup_fctx);
         }
         lines.extend(cleanup_fctx.lines);
         lines.push("  call void @aic_rt_heap_free(i8* %frame_raw)".to_string());
@@ -2768,7 +2702,7 @@ impl<'a> Generator<'a> {
                 break;
             }
             // Temporaries of the statement live until its end.
-            self.open_region(fctx);
+            self.open_statement(fctx);
             let binding = self.gen_stmt(stmt, fctx);
             self.close_region(None, fctx);
             if let Some(binding) = binding {
@@ -2784,7 +2718,7 @@ impl<'a> Generator<'a> {
             }
         }
 
-        self.open_region(fctx);
+        self.open_statement(fctx);
         let tail = if !fctx.terminated {
             if let Some(expr) = &block.tail {
                 let previous_tail_mode = fctx.tail_return_mode;
@@ -2794,23 +2728,7 @@ impl<'a> Generator<'a> {
                 {
                     None
                 } else {
-                    // `let _ = { ..; x };` moves nothing out of the block:
-                    // `gen_discard` decides who cleans the value up.
-                    let discarded = fctx
-                        .discard
-                        .as_ref()
-                        .is_some_and(|plan| plan.is_value_position(expr));
-                    let tail = self.gen_expr_with_expected(expr, expected_tail, fctx);
-                    if let Some(value) = tail.as_ref().filter(|_| !discarded) {
-                        if self.type_contains_explicit_drop(&value.ty) {
-                            self.mark_locals_moved_into(expr, &value.ty, fctx);
-                        }
-                    }
-                    if discarded {
-                        self.apply_discard_moves(fctx);
-                    }
-                    self.flush_async_moves(fctx);
-                    tail
+                    self.gen_expr_with_expected(expr, expected_tail, fctx)
                 };
                 fctx.tail_return_mode = previous_tail_mode;
                 tail
@@ -2853,10 +2771,7 @@ impl<'a> Generator<'a> {
                 } else {
                     None
                 };
-                if name == DISCARD_BINDING {
-                    self.gen_discard(expected, expr, *span, fctx);
-                    return None;
-                }
+                let discarded = name == DISCARD_BINDING;
                 let diagnostics_before = self.diagnostics.len();
                 let value = self.gen_expr_with_expected(expr, expected.as_ref(), fctx);
                 let Some(value) = value else {
@@ -2869,7 +2784,7 @@ impl<'a> Generator<'a> {
                     // Preserve the local slot shape after a failed initializer so
                     // later statements do not cascade into unrelated unknown-local
                     // diagnostics while backend errors are already being reported.
-                    if let Some(expected) = expected.clone() {
+                    if let Some(expected) = expected.clone().filter(|_| !discarded) {
                         let ptr = self.let_slot(*symbol, &expected, fctx);
                         fctx.lines.push(format!(
                             "  store {} {}, {}* {}",
@@ -2878,7 +2793,7 @@ impl<'a> Generator<'a> {
                             llvm_slot_type(&expected),
                             ptr
                         ));
-                        return Some(LetBinding::new(*symbol, name, expected, ptr, true));
+                        return Some(LetBinding::new(*symbol, name, expected, ptr));
                     }
                     return None;
                 };
@@ -2903,33 +2818,12 @@ impl<'a> Generator<'a> {
                         *span,
                     ));
                 }
-                let mut skip_resource_cleanup = false;
-                if self.type_needs_explicit_drop(&expected) {
-                    if let ir::ExprKind::Var(source) = &expr.kind {
-                        if let Some(source_local) = find_local(&fctx.vars, source) {
-                            if source_local.symbol.is_some() {
-                                self.mark_local_resource_moved(source, fctx);
-                            } else {
-                                skip_resource_cleanup = true;
-                            }
-                        }
-                    }
+                if discarded {
+                    // A named value stays where it is, and a new one ends with
+                    // the statement.
+                    return None;
                 }
-                self.mark_locals_moved_into(expr, &expected, fctx);
-                self.flush_async_moves(fctx);
-                let value = match self.moved_drop_local(expr, &expected, fctx) {
-                    Some(source) => {
-                        // `let b = a;` moves a struct: `b` takes over `a`'s
-                        // reference, so `a` no longer counts as a copy.
-                        let llvm_ty = llvm_type(&expected);
-                        fctx.lines.push(format!(
-                            "  store {llvm_ty} zeroinitializer, {llvm_ty}* {}",
-                            source.ptr
-                        ));
-                        value
-                    }
-                    None => self.own_value(value, fctx),
-                };
+                let value = self.own_value(value, fctx);
                 let ptr = self.let_slot(*symbol, &expected, fctx);
                 let repr = if expected == LType::Unit {
                     slot_default_value(&expected)
@@ -2946,16 +2840,7 @@ impl<'a> Generator<'a> {
                 if !*mutable {
                     self.record_let_range(&ptr, expr, &expected, fctx);
                 }
-                if self.type_needs_explicit_drop(&expected) {
-                    self.set_resource_live(*symbol, !skip_resource_cleanup, fctx);
-                }
-                return Some(LetBinding::new(
-                    *symbol,
-                    name,
-                    expected,
-                    ptr,
-                    skip_resource_cleanup,
-                ));
+                return Some(LetBinding::new(*symbol, name, expected, ptr));
             }
             ir::Stmt::Assign {
                 target,
@@ -3001,13 +2886,8 @@ impl<'a> Generator<'a> {
                         *span,
                     ));
                 }
-                let was_moved = self.local_resource_moved(&local, fctx);
-                if self.type_contains_explicit_drop(&local.ty) {
-                    self.mark_locals_moved_into(expr, &local.ty, fctx);
-                    self.flush_async_moves(fctx);
-                }
                 let value = self.own_value(value, fctx);
-                self.assign_local(&local, &value, was_moved, fctx);
+                self.assign_local(&local, &value, fctx);
             }
             ir::Stmt::Expr { expr, .. } => {
                 let _ = self.gen_expr(expr, fctx);
@@ -3063,35 +2943,15 @@ impl<'a> Generator<'a> {
         ptr
     }
 
-    /// The local that `let b = a;` moves out of, when its type is a struct
-    /// with a user `Drop` impl.
-    fn moved_drop_local(&self, expr: &ir::Expr, ty: &LType, fctx: &FnCtx) -> Option<Local> {
-        let ir::ExprKind::Var(name) = &expr.kind else {
-            return None;
-        };
-        let LType::Struct(layout) = ty else {
-            return None;
-        };
-        find_local(&fctx.vars, name)
-            .filter(|local| layout.drop_cell && local.symbol.is_some() && local.ty == *ty)
-    }
-
     /// Releases the value of `let (a, _) = pair;` once its parts are bound:
-    /// what `_` skips ends with the statement. A value whose cleanup belongs
-    /// to its scope (it holds a handle and has a `Drop` impl) stays.
+    /// what `_` skips ends with the statement.
     fn release_destructured_temporary(&mut self, symbol: ir::SymbolId, fctx: &mut FnCtx) {
         let Some(scope) = fctx.drop_scopes.last_mut() else {
             return;
         };
-        let Some(slot) = scope.locals.get(&symbol) else {
-            return;
-        };
-        if self.type_needs_explicit_drop(&slot.ty) {
-            return;
+        if let Some(slot) = scope.locals.remove(&symbol) {
+            self.emit_local_release(&slot, fctx);
         }
-        let slot = slot.clone();
-        scope.locals.remove(&symbol);
-        self.emit_local_release(&slot, fctx);
     }
 
     fn bind_let_local(&mut self, binding: LetBinding, fctx: &mut FnCtx) {
@@ -3117,199 +2977,12 @@ impl<'a> Generator<'a> {
         };
         self.emit_temp_releases(&scope.temps, fctx);
         for symbol in scope.lexical_order.iter().rev() {
-            let Some(local) = scope.locals.get(symbol) else {
-                continue;
-            };
-            if !local.skip_resource_cleanup {
-                self.emit_drop_action(local, fctx);
+            if let Some(local) = scope.locals.get(symbol) {
+                self.emit_local_release(local, fctx);
             }
-            self.set_resource_live(*symbol, false, fctx);
-            self.emit_local_release(local, fctx);
         }
         for binding in scope.bindings.iter().rev() {
             self.emit_local_release(binding, fctx);
-        }
-    }
-
-    /// Runs the cleanup of the value in `slot`: drops a future's frame, calls
-    /// the type's `Drop` impl, or closes a resource handle.
-    pub(super) fn emit_drop_action(&mut self, slot: &DropSlot, fctx: &mut FnCtx) {
-        if generator_memory::drop_cell_index(&slot.ty).is_some() {
-            // The release of the last copy runs `drop`.
-        } else if matches!(slot.ty, LType::Async(_)) {
-            self.emit_async_drop_action(slot, fctx);
-        } else if let Some(drop_method) = self.drop_impl_method_for_type(&slot.ty) {
-            self.emit_trait_drop_action(&drop_method, slot, fctx);
-        } else if let Some(action) = resource_drop_action_for_type(&slot.ty) {
-            self.emit_resource_drop_action(action, slot, fctx);
-        }
-    }
-
-    pub(super) fn mark_local_resource_moved(&mut self, name: &str, fctx: &mut FnCtx) {
-        let Some(local) = find_local(&fctx.vars, name) else {
-            return;
-        };
-        if !self.type_needs_explicit_drop(&local.ty) {
-            return;
-        }
-        for targets in &fctx.mem.move_targets {
-            if !targets
-                .iter()
-                .any(|target| self.type_can_take(target, &local.ty))
-            {
-                return;
-            }
-        }
-        if let Some(symbol) = local.symbol {
-            self.mark_symbol_moved(symbol, fctx);
-        }
-    }
-
-    /// Leaves the cleanup of the local `symbol` to the value it moved into.
-    pub(super) fn mark_symbol_moved(&mut self, symbol: ir::SymbolId, fctx: &mut FnCtx) {
-        for scope in fctx.drop_scopes.iter_mut().rev() {
-            let Some(slot) = scope.locals.get_mut(&symbol) else {
-                continue;
-            };
-            slot.skip_resource_cleanup = true;
-            if fctx.async_poll_ctx.is_some() {
-                fctx.mem.async_moves.push(symbol);
-            }
-            break;
-        }
-    }
-
-    /// Leaves the cleanup of the locals that `expr` names to its value of
-    /// type `target`. A local whose value cannot be in the result
-    /// (`let n = map.size(m);`, `let p = parse(to_bytes(m));`) stays with its
-    /// scope.
-    pub(super) fn mark_locals_moved_into(
-        &mut self,
-        expr: &ir::Expr,
-        target: &LType,
-        fctx: &mut FnCtx,
-    ) {
-        let outer = std::mem::replace(&mut fctx.mem.move_targets, vec![vec![target.clone()]]);
-        self.mark_moved_resource_locals_in_expr(expr, fctx);
-        fctx.mem.move_targets = outer;
-    }
-
-    pub(super) fn mark_moved_resource_locals_in_block(
-        &mut self,
-        block: &ir::Block,
-        fctx: &mut FnCtx,
-    ) {
-        for stmt in &block.stmts {
-            match stmt {
-                ir::Stmt::Let { expr, .. }
-                | ir::Stmt::Assign { expr, .. }
-                | ir::Stmt::Expr { expr, .. }
-                | ir::Stmt::Assert { expr, .. } => {
-                    self.mark_moved_resource_locals_in_expr(expr, fctx);
-                }
-                ir::Stmt::Return { expr, .. } => {
-                    if let Some(expr) = expr {
-                        self.mark_moved_resource_locals_in_expr(expr, fctx);
-                    }
-                }
-            }
-        }
-        if let Some(tail) = &block.tail {
-            self.mark_moved_resource_locals_in_expr(tail, fctx);
-        }
-    }
-
-    pub(super) fn mark_moved_resource_locals_in_expr(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) {
-        match &expr.kind {
-            ir::ExprKind::Var(name) => self.mark_local_resource_moved(name, fctx),
-            ir::ExprKind::Call {
-                callee,
-                args,
-                symbol,
-                ..
-            } => {
-                let targets = fctx.mem.move_targets.clone();
-                if self.call_takes_mutable_reference(expr) {
-                    // The callee can store an argument through a mutable
-                    // reference, whatever it returns.
-                    fctx.mem.move_targets.clear();
-                } else if !targets.is_empty() {
-                    let results = self.call_result_types(*symbol);
-                    if !results.is_empty() {
-                        fctx.mem.move_targets.push(results);
-                    }
-                }
-                self.mark_moved_resource_locals_in_expr(callee, fctx);
-                for arg in args {
-                    self.mark_moved_resource_locals_in_expr(arg, fctx);
-                }
-                fctx.mem.move_targets = targets;
-            }
-            ir::ExprKind::StructInit { fields, .. } => {
-                for (_, value, _) in fields {
-                    self.mark_moved_resource_locals_in_expr(value, fctx);
-                }
-            }
-            ir::ExprKind::FieldAccess { base, field } => {
-                if let ir::ExprKind::Var(name) = &base.kind {
-                    if let Some(local) = find_local(&fctx.vars, name) {
-                        if let LType::Struct(layout) = &local.ty {
-                            if let Some(field_layout) =
-                                layout.fields.iter().find(|f| f.name == *field)
-                            {
-                                if self.type_needs_explicit_drop(&field_layout.ty) {
-                                    self.mark_local_resource_moved(name, fctx);
-                                }
-                                return;
-                            }
-                        }
-                    }
-                }
-                self.mark_moved_resource_locals_in_expr(base, fctx);
-            }
-            ir::ExprKind::Binary { lhs, rhs, .. } => {
-                self.mark_moved_resource_locals_in_expr(lhs, fctx);
-                self.mark_moved_resource_locals_in_expr(rhs, fctx);
-            }
-            ir::ExprKind::Unary { expr, .. }
-            | ir::ExprKind::Borrow { expr, .. }
-            | ir::ExprKind::Await { expr }
-            | ir::ExprKind::Try { expr } => {
-                self.mark_moved_resource_locals_in_expr(expr, fctx);
-            }
-            ir::ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                self.mark_moved_resource_locals_in_expr(cond, fctx);
-                self.mark_moved_resource_locals_in_block(then_block, fctx);
-                self.mark_moved_resource_locals_in_block(else_block, fctx);
-            }
-            ir::ExprKind::Match { expr, arms } => {
-                self.mark_moved_resource_locals_in_expr(expr, fctx);
-                for arm in arms {
-                    if let Some(guard) = &arm.guard {
-                        self.mark_moved_resource_locals_in_expr(guard, fctx);
-                    }
-                    self.mark_moved_resource_locals_in_expr(&arm.body, fctx);
-                }
-            }
-            ir::ExprKind::While { cond, body, .. } => {
-                self.mark_moved_resource_locals_in_expr(cond, fctx);
-                self.mark_moved_resource_locals_in_block(body, fctx);
-            }
-            ir::ExprKind::Loop { body, .. }
-            | ir::ExprKind::UnsafeBlock { block: body }
-            | ir::ExprKind::Block { block: body } => {
-                self.mark_moved_resource_locals_in_block(body, fctx);
-            }
-            ir::ExprKind::Break { expr, .. } => {
-                if let Some(expr) = expr {
-                    self.mark_moved_resource_locals_in_expr(expr, fctx);
-                }
-            }
-            _ => {}
         }
     }
 
@@ -3373,7 +3046,7 @@ impl<'a> Generator<'a> {
             format!("  %frame = bitcast i8* %frame_raw to {}*", frame_ty),
             format!("  %loaded = load {}, {}* %frame", frame_ty, frame_ty),
         ];
-        if self.type_needs_explicit_drop(inner_ty) || self.type_has_shared(inner_ty) {
+        if self.type_has_shared(inner_ty) {
             drop_lines.push(format!(
                 "  %consumed = extractvalue {} %loaded, 0",
                 frame_ty
@@ -3414,15 +3087,12 @@ impl<'a> Generator<'a> {
                 divisor_facts: BTreeMap::new(),
                 range_facts: BTreeMap::new(),
                 local_ranges: BTreeMap::new(),
-                discard: None,
                 mem: Default::default(),
             };
             let slot = DropSlot {
                 ty: inner_ty.clone(),
                 ptr: "%payload_slot".to_string(),
-                skip_resource_cleanup: false,
             };
-            self.emit_drop_action(&slot, &mut helper_ctx);
             self.emit_local_release(&slot, &mut helper_ctx);
             drop_lines.extend(helper_ctx.lines);
             drop_lines.push("  br label %free_frame".to_string());
@@ -3966,8 +3636,11 @@ impl<'a> Generator<'a> {
         if fctx.async_poll_ctx.is_some() {
             return self.gen_async_poll_await(inner, span, fctx);
         }
-        let awaited = self.gen_expr(inner, fctx)?;
-        self.move_awaited_local(inner, &awaited.ty, fctx);
+        let mut awaited = self.gen_expr(inner, fctx)?;
+        if matches!(awaited.ty, LType::Async(_)) {
+            // `await` drops the finished future.
+            awaited = self.own_value(awaited, fctx);
+        }
         if let LType::Async(output_ty) = awaited.ty.clone() {
             let repr = awaited.repr.unwrap_or_else(|| default_value(&awaited.ty));
             self.extern_decls
@@ -4086,8 +3759,11 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let awaited = self.gen_expr(inner, fctx)?;
-        self.move_awaited_local(inner, &awaited.ty, fctx);
+        let mut awaited = self.gen_expr(inner, fctx)?;
+        if matches!(awaited.ty, LType::Async(_)) {
+            // `await` drops the finished future.
+            awaited = self.own_value(awaited, fctx);
+        }
         let state_ptr = fctx
             .async_poll_ctx
             .as_ref()
@@ -4581,184 +4257,9 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(output, fctx))
     }
 
-    pub(super) fn type_needs_explicit_drop(&self, ty: &LType) -> bool {
-        generator_memory::drop_cell_index(ty).is_none()
-            && (matches!(ty, LType::Async(_))
-                || self.drop_impl_method_for_type(ty).is_some()
-                || resource_drop_action_for_type(ty).is_some())
-    }
-
-    /// Whether a value of `ty` holds a value that needs an explicit drop:
-    /// `ty` itself, or a struct field or enum payload, at any depth. A
-    /// returned `Holder { m }` or `Ok(Holder { m })` moves the `Map` local
-    /// `m` out of the function, so `m` must not be closed at scope exit.
-    pub(super) fn type_contains_explicit_drop(&self, ty: &LType) -> bool {
-        if self.type_needs_explicit_drop(ty) {
-            return true;
-        }
-        match ty {
-            LType::Struct(layout) => layout
-                .fields
-                .iter()
-                .any(|field| self.type_contains_explicit_drop(&field.ty)),
-            LType::Enum(layout) => layout
-                .variants
-                .iter()
-                .filter_map(|variant| variant.payload.as_ref())
-                .any(|payload| self.type_contains_explicit_drop(payload)),
-            _ => false,
-        }
-    }
-
     pub(super) fn drop_impl_method_for_type(&self, ty: &LType) -> Option<String> {
         let ty_repr = render_type(ty);
         self.drop_impl_methods.get(&ty_repr).cloned()
-    }
-
-    pub(super) fn emit_trait_drop_action(
-        &mut self,
-        drop_method: &str,
-        local: &DropSlot,
-        fctx: &mut FnCtx,
-    ) {
-        let Some(sig) = self.fn_sig(drop_method).cloned() else {
-            return;
-        };
-        if sig.params.len() != 1 || sig.params[0] != local.ty || sig.ret != LType::Unit {
-            return;
-        }
-
-        let loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            loaded,
-            llvm_type(&local.ty),
-            llvm_type(&local.ty),
-            local.ptr
-        ));
-        // `drop` owns its parameter; the local keeps its own reference.
-        let value = Value {
-            ty: local.ty.clone(),
-            repr: Some(loaded.clone()),
-        };
-        self.emit_retain(&value, fctx);
-        fctx.lines.push(format!(
-            "  call void @{}({} {})",
-            mangle(drop_method),
-            llvm_type(&local.ty),
-            loaded
-        ));
-    }
-
-    pub(super) fn emit_resource_drop_action(
-        &mut self,
-        action: ResourceDropAction,
-        local: &DropSlot,
-        fctx: &mut FnCtx,
-    ) {
-        let LType::Struct(layout) = &local.ty else {
-            return;
-        };
-        let loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            loaded,
-            llvm_type(&local.ty),
-            llvm_type(&local.ty),
-            local.ptr
-        ));
-
-        let handle = match action {
-            ResourceDropAction::SetCloseInnerMap => {
-                let Some(items_idx) = self.struct_field_index(layout, "items") else {
-                    return;
-                };
-                let Some(items_ty) = layout.fields.get(items_idx).map(|field| field.ty.clone())
-                else {
-                    return;
-                };
-                let LType::Struct(map_layout) = items_ty else {
-                    return;
-                };
-                let Some(map_handle_idx) = self.struct_int_field_index(&map_layout, "handle")
-                else {
-                    return;
-                };
-                let items = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {} = extractvalue {} {}, {}",
-                    items,
-                    llvm_type(&local.ty),
-                    loaded,
-                    items_idx
-                ));
-                let map_handle = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {} = extractvalue {} {}, {}",
-                    map_handle,
-                    llvm_type(&LType::Struct(map_layout.clone())),
-                    items,
-                    map_handle_idx
-                ));
-                map_handle
-            }
-            _ => {
-                let Some(handle_idx) = self.struct_int_field_index(layout, "handle") else {
-                    return;
-                };
-                let handle = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {} = extractvalue {} {}, {}",
-                    handle,
-                    llvm_type(&local.ty),
-                    loaded,
-                    handle_idx
-                ));
-                handle
-            }
-        };
-
-        let drop_call = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @{}(i64 {})",
-            drop_call,
-            resource_drop_runtime_fn(action),
-            handle
-        ));
-    }
-
-    pub(super) fn emit_async_drop_action(&mut self, local: &DropSlot, fctx: &mut FnCtx) {
-        let LType::Async(_) = &local.ty else {
-            return;
-        };
-        self.extern_decls
-            .insert("declare void @aic_rt_async_drop(i8*, i8*)".to_string());
-        let loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            loaded,
-            llvm_type(&local.ty),
-            llvm_type(&local.ty),
-            local.ptr
-        ));
-        let frame = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, 0",
-            frame,
-            llvm_type(&local.ty),
-            loaded
-        ));
-        let drop_fn = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = extractvalue {} {}, 2",
-            drop_fn,
-            llvm_type(&local.ty),
-            loaded
-        ));
-        fctx.lines.push(format!(
-            "  call void @aic_rt_async_drop(i8* {}, i8* {})",
-            frame, drop_fn
-        ));
     }
 
     pub(super) fn try_emit_musttail_return(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> bool {
@@ -4822,12 +4323,20 @@ impl<'a> Generator<'a> {
         if args.len() != callee_sig.params.len() {
             return false;
         }
-        if self.tail_call_outlives_resource(&callee_sig.params, fctx) {
+        let Some(handovers) = self.tail_call_handovers(args, &callee_sig.params, fctx) else {
+            return false;
+        };
+        if !handovers.is_empty() && args.iter().any(|arg| self.expr_may_assign(arg)) {
             return false;
         }
 
-        let mut call_args = Vec::with_capacity(args.len());
-        for (arg, expected_ty) in args.iter().zip(callee_sig.params.iter()) {
+        // The locals that are handed over come last: the other arguments can
+        // still read them.
+        let (handed_over, evaluated): (Vec<usize>, Vec<usize>) =
+            (0..args.len()).partition(|index| handovers.contains(index));
+        let mut call_args = vec![String::new(); args.len()];
+        for index in evaluated.into_iter().chain(handed_over) {
+            let (arg, expected_ty) = (&args[index], &callee_sig.params[index]);
             let Some(value) = self.gen_expr_with_expected(arg, Some(expected_ty), fctx) else {
                 self.emit_scope_drops_to_depth(0, fctx);
                 if callee_sig.ret == LType::Unit {
@@ -4846,8 +4355,11 @@ impl<'a> Generator<'a> {
             else {
                 return false;
             };
+            if handovers.contains(&index) {
+                self.move_out(&value, fctx);
+            }
             let value = self.own_value(value, fctx);
-            call_args.push(slot_operand(&value, expected_ty));
+            call_args[index] = slot_operand(&value, expected_ty);
         }
 
         let callee_llvm = if *callee_name == fctx.current_fn_name {
@@ -4889,17 +4401,6 @@ impl<'a> Generator<'a> {
             .fields
             .iter()
             .position(|field| field.name == field_name && field.ty == LType::Int)
-    }
-
-    pub(super) fn struct_field_index(
-        &self,
-        layout: &StructLayoutType,
-        field_name: &str,
-    ) -> Option<usize> {
-        layout
-            .fields
-            .iter()
-            .position(|field| field.name == field_name)
     }
 
     fn int_literal_type_hint(&self, expr: &ir::Expr, expected_ty: Option<&LType>) -> Option<LType> {
@@ -5012,11 +4513,11 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let inherited_hazard = fctx.mem.operand_hazard;
-        fctx.mem.operand_hazard = self.operand_hazard(expr, inherited_hazard);
+        fctx.mem.operand_hazard = self.operand_hazard(expr);
         let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
         fctx.mem.operand_hazard = inherited_hazard;
-        if fctx.discard.is_some() {
-            self.settle_discard_leaf(expr.node, value.as_ref(), fctx);
+        if inherited_hazard && generator_memory::is_place_expr(expr) {
+            return value.map(|value| self.share_value(value, fctx));
         }
         value
     }
@@ -5099,21 +4600,20 @@ impl<'a> Generator<'a> {
                             repr: None,
                         });
                     }
+                    let ptr = self.local_ptr(&local, fctx);
                     let reg = self.new_temp();
                     fctx.lines.push(format!(
                         "  {} = load {}, {}* {}",
                         reg,
                         llvm_type(&local.ty),
                         llvm_type(&local.ty),
-                        local.ptr
+                        ptr
                     ));
+                    self.track_local(expr.node, &local, &reg, fctx);
                     let value = Value {
                         ty: local.ty,
                         repr: Some(reg),
                     };
-                    if fctx.mem.operand_hazard {
-                        return Some(self.share_value(value, fctx));
-                    }
                     Some(value)
                 } else if let Some(const_value) = self.const_values.get(name).cloned() {
                     let const_ty = self
@@ -5230,7 +4730,7 @@ impl<'a> Generator<'a> {
             }
             ir::ExprKind::Borrow { expr: inner, .. } => self.gen_expr(inner, fctx),
             ir::ExprKind::Await { expr: inner } => self.gen_await(inner, expr.span, fctx),
-            ir::ExprKind::Try { expr: inner } => self.gen_try(inner, expr.span, fctx),
+            ir::ExprKind::Try { expr: inner } => self.gen_try(inner, expr.node, expr.span, fctx),
             // The expected type reaches the block's tail expression, so a
             // block-bodied match arm such as `Some(v) => { let y = v + 1; Ok(y) }`
             // lowers `Ok(y)` to the arm's full type, as `if` branches do.
@@ -5312,7 +4812,7 @@ impl<'a> Generator<'a> {
                 params,
                 ret_type,
                 body,
-            } => self.gen_closure_value(params, *ret_type, body, expected_ty, expr.span, fctx),
+            } => self.gen_closure_value(expr, params, *ret_type, body, expected_ty, fctx),
             ir::ExprKind::If {
                 cond,
                 then_block,
@@ -5344,7 +4844,7 @@ impl<'a> Generator<'a> {
                 self.gen_struct_init(name, fields, expected_ty, expr.span, fctx)
             }
             ir::ExprKind::FieldAccess { base, field } => {
-                self.gen_field_access(base, field, expr.span, fctx)
+                self.gen_field_access(base, field, expr.node, expr.span, fctx)
             }
         }
     }
@@ -5495,10 +4995,6 @@ impl<'a> Generator<'a> {
             if let Some(value) = self.gen_expr_with_expected(expr, Some(&ret_hint), fctx) {
                 if fctx.terminated {
                     return;
-                }
-                if self.type_contains_explicit_drop(&ret_hint) {
-                    self.mark_locals_moved_into(expr, &ret_hint, fctx);
-                    self.flush_async_moves(fctx);
                 }
                 let coerced = self.coerce_value_to_expected(value, &ret_hint, expr.span, fctx);
                 let Some(value) = coerced else {
@@ -6480,6 +5976,11 @@ impl<'a> Generator<'a> {
         {
             return result;
         }
+        if let Some(result) =
+            self.gen_handle_builtin_call(builtin_name, args, span, expected_ty, fctx)
+        {
+            return result;
+        }
         if let Some(result) = self.gen_fs_builtin_call(builtin_name, args, span, fctx) {
             return result;
         }
@@ -6580,7 +6081,13 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 }
-                rendered_args.push(self.owned_argument(coerced, expected, fctx));
+                rendered_args.push(self.owned_argument(
+                    coerced,
+                    expected,
+                    Some(instance.symbol),
+                    idx,
+                    fctx,
+                ));
             }
 
             let llvm_name = mangle(&instance.mangled);
@@ -6608,7 +6115,6 @@ impl<'a> Generator<'a> {
                 ty: instance.ret,
                 repr: Some(reg),
             };
-            self.move_resources_into_future(args, &values, &result.ty, fctx);
             return Some(self.temp_value(result, fctx));
         }
         let Some(sig) = exact_sig.clone().or_else(|| self.fn_sig(name).cloned()) else {
@@ -6679,7 +6185,7 @@ impl<'a> Generator<'a> {
             rendered_args.push(if sig.is_extern {
                 slot_operand(&coerced, expected)
             } else {
-                self.owned_argument(coerced, expected, fctx)
+                self.owned_argument(coerced, expected, call_symbol, idx, fctx)
             });
         }
 
@@ -6709,7 +6215,6 @@ impl<'a> Generator<'a> {
                 ty: sig.ret,
                 repr: Some(reg),
             };
-            self.move_resources_into_future(args, &values, &result.ty, fctx);
             Some(self.temp_value(result, fctx))
         }
     }
@@ -6777,17 +6282,7 @@ impl<'a> Generator<'a> {
         for arg in args {
             values.push(self.gen_expr(arg, fctx)?);
         }
-        let operands = values.clone();
-        let result =
-            self.gen_named_function_call_with_values(&associated, symbol, values, span, fctx)?;
-        self.move_resources_into_future(
-            std::slice::from_ref(base),
-            &operands[..1],
-            &result.ty,
-            fctx,
-        );
-        self.move_resources_into_future(args, &operands[1..], &result.ty, fctx);
-        Some(result)
+        self.gen_named_function_call_with_values(&associated, symbol, values, span, fctx)
     }
 
     pub(super) fn has_callable_name(&self, name: &str) -> bool {
@@ -7317,7 +6812,7 @@ impl<'a> Generator<'a> {
         ));
 
         // The method owns `self`; the box keeps its own reference.
-        self.push_retain(concrete_ty, &self_val, &mut lines);
+        let self_val = self.push_retain(concrete_ty, &self_val, &mut lines);
 
         let mut call_args = vec![format!("{} {}", concrete_llvm, self_val)];
         call_args.extend(
@@ -7973,7 +7468,13 @@ impl<'a> Generator<'a> {
                     rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
                     continue;
                 }
-                rendered_args.push(self.owned_argument(coerced, expected, fctx));
+                rendered_args.push(self.owned_argument(
+                    coerced,
+                    expected,
+                    Some(instance.symbol),
+                    idx,
+                    fctx,
+                ));
             }
 
             let llvm_name = mangle(&instance.mangled);
@@ -8064,7 +7565,7 @@ impl<'a> Generator<'a> {
                 rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
                 continue;
             }
-            rendered_args.push(self.owned_argument(coerced, expected, fctx));
+            rendered_args.push(self.owned_argument(coerced, expected, symbol, idx, fctx));
         }
 
         let mangled = self.callee_llvm_name(name, symbol);
@@ -8687,7 +8188,8 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            rendered.push(self.owned_argument(value, expected, fctx));
+            let value = self.own_value(value, fctx);
+            rendered.push(slot_operand(&value, expected));
         }
 
         let callee_repr = callee
@@ -8760,15 +8262,16 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(result, fctx))
     }
 
-    pub(super) fn gen_closure_value(
+    fn gen_closure_value(
         &mut self,
+        closure: &ir::Expr,
         params: &[ir::ClosureParam],
         ret_type: ir::TypeId,
         body: &ir::Block,
         expected_ty: Option<&LType>,
-        span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let span = closure.span;
         let capture_names = self.collect_closure_capture_names(params, body);
         let mut captures = Vec::new();
         for (name, is_callee) in capture_names {
@@ -8832,7 +8335,7 @@ impl<'a> Generator<'a> {
             ret: Box::new(ret.clone()),
         };
 
-        let env_ptr = self.alloc_closure_env(&captures, fctx)?;
+        let env_ptr = self.alloc_closure_env(closure.node, &captures, fctx)?;
 
         let closure_name = format!("__aic_closure_{}", self.closure_counter);
         self.closure_counter += 1;
@@ -8855,8 +8358,11 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The environment holds its own reference to every captured value, and
+    /// takes over the handles that move into the closure `node`.
     pub(super) fn alloc_closure_env(
         &mut self,
+        node: ir::NodeId,
         captures: &[(String, Local)],
         fctx: &mut FnCtx,
     ) -> Option<String> {
@@ -8867,25 +8373,43 @@ impl<'a> Generator<'a> {
         let env_ty = LType::Struct(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
         let mut env = "undef".to_string();
-        for (idx, (_name, local)) in captures.iter().enumerate() {
+        let moved = self
+            .program
+            .ownership
+            .moves
+            .get(&node)
+            .cloned()
+            .unwrap_or_default();
+        for (idx, (name, local)) in captures.iter().enumerate() {
             let slot_llvm = llvm_slot_type(&local.ty);
+            let ptr = self.local_ptr(local, fctx);
             let captured = self.new_temp();
             fctx.lines.push(format!(
-                "  {captured} = load {slot_llvm}, {slot_llvm}* {}",
-                local.ptr
+                "  {captured} = load {slot_llvm}, {slot_llvm}* {ptr}"
             ));
+            self.track_local(node, local, &captured, fctx);
+            let value = Value {
+                ty: local.ty.clone(),
+                repr: Some(captured),
+            };
+            let value = if moved.contains(std::slice::from_ref(name)) {
+                self.move_out(&value, fctx);
+                self.own_value(value, fctx)
+            } else {
+                self.emit_retain(&value, fctx)
+            };
+            let captured = slot_repr(&value, &local.ty);
             let next = self.new_temp();
             fctx.lines.push(format!(
                 "  {next} = insertvalue {env_llvm} {env}, {slot_llvm} {captured}, {idx}"
             ));
             env = next;
         }
-        // The environment holds its own reference to every captured value.
         let env = Value {
             ty: env_ty,
             repr: Some(env),
         };
-        Some(self.emit_box_alloc(&env, fctx))
+        Some(self.emit_owned_box(&env, fctx))
     }
 
     pub(super) fn emit_closure_helper(
@@ -8931,7 +8455,6 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
-            discard: None,
             mem: Default::default(),
         };
 
@@ -8963,7 +8486,7 @@ impl<'a> Generator<'a> {
                     ty: local.ty.clone(),
                     repr: Some(captured),
                 };
-                self.emit_retain(&value, &mut fctx);
+                let value = self.emit_retain(&value, &mut fctx);
                 let slot = self.new_temp();
                 fctx.lines
                     .push(format!("  {} = alloca {}", slot, llvm_slot_type(&local.ty)));
@@ -8973,7 +8496,7 @@ impl<'a> Generator<'a> {
                     llvm_slot_type(&local.ty),
                     slot
                 ));
-                self.bind_owned_slot(name, None, local.ty.clone(), slot, &mut fctx);
+                self.bind_owned_slot(name, local.ty.clone(), slot, &mut fctx);
             }
         }
 
@@ -8991,7 +8514,7 @@ impl<'a> Generator<'a> {
                 llvm_slot_type(&ty),
                 ptr
             ));
-            self.bind_owned_slot(&param.name, None, ty, ptr, &mut fctx);
+            self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
         }
 
         fctx.tail_return_mode = true;

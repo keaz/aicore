@@ -628,6 +628,9 @@ impl<'a> Generator<'a> {
                 .clone()
                 .unwrap_or_else(|| default_value(&value.ty))
         ));
+        if generator_memory::handle_leaf(&value.ty).is_some() {
+            return Some(self.emit_handle_id(&handle, fctx));
+        }
         Some(handle)
     }
 
@@ -2245,11 +2248,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_close_channel(i64 {})",
-            err, handle
-        ));
+        let err = self.emit_handle_close("aic_rt_conc_close_channel", &channel, &handle, fctx);
         let result_ty = self.concurrency_result_ty(name, span)?;
         let ok_payload = Value {
             ty: LType::Bool,
@@ -2430,11 +2429,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_mutex_close(i64 {})",
-            err, handle
-        ));
+        let err = self.emit_handle_close("aic_rt_conc_mutex_close", &mutex, &handle, fctx);
         let result_ty = self.concurrency_result_ty(name, span)?;
         let ok_payload = Value {
             ty: LType::Bool,
@@ -2670,11 +2665,7 @@ impl<'a> Generator<'a> {
             args[0].span,
             fctx,
         )?;
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_rwlock_close(i64 {})",
-            err, handle
-        ));
+        let err = self.emit_handle_close("aic_rt_conc_rwlock_close", &rwlock, &handle, fctx);
         let result_ty = self.concurrency_result_ty(name, span)?;
         let ok_payload = Value {
             ty: LType::Bool,
@@ -4011,8 +4002,7 @@ impl<'a> Generator<'a> {
                 ty: ok_ty,
                 repr: Some(final_ok),
             };
-            self.emit_retain(&current, fctx);
-            current
+            self.emit_retain(&current, fctx)
         };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
