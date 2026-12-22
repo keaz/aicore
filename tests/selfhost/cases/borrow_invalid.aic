@@ -1,11 +1,16 @@
 module tests.selfhost.borrow_invalid;
 
-struct BoxedInt {
-    value: Int,
+struct FileHandle {
+    handle: Int,
+}
+
+struct OpenFile {
+    file: FileHandle,
+    line: Int,
 }
 
 fn main() -> Int {
-    let b = BoxedInt { value: 1 };
+    let b = OpenFile {file: FileHandle {handle: 1}, line: 1};
     let moved = b;
-    b.value
+    b.line + b.file.handle
 }
