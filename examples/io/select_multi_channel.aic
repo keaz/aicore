@@ -68,6 +68,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(err) => if channel_err_code(err) == 4 { 1 } else { 0 },
     };
 
+    // Closing the receiver frees the channel.
+    let _closed_data = close_receiver(rx_data);
+    let _closed_quit = close_receiver(rx_quit);
+    let _closed_timeout = close_receiver(timeout_pair.1);
+    for receiver in receivers {
+        let _closed = close_receiver(receiver);
+    };
+
     if data_selected + quit_selected + timeout_ok == 3 && sum == 66 {
         print_int(42);
     } else {

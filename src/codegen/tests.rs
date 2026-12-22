@@ -12,9 +12,9 @@ use crate::{
 
 use super::{
     add_library_panic_fallback, emit_llvm, emit_llvm_with_options, ensure_supported_toolchain,
-    ensure_supported_toolchain_with_pin, instrument_llvm_for_leak_tracking, normalize_macos_uuid,
-    parse_llvm_major, rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags,
-    target_is_linux, target_is_wasm, CodegenOptions, CompileOptions, OptimizationLevel,
+    ensure_supported_toolchain_with_pin, normalize_macos_uuid, parse_llvm_major,
+    rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags, target_is_linux,
+    target_is_wasm, CodegenOptions, CompileOptions, OptimizationLevel,
     RuntimeInstrumentationOptions, ToolchainInfo,
 };
 
@@ -399,14 +399,6 @@ fn compile_options_default_to_o0() {
 }
 
 #[test]
-fn llvm_leak_instrumentation_rewrites_malloc_symbol() {
-    let llvm = "declare i8* @malloc(i64)\n%1 = call i8* @malloc(i64 32)\n";
-    let instrumented = instrument_llvm_for_leak_tracking(llvm);
-    assert!(instrumented.contains("@aic_rt_heap_alloc("));
-    assert!(!instrumented.contains("@malloc("));
-}
-
-#[test]
 fn wasm_entry_wrapper_removes_env_args_bridge() {
     let llvm = concat!(
         "define i32 @main(i32 %argc, i8** %argv) {\n",
@@ -593,8 +585,32 @@ fn normalize_macos_uuid_is_deterministic_and_idempotent() {
     assert_eq!(&first[40..56], expected_uuid.as_slice());
 }
 
+/// The text of the function `name` in `llvm_ir`, without the leading `define`.
+fn function_block<'a>(llvm_ir: &'a str, name: &str) -> &'a str {
+    llvm_ir
+        .split("\ndefine ")
+        .find(|block| {
+            block
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains(&format!("@{name}(")))
+        })
+        .and_then(|block| block.split("\n}").next())
+        .unwrap_or_else(|| panic!("missing function {name}\nllvm={llvm_ir}"))
+}
+
+/// The stack slots of the LLVM type `ty` in a function, in source order.
+fn slots_of_type<'a>(function: &'a str, ty: &str) -> Vec<&'a str> {
+    let suffix = format!(" = alloca {ty}");
+    function
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(suffix.as_str()))
+        .map(|slot| slot.trim_start_matches('%'))
+        .collect()
+}
+
 #[test]
-fn lexical_drop_emits_reverse_lexical_lifetime_end() {
+fn lexical_drop_releases_strings_in_reverse_lexical_order() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("lexical_drop_order.aic");
     fs::write(
@@ -617,62 +633,23 @@ if true { 0 } else { 1 }
     );
     let lowered = lower_runtime_asserts(&front.ir);
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let lines: Vec<&str> = output.llvm_ir.lines().collect();
+    let main_block = function_block(&output.llvm_ir, "aic_main");
+    let locals = slots_of_type(main_block, "{ i8*, i64, i64 }");
+    assert_eq!(locals.len(), 2, "llvm={}", output.llvm_ir);
 
-    let mut drop_order: Vec<String> = Vec::new();
-    for pair in lines.windows(2) {
-        let bitcast = pair[0].trim();
-        let lifetime_end = pair[1].trim();
-        if !bitcast.contains("bitcast { i8*, i64, i64 }* %") || !bitcast.ends_with(" to i8*") {
-            continue;
-        }
-        if !lifetime_end.contains("call void @llvm.lifetime.end.p0i8(i64 -1, i8*") {
-            continue;
-        }
-
-        let Some(start) = bitcast.find("* %") else {
-            continue;
-        };
-        let tail = &bitcast[start + 3..];
-        let Some(end) = tail.find(" to i8*") else {
-            continue;
-        };
-        drop_order.push(tail[..end].to_string());
-    }
-
-    let lexical_locals: Vec<String> = lines
-        .iter()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.contains(" = alloca { i8*, i64, i64 }") {
-                return None;
-            }
-            let name = trimmed
-                .split('=')
-                .next()
-                .expect("alloca lhs")
-                .trim()
-                .trim_start_matches('%')
-                .to_string();
-            Some(name)
-        })
+    // Each release loads the local, takes the block pointer out of it and
+    // hands it to the runtime.
+    let lines: Vec<&str> = main_block.lines().map(str::trim).collect();
+    let released: Vec<&str> = lines
+        .windows(3)
+        .filter(|window| window[2].starts_with("call void @aic_rt_release(i8* "))
+        .filter_map(|window| window[0].split_once(", { i8*, i64, i64 }* %"))
+        .map(|(_, slot)| slot)
         .collect();
-    assert!(
-        lexical_locals.len() >= 2,
-        "expected at least two runtime-drop locals; llvm={}",
-        output.llvm_ir
-    );
-
-    let filtered: Vec<String> = drop_order
-        .iter()
-        .filter(|name| lexical_locals.iter().any(|local| local == *name))
-        .cloned()
-        .collect();
-    let expected: Vec<String> = lexical_locals.iter().rev().cloned().collect();
+    let expected: Vec<&str> = locals.iter().rev().copied().collect();
     assert_eq!(
-        filtered,
-        expected,
-        "expected reverse lexical lifetime.end order for locals; lexical={lexical_locals:?}; drop_order={drop_order:?}\nllvm={}",
+        released, expected,
+        "expected one release per local, last local first\nllvm={}",
         output.llvm_ir
     );
 }
@@ -1183,7 +1160,7 @@ if map.handle + set.items.handle == 3 { 0 } else { 1 }
 }
 
 #[test]
-fn trait_drop_dispatch_is_lifo_and_skips_moved_sources() {
+fn trait_drop_releases_are_lifo_and_drop_runs_for_the_last_copy() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("trait_drop_lifo_and_moves.aic");
     fs::write(
@@ -1227,101 +1204,55 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
     );
     let lowered = lower_runtime_asserts(&front.ir);
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let lines: Vec<&str> = output.llvm_ir.lines().collect();
+    let probe = "{ i64, i8* }";
 
-    let make_probe_block = output
+    // The returned value is a copy of the local: it takes a reference before
+    // the local gives its own back, so `drop` does not run here.
+    let make_probe = function_block(&output.llvm_ir, "aic_make_probe");
+    let retain = make_probe.find("call void @aic_mem_retain_");
+    let release = make_probe.find("call void @aic_mem_release_");
+    assert!(
+        retain.is_some() && retain < release,
+        "expected a retain before the release in make_probe\nllvm={}",
+        output.llvm_ir
+    );
+
+    let main_block = function_block(&output.llvm_ir, "aic_main");
+    let locals = slots_of_type(main_block, probe);
+    assert_eq!(locals.len(), 3, "llvm={}", output.llvm_ir);
+    let lines: Vec<&str> = main_block.lines().map(str::trim).collect();
+    let released: Vec<&str> = lines
+        .windows(2)
+        .filter(|window| window[1].starts_with("call void @aic_mem_release_"))
+        .filter_map(|window| window[0].split_once(", { i64, i8* }* %"))
+        .map(|(_, slot)| slot)
+        .collect();
+    let expected: Vec<&str> = locals.iter().rev().copied().collect();
+    assert_eq!(
+        released, expected,
+        "expected one release per Probe local, last local first\nllvm={}",
+        output.llvm_ir
+    );
+
+    // `drop` is called from one place, the release of the last copy.
+    assert_eq!(
+        output
+            .llvm_ir
+            .matches("call void @aic_Probe__drop(")
+            .count(),
+        1,
+        "llvm={}",
+        output.llvm_ir
+    );
+    let glue = output
         .llvm_ir
         .split("\ndefine ")
-        .find(|block| block.starts_with("{ i64 } @aic_make_probe("))
-        .expect("make_probe block");
+        .find(|block| block.contains("call void @aic_Probe__drop("))
+        .expect("release function of Probe");
     assert!(
-        !make_probe_block.contains("@aic_Probe__drop("),
-        "moved source in make_probe should not call drop\nllvm={}",
-        output.llvm_ir
-    );
-
-    let main_start = lines
-        .iter()
-        .position(|line| line.starts_with("define i64 @aic_main() {"))
-        .expect("aic_main function");
-    let main_end = lines[main_start + 1..]
-        .iter()
-        .position(|line| line.trim() == "}")
-        .map(|idx| main_start + 1 + idx)
-        .expect("aic_main closing brace");
-    let main_lines = &lines[main_start..=main_end];
-
-    let lexical_locals: Vec<String> = main_lines
-        .iter()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            if !trimmed.contains(" = alloca { i64 }") {
-                return None;
-            }
-            Some(
-                trimmed
-                    .split('=')
-                    .next()
-                    .expect("alloca lhs")
-                    .trim()
-                    .trim_start_matches('%')
-                    .to_string(),
-            )
-        })
-        .collect();
-    assert!(
-        lexical_locals.len() >= 3,
-        "expected at least three Probe locals in main\nllvm={}",
-        output.llvm_ir
-    );
-
-    let mut load_to_alloca: std::collections::BTreeMap<String, String> =
-        std::collections::BTreeMap::new();
-    let mut drop_order: Vec<String> = Vec::new();
-    for line in main_lines {
-        let trimmed = line.trim();
-        if let Some((lhs, tail)) = trimmed.split_once(" = load { i64 }, { i64 }* %") {
-            let src = tail
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches(',')
-                .to_string();
-            load_to_alloca.insert(lhs.trim_start_matches('%').to_string(), src);
-            continue;
-        }
-        if let Some((_, tail)) = trimmed.split_once("@aic_Probe__drop({ i64 } %") {
-            let load_reg = tail
-                .split(')')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .trim_start_matches('%');
-            if let Some(alloca) = load_to_alloca.get(load_reg) {
-                drop_order.push(alloca.clone());
-            }
-        }
-    }
-
-    let filtered: Vec<String> = drop_order
-        .iter()
-        .filter(|name| lexical_locals.iter().any(|local| local == *name))
-        .cloned()
-        .collect();
-    let expected: Vec<String> = lexical_locals.iter().rev().cloned().collect();
-    assert_eq!(
-        filtered,
-        expected,
-        "expected reverse lexical drop order for Probe locals\nlexical={lexical_locals:?}\ndrop_order={drop_order:?}\nllvm={}",
-        output.llvm_ir
-    );
-    assert_eq!(
-        main_lines
-            .iter()
-            .filter(|line| line.contains("@aic_Probe__drop("))
-            .count(),
-        3,
-        "expected exactly three drop calls in main\nllvm={}",
+        glue.starts_with("internal void @aic_mem_release_")
+            && glue.contains("call i64 @aic_rt_is_unique("),
+        "llvm={}",
         output.llvm_ir
     );
 }
@@ -1385,15 +1316,15 @@ match helper() {
         })
         .expect("helper block");
     let drop_idx = helper_block
-        .find("@aic_Probe__drop(")
-        .expect("drop call in helper");
+        .find("call void @aic_mem_release_")
+        .expect("release of the probe in helper");
     let ret_idx = helper_block[drop_idx..]
         .find("ret ")
         .map(|idx| drop_idx + idx)
-        .expect("return after drop");
+        .expect("return after the release");
     assert!(
         drop_idx < ret_idx,
-        "expected drop before `?` return in helper\ndrop_idx={drop_idx}\nret_idx={ret_idx}\nllvm={}",
+        "expected the release before the `?` return in helper\ndrop_idx={drop_idx}\nret_idx={ret_idx}\nllvm={}",
         output.llvm_ir
     );
 }
@@ -2055,25 +1986,25 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_vec_get(i8*, i64, i64, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_push(i8**, i64*, i64*, i64, i8*)"));
+        .contains("declare i64 @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_pop(i8**, i64*, i64*, i64)"));
+        .contains("declare i64 @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_set(i8**, i64*, i64*, i64, i64, i8*)"));
+        .contains("declare i64 @aic_rt_vec_set(i8**, i64*, i64*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*)"));
+        .contains("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64)"));
+        .contains("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64)"));
+        .contains("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64)"));
+        .contains("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_vec_contains(i8*, i64, i64, i64, i64, i8*)"));
@@ -2082,16 +2013,16 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_vec_index_of(i8*, i64, i64, i64, i64, i8*, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64)"));
+        .contains("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)"));
+    assert!(output.llvm_ir.contains(
+        "declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)"
+    ));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*)"));
+        .contains("declare i64 @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare void @aic_rt_vec_clear(i8**, i64*, i64*)"));
+        .contains("declare void @aic_rt_vec_clear(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_fs_metadata(i8*, i64, i64, i64*, i64*, i64*)"));
@@ -2697,9 +2628,8 @@ fn panic_runtime_and_ir_abi_match() {
     ));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw)"));
-    assert!(runtime_c_source().contains(
-        "int64_t aic_rt_conc_tl_set(int64_t handle, const char* value_ptr, int64_t value_size)"
-    ));
+    assert!(runtime_c_source()
+        .contains("int64_t aic_rt_conc_tl_set(int64_t handle, void* block, int64_t value_size)"));
     assert!(runtime_c_source().contains("#include <stdatomic.h>"));
     assert!(runtime_c_source().contains("atomic_fetch_add_explicit(&slot->ref_count"));
     assert!(runtime_c_source().contains("atomic_fetch_sub_explicit(&slot->ref_count"));
@@ -3302,6 +3232,7 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
     assert_eq!(slot_operand(&int, &LType::Int), "i64 %t1");
 
     let layout = LType::Struct(StructLayoutType {
+        drop_cell: false,
         repr: "S".to_string(),
         fields: vec![
             StructFieldType {
@@ -3353,4 +3284,98 @@ fn main() -> Int {
     assert!(main.contains("call i64 @aic_take(i8 0)"), "{main}");
     assert!(!main.contains("void %"), "{main}");
     assert!(!main.contains("alloca void"), "{main}");
+}
+
+#[test]
+fn debug_runtime_detects_misuse_of_counted_blocks() {
+    // The leak-checking runtime must stop at each mistake that generated code
+    // or a runtime function could make with a block, and name it.
+    let cases = [
+        ("aic_rt_retain(p); aic_rt_release(p, NULL); aic_rt_release(p, NULL);", ""),
+        ("aic_rt_retain(literal); aic_rt_release(literal, NULL); aic_rt_release(literal, NULL); aic_rt_release(p, NULL);", ""),
+        ("aic_rt_release(p, NULL); aic_rt_release(p, NULL);", "use_after_free"),
+        ("aic_rt_release(p, NULL); aic_rt_retain(p);", "use_after_free"),
+        ("aic_rt_heap_free(p); aic_rt_heap_free(p);", "double_free"),
+        ("aic_rt_release(p, NULL); p[3] = 'x'; for (int i = 0; i < 9000; ++i) aic_rt_heap_free(aic_rt_heap_alloc(8));", "write_after_free"),
+    ];
+    let dir = tempdir().expect("tempdir");
+    let runtime = dir.path().join("runtime.c");
+    fs::write(&runtime, runtime_c_source()).expect("write runtime");
+    let object = dir.path().join("runtime.o");
+    let clang = |args: &[&str]| {
+        let output = std::process::Command::new("clang")
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .expect("run clang");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    clang(&[
+        "-O0",
+        "-w",
+        "-DAIC_RT_CHECK_LEAKS=1",
+        "-DAIC_RT_TLS_OPENSSL=0",
+        "-c",
+        "runtime.c",
+        "-o",
+        "runtime.o",
+    ]);
+    assert!(object.is_file());
+
+    let mut switch = String::new();
+    for (index, (body, _)) in cases.iter().enumerate() {
+        switch.push_str(&format!("        case {index}: {{ {body} break; }}\n"));
+    }
+    fs::write(
+        dir.path().join("main.c"),
+        format!(
+            r#"#include <stdint.h>
+#include <stdlib.h>
+void* aic_rt_heap_alloc(int64_t size);
+void aic_rt_heap_free(void* ptr);
+void aic_rt_retain(void* ptr);
+void aic_rt_release(void* ptr, void (*contents)(void*));
+static struct {{ int64_t count; int64_t meta; char text[8]; }} constant = {{-1, 0, "text"}};
+int main(int argc, char** argv) {{
+    char* p = aic_rt_heap_alloc(16);
+    char* literal = constant.text;
+    (void)literal;
+    switch (argc > 1 ? atoi(argv[1]) : 0) {{
+{switch}    }}
+    return 0;
+}}
+"#
+        ),
+    )
+    .expect("write harness");
+    let mut link = vec!["-w", "main.c", "runtime.o", "-o", "harness"];
+    if cfg!(windows) {
+        link.extend(["-lws2_32", "-lbcrypt"]);
+    } else {
+        link.extend(["-lm", "-lpthread"]);
+    }
+    clang(&link);
+
+    for (index, (body, expected)) in cases.iter().enumerate() {
+        let output = std::process::Command::new(dir.path().join("harness"))
+            .arg(index.to_string())
+            .output()
+            .expect("run harness");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if expected.is_empty() {
+            assert!(
+                output.status.success() && stderr.is_empty(),
+                "{body}: {stderr}"
+            );
+        } else {
+            assert!(
+                !output.status.success() && stderr.contains(expected),
+                "{body}: expected {expected}, got {stderr}"
+            );
+        }
+    }
 }

@@ -812,6 +812,32 @@ intrinsic fn aic_conc_arc_clone_intrinsic(handle: Int) -> Result[Int, Concurrenc
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_conc_arc_get_intrinsic(handle: Int) -> Result[String, ConcurrencyError] effects { concurrency };
+/// `aic_conc_arc_new_value_intrinsic` in `std.concurrent`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.concurrent` and call `aic_conc_arc_new_value_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+intrinsic fn aic_conc_arc_new_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency };
+/// `aic_conc_arc_get_value_intrinsic` in `std.concurrent`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.concurrent` and call `aic_conc_arc_get_value_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+intrinsic fn aic_conc_arc_get_value_intrinsic[T](handle: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency };
 /// `aic_conc_arc_strong_count_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -1556,16 +1582,7 @@ fn decode_payload_for_mutex[T](
     payload_id: Int,
     hint: Mutex[T],
 ) -> Result[T, ConcurrencyError] effects { concurrency } {
-    match take_payload_string(payload_id) {
-        Ok(payload) => match aic_json_parse_intrinsic(payload) {
-            Ok(parsed) => match aic_json_serde_decode_intrinsic(parsed, none_from_mutex(hint)) {
-                Ok(value) => Ok(value),
-                Err(_) => Err(Closed()),
-            },
-            Err(_) => Err(Closed()),
-        },
-        Err(err) => Err(map_channel_to_concurrency_error(err)),
-    }
+    aic_conc_payload_take_value_intrinsic(payload_id, none_from_mutex(hint))
 }
 
 /// `decode_payload_for_rwlock` in `std.concurrent`.
@@ -1584,16 +1601,7 @@ fn decode_payload_for_rwlock[T](
     payload_id: Int,
     hint: RwLock[T],
 ) -> Result[T, ConcurrencyError] effects { concurrency } {
-    match take_payload_string(payload_id) {
-        Ok(payload) => match aic_json_parse_intrinsic(payload) {
-            Ok(parsed) => match aic_json_serde_decode_intrinsic(parsed, none_from_rwlock(hint)) {
-                Ok(value) => Ok(value),
-                Err(_) => Err(Closed()),
-            },
-            Err(_) => Err(Closed()),
-        },
-        Err(err) => Err(map_channel_to_concurrency_error(err)),
-    }
+    aic_conc_payload_take_value_intrinsic(payload_id, none_from_rwlock(hint))
 }
 
 /// `mutex_decode_error` in `std.concurrent`.
@@ -2830,11 +2838,8 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
-    match json_encode_payload(value) {
-        Ok(payload) => match aic_conc_arc_new_intrinsic(payload) {
-            Ok(handle) => Arc { handle: handle },
-            Err(_) => Arc { handle: 0 },
-        },
+    match aic_conc_arc_new_value_intrinsic(value) {
+        Ok(handle) => Arc { handle: handle },
         Err(_) => Arc { handle: 0 },
     }
 }
@@ -2871,16 +2876,7 @@ fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency } {
-    match aic_conc_arc_get_intrinsic(a.handle) {
-        Ok(payload) => match aic_json_parse_intrinsic(payload) {
-            Ok(parsed) => match aic_json_serde_decode_intrinsic(parsed, none_from_arc(a)) {
-                Ok(value) => Ok(value),
-                Err(_) => Err(Closed()),
-            },
-            Err(_) => Err(Closed()),
-        },
-        Err(err) => Err(err),
-    }
+    aic_conc_arc_get_value_intrinsic(a.handle, none_from_arc(a))
 }
 
 /// `arc_strong_count` in `std.concurrent`.
@@ -3227,13 +3223,13 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } {
-    match json_encode_payload(value) {
-        Ok(payload) => match aic_conc_payload_store_intrinsic(payload) {
-            Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
-                Ok(raw) => Mutex { handle: raw.handle },
-                Err(_) => Mutex { handle: 0 },
+    match aic_conc_payload_store_value_intrinsic(value) {
+        Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
+            Ok(raw) => Mutex { handle: raw.handle },
+            Err(_) => {
+                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+                Mutex { handle: 0 }
             },
-            Err(_) => Mutex { handle: 0 },
         },
         Err(_) => Mutex { handle: 0 },
     }
@@ -3339,27 +3335,25 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
-    let payload_id = match json_encode_payload(g.value) {
-        Ok(payload) => match aic_conc_payload_store_intrinsic(payload) {
-            Ok(id) => id,
-            Err(_) => 0,
-        },
+    let payload_id = match aic_conc_payload_store_value_intrinsic(g.value) {
+        Ok(id) => id,
         Err(_) => 0,
     };
     let is_rwlock_write = match g.guard_kind {
         RwLockWriteGuardKind => true,
         _ => false,
     };
-    if is_rwlock_write {
-        let _unlock = aic_conc_rwlock_write_unlock_intrinsic(
-            IntRwLock { handle: g.handle },
-            payload_id,
-        );
+    let unlocked = if is_rwlock_write {
+        aic_conc_rwlock_write_unlock_intrinsic(IntRwLock { handle: g.handle }, payload_id)
     } else {
-        let _unlock = aic_conc_mutex_unlock_intrinsic(
-            IntMutex { handle: g.handle },
-            payload_id,
-        );
+        aic_conc_mutex_unlock_intrinsic(IntMutex { handle: g.handle }, payload_id)
+    };
+    match unlocked {
+        Ok(_) => (),
+        Err(_) => {
+            // The lock did not take the value over.
+            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+        },
     }
 }
 
@@ -3376,13 +3370,13 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } {
-    match json_encode_payload(value) {
-        Ok(payload) => match aic_conc_payload_store_intrinsic(payload) {
-            Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
-                Ok(raw) => RwLock { handle: raw.handle },
-                Err(_) => RwLock { handle: 0 },
+    match aic_conc_payload_store_value_intrinsic(value) {
+        Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
+            Ok(raw) => RwLock { handle: raw.handle },
+            Err(_) => {
+                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+                RwLock { handle: 0 }
             },
-            Err(_) => RwLock { handle: 0 },
         },
         Err(_) => RwLock { handle: 0 },
     }
@@ -3445,5 +3439,18 @@ fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effec
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    aic_conc_rwlock_close_intrinsic(IntRwLock { handle: rw.handle })
+    let handle = rw.handle;
+    match aic_conc_rwlock_write_lock_intrinsic(IntRwLock { handle: handle }, 0) {
+        Ok(payload_id) => {
+            let closed = aic_conc_rwlock_close_intrinsic(IntRwLock { handle: handle });
+            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+            let _unlocked = aic_conc_rwlock_write_unlock_intrinsic(
+                IntRwLock { handle: handle },
+                0,
+            );
+            closed
+        },
+        // A reader or writer still holds the lock and gives its value up later.
+        Err(_) => aic_conc_rwlock_close_intrinsic(IntRwLock { handle: handle }),
+    }
 }

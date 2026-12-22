@@ -17406,6 +17406,80 @@ int main(void) {
 }
 
 #[test]
+fn exec_object_artifact_with_shared_values_links_without_the_runtime() {
+    // #470: strings, closures and values with `Drop` need reference counting.
+    // The module brings weak definitions for a C program that links only it.
+    let dir = tempdir().expect("tempdir");
+    let src = dir.path().join("shared.aic");
+    let llvm_ir = compile_to_llvm(
+        &src,
+        r#"
+trait Drop[T] { fn drop(self: T) -> (); }
+struct Probe { name: String, id: Int }
+impl Drop[Probe] { fn drop(self: Probe) -> () { let _id = self.id; } }
+
+fn pick(first: Bool) -> String {
+    let a = "first";
+    let b = a;
+    if first { b } else { "second" }
+}
+
+fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
+fn twice(x: Int) -> Int { apply(|n: Int| -> Int { n * 2 }, x) }
+fn keep(p: Probe) -> Probe { p }
+
+fn answer(first: Bool) -> Int {
+    let name = pick(first);
+    let probe = keep(Probe { name: name, id: 20 });
+    let copy = keep(probe);
+    if first { twice(probe.id) + 2 } else { copy.id }
+}
+"#,
+    );
+    let obj = dir.path().join("shared.o");
+    compile_with_clang_artifact(&llvm_ir, &obj, dir.path(), ArtifactKind::Obj)
+        .expect("build object");
+    let harness = dir.path().join("harness_shared.c");
+    fs::write(
+        &harness,
+        r#"#include <stdbool.h>
+#include <stdio.h>
+
+long aic_answer(bool first);
+
+int main(void) {
+    printf("%ld %ld\n", aic_answer(true), aic_answer(false));
+    return 0;
+}
+"#,
+    )
+    .expect("write harness");
+    let exe = dir.path().join("harness_shared");
+    let link = Command::new("clang")
+        .args([&harness, &obj])
+        .arg("-fsanitize=address")
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("link object");
+    assert!(
+        link.status.success(),
+        "link stderr={}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let output = Command::new(&exe).output().expect("run harness");
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref()
+        ),
+        (Some(0), "42 20\n"),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn exec_library_artifacts_report_overflow_panics_without_the_runtime() {
     let dir = tempdir().expect("tempdir");
     let src = dir.path().join("math.aic");
@@ -23310,6 +23384,8 @@ fn assert_discard_output(body: &str, expected: &[&str]) {
 fn exec_let_underscore_drops_a_new_value_at_the_end_of_the_statement() {
     // #519: a value nobody else owns is dropped at once; a value that
     // belongs to a local is left to that local's scope.
+    // #470: a dropped value releases its fields, and `drop` runs for the last
+    // copy: `inner` outlives the holder that had a copy of it.
     assert_discard_output(
         r#"
 fn main() -> Int effects { io } capabilities { io } {
@@ -23340,12 +23416,14 @@ fn main() -> Int effects { io } capabilities { io } {
             "still named",
             "drop holder of inner",
             "drop holder of literal",
+            "drop literal",
             "nested",
             "drop first",
             "between",
             "drop second",
             "end",
             "drop unused",
+            "drop inner",
             "drop named",
         ],
     );
@@ -23414,7 +23492,8 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_for_underscore_discards_each_item_before_the_body() {
     // #519: items an iterator makes are dropped before the body, so leaving
-    // the body early changes nothing; items of a `Vec` stay in the vector.
+    // the body early changes nothing; items of a `Vec` stay in the vector,
+    // which drops them with its last copy (#470).
     assert_discard_output(
         r#"
 struct Source { next_id: Int, end: Int }
@@ -23481,6 +23560,8 @@ fn main() -> Int effects { io } capabilities { io } {
             "drop again",
             "drop again",
             "end",
+            "drop kept0",
+            "drop kept1",
         ],
     );
 }

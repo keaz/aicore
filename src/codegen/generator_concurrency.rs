@@ -1,5 +1,29 @@
 use super::*;
 
+/// The runtime functions of a table that keeps typed values for all threads.
+pub(super) struct ValueTable {
+    /// Stores a copy of plain bytes; used for `()`, which has none.
+    store_bytes: &'static str,
+    /// Stores a box and takes it over.
+    store_block: &'static str,
+    /// Hands out a box that the caller owns.
+    load: &'static str,
+}
+
+/// Values in flight: channel messages and what a mutex or lock protects.
+const PAYLOAD_VALUES: ValueTable = ValueTable {
+    store_bytes: "aic_rt_conc_payload_store",
+    store_block: "aic_rt_conc_payload_store_block",
+    load: "aic_rt_conc_payload_take",
+};
+
+/// Values behind an `Arc` handle.
+const ARC_VALUES: ValueTable = ValueTable {
+    store_bytes: "aic_rt_conc_arc_new",
+    store_block: "aic_rt_conc_arc_new_block",
+    load: "aic_rt_conc_arc_get",
+};
+
 impl<'a> Generator<'a> {
     pub(super) fn gen_concurrency_builtin_call(
         &mut self,
@@ -53,6 +77,8 @@ impl<'a> Generator<'a> {
             "aic_conc_arc_new_intrinsic" => "arc_new",
             "aic_conc_arc_clone_intrinsic" => "arc_clone",
             "aic_conc_arc_get_intrinsic" => "arc_get",
+            "aic_conc_arc_new_value_intrinsic" => "arc_new_value",
+            "aic_conc_arc_get_value_intrinsic" => "arc_get_value",
             "aic_conc_arc_strong_count_intrinsic" => "arc_strong_count",
             "aic_conc_atomic_int_intrinsic" => "atomic_int",
             "aic_conc_atomic_load_intrinsic" => "atomic_load",
@@ -308,7 +334,7 @@ impl<'a> Generator<'a> {
                 Some(self.gen_concurrency_payload_store_call(name, args, span, fctx))
             }
             "payload_store_value" => {
-                Some(self.gen_concurrency_payload_store_value_call(name, args, span, fctx))
+                Some(self.gen_concurrency_store_value_call(name, &PAYLOAD_VALUES, args, span, fctx))
             }
             "payload_take"
                 if self.sig_matches_shape(name, &["Int"], "Result[String, ConcurrencyError]") =>
@@ -316,7 +342,7 @@ impl<'a> Generator<'a> {
                 Some(self.gen_concurrency_payload_take_call(name, args, span, fctx))
             }
             "payload_take_value" => {
-                Some(self.gen_concurrency_payload_take_value_call(name, args, span, fctx))
+                Some(self.gen_concurrency_load_value_call(name, &PAYLOAD_VALUES, args, span, fctx))
             }
             "payload_drop"
                 if self.sig_matches_shape(name, &["Int"], "Result[Bool, ConcurrencyError]") =>
@@ -337,6 +363,12 @@ impl<'a> Generator<'a> {
                 if self.sig_matches_shape(name, &["Int"], "Result[String, ConcurrencyError]") =>
             {
                 Some(self.gen_concurrency_arc_get_call(name, args, span, fctx))
+            }
+            "arc_new_value" => {
+                Some(self.gen_concurrency_store_value_call(name, &ARC_VALUES, args, span, fctx))
+            }
+            "arc_get_value" => {
+                Some(self.gen_concurrency_load_value_call(name, &ARC_VALUES, args, span, fctx))
             }
             "arc_strong_count"
                 if self.sig_matches_shape(name, &["Int"], "Result[Int, ConcurrencyError]") =>
@@ -692,6 +724,36 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
+    /// The entry point of a thread that runs the closure `fn_value`, and its
+    /// argument: a block that holds a deep copy of the closure, because counts
+    /// are not atomic and no block may be reachable from two threads. The
+    /// runtime owns the block. Returns both as `i64` operands.
+    fn gen_thread_entry(
+        &mut self,
+        helper_prefix: &str,
+        fn_value: &Value,
+        fn_layout: &FnLayoutType,
+        fctx: &mut FnCtx,
+    ) -> (String, String) {
+        let copy = self.emit_deep_copy(fn_value, fctx);
+        let block = self.emit_box_alloc(&copy, fctx);
+        let helper_name = format!("{helper_prefix}{}", self.closure_counter);
+        self.closure_counter += 1;
+        self.emit_concurrency_spawn_entry_helper(&helper_name, fn_layout);
+
+        let entry_fn_raw = self.new_temp();
+        fctx.lines.push(format!(
+            "  {entry_fn_raw} = ptrtoint i64 (i8*)* @{helper_name} to i64"
+        ));
+        let entry_env_raw = self.new_temp();
+        fctx.lines
+            .push(format!("  {entry_env_raw} = ptrtoint i8* {block} to i64"));
+        (entry_fn_raw, entry_env_raw)
+    }
+
+    /// `i64 helper(i8* block)`: runs the closure in the block, which the
+    /// runtime releases afterwards, and returns a block with the result (0 for
+    /// `()`), which belongs to the caller.
     pub(super) fn emit_concurrency_spawn_entry_helper(
         &mut self,
         helper_name: &str,
@@ -713,28 +775,23 @@ impl<'a> Generator<'a> {
             lines.push("  call void %fn_typed(i8* %fn_env)".to_string());
             lines.push("  ret i64 0".to_string());
         } else {
+            let ops = self.box_ops_operand(&fn_layout.ret);
+            self.extern_decls
+                .insert("declare i8* @aic_rt_box_alloc(i64, i8*)".to_string());
             lines.push(format!(
-                "  %ret_value = call {} %fn_typed(i8* %fn_env)",
-                ret_ty
+                "  %ret_value = call {ret_ty} %fn_typed(i8* %fn_env)"
             ));
             lines.push(format!(
-                "  %ret_size_ptr = getelementptr inbounds {}, {}* null, i32 1",
-                ret_ty, ret_ty
+                "  %ret_box = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
+                generator_memory::llvm_size_of(&ret_ty)
             ));
             lines.push(format!(
-                "  %ret_size = ptrtoint {}* %ret_size_ptr to i64",
-                ret_ty
-            ));
-            lines.push("  %ret_heap = call i8* @malloc(i64 %ret_size)".to_string());
-            lines.push(format!(
-                "  %ret_heap_typed = bitcast i8* %ret_heap to {}*",
-                ret_ty
+                "  %ret_box_typed = bitcast i8* %ret_box to {ret_ty}*"
             ));
             lines.push(format!(
-                "  store {} %ret_value, {}* %ret_heap_typed",
-                ret_ty, ret_ty
+                "  store {ret_ty} %ret_value, {ret_ty}* %ret_box_typed"
             ));
-            lines.push("  %ret_raw = ptrtoint i8* %ret_heap to i64".to_string());
+            lines.push("  %ret_raw = ptrtoint i8* %ret_box to i64".to_string());
             lines.push("  ret i64 %ret_raw".to_string());
         }
         lines.push("}".to_string());
@@ -778,65 +835,8 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        self.extern_decls
-            .insert("declare i8* @malloc(i64)".to_string());
-
-        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.clone()));
-        let fn_repr = fn_value
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&fn_value.ty));
-        let pair_tmp = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca {}", pair_tmp, fn_pair_ty));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, fn_repr, fn_pair_ty, pair_tmp
-        ));
-        let pair_size_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = getelementptr inbounds {}, {}* null, i32 1",
-            pair_size_ptr, fn_pair_ty, fn_pair_ty
-        ));
-        let pair_size = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint {}* {} to i64",
-            pair_size, fn_pair_ty, pair_size_ptr
-        ));
-        let pair_heap = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i8* @malloc(i64 {})",
-            pair_heap, pair_size
-        ));
-        let pair_heap_typed = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast i8* {} to {}*",
-            pair_heap_typed, pair_heap, fn_pair_ty
-        ));
-        let pair_loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            pair_loaded, fn_pair_ty, fn_pair_ty, pair_tmp
-        ));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, pair_loaded, fn_pair_ty, pair_heap_typed
-        ));
-
-        let helper_name = format!("__aic_spawn_entry_{}", self.closure_counter);
-        self.closure_counter += 1;
-        self.emit_concurrency_spawn_entry_helper(&helper_name, &fn_layout);
-
-        let entry_fn_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i64 (i8*)* @{} to i64",
-            entry_fn_raw, helper_name
-        ));
-        let entry_env_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i8* {} to i64",
-            entry_env_raw, pair_heap
-        ));
+        let (entry_fn_raw, entry_env_raw) =
+            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -903,65 +903,8 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        self.extern_decls
-            .insert("declare i8* @malloc(i64)".to_string());
-
-        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.clone()));
-        let fn_repr = fn_value
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&fn_value.ty));
-        let pair_tmp = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca {}", pair_tmp, fn_pair_ty));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, fn_repr, fn_pair_ty, pair_tmp
-        ));
-        let pair_size_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = getelementptr inbounds {}, {}* null, i32 1",
-            pair_size_ptr, fn_pair_ty, fn_pair_ty
-        ));
-        let pair_size = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint {}* {} to i64",
-            pair_size, fn_pair_ty, pair_size_ptr
-        ));
-        let pair_heap = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i8* @malloc(i64 {})",
-            pair_heap, pair_size
-        ));
-        let pair_heap_typed = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast i8* {} to {}*",
-            pair_heap_typed, pair_heap, fn_pair_ty
-        ));
-        let pair_loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            pair_loaded, fn_pair_ty, fn_pair_ty, pair_tmp
-        ));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, pair_loaded, fn_pair_ty, pair_heap_typed
-        ));
-
-        let helper_name = format!("__aic_spawn_entry_{}", self.closure_counter);
-        self.closure_counter += 1;
-        self.emit_concurrency_spawn_entry_helper(&helper_name, &fn_layout);
-
-        let entry_fn_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i64 (i8*)* @{} to i64",
-            entry_fn_raw, helper_name
-        ));
-        let entry_env_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i8* {} to i64",
-            entry_env_raw, pair_heap
-        ));
+        let (entry_fn_raw, entry_env_raw) =
+            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -1063,65 +1006,8 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        self.extern_decls
-            .insert("declare i8* @malloc(i64)".to_string());
-
-        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.clone()));
-        let fn_repr = fn_value
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&fn_value.ty));
-        let pair_tmp = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca {}", pair_tmp, fn_pair_ty));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, fn_repr, fn_pair_ty, pair_tmp
-        ));
-        let pair_size_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = getelementptr inbounds {}, {}* null, i32 1",
-            pair_size_ptr, fn_pair_ty, fn_pair_ty
-        ));
-        let pair_size = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint {}* {} to i64",
-            pair_size, fn_pair_ty, pair_size_ptr
-        ));
-        let pair_heap = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i8* @malloc(i64 {})",
-            pair_heap, pair_size
-        ));
-        let pair_heap_typed = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast i8* {} to {}*",
-            pair_heap_typed, pair_heap, fn_pair_ty
-        ));
-        let pair_loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            pair_loaded, fn_pair_ty, fn_pair_ty, pair_tmp
-        ));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, pair_loaded, fn_pair_ty, pair_heap_typed
-        ));
-
-        let helper_name = format!("__aic_spawn_entry_{}", self.closure_counter);
-        self.closure_counter += 1;
-        self.emit_concurrency_spawn_entry_helper(&helper_name, &fn_layout);
-
-        let entry_fn_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i64 (i8*)* @{} to i64",
-            entry_fn_raw, helper_name
-        ));
-        let entry_env_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i8* {} to i64",
-            entry_env_raw, pair_heap
-        ));
+        let (entry_fn_raw, entry_env_raw) =
+            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -2847,9 +2733,12 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_payload_store_value_call(
+    /// Stores a deep copy of a value in a runtime table. The copy lives in a box
+    /// that the table owns.
+    pub(super) fn gen_concurrency_store_value_call(
         &mut self,
-        _name: &str,
+        name: &str,
+        table: &ValueTable,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -2857,60 +2746,43 @@ impl<'a> Generator<'a> {
         if args.len() != 1 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "aic_conc_payload_store_value_intrinsic expects one argument",
+                format!("{name} expects one argument"),
                 self.file,
                 span,
             ));
             return None;
         }
         let payload = self.gen_expr(&args[0], fctx)?;
-        let (ptr, len, cap) = if payload.ty == LType::Unit {
-            let zero_byte = self.new_temp();
-            fctx.lines.push(format!("  {} = alloca i8", zero_byte));
-            fctx.lines.push(format!("  store i8 0, i8* {}", zero_byte));
-            (zero_byte, "0".to_string(), "0".to_string())
-        } else {
-            let payload_llvm = llvm_type(&payload.ty);
-            let payload_stack = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = alloca {}", payload_stack, payload_llvm));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                payload_llvm,
-                payload
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&payload.ty)),
-                payload_llvm,
-                payload_stack
-            ));
-            let ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = bitcast {}* {} to i8*",
-                ptr, payload_llvm, payload_stack
-            ));
-            let payload_size_ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = getelementptr inbounds {}, {}* null, i32 1",
-                payload_size_ptr, payload_llvm, payload_llvm
-            ));
-            let payload_size = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = ptrtoint {}* {} to i64",
-                payload_size, payload_llvm, payload_size_ptr
-            ));
-            (ptr, payload_size.clone(), payload_size)
-        };
         let payload_id_slot = self.new_temp();
         fctx.lines
             .push(format!("  {} = alloca i64", payload_id_slot));
         fctx.lines
             .push(format!("  store i64 0, i64* {}", payload_id_slot));
         let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_payload_store(i8* {}, i64 {}, i64 {}, i64* {})",
-            err, ptr, len, cap, payload_id_slot
-        ));
+        if payload.ty == LType::Unit {
+            let zero_byte = self.new_temp();
+            fctx.lines.push(format!("  {} = alloca i8", zero_byte));
+            fctx.lines.push(format!("  store i8 0, i8* {}", zero_byte));
+            fctx.lines.push(format!(
+                "  {} = call i64 @{}(i8* {}, i64 0, i64 0, i64* {})",
+                err, table.store_bytes, zero_byte, payload_id_slot
+            ));
+        } else {
+            let copy = self.emit_deep_copy(&payload, fctx);
+            let block = self.emit_box_alloc(&copy, fctx);
+            self.extern_decls.insert(format!(
+                "declare i64 @{}(i8*, i64, i64*)",
+                table.store_block
+            ));
+            fctx.lines.push(format!(
+                "  {} = call i64 @{}(i8* {}, i64 {}, i64* {})",
+                err,
+                table.store_block,
+                block,
+                generator_memory::llvm_size_of(&llvm_type(&payload.ty)),
+                payload_id_slot
+            ));
+        }
         let payload_id = self.new_temp();
         fctx.lines.push(format!(
             "  {} = load i64, i64* {}",
@@ -2967,9 +2839,12 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_payload_take_value_call(
+    /// Loads a value that `gen_concurrency_store_value_call` stored. The runtime
+    /// hands over a box: the stored one, or a clone when the table keeps it.
+    pub(super) fn gen_concurrency_load_value_call(
         &mut self,
-        _name: &str,
+        name: &str,
+        table: &ValueTable,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -2977,7 +2852,7 @@ impl<'a> Generator<'a> {
         if args.len() != 2 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "aic_conc_payload_take_value_intrinsic expects two arguments",
+                format!("{name} expects two arguments"),
                 self.file,
                 span,
             ));
@@ -2987,7 +2862,7 @@ impl<'a> Generator<'a> {
         if payload_id.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_conc_payload_take_value_intrinsic expects Int",
+                format!("{name} expects Int"),
                 self.file,
                 args[0].span,
             ));
@@ -2997,7 +2872,7 @@ impl<'a> Generator<'a> {
         let LType::Enum(marker_layout) = marker.ty.clone() else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_conc_payload_take_value_intrinsic expects (Int, Option[T])",
+                format!("{name} expects (Int, Option[T])"),
                 self.file,
                 args[1].span,
             ));
@@ -3006,7 +2881,7 @@ impl<'a> Generator<'a> {
         if base_type_name(&marker_layout.repr) != "Option" {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_conc_payload_take_value_intrinsic expects (Int, Option[T])",
+                format!("{name} expects (Int, Option[T])"),
                 self.file,
                 args[1].span,
             ));
@@ -3016,7 +2891,7 @@ impl<'a> Generator<'a> {
         if marker_args.len() != 1 {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_conc_payload_take_value_intrinsic expects (Int, Option[T])",
+                format!("{name} expects (Int, Option[T])"),
                 self.file,
                 args[1].span,
             ));
@@ -3033,8 +2908,9 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_payload_take(i64 {}, i8** {}, i64* {})",
+            "  {} = call i64 @{}(i64 {}, i8** {}, i64* {})",
             err,
+            table.load,
             payload_id.repr.clone().unwrap_or_else(|| "0".to_string()),
             out_ptr_slot,
             out_len_slot
@@ -3154,8 +3030,10 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("  br label %{}", done_label));
 
             fctx.lines.push(format!("{}:", mismatch_label));
+            self.extern_decls
+                .insert("declare void @aic_rt_box_release(i8*)".to_string());
             fctx.lines
-                .push(format!("  call void @aic_rt_heap_free(i8* {})", out_ptr));
+                .push(format!("  call void @aic_rt_box_release(i8* {})", out_ptr));
             fctx.lines
                 .push(format!("  store i64 4, i64* {}", final_err_slot));
             fctx.lines.push(format!("  br label %{}", done_label));
@@ -3980,65 +3858,8 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        self.extern_decls
-            .insert("declare i8* @malloc(i64)".to_string());
-
-        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.clone()));
-        let fn_repr = init_fn
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&init_fn.ty));
-        let pair_tmp = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca {}", pair_tmp, fn_pair_ty));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, fn_repr, fn_pair_ty, pair_tmp
-        ));
-        let pair_size_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = getelementptr inbounds {}, {}* null, i32 1",
-            pair_size_ptr, fn_pair_ty, fn_pair_ty
-        ));
-        let pair_size = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint {}* {} to i64",
-            pair_size, fn_pair_ty, pair_size_ptr
-        ));
-        let pair_heap = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i8* @malloc(i64 {})",
-            pair_heap, pair_size
-        ));
-        let pair_heap_typed = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast i8* {} to {}*",
-            pair_heap_typed, pair_heap, fn_pair_ty
-        ));
-        let pair_loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            pair_loaded, fn_pair_ty, fn_pair_ty, pair_tmp
-        ));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            fn_pair_ty, pair_loaded, fn_pair_ty, pair_heap_typed
-        ));
-
-        let helper_name = format!("__aic_tl_init_entry_{}", self.closure_counter);
-        self.closure_counter += 1;
-        self.emit_concurrency_spawn_entry_helper(&helper_name, &fn_layout);
-
-        let entry_fn_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i64 (i8*)* @{} to i64",
-            entry_fn_raw, helper_name
-        ));
-        let entry_env_raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = ptrtoint i8* {} to i64",
-            entry_env_raw, pair_heap
-        ));
+        let (entry_fn_raw, entry_env_raw) =
+            self.gen_thread_entry("__aic_tl_init_entry_", &init_fn, &fn_layout, fctx);
         let init_ret_ty = fn_layout.ret.as_ref().clone();
         let init_ret_llvm = llvm_type(&init_ret_ty);
         let init_ret_size_ptr = self.new_temp();
@@ -4185,10 +4006,13 @@ impl<'a> Generator<'a> {
                 "  {} = load {}, {}* {}",
                 final_ok, ok_llvm, ok_llvm, ok_stack
             ));
-            Value {
+            // The slot of the thread keeps its own reference.
+            let current = Value {
                 ty: ok_ty,
                 repr: Some(final_ok),
-            }
+            };
+            self.emit_retain(&current, fctx);
+            current
         };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
@@ -4223,36 +4047,9 @@ impl<'a> Generator<'a> {
         let (ptr, size) = if value.ty == LType::Unit {
             ("null".to_string(), "0".to_string())
         } else {
-            let value_llvm = llvm_type(&value.ty);
-            let value_stack = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = alloca {}", value_stack, value_llvm));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                value_llvm,
-                value
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&value.ty)),
-                value_llvm,
-                value_stack
-            ));
-            let ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = bitcast {}* {} to i8*",
-                ptr, value_llvm, value_stack
-            ));
-            let size_ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = getelementptr inbounds {}, {}* null, i32 1",
-                size_ptr, value_llvm, value_llvm
-            ));
-            let size = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = ptrtoint {}* {} to i64",
-                size, value_llvm, size_ptr
-            ));
-            (ptr, size)
+            let block = self.emit_box_alloc(&value, fctx);
+            let size = generator_memory::llvm_size_of(&llvm_type(&value.ty));
+            (block, size)
         };
         let err = self.new_temp();
         fctx.lines.push(format!(
@@ -4278,7 +4075,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -4297,62 +4094,16 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
         let err_payload = self.build_concurrency_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("conc_ok");
-        let err_label = self.new_label("conc_err");
-        let cont_label = self.new_label("conc_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "conc",
+            span,
+            fctx,
+        )
     }
 
     pub(super) fn wrap_channel_result(
@@ -4363,7 +4114,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -4382,61 +4133,15 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
         let err_payload = self.build_channel_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("chan_ok");
-        let err_label = self.new_label("chan_err");
-        let cont_label = self.new_label("chan_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "chan",
+            span,
+            fctx,
+        )
     }
 }

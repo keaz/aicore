@@ -1,15 +1,15 @@
 //! Place assignment: `p.x = v`, `p.a.0 = v`, `v[i] = x`, `v[i].x = y` and
 //! `self.n = v` in `&mut self` methods.
 //!
-//! Values are immutable LLVM aggregates, so an assignment rebuilds the
-//! path from the root: each struct or tuple level is copied with the new
-//! field (`insertvalue`), each `Vec` level is updated with `aic_rt_vec_set`
-//! (which copies the buffer, keeping Vec value semantics), and the new root
-//! is stored back into the binding's slot. For a `&mut self` receiver the
-//! slot is the caller's storage, so the update is visible to the caller.
+//! An assignment walks the path by address and replaces the value it ends
+//! at: a struct or tuple level is a field address, and a `Vec` level is the
+//! address of the element in a buffer that belongs to this value alone
+//! (`aic_rt_vec_element_mut` copies the buffer first when another value
+//! shares it, which keeps `Vec` value semantics). For a `&mut self` receiver
+//! the root is the caller's storage, so the update is visible to the caller.
 //!
 //! Evaluation order: index expressions (already bound to hidden locals by
-//! the IR builder), then the right-hand side, then the store. A rebuilt
+//! the IR builder), then the right-hand side, then the store. A changed
 //! struct whose type declares an invariant is checked again through the
 //! struct's invariant helper, which panics with the contract metadata.
 
@@ -45,32 +45,6 @@ pub(super) fn collect_mutable_receiver_fns(
 const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
 
 impl<'a> Generator<'a> {
-    /// Address passed for a `&mut self` receiver: the caller's storage when
-    /// known, otherwise a fresh slot holding `value` (a temporary receiver,
-    /// whose updates are discarded with it).
-    pub(super) fn receiver_storage(
-        &mut self,
-        storage: Option<&str>,
-        value: &Value,
-        fctx: &mut FnCtx,
-    ) -> String {
-        if let Some(ptr) = storage {
-            return ptr.to_string();
-        }
-        let slot = self.alloc_entry_slot(&value.ty, fctx);
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(&value.ty),
-            value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&value.ty)),
-            llvm_type(&value.ty),
-            slot
-        ));
-        slot
-    }
-
     /// Address of a place expression rooted in a local (`x`, `x.a.b`), with
     /// its type. Returns `None` for any other expression.
     fn place_address(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> Option<(String, LType)> {
@@ -313,31 +287,8 @@ impl<'a> Generator<'a> {
             return;
         }
 
-        let root_reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            root_reg,
-            llvm_type(&local.ty),
-            llvm_type(&local.ty),
-            local.ptr
-        ));
-        let root = Value {
-            ty: local.ty.clone(),
-            repr: Some(root_reg),
-        };
-        let Some(updated) = self.rebuild_place(root, path, value, span, fctx) else {
-            return;
-        };
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(&local.ty),
-            updated
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&local.ty)),
-            llvm_type(&local.ty),
-            local.ptr
-        ));
+        let value = self.own_value(value, fctx);
+        self.assign_at(&local.ptr, &local.ty, path, &value, span, fctx);
     }
 
     /// Current value of the place `local.path`.
@@ -486,77 +437,91 @@ impl<'a> Generator<'a> {
         Some((index, field.ty.clone()))
     }
 
-    /// Returns `current` with the place `path` replaced by `value`.
-    fn rebuild_place(
+    /// Replaces the value at `path` inside the value of type `ty` at `ptr`
+    /// with the owned `value`. Returns `None` after reporting an error.
+    fn assign_at(
         &mut self,
-        current: Value,
+        ptr: &str,
+        ty: &LType,
         path: &[ir::PlaceProjection],
-        value: Value,
+        value: &Value,
         span: crate::span::Span,
         fctx: &mut FnCtx,
-    ) -> Option<Value> {
+    ) -> Option<()> {
         let Some((first, rest)) = path.split_first() else {
-            return Some(value);
+            self.emit_replace(ptr, value, ty, fctx);
+            return Some(());
         };
+        let llvm_ty = llvm_type(ty);
         match first {
             ir::PlaceProjection::Field {
                 name,
                 span: field_span,
             } => {
-                let (index, field_ty) =
-                    self.place_field(&current.ty, name, "place", *field_span)?;
-                let aggregate_ty = llvm_type(&current.ty);
-                let aggregate = current
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&current.ty));
-                let old_field = self.new_temp();
+                let (index, field_ty) = self.place_field(ty, name, "place", *field_span)?;
+                let field_ptr = self.new_temp();
                 fctx.lines.push(format!(
-                    "  {old_field} = extractvalue {aggregate_ty} {aggregate}, {index}"
+                    "  {field_ptr} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"
                 ));
-                let new_field = self.rebuild_place(
-                    Value {
-                        ty: field_ty.clone(),
-                        repr: Some(old_field),
-                    },
-                    rest,
-                    value,
-                    span,
-                    fctx,
-                )?;
-                let rebuilt = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {} = insertvalue {} {}, {} {}, {}",
-                    rebuilt,
-                    aggregate_ty,
-                    aggregate,
-                    llvm_slot_type(&field_ty),
-                    slot_repr(&new_field, &field_ty),
-                    index
-                ));
-                let rebuilt = Value {
-                    ty: current.ty.clone(),
-                    repr: Some(rebuilt),
-                };
-                self.recheck_struct_invariant(rebuilt, span, fctx)
+                self.assign_at(&field_ptr, &field_ty, rest, value, span, fctx)?;
+                self.recheck_struct_invariant(ptr, ty, span, fctx)
             }
             ir::PlaceProjection::Index {
                 binding,
                 span: index_span,
             } => {
                 let index = self.load_place_index(binding, *index_span, fctx)?;
-                let (elem_ty, _, _) =
-                    self.vec_element_info(&current.ty, "index assignment", *index_span)?;
-                let new_elem = if rest.is_empty() {
-                    value
-                } else {
-                    let old_elem =
-                        self.vec_element_or_panic(&current, &index, &elem_ty, *index_span, fctx)?;
-                    self.rebuild_place(old_elem, rest, value, span, fctx)?
-                };
-                self.vec_set_or_panic(&current, &index, &new_elem, &elem_ty, *index_span, fctx)
+                let (elem_ty, _, _) = self.vec_element_info(ty, "index assignment", *index_span)?;
+                let elem_ptr =
+                    self.vec_element_storage(ptr, &llvm_ty, &index, &elem_ty, *index_span, fctx);
+                self.assign_at(&elem_ptr, &elem_ty, rest, value, span, fctx)
             }
         }
+    }
+
+    /// Address of `vec[index]` for a write, where `ptr` points to the `Vec`.
+    /// The `Vec` gets a buffer of its own first when it shares one. Panics
+    /// when the index is out of bounds.
+    fn vec_element_storage(
+        &mut self,
+        ptr: &str,
+        vec_llvm: &str,
+        index: &str,
+        elem_ty: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> String {
+        self.extern_decls.insert(
+            "declare i8* @aic_rt_vec_element_mut(i8**, i64*, i64*, i64, i64, i8*)".to_string(),
+        );
+        let mut words = Vec::with_capacity(3);
+        for field in 0..3 {
+            let word = self.new_temp();
+            fctx.lines.push(format!(
+                "  {word} = getelementptr inbounds {vec_llvm}, {vec_llvm}* {ptr}, i32 0, i32 {field}"
+            ));
+            words.push(word);
+        }
+        let data = self.new_temp();
+        fctx.lines
+            .push(format!("  {data} = bitcast i64* {} to i8**", words[0]));
+        let elem_size = self.vec_elem_size(elem_ty, fctx);
+        let ops = self.elem_ops_operand(elem_ty);
+        let element = self.new_temp();
+        fctx.lines.push(format!(
+            "  {element} = call i8* @aic_rt_vec_element_mut(i8** {data}, i64* {}, i64* {}, i64 {index}, i64 {elem_size}, i8* {ops})",
+            words[1], words[2]
+        ));
+        let address = self.new_temp();
+        fctx.lines
+            .push(format!("  {address} = ptrtoint i8* {element} to i64"));
+        self.panic_unless_in_bounds(&address, span, fctx);
+        let typed = self.new_temp();
+        fctx.lines.push(format!(
+            "  {typed} = bitcast i8* {element} to {}*",
+            llvm_slot_type(elem_ty)
+        ));
+        typed
     }
 
     /// Reads `vec[index]`, panicking when the index is out of bounds.
@@ -597,28 +562,6 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// Returns a copy of `vec` with `vec[index] = value`, panicking when the
-    /// index is out of bounds.
-    fn vec_set_or_panic(
-        &mut self,
-        vec_value: &Value,
-        index: &str,
-        value: &Value,
-        elem_ty: &LType,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        let elem_size = self.vec_elem_size(elem_ty, fctx);
-        let value_ptr = self.value_to_i8_ptr(value, fctx);
-        let (ptr_slot, len_slot, cap_slot) = self.vec_slots_from_value(vec_value, span, fctx)?;
-        let updated = self.new_temp();
-        fctx.lines.push(format!(
-            "  {updated} = call i64 @aic_rt_vec_set(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {index}, i64 {elem_size}, i8* {value_ptr})"
-        ));
-        self.panic_unless_in_bounds(&updated, span, fctx);
-        self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
-    }
-
     /// Branches to a panic when the runtime status `status` is 0.
     fn panic_unless_in_bounds(&mut self, status: &str, span: crate::span::Span, fctx: &mut FnCtx) {
         let ok = self.new_temp();
@@ -638,31 +581,38 @@ impl<'a> Generator<'a> {
         fctx.current_label = ok_label;
     }
 
-    /// Runs the struct's invariant helper on a rebuilt value when the
-    /// struct declares an invariant.
+    /// Runs the invariant helper on the changed struct at `ptr` when its type
+    /// declares an invariant.
     fn recheck_struct_invariant(
         &mut self,
-        value: Value,
+        ptr: &str,
+        ty: &LType,
         span: crate::span::Span,
         fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        let LType::Struct(layout) = &value.ty else {
-            return Some(value);
+    ) -> Option<()> {
+        let LType::Struct(layout) = ty else {
+            return Some(());
         };
         let helper = format!("{INVARIANT_HELPER_PREFIX}{}", base_type_name(&layout.repr));
         if !self.has_callable_name(&helper) {
-            return Some(value);
+            return Some(());
         }
-        let aggregate_ty = llvm_type(&value.ty);
-        let aggregate = value
-            .repr
-            .clone()
-            .unwrap_or_else(|| default_value(&value.ty));
+        let llvm_ty = llvm_type(ty);
+        let current = self.new_temp();
+        fctx.lines
+            .push(format!("  {current} = load {llvm_ty}, {llvm_ty}* {ptr}"));
         let mut fields = Vec::with_capacity(layout.fields.len());
         for (index, field) in layout.fields.iter().enumerate() {
+            if field.ty == LType::Unit {
+                fields.push(Value {
+                    ty: LType::Unit,
+                    repr: None,
+                });
+                continue;
+            }
             let reg = self.new_temp();
             fctx.lines.push(format!(
-                "  {reg} = extractvalue {aggregate_ty} {aggregate}, {index}"
+                "  {reg} = extractvalue {llvm_ty} {current}, {index}"
             ));
             fields.push(Value {
                 ty: field.ty.clone(),
@@ -670,7 +620,12 @@ impl<'a> Generator<'a> {
             });
         }
         // The invariant helper is generated by contract lowering after the
-        // checker ran, so no checker symbol exists for this call.
-        self.gen_named_function_call_with_values(&helper, None, fields, span, fctx)
+        // checker ran, so no checker symbol exists for this call. It returns a
+        // second value with the same fields, which only served the check.
+        let checked =
+            self.gen_named_function_call_with_values(&helper, None, fields, span, fctx)?;
+        let checked = self.own_value(checked, fctx);
+        self.release_without_drop(&checked, fctx);
+        Some(())
     }
 }

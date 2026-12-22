@@ -557,9 +557,9 @@ fn literals_out_of_range_for_builtin_parameters_fail_check() {
 }
 
 /// Lines of `llvm_ir` that use `void` as a value type. LLVM accepts `void`
-/// only as a function result (`define void`, `declare void`, `call void`,
-/// `ret void`, and `void (...)` function types); anywhere else clang rejects
-/// the module after codegen reported no error.
+/// only as a function result (`define void`, `define internal void`,
+/// `declare void`, `call void`, `ret void`, and `void (...)` function types);
+/// anywhere else clang rejects the module after codegen reported no error.
 fn void_value_uses(llvm_ir: &str) -> Vec<String> {
     let mut bad = Vec::new();
     for line in llvm_ir.lines() {
@@ -578,6 +578,7 @@ fn void_value_uses(llvm_ir: &str) -> Vec<String> {
                     .next()
                     .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
             let result_position = before.ends_with("define ")
+                || before.ends_with("define internal ")
                 || before.ends_with("declare ")
                 || before.ends_with("call ")
                 || before.ends_with("ret ")
@@ -607,7 +608,7 @@ fn llvm_ir_for(front: &aicore::driver::FrontendOutput, path: &Path) -> String {
 
 #[test]
 fn void_value_uses_finds_only_value_positions() {
-    let ir = "define void @f(i8 %arg0) {\n  call void @g()\n  %p = bitcast void (i8*)* @h to i8*\n  ret void\n}\ndeclare void @aic_rt_x(i8*)\n";
+    let ir = "define internal void @g() {\n  ret void\n}\ndefine void @f(i8 %arg0) {\n  call void @g()\n  %p = bitcast void (i8*)* @h to i8*\n  ret void\n}\ndeclare void @aic_rt_x(i8*)\n";
     assert!(void_value_uses(ir).is_empty());
     for line in [
         "  %t0 = alloca void",

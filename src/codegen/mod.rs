@@ -36,6 +36,7 @@ mod generator_fs_env;
 mod generator_io;
 mod generator_json_regex;
 mod generator_match;
+mod generator_memory;
 mod generator_net_tls_buffer;
 mod generator_path_proc;
 mod generator_place;
@@ -410,6 +411,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         signatures: &[IntrinsicSignatureShape {
             params: &["Int"],
             ret: "Result[String, ConcurrencyError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_arc_new_value_intrinsic",
+        runtime_symbol: "aic_rt_conc_arc_new",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["T"],
+            ret: "Result[Int, ConcurrencyError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_arc_get_value_intrinsic",
+        runtime_symbol: "aic_rt_conc_arc_get",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Option[T]"],
+            ret: "Result[T, ConcurrencyError]",
         }],
     },
     IntrinsicBindingExpectation {
@@ -2035,6 +2052,10 @@ struct FnLayoutType {
 struct StructLayoutType {
     repr: String,
     fields: Vec<StructFieldType>,
+    /// The type has a `Drop` impl and holds no resource handle: a hidden last
+    /// field points to a counted block shared by the copies of a value, which
+    /// tells the last copy apart (see `generator_memory`).
+    drop_cell: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2047,6 +2068,8 @@ struct StructFieldType {
 struct EnumLayoutType {
     repr: String,
     variants: Vec<EnumVariantType>,
+    /// As in `StructLayoutType`.
+    drop_cell: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2478,11 +2501,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_flags = runtime_compile_flags(runtime);
     let tls_flags = runtime_tls_compile_flags();
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
-    let mut llvm_to_compile = if runtime.check_leaks {
-        instrument_llvm_for_leak_tracking(llvm_ir)
-    } else {
-        llvm_ir.to_string()
-    };
+    let mut llvm_to_compile = llvm_ir.to_string();
     if wasm_target {
         llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
     }
@@ -2491,6 +2510,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             &llvm_to_compile,
             target_is_windows(options.target_triple.as_deref()),
         );
+        llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
     }
 
     fs::write(&ll_path, llvm_to_compile)?;
@@ -2764,10 +2784,6 @@ fn probe_pkg_config_flags(package: &str) -> Option<(Vec<String>, Vec<String>)> {
     Some((cflags, link_flags))
 }
 
-fn instrument_llvm_for_leak_tracking(llvm_ir: &str) -> String {
-    llvm_ir.replace("@malloc(", "@aic_rt_heap_alloc(")
-}
-
 /// Gives an `obj` or `lib` artifact its own weak `aic_rt_panic` when the
 /// module calls it, so that a C program can link the artifact without the
 /// AICore runtime. Integer overflow checks, division guards and bounds
@@ -2889,6 +2905,219 @@ finish:
 }}
 "#
     ));
+    out
+}
+
+/// The runtime functions a module calls for shared values even when it makes
+/// no other use of the runtime, with a weak definition of each. The block
+/// layout is the one of `AicRtBlock` in `runtime/part01.c`: a 16-byte header
+/// before the data, with the reference count first (negative for static data)
+/// and the routines of a type-erased block second.
+const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 6] = [
+    (
+        "void @aic_rt_retain(",
+        r#"define weak void @aic_rt_retain(i8* %ptr) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %done, label %block
+block:
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %static = icmp slt i64 %count, 0
+  br i1 %static, label %done, label %counted
+counted:
+  %next = add i64 %count, 1
+  store i64 %next, i64* %slot
+  br label %done
+done:
+  ret void
+}
+"#,
+    ),
+    (
+        "void @aic_rt_release(",
+        r#"define weak void @aic_rt_release(i8* %ptr, void (i8*)* %contents) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %done, label %block
+block:
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %static = icmp slt i64 %count, 0
+  br i1 %static, label %done, label %counted
+counted:
+  %next = sub i64 %count, 1
+  store i64 %next, i64* %slot
+  %last = icmp eq i64 %next, 0
+  br i1 %last, label %end_of_life, label %done
+end_of_life:
+  %plain = icmp eq void (i8*)* %contents, null
+  br i1 %plain, label %free_block, label %release_contents
+release_contents:
+  call void %contents(i8* %ptr)
+  br label %free_block
+free_block:
+  call void @free(i8* %header)
+  br label %done
+done:
+  ret void
+}
+"#,
+    ),
+    (
+        "i64 @aic_rt_is_unique(",
+        r#"define weak i64 @aic_rt_is_unique(i8* %ptr) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %shared, label %block
+block:
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %one = icmp eq i64 %count, 1
+  %unique = zext i1 %one to i64
+  ret i64 %unique
+shared:
+  ret i64 0
+}
+"#,
+    ),
+    (
+        "i8* @aic_rt_heap_alloc(",
+        r#"define weak i8* @aic_rt_heap_alloc(i64 %size) {
+entry:
+  %total = add i64 %size, 16
+  %header = call i8* @malloc(i64 %total)
+  %none = icmp eq i8* %header, null
+  br i1 %none, label %failed, label %block
+block:
+  %slot = bitcast i8* %header to i64*
+  store i64 1, i64* %slot
+  %meta = getelementptr inbounds i64, i64* %slot, i64 1
+  store i64 0, i64* %meta
+  %ptr = getelementptr inbounds i8, i8* %header, i64 16
+  ret i8* %ptr
+failed:
+  ret i8* null
+}
+"#,
+    ),
+    (
+        "i8* @aic_rt_string_clone(",
+        r#"define weak i8* @aic_rt_string_clone(i8* %data, i64 %len) {
+entry:
+  %none = icmp eq i8* %data, null
+  %negative = icmp slt i64 %len, 0
+  %invalid = or i1 %none, %negative
+  br i1 %invalid, label %failed, label %allocate
+allocate:
+  %size = add i64 %len, 1
+  %copy = call i8* @aic_rt_heap_alloc(i64 %size)
+  %full = icmp eq i8* %copy, null
+  br i1 %full, label %failed, label %next_byte
+next_byte:
+  %at = phi i64 [ 0, %allocate ], [ %after, %copy_byte ]
+  %to = getelementptr inbounds i8, i8* %copy, i64 %at
+  %more = icmp slt i64 %at, %len
+  br i1 %more, label %copy_byte, label %terminate
+copy_byte:
+  %from = getelementptr inbounds i8, i8* %data, i64 %at
+  %byte = load i8, i8* %from
+  store i8 %byte, i8* %to
+  %after = add i64 %at, 1
+  br label %next_byte
+terminate:
+  store i8 0, i8* %to
+  ret i8* %copy
+failed:
+  ret i8* null
+}
+"#,
+    ),
+    (
+        "void @aic_rt_box_release(",
+        r#"define weak void @aic_rt_box_release(i8* %ptr) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %done, label %block
+block:
+  %meta = getelementptr inbounds i8, i8* %ptr, i64 -8
+  %ops_slot = bitcast i8* %meta to void (i8*)***
+  %ops = load void (i8*)**, void (i8*)*** %ops_slot
+  %plain = icmp eq void (i8*)** %ops, null
+  br i1 %plain, label %release_plain, label %release_contents
+release_plain:
+  call void @aic_rt_release(i8* %ptr, void (i8*)* null)
+  br label %done
+release_contents:
+  %contents = load void (i8*)*, void (i8*)** %ops
+  call void @aic_rt_release(i8* %ptr, void (i8*)* %contents)
+  br label %done
+done:
+  ret void
+}
+"#,
+    ),
+];
+
+/// Gives an `obj` or `lib` artifact weak definitions of the reference
+/// counting functions it calls, so that a C program can still link a module
+/// that only passes strings, closures or values with `Drop` around without
+/// the AICore runtime. A linked runtime replaces them (see
+/// `add_library_panic_fallback`).
+fn add_library_memory_fallback(llvm_ir: &str) -> String {
+    let calls = |signature: &str| {
+        let call = format!("call {signature}");
+        llvm_ir.contains(&call)
+    };
+    let mut needed: Vec<bool> = LIBRARY_MEMORY_FALLBACKS
+        .iter()
+        .map(|(signature, _)| calls(signature))
+        .collect();
+    // A copy allocates, and a box is released through the plain release.
+    needed[3] |= needed[4];
+    needed[1] |= needed[5];
+    if !needed.contains(&true) {
+        return llvm_ir.to_string();
+    }
+    let mut out = String::with_capacity(llvm_ir.len() + 4096);
+    for line in llvm_ir.lines() {
+        let declared = line.trim_start().strip_prefix("declare ");
+        let replaced =
+            LIBRARY_MEMORY_FALLBACKS
+                .iter()
+                .zip(&needed)
+                .any(|((signature, _), needed)| {
+                    *needed && declared.is_some_and(|rest| rest.starts_with(signature))
+                });
+        if !replaced {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.push_str(
+        "\n; Weak fallbacks for `obj`/`lib` artifacts linked without the AICore runtime.\n",
+    );
+    // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
+    for (symbol, declaration, used) in [
+        ("malloc", "declare i8* @malloc(i64)\n", needed[3]),
+        ("free", "declare void @free(i8*)\n", needed[1]),
+    ] {
+        let declared = llvm_ir.lines().any(|line| {
+            line.trim_start().starts_with("declare ") && line.contains(&format!(" @{symbol}("))
+        });
+        if used && !declared {
+            out.push_str(declaration);
+        }
+    }
+    for ((_, definition), needed) in LIBRARY_MEMORY_FALLBACKS.iter().zip(&needed) {
+        if *needed {
+            out.push('\n');
+            out.push_str(definition);
+        }
+    }
     out
 }
 
@@ -3703,6 +3932,12 @@ struct Generator<'a> {
     /// For each generic function, the parameters whose declared type is a
     /// numeric primitive (`index: Int`), which every instance shares.
     generic_fn_numeric_params: BTreeMap<ir::SymbolId, Vec<Option<LType>>>,
+    /// Retain, release and deep-copy functions, by kind and type.
+    memory_glue_fns: BTreeMap<(generator_memory::GlueKind, String), String>,
+    /// Element and box operation records the runtime calls back through.
+    memory_ops_globals: BTreeMap<String, String>,
+    /// Expressions known to contain (or not) an assignment to a local.
+    assigning_exprs: BTreeMap<ir::NodeId, bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -3726,7 +3961,6 @@ struct FnCtx {
     current_fn_llvm_name: String,
     current_fn_sig: FnSig,
     tail_return_mode: bool,
-    suppress_lifetime_end: bool,
     async_poll_ctx: Option<AsyncPollCtx>,
     // Parameters whose `requires` clause proves them safe as divisors.
     divisor_facts: BTreeMap<String, DivisorFact>,
@@ -3737,12 +3971,15 @@ struct FnCtx {
     local_ranges: BTreeMap<String, overflow_facts::Range>,
     // The `let _ = expr;` whose initializer is being generated.
     discard: Option<DiscardCtx>,
+    mem: generator_memory::MemCtx,
 }
 
 #[derive(Debug, Clone)]
 struct AsyncFramePlan {
-    frame_ty: LType,
     frame_llvm: String,
+    /// Type and index of the frame field that holds the temporaries.
+    spill_llvm: String,
+    spill_index: usize,
     state_index: usize,
     await_storage_index: usize,
     param_indices: Vec<usize>,
@@ -3778,6 +4015,13 @@ struct AsyncPollCtx {
     dispatch_placeholder: String,
     completed_label: String,
     invalid_label: String,
+    /// The frame's storage for temporaries: its LLVM type, a pointer to it,
+    /// and the types of its slots so far.
+    spill_llvm: String,
+    spill_ptr: String,
+    spill_types: Vec<LType>,
+    /// Slot that tells whether the frame still owns the resource of a local.
+    live_flags: BTreeMap<ir::SymbolId, usize>,
 }
 
 struct CallSigOverrideGuard {
@@ -3828,6 +4072,11 @@ struct LoopFrame {
 struct DropScope {
     lexical_order: Vec<ir::SymbolId>,
     locals: BTreeMap<ir::SymbolId, DropSlot>,
+    /// Slots whose counted blocks the scope releases and whose resources
+    /// belong to someone else: parameters, captures and pattern bindings.
+    bindings: Vec<DropSlot>,
+    /// Owned temporaries.
+    temps: Vec<generator_memory::TempSlot>,
 }
 
 #[derive(Debug, Clone)]
@@ -3835,6 +4084,40 @@ struct DropSlot {
     ty: LType,
     ptr: String,
     skip_resource_cleanup: bool,
+}
+
+/// A local that a `let` statement creates.
+#[derive(Debug, Clone)]
+struct LetBinding {
+    symbol: ir::SymbolId,
+    name: String,
+    local: Local,
+    slot: DropSlot,
+}
+
+impl LetBinding {
+    fn new(
+        symbol: ir::SymbolId,
+        name: &str,
+        ty: LType,
+        ptr: String,
+        skip_resource_cleanup: bool,
+    ) -> Self {
+        LetBinding {
+            symbol,
+            name: name.to_string(),
+            local: Local {
+                symbol: Some(symbol),
+                ty: ty.clone(),
+                ptr: ptr.clone(),
+            },
+            slot: DropSlot {
+                ty,
+                ptr,
+                skip_resource_cleanup,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4614,14 +4897,17 @@ fn llvm_type(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8*, i8* }".to_string(),
         LType::Async(_) => "{ i8*, i8*, i8* }".to_string(),
         LType::Struct(layout) => {
-            if layout.fields.is_empty() {
+            let mut fields = layout
+                .fields
+                .iter()
+                .map(|field| llvm_slot_type(&field.ty))
+                .collect::<Vec<_>>();
+            if layout.drop_cell {
+                fields.push("i8*".to_string());
+            }
+            if fields.is_empty() {
                 "{}".to_string()
             } else {
-                let fields = layout
-                    .fields
-                    .iter()
-                    .map(|field| llvm_slot_type(&field.ty))
-                    .collect::<Vec<_>>();
                 format!("{{ {} }}", fields.join(", "))
             }
         }
@@ -4633,6 +4919,9 @@ fn llvm_type(ty: &LType) -> String {
                     Some(payload) => llvm_slot_type(payload),
                     None => "i8".to_string(),
                 });
+            }
+            if layout.drop_cell {
+                parts.push("i8*".to_string());
             }
             format!("{{ {} }}", parts.join(", "))
         }
@@ -4701,20 +4990,23 @@ fn default_value(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8* null, i8* null }".to_string(),
         LType::Async(_) => "{ i8* null, i8* null, i8* null }".to_string(),
         LType::Struct(layout) => {
-            if layout.fields.is_empty() {
+            let mut fields = layout
+                .fields
+                .iter()
+                .map(|field| {
+                    format!(
+                        "{} {}",
+                        llvm_slot_type(&field.ty),
+                        slot_default_value(&field.ty)
+                    )
+                })
+                .collect::<Vec<_>>();
+            if layout.drop_cell {
+                fields.push("i8* null".to_string());
+            }
+            if fields.is_empty() {
                 "{}".to_string()
             } else {
-                let fields = layout
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        format!(
-                            "{} {}",
-                            llvm_slot_type(&field.ty),
-                            slot_default_value(&field.ty)
-                        )
-                    })
-                    .collect::<Vec<_>>();
                 format!("{{ {} }}", fields.join(", "))
             }
         }
@@ -4736,13 +5028,12 @@ fn default_value(ty: &LType) -> String {
                     None => fields.push("i8 0".to_string()),
                 }
             }
+            if layout.drop_cell {
+                fields.push("i8* null".to_string());
+            }
             format!("{{ {} }}", fields.join(", "))
         }
     }
-}
-
-fn type_has_runtime_drop(ty: &LType) -> bool {
-    matches!(ty, LType::String | LType::Struct(_) | LType::Enum(_))
 }
 
 fn resource_drop_action_for_type(ty: &LType) -> Option<ResourceDropAction> {

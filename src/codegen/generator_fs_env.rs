@@ -1407,7 +1407,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -1426,62 +1426,16 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
         let err_payload = self.build_fs_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("fs_ok");
-        let err_label = self.new_label("fs_err");
-        let cont_label = self.new_label("fs_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "fs",
+            span,
+            fctx,
+        )
     }
 
     pub(super) fn gen_env_builtin_call(
@@ -2116,7 +2070,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -2135,61 +2089,15 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
         let err_payload = self.build_env_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("env_ok");
-        let err_label = self.new_label("env_err");
-        let cont_label = self.new_label("env_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "env",
+            span,
+            fctx,
+        )
     }
 }

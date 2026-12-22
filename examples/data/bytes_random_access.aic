@@ -64,7 +64,11 @@ fn main() -> Int effects { io } capabilities { io } {
     let pos_ok = bool_to_int(buf_position(buf) == 0);
     let size_ok = bool_to_int(buf_size(buf) == 4);
     let sub_ok = match buf_slice(buf, 1, 2) {
-        Ok(sub) => bool_to_int(bytes.compare_bytes(buffer_to_bytes(sub), bytes.from_string("BC")) == 0),
+        Ok(sub) => {
+            let same = bytes.compare_bytes(buffer_to_bytes(sub), bytes.from_string("BC")) == 0;
+            let _closed = buf_close(sub);
+            bool_to_int(same)
+        },
         Err(_) => 0,
     };
 

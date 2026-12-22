@@ -1,5 +1,15 @@
 use super::*;
 
+/// The value that a struct or enum builder fills slot by slot. A drop cell that
+/// no caller attaches must be null, so that nothing runs `drop`.
+fn unfilled_layout_repr(has_drop_cell: bool) -> &'static str {
+    if has_drop_cell {
+        "zeroinitializer"
+    } else {
+        "undef"
+    }
+}
+
 impl<'a> Generator<'a> {
     /// Lowers a std.json call by its builtin `name`. `symbol` is the
     /// checker's resolution of the call.
@@ -285,6 +295,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -346,6 +357,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -408,6 +420,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -465,6 +478,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -511,6 +525,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -738,6 +753,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
+                    drop_cell: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -910,119 +926,17 @@ impl<'a> Generator<'a> {
         let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
             return None;
         };
-        let LType::Enum(option_layout) = ok_ty.clone() else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "object_get expects Result[Option[JsonValue], JsonError] return type",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        if base_type_name(&option_layout.repr) != "Option" {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "object_get expects Option payload",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let Some(none_index) = option_layout
-            .variants
-            .iter()
-            .position(|variant| variant.name == "None")
-        else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "Option payload missing None variant",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        let Some(some_index) = option_layout
-            .variants
-            .iter()
-            .position(|variant| variant.name == "Some")
-        else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "Option payload missing Some variant",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        let Some(some_payload_ty) = option_layout.variants[some_index].payload.clone() else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "Option Some variant missing payload type",
-                self.file,
-                span,
-            ));
-            return None;
-        };
+        let (_, some_payload_ty, _, _) = self.option_layout_parts(&ok_ty, span)?;
         let raw_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let kind_ty = self.json_value_layout(&some_payload_ty, span)?.3;
         let kind_value = self.build_json_kind_from_code(&kind_ty, &out_kind, span, fctx)?;
         let json_payload =
             self.build_json_value_struct(&some_payload_ty, raw_value, kind_value, span, fctx)?;
-
-        let none_value = self.build_enum_variant(&option_layout, none_index, None, span, fctx)?;
-        let some_value =
-            self.build_enum_variant(&option_layout, some_index, Some(json_payload), span, fctx)?;
-        let option_slot = self.alloc_entry_slot(&ok_ty, fctx);
         let is_found = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp ne i64 {}, 0", is_found, out_found));
-        let some_label = self.new_label("json_opt_some");
-        let none_label = self.new_label("json_opt_none");
-        let cont_label = self.new_label("json_opt_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_found, some_label, none_label
-        ));
-
-        fctx.lines.push(format!("{}:", some_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(&ok_ty),
-            some_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&ok_ty)),
-            llvm_type(&ok_ty),
-            option_slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", none_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(&ok_ty),
-            none_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&ok_ty)),
-            llvm_type(&ok_ty),
-            option_slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let ok_payload_reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            ok_payload_reg,
-            llvm_type(&ok_ty),
-            llvm_type(&ok_ty),
-            option_slot
-        ));
-        let ok_payload = Value {
-            ty: ok_ty,
-            repr: Some(ok_payload_reg),
-        };
+        let ok_payload =
+            self.wrap_option_with_condition(&ok_ty, json_payload, &is_found, span, fctx)?;
         self.wrap_json_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
@@ -1069,7 +983,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -1087,62 +1001,17 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
+
         let err_payload = self.build_json_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("json_ok");
-        let err_label = self.new_label("json_err");
-        let cont_label = self.new_label("json_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "json",
+            span,
+            fctx,
+        )
     }
 
     pub(super) fn json_value_layout(
@@ -1351,7 +1220,9 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        // The encoders return text that belongs to temporaries of this call.
         let encoded = self.json_encode_value(&input, span, fctx)?;
+        self.emit_retain(&encoded.value, fctx);
         self.wrap_json_result(&call_sig.ret, encoded.value, &encoded.err_code, span, fctx)
     }
 
@@ -1417,7 +1288,48 @@ impl<'a> Generator<'a> {
             return None;
         }
         let decoded = self.json_decode_value(&target_ty, &input, span, fctx)?;
-        self.wrap_json_result(&call_sig.ret, decoded.value, &decoded.err_code, span, fctx)
+        let value = self.own_decoded_value(&decoded, fctx);
+        self.wrap_json_result(&call_sig.ret, value, &decoded.err_code, span, fctx)
+    }
+
+    /// The owned form of a decoded value, whose parts belong to temporaries.
+    /// Values of `Drop` types get their drop cells here, and only when decoding
+    /// succeeded: `drop` never runs for a value the program did not receive.
+    fn own_decoded_value(&mut self, decoded: &ValueWithErr, fctx: &mut FnCtx) -> Value {
+        let ty = decoded.value.ty.clone();
+        if !self.type_has_drop_cell(&ty) {
+            self.emit_retain(&decoded.value, fctx);
+            return decoded.value.clone();
+        }
+        let llvm_ty = llvm_type(&ty);
+        let slot = self.alloc_entry_slot(&ty, fctx);
+        fctx.lines.push(format!(
+            "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+            default_value(&ty)
+        ));
+        let ok = self.new_temp();
+        fctx.lines
+            .push(format!("  {ok} = icmp eq i64 {}, 0", decoded.err_code));
+        let copy_label = self.new_label("json_decoded_own");
+        let cont_label = self.new_label("json_decoded_cont");
+        fctx.lines.push(format!(
+            "  br i1 {ok}, label %{copy_label}, label %{cont_label}"
+        ));
+        fctx.lines.push(format!("{copy_label}:"));
+        let copy = self.emit_owned_deep_copy(&decoded.value, fctx);
+        fctx.lines.push(format!(
+            "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+            copy.repr.clone().unwrap_or_else(|| default_value(&ty))
+        ));
+        fctx.lines.push(format!("  br label %{cont_label}"));
+        fctx.lines.push(format!("{cont_label}:"));
+        let value = self.new_temp();
+        fctx.lines
+            .push(format!("  {value} = load {llvm_ty}, {llvm_ty}* {slot}"));
+        Value {
+            ty,
+            repr: Some(value),
+        }
     }
 
     pub(super) fn gen_json_derive_schema_call(
@@ -1582,6 +1494,15 @@ impl<'a> Generator<'a> {
                 self.diagnostics.push(Diagnostic::error(
                     "E5036",
                     "JSON encoding of Async values is not supported",
+                    self.file,
+                    span,
+                ));
+                None
+            }
+            LType::Struct(_) if generator_memory::is_vec_type(&value.ty) => {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5036",
+                    "JSON encoding of Vec values is not supported",
                     self.file,
                     span,
                 ));
@@ -1900,6 +1821,15 @@ impl<'a> Generator<'a> {
                 self.diagnostics.push(Diagnostic::error(
                     "E5036",
                     "JSON decoding into Async values is not supported",
+                    self.file,
+                    span,
+                ));
+                None
+            }
+            LType::Struct(_) if generator_memory::is_vec_type(target_ty) => {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5036",
+                    "JSON decoding into Vec values is not supported",
                     self.file,
                     span,
                 ));
@@ -2457,6 +2387,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "2", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2505,6 +2436,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "2", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2552,6 +2484,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "1", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2594,6 +2527,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "3", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2625,6 +2559,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "0", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2656,6 +2591,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, "5", span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2710,6 +2646,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&object.ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, &out_kind, span, fctx)?;
         let json = self.build_json_value_struct(&object.ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(ValueWithErr {
             value: json,
             err_code,
@@ -2765,6 +2702,7 @@ impl<'a> Generator<'a> {
         let kind_ty = self.json_value_layout(&json_ty, span)?.3;
         let kind = self.build_json_kind_from_code(&kind_ty, &out_kind, span, fctx)?;
         let json = self.build_json_value_struct(&json_ty, raw, kind, span, fctx)?;
+        let json = self.temp_value(json, fctx);
         Some(JsonObjectGetValue {
             value: json,
             found,
@@ -3045,6 +2983,7 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", out_len, out_len_slot));
         let decoded = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
+        let decoded = self.temp_value(decoded, fctx);
         Some(ValueWithErr {
             value: decoded,
             err_code,
@@ -3302,6 +3241,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        // The `Regex` keeps the pattern text.
+        let pattern = self.own_value(pattern, fctx);
         let ok_payload = self.build_struct_value(&ok_layout, &[pattern, flags], span, fctx)?;
         self.wrap_regex_result(&result_ty, ok_payload, &err, span, fctx)
     }
@@ -3761,7 +3702,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
+        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
             self.result_layout_parts(result_ty, span)
         else {
             return None;
@@ -3780,62 +3721,16 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let ok_value = self.build_enum_variant(&layout, ok_index, Some(ok_payload), span, fctx)?;
         let err_payload = self.build_regex_error_from_code(&err_ty, err_code, span, fctx)?;
-        let err_value =
-            self.build_enum_variant(&layout, err_index, Some(err_payload), span, fctx)?;
-
-        let slot = self.alloc_entry_slot(result_ty, fctx);
-        let is_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", is_ok, err_code));
-        let ok_label = self.new_label("regex_ok");
-        let err_label = self.new_label("regex_err");
-        let cont_label = self.new_label("regex_cont");
-        fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            is_ok, ok_label, err_label
-        ));
-
-        fctx.lines.push(format!("{}:", ok_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            ok_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", err_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(result_ty),
-            err_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(result_ty)),
-            llvm_type(result_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(result_ty),
-            llvm_type(result_ty),
-            slot
-        ));
-        Some(Value {
-            ty: result_ty.clone(),
-            repr: Some(reg),
-        })
+        self.select_result(
+            result_ty,
+            (ok_index, ok_payload),
+            (err_index, err_payload),
+            err_code,
+            "regex",
+            span,
+            fctx,
+        )
     }
 
     pub(super) fn result_layout_parts(
@@ -3942,9 +3837,10 @@ impl<'a> Generator<'a> {
         let ty = LType::Enum(layout.clone());
         let mut acc = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = insertvalue {} undef, i32 {}, 0",
+            "  {} = insertvalue {} {}, i32 {}, 0",
             acc,
             llvm_type(&ty),
+            unfilled_layout_repr(layout.drop_cell),
             variant_index
         ));
         for (idx, variant) in layout.variants.iter().enumerate() {
@@ -4047,7 +3943,7 @@ impl<'a> Generator<'a> {
             });
         }
 
-        let mut acc = "undef".to_string();
+        let mut acc = unfilled_layout_repr(layout.drop_cell).to_string();
         for (idx, (field, value)) in layout.fields.iter().zip(field_values.iter()).enumerate() {
             let rendered = if value.ty == field.ty {
                 slot_repr(value, &field.ty)

@@ -1658,9 +1658,10 @@ impl<'a> Checker<'a> {
 
     /// `std.json` serialization (`encode`, `decode_with`, `schema` and the
     /// serde intrinsics behind them) has no JSON form for function values,
-    /// `dyn` trait objects or `Async` values. Follows each generic call chain
-    /// from those intrinsics to the call site that fixes the type, and
-    /// reports a type that contains one of them in its layout (E1319).
+    /// `dyn` trait objects, `Async` values or `Vec` (a pointer to a buffer).
+    /// Follows each generic call chain from those intrinsics to the call site
+    /// that fixes the type, and reports a type that contains one of them in
+    /// its layout (E1319).
     fn check_generic_json_bindings(&mut self) {
         const SERDE_INTRINSICS: [&str; 3] = [
             "aic_json_serde_encode_intrinsic",
@@ -1758,7 +1759,7 @@ impl<'a> Checker<'a> {
                         site.span,
                     )
                     .with_help(
-                        "function values, dyn trait objects and Async values cannot be encoded or decoded; serialize plain data instead",
+                        "function values, dyn trait objects, Async values and vectors cannot be encoded or decoded; serialize plain data instead",
                     ),
                 );
             }
@@ -1766,7 +1767,7 @@ impl<'a> Checker<'a> {
         self.generic_call_sites = sites;
     }
 
-    /// The first function, `dyn` or `Async` type in the JSON layout of `ty`
+    /// The first function, `dyn`, `Async` or `Vec` type in the JSON layout of `ty`
     /// (struct fields, enum payloads, tuple elements, borrowed values), the
     /// way code generation walks it. Type parameters in `type_params` are
     /// collected into `reached` instead.
@@ -1787,7 +1788,11 @@ impl<'a> Checker<'a> {
         }
         let base = base_type_name(&ty).to_string();
         let args = extract_generic_args(&ty).unwrap_or_default();
-        if base == "Fn" || base == "Async" || parse_dyn_trait_name(&base).is_some() {
+        if base == "Fn"
+            || base == "Async"
+            || matches!(base.as_str(), "Vec" | "std.vec.Vec")
+            || parse_dyn_trait_name(&base).is_some()
+        {
             return Some(ty);
         }
         let mut first = None;

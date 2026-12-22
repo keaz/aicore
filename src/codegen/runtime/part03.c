@@ -3220,6 +3220,8 @@ int64_t aic_rt_proc_run(
     int64_t* out_stderr_len
 ) {
     (void)command_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run", 2);
     char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
@@ -3253,6 +3255,8 @@ int64_t aic_rt_proc_pipe(
 ) {
     (void)left_cap;
     (void)right_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("pipe", 2);
     char* left = aic_rt_fs_copy_slice(left_ptr, left_len);
     char* right = aic_rt_fs_copy_slice(right_ptr, right_len);
@@ -3307,6 +3311,8 @@ int64_t aic_rt_proc_run_with(
     (void)stdin_cap;
     (void)cwd_cap;
     (void)env_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run_with", 2);
     char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
     char* stdin_text = aic_rt_fs_copy_slice(stdin_ptr, stdin_len);
@@ -3360,6 +3366,8 @@ int64_t aic_rt_proc_run_timeout(
     int64_t* out_stderr_len
 ) {
     (void)command_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run_timeout", 2);
     char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
@@ -3394,6 +3402,8 @@ int64_t aic_rt_proc_pipe_chain(
     int64_t* out_stderr_len
 ) {
     (void)stages_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("pipe_chain", 2);
     if (stages_len <= 0 || stages_ptr == NULL) {
         return 3;
@@ -3534,6 +3544,9 @@ typedef struct {
     int64_t parent;
 } AicConcScopeSlot;
 
+/* `ptr` is a counted block. For a channel value it is a box (see
+ * aic_rt_box_alloc) that owns a deep copy of the value; for the text of a mutex
+ * or a byte channel it holds the bytes. aic_rt_box_release frees both. */
 typedef struct {
     int active;
     char* ptr;
@@ -3542,6 +3555,7 @@ typedef struct {
 
 typedef struct {
     int active;
+    uint32_t use; /* see aic_rt_handle_make */
     _Atomic int64_t ref_count;
     char* payload_ptr;
     int64_t payload_len;
@@ -3565,8 +3579,9 @@ typedef struct {
     pthread_key_t key;
 } AicConcThreadLocalSlot;
 
+/* `block` is a box that owns the value, NULL for `()`. */
 typedef struct {
-    unsigned char* bytes;
+    void* block;
 } AicConcThreadLocalValue;
 
 static AicConcTaskSlot aic_rt_conc_tasks[AIC_RT_CONC_TASK_CAP];
@@ -3955,72 +3970,64 @@ static void aic_rt_conc_tl_value_destroy(void* raw_value) {
     if (value == NULL) {
         return;
     }
-    free(value->bytes);
-    value->bytes = NULL;
+    aic_rt_box_release(value->block);
+    value->block = NULL;
     free(value);
 }
 
+/* Takes ownership of `block`. */
 static int64_t aic_rt_conc_tl_set_current(
     AicConcThreadLocalSlot* slot,
-    const unsigned char* value_ptr,
+    void* block,
     int64_t value_size
 ) {
-    if (slot == NULL || value_size < 0 || value_size != slot->value_size) {
-        return 4;
-    }
-    if (value_size > 0 && value_ptr == NULL) {
+    if (slot == NULL || value_size != slot->value_size || (value_size > 0 && block == NULL)) {
+        aic_rt_box_release(block);
         return 4;
     }
 
     AicConcThreadLocalValue* next =
         (AicConcThreadLocalValue*)malloc(sizeof(AicConcThreadLocalValue));
     if (next == NULL) {
+        aic_rt_box_release(block);
         return 7;
     }
-    next->bytes = NULL;
-    if (value_size > 0) {
-        size_t size = (size_t)value_size;
-        unsigned char* copy = (unsigned char*)malloc(size);
-        if (copy == NULL) {
-            free(next);
-            return 7;
-        }
-        memcpy(copy, value_ptr, size);
-        next->bytes = copy;
-    }
+    next->block = block;
 
     AicConcThreadLocalValue* previous =
         (AicConcThreadLocalValue*)pthread_getspecific(slot->key);
     int set_rc = pthread_setspecific(slot->key, next);
     if (set_rc != 0) {
-        free(next->bytes);
-        free(next);
+        aic_rt_conc_tl_value_destroy(next);
         return aic_rt_conc_map_errno(set_rc);
     }
-    if (previous != NULL) {
-        aic_rt_conc_tl_value_destroy(previous);
-    }
+    aic_rt_conc_tl_value_destroy(previous);
     return 0;
 }
 
+/* Every thread runs its own deep copy of the initializer, so that the counts
+ * of what it captured are never shared between threads. */
 static int64_t aic_rt_conc_tl_init_current(AicConcThreadLocalSlot* slot) {
     if (slot == NULL || slot->init_fn == NULL) {
         return 4;
     }
-    int64_t init_raw = slot->init_fn(slot->init_env);
-    if (slot->value_size == 0) {
-        if (init_raw != 0) {
-            free((void*)(intptr_t)init_raw);
-        }
-        return aic_rt_conc_tl_set_current(slot, NULL, 0);
-    }
-    if (init_raw == 0) {
+    void* init_env = aic_rt_box_clone(slot->init_env);
+    if (init_env == NULL && slot->init_env != NULL) {
         return 7;
     }
-    unsigned char* init_value = (unsigned char*)(intptr_t)init_raw;
-    int64_t rc = aic_rt_conc_tl_set_current(slot, init_value, slot->value_size);
-    free(init_value);
-    return rc;
+    void* value = (void*)(intptr_t)slot->init_fn(init_env);
+    aic_rt_box_release(init_env);
+    if (slot->value_size > 0 && value == NULL) {
+        return 7;
+    }
+    return aic_rt_conc_tl_set_current(slot, value, slot->value_size);
+}
+
+/* A copy of a stored block that shares nothing with it: the clone of a box, or
+ * the bytes of a block that holds text. */
+static void* aic_rt_conc_block_clone(const void* block, int64_t len) {
+    void* copy = aic_rt_box_clone(block);
+    return copy != NULL ? copy : (void*)aic_rt_string_clone((const char*)block, len);
 }
 
 static int64_t aic_rt_conc_payload_clone_internal(int64_t payload_id, int64_t* out_payload_id) {
@@ -4054,16 +4061,11 @@ static int64_t aic_rt_conc_payload_clone_internal(int64_t payload_id, int64_t* o
         return 7;
     }
 
-    size_t size = (size_t)src->len;
-    char* copy = (char*)malloc(size + 1UL);
+    char* copy = (char*)aic_rt_conc_block_clone(src->ptr, src->len);
     if (copy == NULL) {
         pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
         return 7;
     }
-    if (size > 0) {
-        memcpy(copy, src->ptr, size);
-    }
-    copy[size] = '\0';
 
     aic_rt_conc_payloads[slot_index].active = 1;
     aic_rt_conc_payloads[slot_index].ptr = copy;
@@ -4128,7 +4130,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
             slot->finished = 1;
             pthread_cond_broadcast(&slot->cond);
             pthread_mutex_unlock(&slot->mutex);
-            free(entry_env);
+            aic_rt_box_release(entry_env);
             return NULL;
         }
         AicConcEntryFn entry_fn = slot->entry_fn;
@@ -4137,7 +4139,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
         pthread_mutex_unlock(&slot->mutex);
 
         if (entry_fn == NULL) {
-            free(entry_env);
+            aic_rt_box_release(entry_env);
             pthread_mutex_lock(&slot->mutex);
             slot->panic = 1;
             slot->finished = 1;
@@ -4147,10 +4149,11 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
         }
 
         int64_t result = entry_fn(entry_env);
-        free(entry_env);
+        aic_rt_box_release(entry_env);
         pthread_mutex_lock(&slot->mutex);
         if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
             slot->cancelled = 1;
+            aic_rt_box_release((void*)(intptr_t)result);
         } else {
             slot->result = result;
         }
@@ -4262,7 +4265,7 @@ int64_t aic_rt_conc_spawn(int64_t value, int64_t delay_ms, int64_t* out_handle) 
     return aic_rt_conc_spawn_with_scope(value, delay_ms, 0, out_handle);
 }
 
-static int64_t aic_rt_conc_spawn_fn_with_scope(
+static int64_t aic_rt_conc_start_thread(
     int64_t entry_fn,
     int64_t entry_env,
     int64_t scope_id,
@@ -4326,7 +4329,6 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
         free(arg);
         pthread_cond_destroy(&slot->cond);
         pthread_mutex_destroy(&slot->mutex);
-        free(slot->entry_env);
         memset(slot, 0, sizeof(*slot));
         return 7;
     }
@@ -4334,6 +4336,24 @@ static int64_t aic_rt_conc_spawn_fn_with_scope(
         *out_handle = slot_index + 1;
     }
     return 0;
+}
+
+/* `entry_env` is a box with the closure to run. It belongs to the thread, or
+ * is released here when no thread starts. */
+static int64_t aic_rt_conc_spawn_fn_with_scope(
+    int64_t entry_fn,
+    int64_t entry_env,
+    int64_t scope_id,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t* out_handle
+) {
+    int64_t rc =
+        aic_rt_conc_start_thread(entry_fn, entry_env, scope_id, name_ptr, name_len, out_handle);
+    if (rc != 0) {
+        aic_rt_box_release((void*)(intptr_t)entry_env);
+    }
+    return rc;
 }
 
 int64_t aic_rt_conc_spawn_fn(int64_t entry_fn, int64_t entry_env, int64_t* out_handle) {
@@ -4361,15 +4381,53 @@ int64_t aic_rt_conc_scope_spawn_fn(int64_t scope_id, int64_t entry_fn, int64_t e
         if (out_handle != NULL) {
             *out_handle = 0;
         }
+        aic_rt_box_release((void*)(intptr_t)entry_env);
         return 4;
     }
     return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, out_handle);
+}
+
+/* What a join does with the result of the task. A task that runs a closure
+ * leaves it in a box; the other tasks leave an `Int`. */
+typedef enum {
+    AIC_CONC_RESULT_INT,
+    AIC_CONC_RESULT_BOX,
+    AIC_CONC_RESULT_DISCARD
+} AicConcResultUse;
+
+static int64_t aic_rt_conc_deliver_result(
+    int mode,
+    int64_t result,
+    AicConcResultUse use,
+    int64_t* out_value
+) {
+    void* box = mode == 1 ? (void*)(intptr_t)result : NULL;
+    if (use == AIC_CONC_RESULT_DISCARD || out_value == NULL) {
+        aic_rt_box_release(box);
+        return 0;
+    }
+    if (use == AIC_CONC_RESULT_INT) {
+        *out_value = box == NULL ? result : *(const int64_t*)box;
+        aic_rt_box_release(box);
+        return 0;
+    }
+    if (mode != 1) {
+        int64_t* boxed = (int64_t*)aic_rt_box_alloc((int64_t)sizeof(int64_t), NULL);
+        if (boxed == NULL) {
+            return 7;
+        }
+        *boxed = result;
+        box = boxed;
+    }
+    *out_value = (int64_t)(intptr_t)box;
+    return 0;
 }
 
 static int64_t aic_rt_conc_join_internal(
     int64_t handle,
     int64_t timeout_ms,
     int use_timeout,
+    AicConcResultUse use,
     int64_t* out_value
 ) {
     if (out_value != NULL) {
@@ -4416,6 +4474,7 @@ static int64_t aic_rt_conc_join_internal(
 
     int cancelled = slot->cancelled;
     int panic = slot->panic;
+    int mode = slot->mode;
     int64_t result = slot->result;
     pthread_mutex_unlock(&slot->mutex);
 
@@ -4433,22 +4492,23 @@ static int64_t aic_rt_conc_join_internal(
     if (panic) {
         return 5;
     }
-    if (out_value != NULL) {
-        *out_value = result;
-    }
-    return 0;
+    return aic_rt_conc_deliver_result(mode, result, use, out_value);
 }
 
 int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value) {
-    return aic_rt_conc_join_internal(handle, 0, 0, out_value);
+    return aic_rt_conc_join_internal(handle, 0, 0, AIC_CONC_RESULT_INT, out_value);
 }
 
 int64_t aic_rt_conc_join_value(int64_t handle, int64_t* out_value) {
-    return aic_rt_conc_join_internal(handle, 0, 0, out_value);
+    return aic_rt_conc_join_internal(handle, 0, 0, AIC_CONC_RESULT_BOX, out_value);
 }
 
 int64_t aic_rt_conc_join_poll(int64_t handle, int64_t* out_value) {
-    return aic_rt_conc_join_internal(handle, 0, 1, out_value);
+    return aic_rt_conc_join_internal(handle, 0, 1, AIC_CONC_RESULT_BOX, out_value);
+}
+
+static int64_t aic_rt_conc_join_discard(int64_t handle) {
+    return aic_rt_conc_join_internal(handle, 0, 0, AIC_CONC_RESULT_DISCARD, NULL);
 }
 
 typedef int64_t (*AicAsyncPollFn)(void* frame, void* out_value);
@@ -4489,7 +4549,7 @@ int64_t aic_rt_conc_join_timeout(int64_t handle, int64_t timeout_ms, int64_t* ou
         }
         return 4;
     }
-    int64_t rc = aic_rt_conc_join_internal(handle, timeout_ms, 1, out_value);
+    int64_t rc = aic_rt_conc_join_internal(handle, timeout_ms, 1, AIC_CONC_RESULT_INT, out_value);
     if (rc != 2) {
         return rc;
     }
@@ -4499,8 +4559,7 @@ int64_t aic_rt_conc_join_timeout(int64_t handle, int64_t timeout_ms, int64_t* ou
     if (cancel_rc != 0 && cancel_rc != 1) {
         return cancel_rc;
     }
-    int64_t discard = 0;
-    int64_t join_rc = aic_rt_conc_join(handle, &discard);
+    int64_t join_rc = aic_rt_conc_join_discard(handle);
     if (join_rc != 0 && join_rc != 1 && join_rc != 3 && join_rc != 5) {
         return join_rc;
     }
@@ -4609,8 +4668,7 @@ int64_t aic_rt_conc_scope_join_all(int64_t scope_id) {
     }
     int64_t first_err = 0;
     for (int64_t i = 0; i < handle_count; ++i) {
-        int64_t out_value = 0;
-        int64_t rc = aic_rt_conc_join(handles[i], &out_value);
+        int64_t rc = aic_rt_conc_join_discard(handles[i]);
         if (rc != 0 && rc != 1 && first_err == 0) {
             first_err = rc;
         }
@@ -4700,8 +4758,7 @@ int64_t aic_rt_conc_spawn_group(
                 if (handles[j] > 0) {
                     int64_t cancelled = 0;
                     (void)aic_rt_conc_cancel(handles[j], &cancelled);
-                    int64_t discard = 0;
-                    (void)aic_rt_conc_join(handles[j], &discard);
+                    (void)aic_rt_conc_join_discard(handles[j]);
                 }
             }
             aic_rt_conc_scope_release_internal(scope_id);
@@ -4721,8 +4778,7 @@ int64_t aic_rt_conc_spawn_group(
                 if (handles[j] > 0) {
                     int64_t cancelled = 0;
                     (void)aic_rt_conc_cancel(handles[j], &cancelled);
-                    int64_t discard = 0;
-                    (void)aic_rt_conc_join(handles[j], &discard);
+                    (void)aic_rt_conc_join_discard(handles[j]);
                 }
             }
             aic_rt_conc_scope_release_internal(scope_id);
@@ -4789,7 +4845,7 @@ int64_t aic_rt_conc_select_first(
             }
             any_pending = 1;
             int64_t value = 0;
-            int64_t rc = aic_rt_conc_join_internal(handle, 0, 1, &value);
+            int64_t rc = aic_rt_conc_join_internal(handle, 0, 1, AIC_CONC_RESULT_INT, &value);
             if (rc == 2) {
                 continue;
             }
@@ -4828,8 +4884,7 @@ int64_t aic_rt_conc_select_first(
         }
         int64_t cancelled = 0;
         (void)aic_rt_conc_cancel(pending[i], &cancelled);
-        int64_t discard = 0;
-        (void)aic_rt_conc_join(pending[i], &discard);
+        (void)aic_rt_conc_join_discard(pending[i]);
     }
     free(pending);
 

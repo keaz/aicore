@@ -245,6 +245,8 @@ impl<'a> Generator<'a> {
         )
     }
 
+    /// A `Vec` that takes over an array the runtime returned. The array and
+    /// the elements in it belong to the new value.
     pub(super) fn build_vec_value_from_raw_i8_ptr(
         &mut self,
         expected_ty: &LType,
@@ -279,6 +281,11 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        self.extern_decls
+            .insert("declare void @aic_rt_vec_adopt(i8*, i64)".to_string());
+        fctx.lines.push(format!(
+            "  call void @aic_rt_vec_adopt(i8* {items_ptr}, i64 {count})"
+        ));
         let ptr_as_int = self.new_temp();
         fctx.lines.push(format!(
             "  {} = ptrtoint i8* {} to i64",
@@ -1790,6 +1797,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        let value = self.own_value(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_ptr_slot = self.new_temp();
@@ -1874,7 +1882,7 @@ impl<'a> Generator<'a> {
             llvm_slot_type(&elem_ty),
             out_slot
         ));
-        self.wrap_option_with_condition(
+        self.wrap_borrowed_option(
             &option_ty,
             Value {
                 ty: elem_ty,
@@ -1931,7 +1939,7 @@ impl<'a> Generator<'a> {
             llvm_slot_type(&elem_ty),
             out_slot
         ));
-        self.wrap_option_with_condition(
+        self.wrap_borrowed_option(
             &option_ty,
             Value {
                 ty: elem_ty,
@@ -1990,7 +1998,7 @@ impl<'a> Generator<'a> {
             llvm_slot_type(&elem_ty),
             out_slot
         ));
-        self.wrap_option_with_condition(
+        self.wrap_borrowed_option(
             &option_ty,
             Value {
                 ty: elem_ty,
@@ -2038,13 +2046,15 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let value = self.own_value(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_push(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size, value_ptr
+            "  {} = call i64 @aic_rt_vec_push_counted(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i8* {})",
+            _err, ptr_slot, len_slot, cap_slot, elem_size, value_ptr, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2068,12 +2078,14 @@ impl<'a> Generator<'a> {
         let (elem_ty, _elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "pop", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_pop(i8** {}, i64* {}, i64* {}, i64 {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size
+            "  {} = call i64 @aic_rt_vec_pop(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2124,21 +2136,25 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let value = self.own_value(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
-        // `set` returns a new Vec; the runtime copies the buffer so values
-        // sharing the old buffer keep their contents.
+        // `set` returns a new Vec; the runtime copies a buffer that other
+        // values share, so they keep their contents.
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _updated = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_set(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
+            "  {} = call i64 @aic_rt_vec_set(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {}, i8* {})",
             _updated,
             ptr_slot,
             len_slot,
             cap_slot,
             index.repr.clone().unwrap_or_else(|| "0".to_string()),
             elem_size,
-            value_ptr
+            value_ptr,
+            elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2189,19 +2205,23 @@ impl<'a> Generator<'a> {
             return None;
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let value = self.own_value(value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_insert(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
+            "  {} = call i64 @aic_rt_vec_insert(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {}, i8* {})",
             _err,
             ptr_slot,
             len_slot,
             cap_slot,
             index.repr.clone().unwrap_or_else(|| "0".to_string()),
             elem_size,
-            value_ptr
+            value_ptr,
+            elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2235,17 +2255,20 @@ impl<'a> Generator<'a> {
         let (elem_ty, _elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "remove_at", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_remove_at(i8** {}, i64* {}, i64* {}, i64 {}, i64 {})",
+            "  {} = call i64 @aic_rt_vec_remove_at(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
             _err,
             ptr_slot,
             len_slot,
             cap_slot,
             index.repr.clone().unwrap_or_else(|| "0".to_string()),
-            elem_size
+            elem_size,
+            elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2384,12 +2407,14 @@ impl<'a> Generator<'a> {
         let (elem_ty, _elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "reverse", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_reverse(i8** {}, i64* {}, i64* {}, i64 {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size
+            "  {} = call i64 @aic_rt_vec_reverse(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2431,9 +2456,10 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
+        let elem_ops = self.elem_ops_operand(&elem_ty);
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_slice(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {})",
+            "  {} = call i64 @aic_rt_vec_slice(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {}, i8* {})",
             _err,
             ptr,
             len,
@@ -2443,7 +2469,8 @@ impl<'a> Generator<'a> {
             elem_size,
             out_ptr_slot,
             out_len_slot,
-            out_cap_slot
+            out_cap_slot,
+            elem_ops
         ));
         self.load_vec_from_slots(
             &vec_value.ty,
@@ -2492,9 +2519,10 @@ impl<'a> Generator<'a> {
             self.vec_ptr_len_cap_i8(&right, args[1].span, fctx)?;
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&left, args[0].span, fctx)?;
+        let elem_ops = self.elem_ops_operand(&elem_ty);
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_append(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i64 {}, i64 {})",
+            "  {} = call i64 @aic_rt_vec_append(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i64 {}, i64 {}, i8* {})",
             _err,
             ptr_slot,
             len_slot,
@@ -2502,7 +2530,8 @@ impl<'a> Generator<'a> {
             elem_size,
             right_ptr,
             right_len,
-            right_cap
+            right_cap,
+            elem_ops
         ));
         self.load_vec_from_slots(&left.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2523,12 +2552,16 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let _ = self.vec_element_info(&vec_value.ty, "clear", args[0].span)?;
+        let (elem_ty, _elem_repr, _elem_kind) =
+            self.vec_element_info(&vec_value.ty, "clear", args[0].span)?;
+        let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         fctx.lines.push(format!(
-            "  call void @aic_rt_vec_clear(i8** {}, i64* {}, i64* {})",
-            ptr_slot, len_slot, cap_slot
+            "  call void @aic_rt_vec_clear(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2562,17 +2595,20 @@ impl<'a> Generator<'a> {
         let (elem_ty, _elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "reserve", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_reserve(i8** {}, i64* {}, i64* {}, i64 {}, i64 {})",
+            "  {} = call i64 @aic_rt_vec_reserve(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
             _err,
             ptr_slot,
             len_slot,
             cap_slot,
             additional.repr.clone().unwrap_or_else(|| "0".to_string()),
-            elem_size
+            elem_size,
+            elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -2596,12 +2632,14 @@ impl<'a> Generator<'a> {
         let (elem_ty, _elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "shrink_to_fit", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
+        let elem_ops = self.elem_ops_operand(&elem_ty);
+        let vec_value = self.own_value(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_shrink_to_fit(i8** {}, i64* {}, i64* {}, i64 {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size
+            "  {} = call i64 @aic_rt_vec_shrink_to_fit(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }

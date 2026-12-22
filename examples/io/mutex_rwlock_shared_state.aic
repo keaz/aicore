@@ -37,6 +37,18 @@ fn map_mutex_read(m: Mutex[Map[String, Int]]) -> Int effects { concurrency, env 
     }
 }
 
+// A mutex keeps its value until the program ends, so the program closes a
+// handle that the mutex guards when it no longer needs it.
+fn map_mutex_close(m: Mutex[Map[String, Int]]) -> () effects { concurrency, env } capabilities { concurrency, env } {
+    match lock(m) {
+        Ok(g) => {
+            map.close_map(g.value);
+            unlock_guard(g);
+        },
+        Err(_) => (),
+    }
+}
+
 fn rwlock_write_guard(g: MutexGuard[Vec[Int]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
     let next = vec.push(g.value, 2);
     let updated: MutexGuard[Vec[Int]] = MutexGuard {
@@ -62,6 +74,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 
     let map_write_ok = map_mutex_write(map_mutex);
     let map_value = map_mutex_read(map_mutex);
+    map_mutex_close(map_mutex);
 
     let rw: RwLock[Vec[Int]] = new_rwlock(vec.vec_of(40));
     let write_ok = rwlock_write(rw);

@@ -251,6 +251,40 @@ int64_t aic_rt_conc_rwlock_close(int64_t handle) {
     return 0;
 }
 
+/* Stores the counted block `block`, whose first `len` bytes are the payload.
+ * The payload table owns it, or it is released here when there is no slot. */
+int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_payload_id) {
+    if (out_payload_id != NULL) {
+        *out_payload_id = 0;
+    }
+    if (block == NULL) {
+        return 7;
+    }
+
+    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
+    if (lock_rc != 0) {
+        aic_rt_box_release(block);
+        return aic_rt_conc_map_errno(lock_rc);
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_PAYLOAD_CAP; ++i) {
+        AicConcPayloadSlot* slot = &aic_rt_conc_payloads[i];
+        if (slot->active) {
+            continue;
+        }
+        slot->active = 1;
+        slot->ptr = (char*)block;
+        slot->len = len;
+        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
+        if (out_payload_id != NULL) {
+            *out_payload_id = i + 1;
+        }
+        return 0;
+    }
+    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
+    aic_rt_box_release(block);
+    return 7;
+}
+
 int64_t aic_rt_conc_payload_store(
     const char* payload_ptr,
     int64_t payload_len,
@@ -267,44 +301,11 @@ int64_t aic_rt_conc_payload_store(
     if ((uint64_t)payload_len > SIZE_MAX - 1UL) {
         return 4;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < AIC_RT_CONC_PAYLOAD_CAP; ++i) {
-        if (!aic_rt_conc_payloads[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 7;
-    }
-
-    size_t size = (size_t)payload_len;
-    char* copy = (char*)malloc(size + 1UL);
-    if (copy == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 7;
-    }
-    if (size > 0) {
-        memcpy(copy, payload_ptr, size);
-    }
-    copy[size] = '\0';
-
-    aic_rt_conc_payloads[slot_index].active = 1;
-    aic_rt_conc_payloads[slot_index].ptr = copy;
-    aic_rt_conc_payloads[slot_index].len = payload_len;
-    if (out_payload_id != NULL) {
-        *out_payload_id = slot_index + 1;
-    }
-
-    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-    return 0;
+    return aic_rt_conc_payload_store_block(
+        aic_rt_string_clone(payload_ptr, payload_len),
+        payload_len,
+        out_payload_id
+    );
 }
 
 int64_t aic_rt_conc_payload_take(int64_t payload_id, char** out_ptr, int64_t* out_len) {
@@ -356,9 +357,10 @@ int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {
         return aic_rt_conc_map_errno(lock_rc);
     }
 
+    char* dropped = NULL;
     AicConcPayloadSlot* slot = &aic_rt_conc_payloads[payload_id - 1];
     if (slot->active && slot->ptr != NULL) {
-        free(slot->ptr);
+        dropped = slot->ptr;
         slot->ptr = NULL;
         slot->len = 0;
         slot->active = 0;
@@ -368,7 +370,43 @@ int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {
     }
 
     pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
+    aic_rt_box_release(dropped);
     return 0;
+}
+
+/* Puts the counted block `block`, whose first `len` bytes are the value, under
+ * a new shared handle. The handle owns it, or it is released here on failure. */
+int64_t aic_rt_conc_arc_new_block(void* block, int64_t len, int64_t* out_handle) {
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    if (block == NULL) {
+        return 7;
+    }
+
+    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
+    if (lock_rc != 0) {
+        aic_rt_box_release(block);
+        return aic_rt_conc_map_errno(lock_rc);
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_ARC_CAP; ++i) {
+        AicConcArcSlot* slot = &aic_rt_conc_arcs[i];
+        if (slot->active) {
+            continue;
+        }
+        slot->active = 1;
+        atomic_store_explicit(&slot->ref_count, 1, memory_order_seq_cst);
+        slot->payload_ptr = (char*)block;
+        slot->payload_len = len;
+        if (out_handle != NULL) {
+            *out_handle = aic_rt_handle_make(i, slot->use);
+        }
+        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
+        return 0;
+    }
+    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
+    aic_rt_box_release(block);
+    return 7;
 }
 
 int64_t aic_rt_conc_arc_new(
@@ -387,53 +425,19 @@ int64_t aic_rt_conc_arc_new(
     if ((uint64_t)payload_len > SIZE_MAX - 1UL) {
         return 4;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < AIC_RT_CONC_ARC_CAP; ++i) {
-        if (!aic_rt_conc_arcs[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 7;
-    }
-
-    size_t size = (size_t)payload_len;
-    char* copy = (char*)malloc(size + 1UL);
-    if (copy == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 7;
-    }
-    if (size > 0) {
-        memcpy(copy, payload_ptr, size);
-    }
-    copy[size] = '\0';
-
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[slot_index];
-    slot->active = 1;
-    atomic_store_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-    slot->payload_ptr = copy;
-    slot->payload_len = payload_len;
-    if (out_handle != NULL) {
-        *out_handle = slot_index + 1;
-    }
-
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-    return 0;
+    return aic_rt_conc_arc_new_block(
+        aic_rt_string_clone(payload_ptr, payload_len),
+        payload_len,
+        out_handle
+    );
 }
 
 int64_t aic_rt_conc_arc_clone(int64_t handle, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    if (handle <= 0 || handle > AIC_RT_CONC_ARC_CAP) {
+    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
+    if (index < 0) {
         return 1;
     }
 
@@ -442,8 +446,9 @@ int64_t aic_rt_conc_arc_clone(int64_t handle, int64_t* out_handle) {
         return aic_rt_conc_map_errno(lock_rc);
     }
 
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[handle - 1];
-    if (!slot->active || slot->payload_ptr == NULL) {
+    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) ||
+        slot->payload_ptr == NULL) {
         pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 1;
     }
@@ -471,7 +476,8 @@ int64_t aic_rt_conc_arc_get(int64_t handle, char** out_ptr, int64_t* out_len) {
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (handle <= 0 || handle > AIC_RT_CONC_ARC_CAP) {
+    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
+    if (index < 0) {
         return 1;
     }
 
@@ -480,23 +486,19 @@ int64_t aic_rt_conc_arc_get(int64_t handle, char** out_ptr, int64_t* out_len) {
         return aic_rt_conc_map_errno(lock_rc);
     }
 
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[handle - 1];
+    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
     int64_t ref_count = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || ref_count <= 0 || slot->payload_ptr == NULL || slot->payload_len < 0) {
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || ref_count <= 0 ||
+        slot->payload_ptr == NULL || slot->payload_len < 0) {
         pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 1;
     }
 
-    size_t size = (size_t)slot->payload_len;
-    char* copy = (char*)malloc(size + 1UL);
+    char* copy = (char*)aic_rt_conc_block_clone(slot->payload_ptr, slot->payload_len);
     if (copy == NULL) {
         pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 7;
     }
-    if (size > 0) {
-        memcpy(copy, slot->payload_ptr, size);
-    }
-    copy[size] = '\0';
     if (out_ptr != NULL) {
         *out_ptr = copy;
     }
@@ -511,7 +513,8 @@ int64_t aic_rt_conc_arc_strong_count(int64_t handle, int64_t* out_count) {
     if (out_count != NULL) {
         *out_count = 0;
     }
-    if (handle <= 0 || handle > AIC_RT_CONC_ARC_CAP) {
+    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
+    if (index < 0) {
         return 1;
     }
 
@@ -520,9 +523,9 @@ int64_t aic_rt_conc_arc_strong_count(int64_t handle, int64_t* out_count) {
         return aic_rt_conc_map_errno(lock_rc);
     }
 
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[handle - 1];
+    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
     int64_t ref_count = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || ref_count <= 0) {
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || ref_count <= 0) {
         pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 1;
     }
@@ -534,7 +537,8 @@ int64_t aic_rt_conc_arc_strong_count(int64_t handle, int64_t* out_count) {
 }
 
 int64_t aic_rt_conc_arc_release(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_ARC_CAP) {
+    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
+    if (index < 0) {
         return 1;
     }
 
@@ -544,9 +548,9 @@ int64_t aic_rt_conc_arc_release(int64_t handle) {
         return aic_rt_conc_map_errno(lock_rc);
     }
 
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[handle - 1];
+    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
     int64_t current = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || current <= 0) {
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || current <= 0) {
         pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 1;
     }
@@ -560,13 +564,14 @@ int64_t aic_rt_conc_arc_release(int64_t handle) {
     if (prev == 1) {
         payload_to_free = slot->payload_ptr;
         slot->active = 0;
+        slot->use += 1;
         slot->payload_ptr = NULL;
         slot->payload_len = 0;
     }
 
     pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
     if (payload_to_free != NULL) {
-        free(payload_to_free);
+        aic_rt_box_release(payload_to_free);
     }
     return 0;
 }
@@ -763,11 +768,13 @@ int64_t aic_rt_conc_atomic_bool_close(int64_t handle) {
     return 0;
 }
 
+/* `entry_env` is a box with the initializer; the slot owns it. */
 int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_size, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
     if (entry_fn == 0 || value_size < 0) {
+        aic_rt_box_release((void*)(intptr_t)entry_env);
         return 4;
     }
 
@@ -793,6 +800,7 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
             slot->init_fn = NULL;
             slot->init_env = NULL;
             atomic_store_explicit(&slot->active, 0, memory_order_seq_cst);
+            aic_rt_box_release((void*)(intptr_t)entry_env);
             return aic_rt_conc_map_errno(key_rc);
         }
 
@@ -801,8 +809,45 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
         }
         return 0;
     }
+    aic_rt_box_release((void*)(intptr_t)entry_env);
     return 7;
 }
+
+#ifdef AIC_RT_CHECK_LEAKS
+static void aic_rt_router_release_all(void);
+
+/* Releases what the runtime keeps for the whole run of the program, before the
+ * leak report: routers and the values of mutexes, reader-writer locks and
+ * thread-locals have no owner that could close them. */
+static void aic_rt_release_process_values(void) {
+    aic_rt_router_release_all();
+    free(aic_rt_mock_stdin_data);
+    aic_rt_mock_stdin_data = NULL;
+    for (int64_t i = 0; i < AIC_RT_CONC_TL_CAP; ++i) {
+        AicConcThreadLocalSlot* slot = &aic_rt_conc_tls[i];
+        if (!atomic_load_explicit(&slot->active, memory_order_seq_cst)) {
+            continue;
+        }
+        aic_rt_conc_tl_value_destroy(pthread_getspecific(slot->key));
+        (void)pthread_setspecific(slot->key, NULL);
+        aic_rt_box_release(slot->init_env);
+        slot->init_env = NULL;
+        atomic_store_explicit(&slot->active, 0, memory_order_seq_cst);
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_MUTEX_CAP; ++i) {
+        AicConcMutexSlot* slot = &aic_rt_conc_mutexes[i];
+        if (slot->active && !slot->closed && !slot->locked) {
+            (void)aic_rt_conc_payload_drop(slot->value, NULL);
+        }
+    }
+    for (int64_t i = 0; i < AIC_RT_CONC_RWLOCK_CAP; ++i) {
+        AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[i];
+        if (slot->active && !slot->write_locked) {
+            (void)aic_rt_conc_payload_drop(slot->value, NULL);
+        }
+    }
+}
+#endif
 
 int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
     if (out_value_raw != NULL) {
@@ -826,12 +871,12 @@ int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
             return 7;
         }
     }
-    if (slot->value_size > 0 && value->bytes == NULL) {
+    if (slot->value_size > 0 && value->block == NULL) {
         return 7;
     }
     if (out_value_raw != NULL) {
         if (slot->value_size > 0) {
-            *out_value_raw = (int64_t)(intptr_t)value->bytes;
+            *out_value_raw = (int64_t)(intptr_t)value->block;
         } else {
             *out_value_raw = 0;
         }
@@ -839,12 +884,14 @@ int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
     return 0;
 }
 
-int64_t aic_rt_conc_tl_set(int64_t handle, const char* value_ptr, int64_t value_size) {
+/* Takes ownership of the box `block`. */
+int64_t aic_rt_conc_tl_set(int64_t handle, void* block, int64_t value_size) {
     AicConcThreadLocalSlot* slot = aic_rt_conc_get_tl(handle);
     if (slot == NULL) {
+        aic_rt_box_release(block);
         return 1;
     }
-    return aic_rt_conc_tl_set_current(slot, (const unsigned char*)value_ptr, value_size);
+    return aic_rt_conc_tl_set_current(slot, block, value_size);
 }
 #endif
 
@@ -992,6 +1039,7 @@ static int64_t aic_rt_net_map_gai_error(int err) {
 
 typedef struct {
     int active;
+    uint32_t use; /* see aic_rt_handle_make */
     aic_rt_socket_t fd;
     int kind;
 } AicNetSlot;
@@ -1102,6 +1150,7 @@ static void aic_rt_net_reset_slot(AicNetSlot* slot) {
         return;
     }
     slot->active = 0;
+    slot->use += 1;
     slot->fd = AIC_RT_INVALID_SOCKET;
     slot->kind = 0;
 }
@@ -1121,11 +1170,12 @@ static int64_t aic_rt_net_close_fd(aic_rt_socket_t fd) {
 
 static AicNetSlot* aic_rt_net_get_slot(int64_t handle) {
     aic_rt_net_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_net_table_limit) {
+    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
+    if (index < 0) {
         return NULL;
     }
-    AicNetSlot* slot = &aic_rt_net_table[handle - 1];
-    if (!slot->active) {
+    AicNetSlot* slot = &aic_rt_net_table[index];
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use)) {
         return NULL;
     }
     return slot;
@@ -1147,7 +1197,7 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
             aic_rt_net_table[i].fd = fd;
             aic_rt_net_table[i].kind = kind;
             if (out_handle != NULL) {
-                *out_handle = i + 1;
+                *out_handle = aic_rt_handle_make(i, aic_rt_net_table[i].use);
             }
             pthread_mutex_unlock(&aic_rt_net_table_mutex);
             return 0;
@@ -1163,15 +1213,17 @@ static int64_t aic_rt_net_take_handle(int64_t handle, int kind_a, int kind_b, ai
         *out_fd = AIC_RT_INVALID_SOCKET;
     }
     aic_rt_net_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_net_table_limit) {
+    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
+    if (index < 0) {
         return 6;
     }
     int lock_rc = pthread_mutex_lock(&aic_rt_net_table_mutex);
     if (lock_rc != 0) {
         return aic_rt_net_map_errno(lock_rc);
     }
-    AicNetSlot* slot = &aic_rt_net_table[handle - 1];
-    if (!slot->active || (slot->kind != kind_a && slot->kind != kind_b)) {
+    AicNetSlot* slot = &aic_rt_net_table[index];
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) ||
+        (slot->kind != kind_a && slot->kind != kind_b)) {
         pthread_mutex_unlock(&aic_rt_net_table_mutex);
         return 6;
     }
@@ -1186,15 +1238,17 @@ static int64_t aic_rt_net_take_handle(int64_t handle, int kind_a, int kind_b, ai
 
 static void aic_rt_net_reset_handle_if_matches(int64_t handle, aic_rt_socket_t fd, int kind) {
     aic_rt_net_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_net_table_limit) {
+    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
+    if (index < 0) {
         return;
     }
     int lock_rc = pthread_mutex_lock(&aic_rt_net_table_mutex);
     if (lock_rc != 0) {
         return;
     }
-    AicNetSlot* slot = &aic_rt_net_table[handle - 1];
-    if (slot->active && slot->fd == fd && slot->kind == kind) {
+    AicNetSlot* slot = &aic_rt_net_table[index];
+    if (slot->active && aic_rt_handle_is_current(handle, slot->use) && slot->fd == fd &&
+        slot->kind == kind) {
         aic_rt_net_reset_slot(slot);
     }
     pthread_mutex_unlock(&aic_rt_net_table_mutex);
@@ -1590,10 +1644,10 @@ static int64_t aic_rt_net_async_deadline_for_timeout(int64_t timeout_ms) {
 
 static int64_t aic_rt_net_async_enable_nonblocking_for_handle(int64_t handle) {
     aic_rt_net_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_net_table_limit) {
+    int64_t idx = aic_rt_handle_index(handle, aic_rt_net_table_limit);
+    if (idx < 0) {
         return 6;
     }
-    int64_t idx = handle - 1;
     int lock_rc = pthread_mutex_lock(&aic_rt_net_async_nonblock_mutex);
     if (lock_rc != 0) {
         return aic_rt_net_map_errno(lock_rc);
@@ -1626,10 +1680,10 @@ static int64_t aic_rt_net_async_enable_nonblocking_for_handle(int64_t handle) {
 
 static void aic_rt_net_async_release_nonblocking_for_handle(int64_t handle) {
     aic_rt_net_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_net_table_limit) {
+    int64_t idx = aic_rt_handle_index(handle, aic_rt_net_table_limit);
+    if (idx < 0) {
         return;
     }
-    int64_t idx = handle - 1;
     int lock_rc = pthread_mutex_lock(&aic_rt_net_async_nonblock_mutex);
     if (lock_rc != 0) {
         return;
@@ -2732,6 +2786,7 @@ int64_t aic_rt_net_async_wait_string(
     char** out_ptr,
     int64_t* out_len
 ) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("async_wait_string", 2);
     aic_rt_net_async_limits_ensure();
     if (out_ptr != NULL) {
@@ -3026,6 +3081,7 @@ int64_t aic_rt_net_tcp_listen(const char* addr_ptr, int64_t addr_len, int64_t ad
 }
 
 int64_t aic_rt_net_tcp_local_addr(int64_t handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tcp_local_addr", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -3356,6 +3412,7 @@ int64_t aic_rt_net_tcp_recv(
     char** out_ptr,
     int64_t* out_len
 ) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tcp_recv", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -3665,6 +3722,7 @@ int64_t aic_rt_net_tcp_get_keepalive_count(int64_t handle, int64_t* out_probe_co
 }
 
 int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tcp_peer_addr", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -3884,6 +3942,7 @@ int64_t aic_rt_net_udp_bind(const char* addr_ptr, int64_t addr_len, int64_t addr
 }
 
 int64_t aic_rt_net_udp_local_addr(int64_t handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("udp_local_addr", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -3998,6 +4057,8 @@ int64_t aic_rt_net_udp_recv_from(
     char** out_payload_ptr,
     int64_t* out_payload_len
 ) {
+    AIC_RT_CLEAR_OUT(out_from_ptr);
+    AIC_RT_CLEAR_OUT(out_payload_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("udp_recv_from", 2);
     if (out_from_ptr != NULL) {
         *out_from_ptr = NULL;
@@ -4188,6 +4249,7 @@ int64_t aic_rt_net_dns_lookup(
     int64_t* out_len
 ) {
     (void)host_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("dns_lookup", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -4226,6 +4288,7 @@ int64_t aic_rt_net_dns_lookup_all(
     int64_t* out_count
 ) {
     (void)host_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("dns_lookup_all", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -4251,6 +4314,7 @@ int64_t aic_rt_net_dns_reverse(
     int64_t* out_len
 ) {
     (void)addr_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("dns_reverse", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -4325,6 +4389,7 @@ typedef struct {
     SSL* ssl;
     SSL_CTX* ctx;
 #endif
+    uint32_t use; /* see aic_rt_handle_make */
     aic_rt_socket_t fd;
     int64_t consumed_net_handle;
 } AicTlsSlot;
@@ -4399,17 +4464,19 @@ static void aic_rt_tls_reset_slot(AicTlsSlot* slot) {
     slot->ssl = NULL;
     slot->ctx = NULL;
 #endif
+    slot->use += 1;
     slot->fd = AIC_RT_INVALID_SOCKET;
     slot->consumed_net_handle = 0;
 }
 
 static AicTlsSlot* aic_rt_tls_get_slot(int64_t handle) {
     aic_rt_tls_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_tls_table_limit) {
+    int64_t index = aic_rt_handle_index(handle, aic_rt_tls_table_limit);
+    if (index < 0) {
         return NULL;
     }
-    AicTlsSlot* slot = &aic_rt_tls_table[handle - 1];
-    if (!slot->active) {
+    AicTlsSlot* slot = &aic_rt_tls_table[index];
+    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use)) {
         return NULL;
     }
     return slot;
@@ -4439,7 +4506,7 @@ static int64_t aic_rt_tls_alloc_slot(
             slot->fd = fd;
             slot->consumed_net_handle = consumed_net_handle;
             if (out_tls_handle != NULL) {
-                *out_tls_handle = i + 1;
+                *out_tls_handle = aic_rt_handle_make(i, slot->use);
             }
             return 0;
         }
@@ -4608,7 +4675,7 @@ static int64_t aic_rt_tls_async_wait_slice(int64_t timeout_ms, int64_t deadline_
 #if AIC_RT_TLS_OPENSSL
 /* Registers an async op on `tls_handle`; returns 0 or a TLS error code. */
 static int64_t aic_rt_tls_async_io_begin(int64_t tls_handle, AicTlsSlot* slot) {
-    int64_t index = tls_handle - 1;
+    int64_t index = aic_rt_handle_index(tls_handle, AIC_RT_TLS_TABLE_CAP);
     if (pthread_mutex_lock(&aic_rt_tls_async_io_mutex) != 0) {
         return 7;
     }
@@ -4635,7 +4702,7 @@ static int64_t aic_rt_tls_async_io_begin(int64_t tls_handle, AicTlsSlot* slot) {
 }
 
 static void aic_rt_tls_async_io_end(int64_t tls_handle, AicTlsSlot* slot) {
-    int64_t index = tls_handle - 1;
+    int64_t index = aic_rt_handle_index(tls_handle, AIC_RT_TLS_TABLE_CAP);
     if (pthread_mutex_lock(&aic_rt_tls_async_io_mutex) != 0) {
         return;
     }
@@ -5222,6 +5289,7 @@ int64_t aic_rt_tls_async_wait_string(
     char** out_ptr,
     int64_t* out_len
 ) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_wait_string", 2);
     aic_rt_tls_limits_ensure();
     if (out_ptr != NULL) {
@@ -6260,6 +6328,7 @@ int64_t aic_rt_tls_recv(
     char** out_ptr,
     int64_t* out_len
 ) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_recv", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -6451,6 +6520,7 @@ static int64_t aic_rt_tls_peer_name_copy(X509_NAME* name, char** out_ptr, int64_
 #endif
 
 int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_peer_subject", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -6476,6 +6546,7 @@ int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out
 }
 
 int64_t aic_rt_tls_peer_issuer(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_peer_issuer", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -6501,6 +6572,7 @@ int64_t aic_rt_tls_peer_issuer(int64_t tls_handle, char** out_ptr, int64_t* out_
 }
 
 int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_peer_fingerprint_sha256", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -6557,6 +6629,7 @@ int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, i
 }
 
 int64_t aic_rt_tls_peer_san_entries(int64_t tls_handle, char** out_ptr, int64_t* out_count) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_peer_san_entries", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -6741,6 +6814,7 @@ int64_t aic_rt_net_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
 }
 
 int64_t aic_rt_net_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("async_poll_string_once", 2);
     aic_rt_net_async_limits_ensure();
     if (out_ptr != NULL) {
@@ -6838,6 +6912,7 @@ int64_t aic_rt_tls_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
 }
 
 int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_poll_string_once", 2);
     aic_rt_tls_limits_ensure();
     if (out_ptr != NULL) {

@@ -66,19 +66,16 @@ impl<'a> Generator<'a> {
             let mut bindings = Vec::new();
             self.gen_pattern_test(&arm.pattern, &scrutinee, &next_label, &mut bindings, fctx)?;
             fctx.vars.push(BTreeMap::new());
+            self.open_region(fctx);
             for binding in bindings {
-                fctx.vars.last_mut().expect("arm scope").insert(
-                    binding.name,
-                    Local {
-                        symbol: None,
-                        ty: binding.ty,
-                        ptr: binding.ptr,
-                    },
-                );
+                self.retain_slot(&binding.ptr, &binding.ty, fctx);
+                self.bind_owned_slot(&binding.name, None, binding.ty, binding.ptr, fctx);
             }
 
             if let Some(guard) = &arm.guard {
-                let cond = self.gen_expr(guard, fctx)?;
+                self.open_region(fctx);
+                let cond = self.gen_expr(guard, fctx);
+                let cond = self.close_region(cond, fctx)?;
                 if cond.ty != LType::Bool {
                     self.diagnostics.push(Diagnostic::error(
                         "E5016",
@@ -89,12 +86,8 @@ impl<'a> Generator<'a> {
                     return None;
                 }
                 let body_label = self.new_label("match_guard_ok");
-                fctx.lines.push(format!(
-                    "  br i1 {}, label %{}, label %{}",
-                    cond.repr.unwrap_or_else(|| "0".to_string()),
-                    body_label,
-                    next_label
-                ));
+                let cond = cond.repr.unwrap_or_else(|| "0".to_string());
+                self.branch_on_guard(&cond, &body_label, &next_label, fctx);
                 fctx.lines.push(format!("{body_label}:"));
                 fctx.current_label = body_label;
             }
@@ -112,6 +105,7 @@ impl<'a> Generator<'a> {
                         fctx,
                     );
                 }
+                self.close_region(None, fctx);
                 fctx.lines.push(format!("  br label %{cont_label}"));
             }
             fctx.lines.push(format!("{next_label}:"));
@@ -144,10 +138,11 @@ impl<'a> Generator<'a> {
                 llvm_type(&result_ty),
                 slot
             ));
-            Some(Value {
+            let value = Value {
                 ty: result_ty,
                 repr: Some(reg),
-            })
+            };
+            Some(self.temp_value(value, fctx))
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -449,7 +444,7 @@ impl<'a> Generator<'a> {
         if let Some(existing) = bindings.iter().find(|binding| binding.name == name) {
             return existing.ptr.clone();
         }
-        let ptr = self.alloc_entry_slot(ty, fctx);
+        let ptr = self.alloc_binding_slot(ty, fctx);
         bindings.push(PatternBinding {
             name: name.to_string(),
             ty: ty.clone(),

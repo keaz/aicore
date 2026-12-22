@@ -61,6 +61,10 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         0
     };
 
+    // Maps inside a request stay open until the program closes them.
+    map.close_map(head.query);
+    map.close_map(head.headers);
+
     let mut current = reader;
     let mut collected = bytes.empty();
     let mut done = false;

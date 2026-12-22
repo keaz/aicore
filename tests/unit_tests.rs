@@ -7618,13 +7618,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert_delegate_call(
         &source,
         "std/concurrent.aic",
-        "close_rwlock",
-        "aic_conc_rwlock_close_intrinsic",
-        1,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
         "scope_cancel",
         "aic_conc_scope_cancel_intrinsic",
         1,
@@ -7663,6 +7656,8 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_arc_new_intrinsic", 1usize),
         ("aic_conc_arc_clone_intrinsic", 1usize),
         ("aic_conc_arc_get_intrinsic", 1usize),
+        ("aic_conc_arc_new_value_intrinsic", 1usize),
+        ("aic_conc_arc_get_value_intrinsic", 2usize),
         ("aic_conc_arc_strong_count_intrinsic", 1usize),
         ("aic_conc_atomic_int_intrinsic", 1usize),
         ("aic_conc_atomic_load_intrinsic", 1usize),

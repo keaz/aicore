@@ -8,7 +8,8 @@ use crate::lexer::{
 use crate::span::Span;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
-const TUPLE_LET_TMP_PREFIX: &str = "__tuple_let_";
+/// Prefix of the temporary of a destructured tuple pattern in `let`.
+pub const TUPLE_LET_TMP_PREFIX: &str = "__tuple_let_";
 /// Prefix of the temporary of a destructured struct pattern in `let`; the
 /// struct name follows `__` (`__struct_let_0__Point`).
 pub const STRUCT_LET_TMP_PREFIX: &str = "__struct_let_";

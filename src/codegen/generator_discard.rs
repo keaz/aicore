@@ -160,6 +160,8 @@ impl<'a> Generator<'a> {
     /// `$for_discard_item(item, iter)`: the item of `for _ in items`, cleaned
     /// up before the body runs unless the iterator state `iter` can still
     /// hold it (an iterator over a `Vec` hands out the vector's own items).
+    /// Shared storage needs no such check: an iterator that keeps the item
+    /// has a reference of its own.
     pub(super) fn gen_for_discard_item_call(
         &mut self,
         args: &[ir::Expr],
@@ -175,17 +177,69 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let item = self.gen_expr(item, fctx)?;
-        if self.type_needs_explicit_drop(&item.ty) {
+        let value = self.gen_expr(item, fctx)?;
+        if self.type_needs_explicit_drop(&value.ty) {
             let iter = self.gen_expr(iter, fctx)?;
-            if !self.type_can_hold(&iter.ty, &item.ty, true) {
-                self.emit_value_drop(&item, fctx);
+            if !self.type_can_hold(&iter.ty, &value.ty, true) {
+                self.emit_value_drop(&value, fctx);
             }
         }
+        self.release_for_item(item, fctx);
         Some(Value {
             ty: LType::Unit,
             repr: None,
         })
+    }
+
+    /// Empties the two places of a `for _` loop that own the current item: the
+    /// hidden binding `aic_for_item_<id>` and the field `item` of the hidden
+    /// step `aic_for_step_<id>` (see `desugar_for_iter` in the parser).
+    fn release_for_item(&mut self, item: &ir::Expr, fctx: &mut FnCtx) {
+        let ir::ExprKind::Var(item_name) = &item.kind else {
+            return;
+        };
+        if let Some(local) = find_local(&fctx.vars, item_name) {
+            self.release_place(&local.ptr, &local.ty, fctx);
+        }
+        let step_name = item_name.replace("aic_for_item_", "aic_for_step_");
+        let Some(step) = find_local(&fctx.vars, &step_name) else {
+            return;
+        };
+        let LType::Struct(layout) = &step.ty else {
+            return;
+        };
+        let Some(index) = layout.fields.iter().position(|field| field.name == "item") else {
+            return;
+        };
+        let field_ptr = self.new_temp();
+        let step_ty = llvm_type(&step.ty);
+        fctx.lines.push(format!(
+            "  {field_ptr} = getelementptr inbounds {step_ty}, {step_ty}* {}, i32 0, i32 {index}",
+            step.ptr
+        ));
+        self.release_place(&field_ptr, &layout.fields[index].ty, fctx);
+    }
+
+    /// Releases the value stored at `ptr` before its scope ends and leaves an
+    /// empty value there.
+    fn release_place(&mut self, ptr: &str, ty: &LType, fctx: &mut FnCtx) {
+        if !self.type_has_shared(ty) {
+            return;
+        }
+        let llvm_ty = llvm_type(ty);
+        let held = self.new_temp();
+        fctx.lines
+            .push(format!("  {held} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        fctx.lines.push(format!(
+            "  store {llvm_ty} zeroinitializer, {llvm_ty}* {ptr}"
+        ));
+        self.emit_release(
+            &Value {
+                ty: ty.clone(),
+                repr: Some(held),
+            },
+            fctx,
+        );
     }
 
     /// Records what happened to the value of the leaf `node`, right after it
@@ -221,7 +275,11 @@ impl<'a> Generator<'a> {
                 let Some(source_ty) = source_type(source, fctx) else {
                     continue;
                 };
-                if !leaf.literal && self.type_can_hold(&source_ty, &value.ty, true) {
+                // What a closure or `dyn` value holds moved into it, and the
+                // result of a call through it belongs to the caller, as in
+                // `let x = g();`.
+                let callable = matches!(source_ty, LType::Fn(_) | LType::DynTrait(_));
+                if !leaf.literal && !callable && self.type_can_hold(&source_ty, &value.ty, true) {
                     kept = true;
                     break;
                 }
@@ -284,6 +342,12 @@ impl<'a> Generator<'a> {
             skip_resource_cleanup: false,
         };
         self.emit_drop_action(&slot, fctx);
+    }
+
+    /// Whether a value of type `target` can take over a local of type `value`:
+    /// it can hold it, or it is a future whose frame can.
+    pub(super) fn type_can_take(&mut self, target: &LType, value: &LType) -> bool {
+        render_type(target).contains("Async[") || self.type_can_hold(target, value, true)
     }
 
     /// Whether a value of type `container` can hold a value of type `value`:

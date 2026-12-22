@@ -2734,6 +2734,85 @@ impl<'a> Generator<'a> {
         })
     }
 
+    /// The `Result` of a runtime call: `Ok(ok)` when `err_code` is 0, else
+    /// `Err(err)`. Both payloads are owned. The runtime can hand out a block
+    /// for `ok` on failure too (an empty string), so the `Err` path releases
+    /// it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn select_result(
+        &mut self,
+        result_ty: &LType,
+        (ok_index, ok_payload): (usize, Value),
+        (err_index, err_payload): (usize, Value),
+        err_code: &str,
+        label_prefix: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let LType::Enum(layout) = result_ty else {
+            return None;
+        };
+        let unused_ok = ok_payload.clone();
+        let ok_value = self.build_enum_variant(layout, ok_index, Some(ok_payload), span, fctx)?;
+        let err_value =
+            self.build_enum_variant(layout, err_index, Some(err_payload), span, fctx)?;
+
+        let is_ok = self.new_temp();
+        fctx.lines
+            .push(format!("  {is_ok} = icmp eq i64 {err_code}, 0"));
+        let labels =
+            ["ok", "err", "cont"].map(|suffix| self.new_label(&format!("{label_prefix}_{suffix}")));
+        self.select_built_value(
+            result_ty,
+            &is_ok,
+            (ok_value, unused_ok),
+            err_value,
+            labels,
+            fctx,
+        )
+    }
+
+    /// Branches on `cond`: `chosen` when it holds, else `other`, which leaves
+    /// the owned `payload` of `chosen` unused.
+    fn select_built_value(
+        &mut self,
+        ty: &LType,
+        cond: &str,
+        (chosen, payload): (Value, Value),
+        other: Value,
+        [chosen_label, other_label, cont_label]: [String; 3],
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let llvm_ty = llvm_type(ty);
+        let slot = self.alloc_entry_slot(ty, fctx);
+        fctx.lines.push(format!(
+            "  br i1 {cond}, label %{chosen_label}, label %{other_label}"
+        ));
+        fctx.lines.push(format!("{chosen_label}:"));
+        fctx.lines.push(format!(
+            "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+            coerce_repr(&chosen, ty)
+        ));
+        fctx.lines.push(format!("  br label %{cont_label}"));
+        fctx.lines.push(format!("{other_label}:"));
+        self.emit_release(&payload, fctx);
+        fctx.lines.push(format!(
+            "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+            coerce_repr(&other, ty)
+        ));
+        fctx.lines.push(format!("  br label %{cont_label}"));
+        fctx.lines.push(format!("{cont_label}:"));
+        let reg = self.new_temp();
+        fctx.lines
+            .push(format!("  {reg} = load {llvm_ty}, {llvm_ty}* {slot}"));
+        Some(Value {
+            ty: ty.clone(),
+            repr: Some(reg),
+        })
+    }
+
+    /// `Some(some_payload)` when `has_value` holds, else `None`. The payload
+    /// is owned.
     pub(super) fn wrap_option_with_condition(
         &mut self,
         option_ty: &LType,
@@ -2760,58 +2839,53 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        let unused = some_payload.clone();
         let some_value =
             self.build_enum_variant(&layout, some_index, Some(some_payload), span, fctx)?;
         let none_value = self.build_enum_variant(&layout, none_index, None, span, fctx)?;
+        let labels =
+            ["some", "none", "cont"].map(|suffix| self.new_label(&format!("option_{suffix}")));
+        self.select_built_value(
+            option_ty,
+            has_value,
+            (some_value, unused),
+            none_value,
+            labels,
+            fctx,
+        )
+    }
 
-        let slot = self.alloc_entry_slot(option_ty, fctx);
-        let some_label = self.new_label("option_some");
-        let none_label = self.new_label("option_none");
-        let cont_label = self.new_label("option_cont");
+    /// `Some` with a copy of `payload` when `has_value` holds, else `None`.
+    /// The payload belongs to a container and holds garbage in the `None`
+    /// case.
+    pub(super) fn wrap_borrowed_option(
+        &mut self,
+        option_ty: &LType,
+        payload: Value,
+        has_value: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        if payload.ty == LType::Unit {
+            return self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx);
+        }
+        let zero = Value {
+            ty: payload.ty.clone(),
+            repr: Some(default_value(&payload.ty)),
+        };
+        let llvm_ty = llvm_type(&payload.ty);
+        let chosen = self.new_temp();
         fctx.lines.push(format!(
-            "  br i1 {}, label %{}, label %{}",
-            has_value, some_label, none_label
+            "  {chosen} = select i1 {has_value}, {llvm_ty} {}, {llvm_ty} {}",
+            coerce_repr(&payload, &zero.ty),
+            coerce_repr(&zero, &zero.ty)
         ));
-
-        fctx.lines.push(format!("{}:", some_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(option_ty),
-            some_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(option_ty)),
-            llvm_type(option_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", none_label));
-        fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(option_ty),
-            none_value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(option_ty)),
-            llvm_type(option_ty),
-            slot
-        ));
-        fctx.lines.push(format!("  br label %{}", cont_label));
-
-        fctx.lines.push(format!("{}:", cont_label));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            reg,
-            llvm_type(option_ty),
-            llvm_type(option_ty),
-            slot
-        ));
-        Some(Value {
-            ty: option_ty.clone(),
-            repr: Some(reg),
-        })
+        let payload = Value {
+            ty: zero.ty,
+            repr: Some(chosen),
+        };
+        self.emit_retain(&payload, fctx);
+        self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx)
     }
 
     pub(super) fn option_layout_parts(
@@ -3050,6 +3124,11 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        self.extern_decls
+            .insert("declare void @aic_rt_vec_adopt(i8*, i64)".to_string());
+        fctx.lines.push(format!(
+            "  call void @aic_rt_vec_adopt(i8* {items_ptr}, i64 {count})"
+        ));
         let ptr_as_int = self.new_temp();
         fctx.lines.push(format!(
             "  {} = ptrtoint i8* {} to i64",

@@ -3770,7 +3770,7 @@ int64_t aic_rt_http_server_accept(int64_t listener, int64_t timeout_ms, int64_t*
     return aic_rt_http_server_map_net_error(rc);
 }
 
-int64_t aic_rt_http_server_read_request(
+static int64_t aic_rt_http_server_read_request_parts(
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -3794,12 +3794,6 @@ int64_t aic_rt_http_server_read_request(
     }
     if (out_path_len != NULL) {
         *out_path_len = 0;
-    }
-    if (out_query_handle != NULL) {
-        *out_query_handle = 0;
-    }
-    if (out_headers_handle != NULL) {
-        *out_headers_handle = 0;
     }
     if (out_body_ptr != NULL) {
         *out_body_ptr = NULL;
@@ -3845,7 +3839,6 @@ int64_t aic_rt_http_server_read_request(
     size_t header_marker = SIZE_MAX;
     size_t delimiter_len = 0;
     size_t line_end = SIZE_MAX;
-    int64_t headers_handle = 0;
     int64_t content_length = 0;
     int has_content_length = 0;
     int has_chunked_transfer = 0;
@@ -3884,7 +3877,7 @@ int64_t aic_rt_http_server_read_request(
                 int64_t headers_rc = aic_rt_http_server_headers_to_map(
                     payload + headers_start,
                     headers_len,
-                    &headers_handle,
+                    out_headers_handle,
                     &content_length,
                     &has_content_length,
                     &has_chunked_transfer,
@@ -4185,8 +4178,7 @@ int64_t aic_rt_http_server_read_request(
         query_len = query_len_long > 0 ? (size_t)query_len_long : 0;
     }
 
-    int64_t query_handle = 0;
-    int64_t query_rc = aic_rt_http_server_query_to_map(query_src, query_len, &query_handle);
+    int64_t query_rc = aic_rt_http_server_query_to_map(query_src, query_len, out_query_handle);
     if (query_rc != 0) {
         free(query_owned);
         free(path_owned);
@@ -4305,12 +4297,6 @@ int64_t aic_rt_http_server_read_request(
     if (out_path_len != NULL) {
         *out_path_len = path_len_out;
     }
-    if (out_query_handle != NULL) {
-        *out_query_handle = query_handle;
-    }
-    if (out_headers_handle != NULL) {
-        *out_headers_handle = headers_handle;
-    }
     if (out_body_ptr != NULL) {
         *out_body_ptr = body_owned;
     } else {
@@ -4320,6 +4306,54 @@ int64_t aic_rt_http_server_read_request(
         *out_body_len = (int64_t)body_len;
     }
     return 0;
+}
+
+int64_t aic_rt_http_server_read_request(
+    int64_t conn,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    char** out_method_ptr,
+    int64_t* out_method_len,
+    char** out_path_ptr,
+    int64_t* out_path_len,
+    int64_t* out_query_handle,
+    int64_t* out_headers_handle,
+    char** out_body_ptr,
+    int64_t* out_body_len
+) {
+    int64_t query_handle = 0;
+    int64_t headers_handle = 0;
+    int64_t rc = aic_rt_http_server_read_request_parts(
+        conn,
+        max_bytes,
+        timeout_ms,
+        out_method_ptr,
+        out_method_len,
+        out_path_ptr,
+        out_path_len,
+        &query_handle,
+        &headers_handle,
+        out_body_ptr,
+        out_body_len
+    );
+    if (rc != 0) {
+        /* A refused request reaches nobody who could close its maps. */
+        if (query_handle != 0) {
+            (void)aic_rt_map_close(query_handle);
+            query_handle = 0;
+        }
+        if (headers_handle != 0) {
+            (void)aic_rt_map_close(headers_handle);
+            headers_handle = 0;
+        }
+    }
+    if (out_query_handle != NULL) {
+        *out_query_handle = query_handle;
+    }
+    if (out_headers_handle != NULL) {
+        *out_headers_handle = headers_handle;
+    }
+    return rc;
 }
 
 int64_t aic_rt_http_server_write_response(
@@ -4485,7 +4519,7 @@ int64_t aic_rt_http_server_write_response(
     return 0;
 }
 
-int64_t aic_rt_http_server_async_read_request(
+static int64_t aic_rt_http_server_async_read_request_parts(
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -4509,12 +4543,6 @@ int64_t aic_rt_http_server_async_read_request(
     }
     if (out_path_len != NULL) {
         *out_path_len = 0;
-    }
-    if (out_query_handle != NULL) {
-        *out_query_handle = 0;
-    }
-    if (out_headers_handle != NULL) {
-        *out_headers_handle = 0;
     }
     if (out_body_ptr != NULL) {
         *out_body_ptr = NULL;
@@ -4560,7 +4588,6 @@ int64_t aic_rt_http_server_async_read_request(
     size_t header_marker = SIZE_MAX;
     size_t delimiter_len = 0;
     size_t line_end = SIZE_MAX;
-    int64_t headers_handle = 0;
     int64_t content_length = 0;
     int has_content_length = 0;
     int has_chunked_transfer = 0;
@@ -4599,7 +4626,7 @@ int64_t aic_rt_http_server_async_read_request(
                 int64_t headers_rc = aic_rt_http_server_headers_to_map(
                     payload + headers_start,
                     headers_len,
-                    &headers_handle,
+                    out_headers_handle,
                     &content_length,
                     &has_content_length,
                     &has_chunked_transfer,
@@ -4901,8 +4928,7 @@ int64_t aic_rt_http_server_async_read_request(
         query_len = query_len_long > 0 ? (size_t)query_len_long : 0;
     }
 
-    int64_t query_handle = 0;
-    int64_t query_rc = aic_rt_http_server_query_to_map(query_src, query_len, &query_handle);
+    int64_t query_rc = aic_rt_http_server_query_to_map(query_src, query_len, out_query_handle);
     if (query_rc != 0) {
         free(query_owned);
         free(path_owned);
@@ -5021,12 +5047,6 @@ int64_t aic_rt_http_server_async_read_request(
     if (out_path_len != NULL) {
         *out_path_len = path_len_out;
     }
-    if (out_query_handle != NULL) {
-        *out_query_handle = query_handle;
-    }
-    if (out_headers_handle != NULL) {
-        *out_headers_handle = headers_handle;
-    }
     if (out_body_ptr != NULL) {
         *out_body_ptr = body_owned;
     } else {
@@ -5036,6 +5056,54 @@ int64_t aic_rt_http_server_async_read_request(
         *out_body_len = (int64_t)body_len;
     }
     return 0;
+}
+
+int64_t aic_rt_http_server_async_read_request(
+    int64_t conn,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    char** out_method_ptr,
+    int64_t* out_method_len,
+    char** out_path_ptr,
+    int64_t* out_path_len,
+    int64_t* out_query_handle,
+    int64_t* out_headers_handle,
+    char** out_body_ptr,
+    int64_t* out_body_len
+) {
+    int64_t query_handle = 0;
+    int64_t headers_handle = 0;
+    int64_t rc = aic_rt_http_server_async_read_request_parts(
+        conn,
+        max_bytes,
+        timeout_ms,
+        out_method_ptr,
+        out_method_len,
+        out_path_ptr,
+        out_path_len,
+        &query_handle,
+        &headers_handle,
+        out_body_ptr,
+        out_body_len
+    );
+    if (rc != 0) {
+        /* A refused request reaches nobody who could close its maps. */
+        if (query_handle != 0) {
+            (void)aic_rt_map_close(query_handle);
+            query_handle = 0;
+        }
+        if (headers_handle != 0) {
+            (void)aic_rt_map_close(headers_handle);
+            headers_handle = 0;
+        }
+    }
+    if (out_query_handle != NULL) {
+        *out_query_handle = query_handle;
+    }
+    if (out_headers_handle != NULL) {
+        *out_headers_handle = headers_handle;
+    }
+    return rc;
 }
 
 int64_t aic_rt_http_server_async_write_response(
@@ -5783,6 +5851,22 @@ int64_t aic_rt_router_new(int64_t* out_handle) {
     return 3;
 }
 
+#ifdef AIC_RT_CHECK_LEAKS
+/* A router has no close call: it lives as long as the program. */
+static void aic_rt_router_release_all(void) {
+    for (int64_t i = 0; i < AIC_RT_ROUTER_TABLE_CAP; ++i) {
+        AicRtRouterSlot* slot = &aic_rt_router_table[i];
+        for (int64_t r = 0; slot->routes != NULL && r < slot->len; ++r) {
+            free(slot->routes[r].method_ptr);
+            free(slot->routes[r].pattern_ptr);
+        }
+        free(slot->routes);
+        slot->routes = NULL;
+        slot->active = 0;
+    }
+}
+#endif
+
 int64_t aic_rt_router_add(
     int64_t handle,
     const char* method_ptr,
@@ -5928,6 +6012,7 @@ int64_t aic_rt_router_match(
             &second_match
         );
         if (second_rc != 0 || !second_match) {
+            (void)aic_rt_map_close(params_handle);
             return 4;
         }
 
@@ -5943,13 +6028,7 @@ int64_t aic_rt_router_match(
         return 0;
     }
 
-    int64_t empty_params = 0;
-    if (aic_rt_map_new(1, 1, &empty_params) != 0) {
-        return 4;
-    }
-    if (out_params_handle != NULL) {
-        *out_params_handle = empty_params;
-    }
+    /* No route: the caller builds `None` and never sees a parameter map. */
     return 0;
 }
 
@@ -5986,7 +6065,7 @@ static void aic_rt_print_backtrace(void) {
     for (int i = 0; i < frame_count; ++i) {
         fprintf(stderr, "  %d: %s\n", i, symbols[i] == NULL ? "<unknown>" : symbols[i]);
     }
-    free(symbols);
+    aic_rt_sys_free(symbols);
 #endif
 }
 
@@ -6010,5 +6089,6 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
         aic_rt_print_backtrace();
     }
     fflush(stderr);
+    aic_rt_leak_report_disable();
     exit(1);
 }

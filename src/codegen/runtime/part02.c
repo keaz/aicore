@@ -135,6 +135,7 @@ int64_t aic_rt_fs_temp_file(
     int64_t* out_len
 ) {
     (void)prefix_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("temp_file", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -216,6 +217,7 @@ int64_t aic_rt_fs_temp_dir(
     int64_t* out_len
 ) {
     (void)prefix_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("temp_dir", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -300,6 +302,7 @@ int64_t aic_rt_fs_read_bytes(
     int64_t* out_len
 ) {
     (void)path_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("read_bytes", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -500,6 +503,7 @@ int64_t aic_rt_fs_open_append(const char* path_ptr, int64_t path_len, int64_t pa
 }
 
 int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_len, int64_t* out_has_line) {
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("file_read_line", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -605,15 +609,13 @@ int64_t aic_rt_fs_file_write_str(
 
 int64_t aic_rt_fs_file_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_FS("file_close", 2);
-    if (handle <= 0 || handle > AIC_RT_FS_FILE_TABLE_CAP) {
-        return 4;
-    }
-    AicFsFileSlot* slot = &aic_rt_fs_file_table[handle - 1];
-    if (!slot->in_use || slot->file == NULL) {
+    AicFsFileSlot* slot = aic_rt_fs_file_slot(handle);
+    if (slot == NULL) {
         return 4;
     }
     FILE* file = slot->file;
     slot->in_use = 0;
+    slot->use += 1;
     slot->file = NULL;
     if (fclose(file) != 0) {
         return aic_rt_fs_map_errno(errno);
@@ -732,6 +734,7 @@ int64_t aic_rt_fs_list_dir(
     int64_t* out_count
 ) {
     (void)path_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("list_dir", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -879,6 +882,7 @@ int64_t aic_rt_fs_read_symlink(
     int64_t* out_len
 ) {
     (void)path_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_FS("read_symlink", 2);
     if (out_ptr != NULL) {
         *out_ptr = NULL;
@@ -1145,6 +1149,7 @@ int64_t aic_rt_env_arg_at(int64_t index, char** out_ptr, int64_t* out_len) {
 }
 
 void aic_rt_exit(int64_t code) {
+    aic_rt_leak_report_disable();
     exit((int)code);
 }
 
@@ -2300,15 +2305,12 @@ static void aic_rt_map_free_entry(AicMapEntryStorage* entry) {
 }
 
 static AicMapSlot* aic_rt_map_get_slot(int64_t handle) {
-    if (handle <= 0) {
-        return NULL;
-    }
-    size_t index = (size_t)(handle - 1);
-    if (index >= aic_rt_maps_len) {
+    int64_t index = aic_rt_handle_index(handle, (int64_t)aic_rt_maps_len);
+    if (index < 0) {
         return NULL;
     }
     AicMapSlot* slot = &aic_rt_maps[index];
-    if (!slot->in_use) {
+    if (!slot->in_use || !aic_rt_handle_is_current(handle, slot->use)) {
         return NULL;
     }
     return slot;
@@ -2327,6 +2329,7 @@ int64_t aic_rt_map_close(int64_t handle) {
     slot->len = 0;
     slot->cap = 0;
     slot->in_use = 0;
+    slot->use += 1;
     slot->key_kind = 0;
     slot->value_kind = 0;
     return 0;
@@ -2458,7 +2461,7 @@ int64_t aic_rt_map_new(int64_t key_kind, int64_t value_kind, int64_t* out_handle
     }
     if (index == SIZE_MAX) {
         size_t next_len = aic_rt_maps_len + 1;
-        AicMapSlot* grown = (AicMapSlot*)realloc(
+        AicMapSlot* grown = (AicMapSlot*)aic_rt_sys_realloc(
             aic_rt_maps,
             next_len * sizeof(AicMapSlot)
         );
@@ -2481,7 +2484,7 @@ int64_t aic_rt_map_new(int64_t key_kind, int64_t value_kind, int64_t* out_handle
     slot->entries = NULL;
 
     if (out_handle != NULL) {
-        *out_handle = (int64_t)(index + 1);
+        *out_handle = aic_rt_handle_make((int64_t)index, slot->use);
     }
     return 0;
 }
@@ -3934,15 +3937,12 @@ int64_t aic_rt_map_entries_int_bool_key(int64_t handle, char** out_ptr, int64_t*
 }
 
 static AicBufferSlot* aic_rt_buffer_get_slot(int64_t handle) {
-    if (handle <= 0) {
-        return NULL;
-    }
-    size_t index = (size_t)(handle - 1);
-    if (index >= aic_rt_buffers_len) {
+    int64_t index = aic_rt_handle_index(handle, (int64_t)aic_rt_buffers_len);
+    if (index < 0) {
         return NULL;
     }
     AicBufferSlot* slot = &aic_rt_buffers[index];
-    if (!slot->in_use) {
+    if (!slot->in_use || !aic_rt_handle_is_current(handle, slot->use)) {
         return NULL;
     }
     return slot;
@@ -3970,7 +3970,7 @@ static int aic_rt_buffer_ensure_slot_capacity(size_t needed) {
         next *= 2;
     }
     AicBufferSlot* grown =
-        (AicBufferSlot*)realloc(aic_rt_buffers, next * sizeof(AicBufferSlot));
+        (AicBufferSlot*)aic_rt_sys_realloc(aic_rt_buffers, next * sizeof(AicBufferSlot));
     if (grown == NULL) {
         return 0;
     }
@@ -4004,18 +4004,20 @@ static int64_t aic_rt_buffer_alloc_slot(AicBufferSlot** out_slot, int64_t* out_h
         }
     }
 
-    if (index >= (size_t)INT64_MAX) {
+    if (index >= (size_t)UINT32_MAX) {
         return 4;
     }
     AicBufferSlot* slot = &aic_rt_buffers[index];
+    uint32_t use = slot->use;
     memset(slot, 0, sizeof(*slot));
+    slot->use = use;
     slot->in_use = 1;
 
     if (out_slot != NULL) {
         *out_slot = slot;
     }
     if (out_handle != NULL) {
-        *out_handle = (int64_t)(index + 1);
+        *out_handle = aic_rt_handle_make((int64_t)index, slot->use);
     }
     return 0;
 }
@@ -4113,6 +4115,7 @@ static void aic_rt_buffer_release_slot(AicBufferSlot* slot) {
     slot->pos = 0;
     slot->growable = 0;
     slot->in_use = 0;
+    slot->use += 1;
 }
 
 int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle) {
@@ -4231,18 +4234,7 @@ int64_t aic_rt_buffer_from_bytes(
 }
 
 int64_t aic_rt_buffer_close(int64_t handle) {
-    if (handle <= 0) {
-        return 0;
-    }
-    size_t index = (size_t)(handle - 1);
-    if (index >= aic_rt_buffers_len) {
-        return 0;
-    }
-    AicBufferSlot* slot = &aic_rt_buffers[index];
-    if (!slot->in_use) {
-        return 0;
-    }
-    aic_rt_buffer_release_slot(slot);
+    aic_rt_buffer_release_slot(aic_rt_buffer_get_slot(handle));
     return 0;
 }
 
