@@ -1,0 +1,11 @@
+module examples.core.discard_bindings_invalid;
+
+// `_` binds no name. See `discard_bindings.aic` for what is accepted.
+
+fn main() -> Int {
+    // E1031: there is no binding to make mutable.
+    let mut _ = 1;
+    // E1041: `_` is not a value.
+    let x = _;
+    0
+}

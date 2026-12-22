@@ -4106,10 +4106,8 @@ fn eval_repl_statement(
             expr,
             ..
         } => {
-            if name == "_" {
-                return Err("`_` is reserved in repl".to_string());
-            }
-            if state.env.contains_key(name) {
+            let discard = name == aicore::ast::DISCARD_BINDING;
+            if !discard && state.env.contains_key(name) {
                 return Err(format!("`{name}` is already defined"));
             }
             let value = eval_repl_expr(expr, &state.env)?;
@@ -4122,17 +4120,19 @@ fn eval_repl_statement(
                     ));
                 }
             }
-            state.env.insert(
-                name.clone(),
-                ReplBinding {
-                    value: value.clone(),
-                    mutable: *mutable,
-                },
-            );
+            if !discard {
+                state.env.insert(
+                    name.clone(),
+                    ReplBinding {
+                        value: value.clone(),
+                        mutable: *mutable,
+                    },
+                );
+            }
             state.set_last(value.clone());
             Ok(ReplEvalResult {
                 value,
-                binding: Some(name.clone()),
+                binding: (!discard).then(|| name.clone()),
             })
         }
         aicore::ast::Stmt::Assign {

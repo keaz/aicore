@@ -1,0 +1,77 @@
+module examples.core.discard_bindings;
+
+import std.io;
+import std.iterator;
+
+// `let _ = value;` evaluates the value and binds no name, and
+// `for _ in items` runs its body once per item. Discarding never moves a
+// local: a value that belongs to a local is cleaned up at the end of that
+// local's scope. A value nobody owns is cleaned up at the end of the
+// statement, and an item that `for _` discards is cleaned up before the
+// body runs. See `discard_bindings_invalid.aic` for the errors.
+//
+// Prints:
+//   close 2          the result of `open(2)`, at the end of its statement
+//   ticket 1 is open
+//   close 10, turn   each item before its turn of the body
+//   close 11, turn
+//   total 7
+//   close 3          an unused named local, at the end of `main`
+//   close 1
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Ticket {
+    id: Int,
+}
+
+impl Drop[Ticket] {
+    fn drop(self: Ticket) -> () effects { io } {
+        println_str(f"close {self.id}");
+    }
+}
+
+struct Counter {
+    current: Int,
+    end: Int,
+}
+
+impl Iterator[Counter, Ticket] {
+    fn next[A, B](self: Counter) -> IterStep[Ticket, Counter] {
+        if self.current < self.end {
+            IterStep {item: Some(open(self.current)), iter: Counter {current: self.current + 1, end: self.end}}
+        } else {
+            IterStep {item: None, iter: self}
+        }
+    }
+}
+
+fn open(id: Int) -> Ticket {
+    Ticket {id: id}
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let first = open(1);
+    let _ = open(2);
+    let _ = first;
+    let _: Int = first.id;
+    println_str(f"ticket {first.id} is open");
+    let _unused = open(3);
+
+    let tickets = Counter {current: 10, end: 12};
+    for _ in tickets {
+        println_str("turn");
+    };
+
+    let mut total = 0;
+    for _ in 0..3 {
+        total += 1;
+    };
+    for _ in 'a'..='d' {
+        total += 1;
+    };
+    println_str(f"total {total}");
+    0
+}

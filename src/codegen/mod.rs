@@ -8,7 +8,9 @@ use anyhow::Context;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::ast::{decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp};
+use crate::ast::{
+    decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp, DISCARD_BINDING,
+};
 use crate::diagnostics::Diagnostic;
 use crate::ir;
 use crate::telemetry;
@@ -20,6 +22,7 @@ pub(crate) mod divisor_facts;
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
+use self::generator_discard::DiscardCtx;
 
 mod generator_arith;
 mod generator_collections;
@@ -28,6 +31,7 @@ mod generator_control_flow;
 mod generator_convert;
 mod generator_core;
 mod generator_crypto_web;
+mod generator_discard;
 mod generator_fs_env;
 mod generator_io;
 mod generator_json_regex;
@@ -3731,6 +3735,8 @@ struct FnCtx {
     range_facts: BTreeMap<String, overflow_facts::Range>,
     // Ranges of immutable integer `let` bindings, keyed by their slot.
     local_ranges: BTreeMap<String, overflow_facts::Range>,
+    // The `let _ = expr;` whose initializer is being generated.
+    discard: Option<DiscardCtx>,
 }
 
 #[derive(Debug, Clone)]

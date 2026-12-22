@@ -810,6 +810,18 @@ pub const RANGE_FULL_BUILTIN: &str = "$range_full";
 /// type's maximum.
 pub const FOR_RANGE_STEP_BUILTIN: &str = "$for_range_step";
 
+/// Builtin callee of the discard in `for _ in items` over an iterator: the
+/// parser's desugaring binds each item to a hidden name and calls
+/// `$for_discard_item(item, iter)` before the body, with the iterator state
+/// that `next` returned. It cleans up an item that needs it (a `Drop` impl or
+/// a resource handle), unless the iterator may still hold the item.
+pub const FOR_DISCARD_ITEM_BUILTIN: &str = "$for_discard_item";
+
+/// The name `let _ = expr;` and `for _ in items` record for their binding.
+/// It is a token of its own, never an identifier, so no expression can refer
+/// to it.
+pub const DISCARD_BINDING: &str = "_";
+
 /// Builtin callee the checker wraps around a non-String interpolation
 /// argument (`f"{n}"` with an `Int`): it renders the value as text.
 pub const DISPLAY_BUILTIN: &str = "$display";

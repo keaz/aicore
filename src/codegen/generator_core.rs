@@ -1330,6 +1330,7 @@ impl<'a> Generator<'a> {
             divisor_facts: divisor_facts::requires_divisor_facts(func),
             range_facts: overflow_facts::requires_range_facts(func),
             local_ranges: BTreeMap::new(),
+            discard: None,
         };
         fctx.lines.push("entry:".to_string());
 
@@ -1646,6 +1647,7 @@ impl<'a> Generator<'a> {
             divisor_facts: divisor_facts::requires_divisor_facts(func),
             range_facts: overflow_facts::requires_range_facts(func),
             local_ranges: BTreeMap::new(),
+            discard: None,
         };
 
         let frame_ptr = self.new_temp();
@@ -1840,6 +1842,7 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
+            discard: None,
         };
 
         let cleanup_done_label = self.new_label("async_drop_cleanup_done");
@@ -2042,6 +2045,7 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
+            discard: None,
         };
         for (idx, param) in func.params.iter().enumerate() {
             let Some(field_index) = frame_plan.param_indices.get(idx) else {
@@ -2337,6 +2341,11 @@ impl<'a> Generator<'a> {
                     expr,
                     ..
                 } => {
+                    // `let _` has no slot, so the frame keeps nothing for it.
+                    if name == DISCARD_BINDING {
+                        self.collect_async_locals_in_expr(expr, locals)?;
+                        continue;
+                    }
                     let Some(ty_id) = ty else {
                         self.diagnostics.push(Diagnostic::error(
                             "E5020",
@@ -2607,6 +2616,22 @@ impl<'a> Generator<'a> {
         Some(ptr)
     }
 
+    /// The backstop for a `let` initializer that code generation could not
+    /// lower and did not report.
+    pub(super) fn report_unlowered_let_initializer(&mut self, name: &str, span: crate::span::Span) {
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E5038",
+                format!("code generation could not lower the initializer of `let {name}`"),
+                self.file,
+                span,
+            )
+            .with_help(
+                "this is a compiler bug: the checker accepted the binding; report it with this program",
+            ),
+        );
+    }
+
     pub(super) fn gen_block(&mut self, block: &ir::Block, fctx: &mut FnCtx) -> Option<Value> {
         self.gen_block_with_expected_tail(block, None, fctx)
     }
@@ -2643,6 +2668,10 @@ impl<'a> Generator<'a> {
                     } else {
                         None
                     };
+                    if name == DISCARD_BINDING {
+                        self.gen_discard(expected, expr, *span, fctx);
+                        continue;
+                    }
                     let diagnostics_before = self.diagnostics.len();
                     let value = self.gen_expr_with_expected(expr, expected.as_ref(), fctx);
                     let Some(value) = value else {
@@ -2650,20 +2679,7 @@ impl<'a> Generator<'a> {
                         // (and does not diverge) would otherwise drop the binding, or
                         // store a default value, with nothing reported (#507).
                         if !fctx.terminated && self.diagnostics.len() == diagnostics_before {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E5038",
-                                    format!(
-                                        "code generation could not lower the initializer of `let {}`",
-                                        name
-                                    ),
-                                    self.file,
-                                    *span,
-                                )
-                                .with_help(
-                                    "this is a compiler bug: the checker accepted the binding; report it with this program",
-                                ),
-                            );
+                            self.report_unlowered_let_initializer(name, *span);
                         }
                         // Preserve the local slot shape after a failed initializer so
                         // later statements do not cascade into unrelated unknown-local
@@ -2895,12 +2911,22 @@ impl<'a> Generator<'a> {
                 {
                     None
                 } else {
+                    // `let _ = { ..; x };` moves nothing out of the block:
+                    // `gen_discard` decides who cleans the value up.
+                    let discarded = fctx
+                        .discard
+                        .as_ref()
+                        .is_some_and(|plan| plan.is_value_position(expr));
                     if let Some(expected_tail) = expected_tail {
-                        if self.type_contains_explicit_drop(expected_tail) {
+                        if !discarded && self.type_contains_explicit_drop(expected_tail) {
                             self.mark_moved_resource_locals_in_expr(expr, fctx);
                         }
                     }
-                    self.gen_expr_with_expected(expr, expected_tail, fctx)
+                    let tail = self.gen_expr_with_expected(expr, expected_tail, fctx);
+                    if discarded {
+                        self.apply_discard_moves(fctx);
+                    }
+                    tail
                 };
                 fctx.tail_return_mode = previous_tail_mode;
                 tail
@@ -2940,13 +2966,7 @@ impl<'a> Generator<'a> {
                 continue;
             };
             if !local.skip_resource_cleanup {
-                if matches!(local.ty, LType::Async(_)) {
-                    self.emit_async_drop_action(local, fctx);
-                } else if let Some(drop_method) = self.drop_impl_method_for_type(&local.ty) {
-                    self.emit_trait_drop_action(&drop_method, local, fctx);
-                } else if let Some(action) = resource_drop_action_for_type(&local.ty) {
-                    self.emit_resource_drop_action(action, local, fctx);
-                }
+                self.emit_drop_action(local, fctx);
             }
             if type_has_runtime_drop(&local.ty) && !fctx.suppress_lifetime_end {
                 let cast = self.new_temp();
@@ -2964,6 +2984,18 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// Runs the cleanup of the value in `slot`: drops a future's frame, calls
+    /// the type's `Drop` impl, or closes a resource handle.
+    pub(super) fn emit_drop_action(&mut self, slot: &DropSlot, fctx: &mut FnCtx) {
+        if matches!(slot.ty, LType::Async(_)) {
+            self.emit_async_drop_action(slot, fctx);
+        } else if let Some(drop_method) = self.drop_impl_method_for_type(&slot.ty) {
+            self.emit_trait_drop_action(&drop_method, slot, fctx);
+        } else if let Some(action) = resource_drop_action_for_type(&slot.ty) {
+            self.emit_resource_drop_action(action, slot, fctx);
+        }
+    }
+
     pub(super) fn mark_local_resource_moved(&mut self, name: &str, fctx: &mut FnCtx) {
         let Some(local) = find_local(&fctx.vars, name) else {
             return;
@@ -2971,9 +3003,13 @@ impl<'a> Generator<'a> {
         if !self.type_needs_explicit_drop(&local.ty) {
             return;
         }
-        let Some(symbol) = local.symbol else {
-            return;
-        };
+        if let Some(symbol) = local.symbol {
+            self.mark_symbol_moved(symbol, fctx);
+        }
+    }
+
+    /// Leaves the cleanup of the local `symbol` to the value it moved into.
+    pub(super) fn mark_symbol_moved(&mut self, symbol: ir::SymbolId, fctx: &mut FnCtx) {
         for scope in fctx.drop_scopes.iter_mut().rev() {
             let Some(slot) = scope.locals.get_mut(&symbol) else {
                 continue;
@@ -3187,6 +3223,7 @@ impl<'a> Generator<'a> {
                 divisor_facts: BTreeMap::new(),
                 range_facts: BTreeMap::new(),
                 local_ranges: BTreeMap::new(),
+                discard: None,
             };
             let slot = DropSlot {
                 ty: inner_ty.clone(),
@@ -4752,6 +4789,19 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
+        if fctx.discard.is_some() {
+            self.settle_discard_leaf(expr.node, value.as_ref(), fctx);
+        }
+        value
+    }
+
+    fn lower_expr_with_expected(
+        &mut self,
+        expr: &ir::Expr,
+        expected_ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
         if expected_ty.is_none() {
             if let Some(param_ty) = self.builtin_call_arg_types.remove(&expr.node) {
                 return self.gen_builtin_call_arg(expr, &param_ty, fctx);
@@ -6122,6 +6172,9 @@ impl<'a> Generator<'a> {
         }
         if name == crate::ast::FOR_RANGE_STEP_BUILTIN {
             return self.gen_for_range_step_call(args, span, fctx);
+        }
+        if name == crate::ast::FOR_DISCARD_ITEM_BUILTIN {
+            return self.gen_for_discard_item_call(args, span, fctx);
         }
         if name == crate::ast::DISPLAY_BUILTIN {
             return self.gen_display(args, span, fctx);
@@ -8660,6 +8713,7 @@ impl<'a> Generator<'a> {
             divisor_facts: BTreeMap::new(),
             range_facts: BTreeMap::new(),
             local_ranges: BTreeMap::new(),
+            discard: None,
         };
 
         if captures.is_empty() {

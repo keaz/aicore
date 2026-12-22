@@ -2989,16 +2989,33 @@ fn extract_iter_for(stmts: &[ir::Stmt], loop_body: &ir::Block) -> Option<Rendere
         _ => return None,
     }
 
+    // `for _ in ..` starts with `$for_discard_item(item, it);`.
+    let (binding, body_start) = match some_then.stmts.get(1) {
+        Some(ir::Stmt::Expr { expr, .. }) if is_for_discard_item(expr, &binding, iter_name) => {
+            (ast::DISCARD_BINDING.to_string(), 2)
+        }
+        _ => (binding, 1),
+    };
+
     Some(RenderedFor {
         binding,
         iterable: RenderedIterable::Expr(iterable.clone()),
         body: ir::Block {
             node: some_then.node,
-            stmts: some_then.stmts[1..].to_vec(),
+            stmts: some_then.stmts[body_start..].to_vec(),
             tail: None,
             span: some_then.span,
         },
     })
+}
+
+/// `$for_discard_item(item, iter)`, the item discard of `for _ in ..`.
+fn is_for_discard_item(expr: &ir::Expr, item: &str, iter: &str) -> bool {
+    let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return false;
+    };
+    is_var(callee, ast::FOR_DISCARD_ITEM_BUILTIN)
+        && matches!(args.as_slice(), [found, state] if is_var(found, item) && is_var(state, iter))
 }
 
 fn extract_vec_for(stmts: &[ir::Stmt], loop_body: &ir::Block) -> Option<RenderedFor> {
@@ -4163,5 +4180,14 @@ impl Config {
             formatted.contains("fn main(n: USize) -> Float64 effects { io } {"),
             "{formatted}"
         );
+    }
+
+    #[test]
+    fn discards_round_trip() {
+        let src = "fn f(n: Int, v: Vec[Int]) -> Int {\n    let _ = n;\n    let _: Int = n + 1;\n    for _ in 0..n {\n        tick();\n    };\n    for _ in 0..=n {\n        tick();\n    };\n    for _ in v {\n        tick();\n    };\n    'outer: for _ in v.iter() {\n        let _ = tick();\n    };\n    n\n}\n";
+        assert_eq!(fmt(src), src);
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
+        assert_eq!(format_program(&build(&program.expect("program"))), src);
     }
 }

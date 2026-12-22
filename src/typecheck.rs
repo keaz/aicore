@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::ast::{decode_internal_const, decode_internal_type_alias, BinOp, Visibility};
+use crate::ast::{
+    decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DISCARD_BINDING,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::ir;
 use crate::match_usefulness;
@@ -184,6 +186,15 @@ struct PendingLet<'b> {
     /// error is not checked again.
     init_diagnostics: Vec<Diagnostic>,
     init_holes: Vec<TypedHole>,
+}
+
+impl PendingLet<'_> {
+    /// Whether the first check of the initializer reported an error.
+    fn initializer_failed(&self) -> bool {
+        self.init_diagnostics
+            .iter()
+            .any(|diag| matches!(diag.severity, crate::diagnostics::Severity::Error))
+    }
 }
 
 pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> TypecheckOutput {
@@ -5412,6 +5423,14 @@ impl<'a> Checker<'a> {
                     expr,
                     ..
                 } => {
+                    if name == DISCARD_BINDING {
+                        // `let _ = expr;` binds nothing: it moves no local,
+                        // and a borrow in `expr` ends with the statement.
+                        let temp_borrows =
+                            self.check_borrow_expr(expr, mutability, state, binding_types);
+                        self.release_temp_borrows(&temp_borrows, state);
+                        continue;
+                    }
                     if let Some((target, is_mutable, borrow_span)) =
                         self.extract_direct_borrow(expr)
                     {
@@ -6542,16 +6561,19 @@ impl<'a> Checker<'a> {
                         } else {
                             expected_ann_ty
                         };
-                        self.hide_name_from_pending_lets(
-                            &mut pending_lets,
-                            name,
-                            &mut scope,
-                            allowed_effects,
-                            ctx,
-                            contract_mode,
-                        );
                         self.let_binding_types.insert(*symbol, binding_ty.clone());
-                        scope.insert(name.clone(), binding_ty);
+                        // `let _: T = expr;` binds no name.
+                        if name != DISCARD_BINDING {
+                            self.hide_name_from_pending_lets(
+                                &mut pending_lets,
+                                name,
+                                &mut scope,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
+                            scope.insert(name.clone(), binding_ty);
+                        }
                     } else {
                         let diagnostics_start = self.diagnostics.len();
                         let holes_start = self.typed_holes.len();
@@ -6569,15 +6591,20 @@ impl<'a> Checker<'a> {
                         let init_failed = expr_ty == "<?>" && self.error_count() > 0;
                         let pending = contains_unresolved_type(&expr_ty) && !init_failed;
                         self.check_struct_let_pattern(name, &expr_ty, *span);
-                        self.hide_name_from_pending_lets(
-                            &mut pending_lets,
-                            name,
-                            &mut scope,
-                            allowed_effects,
-                            ctx,
-                            contract_mode,
-                        );
-                        let previous = scope.insert(name.clone(), expr_ty.clone());
+                        // `let _ = expr;` binds no name.
+                        let mut hidden = BTreeMap::new();
+                        if name != DISCARD_BINDING {
+                            self.hide_name_from_pending_lets(
+                                &mut pending_lets,
+                                name,
+                                &mut scope,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
+                            let previous = scope.insert(name.clone(), expr_ty.clone());
+                            hidden.insert(name.clone(), previous);
+                        }
                         self.let_binding_types.insert(*symbol, expr_ty);
                         if pending {
                             pending_lets.push(PendingLet {
@@ -6585,7 +6612,7 @@ impl<'a> Checker<'a> {
                                 name: name.clone(),
                                 span: *span,
                                 expr,
-                                hidden: BTreeMap::from([(name.clone(), previous)]),
+                                hidden,
                                 init_diagnostics: self.diagnostics[diagnostics_start..].to_vec(),
                                 init_holes: self.typed_holes[holes_start..].to_vec(),
                             });
@@ -6800,6 +6827,10 @@ impl<'a> Checker<'a> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) {
+        if pending.name == DISCARD_BINDING {
+            self.finish_pending_discard(pending, scope, allowed_effects, ctx, contract_mode);
+            return;
+        }
         let Some(final_ty) = scope.get(&pending.name).cloned() else {
             return;
         };
@@ -6821,14 +6852,96 @@ impl<'a> Checker<'a> {
         // An initializer that is wrong on its own keeps its error: a later
         // use does not stand in for a closure parameter's type (`E1280`)
         // or an inner binding's annotation (`E1204`).
-        if pending
-            .init_diagnostics
-            .iter()
-            .any(|diag| matches!(diag.severity, crate::diagnostics::Severity::Error))
-        {
+        if pending.initializer_failed() {
             return;
         }
+        let init_ty = self.check_pending_initializer(
+            &pending,
+            Some(&final_ty),
+            scope,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        );
 
+        if !self.types_compatible(&final_ty, &init_ty) {
+            self.push_type_mismatch(
+                &final_ty,
+                &init_ty,
+                Diagnostic::error(
+                    "E1204",
+                    format!(
+                        "let binding '{}' has type '{}' from a later use, but its initializer has type '{}'",
+                        pending.name, final_ty, init_ty
+                    ),
+                    self.file,
+                    pending.span,
+                )
+                .with_help("add a type annotation to the binding, or change the later use"),
+            );
+            return;
+        }
+        self.check_struct_let_pattern(&pending.name, &final_ty, pending.span);
+        self.let_binding_types.insert(pending.symbol, final_ty);
+        self.let_types_from_later_use.insert(pending.symbol);
+    }
+
+    /// Settles the type of `let _ = expr;` whose initializer type had holes.
+    /// Nothing can use `_`, but a later use can fix a binding the
+    /// initializer reads (`let a = None; let _ = a; take(a)`), so the
+    /// initializer is checked again without an expected type.
+    fn finish_pending_discard(
+        &mut self,
+        pending: PendingLet<'_>,
+        scope: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) {
+        if pending.initializer_failed() {
+            return;
+        }
+        let ty = self.check_pending_initializer(
+            &pending,
+            None,
+            scope,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        );
+        if contains_unresolved_type(&ty) {
+            // `let _ = a;`: the binding `a` reports its own E1204.
+            if matches!(&pending.expr.kind, ir::ExprKind::Var(name) if scope.contains_key(name)) {
+                return;
+            }
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1204",
+                    format!(
+                        "cannot infer concrete type for the value `let _` discards (inferred '{ty}')"
+                    ),
+                    self.file,
+                    pending.span,
+                )
+                .with_help("add a type annotation: `let _: Type = ...;`"),
+            );
+            return;
+        }
+        self.let_binding_types.insert(pending.symbol, ty);
+        self.let_types_from_later_use.insert(pending.symbol);
+    }
+
+    /// Checks a pending `let`'s initializer again with the types its later
+    /// uses fixed, and returns its type.
+    fn check_pending_initializer(
+        &mut self,
+        pending: &PendingLet<'_>,
+        expected_ty: Option<&str>,
+        scope: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) -> String {
         let mut init_scope = scope.clone();
         for (name, ty) in &pending.hidden {
             match ty {
@@ -6851,7 +6964,7 @@ impl<'a> Checker<'a> {
             allowed_effects,
             ctx,
             contract_mode,
-            Some(&final_ty),
+            expected_ty,
         );
         if let (Some(total), Some(classified_calls)) = (self.total.as_mut(), classified_calls) {
             total.classified_calls.extend(classified_calls);
@@ -6871,26 +6984,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if !self.types_compatible(&final_ty, &init_ty) {
-            self.push_type_mismatch(
-                &final_ty,
-                &init_ty,
-                Diagnostic::error(
-                    "E1204",
-                    format!(
-                        "let binding '{}' has type '{}' from a later use, but its initializer has type '{}'",
-                        pending.name, final_ty, init_ty
-                    ),
-                    self.file,
-                    pending.span,
-                )
-                .with_help("add a type annotation to the binding, or change the later use"),
-            );
-            return;
-        }
-        self.check_struct_let_pattern(&pending.name, &final_ty, pending.span);
-        self.let_binding_types.insert(pending.symbol, final_ty);
-        self.let_types_from_later_use.insert(pending.symbol);
+        init_ty
     }
 
     /// Removes one earlier report of each of these diagnostics and typed
@@ -7592,6 +7686,12 @@ impl<'a> Checker<'a> {
                                 ctx,
                                 contract_mode,
                             );
+                        }
+                        crate::ast::FOR_DISCARD_ITEM_BUILTIN => {
+                            for arg in args {
+                                self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
+                            }
+                            return "()".to_string();
                         }
                         crate::ast::RANGE_BUILTIN | crate::ast::RANGE_INCLUSIVE_BUILTIN => {
                             return self.check_range_value(

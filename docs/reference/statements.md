@@ -12,6 +12,7 @@ tail_expr      = expr ;
 
 stmt           = let_stmt | assign_stmt | return_stmt | expr_stmt | assert_stmt ;
 let_stmt       = "let" "mut"? ident (":" type)? "=" expr ";"
+               | "let" "_" (":" type)? "=" expr ";"
                | "let" let_pattern (":" type)? "=" expr ";"
                | "let" "mut"? pattern "=" expr "else" block ";" ;
 let_pattern    = tuple_pattern | struct_pattern ;   (* irrefutable: bindings and `_` inside tuples and structs *)
@@ -35,7 +36,14 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - require `mut` for later reassignment
   - may include explicit type annotation; otherwise type is inferred from initializer
 - Let inference failures that remain unresolved are rejected (`E1204`, for example `let v = [];`) and require explicit annotations.
-- Destructuring `let` takes an irrefutable tuple or struct pattern, whose parts are bindings, `_` or nested tuple and struct patterns (`let (a, _) = t;`, `let Point { x, y: py, .. } = p;`). The struct name must match the value's type (`E1245`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`. `let _ = e;` on its own and `let mut (a, b) = t;` are not accepted (`E1031`).
+- Destructuring `let` takes an irrefutable tuple or struct pattern, whose parts are bindings, `_` or nested tuple and struct patterns (`let (a, _) = t;`, `let Point { x, y: py, .. } = p;`). The struct name must match the value's type (`E1245`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`. `let mut (a, b) = t;` is not accepted (`E1031`).
+- `let _ = expr;` evaluates `expr` and binds no name:
+  - `_` cannot be read afterwards (`E1041`), so a block can hold any number of `let _`, and none is reported as an unused variable
+  - an annotation checks the value as for a named `let` (`let _: Int = "a";` is `E1204`); a value whose type cannot be inferred needs one (`let _: Option[Int] = None;`, otherwise `E1204`)
+  - `let mut _ = expr;` is `E1031`, with a fix that removes `mut`
+  - it moves nothing: after `let _ = x;` the local `x` is still usable and is cleaned up at the end of its own scope, and a borrow (`let _ = &x;`) ends with the statement
+  - a value that no local owns and that needs cleanup (a `Drop` impl, a resource handle, a future) is cleaned up at the end of the statement, where `let name = expr;` keeps it until the end of the scope. See [Memory](./memory.md#discarded-values) for the exact rule
+- `for _ in items { ... }` runs the body once per item and binds no name, for every source that `for x in items` accepts. See [Iterators](./iterators.md) for when each item is cleaned up.
 - `let PATTERN = expr else { ... };` binds the pattern's names when it matches; otherwise the `else` block runs and must diverge (`E1302`). With `let mut` every binding is mutable. It takes no type annotation (`E1031`).
 - Assignment (`name = expr;`):
   - target must already exist in scope (`E1208`)
@@ -91,6 +99,31 @@ fn main() -> Int {
     items[0].qty -= 1;
     let (a, _) = (items[1].qty, 0);
     a + items[0].qty + first_or(None) - 3
+}
+```
+
+`let _` and `for _`. `main` returns `0`:
+
+```aic
+fn next_id(last: Int) -> Int { last + 1 }
+
+fn main() -> Int {
+    let _ = next_id(1);
+    let _: Int = next_id(2);
+    let mut turns = 0;
+    for _ in 0..3 {
+        turns += 1;
+    }
+    turns - 3
+}
+```
+
+`_` binds no name, so it cannot be mutable:
+
+```aic error=E1031
+fn main() -> Int {
+    let mut _ = 1;
+    0
 }
 ```
 

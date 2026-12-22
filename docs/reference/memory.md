@@ -32,7 +32,8 @@ A panic stops the process at once: no `Drop` method runs and no handle is closed
 ## Grammar
 
 ```ebnf
-let_stmt        = "let" "mut"? ident (":" type)? "=" expr ";" ;
+let_stmt        = "let" "mut"? ident (":" type)? "=" expr ";"
+                | "let" "_" (":" type)? "=" expr ";" ;
 borrow_expr     = "&" "mut"? unary_expr ;
 ```
 
@@ -94,7 +95,8 @@ fn value_semantics() -> Bool {
 - Scope-exit cleanup of resource handles and `Drop` values:
   - locals are cleaned up in reverse lexical order at every scope exit, including early exits (`return`, `break`, `continue`, and the error return of `?`)
   - a local that is moved out is not cleaned up in the scope it leaves: `let b = a;`, `return a`, a tail `a`, and a local placed in a returned struct or enum (`Ok(file)`, `Holder { m }`)
-  - a local whose name appears anywhere in a `let` initializer is treated as moved, for example `let n = take(a);`. Nothing cleans it up afterwards: the callee does not drop or close its parameters. Write the call as an expression statement (`take(a);`) to keep the local owned, so it is cleaned up at the end of its scope.
+  - a local whose name appears anywhere in a `let` initializer is treated as moved, for example `let n = take(a);`. Nothing cleans it up afterwards: the callee does not drop or close its parameters. Write the call as `let _ = take(a);` or as an expression statement (`take(a);`) to keep the local owned, so it is cleaned up at the end of its scope.
+  - `let _ = expr;` moves no local that `expr` names, except into a new value that it cleans up itself (see [Discarded values](#discarded-values))
 - Language-level `Drop` methods:
   - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
   - a local whose type has a `Drop` impl runs `drop` once at scope exit, in reverse lexical order, unless it was moved out (see above)
@@ -142,7 +144,59 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-- Not implemented yet: move tracking through control-flow joins, partial moves out of struct fields with destructor semantics, and cleanup on panic.
+- Not implemented yet: cleanup of the values listed under [Discarded values](#discarded-values), move tracking through control-flow joins, partial moves out of struct fields with destructor semantics, and cleanup on panic.
+
+## Discarded values
+
+`let _ = expr;` binds no name, so its value has no scope to wait for. It follows rule 3 of [ADR 0001](../adr/0001-memory-model.md): a temporary is cleaned up when it is no longer needed, which is the end of the statement. For a value that needs cleanup (a type with a `Drop` impl, a resource handle or an `Async[T]` future):
+
+| Statement | Cleanup |
+|---|---|
+| `let _ = f();` | the result is cleaned up at the end of the statement |
+| `let _ = x;`, `let _ = x.field;`, `let _ = &x;` | nothing: `x` is not moved, stays usable, and is cleaned up at the end of its own scope |
+| `let _ = take(x);` | `x` is not moved (a named `let n = take(x);` treats it as moved); a result that needs cleanup follows the next two rows |
+| `let _ = pass(x);`, `let _ = map.insert(m, k, v);` | nothing at the statement when the result may be the local's own value: the argument's type is, or holds, the result's type. The local keeps it |
+| `let _ = Holder { m: m };`, `let _ = hold(m);` | the new value is cleaned up at the end of the statement, and `m` counts as moved into it |
+| `let _ = if c { x } else { f() };` | decided by the branch that ran: `x` stays with its scope, the result of `f()` is cleaned up. `match`, blocks and `break value` work the same way |
+
+- Every value in the table is cleaned up once. `?` and `return` inside `expr` leave as usual: the locals in scope are cleaned up and nothing is discarded.
+- `for _ in items` cleans up each item before the body runs, unless the iterator may still hold it (see [Iterators](./iterators.md)).
+- A call through a closure or `dyn` value that is a local (`let _ = make_one();` with `let make_one = || -> Noisy { ... };`) counts as a value the local may hold, because a closure can return a value it captured. Its result is not cleaned up. Bind it to a name to clean it up at the end of the scope.
+
+Values that are not cleaned up today, and that `_` does not change:
+
+- the result of an expression statement (`f();`): write `let _ = f();` to clean it up
+- the part of a destructuring `let` that `_` skips (`let (a, _) = pair;`)
+- the items of `for x in items`
+- values inside a `Vec`, tuple, `Option`, `Result` or plain struct, also when `let _` discards the container. `let _ = f()?;` cleans up the unwrapped value
+
+MEM-T2 ([#470](https://github.com/keaz/aicore/issues/470)) and MEM-T3 ([#471](https://github.com/keaz/aicore/issues/471)) cover these.
+
+`aic run` prints `drop temporary`, `still named`, then `drop named`:
+
+```aic
+import std.io;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Noisy { name: String }
+
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } {
+        println_str(f"drop {self.name}");
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let named = Noisy { name: "named" };
+    let _ = Noisy { name: "temporary" };
+    let _ = named;
+    println_str(f"still {named.name}");
+    0
+}
+```
 
 ## Debug Leak Detection
 

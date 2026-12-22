@@ -147,7 +147,7 @@ highest
 - Assignment is a statement, never an expression. The target is a name with optional projections: `p.x = 1;`, `t.0 = 1;`, `v[i] = 1;`. The operators are `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=`.
 - `if`, `match`, `while`, `loop`, `for`, a block and an `unsafe` block are block-like. As a statement, a block-like expression needs no `;`. The parser continues an expression as far as it can, so if the next statement starts with `(`, `[`, `-`, `&` or `|`, end the block-like statement with `;`.
 - `let` takes a name, or a pattern that matches every value: `let (a, b) = pair;`, `let Point { x, y: py, .. } = p;`, `let whole @ (a, b) = pair;`. A pattern that may fail needs `else` with a block that does not finish normally: `let Some(v) = o else { return 0; };`. Without it, the pattern is an error (`E1110`).
-- `let _ = value;` and `for _ in items` are not supported: use a name.
+- `let _ = value;` evaluates the value and binds no name, and `for _ in items` runs its body once per item. `_` is not a name: it cannot be read (`E1041`) or made mutable (`let mut _`, `E1031`). See [Statements](./statements.md) for when a discarded value is cleaned up.
 
 ### Expressions
 

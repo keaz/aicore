@@ -2637,6 +2637,7 @@ impl<'a> Parser<'a> {
     fn parse_let_stmt(&mut self) -> Option<Vec<Stmt>> {
         let start = self.current_span().start;
         self.bump(); // let
+        let mut_span = self.current_span();
         let mutable = if self.at_kind(|k| matches!(k, TokenKind::KwMut)) {
             self.bump();
             true
@@ -2659,9 +2660,17 @@ impl<'a> Parser<'a> {
         if starts_pattern {
             return self.parse_pattern_let(start, mutable);
         }
-        let name = self
-            .expect_ident("E1031", "expected binding name after let")?
-            .0;
+        let name = if self.at_kind(|k| matches!(k, TokenKind::Underscore)) {
+            // `let _ = expr;` evaluates `expr` and binds no name.
+            if mutable {
+                self.report_mutable_discard(mut_span);
+            }
+            self.bump();
+            DISCARD_BINDING.to_string()
+        } else {
+            self.expect_ident("E1031", "expected binding name after let")?
+                .0
+        };
 
         let ty = if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
             self.bump();
@@ -2697,12 +2706,33 @@ impl<'a> Parser<'a> {
 
         let span = Span::new(start, end);
         Some(vec![Stmt::Let {
+            mutable: mutable && name != DISCARD_BINDING,
             name,
-            mutable,
             ty,
             expr,
             span,
         }])
+    }
+
+    /// `let mut _ = expr;`: there is no binding to change later. The
+    /// statement keeps parsing as `let _ = expr;`.
+    fn report_mutable_discard(&mut self, mut_span: Span) {
+        let underscore = self.current_span();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1031",
+                "`_` binds no name, so `let mut _` has nothing to make mutable",
+                self.file,
+                Span::new(mut_span.start, underscore.end),
+            )
+            .with_help("write `let _ = ...;`, or give the binding a name")
+            .with_fix(SuggestedFix {
+                message: "remove 'mut'".to_string(),
+                replacement: Some(String::new()),
+                start: Some(mut_span.start),
+                end: Some(underscore.start),
+            }),
+        );
     }
 
     /// `let PATTERN [: T] = expr [else { .. }];` for tuple, struct and
@@ -4257,7 +4287,10 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.bump(); // for
         let open_paren = if self.at_kind(|k| matches!(k, TokenKind::LParen))
-            && matches!(self.peek(1).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+            && matches!(
+                self.peek(1).map(|t| &t.kind),
+                Some(TokenKind::Ident(_) | TokenKind::Underscore)
+            )
             && matches!(self.peek(2).map(|t| &t.kind), Some(TokenKind::KwIn))
         {
             let span = self.current_span();
@@ -4266,7 +4299,14 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let (binding, _) = self.expect_ident("E1031", "expected loop binding name after `for`")?;
+        let binding = if self.at_kind(|k| matches!(k, TokenKind::Underscore)) {
+            // `for _ in items` runs the body once per item and binds no name.
+            self.bump();
+            DISCARD_BINDING.to_string()
+        } else {
+            self.expect_ident("E1031", "expected loop binding name after `for`")?
+                .0
+        };
         self.expect(
             |k| matches!(k, TokenKind::KwIn),
             "E1041",
@@ -5083,6 +5123,10 @@ impl<'a> Parser<'a> {
         stmts
     }
 
+    /// `for x in items` steps the hidden iterator `iter` until its `next`
+    /// returns no item. `for _ in items` binds each item to a hidden name
+    /// and discards it before the body runs, with
+    /// `$for_discard_item(item, iter)` (see [`FOR_DISCARD_ITEM_BUILTIN`]).
     fn desugar_for_iter(
         &mut self,
         binding: String,
@@ -5116,6 +5160,27 @@ impl<'a> Parser<'a> {
             expr: step_iter_expr,
             span,
         }];
+        let binding = if binding == DISCARD_BINDING {
+            let item_name = self.make_for_name("item", id);
+            some_body_stmts.push(Stmt::Expr {
+                expr: Expr {
+                    kind: ExprKind::Call {
+                        callee: Box::new(self.make_var_expr(FOR_DISCARD_ITEM_BUILTIN, span)),
+                        args: vec![
+                            self.make_var_expr(item_name.clone(), span),
+                            self.make_var_expr(iter_name.clone(), span),
+                        ],
+                        arg_names: Vec::new(),
+                        type_args: Vec::new(),
+                    },
+                    span,
+                },
+                span,
+            });
+            item_name
+        } else {
+            binding
+        };
         some_body_stmts.extend(self.for_body_to_stmts(&body));
 
         let some_arm_then = Block {
@@ -9077,6 +9142,57 @@ fn g() -> () {
         assert!(
             diagnostics.iter().any(|d| d.code == "E1034"),
             "{diagnostics:#?}"
+        );
+    }
+
+    #[test]
+    fn underscore_discards_in_let_and_for() {
+        let stmts = body_stmts(
+            "fn f(v: Vec[Int]) -> () { let _ = g(); let _: Int = 2; for _ in 0..3 { h(); } for _ in 0..=3 { h(); } for _ in v { h(); }; }",
+        );
+        assert_eq!(stmts.len(), 5);
+        let discard = |stmt: &Stmt| match stmt {
+            Stmt::Let {
+                name, mutable, ty, ..
+            } => (name.clone(), *mutable, ty.is_some()),
+            other => panic!("expected let, found {other:?}"),
+        };
+        assert_eq!(discard(&stmts[0]), ("_".to_string(), false, false));
+        assert_eq!(discard(&stmts[1]), ("_".to_string(), false, true));
+        // Only the iterator form has an item to clean up before the body.
+        let discards_item = |stmt: &Stmt| {
+            assert!(matches!(stmt, Stmt::Expr { .. }), "{stmt:?}");
+            format!("{stmt:?}").contains(crate::ast::FOR_DISCARD_ITEM_BUILTIN)
+        };
+        assert!(!discards_item(&stmts[2]));
+        assert!(!discards_item(&stmts[3]));
+        assert!(discards_item(&stmts[4]));
+    }
+
+    #[test]
+    fn misplaced_underscores_report_one_error() {
+        for (body, code) in [
+            ("let mut _ = 1;", "E1031"),
+            ("let x = _;", "E1041"),
+            ("for (_ in 0..3) { }", "E1326"),
+        ] {
+            let src = format!("fn main() -> Int {{ {body} 0 }}\n");
+            let (_program, diagnostics) = parse(&src, "test.aic");
+            let codes = diagnostics
+                .iter()
+                .map(|d| d.code.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(codes, [code], "{body}\n{diagnostics:#?}");
+        }
+
+        let src = "fn main() -> Int { let mut _ = 1; 0 }\n";
+        let (_program, diagnostics) = parse(src, "test.aic");
+        let fix = &diagnostics[0].suggested_fixes[0];
+        let (start, end) = (fix.start.expect("start"), fix.end.expect("end"));
+        let replacement = fix.replacement.as_deref().expect("replacement");
+        assert_eq!(
+            format!("{}{replacement}{}", &src[..start], &src[end..]),
+            "fn main() -> Int { let _ = 1; 0 }\n"
         );
     }
 }

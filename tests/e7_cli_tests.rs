@@ -8843,6 +8843,18 @@ fn repl_supports_compound_assignment() {
 }
 
 #[test]
+fn repl_let_underscore_binds_nothing() {
+    let output = run_repl_session(&["repl"], "let _ = 5\nlet _ = 6\n_\n:quit\n");
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("5 : Int"), "stdout:\n{text}");
+    assert!(text.contains("6 : Int"), "stdout:\n{text}");
+    assert!(!text.contains("_ = "), "stdout:\n{text}");
+    let all = format!("{text}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(all.contains("E1041"), "output:\n{all}");
+}
+
+#[test]
 fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
     let dir = tempdir().expect("tempdir");
     let source_path = dir.path().join("guesses.aic");

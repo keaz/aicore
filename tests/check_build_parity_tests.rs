@@ -1166,3 +1166,53 @@ fn char_and_fixed_width_integer_ranges_check_and_build_alike() {
         );
     }
 }
+
+#[test]
+fn underscore_discards_check_and_build_alike() {
+    // #519: `let _ = e;` and `for _ in items` were E1031, and `for _` added
+    // a cascading E1003. `_` binds no name: it cannot be read, repeated
+    // discards do not clash, and a discarded local stays usable.
+    let valid = [
+        "fn f() -> Int { 1 }\nfn main() -> Int { let _ = f(); let _ = f(); let _: Int = f(); 0 }\n",
+        "fn main() -> Int { for _ in 0..3 { }; for _ in 0..=3 { }; for _ in 'a'..'c' { }; 0 }\n",
+        "import std.range;\nimport std.vec;\nfn main() -> Int { let r = 0..3; let b = 1u8..=3u8; let v: Vec[Int] = [1, 2]; let mut n = 0; for _ in r { n += 1; } for _ in b { n += 1; } for _ in v { for _ in &r { n += 1; } } n }\n",
+        "struct P { x: Int, s: String }\nfn main() -> Int { let p = P { x: 1, s: \"a\" }; let _ = p; let _ = p.s; let _ = p; p.x }\n",
+        "fn main() -> Int { let mut n = 1; let _ = &mut n; n = 2; let _ = &n; n = 3; n }\n",
+        "import std.vec;\nfn main() -> Int { let v = []; let _ = v; let w: Vec[Int] = v; let _: Option[Int] = None; w.len() }\n",
+        "fn f(c: Bool) -> Result[Int, Int] { let _ = (if c { Ok(1) } else { return Err(2); })?; let _ = loop { break 1; }; let _ = (); Ok(3) }\nfn main() -> Int { let _ = f(true); 0 }\n",
+        "fn drain[T](x: T) -> () { let _ = x; }\nfn main() -> Int { drain(1); drain(\"a\"); let _ = |x: Int| -> Int { let _ = x; 1 }; 0 }\n",
+        "total fn count() -> Int { for _ in 0..3 { let _ = 1; }; 0 }\nfn main() -> Int { count() }\n",
+    ];
+    for source in valid {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        ("fn main() -> Int { let _ = 1; let x = _; 0 }\n", "E1041"),
+        ("fn main() -> Int { let mut _ = 1; 0 }\n", "E1031"),
+        ("fn main() -> Int { let _: Int = \"a\"; 0 }\n", "E1204"),
+        ("fn main() -> Int { let _ = None; 0 }\n", "E1204"),
+        ("fn main() -> Int { let _ = missing(); 0 }\n", "E1218"),
+        ("fn main() -> Int { for _ in 5 { }; 0 }\n", "E1228"),
+        ("struct P { x: Int }\nfn main() -> Int { let p = P { x: 1 }; let q = p; let _ = p; q.x }\n", "E1277"),
+    ];
+    for (source, code) in invalid {
+        let (front, _path, _dir) = frontend_for_source(source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

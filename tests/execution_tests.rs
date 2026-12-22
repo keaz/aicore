@@ -23262,3 +23262,270 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(code, 42, "stdout={stdout} stderr={stderr}");
     assert_eq!(stdout, "3\n2\nnone\n1\n", "stderr={stderr}");
 }
+
+/// `Noisy` prints when it is dropped; `Holder` owns one and prints too.
+const DISCARD_PRELUDE: &str = r#"
+import std.io;
+import std.iterator;
+import std.map;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Noisy { name: String }
+
+impl Drop[Noisy] {
+    fn drop(self: Noisy) -> () effects { io } {
+        println_str(f"drop {self.name}");
+    }
+}
+
+struct Holder { item: Noisy }
+
+impl Drop[Holder] {
+    fn drop(self: Holder) -> () effects { io } {
+        println_str(f"drop holder of {self.item.name}");
+    }
+}
+
+fn make(name: String) -> Noisy { Noisy { name: name } }
+fn pass(n: Noisy) -> Noisy { n }
+fn take(n: Noisy) -> Int { 1 }
+fn hold(n: Noisy) -> Holder { Holder { item: n } }
+"#;
+
+fn assert_discard_output(body: &str, expected: &[&str]) {
+    let (code, stdout, stderr) = compile_and_run(&format!("{DISCARD_PRELUDE}{body}"));
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
+#[test]
+fn exec_let_underscore_drops_a_new_value_at_the_end_of_the_statement() {
+    // #519: a value nobody else owns is dropped at once; a value that
+    // belongs to a local is left to that local's scope.
+    assert_discard_output(
+        r#"
+fn main() -> Int effects { io } capabilities { io } {
+    let named = make("named");
+    let _ = make("a");
+    let _: Noisy = make("b");
+    println_str("locals");
+    let _ = named;
+    let _ = named.name;
+    let _ = pass(named);
+    let _ = take(named);
+    let _ = &named;
+    println_str(f"still {named.name}");
+    let inner = make("inner");
+    let _ = hold(inner);
+    let _ = Holder { item: make("literal") };
+    println_str("nested");
+    let _ = { let _ = make("first"); println_str("between"); make("second") };
+    let _unused = make("unused");
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "drop a",
+            "drop b",
+            "locals",
+            "still named",
+            "drop holder of inner",
+            "drop holder of literal",
+            "nested",
+            "drop first",
+            "between",
+            "drop second",
+            "end",
+            "drop unused",
+            "drop named",
+        ],
+    );
+}
+
+#[test]
+fn exec_let_underscore_drops_once_on_every_branch() {
+    assert_discard_output(
+        r#"
+fn branches(c: Bool) -> () effects { io } capabilities { io } {
+    let kept = make("kept");
+    let _ = if c { kept } else { make("else") };
+    let _ = match c { true => make("arm"), false => kept };
+    let _ = { let local = make("local"); local };
+    let _ = 'outer: loop {
+        loop { if c { break 'outer make("break"); } else { break; } }
+        break 'outer kept;
+    };
+    println_str("end");
+}
+
+fn fallible(ok: Bool) -> Result[Noisy, Int] {
+    if ok { Ok(make("ok")) } else { Err(1) }
+}
+
+fn early(ok: Bool) -> Result[Int, Int] effects { io } capabilities { io } {
+    let held = make("held");
+    let _ = fallible(ok)?;
+    println_str("after ?");
+    let _ = if ok { return Ok(1); } else { make("unreachable") };
+    Ok(2)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    branches(true);
+    println_str("--");
+    branches(false);
+    println_str("--");
+    let _ = early(true);
+    println_str("--");
+    let _ = early(false);
+    0
+}
+"#,
+        &[
+            "drop arm",
+            "drop local",
+            "drop break",
+            "end",
+            "drop kept",
+            "--",
+            "drop else",
+            "drop local",
+            "end",
+            "drop kept",
+            "--",
+            "drop ok",
+            "after ?",
+            "drop held",
+            "--",
+            "drop held",
+        ],
+    );
+}
+
+#[test]
+fn exec_for_underscore_discards_each_item_before_the_body() {
+    // #519: items an iterator makes are dropped before the body, so leaving
+    // the body early changes nothing; items of a `Vec` stay in the vector.
+    assert_discard_output(
+        r#"
+struct Source { next_id: Int, end: Int }
+
+impl Iterator[Source, Noisy] {
+    fn next[A, B](self: Source) -> IterStep[Noisy, Source] {
+        if self.next_id < self.end {
+            IterStep {
+                item: Some(make(f"item{self.next_id}")),
+                iter: Source { next_id: self.next_id + 1, end: self.end },
+            }
+        } else {
+            IterStep { item: None, iter: self }
+        }
+    }
+}
+
+fn first() -> Int effects { io } capabilities { io } {
+    for _ in (Source { next_id: 7, end: 9 }) {
+        println_str("return");
+        return 5;
+    }
+    0
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut n = 0;
+    for _ in 0..3 { n += 1; }
+    for _ in 0..=3 { n += 10; }
+    let items = [make("kept0"), make("kept1")];
+    for _ in items { n += 100; }
+    println_str(f"{n} {items[1].name}");
+    for _ in (Source { next_id: 0, end: 2 }) {
+        println_str("body");
+    }
+    for _ in (Source { next_id: 2, end: 4 }) {
+        if n > 0 { continue; }
+        println_str("skipped");
+    }
+    for _ in (Source { next_id: 4, end: 6 }) {
+        println_str("break");
+        break;
+    }
+    n = first();
+    for _ in 0..2 {
+        let _ = make("again");
+    }
+    println_str("end");
+    n - 5
+}
+"#,
+        &[
+            "243 kept1",
+            "drop item0",
+            "body",
+            "drop item1",
+            "body",
+            "drop item2",
+            "drop item3",
+            "drop item4",
+            "break",
+            "drop item7",
+            "return",
+            "drop again",
+            "drop again",
+            "end",
+        ],
+    );
+}
+
+#[test]
+fn exec_let_underscore_with_handles_and_futures() {
+    // `map.insert` returns the map it was given, so discarding its result
+    // must not close the map. A future that is never awaited drops what it
+    // was given.
+    assert_discard_output(
+        r#"
+async fn named(name: String) -> Noisy { make(name) }
+
+async fn work(n: Noisy) -> Int effects { io } capabilities { io } {
+    println_str("work");
+    1
+}
+
+fn maps() -> () effects { io } capabilities { io } {
+    let m: Map[String, Int] = map.new_map();
+    let _ = map.insert(m, "a", 1);
+    let _ = map.insert(m, "b", 2);
+    let _ = m;
+    println_str(f"size {map.size(m)}");
+    let _: Map[String, Int] = map.new_map();
+}
+
+async fn main() -> Int effects { io } capabilities { io } {
+    maps();
+    let _ = await named("awaited");
+    println_str("next");
+    let _ = await work(make("argument"));
+    let _ = work(make("never run"));
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "size 2",
+            "drop awaited",
+            "next",
+            "work",
+            "drop argument",
+            "drop never run",
+            "end",
+        ],
+    );
+}

@@ -223,10 +223,12 @@ block_body         = ( stmt | block_like_expr+ stmt_ns )*
 stmt               = let_stmt | assign_stmt | expr ";" ;
 stmt_ns            = let_stmt | assign_stmt | expr_ns ";" ;
 
-(* `let _ = value;` is not supported: use a name. A refutable pattern
-   needs `else` (E1110); `let mut` with a destructuring pattern is an
-   error unless it binds the whole value with `@` (E1031). *)
+(* `let _ = value;` evaluates the value and binds no name; `let mut _` is
+   an error (E1031). A refutable pattern needs `else` (E1110); `let mut`
+   with a destructuring pattern is an error unless it binds the whole
+   value with `@` (E1031). *)
 let_stmt           = "let" "mut"? ident ( ":" type )? "=" expr ";"
+                   | "let" "_" ( ":" type )? "=" expr ";"
                    | "let" destructure_lead ( ":" type )? "=" expr ";"
                    | "let" "mut"? ident "@" destructure ( ":" type )? "=" expr ";"
                    | "let" "mut"? let_else_pattern "=" expr_nb "else" block ";" ;
@@ -295,7 +297,7 @@ else_clause        = "else" ( block | if_expr ) ;
 condition          = head_expr | "let" pattern "=" scrutinee ;
 while_expr         = "while" condition block ;
 loop_expr          = "loop" block ;
-for_expr           = "for" ident "in" scrutinee block ;
+for_expr           = "for" ( ident | "_" ) "in" scrutinee block ;
 labeled_loop       = label ":" ( while_expr | loop_expr | for_expr ) ;
 unsafe_block       = "unsafe" block ;
 match_expr         = "match" head_expr "{" match_arms? "}" ;

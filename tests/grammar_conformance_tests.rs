@@ -1592,6 +1592,8 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn main() -> Int { 0 }",
         "fn f(x: Int) -> Int { if x > 0 { x } else { 0 - x } }",
         "fn g() -> Int { let s = f\"{1 + 2}\"; 0 }",
+        "fn main() -> Int { let _ = 1; let _: Int = 2; 0 }",
+        "fn main() -> Int { for _ in 0..3 {}; 0 }",
     ] {
         assert_eq!(recognize_source(&recognizer, source), Ok(()), "{source}");
     }
@@ -1600,8 +1602,9 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn main() -> Int { 0 ",
         "fn main() -> Int { let = 1; 0 }",
         "fn g() -> Int { let s = f\"{let}\"; 0 }",
-        "fn main() -> Int { let _ = 1; 0 }",
-        "fn main() -> Int { for _ in 0..3 {}; 0 }",
+        "fn main() -> Int { let mut _ = 1; 0 }",
+        "fn main() -> Int { let x = _; 0 }",
+        "fn main() -> Int { for mut _ in 0..3 {}; 0 }",
         "struct S(pub (Int, Int));",
         "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }",
         "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",

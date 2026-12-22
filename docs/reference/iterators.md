@@ -51,6 +51,8 @@ Every other `for value in source { ... }` lowers to a compiler-generated loop:
 2. Each pass calls `let step = aic_for_next_iter(iter);`, which is `iter.next()`.
 3. `step.item` is matched: on `None` the loop ends; on `Some(value)` the loop stores `step.iter` back into `iter` and runs the body with `value` bound.
 
+`for _ in source { ... }` works the same way and binds no name. For a range in the loop head there is nothing to clean up. For any other source, an item that needs cleanup (a `Drop` impl or a resource handle) is cleaned up right after `next` returns it, before the body runs, so `break`, `continue` and `return` in the body do not change when or how often that happens. An item that the iterator state may still hold is left alone: the elements of a `Vec` belong to the vector. This is decided by type: the state holds the item when the item's type appears in the state's type (in a field, an enum payload or a type argument), or when the state contains a closure or a `dyn` value, as the lazy adapters (`map`, `filter`, ...) do. With `for x in source`, the item is not cleaned up today (see [Memory](./memory.md#discarded-values)).
+
 So `for` works on collections (`iter`), on iterator states (`next`), and on `Range` values (`let r = 0..3; for i in r { .. }`, with `import std.range`). A `Range[Int]` uses std's `Iterator` impl; a `Range` of any other integer type or of `Char` is stepped by the compiler in the same way, as the loop head does it (`..` and `..=`, empty ranges, the type's maximum, the surrogate gap). The range can be stored in a variable, borrowed (`for c in &r`), passed to a function and returned from one:
 
 ```aic
