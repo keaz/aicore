@@ -363,14 +363,15 @@ Notes:
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
-3.1 and 3.2 can run in parallel, then 3.3 and 3.4. 3.5 follows 3.1. Wave 4 items that do not need memory work can run alongside.
+3.1 and 3.2 can run in parallel. After 3.2, [ADR 0002](../adr/0002-ownership-memory-model.md) (proposed) moves the memory model to one owner for each value with inferred borrowing. The [ownership implementation plan](ownership-implementation-plan.md) adds items 3.6 to 3.11, and gives the order for them and for 3.3, 3.4 and 3.5: do not start those three before it says so. Wave 4 items that do not need memory work can run alongside.
 
 ### Wave 3 progress
 
 | Item | Issue | State |
 |---|---|---|
 | 3.1 | [#470] | Done locally (not pushed); `99fccc2` and `cbe6af5` on branch `claude/mem-t2-heap-release-a93e2d`; see the note below. |
-| 3.2 | [#471] | Done locally (not pushed); `bd241e5` to `3baca41` on branch `claude/mem-t3-moves-last-use-6dd6bd`; see the note below. |
+| 3.2 | [#471] | Done locally (not pushed); `bd241e5` to `1531bce` on branch `claude/mem-t3-moves-last-use-6dd6bd`; see the note below. |
+| 3.6 | MEM-T7, no issue yet | Started before the ownership model is accepted, because it changes no program and no generated code. |
 
 - **3.1** Heap memory is freed. `String`, `Bytes`, `Vec` buffers, closure environments, `dyn` boxes, and everything that contains them follow ADR 0001: a copy adds a reference, a change copies storage that another value still uses, and the last copy frees it. This covers locals, parameters, temporaries, expression statements, `let _`, overwritten bindings and fields, the parts that a destructuring `let` skips, `for` items, captures, collection elements, values stored in `Map`, `Set`, channels, mutexes, `RwLock`, `Arc` and thread-locals, async frames, and every early exit. A workload of 1,000,000 passes over strings and vectors peaks at the same heap size as one of 1,000 passes (about 1.5 KB). `Drop` of a type without handles runs once, for the last copy; types with handles keep the single-owner rule. `make examples-leak-check` (new, part of `make ci`, about 30 s) runs every example with leak, double-release and use-after-free detection.
   - *Defects fixed on the way:* `let k = { let z = f(); z };` dropped the value twice; an `async fn` dropped its locals twice and could close a map it still used; reassigning a `let mut` local or field did not drop the old value; `Mutex[Map[..]]` lost its map after `guard_set` and `unlock_guard`; `let` slots in a loop took new stack space on every pass; `let _ = g();` with a closure or `dyn` value `g` did not clean up its result; a refused HTTP request kept its header map.
@@ -461,7 +462,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1367`-`E1369` | [#494] refinement types and newtypes (5.4) |
 | `E1370` | [#466] parse errors (2.2): `dyn` object safety, split from `E1214` |
 | `E1371` | [#487] `total` on a declaration that cannot be total (2.3) |
-| `E1372`-`E1399` | unassigned |
+| `E1372`-`E1374` | 3.10 (MEM-T11, no issue yet) |
+| `E1375`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |

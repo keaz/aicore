@@ -1,6 +1,6 @@
 # Ownership model: implementation plan
 
-- Status: proposed, together with [ADR 0002](../adr/0002-ownership-memory-model.md). Start only when that record is accepted.
+- Status: proposed, together with [ADR 0002](../adr/0002-ownership-memory-model.md). Item 3.6 can start before that record is accepted, because it changes no program and no generated code. Start the other items when it is accepted.
 - Date: 2026-12-22
 - Fits into: Wave 3 of the [execution plan](execution-plan.md). Its rules for every item apply here too.
 
@@ -46,7 +46,7 @@ Why 3.7 comes before the speed work: today a `Drop` value is a counted block who
 | `E1333` | 3.4 | an argument overlaps with a `RefMut` argument of the same call, unless an existing borrow code already reports it |
 | `E1372` | 3.10 | a function marked `#[no_share]` needs a second owner |
 
-`E1332` and `E1333` are in the block of #472. `E1372` is the first unassigned code: add the row `E1372` to `E1374` for MEM-T11 to the table in the execution plan and shorten the unassigned range. The other steps need no new code. Shares are not a diagnostic, because they are not a mistake.
+`E1332` and `E1333` are in the block of #472. The execution plan reserves `E1372` to `E1374` for MEM-T11. The other steps need no new code. Shares are not a diagnostic, because they are not a mistake.
 
 ## Checks for every step
 
@@ -275,7 +275,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 ## When ADR 0002 is accepted
 
 1. Set its status to accepted, and add a line to ADR 0001 that says which rules it replaces.
-2. In the execution plan, update the "Design" line of Wave 3, add rows 3.6 to 3.11 in the order above, and add the code row for MEM-T11.
+2. In the execution plan, update the "Design" line of Wave 3, and add rows 3.6 to 3.11 in the order above.
 3. Create the issues MEM-T7 to MEM-T12 from this file, and add a comment to [#472], [#473], [#474] and [#484] with their section.
 
 ## Decisions for the user
