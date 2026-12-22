@@ -9,6 +9,7 @@ use crate::ast;
 use crate::driver::run_frontend;
 use crate::formatter::format_source;
 use crate::parser;
+use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 use crate::std_policy;
 
@@ -927,7 +928,7 @@ impl LspServer {
                     .keys()
                     .next()
                     .and_then(|uri| uri_to_path(uri))
-                    .map(|path| find_project_root(&path))
+                    .map(|path| project_dir(&find_project_root(&path)).to_path_buf())
             })
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
@@ -1223,7 +1224,7 @@ impl LspServer {
         };
         let root = find_project_root(&entry_path);
         let mut files = Vec::new();
-        collect_aic_files(&root, &mut files)?;
+        collect_aic_files(project_dir(&root), &mut files)?;
         files.sort();
 
         let mut changes = BTreeMap::<String, Vec<Value>>::new();
@@ -3538,7 +3539,7 @@ fn symbol_index_root(entry_path: &Path) -> PathBuf {
     if entry_path.is_dir() {
         return entry_path.to_path_buf();
     }
-    find_project_root(entry_path)
+    project_dir(&find_project_root(entry_path)).to_path_buf()
 }
 
 fn extract_text_symbol_decls(
@@ -5111,26 +5112,6 @@ fn range_tuple(range: &Value) -> Option<(u64, u64, u64, u64)> {
         range.get("end")?.get("line")?.as_u64()?,
         range.get("end")?.get("character")?.as_u64()?,
     ))
-}
-
-fn find_project_root(entry: &Path) -> PathBuf {
-    let mut dir = entry
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    loop {
-        if dir.join("aic.toml").exists() {
-            return dir;
-        }
-        let Some(parent) = dir.parent() else {
-            return entry
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-        };
-        dir = parent.to_path_buf();
-    }
 }
 
 fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {

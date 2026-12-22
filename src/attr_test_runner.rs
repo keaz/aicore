@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
 use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
+use crate::project_root::find_manifest_root;
 use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
@@ -332,12 +333,7 @@ fn create_harness_temp_dir(
 }
 
 fn package_cache_root(file: &Path) -> Option<PathBuf> {
-    for ancestor in file.ancestors() {
-        if ancestor.join("aic.toml").exists() {
-            return Some(ancestor.join(".aic-cache"));
-        }
-    }
-    None
+    find_manifest_root(file).map(|root| root.join(".aic-cache"))
 }
 
 fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<String> {

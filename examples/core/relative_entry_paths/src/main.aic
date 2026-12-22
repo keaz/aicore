@@ -1,0 +1,18 @@
+module relative_entry.main;
+
+import geometry.area;
+import std.io;
+
+// `geometry.area` is declared in `lib/area.aic`. The compiler finds it by
+// indexing the project, so it has to find the project root first. These all
+// name this file and print 42:
+//
+//   aic run                      (in the project directory)
+//   aic run src/main.aic
+//   aic run main.aic             (in `src/`)
+//   aic run ../src/main.aic      (in `lib/`)
+//   aic run <project directory>  (anywhere)
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(area.rectangle(6, 7));
+    0
+}

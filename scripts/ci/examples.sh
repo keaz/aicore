@@ -207,6 +207,7 @@ check_pass=(
   "examples/core/bounded_type_parameters.aic"
   "examples/core/integer_literal_limits.aic"
   "examples/core/shared_import_tails"
+  "examples/core/relative_entry_paths"
   "examples/core/char_and_byte_ranges.aic"
   "examples/core/discard_bindings.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
@@ -297,6 +298,8 @@ fmt_roundtrip=(
   "examples/core/integer_literal_limits.aic"
   "examples/core/shared_import_tails/src/main.aic"
   "examples/core/shared_import_tails/src/report.aic"
+  "examples/core/relative_entry_paths/src/main.aic"
+  "examples/core/relative_entry_paths/lib/area.aic"
   "examples/core/char_and_byte_ranges.aic"
   "examples/core/discard_bindings.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
@@ -502,6 +505,7 @@ run_pass=(
   "examples/core/bounded_type_parameters.aic"
   "examples/core/integer_literal_limits.aic"
   "examples/core/shared_import_tails"
+  "examples/core/relative_entry_paths"
   "examples/core/char_and_byte_ranges.aic"
   "examples/core/discard_bindings.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
@@ -721,6 +725,39 @@ expect_run_value() {
     cat "$EXAMPLE_OUT" >&2 || true
     exit 1
   fi
+}
+
+# Runs `aic <command> [path]` inside a directory of an example project, so its
+# entry path is relative to that directory. No path means the default entry.
+expect_output_in_dir() {
+  local dir="$1"
+  local expected="$2"
+  shift 2
+  local out
+  if ! out="$(cd "$dir" && "${AIC[@]}" "$@" 2>"$EXAMPLE_ERR")"; then
+    echo "expected success but failed in $dir: aic $*" >&2
+    printf '%s\n' "$out" >&2
+    cat "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if [[ "$out" != "$expected" ]]; then
+    echo "unexpected output in $dir: aic $*" >&2
+    printf 'expected: %s\nactual: %s\n' "$expected" "$out" >&2
+    exit 1
+  fi
+}
+
+# Every relative way to name the entry file finds the project root (#521).
+expect_relative_entry_paths() {
+  local command="$1"
+  local expected="$2"
+  local project="examples/core/relative_entry_paths"
+  expect_output_in_dir "$project" "$expected" "$command"
+  expect_output_in_dir "$project" "$expected" "$command" src/main.aic
+  expect_output_in_dir "$project" "$expected" "$command" ./src/main.aic
+  expect_output_in_dir "$project" "$expected" "$command" .
+  expect_output_in_dir "$project/src" "$expected" "$command" main.aic
+  expect_output_in_dir "$project/lib" "$expected" "$command" ../src/main.aic
 }
 
 expect_run_exit_code() {
@@ -962,6 +999,7 @@ case "$MODE" in
     for f in "${check_pass[@]}"; do
       "${AIC[@]}" check "$f" >/dev/null
     done
+    expect_relative_entry_paths check "check: ok"
     for f in "${fmt_check_pass[@]}"; do
       "${AIC[@]}" fmt "$f" --check
     done
@@ -1073,6 +1111,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/vscode/marketplace_packaging_demo.aic" "42"
     expect_run_value "examples/vscode/folding_selection_showcase.aic" "42"
     expect_run_value "examples/vscode/auto_import_workspace" "42"
+    expect_relative_entry_paths run "42"
     expect_run_value "examples/vscode/call_hierarchy_showcase.aic" "42"
     expect_run_value "examples/vscode/extension_test_suite_demo.aic" "42"
     expect_run_value "examples/vscode/doc_hover_completion_showcase.aic" "42"

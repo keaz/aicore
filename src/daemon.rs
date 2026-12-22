@@ -24,6 +24,7 @@ use crate::package_workflow::{
     NativeLinkConfig, PackageOptions,
 };
 use crate::parser;
+use crate::project_root::find_project_root;
 use crate::session;
 
 const DAEMON_PROTOCOL_VERSION: &str = "1.0";
@@ -457,7 +458,7 @@ impl DaemonState {
             })?;
         }
 
-        let project_root = resolve_project_root(&input);
+        let project_root = find_project_root(&input);
         let link = resolve_native_link_options(&project_root)?;
         let work = fresh_work_dir("daemon-build");
         compile_with_clang_artifact_with_options(
@@ -684,7 +685,7 @@ fn optional_u64(params: &Value, key: &str) -> anyhow::Result<Option<u64>> {
 
 fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
     let canonical_input = canonical_or_self(input.to_path_buf());
-    let project_root = resolve_project_root(&canonical_input);
+    let project_root = canonical_or_self(find_project_root(input));
     let self_checksum = compute_package_checksum_for_path(&project_root)
         .with_context(|| format!("failed to checksum package '{}'", project_root.display()))?;
 
@@ -780,27 +781,6 @@ fn fresh_work_dir(tag: &str) -> PathBuf {
         .unwrap_or(0);
     let seq = WORK_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
-}
-
-fn resolve_project_root(path: &Path) -> PathBuf {
-    let fallback = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-    let mut dir = fallback.clone();
-
-    loop {
-        if dir.join("aic.toml").exists() {
-            return dir;
-        }
-        let Some(parent) = dir.parent() else {
-            return fallback;
-        };
-        dir = parent.to_path_buf();
-    }
 }
 
 fn canonical_or_self(path: PathBuf) -> PathBuf {

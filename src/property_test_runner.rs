@@ -12,6 +12,7 @@ use serde_json::{Map, Number, Value};
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
 use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
+use crate::project_root::find_manifest_root;
 use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
 
 const PROPERTY_CATEGORY: &str = "property-test";
@@ -288,12 +289,7 @@ fn create_harness_temp_dir(
 }
 
 fn package_cache_root(file: &Path) -> Option<PathBuf> {
-    for ancestor in file.ancestors() {
-        if ancestor.join("aic.toml").exists() {
-            return Some(ancestor.join(".aic-cache"));
-        }
-    }
-    None
+    find_manifest_root(file).map(|root| root.join(".aic-cache"))
 }
 fn run_property_binary(exe: &Path, args: &Value, seed: u64) -> Result<(), PropertyRunFailure> {
     let args_json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());

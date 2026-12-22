@@ -34,6 +34,8 @@ Generated with:
 aic lock <project-dir>
 ```
 
+`<project-dir>` defaults to the working directory. In a subdirectory of a project (`src/`), `aic lock` and `aic pkg` use the project's `aic.toml`; see the project root rules in [Modules](reference/modules.md#semantics-and-rules).
+
 `aic.lock` stores deterministic dependency entries:
 
 - schema version (`2`)

@@ -11,6 +11,7 @@ use aicore::codegen::{
 };
 use aicore::contracts::lower_runtime_asserts;
 use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions};
+use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
 use aicore::telemetry;
 use serde::{Deserialize, Serialize};
@@ -51,7 +52,7 @@ pub struct RunProfileOutcome {
 }
 
 pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfileOutcome> {
-    let project_root = crate::resolve_project_root(options.input);
+    let project_root = find_project_root(options.input);
     let link = crate::resolve_native_link_options(&project_root)?;
     let work = crate::fresh_work_dir("run-profile");
     let executable = work.join("aicore_run_bin");

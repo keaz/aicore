@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::ast;
 use crate::machine_paths;
 use crate::parser;
+use crate::project_root::find_project_root;
 use crate::span::Span;
 
 const SCHEMA_VERSION: &str = "1.0";
@@ -1135,27 +1136,6 @@ fn symbol_index_root(entry_path: &Path) -> PathBuf {
 
 fn is_generated_testgen_module(module: Option<&str>) -> bool {
     module.is_some_and(|name| name == "generated.testgen" || name.starts_with("generated.testgen."))
-}
-
-fn find_project_root(entry: &Path) -> PathBuf {
-    let mut cursor = entry
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    loop {
-        if cursor.join("aic.toml").exists() {
-            return cursor;
-        }
-
-        let Some(parent) = cursor.parent() else {
-            return entry
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-        };
-        cursor = parent.to_path_buf();
-    }
 }
 
 fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {

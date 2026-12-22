@@ -7,6 +7,7 @@ use crate::diagnostics::Diagnostic;
 use crate::machine_paths;
 use crate::package_workflow::{resolve_dependency_context, PackageOptions};
 use crate::parser;
+use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 use crate::toolchain;
 
@@ -51,7 +52,7 @@ pub fn load_entry_with_options(
         },
     )?;
     let mut loader = Loader::new(
-        project_root,
+        project_dir(&project_root).to_path_buf(),
         entry,
         dependency_context.roots,
         dependency_context.source_roots,
@@ -614,26 +615,6 @@ fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
         return Ok(input.join("src/main.aic"));
     }
     Ok(input.to_path_buf())
-}
-
-fn find_project_root(entry: &Path) -> PathBuf {
-    let mut dir = entry
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    loop {
-        if dir.join("aic.toml").exists() {
-            return dir;
-        }
-        let Some(parent) = dir.parent() else {
-            return entry
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-        };
-        dir = parent.to_path_buf();
-    }
 }
 
 /// Recursively collects `.aic` files under `root` for module indexing.

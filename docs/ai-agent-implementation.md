@@ -32,6 +32,7 @@ Core language-specific deep dive:
 
 - Frontend orchestration: `src/driver.rs`
 - Package loading and imports: `src/package_loader.rs`
+- Project root search for every path argument: `src/project_root.rs`
 - Manifest/lock/checksum/cache: `src/package_workflow.rs`
 - Effects normalization + validation: `src/effects.rs`, `src/typecheck.rs`
 - Type/effect checking + generic instantiation recording: `src/typecheck.rs`
@@ -1393,6 +1394,17 @@ Verifier-focused examples:
 - Code generation needed no change: `is_module_qualified_callee` in `src/codegen/generator_core.rs` matches full paths against `program.imports`, and `gen_call` follows the checker's `symbol`, so same-named functions (`a.util.same()`, `b.util.same()`, also `std.vec` next to a user `app.vec`) reach their own module. Effects and capabilities follow the call's own module.
 - Not changed: module-qualified function values (`let f = a.util.one;`, also `util.one` with a single import) are still `E1208`; `--warn-unused` reports imports of package projects as unused even when a qualified call uses them (`examples/core/visibility_modifiers_demo` shows it too).
 - Tests: `src/resolver.rs` (`imports_sharing_a_last_segment_are_not_a_diagnostic`, `shared_last_segment_is_tracked_per_module`); `tests/unit_tests.rs` (`unit_imports_sharing_a_last_segment_resolve_by_full_path`, `unit_shared_import_alias_reports_e2104_where_used`, `unit_shared_import_alias_is_reported_in_the_module_that_uses_it`); `tests/check_build_parity_tests.rs` (`imports_sharing_a_last_segment_build_through_full_paths`); `tests/execution_tests.rs` (`exec_imports_sharing_a_last_segment_call_each_module_by_full_path`). Example: `examples/core/shared_import_tails/` (runs and prints 42; `src/main_invalid.aic` fails with `E2104`).
+
+### Relative Entry Paths and the Project Root (REL-T10, #521)
+
+- `src/project_root.rs` holds the only search for `aic.toml`. `find_project_root(path)` returns the nearest directory at or above a file or directory that holds the manifest, or the path's own directory; `find_manifest_root` returns `None` instead. Do not walk `Path::parent` for this elsewhere: `Path::parent` turns `src` into an empty path and stops, and turns `../..` into `..`.
+- Before #521 the loader, driver, CLI, daemon, language server, symbol index and both test runners each had a copy of that walk. A relative path stopped at the working directory, so `aic check main.aic` inside `src/` found no project. For `src/main.aic` the root was found as an empty path, which cannot be opened: the project index was empty (`E2100`), the workspace manifest was not found, and an unchanged `aic.lock` was reported as drift (`E2106`).
+- Order: the path as written (made relative to the working directory, `..` followed as the file system does), then the real path with symlinks resolved. The written path comes first so that an absolute path through a symlink finds the same project as before #521.
+- The result keeps the written form (`..` for `main.aic` inside `src/`), so no absolute path enters JSON output or linker arguments. It is empty for `src/main.aic`; open it through `project_dir`, which maps an empty root to `.`.
+- Message paths: `package_workflow::message_path` prints real paths, except for an empty root, where files of the project are printed relative to it (`aic.lock`, `aic.toml:2`, `deps/util`). This keeps the path form each invocation had before. The one change is `E2108` without a lockfile for `src/main.aic`, which printed an empty file name and now prints `.`.
+- `aic lock` keeps a directory that holds `aic.workspace.toml` as its root, also when the workspace lies inside another project.
+- Tests: `src/project_root.rs`; `tests/e7_cli_tests.rs` (`every_entry_path_form_finds_the_project_root`, `commands_with_an_entry_path_find_the_project_root_from_any_directory`, `relative_entry_paths_keep_the_path_form_of_diagnostics`, `entry_paths_outside_a_project_and_missing_entries_are_unchanged`, `workspace_members_are_found_from_a_subdirectory`, `symlinked_entry_paths_use_the_written_path_before_the_real_one`, `daemon_tracks_project_files_for_a_relative_entry_path`).
+- Example: `examples/core/relative_entry_paths/`. `scripts/ci/examples.sh` checks and runs it from the project directory, `src/` and `lib/` (`expect_relative_entry_paths`).
 
 ## Template Literals (ERGO-T2 #168)
 

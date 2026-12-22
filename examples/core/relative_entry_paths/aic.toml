@@ -1,0 +1,3 @@
+[package]
+name = "relative_entry_paths"
+main = "src/main.aic"

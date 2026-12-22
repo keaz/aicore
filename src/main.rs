@@ -45,7 +45,7 @@ use aicore::package_registry::{
 };
 use aicore::package_workflow::{
     compute_package_checksum_for_path, generate_and_write_lockfile, metrics_thresholds_for_input,
-    native_link_config, workspace_build_plan, NativeLinkConfig,
+    native_link_config, workspace_build_plan, workspace_manifest_path, NativeLinkConfig,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -53,6 +53,7 @@ use aicore::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
 use aicore::project::init_project;
+use aicore::project_root::{find_project_root, project_dir};
 use aicore::property_test_runner::run_property_tests;
 use aicore::release_ops::{
     check_compatibility_policy, check_lts_policy, compatibility_policy,
@@ -2145,7 +2146,13 @@ fn run_cli() -> anyhow::Result<i32> {
             EXIT_OK
         }
         Command::Lock { path } => {
-            let root = resolve_project_root(&path);
+            // A workspace root needs no `aic.toml` of its own; do not move on
+            // to a project around the workspace.
+            let root = if workspace_manifest_path(&path).exists() {
+                path
+            } else {
+                resolve_project_root(&path)
+            };
             match generate_and_write_lockfile(&root) {
                 Ok(lock_path) => {
                     println!("generated {}", lock_path.display());
@@ -2211,7 +2218,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 token,
                 json,
             } => {
-                let root = std::env::current_dir()?;
+                let root = resolve_project_root(Path::new("."));
                 let options = RegistryClientOptions {
                     registry,
                     registry_config,
@@ -2499,7 +2506,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         EXIT_OK
                     }
                     Ok(None) => {
-                        let project_root = resolve_project_root(&input);
+                        let project_root = find_project_root(&input);
                         let link = resolve_native_link_options(&project_root)?;
                         let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
                         if has_errors(&front.diagnostics) {
@@ -2562,7 +2569,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     }
                 }
             } else {
-                let project_root = resolve_project_root(&input);
+                let project_root = find_project_root(&input);
                 let link = resolve_native_link_options(&project_root)?;
                 let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
                 if has_errors(&front.diagnostics) {
@@ -4892,7 +4899,7 @@ fn build_file(
     offline: bool,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<i32> {
-    let project_root = resolve_project_root(input);
+    let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_with_options(input, FrontendOptions { offline })?;
     if has_errors(&front.diagnostics) {
@@ -5522,25 +5529,9 @@ fn host_build_target() -> Option<BuildTarget> {
     }
 }
 
+/// The project directory a `--project` or path argument selects.
 fn resolve_project_root(path: &Path) -> PathBuf {
-    let fallback = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-    let mut dir = fallback.clone();
-
-    loop {
-        if dir.join("aic.toml").exists() {
-            return dir;
-        }
-        let Some(parent) = dir.parent() else {
-            return fallback;
-        };
-        dir = parent.to_path_buf();
-    }
+    project_dir(&find_project_root(path)).to_path_buf()
 }
 
 fn read_signing_key(env_name: &str) -> anyhow::Result<String> {

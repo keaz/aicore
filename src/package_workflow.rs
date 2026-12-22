@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostics::Diagnostic;
 use crate::metrics::MetricsThresholds;
+use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 
 const LOCKFILE_NAME: &str = "aic.lock";
@@ -440,13 +441,15 @@ pub fn resolve_dependency_context(
     project_root: &Path,
     options: PackageOptions,
 ) -> anyhow::Result<DependencyContext> {
-    let project_root = canonical_or_self(project_root.to_path_buf());
+    let written_root = project_root;
+    let project_root = canonical_or_self(written_root.to_path_buf());
+    let shown = |path: &Path| message_path(written_root, &project_root, path);
     let mut diagnostics = Vec::new();
     let mut roots = BTreeSet::new();
     let mut source_roots = BTreeSet::new();
     let mut lockfile_used = false;
 
-    let Some(manifest) = read_manifest(&project_root)? else {
+    let Some(manifest) = read_manifest(written_root)? else {
         return Ok(DependencyContext {
             roots: Vec::new(),
             source_roots: Vec::new(),
@@ -500,7 +503,7 @@ pub fn resolve_dependency_context(
         )?)
     };
 
-    if let Some(lock) = read_lockfile(&lock_root)? {
+    if let Some(lock) = read_lockfile(&lock_root, shown)? {
         lockfile_used = true;
         if let Some(expected_lock) = &expected {
             if &lock != expected_lock {
@@ -508,7 +511,7 @@ pub fn resolve_dependency_context(
                     Diagnostic::error(
                         "E2106",
                         "lockfile drift detected between aic.toml and aic.lock",
-                        &lock_path.to_string_lossy(),
+                        &shown(&lock_path),
                         Span::new(0, 0),
                     )
                     .with_help("run `aic lock` to regenerate aic.lock from the manifest"),
@@ -526,7 +529,7 @@ pub fn resolve_dependency_context(
                 Diagnostic::error(
                     "E2125",
                     "workspace lockfile is missing dependency metadata for the current package",
-                    &lock_path.to_string_lossy(),
+                    &shown(&lock_path),
                     Span::new(0, 0),
                 )
                 .with_help("run `aic lock` from the workspace root to regenerate lock metadata"),
@@ -553,7 +556,7 @@ pub fn resolve_dependency_context(
                         Diagnostic::error(
                             "E2108",
                             format!("offline cache entry missing for dependency '{}'", dep.name),
-                            &lock_path.to_string_lossy(),
+                            &shown(&lock_path),
                             Span::new(0, 0),
                         )
                         .with_help("run `aic lock` online to populate the dependency cache"),
@@ -569,7 +572,7 @@ pub fn resolve_dependency_context(
                                 "offline cache checksum mismatch for dependency '{}': expected {}, found {}",
                                 dep.name, dep.checksum, cache_checksum
                             ),
-                            &cache_root.to_string_lossy(),
+                            &shown(&cache_root),
                             Span::new(0, 0),
                         )
                         .with_help("run `aic lock` online to refresh the corrupted cache entry"),
@@ -585,9 +588,9 @@ pub fn resolve_dependency_context(
                             format!(
                                 "dependency '{}' not found at '{}'",
                                 dep.name,
-                                source_root.display()
+                                shown(&source_root)
                             ),
-                            &lock_path.to_string_lossy(),
+                            &shown(&lock_path),
                             Span::new(0, 0),
                         )
                         .with_help("ensure dependency paths in aic.lock still exist or regenerate lockfile"),
@@ -603,7 +606,7 @@ pub fn resolve_dependency_context(
                                 "checksum mismatch for dependency '{}': expected {}, found {}",
                                 dep.name, dep.checksum, current_checksum
                             ),
-                            &source_root.to_string_lossy(),
+                            &shown(&source_root),
                             Span::new(0, 0),
                         )
                         .with_help("run `aic lock` if this change is intentional"),
@@ -620,7 +623,7 @@ pub fn resolve_dependency_context(
                 Diagnostic::error(
                     "E2108",
                     "offline mode requires an existing aic.lock lockfile",
-                    &lock_root.to_string_lossy(),
+                    &shown(&lock_root),
                     Span::new(0, 0),
                 )
                 .with_help("run `aic lock` online first"),
@@ -779,39 +782,22 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
 }
 
 pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
-    let project_root = canonical_or_self(project_root.to_path_buf());
+    let written_root = project_root;
+    let project_root = canonical_or_self(written_root.to_path_buf());
     let path = project_root.join("aic.toml");
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(&path)?;
-    Ok(Some(parse_manifest(&text, &path)?))
+    let shown = message_path(written_root, &project_root, &path);
+    Ok(Some(parse_manifest(&text, &path, Path::new(&shown))?))
 }
 
 pub fn metrics_thresholds_for_input(input: &Path) -> anyhow::Result<MetricsThresholds> {
-    let mut current = if input.is_dir() {
-        input.to_path_buf()
-    } else {
-        input
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-
-    if current.as_os_str().is_empty() {
-        current = PathBuf::from(".");
-    }
-    current = canonical_or_self(current);
-
-    loop {
-        if let Some(manifest) = read_manifest(&current)? {
-            return Ok(manifest.metrics);
-        }
-        if !current.pop() {
-            break;
-        }
-    }
-    Ok(MetricsThresholds::default())
+    let project_root = canonical_or_self(find_project_root(input));
+    Ok(read_manifest(&project_root)?
+        .map(|manifest| manifest.metrics)
+        .unwrap_or_default())
 }
 
 pub fn native_link_config(project_root: &Path) -> anyhow::Result<NativeLinkConfig> {
@@ -848,14 +834,19 @@ fn effective_lock_root(project_root: &Path) -> PathBuf {
     }
 }
 
-fn read_lockfile(project_root: &Path) -> anyhow::Result<Option<Lockfile>> {
+/// Reads the lockfile of `project_root`; `shown` gives the path that error
+/// messages print for it.
+fn read_lockfile(
+    project_root: &Path,
+    shown: impl Fn(&Path) -> String,
+) -> anyhow::Result<Option<Lockfile>> {
     let path = lockfile_path(project_root);
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(&path)?;
     let mut lock = serde_json::from_str::<Lockfile>(&text)
-        .map_err(|err| anyhow::anyhow!("invalid lockfile '{}': {}", path.display(), err))?;
+        .map_err(|err| anyhow::anyhow!("invalid lockfile '{}': {}", shown(&path), err))?;
     match lock.schema_version {
         1 => {
             // Schema v1 did not include dependency traceability metadata.
@@ -866,7 +857,7 @@ fn read_lockfile(project_root: &Path) -> anyhow::Result<Option<Lockfile>> {
             anyhow::bail!(
                 "unsupported lockfile schema version {} in {}",
                 lock.schema_version,
-                path.display()
+                shown(&path)
             );
         }
     }
@@ -1052,7 +1043,8 @@ fn collect_dependency_nodes(
     Ok(())
 }
 
-fn parse_manifest(text: &str, path: &Path) -> anyhow::Result<Manifest> {
+/// Parses `aic.toml`; errors print `shown` for its path.
+fn parse_manifest(text: &str, path: &Path, shown: &Path) -> anyhow::Result<Manifest> {
     let mut section = String::new();
     let mut package_name: Option<String> = None;
     let mut main: Option<String> = None;
@@ -1080,8 +1072,8 @@ fn parse_manifest(text: &str, path: &Path) -> anyhow::Result<Manifest> {
 
         if section == "package" {
             match key {
-                "name" => package_name = Some(parse_string(value, path, line_no + 1)?),
-                "main" => main = Some(parse_string(value, path, line_no + 1)?),
+                "name" => package_name = Some(parse_string(value, shown, line_no + 1)?),
+                "main" => main = Some(parse_string(value, shown, line_no + 1)?),
                 _ => {}
             }
             continue;
@@ -1089,9 +1081,9 @@ fn parse_manifest(text: &str, path: &Path) -> anyhow::Result<Manifest> {
 
         if section == "dependencies" {
             let (dep_path, resolved_version, source_provenance) = if value.starts_with('{') {
-                parse_inline_dependency_fields(value, path, line_no + 1)?
+                parse_inline_dependency_fields(value, shown, line_no + 1)?
             } else {
-                (parse_string(value, path, line_no + 1)?, None, None)
+                (parse_string(value, shown, line_no + 1)?, None, None)
             };
             dependencies.push(ManifestDependency {
                 name: key.to_string(),
@@ -1104,11 +1096,11 @@ fn parse_manifest(text: &str, path: &Path) -> anyhow::Result<Manifest> {
 
         if section == "native" {
             match key {
-                "libs" => native.libs = parse_string_list(value, path, line_no + 1)?,
+                "libs" => native.libs = parse_string_list(value, shown, line_no + 1)?,
                 "search" | "search_paths" => {
-                    native.search_paths = parse_string_list(value, path, line_no + 1)?
+                    native.search_paths = parse_string_list(value, shown, line_no + 1)?
                 }
-                "objects" => native.objects = parse_string_list(value, path, line_no + 1)?,
+                "objects" => native.objects = parse_string_list(value, shown, line_no + 1)?,
                 _ => {}
             }
             continue;
@@ -1117,15 +1109,15 @@ fn parse_manifest(text: &str, path: &Path) -> anyhow::Result<Manifest> {
         if section == "metrics" {
             match key {
                 "max_cyclomatic" => {
-                    metrics.max_cyclomatic = Some(parse_u32(value, path, line_no + 1)?)
+                    metrics.max_cyclomatic = Some(parse_u32(value, shown, line_no + 1)?)
                 }
                 "max_cognitive" => {
-                    metrics.max_cognitive = Some(parse_u32(value, path, line_no + 1)?)
+                    metrics.max_cognitive = Some(parse_u32(value, shown, line_no + 1)?)
                 }
-                "max_lines" => metrics.max_lines = Some(parse_u32(value, path, line_no + 1)?),
-                "max_params" => metrics.max_params = Some(parse_u32(value, path, line_no + 1)?),
+                "max_lines" => metrics.max_lines = Some(parse_u32(value, shown, line_no + 1)?),
+                "max_params" => metrics.max_params = Some(parse_u32(value, shown, line_no + 1)?),
                 "max_nesting_depth" => {
-                    metrics.max_nesting_depth = Some(parse_u32(value, path, line_no + 1)?)
+                    metrics.max_nesting_depth = Some(parse_u32(value, shown, line_no + 1)?)
                 }
                 _ => {}
             }
@@ -1407,8 +1399,27 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The path a message prints for `path`, a file or directory of the project.
+///
+/// Messages print real paths, with one exception: when `written_root` is empty,
+/// the working directory is the project root and the entry path was written from
+/// it (`aic check src/main.aic`), so files of the project are printed relative
+/// to it as well (`aic.lock`).
+fn message_path(written_root: &Path, project_root: &Path, path: &Path) -> String {
+    let relative = if written_root.as_os_str().is_empty() {
+        path.strip_prefix(project_root).ok()
+    } else {
+        None
+    };
+    relative
+        .map(project_dir)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .to_string()
+}
+
 fn canonical_or_self(path: PathBuf) -> PathBuf {
-    fs::canonicalize(&path).unwrap_or(path)
+    fs::canonicalize(project_dir(&path)).unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -1785,7 +1796,7 @@ max_cyclomatic = 11
         )
         .expect("write lockfile");
 
-        let lock = read_lockfile(dir.path())
+        let lock = read_lockfile(dir.path(), |path| path.display().to_string())
             .expect("read lockfile")
             .expect("lockfile present");
         assert_eq!(lock.schema_version, LOCKFILE_SCHEMA_VERSION);

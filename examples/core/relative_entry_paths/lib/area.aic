@@ -1,0 +1,6 @@
+module geometry.area;
+
+// The module name decides how this file is imported, not its place in `lib/`.
+pub fn rectangle(width: Int, height: Int) -> Int {
+    width * height
+}

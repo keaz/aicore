@@ -9625,3 +9625,451 @@ fn package_diagnostic_e2125_invalid_workspace_manifest() {
     assert_eq!(relock.status.code(), Some(0), "{relock:?}");
     assert!(root.join("aic.lock").exists());
 }
+
+/// A project whose `util.helper` module is in `lib/`, so an import of it
+/// resolves only when the project root is found. It has one dependency.
+fn write_relative_entry_project(root: &std::path::Path) {
+    for dir in ["src/nested", "lib", "deps/base/src"] {
+        fs::create_dir_all(root.join(dir)).expect("mkdir project");
+    }
+    for (path, text) in [
+        (
+            "aic.toml",
+            "[package]\nname = \"rel_entry\"\nmain = \"src/main.aic\"\n\n[dependencies]\nbase = { path = \"deps/base\" }\n",
+        ),
+        (
+            "src/main.aic",
+            "module app.main;\n\nimport base.main;\nimport std.io;\nimport util.helper;\n\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(helper.twice(base.main.half()));\n    0\n}\n",
+        ),
+        (
+            "src/nested/inner.aic",
+            "module app.inner;\n\nimport util.helper;\n\nfn main() -> Int {\n    helper.twice(0)\n}\n",
+        ),
+        (
+            "src/broken.aic",
+            "module app.broken;\n\nimport util.missing;\n\nfn main() -> Int {\n    0\n}\n",
+        ),
+        (
+            "lib/helper.aic",
+            "module util.helper;\n\npub fn twice(value: Int) -> Int {\n    value * 2\n}\n",
+        ),
+        (
+            "deps/base/aic.toml",
+            "[package]\nname = \"base\"\nmain = \"src/main.aic\"\n",
+        ),
+        (
+            "deps/base/src/main.aic",
+            "module base.main;\n\npub fn half() -> Int {\n    21\n}\n",
+        ),
+    ] {
+        fs::write(root.join(path), text).expect("write project file");
+    }
+}
+
+/// Every way to name `app/src/main.aic` that has to give the same result, as
+/// (working directory below the project's parent, path argument).
+fn relative_entry_forms(app: &std::path::Path) -> Vec<(&'static str, String)> {
+    let absolute = app.join("src/main.aic").to_string_lossy().to_string();
+    [
+        ("app", "src/main.aic"),
+        ("app", "./src/main.aic"),
+        ("app", "."),
+        ("app", "lib/../src/main.aic"),
+        ("app", absolute.as_str()),
+        ("app/src", "main.aic"),
+        ("app/src", "./main.aic"),
+        ("app/src", ".."),
+        ("app/src", "../src/main.aic"),
+        ("app/lib", "../src/main.aic"),
+        ("app/src/nested", "../main.aic"),
+        ("app/src/nested", "../../src/main.aic"),
+        ("", "app/src/main.aic"),
+        ("", "app"),
+    ]
+    .into_iter()
+    .map(|(cwd, path)| (cwd, path.to_string()))
+    .collect()
+}
+
+#[test]
+fn every_entry_path_form_finds_the_project_root() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+
+    let expect_ok = |cwd: &str, args: &[&str]| {
+        let out = run_aic_in_dir(&dir.path().join(cwd), args);
+        assert_eq!(out.status.code(), Some(0), "({cwd}) {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+
+    // The default entry path is `src/main.aic`.
+    assert_eq!(expect_ok("app", &["check"]), "check: ok\n");
+    for (cwd, path) in relative_entry_forms(&app) {
+        assert_eq!(
+            expect_ok(cwd, &["check", &path]),
+            "check: ok\n",
+            "({cwd}) {path}"
+        );
+        assert_eq!(expect_ok(cwd, &["check", &path, "--json"]).trim(), "[]");
+    }
+    expect_ok("app/src/nested", &["check", "inner.aic"]);
+
+    // A lockfile that matches `aic.toml` is no drift, from any directory, and
+    // `aic lock` finds the project from a subdirectory.
+    expect_ok("app/src", &["lock"]);
+    assert!(app.join("aic.lock").exists());
+    assert!(!app.join("src/aic.lock").exists());
+    for (cwd, path) in relative_entry_forms(&app) {
+        expect_ok(cwd, &["check", &path]);
+        expect_ok(cwd, &["check", &path, "--offline"]);
+    }
+}
+
+#[test]
+fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+    fs::write(
+        app.join("src/helper_test.aic"),
+        "module app.helper_test;\n\nimport util.helper;\n\n#[test]\nfn doubles() -> () {\n    assert_eq(helper.twice(4), 8);\n}\n",
+    )
+    .expect("write test source");
+    let out_dir = dir.path().join("out");
+    fs::create_dir_all(&out_dir).expect("mkdir out");
+    let out_arg = |name: &str| out_dir.join(name).to_string_lossy().to_string();
+
+    for (cwd, path) in [
+        ("app", "src/main.aic"),
+        ("app/src", "main.aic"),
+        ("app/lib", "../src/main.aic"),
+    ] {
+        let cwd_path = dir.path().join(cwd);
+        let ok = |args: &[&str]| {
+            let out = run_aic_in_dir(&cwd_path, args);
+            assert_eq!(out.status.code(), Some(0), "({cwd}) {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+
+        assert_eq!(ok(&["run", path]), "42\n");
+        let (exe, manifest) = (out_arg("app.bin"), out_arg("build.json"));
+        ok(&["build", path, "-o", &exe, "--manifest", &manifest]);
+        let manifest: Value =
+            serde_json::from_str(&fs::read_to_string(&manifest).expect("read build manifest"))
+                .expect("build manifest json");
+        assert_eq!(manifest["input_path"], path, "input path stays as written");
+
+        ok(&["ir", path]);
+        ok(&["ast", "--json", path]);
+        ok(&["diag", path]);
+        ok(&["diag", "apply-fixes", "--dry-run", path]);
+        ok(&["suggest-effects", path]);
+        ok(&["suggest-contracts", "--json", path]);
+        ok(&["impact", "main", path]);
+        ok(&["web-gen", path]);
+        ok(&["metrics", path]);
+        ok(&["fmt", "--check", path]);
+        ok(&["doc", path, "-o", &out_arg("docs")]);
+
+        let coverage: Value =
+            serde_json::from_str(&ok(&["coverage", path])).expect("coverage json");
+        assert_eq!(coverage["summary"]["coverage_pct"], 100.0, "{coverage:#}");
+    }
+
+    // Test runs compile a copy of each test file inside the project's cache.
+    for (cwd, path) in [("app", "src"), ("app/src", "."), ("", "app")] {
+        let out = run_aic_in_dir(&dir.path().join(cwd), &["test", path]);
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        assert_eq!(out.status.code(), Some(0), "({cwd}) {path}: {out:?}");
+        assert!(stdout.contains("total=1 passed=1 failed=0"), "{stdout}");
+    }
+
+    // `--project` keeps its written form in the JSON output.
+    for (cwd, project, root) in [
+        ("app", ".", "."),
+        ("app", "src/main.aic", "."),
+        ("app/src", ".", ".."),
+        ("app/src", "main.aic", ".."),
+        ("", "app", "app"),
+    ] {
+        let out = run_aic_in_dir(
+            &dir.path().join(cwd),
+            &[
+                "validate-call",
+                "util.helper.twice",
+                "--arg",
+                "Int",
+                "--project",
+                project,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "({cwd}) {project}: {out:?}");
+        let response: Value = serde_json::from_slice(&out.stdout).expect("validate-call json");
+        assert_eq!(response["project_root"], root, "({cwd}) {project}");
+    }
+}
+
+#[test]
+fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+    let real = canonical_slash(&app);
+
+    let files_of = |cwd: &str, args: &[&str], code: &str| -> Vec<String> {
+        let out = run_aic_in_dir(&dir.path().join(cwd), args);
+        assert_eq!(out.status.code(), Some(1), "({cwd}) {args:?}: {out:?}");
+        let diagnostics: Vec<Value> =
+            serde_json::from_slice(&out.stdout).expect("diagnostics json");
+        diagnostics
+            .iter()
+            .filter(|diag| diag["code"] == code)
+            .map(|diag| diag["spans"][0]["file"].as_str().expect("file").to_string())
+            .collect()
+    };
+
+    // Source files are named by their real path, for every path form.
+    let broken = format!("{real}/src/broken.aic");
+    for (cwd, path) in [
+        ("app", "src/broken.aic"),
+        ("app", "./src/broken.aic"),
+        ("app/src", "broken.aic"),
+        ("app/lib", "../src/broken.aic"),
+        ("", "app/src/broken.aic"),
+    ] {
+        assert_eq!(
+            files_of(cwd, &["check", path, "--json"], "E2100"),
+            [broken.clone()],
+            "({cwd}) {path}"
+        );
+    }
+
+    // Lockfile diagnostics are relative for an entry path that is written from
+    // the project root, and real paths otherwise.
+    let lock = run_aic_in_dir(&app, &["lock"]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    fs::write(
+        app.join("deps/base/src/main.aic"),
+        "module base.main;\n\npub fn half() -> Int {\n    22\n}\n",
+    )
+    .expect("change dependency");
+    for (cwd, path, prefix) in [
+        ("app", "src/main.aic", String::new()),
+        ("app", "./src/main.aic", format!("{real}/")),
+        ("app", ".", format!("{real}/")),
+        ("app/src", "main.aic", format!("{real}/")),
+        ("", "app/src/main.aic", format!("{real}/")),
+    ] {
+        let args = ["check", path, "--json"];
+        assert_eq!(files_of(cwd, &args, "E2106"), [format!("{prefix}aic.lock")]);
+        assert_eq!(
+            files_of(cwd, &args, "E2107"),
+            [format!("{prefix}deps/base")]
+        );
+    }
+
+    fs::write(app.join("aic.toml"), "[package]\nname = rel_entry\n").expect("break manifest");
+    for (cwd, path, shown) in [
+        ("app", "src/main.aic", "aic.toml:2".to_string()),
+        ("app/src", "main.aic", format!("{real}/aic.toml:2")),
+    ] {
+        let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
+        assert_eq!(out.status.code(), Some(3), "({cwd}) {path}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            format!("internal error: expected quoted string at {shown}")
+        );
+    }
+}
+
+#[test]
+fn entry_paths_outside_a_project_and_missing_entries_are_unchanged() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+    let loose = dir.path().join("loose");
+    fs::create_dir_all(loose.join("sub")).expect("mkdir loose");
+    fs::write(
+        loose.join("tool.aic"),
+        "import other.thing;\n\nfn main() -> Int {\n    other.thing.zero()\n}\n",
+    )
+    .expect("write loose entry");
+    fs::write(
+        loose.join("sub/part.aic"),
+        "module other.thing;\n\npub fn zero() -> Int {\n    0\n}\n",
+    )
+    .expect("write loose module");
+
+    // Without `aic.toml` the root is the directory of the entry file. A path
+    // that leaves a project with `..` does not belong to that project.
+    for (cwd, path) in [
+        ("loose", "tool.aic"),
+        ("loose", "./tool.aic"),
+        ("loose/sub", "../tool.aic"),
+        ("", "loose/tool.aic"),
+        ("app/src", "../../loose/tool.aic"),
+        ("app", "src/../../loose/tool.aic"),
+    ] {
+        let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
+        assert_eq!(out.status.code(), Some(0), "({cwd}) {path}: {out:?}");
+    }
+
+    for (cwd, path) in [
+        ("app", "src/nope.aic"),
+        ("app", "nope/nope.aic"),
+        ("app/src", "nope.aic"),
+        ("app/src", "../nope.aic"),
+        ("loose", "nope.aic"),
+        ("loose", "src/main.aic"),
+    ] {
+        let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
+        assert_eq!(out.status.code(), Some(3), "({cwd}) {path}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).starts_with("internal error: "),
+            "({cwd}) {path}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn workspace_members_are_found_from_a_subdirectory() {
+    let dir = tempdir().expect("tempdir");
+    // The workspace sits inside another project, which must not take its place.
+    let outer = dir.path().join("app");
+    write_relative_entry_project(&outer);
+    let root = outer.join("ws");
+    let member = root.join("packages/member");
+    let library = root.join("packages/library");
+    for package in [&member, &library] {
+        fs::create_dir_all(package.join("src")).expect("mkdir member");
+    }
+    fs::write(
+        root.join("aic.workspace.toml"),
+        "[workspace]\nmembers = [\"packages/member\", \"packages/library\"]\n",
+    )
+    .expect("write workspace");
+    fs::write(
+        member.join("aic.toml"),
+        "[package]\nname = \"member\"\nmain = \"src/main.aic\"\n\n[dependencies]\nlibrary = { path = \"../library\" }\n",
+    )
+    .expect("write member manifest");
+    fs::write(
+        library.join("aic.toml"),
+        "[package]\nname = \"library\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write library manifest");
+    fs::write(
+        library.join("src/main.aic"),
+        "module library.main;\n\npub fn zero() -> Int {\n    0\n}\n",
+    )
+    .expect("write library source");
+    fs::write(
+        member.join("src/main.aic"),
+        "module member.main;\n\nimport library.main;\n\nfn main() -> Int {\n    library.main.zero()\n}\n",
+    )
+    .expect("write member source");
+
+    // `aic lock` in the workspace root locks the workspace, and in a member's
+    // subdirectory it writes the same workspace lockfile.
+    for cwd in [root.clone(), member.join("src")] {
+        let lock = run_aic_in_dir(&cwd, &["lock"]);
+        assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+        assert!(root.join("aic.lock").exists());
+        assert!(!outer.join("aic.lock").exists());
+        assert!(!member.join("aic.lock").exists());
+        fs::remove_file(root.join("aic.lock")).expect("remove lockfile");
+    }
+
+    let lock = run_aic_in_dir(&root, &["lock"]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    fs::write(
+        library.join("src/main.aic"),
+        "module library.main;\n\npub fn zero() -> Int {\n    1 - 1\n}\n",
+    )
+    .expect("change library source");
+    // The default entry path uses the workspace lockfile like the others.
+    for (cwd, args) in [
+        (member.clone(), vec!["check", "--json"]),
+        (member.clone(), vec!["check", "./src/main.aic", "--json"]),
+        (member.join("src"), vec!["check", "main.aic", "--json"]),
+        (root.clone(), vec!["check", "packages/member", "--json"]),
+    ] {
+        let out = run_aic_in_dir(&cwd, &args);
+        let drift = expect_package_diagnostic(&out, "E2106");
+        assert_eq!(
+            drift["spans"][0]["file"],
+            format!("{}/aic.lock", canonical_slash(&root)),
+            "{args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_entry_paths_use_the_written_path_before_the_real_one() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+    symlink(app.join("src"), dir.path().join("src_link")).expect("link src");
+    symlink(app.join("src/main.aic"), dir.path().join("main_link.aic")).expect("link entry");
+
+    // A second project gets its sources through a link to a shared directory.
+    let linked = dir.path().join("linked");
+    fs::create_dir_all(linked.join("lib")).expect("mkdir linked project");
+    fs::create_dir_all(dir.path().join("shared")).expect("mkdir shared");
+    fs::write(linked.join("aic.toml"), "[package]\nname = \"linked\"\n").expect("write manifest");
+    fs::copy(app.join("lib/helper.aic"), linked.join("lib/helper.aic")).expect("copy helper");
+    fs::copy(
+        app.join("src/nested/inner.aic"),
+        dir.path().join("shared/main.aic"),
+    )
+    .expect("copy entry");
+    symlink(dir.path().join("shared"), linked.join("src")).expect("link shared sources");
+
+    let absolute = |path: &str| dir.path().join(path).to_string_lossy().to_string();
+    for (cwd, path) in [
+        // Outside every project as written: the real path decides.
+        ("", "src_link/main.aic".to_string()),
+        ("", absolute("src_link/main.aic")),
+        ("src_link", "main.aic".to_string()),
+        ("", "main_link.aic".to_string()),
+        // Inside a project as written: that project wins.
+        ("linked", "src/main.aic".to_string()),
+        ("linked", ".".to_string()),
+        ("linked/lib", "../src/main.aic".to_string()),
+        ("", absolute("linked/src/main.aic")),
+    ] {
+        let out = run_aic_in_dir(&dir.path().join(cwd), &["check", &path]);
+        assert_eq!(out.status.code(), Some(0), "({cwd}) {path}: {out:?}");
+    }
+}
+
+#[test]
+fn daemon_tracks_project_files_for_a_relative_entry_path() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_relative_entry_project(&app);
+
+    let mut daemon = DaemonHarness::spawn(&app.join("src"));
+    let mut check = |id: u32| {
+        daemon.request(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "check",
+            "params": { "input": "main.aic" }
+        }))["result"]
+            .clone()
+    };
+    let first = check(1);
+    assert_eq!(first["has_errors"], false, "{first:#}");
+    assert_eq!(check(2)["cache_hit"], true);
+
+    fs::write(app.join("lib/helper.aic"), "module util.helper;\n").expect("empty helper");
+    let changed = check(3);
+    assert_eq!(changed["cache_hit"], false, "{changed:#}");
+    assert_eq!(changed["has_errors"], true, "{changed:#}");
+    daemon.shutdown();
+}

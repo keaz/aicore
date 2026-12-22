@@ -22,8 +22,10 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
 - Entry loading starts from:
   - file input path, or
   - directory input resolved to `aic.toml` main entry, else `src/main.aic`
-- The project root is the nearest ancestor directory of the entry file that contains `aic.toml`. Without a manifest it is the entry file's own directory.
-  - Known limitation: the ancestor search walks the entry path as written. With a relative path that does not start at the project directory, such as the default `aic check` (`src/main.aic`), `aic check src/main.aic` or `aic check main.aic` run inside `src/`, the project root is not found, so imports that need the project index (below) fail with `E2100`. Pass the project directory (`aic check .`), a path that starts with `./` from the project directory (`./src/main.aic`), or an absolute path.
+- The project root is the nearest directory at or above the entry file that contains `aic.toml`. Without a manifest it is the entry file's own directory.
+  - Every way to write the entry path gives the same result: `aic check` (`src/main.aic`), `aic check ./src/main.aic`, `aic check .`, an absolute path, `aic check main.aic` inside `src/`, and `aic check ../src/main.aic` from another directory of the project. The search starts from the working directory for a relative path, and a `..` in the path leaves the directory before it.
+  - The search follows the path as written, so a symlinked source directory belongs to the project that contains the link. Only when no `aic.toml` is found that way does the search repeat from the real path, with symlinks resolved. The working directory is always its real path: inside a symlinked `src/`, `aic check main.aic` sees only the link's target, so pass the project directory or an absolute path there.
+  - All commands that take an entry path, a directory or `--project` use this root, also for the lockfile, dependencies, `[native]` paths, `[metrics]` limits and the `.aic-cache/` directory. `examples/core/relative_entry_paths/` is a runnable project for it.
 - The loader parses only what the entry needs. It never walks the project directory up front, so checking a single file costs the same in a large or cluttered directory (for example `/tmp`) as in an empty one, regardless of path form or working directory.
 - Non-entry imported modules must declare `module ...;` (`E2101`).
 - Import resolution order (first match wins):

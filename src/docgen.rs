@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::ast::BinOp;
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::project_root::project_dir;
 use crate::std_policy::find_deprecated_api;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,7 +456,7 @@ fn doc_source_root(input_path: &Path) -> PathBuf {
     } else {
         input_path
             .parent()
-            .map(Path::to_path_buf)
+            .map(|parent| project_dir(parent).to_path_buf())
             .unwrap_or_else(|| input_path.to_path_buf())
     }
 }

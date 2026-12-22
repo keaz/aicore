@@ -164,6 +164,7 @@
         "src/package_registry.rs",
         "src/package_workflow.rs",
         "src/project.rs",
+        "src/project_root.rs",
         "src/release_ops.rs",
         "src/sandbox.rs",
         "src/std_policy.rs",

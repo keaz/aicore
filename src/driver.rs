@@ -23,6 +23,7 @@ use crate::machine_paths;
 use crate::package_loader;
 use crate::package_loader::LoadOptions;
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
+use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
 use crate::telemetry;
 use crate::typecheck::{self, TypecheckOutput};
@@ -1368,7 +1369,7 @@ pub fn build_with_artifact_options(
     artifact: BuildArtifact,
     debug_info: bool,
 ) -> anyhow::Result<PathBuf> {
-    let project_root = resolve_project_root(path);
+    let project_root = find_project_root(path);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend(path)?;
     if has_errors(&front.diagnostics) {
@@ -1452,27 +1453,6 @@ impl BuildArtifact {
             BuildArtifact::Obj => ArtifactKind::Obj,
             BuildArtifact::Lib => ArtifactKind::Lib,
         }
-    }
-}
-
-fn resolve_project_root(path: &Path) -> PathBuf {
-    let fallback = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-    let mut dir = fallback.clone();
-
-    loop {
-        if dir.join("aic.toml").exists() {
-            return dir;
-        }
-        let Some(parent) = dir.parent() else {
-            return fallback;
-        };
-        dir = parent.to_path_buf();
     }
 }
 

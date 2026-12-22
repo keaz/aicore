@@ -40,6 +40,7 @@ pub mod parser;
 pub mod patch_protocol;
 pub mod perf_gate;
 pub mod project;
+pub mod project_root;
 pub mod property_test_runner;
 pub mod release_ops;
 pub mod resolver;
