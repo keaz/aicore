@@ -1027,17 +1027,17 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 **Two layers.** They are independent, and a value can need both.
 
 - *Counted layer*: `String`, `Bytes`, `Vec`, closure environments, `dyn` boxes, and drop cells. `type_has_shared` is true for every type that holds one. A *drop cell* is a hidden last field of a type that has a user `Drop` impl and holds no handle: a counted block without data, so that the release glue of the last copy knows to call `drop`.
-- *Resource layer*: handles, futures, and user `Drop` types that hold a handle (`type_needs_explicit_drop`). They have one owner, tracked per local with the static flag `skip_resource_cleanup`. Moves of a `let` initializer are marked by `mark_locals_moved_into`, which checks that the new value can hold the local.
+- *Resource layer*: handles, futures, and user `Drop` types that hold a handle. They have one owner and are not counted. See [Handle Ownership and Last Use](#handle-ownership-and-last-use-mem-t3-471).
 
 **Ownership of values in generated code.**
 
 - `gen_expr` returns a value that is valid until the innermost `DropScope` ends: borrowed from a place, or an owned temporary registered with `temp_value`.
-- Whoever keeps a value takes it with `own_value`, which hands over a temporary or adds a reference. Never call `own_value` on a new owned value that was not registered: it would add a second reference, which nobody releases.
+- Whoever keeps a value takes it with `own_value`, which hands over a temporary, takes a value out of the place it moves from, or adds a reference. Use `own_operand` when every operand of the expression is already evaluated: it can also take the last use of a variable that another operand reads. Never call `own_value` on a new owned value that was not registered: it would add a second reference, which nobody releases.
 - Code that runs conditionally or repeatedly is generated between `open_region` and `close_region`. Coerce the result to the slot's type before `close_region`.
 - A call result is owned by the caller. A function owns its parameters. Runtime functions and `extern "C"` functions borrow their arguments. `&mut self` is a pointer and is not counted.
 - `operand_hazard` marks an operand that is followed by one that can assign to a local: it needs a reference of its own.
 - In an `async fn`, temporaries live in frame slots that are zero unless they own a value, so dropping a suspended frame releases all of them. Clear the slot when the value is handed over.
-- A scope ends with its temporaries (newest first), then its locals in reverse lexical order (resource action, then release).
+- A scope ends with its temporaries (newest first), then its locals in reverse lexical order. One release per value covers both layers.
 
 **Glue.** `memory_glue(kind, ty)` emits `@aic_mem_retain_N`, `@aic_mem_release_N` and `@aic_mem_clone_N` once per type. `clone` is the deep copy for values that cross threads. `elem_ops_operand` gives the runtime the three routines for `Vec` elements, and `box_ops_operand` those for a type-erased box (map values, channel payloads, mutex values, `Arc`).
 
@@ -1055,15 +1055,44 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 
 A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot.
 
-**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` holds the leaks that wait for MEM-T3.
+**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
 **Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 
 **Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 
-**Left for MEM-T3 (#471).** Last-use transfer, and handles in fields, payloads, containers, mutexes and closures.
-
 Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_last_copy` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
+
+## Handle Ownership and Last Use (MEM-T3, #471)
+
+User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`. Two passes over the IR decide, and the code generator only follows them.
+
+**Ownership pass (`src/ownership.rs`).** Runs in the driver after type checking, on the final IR and with the checker's resolved type of every expression, so a binding needs no written type. Values without a handle are skipped.
+
+- State per local: the parts that moved, as field paths, with the span and the callee of the move. Branches are joined by union; loop bodies run until the state at the loop head is stable. Diagnostics: `E1277`, `E1278`, `E1327`, `E1328`.
+- Every function gets a summary (`FnOwnership`), computed to a fixpoint over the call graph: `params` (`Use` or `Take`), `returned` (the result is, or contains, a part of a parameter), `viewed` (the result refers to a value that the parameter keeps, like `vec.get`), and the type parameters it copies. `known_summary` lists the intrinsics. **Add an entry there when you add an intrinsic that closes, stores or returns a handle**; without one, the arguments count as only used.
+- Results for the code generator, in `ir::Program::ownership`: the summaries by function symbol, and `moves`, which maps an expression that names a place to the parts that move out of it (for a closure, the variables that move in). An expression without an entry leaves its value in place. `contracts::lower_runtime_asserts` adds the entries of the expressions it creates.
+
+**Moves in generated code (`src/codegen/generator_memory.rs`).** There are no drop flags.
+
+- `ValuePlace` remembers, per register, the local and the field path a value was read from. `own_value` uses it: when the pass recorded a move there, it loads the handle from the place and stores zero in it. Releasing a zeroed value does nothing, so a value that moved on one branch is closed on the others without extra code.
+- Every other copy of a value with a handle is an *alias*: bit 62 of the id (`HANDLE_ALIAS_BIT`) is set, a future loses its drop function and a user `Drop` value its drop cell. Releasing an alias does nothing. `emit_handle_id` removes the bit before an id goes to the runtime or to user code.
+- So a handle is closed at most once even if the analysis is imprecise; a missing move entry shows up as an open handle or a use after close, not as a double close.
+- A user `Drop` type with a handle has a drop cell that points to a static block; null means moved. Release runs `drop` with that cell cleared, then releases the fields.
+- `aic_vec_take_intrinsic(v, i)` moves an element out of a `Vec`; iterators and deques use it. `aic_conc_own_handle_intrinsic`, `aic_io_own_handle_intrinsic` and `aic_tls_own_handle_intrinsic` turn a literal around a raw id (`Arc { handle: id }`, an alias) into the owner. `aic_conc_detach_intrinsic` does the opposite for the plain ids in `Sender`, `Receiver`, `Mutex` and `RwLock`.
+- A deep copy for another thread registers a second owner in the runtime (`aic_rt_handle_share`), and the last owner closes the resource.
+
+**Last use (`src/last_use.rs`).** The pass runs when the generator starts, after contracts became assertions. It turns each function into a tree of steps in evaluation order and walks it backward with the places that are still read later. It knows names and control flow only, no types.
+
+- `own_value` hands over a value at its last use by the same `take_place` that moves a handle. The slot is then empty, and `note_moved` skips its release where every path took the value.
+- `type_is_transferable` leaves out what has a visible release: a drop cell, a handle, a future, a closure and a `dyn` value. This keeps the documented `drop` order. The hidden locals of a `for` loop may hand over closures, because the loop releases them at the same point either way.
+- `LastUse::after_operands` marks a use such as the first `v` in `append(v, v)`: only `own_operand` may take it.
+- A `match` on a last use gives its parts to the bindings only when no arm has a guard or a nested pattern (`binds_after_tests`): otherwise an arm that fails could have taken a part already.
+- When you add an expression kind to the IR, add it to `Lowering::expr` in evaluation order. An operand that is read later but missing there would be released too early; `--check-leaks` reports that as `use_after_free`.
+
+Counts of empty values are skipped in generated code (`push_unless_null`), so that the optimizer can drop the release of a value that was handed over. `take_first_uncounted` does the work of `aic_rt_vec_take_at` inline for the first element of a `Vec` whose elements are not counted, which is every turn of `for x in v`.
+
+Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, and shared values that are never reported), `tests/handle_cleanup_tests.rs` (what is closed, how often and in which order, under `--check-leaks`), the tests in `src/last_use.rs` (sources with their last uses marked), and `make examples-leak-check`. Examples: `examples/core/handle_ownership.aic`, `examples/core/handle_ownership_invalid.aic`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 
@@ -1147,18 +1176,11 @@ Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_
 
 ### `_` as a Discard in `let` and `for` (SYNTAX-T20, #519)
 
-- Rule: `let _ = expr;` binds no name and moves no local. A value no local owns is cleaned up at the end of the statement; a value that may still belong to a local that `expr` names stays with that local. The user-facing rule is in `docs/reference/memory.md` (Discarded values). It is deliberately independent of MEM-T3 (#471): no move analysis was added, and `let _` never makes a local `E1277`.
+- Rule: `let _ = expr;` binds no name and moves no local. A value no local owns is cleaned up at the end of the statement; a value that may still belong to a local that `expr` names stays with that local. The user-facing rule is in `docs/reference/memory.md` (Discarded values). `let _` never makes a local `E1277`.
 - Parser: `_` is `TokenKind::Underscore`, not an identifier. `parse_let_stmt` and `parse_for_expr` record it as the binding name `ast::DISCARD_BINDING` (`"_"`), which no expression can refer to. `let mut _` is `E1031` (`report_mutable_discard`, fix removes `mut `) and keeps parsing as `let _`. `for _ in a..b` keeps the range desugaring with `let _ = cur`, so `totality::range_for_loop` and the formatter recognize it as before. `for _ in items` binds the item to a hidden `aic_for_item_N` and starts the body with `$for_discard_item(item, iter)` (`ast::FOR_DISCARD_ITEM_BUILTIN`), after `iter = step.iter`; the formatter's `extract_iter_for` prints it back as `_` (`is_for_discard_item`).
 - Checker: `check_block` records the type of a `_` symbol (async frames and code generation need it) but adds nothing to the scope. A value whose type later uses would have to fix goes through `finish_pending_discard` and is `E1204` with its own message (not when the value is a local, which reports itself). `check_borrow_block` checks uses of moved locals in the initializer, releases its borrows at once and records no move.
-- Code generation (`src/codegen/generator_discard.rs`): `gen_discard` replaces the slot, scope and move handling of a named `let`.
-  - `collect_leaves` finds the expressions that can produce the value (`if`/`match` branches, block tails, `break` values) before generating anything, with the locals each may take the value from (`ValueSource`). The plan lives in `FnCtx::discard`; `gen_expr_with_expected` calls `settle_discard_leaf` right after a leaf is generated, while the scopes around it are open.
-  - Only what needs an action in the resource layer is settled here; shared values are released by the statement's `DropScope` (see [Heap Memory](#heap-memory-mem-t2-470)).
-  - A leaf is *kept* when a source's type can hold the value's type (`type_can_hold`: same type, field, enum payload or type argument), unless it is a struct literal. A source that is itself a closure or `dyn` value keeps nothing: what a call returns belongs to the caller. Otherwise it is new: the droppable locals placed into it are marked moved (`mark_symbol_moved`, applied again after `if`/`match` restore the drop scopes) and the value is dropped at the end of the statement with `emit_drop_action`, the helper `emit_scope_drops_at` uses.
-  - When leaves disagree, each stores an `i1` flag in an entry slot and the drop branches on it.
-  - `collect_async_locals_in_block` reserves no frame slot for `_`.
-  - `$for_discard_item` drops the item unless the iterator state's type can hold it.
+- Code generation: the initializer is generated in its own `DropScope`, whose temporaries are released at the end of the statement. Nothing keeps the value, so a value that `expr` names stays in its place, and a result that may still belong to a local is an alias or a second reference (see [Handle Ownership and Last Use](#handle-ownership-and-last-use-mem-t3-471)). `collect_async_locals_in_block` reserves no frame slot for `_`, and `$for_discard_item` releases the item before the body.
 - REPL: `let _ = expr` evaluates and shows the value without defining a name.
-- Known limits: a container (`Result`, `Vec`, tuple, plain struct) does not close the handles in it, and a handle moved into a new value on one branch only is not closed on the others, as for a named `let` (#471).
 - Verification: parser `underscore_discards_in_let_and_for`, `misplaced_underscores_report_one_error`; formatter `discards_round_trip`; `underscore_discards_check_and_build_alike` in `tests/check_build_parity_tests.rs`; the grammar conformance suite; drop order in `tests/execution_tests.rs` (`exec_let_underscore_drops_a_new_value_at_the_end_of_the_statement`, `exec_let_underscore_drops_once_on_every_branch`, `exec_for_underscore_discards_each_item_before_the_body`, `exec_let_underscore_with_handles_and_futures`); `repl_let_underscore_binds_nothing` in `tests/e7_cli_tests.rs`. Examples: `examples/core/discard_bindings.aic`, `examples/core/discard_bindings_invalid.aic`.
 
 ### Heads, Assignment Indexes, `pub (..)` Fields and the Receiver Comma (SYNTAX-T21, #520)

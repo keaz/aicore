@@ -53,7 +53,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - the root binding must be `let mut`, or `self` in a `&mut self` method (`E1266` otherwise)
   - each step must exist on the value's type: fields on structs, numeric elements on tuples, `Int` indexes on `Vec` (`E1228`, `E1297`)
   - the assigned value must match the place's type (`E1269`)
-  - the root must not be borrowed (`E1265`) or moved by `let q = p;` (`E1277`, see [Memory](./memory.md)); a closure cannot assign through a captured variable (`E1289`)
+  - the root must not be borrowed (`E1265`) or, for a value with a resource handle, moved (`E1277`, see [Memory](./memory.md#ownership-of-resource-handles)); a closure cannot assign through a captured variable (`E1289`)
   - writes through `Ref`/`RefMut` values are rejected (`E1298`)
   - an index is any expression, also a block, `if` or `match`: `v[{ let last = v.len() - 1; last }] = x;`
   - order: index expressions left to right, then the right-hand side, then the store

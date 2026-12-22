@@ -405,7 +405,7 @@ fn example() -> Int {
 - Multiple mutable borrows of the same binding are rejected
 - Assignments while active borrows exist are rejected
 - Borrows are lexically scoped
-- Heap memory (`String`, `Vec`, closures) is not freed yet; resource handles are closed at scope exit ([Memory](docs/reference/memory.md#what-is-freed-today))
+- Heap memory (`String`, `Vec`, closures) is freed with its last copy; a value with a resource handle has one owner, moves (`E1277` after that), and closes its handle once ([Memory](docs/reference/memory.md#ownership-of-resource-handles))
 
 ### String Interpolation
 
@@ -550,7 +550,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Integer arithmetic | Works | Overflow and division by zero panic; `wrapping_*`, `checked_*` and `saturating_*` choose another policy. | – |
 | Effects and capabilities | Partial | `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, `panic`, `diverge`; transitive checking; `total fn`; declared effects on `extern` functions. No effect polymorphism or user-declared effects. | VERIFY-T6 [#492](https://github.com/keaz/aicore/issues/492), VERIFY-T8 [#493](https://github.com/keaz/aicore/issues/493), VERIFY-T11 [#497](https://github.com/keaz/aicore/issues/497) |
 | Contracts | Partial | `requires`, `ensures` and `invariant` on functions, methods and structs, checked at run time; an interval-based static verifier removes some checks. No call-site `requires` proofs, `old()`, quantifiers, loop invariants or trait-method contracts. | VERIFY-T3 to T5 [#489](https://github.com/keaz/aicore/issues/489)-[#491](https://github.com/keaz/aicore/issues/491), VERIFY-T9 [#494](https://github.com/keaz/aicore/issues/494) |
-| Memory | Partial | Hybrid reference counting with copy-on-write: strings, vectors, closures and everything that contains them are freed with their last copy, and user `Drop` methods run once for it. Handles that a local owns are closed at scope exit; close a handle stored in a field, container or closure yourself. Moves are checked only for `let b = a` of struct values, and unused copies are not optimized away yet. See [Memory](docs/reference/memory.md#what-is-freed-and-when). | MEM-T3 [#471](https://github.com/keaz/aicore/issues/471) |
+| Memory | Partial | Hybrid reference counting with copy-on-write: strings, vectors, closures and everything that contains them are freed with their last copy, a last use hands its reference over, and user `Drop` methods run once. A value with a resource handle has one owner: moves are checked through calls, fields, containers, closures, branches and loops, and the owner closes the handle once, wherever it lives. No cleanup on panic, no recursive types. See [Memory](docs/reference/memory.md#what-is-freed-and-when). | MEM-T5 [#473](https://github.com/keaz/aicore/issues/473), MEM-T6 [#474](https://github.com/keaz/aicore/issues/474) |
 | References and borrows | Partial | `&` and `&mut` with lexical borrow checks. No dereference or write-through `RefMut`. | MEM-T4 [#472](https://github.com/keaz/aicore/issues/472) |
 | Panics | Partial | A panic prints a structured message and stops the process. No recovery and no cleanup on panic. | MEM-T6 [#474](https://github.com/keaz/aicore/issues/474) |
 | Async and concurrency | Partial | `async fn`, `await`, `Async[T]`, runtime-backed async I/O for net, TLS and fs; tasks, channels and mutexes. Values that cross threads are deep copies. | TRAIT-T8 [#484](https://github.com/keaz/aicore/issues/484) |

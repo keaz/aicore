@@ -21,9 +21,6 @@ fn request_ok(req: Request) -> Int effects { env } capabilities { env } {
     let method_ok = string_eq(req.method, "GET");
     let path_ok = string_eq(req.path, "/hello");
     let name_ok = string_eq(name, "AIC");
-    // Maps inside a request stay open until the program closes them.
-    map.close_map(req.query);
-    map.close_map(req.headers);
     if method_ok == 1 && path_ok == 1 && name_ok == 1 {
         1
     } else {
@@ -57,7 +54,6 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
 
     let response = text_response(200, "hello");
     write_response(server, response);
-    map.close_map(response.headers);
     let wire = match tcp_recv(client, 512, 1000) {
         Ok(text) => text,
         Err(_) => bytes.empty(),

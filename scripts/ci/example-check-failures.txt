@@ -19,6 +19,7 @@ examples/core/constant_overflow_invalid.aic E1320 # shows literal arithmetic tha
 examples/core/did_you_mean_invalid.aic E1208,E1218,E1228 # shows did-you-mean suggestions and their fixes
 examples/core/discard_bindings_invalid.aic E1031,E1041 # shows `let mut _` and `_` used as a value
 examples/core/extern_effects_pure_caller_invalid.aic E2001,E2009 # shows a pure function calling an extern that declares io
+examples/core/handle_ownership_invalid.aic E1277,E1327 # shows uses of a handle after it moved
 examples/core/integer_literal_limits_invalid.aic E1204 # shows integer literals outside the type they get
 examples/core/integer_width_type_arguments_invalid.aic E1202,E1204,E1214,E1226 # shows type arguments that differ only in integer width
 examples/core/intrinsic_declaration_invalid_body.aic E1093 # shows an intrinsic declaration with a body

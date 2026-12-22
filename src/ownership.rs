@@ -873,6 +873,8 @@ struct Walker<'w, 'a> {
     /// keeps the result. This is known only after the code behind the call was
     /// analyzed, so it comes from an earlier pass over the function.
     kept_arguments: BTreeMap<ir::NodeId, MovedParts>,
+    /// Places that got a new value, in the order of evaluation.
+    replaced: Vec<(Place, Span)>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -912,6 +914,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             diagnostics: BTreeMap::new(),
             moves: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
+            replaced: Vec::new(),
         }
     }
 
@@ -1724,6 +1727,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 return;
             }
         }
+        self.replaced.push((place.clone(), span));
         let mut state = std::mem::take(&mut self.state);
         self.lose_owner(&place, &mut state, span);
         // A pattern binding on the old value has lost it.
@@ -2619,6 +2623,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         };
         let mut call_borrows = Vec::new();
         let mut moved = vec![false; operands.len()];
+        let mut replaced = Vec::with_capacity(operands.len());
         for (index, operand) in operands.iter().enumerate() {
             let parts = callee.parts_read(index);
             let operand = match (callee.summary.takes(index), handle_owner(operand)) {
@@ -2661,14 +2666,17 @@ impl<'w, 'a> Walker<'w, 'a> {
             };
             flows.push(flow);
             types.push(ty);
+            replaced.push(self.replaced.len());
         }
-        // A later operand can move what an earlier one still refers to.
+        // A later operand can move or replace what an earlier one still refers
+        // to.
         for (index, operand) in operands.iter().enumerate() {
             if callee.summary.takes(index) || moved[index] {
                 continue;
             }
             for place in flows[index].places.clone().into_keys() {
                 self.use_parts(&place, &callee.parts_read(index), operand.span);
+                self.refuse_replaced(&place, replaced[index], operand.span);
             }
         }
         if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
@@ -2677,6 +2685,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let mut state = std::mem::take(&mut self.state);
                 self.lose_owner(&place, &mut state, expr.span);
                 self.state = state;
+                self.replaced.push((place, expr.span));
             }
         }
         for root in call_borrows {
@@ -2691,6 +2700,39 @@ impl<'w, 'a> Walker<'w, 'a> {
             return Flow::default();
         }
         self.call_result(callee, operands, flows, &self.expr_type(expr))
+    }
+
+    /// An argument in `place` whose value a later argument closed, by putting
+    /// a new one there. `since` is the number of replacements before that.
+    fn refuse_replaced(&mut self, place: &Place, since: usize, span: Span) {
+        if self.state.unreachable {
+            return;
+        }
+        let origins = self.with_origins(place);
+        let replacement = self.replaced[since..]
+            .iter()
+            .find(|(replaced, _)| origins.iter().any(|origin| origin.overlaps(replaced)));
+        let Some((part, at)) = replacement.cloned() else {
+            return;
+        };
+        let ty = self.place_type(&part).unwrap_or_default();
+        if let Some(Some(params)) = self.holds(&ty).only_if() {
+            self.copies_type_params(&params, span);
+            return;
+        }
+        let name = self.describe(place);
+        let part = self.describe(&part);
+        let message =
+            format!("use of moved value '{name}': a later argument of the call replaces it");
+        let help = format!("assign the new value to '{part}' before or after the call");
+        let file = self.info.file.clone();
+        let diagnostic = self.error("E1277", message, span, help);
+        Self::note(
+            diagnostic,
+            &file,
+            at,
+            format!("'{part}' gives up the value here"),
+        );
     }
 
     /// An argument whose parts `kept` the result of the call takes along.

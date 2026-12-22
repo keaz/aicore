@@ -31,11 +31,7 @@ fn route_match_ok(found: RouteMatch, expected_id: Int, param_key: String, param_
 fn expect_route(found: Result[Option[RouteMatch], RouterError], expected_id: Int, param_key: String, param_value: String) -> Int effects { env } capabilities { env } {
     match found {
         Ok(value) => match value {
-            Some(route) => {
-                let ok = route_match_ok(route, expected_id, param_key, param_value);
-                map.close_map(route.params);
-                ok
-            },
+            Some(route) => route_match_ok(route, expected_id, param_key, param_value),
             None => if expected_id == 0 { 1 } else { 0 },
         },
         Err(_) => 0,

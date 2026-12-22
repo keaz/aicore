@@ -1376,6 +1376,12 @@ void aic_rt_handle_release(int64_t handle, AicRtCloseFn close_fn) {
     }
 }
 
+/* The same for a handle type with a `drop` method. Returns 1 when the last
+ * owner goes, which has to run `drop` and then close the resource. */
+int64_t aic_rt_handle_owner_ends(int64_t handle, AicRtCloseFn close_fn) {
+    return !aic_rt_shared_owner_drop(handle, (AicRtOwnedFn)close_fn);
+}
+
 /* A second owner for the resource. */
 void aic_rt_handle_share(int64_t handle, AicRtCloseFn close_fn) {
     aic_rt_shared_owner_add(handle, (AicRtOwnedFn)close_fn);

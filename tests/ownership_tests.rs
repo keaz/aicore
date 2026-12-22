@@ -224,6 +224,16 @@ fn moves_follow_control_flow() {
             &[],
         ),
         (
+            "argument replaced by a later one",
+            "fn both(m: Map[String, Int], n: Int) -> Int { map.size(m) + n }\nfn main() -> Int { let mut a = open(); both(a, { a = open(); 1 }) + both({ a = open(); a }, 1) }",
+            &["E1277 use of moved value 'a': a later argument of the call replaces it [a = open();: 'a' gives up the value here]"],
+        ),
+        (
+            "shared argument replaced by a later one",
+            "fn both[T](x: T, n: Int) -> Int { n }\nfn twice[T](x: T, y: T) -> Int { let mut a = x; both(a, { a = y; 1 }) }\nfn main() -> Int { let mut s = \"a\"; both(s, { s = \"b\"; 1 }) + twice(s, \"c\") }",
+            &[],
+        ),
+        (
             "match arm",
             "fn main() -> Int { let a = open(); let n = match Some(1) { Some(_) => finish(a), None => 0 }; n + size_of(a) }",
             &["E1277 use of moved value 'a' [a: value moved here, into 'finish']"],

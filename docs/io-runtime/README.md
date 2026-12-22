@@ -36,10 +36,11 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 
 ## Resource Lifecycle (RAII Subset)
 
-- Compiler-managed resource locals (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpReader`, `IntChannel`, `IntMutex`) are automatically cleaned up on scope exit in deterministic reverse lexical order.
+- Compiler-managed resources (`FileHandle`, `Map[K, V]`, `Set[T]`, `TcpReader`, `TlsStream`, `ByteBuffer`, `IntChannel`, `IntMutex`, `IntRwLock`, `Arc[T]`) have one owner, which closes them once: a local, or the value that contains them (a field, `Option`, `Result`, `Vec`, closure, async frame, ...). Locals are cleaned up in reverse lexical order.
 - Cleanup also runs on early-exit control flow (`return`, `break`, `continue`, and `?` error propagation).
-- Direct local move-outs (`let b = a`, direct `return a`, direct tail `a`) preserve transferred ownership by suppressing cleanup on the moved-from local.
-- Concrete `Drop` trait implementations (`trait Drop[T] { fn drop(self: T) -> (); }`) are dispatched at scope exits before builtin cleanup fallback, with the same reverse-lexical ordering and move-out suppression rules.
+- A value that holds such a resource moves to its new owner through `let`, assignment, calls that take it over, fields, containers, captures and `return`. The old owner no longer closes it, and using it is `E1277`. See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
+- Sockets, listeners, processes, `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are plain ids: call their close function.
+- Concrete `Drop` trait implementations (`trait Drop[T] { fn drop(self: T) -> (); }`) run once, for the last copy of a shared value or for the owner of a value with a resource. The resources in its fields are closed after `drop` returns.
 
 ## Platform Caveats
 

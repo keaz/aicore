@@ -2,7 +2,6 @@ module examples.io.cli_flags;
 
 import std.args;
 import std.io;
-import std.map;
 import std.string;
 
 fn options() -> ArgParser {
@@ -34,13 +33,7 @@ fn render(a: ParsedArgs) -> Result[String, ArgsError] {
 fn main() -> Int effects { env, io } capabilities { env, io } {
     let p = options();
     let parsed = match parse_env(p) {
-        Ok(a) => {
-            let line = render(a);
-            // The parsed values live in maps, which stay open until closed.
-            map.close_map(a.values);
-            map.close_map(a.positional_values);
-            line
-        },
+        Ok(a) => render(a),
         Err(err) => Err(err),
     };
     match parsed {

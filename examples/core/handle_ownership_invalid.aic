@@ -1,0 +1,64 @@
+module examples.core.handle_ownership_invalid;
+
+// Uses of a resource handle after it moved (MEM-T3). `aic check` reports each
+// marked line. Values without a handle have no such errors.
+import std.map;
+import std.vec;
+
+struct Session {
+    user: String,
+    hits: Map[String, Int],
+}
+
+fn open(user: String) -> Session {
+    Session {user: user, hits: map.new_map()}
+}
+
+fn close(s: Session) -> Int {
+    map.close_map(s.hits);
+    1
+}
+
+fn after_a_call() -> Int {
+    let s = open("call");
+    let closed = close(s);
+    closed + map.size(s.hits) // E1277: `close` took `s` over
+}
+
+fn after_a_branch(done: Bool) -> Int {
+    let s = open("branch");
+    let closed = if done {
+        close(s)
+    } else {
+        0
+    };
+    closed + map.size(s.hits) // E1277: `s` moved on one of the branches
+}
+
+fn in_a_loop() -> Int {
+    let s = open("loop");
+    let mut total = 0;
+    while total < 3 {
+        total = total + close(s); // E1277: the previous turn closed `s`
+    };
+    total
+}
+
+fn after_a_partial_move() -> Int {
+    let s = open("field");
+    let hits = s.hits;
+    let whole = s; // E1277: `s.hits` was moved out
+    map.size(hits) + map.size(whole.hits)
+}
+
+fn out_of_a_vector() -> Int {
+    let sessions = [open("element")];
+    match vec.get(sessions, 0) {
+        Some(s) => close(s), // E1327: the vector keeps its element
+        None => 0,
+    }
+}
+
+fn main() -> Int {
+    after_a_call() + after_a_branch(true) + in_a_loop() + after_a_partial_move() + out_of_a_vector()
+}

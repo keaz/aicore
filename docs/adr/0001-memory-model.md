@@ -51,7 +51,7 @@ AICore uses **hybrid reference counting** (option c). The rest of this record de
 
 ## Semantics agents can rely on
 
-These rules are the contract. Today rule 1, rule 5 (for direct moves), the closure capture rule and the concurrency rule already hold; heap data is not freed yet (rule 3), mutation always copies except at the `Vec` frontier (rule 2), and `Drop` runs per local (rule 6). MEM-T2 and MEM-T3 bring the implementation to the contract; until then, programs observe the same values, only leaks and copying costs differ.
+These rules are the contract. When this record was written, rule 1, rule 5 (for direct moves), the closure capture rule and the concurrency rule already held; MEM-T2 (rules 2, 3 and 6) and MEM-T3 (rules 4 and 5) brought the implementation to the contract.
 
 ### Value categories
 
@@ -110,7 +110,7 @@ Panics currently abort, so nothing is freed after a panic. MEM-T6 (#474) adds a 
 ## Consequences for the follow-up issues
 
 - **MEM-T2 (#470)** implements the representation, the runtime functions, retain/release emission and drop glue for String, Vec, closures, structs and enums, and the leak gates. Elision may land later in MEM-T3, but freeing must be correct without it.
-- **MEM-T3 (#471)** adds last-use analysis and ownership transfer (the elision above), and enforces single-owner moves for resource handles and types containing them through calls, fields and control-flow joins, including partial moves of handle fields.
+- **MEM-T3 (#471)** adds last-use analysis and ownership transfer (the elision above), and enforces single-owner moves for resource handles and types containing them through calls, fields and control-flow joins, including partial moves of handle fields. Rule 4 says that programs never see a last-use transfer, and rule 6 that `drop` runs at the scope exit of the last binding. So a value whose release is visible (a type with `drop`, or a closure, `dyn` value or future, which can contain one) is not transferred: its `drop` runs where rule 3 puts it.
 - **MEM-T4 (#472)** adds `RefMut` write-through to stack places and flow-sensitive borrows; references never keep heap data alive and never point into reference-counted storage beyond the borrow.
 - **MEM-T5 (#473)** adds `Box[T]` as a shared, immutable heap cell, which makes recursive types possible under rule 7.
 - **MEM-T6 (#474)** releases shared values and closes handles while unwinding to a recovery boundary.

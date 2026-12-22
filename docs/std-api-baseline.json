@@ -1049,7 +1049,17 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_arc_get_value_intrinsic[T](handle: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_arc_new_intrinsic(payload: String) -> Result[Int, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_arc_new_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1134,6 +1144,11 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_detach_intrinsic[T](handle: T) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_join_intrinsic(task: Task[Int]) -> Result[Int, ConcurrencyError] effects { concurrency }"
     },
     {
@@ -1165,6 +1180,11 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "aic_conc_mutex_unlock_intrinsic(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "aic_conc_own_handle_intrinsic[T](handle: T) -> T"
     },
     {
       "module": "std.concurrent",
@@ -3610,6 +3630,11 @@
       "module": "std.io",
       "kind": "fn",
       "signature": "aic_io_mock_writer_take_stdout_intrinsic() -> Result[String, IoError] effects { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
+      "signature": "aic_io_own_handle_intrinsic[T](handle: T) -> T"
     },
     {
       "module": "std.io",
@@ -7784,6 +7809,11 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "aic_tls_own_handle_intrinsic[T](handle: T) -> T"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "aic_tls_peer_fingerprint_sha256_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
     },
     {
@@ -8515,6 +8545,11 @@
       "module": "std.vec",
       "kind": "fn",
       "signature": "aic_vec_slice_intrinsic[T](v: Vec[T], start: Int, end: Int) -> Vec[T]"
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]"
     },
     {
       "module": "std.vec",

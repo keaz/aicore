@@ -425,6 +425,7 @@ Sunset policy:
 - Arc shared ownership:
   - `arc_new` encodes payloads and stores them behind shared handles.
   - `arc_clone` increments Arc refcount with sequentially-consistent atomics (`fetch_add`).
+  - Every `Arc[T]` value counts as one owner and releases its count when it goes away, also inside a field, container, closure or task; `arc_clone` makes another owner, and `let b = a;` moves it.
   - `arc_release` is runtime-managed and decrements refcount with sequentially-consistent atomics (`fetch_sub`).
   - Arc payload storage is freed automatically when strong count reaches `0`.
   - `arc_strong_count_u32` is additive and returns `Result[ConcurrencyCountU32, ConcurrencyError]`; `arc_strong_count` remains available for legacy `Int` callers.

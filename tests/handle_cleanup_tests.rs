@@ -500,6 +500,36 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 }
 
 #[test]
+fn a_drop_method_on_a_handle_type_runs_for_its_owner() {
+    // The second `drop` closes nothing, so the map closes after it.
+    assert_output(
+        r#"
+struct Holder { m: Map[Int, String], n: Int }
+impl Drop[Map[Int, String]] {
+    fn drop(self: Map[Int, String]) -> () effects { io } {
+        println_str(f"map {map.size(self)}");
+        if map.size(self) == 1 { map.close_map(self); };
+    }
+}
+impl Holder {
+    fn swap(&mut self) -> Map[Int, String] { let old = self.m; self.m = map.new_map(); old }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let one: Map[Int, String] = map.insert(map.new_map(), 1, "a");
+    let mut h = Holder { m: map.insert(map.insert(map.new_map(), 1, "a"), 2, "b"), n: 1 };
+    let old = h.swap();
+    map.insert(h.m, 1, "c");
+    let closed: Map[Int, String] = map.new_map();
+    map.close_map(closed);
+    println_str("end");
+    0
+}
+"#,
+        "end; map 2; map 1; map 1",
+    );
+}
+
+#[test]
 fn std_functions_leave_no_handle_behind() {
     // Only the open-handle report can tell here: these handles print nothing.
     assert_output(

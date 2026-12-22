@@ -1,0 +1,98 @@
+module examples.core.handle_ownership;
+
+// Ownership of resource handles: calls, fields, branches, loops and closures
+// (MEM-T3). A value that holds a handle has one owner, which closes it once.
+import std.io;
+import std.map;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Session {
+    user: String,
+    hits: Map[String, Int],
+}
+
+impl Drop[Session] {
+    fn drop(self: Session) -> () effects { io } {
+        println_str(f"close {self.user}");
+    }
+}
+
+struct Pair {
+    left: Session,
+    right: Session,
+}
+
+fn open(user: String) -> Session {
+    Session {user: user, hits: map.new_map()}
+}
+
+// Only uses the session: the caller stays its owner.
+fn visit(s: Session, page: String) -> Int {
+    map.insert(s.hits, page, 1);
+    map.size(s.hits)
+}
+
+// Keeps the session in a vector: it takes the session over and closes it when
+// it returns.
+fn archive(s: Session) -> Int {
+    let kept = vec.vec_of(s);
+    kept.len
+}
+
+// The result moves out to the caller. The other session closes here.
+fn newest(p: Pair) -> Session {
+    p.right
+}
+
+fn finish(archived: Bool) -> Int effects { io } capabilities { io } {
+    let s = open("branch");
+    if archived {
+        let count = archive(s); // moved on this branch only
+        println_str("archived");
+        count
+    } else {
+        visit(s, "home")
+    }
+}
+
+fn work() -> Int effects { io } capabilities { io } {
+    let ann = open("ann");
+    let mut total = visit(ann, "home") + visit(ann, "news"); // 1 + 2
+
+    let owner = ann; // moves: using `ann` below is E1277
+    total = total + map.size(owner.hits); // 2
+
+    let pair = Pair {left: open("left"), right: open("right")};
+    let moved = pair.left; // a partial move: `pair.right` stays usable
+    total = total + visit(pair.right, "home") + visit(moved, "home"); // 1 + 1
+
+    let last = newest(Pair {left: open("old"), right: open("new")});
+    total = total + visit(last, "home"); // 1
+
+    total = total + finish(true) + finish(false); // 1 + 1
+
+    for s in [open("first"), open("second")] {
+        total = total + visit(s, "loop"); // 1 + 1; each session closes with its turn
+    };
+
+    let counted = open("captured");
+    let hits = || -> Int {
+        map.size(counted.hits) + 15
+    }; // `counted` moves in
+    total = total + hits() + hits(); // 15 + 15
+
+    open("unused"); // no owner: closes at the end of the statement
+
+    println_str("end of work");
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let total = work(); // closes the other sessions, last owner first
+    print_int(total);
+    0
+}

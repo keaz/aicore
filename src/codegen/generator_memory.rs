@@ -322,7 +322,8 @@ impl<'a> Generator<'a> {
     /// once, for the last copy of a shared value, or for the owner of a value
     /// that holds a handle.
     pub(super) fn with_drop_cell(&mut self, mut ty: LType) -> LType {
-        if self.drop_impl_method_for_type(&ty).is_none() {
+        // The id of a handle already says whether a value owns it.
+        if self.drop_impl_method_for_type(&ty).is_none() || handle_leaf(&ty).is_some() {
             return ty;
         }
         match &mut ty {
@@ -634,12 +635,20 @@ impl<'a> Generator<'a> {
                 let (index, close_fn) = handle_leaf(ty).expect("a handle type");
                 let handle = self.new_temp();
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
-                self.declare_runtime("declare void @aic_rt_handle_release(i64, i64 (i64)*)");
-                self.push_if_owned(&handle, &mut lines, |lines| {
-                    lines.push(format!(
-                        "  call void @aic_rt_handle_release(i64 {handle}, i64 (i64)* @{close_fn})"
-                    ));
-                });
+                let mut body = Vec::new();
+                match self.drop_impl_method_for_type(ty) {
+                    Some(method) => self
+                        .push_handle_drop(&llvm_ty, index, &handle, &method, close_fn, &mut body),
+                    None => {
+                        self.declare_runtime(
+                            "declare void @aic_rt_handle_release(i64, i64 (i64)*)",
+                        );
+                        body.push(format!(
+                            "  call void @aic_rt_handle_release(i64 {handle}, i64 (i64)* @{close_fn})"
+                        ));
+                    }
+                }
+                self.push_if_owned(&handle, body, &mut lines);
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
@@ -673,13 +682,46 @@ impl<'a> Generator<'a> {
         lines
     }
 
-    /// Runs `body` only for a valid handle without the alias bit.
-    fn push_if_owned(
+    /// The end of an owned handle whose type has a user `drop`: the last owner
+    /// runs it, with an alias, and then closes what `drop` left open.
+    fn push_handle_drop(
         &mut self,
+        llvm_ty: &str,
+        index: usize,
         handle: &str,
+        method: &str,
+        close_fn: &str,
         lines: &mut Vec<String>,
-        body: impl FnOnce(&mut Vec<String>),
     ) {
+        self.declare_runtime("declare i64 @aic_rt_handle_owner_ends(i64, i64 (i64)*)");
+        let is_last = self.new_temp();
+        let last = self.new_temp();
+        let last_label = self.new_label("handle_last");
+        let kept_label = self.new_label("handle_kept");
+        lines.push(format!(
+            "  {is_last} = call i64 @aic_rt_handle_owner_ends(i64 {handle}, i64 (i64)* @{close_fn})"
+        ));
+        lines.push(format!("  {last} = icmp ne i64 {is_last}, 0"));
+        lines.push(format!(
+            "  br i1 {last}, label %{last_label}, label %{kept_label}"
+        ));
+        lines.push(format!("{last_label}:"));
+        let alias = self.push_handle_alias(handle, lines);
+        let value = self.new_temp();
+        lines.push(format!(
+            "  {value} = insertvalue {llvm_ty} %v, i64 {alias}, {index}"
+        ));
+        lines.push(format!(
+            "  call void @{}({llvm_ty} {value})",
+            mangle(method)
+        ));
+        lines.push(format!("  call i64 @{close_fn}(i64 {handle})"));
+        lines.push(format!("  br label %{kept_label}"));
+        lines.push(format!("{kept_label}:"));
+    }
+
+    /// Runs `body` only for a valid handle without the alias bit.
+    fn push_if_owned(&mut self, handle: &str, body: Vec<String>, lines: &mut Vec<String>) {
         let from_zero = self.new_temp();
         let owned = self.new_temp();
         let owned_label = self.new_label("handle_owned");
@@ -693,7 +735,7 @@ impl<'a> Generator<'a> {
             "  br i1 {owned}, label %{owned_label}, label %{done_label}"
         ));
         lines.push(format!("{owned_label}:"));
-        body(lines);
+        lines.extend(body);
         lines.push(format!("  br label %{done_label}"));
         lines.push(format!("{done_label}:"));
     }
@@ -1091,11 +1133,10 @@ impl<'a> Generator<'a> {
                 self.declare_runtime("declare void @aic_rt_handle_share(i64, i64 (i64)*)");
                 let handle = self.new_temp();
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
-                self.push_if_owned(&handle, &mut lines, |lines| {
-                    lines.push(format!(
-                        "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
-                    ));
-                });
+                let share = format!(
+                    "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
+                );
+                self.push_if_owned(&handle, vec![share], &mut lines);
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
