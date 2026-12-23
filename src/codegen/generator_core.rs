@@ -6368,12 +6368,32 @@ impl<'a> Generator<'a> {
         let receiver_type_name = self.method_receiver_type_name(&receiver, base.span)?;
 
         let associated = format!("{receiver_type_name}::{field}");
-        let mut values = Vec::with_capacity(args.len() + 1);
-        values.push(receiver);
-        for arg in args {
-            values.push(self.gen_expr(arg, fctx)?);
-        }
+        let mut values = vec![receiver];
+        self.gen_args_after_receiver(&associated, symbol, args, &mut values, fctx)?;
         self.gen_named_function_call_with_values(&associated, symbol, values, span, fctx)
+    }
+
+    /// Adds the arguments that follow the receiver in a call of the method
+    /// `name` to `values`. The parameter type is the expected type of each, as
+    /// for a call of a function: `None()` has no type of its own.
+    pub(super) fn gen_args_after_receiver(
+        &mut self,
+        name: &str,
+        symbol: Option<ir::SymbolId>,
+        args: &[ir::Expr],
+        values: &mut Vec<Value>,
+        fctx: &mut FnCtx,
+    ) -> Option<()> {
+        let symbol = self.callee_symbol(name, symbol);
+        let sig = self.callee_sig(name, symbol);
+        for (index, arg) in args.iter().enumerate() {
+            let expected = sig
+                .as_ref()
+                .and_then(|sig| sig.params.get(index + 1))
+                .filter(|_| !self.program.expr_type_hints.contains_key(&arg.node));
+            values.push(self.gen_expr_with_expected(arg, expected, fctx)?);
+        }
+        Some(())
     }
 
     pub(super) fn has_callable_name(&self, name: &str) -> bool {

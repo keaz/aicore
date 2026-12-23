@@ -104,16 +104,15 @@ impl<'a> Generator<'a> {
             ptr
         ));
         self.track_receiver(base, &loaded, fctx);
-        let mut values = Vec::with_capacity(args.len() + 1);
-        values.push(Value {
+        let mut values = vec![Value {
             ty,
             repr: Some(loaded),
-        });
-        for arg in args {
-            let Some(value) = self.gen_expr(arg, fctx) else {
-                return Some(None);
-            };
-            values.push(value);
+        }];
+        if self
+            .gen_args_after_receiver(&name, symbol, args, &mut values, fctx)
+            .is_none()
+        {
+            return Some(None);
         }
         Some(self.gen_named_function_call_with_receiver(
             &name,
@@ -168,11 +167,11 @@ impl<'a> Generator<'a> {
                 None
             }
         };
-        for arg in rest {
-            let Some(value) = self.gen_expr(arg, fctx) else {
-                return Some(None);
-            };
-            values.push(value);
+        if self
+            .gen_args_after_receiver(name, symbol, rest, &mut values, fctx)
+            .is_none()
+        {
+            return Some(None);
         }
         Some(self.gen_named_function_call_with_receiver(name, symbol, values, storage, span, fctx))
     }

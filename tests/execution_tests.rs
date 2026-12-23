@@ -23881,3 +23881,49 @@ fn main() -> Int effects { io } capabilities { io } {
         "stderr={stderr}"
     );
 }
+
+#[test]
+fn exec_method_arguments_have_the_type_of_their_parameter() {
+    // `None()`, `Ok(..)` and a literal get their type from the parameter, for
+    // `&mut self` and `self` methods and for methods of a bound.
+    let source = r#"
+import std.io;
+import std.vec;
+
+struct Holder { item: Option[String], all: Vec[Int], small: UInt8 }
+
+impl Holder {
+    fn swap(&mut self, item: Option[String]) -> Bool { self.item = item; true }
+    fn put(self: Holder, item: Option[String]) -> Bool { match item { None => true, Some(_) => false } }
+    fn fill(&mut self, all: Vec[Int]) -> () { self.all = all; }
+    fn both(self: Holder, a: Option[Option[String]], b: Result[Int, String]) -> Int {
+        let x = match a { None => 1, Some(None) => 2, Some(Some(_)) => 3 };
+        match b { Ok(n) => x + n, Err(_) => x * 10 }
+    }
+    fn small_one(&mut self, n: UInt8) -> () { self.small = n; }
+}
+
+trait Keep[T] { fn keep(self: T, item: Option[String]) -> Bool; }
+impl Keep[Holder] { fn keep(self: Holder, item: Option[String]) -> Bool { match item { None => true, Some(_) => false } } }
+
+fn ask[T: Keep](x: T) -> Bool { x.keep(None()) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut h = Holder { item: Some("a"), all: vec.new_vec(), small: 0u8 };
+    let a = h.put(None());
+    let b = h.swap(None());
+    let c = Holder::swap(h, None());
+    h.fill(vec.new_vec());
+    h.small_one(7);
+    println_str(f"{a} {b} {c} {vec.vec_len(h.all)} {h.small}");
+    println_int(h.both(None(), Ok(4)));
+    println_int(h.both(Some(None()), Err("no")));
+    println_int(h.both(Some(Some("x")), Err("no")));
+    println_bool(ask(h));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "true true true 0 7\n5\n20\n30\ntrue\n");
+}
