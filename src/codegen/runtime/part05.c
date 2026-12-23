@@ -14,9 +14,9 @@ static int64_t aic_rt_json_depth_limit = AIC_RT_JSON_DEPTH_DEFAULT;
 static int64_t aic_rt_json_bytes_limit = AIC_RT_JSON_BYTES_DEFAULT;
 static pthread_once_t aic_rt_json_limits_once = PTHREAD_ONCE_INIT;
 
-static int64_t aic_rt_json_last_error_offset = 0;
-static int64_t aic_rt_json_last_error_line = 1;
-static int64_t aic_rt_json_last_error_column = 1;
+static _Thread_local int64_t aic_rt_json_last_error_offset = 0;
+static _Thread_local int64_t aic_rt_json_last_error_line = 1;
+static _Thread_local int64_t aic_rt_json_last_error_column = 1;
 
 static void aic_rt_json_limits_init(void) {
     aic_rt_json_depth_limit = aic_rt_env_parse_bounded_long(
@@ -4376,7 +4376,7 @@ int64_t aic_rt_http_server_write_response(
         return 1;
     }
 
-    AicMapSlot* headers_slot = aic_rt_map_get_slot(headers_handle);
+    AIC_RT_USE_MAP(headers_slot, headers_handle);
     if (headers_slot == NULL || headers_slot->value_kind != 1) {
         return 3;
     }
@@ -4504,6 +4504,8 @@ int64_t aic_rt_http_server_write_response(
     }
     wire[pos] = '\0';
 
+    /* Nothing may wait for the headers while the response is sent. */
+    aic_rt_map_leave(&headers_slot);
     int64_t sent = 0;
     int64_t send_rc = aic_rt_net_tcp_send(conn, wire, (int64_t)pos, (int64_t)pos, &sent);
     free(wire);
@@ -5126,7 +5128,7 @@ int64_t aic_rt_http_server_async_write_response(
         return 1;
     }
 
-    AicMapSlot* headers_slot = aic_rt_map_get_slot(headers_handle);
+    AIC_RT_USE_MAP(headers_slot, headers_handle);
     if (headers_slot == NULL || headers_slot->value_kind != 1) {
         return 3;
     }
@@ -5254,6 +5256,8 @@ int64_t aic_rt_http_server_async_write_response(
     }
     wire[pos] = '\0';
 
+    /* Nothing may wait for the headers while the response is sent. */
+    aic_rt_map_leave(&headers_slot);
     int64_t sent = 0;
     int64_t send_rc = aic_rt_http_server_async_send(conn, wire, (int64_t)pos, &sent);
     free(wire);
@@ -5287,14 +5291,16 @@ typedef struct {
     int64_t route_id;
 } AicRtRouterRoute;
 
+/* A router has no close call. `lock` guards the routes. */
 typedef struct {
-    int active;
+    AicSlotHeader header;
+    pthread_mutex_t lock;
     int64_t len;
     int64_t cap;
     AicRtRouterRoute* routes;
 } AicRtRouterSlot;
 
-static AicRtRouterSlot aic_rt_router_table[AIC_RT_ROUTER_TABLE_CAP];
+static AicSlotTable aic_rt_routers = AIC_RT_SLOT_TABLE_INIT(AicRtRouterSlot);
 static int64_t aic_rt_router_route_limit = AIC_RT_ROUTER_ROUTE_CAP_DEFAULT;
 static pthread_once_t aic_rt_router_limits_once = PTHREAD_ONCE_INIT;
 
@@ -5316,18 +5322,6 @@ static char aic_rt_router_ascii_upper(char ch) {
         return (char)(ch - ('a' - 'A'));
     }
     return ch;
-}
-
-static AicRtRouterSlot* aic_rt_router_get_slot(int64_t handle) {
-    aic_rt_router_limits_ensure();
-    if (handle <= 0 || handle > AIC_RT_ROUTER_TABLE_CAP) {
-        return NULL;
-    }
-    AicRtRouterSlot* slot = &aic_rt_router_table[handle - 1];
-    if (!slot->active || slot->routes == NULL || slot->cap <= 0) {
-        return NULL;
-    }
-    return slot;
 }
 
 static void aic_rt_router_next_segment(
@@ -5828,70 +5822,61 @@ int64_t aic_rt_router_new(int64_t* out_handle) {
         *out_handle = 0;
     }
     aic_rt_router_limits_ensure();
-    for (int64_t i = 0; i < AIC_RT_ROUTER_TABLE_CAP; ++i) {
-        if (!aic_rt_router_table[i].active) {
-            AicRtRouterSlot* slot = &aic_rt_router_table[i];
-            AicRtRouterRoute* routes = (AicRtRouterRoute*)calloc(
-                (size_t)aic_rt_router_route_limit,
-                sizeof(AicRtRouterRoute)
-            );
-            if (routes == NULL) {
-                return 4;
-            }
-            slot->active = 1;
-            slot->len = 0;
-            slot->cap = aic_rt_router_route_limit;
-            slot->routes = routes;
-            if (out_handle != NULL) {
-                *out_handle = i + 1;
-            }
-            return 0;
-        }
+    AicRtRouterSlot* slot =
+        (AicRtRouterSlot*)aic_rt_slot_take(&aic_rt_routers, AIC_RT_ROUTER_TABLE_CAP);
+    if (slot == NULL) {
+        return 3;
     }
-    return 3;
+    slot->routes = (AicRtRouterRoute*)calloc(
+        (size_t)aic_rt_router_route_limit,
+        sizeof(AicRtRouterRoute)
+    );
+    if (slot->routes == NULL || pthread_mutex_init(&slot->lock, NULL) != 0) {
+        free(slot->routes);
+        slot->routes = NULL;
+        aic_rt_slot_put(&aic_rt_routers, slot);
+        return 4;
+    }
+    slot->len = 0;
+    slot->cap = aic_rt_router_route_limit;
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
-/* A router has no close call: it lives as long as the program. */
+/* A router lives as long as the program. */
 static void aic_rt_router_release_all(void) {
-    for (int64_t i = 0; i < AIC_RT_ROUTER_TABLE_CAP; ++i) {
-        AicRtRouterSlot* slot = &aic_rt_router_table[i];
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_routers); ++i) {
+        AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(
+            &aic_rt_routers,
+            aic_rt_slot_handle_at(&aic_rt_routers, i)
+        );
+        if (slot == NULL || pthread_mutex_lock(&slot->lock) != 0) {
+            continue;
+        }
         for (int64_t r = 0; slot->routes != NULL && r < slot->len; ++r) {
             free(slot->routes[r].method_ptr);
             free(slot->routes[r].pattern_ptr);
         }
         free(slot->routes);
         slot->routes = NULL;
-        slot->active = 0;
+        slot->len = 0;
+        pthread_mutex_unlock(&slot->lock);
     }
 }
 #endif
 
-int64_t aic_rt_router_add(
-    int64_t handle,
+static int64_t aic_rt_router_add_locked(
+    AicRtRouterSlot* slot,
     const char* method_ptr,
     int64_t method_len,
-    int64_t method_cap,
     const char* pattern_ptr,
     int64_t pattern_len,
-    int64_t pattern_cap,
     int64_t route_id
 ) {
-    (void)method_cap;
-    (void)pattern_cap;
-    if (method_len <= 0 || pattern_len <= 0) {
-        return 1;
-    }
-    AicRtRouterSlot* slot = aic_rt_router_get_slot(handle);
-    if (slot == NULL) {
-        return 4;
-    }
-    if (!aic_rt_router_validate_method(method_ptr, (size_t)method_len)) {
-        return 2;
-    }
-    if (!aic_rt_router_validate_path_pattern(pattern_ptr, (size_t)pattern_len)) {
-        return 1;
-    }
     if (slot->len >= slot->cap) {
         return 3;
     }
@@ -5933,43 +5918,50 @@ int64_t aic_rt_router_add(
     return 0;
 }
 
-int64_t aic_rt_router_match(
+int64_t aic_rt_router_add(
     int64_t handle,
     const char* method_ptr,
     int64_t method_len,
     int64_t method_cap,
-    const char* path_ptr,
-    int64_t path_len,
-    int64_t path_cap,
-    int64_t* out_route_id,
-    int64_t* out_params_handle,
-    int64_t* out_found
+    const char* pattern_ptr,
+    int64_t pattern_len,
+    int64_t pattern_cap,
+    int64_t route_id
 ) {
     (void)method_cap;
-    (void)path_cap;
-    if (out_route_id != NULL) {
-        *out_route_id = 0;
-    }
-    if (out_params_handle != NULL) {
-        *out_params_handle = 0;
-    }
-    if (out_found != NULL) {
-        *out_found = 0;
-    }
-    if (method_len <= 0 || path_len <= 0) {
+    (void)pattern_cap;
+    if (method_len <= 0 || pattern_len <= 0) {
         return 1;
+    }
+    AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(&aic_rt_routers, handle);
+    if (slot == NULL) {
+        return 4;
     }
     if (!aic_rt_router_validate_method(method_ptr, (size_t)method_len)) {
         return 2;
     }
-    if (!aic_rt_router_validate_path_input(path_ptr, (size_t)path_len)) {
+    if (!aic_rt_router_validate_path_pattern(pattern_ptr, (size_t)pattern_len)) {
         return 1;
     }
-
-    AicRtRouterSlot* slot = aic_rt_router_get_slot(handle);
-    if (slot == NULL) {
+    if (pthread_mutex_lock(&slot->lock) != 0) {
         return 4;
     }
+    int64_t rc =
+        aic_rt_router_add_locked(slot, method_ptr, method_len, pattern_ptr, pattern_len, route_id);
+    pthread_mutex_unlock(&slot->lock);
+    return rc;
+}
+
+static int64_t aic_rt_router_match_locked(
+    AicRtRouterSlot* slot,
+    const char* method_ptr,
+    int64_t method_len,
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t* out_route_id,
+    int64_t* out_params_handle,
+    int64_t* out_found
+) {
     if (slot->routes == NULL) {
         return 4;
     }
@@ -6032,12 +6024,64 @@ int64_t aic_rt_router_match(
     return 0;
 }
 
-static int aic_rt_backtrace_enabled(void) {
-    const char* value = getenv("AIC_BACKTRACE");
-    if (value == NULL || value[0] == '\0') {
-        value = getenv("RUST_BACKTRACE");
+int64_t aic_rt_router_match(
+    int64_t handle,
+    const char* method_ptr,
+    int64_t method_len,
+    int64_t method_cap,
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    int64_t* out_route_id,
+    int64_t* out_params_handle,
+    int64_t* out_found
+) {
+    (void)method_cap;
+    (void)path_cap;
+    if (out_route_id != NULL) {
+        *out_route_id = 0;
     }
-    if (value == NULL || value[0] == '\0') {
+    if (out_params_handle != NULL) {
+        *out_params_handle = 0;
+    }
+    if (out_found != NULL) {
+        *out_found = 0;
+    }
+    if (method_len <= 0 || path_len <= 0) {
+        return 1;
+    }
+    if (!aic_rt_router_validate_method(method_ptr, (size_t)method_len)) {
+        return 2;
+    }
+    if (!aic_rt_router_validate_path_input(path_ptr, (size_t)path_len)) {
+        return 1;
+    }
+
+    AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(&aic_rt_routers, handle);
+    if (slot == NULL) {
+        return 4;
+    }
+    if (pthread_mutex_lock(&slot->lock) != 0) {
+        return 4;
+    }
+    int64_t rc = aic_rt_router_match_locked(
+        slot,
+        method_ptr,
+        method_len,
+        path_ptr,
+        path_len,
+        out_route_id,
+        out_params_handle,
+        out_found
+    );
+    pthread_mutex_unlock(&slot->lock);
+    return rc;
+}
+
+static int aic_rt_backtrace_enabled(void) {
+    char value[16];
+    if (aic_rt_env_read("AIC_BACKTRACE", value, sizeof(value)) == 0 &&
+        aic_rt_env_read("RUST_BACKTRACE", value, sizeof(value)) == 0) {
         return 0;
     }
     if (strcmp(value, "0") == 0 || strcmp(value, "false") == 0 || strcmp(value, "FALSE") == 0) {
@@ -6112,37 +6156,40 @@ static int aic_rt_report_open_handles(void) {
         {"Arc", 0},
     };
     const size_t kinds = sizeof(open) / sizeof(open[0]);
-    for (size_t i = 0; i < aic_rt_maps_len; ++i) {
-        open[0].count += aic_rt_maps[i].in_use != 0;
-    }
-    for (size_t i = 0; i < aic_rt_buffers_len; ++i) {
-        open[1].count += aic_rt_buffers[i].in_use != 0;
-    }
-    for (int64_t i = 0; i < AIC_RT_FS_FILE_TABLE_CAP; ++i) {
-        open[2].count += aic_rt_fs_file_table[i].in_use != 0;
-    }
+    open[0].count = aic_rt_slot_open_count(&aic_rt_maps);
+    open[1].count = aic_rt_slot_open_count(&aic_rt_buffers);
+    open[2].count = aic_rt_slot_open_count(&aic_rt_fs_files);
 #if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
-    for (int64_t i = 0; i < AIC_RT_NET_TABLE_CAP; ++i) {
-        open[3].count += aic_rt_net_table[i].active && aic_rt_net_table[i].owned;
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_net_sockets); ++i) {
+        AIC_RT_USE_SOCKET(slot, aic_rt_slot_handle_at(&aic_rt_net_sockets, i));
+        open[3].count += slot != NULL && atomic_load(&slot->owned);
     }
-    for (int64_t i = 0; i < AIC_RT_TLS_TABLE_CAP; ++i) {
-        open[4].count += aic_rt_tls_table[i].active != 0;
-    }
+    open[4].count = aic_rt_slot_open_count(&aic_rt_tls_streams);
+    aic_rt_conc_channel_table_ensure();
     for (int64_t i = 0; i < AIC_RT_CONC_CHANNEL_CAP; ++i) {
-        const AicConcChannelSlot* slot = &aic_rt_conc_channels[i];
-        open[5].count += slot->active && !slot->closed && !slot->detached;
+        AicConcChannelSlot* slot = &aic_rt_conc_channels[i];
+        if (slot->ready && pthread_mutex_lock(&slot->mutex) == 0) {
+            open[5].count += slot->active && !slot->closed && !slot->detached;
+            pthread_mutex_unlock(&slot->mutex);
+        }
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_MUTEX_CAP; ++i) {
-        const AicConcMutexSlot* slot = &aic_rt_conc_mutexes[i];
-        open[6].count += slot->active && !slot->closed && !slot->detached;
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_mutexes); ++i) {
+        AicConcMutexSlot* slot =
+            aic_rt_conc_get_mutex(aic_rt_slot_handle_at(&aic_rt_conc_mutexes, i));
+        if (slot != NULL && pthread_mutex_lock(&slot->mutex) == 0) {
+            open[6].count += !slot->closed && !slot->detached;
+            pthread_mutex_unlock(&slot->mutex);
+        }
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_RWLOCK_CAP; ++i) {
-        const AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[i];
-        open[7].count += slot->active && !slot->closed && !slot->detached;
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_rwlocks); ++i) {
+        AicConcRwLockSlot* slot =
+            aic_rt_conc_get_rwlock(aic_rt_slot_handle_at(&aic_rt_conc_rwlocks, i));
+        if (slot != NULL && pthread_mutex_lock(&slot->meta_mutex) == 0) {
+            open[7].count += !slot->closed && !slot->detached;
+            pthread_mutex_unlock(&slot->meta_mutex);
+        }
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_ARC_CAP; ++i) {
-        open[8].count += aic_rt_conc_arcs[i].active != 0;
-    }
+    open[8].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

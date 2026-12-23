@@ -44,34 +44,27 @@ int64_t aic_rt_conc_rwlock_int(int64_t initial, int64_t* out_handle) {
         *out_handle = 0;
     }
 
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < AIC_RT_CONC_RWLOCK_CAP; ++i) {
-        if (!aic_rt_conc_rwlocks[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
+    AicConcRwLockSlot* slot =
+        (AicConcRwLockSlot*)aic_rt_slot_take(&aic_rt_conc_rwlocks, AIC_RT_CONC_RWLOCK_CAP);
+    if (slot == NULL) {
         return 7;
     }
-
-    AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[slot_index];
-    memset(slot, 0, sizeof(*slot));
     if (pthread_rwlock_init(&slot->rwlock, NULL) != 0) {
-        memset(slot, 0, sizeof(*slot));
+        aic_rt_slot_put(&aic_rt_conc_rwlocks, slot);
         return 7;
     }
     if (pthread_mutex_init(&slot->meta_mutex, NULL) != 0) {
         pthread_rwlock_destroy(&slot->rwlock);
-        memset(slot, 0, sizeof(*slot));
+        aic_rt_slot_put(&aic_rt_conc_rwlocks, slot);
         return 7;
     }
-    slot->active = 1;
     slot->closed = 0;
     slot->write_locked = 0;
+    slot->detached = 0;
     slot->value = initial;
+    int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
-        *out_handle = slot_index + 1;
+        *out_handle = handle;
     }
     return 0;
 }
@@ -263,49 +256,17 @@ void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
         }
     } else if (close_fn == aic_rt_conc_mutex_close) {
         AicConcMutexSlot* slot = aic_rt_conc_get_mutex(handle);
-        if (slot != NULL) {
+        if (slot != NULL && pthread_mutex_lock(&slot->mutex) == 0) {
             slot->detached = 1;
+            pthread_mutex_unlock(&slot->mutex);
         }
     } else if (close_fn == aic_rt_conc_rwlock_close) {
         AicConcRwLockSlot* slot = aic_rt_conc_get_rwlock(handle);
-        if (slot != NULL) {
+        if (slot != NULL && pthread_mutex_lock(&slot->meta_mutex) == 0) {
             slot->detached = 1;
+            pthread_mutex_unlock(&slot->meta_mutex);
         }
     }
-}
-
-/* Stores the counted block `block`, whose first `len` bytes are the payload.
- * The payload table owns it, or it is released here when there is no slot. */
-int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_payload_id) {
-    if (out_payload_id != NULL) {
-        *out_payload_id = 0;
-    }
-    if (block == NULL) {
-        return 7;
-    }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
-    if (lock_rc != 0) {
-        aic_rt_box_release(block);
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-    for (int64_t i = 0; i < AIC_RT_CONC_PAYLOAD_CAP; ++i) {
-        AicConcPayloadSlot* slot = &aic_rt_conc_payloads[i];
-        if (slot->active) {
-            continue;
-        }
-        slot->active = 1;
-        slot->ptr = (char*)block;
-        slot->len = len;
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        if (out_payload_id != NULL) {
-            *out_payload_id = i + 1;
-        }
-        return 0;
-    }
-    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-    aic_rt_box_release(block);
-    return 7;
 }
 
 int64_t aic_rt_conc_payload_store(
@@ -338,32 +299,23 @@ int64_t aic_rt_conc_payload_take(int64_t payload_id, char** out_ptr, int64_t* ou
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (payload_id <= 0 || payload_id > AIC_RT_CONC_PAYLOAD_CAP) {
+    int64_t handle = aic_rt_handle_of_id(payload_id);
+    AicConcPayloadSlot* slot =
+        (AicConcPayloadSlot*)aic_rt_slot_lock(&aic_rt_conc_payloads, handle);
+    if (slot == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    AicConcPayloadSlot* slot = &aic_rt_conc_payloads[payload_id - 1];
-    if (!slot->active || slot->ptr == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 1;
-    }
-
-    if (out_ptr != NULL) {
-        *out_ptr = slot->ptr;
-    }
-    if (out_len != NULL) {
-        *out_len = slot->len;
-    }
-    slot->active = 0;
+    char* ptr = slot->ptr;
+    int64_t len = slot->len;
     slot->ptr = NULL;
     slot->len = 0;
-
-    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
+    aic_rt_slot_close_locked(&aic_rt_conc_payloads, slot, handle);
+    if (out_ptr != NULL) {
+        *out_ptr = ptr;
+    }
+    if (out_len != NULL) {
+        *out_len = len;
+    }
     return 0;
 }
 
@@ -371,30 +323,23 @@ int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {
     if (out_dropped != NULL) {
         *out_dropped = 0;
     }
-    if (payload_id <= 0 || payload_id > AIC_RT_CONC_PAYLOAD_CAP) {
+    if (aic_rt_handle_of_id(payload_id) == 0) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
     char* dropped = NULL;
-    AicConcPayloadSlot* slot = &aic_rt_conc_payloads[payload_id - 1];
-    if (slot->active && slot->ptr != NULL) {
-        dropped = slot->ptr;
-        slot->ptr = NULL;
-        slot->len = 0;
-        slot->active = 0;
-        if (out_dropped != NULL) {
-            *out_dropped = 1;
-        }
+    if (aic_rt_conc_payload_take(payload_id, &dropped, NULL) != 0) {
+        /* It was taken or dropped before. */
+        return 0;
     }
-
-    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
+    if (out_dropped != NULL) {
+        *out_dropped = 1;
+    }
     aic_rt_box_release(dropped);
     return 0;
+}
+
+static AicConcArcSlot* aic_rt_conc_arc_lock(int64_t id) {
+    return (AicConcArcSlot*)aic_rt_slot_lock(&aic_rt_conc_arcs, aic_rt_handle_of_id(id));
 }
 
 /* Puts the counted block `block`, whose first `len` bytes are the value, under
@@ -406,30 +351,20 @@ int64_t aic_rt_conc_arc_new_block(void* block, int64_t len, int64_t* out_handle)
     if (block == NULL) {
         return 7;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
+    AicConcArcSlot* slot =
+        (AicConcArcSlot*)aic_rt_slot_take(&aic_rt_conc_arcs, AIC_RT_CONC_ARC_CAP);
+    if (slot == NULL) {
         aic_rt_box_release(block);
-        return aic_rt_conc_map_errno(lock_rc);
+        return 7;
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_ARC_CAP; ++i) {
-        AicConcArcSlot* slot = &aic_rt_conc_arcs[i];
-        if (slot->active) {
-            continue;
-        }
-        slot->active = 1;
-        atomic_store_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-        slot->payload_ptr = (char*)block;
-        slot->payload_len = len;
-        if (out_handle != NULL) {
-            *out_handle = aic_rt_handle_make(i, slot->use);
-        }
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 0;
+    slot->ref_count = 1;
+    slot->payload_ptr = (char*)block;
+    slot->payload_len = len;
+    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (out_handle != NULL) {
+        *out_handle = handle;
     }
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-    aic_rt_box_release(block);
-    return 7;
+    return 0;
 }
 
 int64_t aic_rt_conc_arc_new(
@@ -459,33 +394,15 @@ int64_t aic_rt_conc_arc_clone(int64_t handle, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
-    if (index < 0) {
+    AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);
+    if (slot == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) ||
-        slot->payload_ptr == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
-
-    int64_t prev = atomic_fetch_add_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-    if (prev <= 0) {
-        atomic_fetch_sub_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
+    slot->ref_count += 1;
+    aic_rt_slot_unlock(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
     }
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
     return 0;
 }
 
@@ -493,42 +410,20 @@ int64_t aic_rt_conc_arc_get(int64_t handle, char** out_ptr, int64_t* out_len) {
     if (out_ptr == NULL || out_len == NULL) {
         return 4;
     }
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
-    if (index < 0) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);
+    if (slot == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
-    int64_t ref_count = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || ref_count <= 0 ||
-        slot->payload_ptr == NULL || slot->payload_len < 0) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
-
-    char* copy = (char*)aic_rt_conc_block_clone(slot->payload_ptr, slot->payload_len);
+    int64_t len = slot->payload_len;
+    char* copy = (char*)aic_rt_conc_block_clone(slot->payload_ptr, len);
+    aic_rt_slot_unlock(slot);
     if (copy == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
         return 7;
     }
-    if (out_ptr != NULL) {
-        *out_ptr = copy;
-    }
-    if (out_len != NULL) {
-        *out_len = slot->payload_len;
-    }
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
+    *out_ptr = copy;
+    *out_len = len;
     return 0;
 }
 
@@ -536,66 +431,34 @@ int64_t aic_rt_conc_arc_strong_count(int64_t handle, int64_t* out_count) {
     if (out_count != NULL) {
         *out_count = 0;
     }
-    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
-    if (index < 0) {
+    AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);
+    if (slot == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
-    int64_t ref_count = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || ref_count <= 0) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
+    int64_t count = slot->ref_count;
+    aic_rt_slot_unlock(slot);
     if (out_count != NULL) {
-        *out_count = ref_count;
+        *out_count = count;
     }
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
     return 0;
 }
 
 int64_t aic_rt_conc_arc_release(int64_t handle) {
-    int64_t index = aic_rt_handle_index(handle, AIC_RT_CONC_ARC_CAP);
-    if (index < 0) {
+    AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);
+    if (slot == NULL) {
         return 1;
     }
-
-    char* payload_to_free = NULL;
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_arc_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
+    slot->ref_count -= 1;
+    if (slot->ref_count > 0) {
+        aic_rt_slot_unlock(slot);
+        return 0;
     }
-
-    AicConcArcSlot* slot = &aic_rt_conc_arcs[index];
-    int64_t current = atomic_load_explicit(&slot->ref_count, memory_order_seq_cst);
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) || current <= 0) {
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
-
-    int64_t prev = atomic_fetch_sub_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-    if (prev <= 0) {
-        atomic_fetch_add_explicit(&slot->ref_count, 1, memory_order_seq_cst);
-        pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-        return 1;
-    }
-    if (prev == 1) {
-        payload_to_free = slot->payload_ptr;
-        slot->active = 0;
-        slot->use += 1;
-        slot->payload_ptr = NULL;
-        slot->payload_len = 0;
-    }
-
-    pthread_mutex_unlock(&aic_rt_conc_arc_mutex);
-    if (payload_to_free != NULL) {
-        aic_rt_box_release(payload_to_free);
-    }
+    char* payload = slot->payload_ptr;
+    slot->payload_ptr = NULL;
+    slot->payload_len = 0;
+    aic_rt_slot_close_locked(&aic_rt_conc_arcs, slot, aic_rt_handle_of_id(handle));
+    /* The value may hold other handles, so no lock is held here. */
+    aic_rt_box_release(payload);
     return 0;
 }
 
@@ -603,31 +466,26 @@ int64_t aic_rt_conc_atomic_int_new(int64_t initial, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_ATOMIC_INT_CAP; ++i) {
-        AicConcAtomicIntSlot* slot = &aic_rt_conc_atomic_ints[i];
-        int expected = 0;
-        if (atomic_compare_exchange_strong_explicit(
-                &slot->active,
-                &expected,
-                1,
-                memory_order_seq_cst,
-                memory_order_seq_cst
-            )) {
-            atomic_store_explicit(&slot->value, initial, memory_order_seq_cst);
-            if (out_handle != NULL) {
-                *out_handle = i + 1;
-            }
-            return 0;
-        }
+    AicConcAtomicIntSlot* slot = (AicConcAtomicIntSlot*)aic_rt_slot_take(
+        &aic_rt_conc_atomic_ints,
+        AIC_RT_CONC_ATOMIC_INT_CAP
+    );
+    if (slot == NULL) {
+        return 7;
     }
-    return 7;
+    atomic_store_explicit(&slot->value, initial, memory_order_seq_cst);
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 int64_t aic_rt_conc_atomic_int_load(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicConcAtomicIntSlot* slot = aic_rt_conc_get_atomic_int(handle);
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -638,7 +496,7 @@ int64_t aic_rt_conc_atomic_int_load(int64_t handle, int64_t* out_value) {
 }
 
 int64_t aic_rt_conc_atomic_int_store(int64_t handle, int64_t value) {
-    AicConcAtomicIntSlot* slot = aic_rt_conc_get_atomic_int(handle);
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -650,7 +508,7 @@ int64_t aic_rt_conc_atomic_int_add(int64_t handle, int64_t delta, int64_t* out_o
     if (out_old != NULL) {
         *out_old = 0;
     }
-    AicConcAtomicIntSlot* slot = aic_rt_conc_get_atomic_int(handle);
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -665,7 +523,7 @@ int64_t aic_rt_conc_atomic_int_sub(int64_t handle, int64_t delta, int64_t* out_o
     if (out_old != NULL) {
         *out_old = 0;
     }
-    AicConcAtomicIntSlot* slot = aic_rt_conc_get_atomic_int(handle);
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -680,7 +538,7 @@ int64_t aic_rt_conc_atomic_int_cas(int64_t handle, int64_t expected, int64_t des
     if (out_swapped != NULL) {
         *out_swapped = 0;
     }
-    AicConcAtomicIntSlot* slot = aic_rt_conc_get_atomic_int(handle);
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -699,16 +557,8 @@ int64_t aic_rt_conc_atomic_int_cas(int64_t handle, int64_t expected, int64_t des
 }
 
 int64_t aic_rt_conc_atomic_int_close(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_ATOMIC_INT_CAP) {
-        return 1;
-    }
-    AicConcAtomicIntSlot* slot = &aic_rt_conc_atomic_ints[handle - 1];
-    int was_active = atomic_exchange_explicit(&slot->active, 0, memory_order_seq_cst);
-    if (!was_active) {
-        return 1;
-    }
-    atomic_store_explicit(&slot->value, 0, memory_order_seq_cst);
-    return 0;
+    AIC_RT_USE_ATOMIC_INT(slot, handle);
+    return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
 }
 
 int64_t aic_rt_conc_atomic_bool_new(int64_t initial, int64_t* out_handle) {
@@ -716,31 +566,26 @@ int64_t aic_rt_conc_atomic_bool_new(int64_t initial, int64_t* out_handle) {
         *out_handle = 0;
     }
     int normalized = initial != 0 ? 1 : 0;
-    for (int64_t i = 0; i < AIC_RT_CONC_ATOMIC_BOOL_CAP; ++i) {
-        AicConcAtomicBoolSlot* slot = &aic_rt_conc_atomic_bools[i];
-        int expected = 0;
-        if (atomic_compare_exchange_strong_explicit(
-                &slot->active,
-                &expected,
-                1,
-                memory_order_seq_cst,
-                memory_order_seq_cst
-            )) {
-            atomic_store_explicit(&slot->value, normalized, memory_order_seq_cst);
-            if (out_handle != NULL) {
-                *out_handle = i + 1;
-            }
-            return 0;
-        }
+    AicConcAtomicBoolSlot* slot = (AicConcAtomicBoolSlot*)aic_rt_slot_take(
+        &aic_rt_conc_atomic_bools,
+        AIC_RT_CONC_ATOMIC_BOOL_CAP
+    );
+    if (slot == NULL) {
+        return 7;
     }
-    return 7;
+    atomic_store_explicit(&slot->value, normalized, memory_order_seq_cst);
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 int64_t aic_rt_conc_atomic_bool_load(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicConcAtomicBoolSlot* slot = aic_rt_conc_get_atomic_bool(handle);
+    AIC_RT_USE_ATOMIC_BOOL(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -751,7 +596,7 @@ int64_t aic_rt_conc_atomic_bool_load(int64_t handle, int64_t* out_value) {
 }
 
 int64_t aic_rt_conc_atomic_bool_store(int64_t handle, int64_t value) {
-    AicConcAtomicBoolSlot* slot = aic_rt_conc_get_atomic_bool(handle);
+    AIC_RT_USE_ATOMIC_BOOL(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -763,7 +608,7 @@ int64_t aic_rt_conc_atomic_bool_swap(int64_t handle, int64_t desired, int64_t* o
     if (out_old != NULL) {
         *out_old = 0;
     }
-    AicConcAtomicBoolSlot* slot = aic_rt_conc_get_atomic_bool(handle);
+    AIC_RT_USE_ATOMIC_BOOL(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -779,16 +624,8 @@ int64_t aic_rt_conc_atomic_bool_swap(int64_t handle, int64_t desired, int64_t* o
 }
 
 int64_t aic_rt_conc_atomic_bool_close(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_ATOMIC_BOOL_CAP) {
-        return 1;
-    }
-    AicConcAtomicBoolSlot* slot = &aic_rt_conc_atomic_bools[handle - 1];
-    int was_active = atomic_exchange_explicit(&slot->active, 0, memory_order_seq_cst);
-    if (!was_active) {
-        return 1;
-    }
-    atomic_store_explicit(&slot->value, 0, memory_order_seq_cst);
-    return 0;
+    AIC_RT_USE_ATOMIC_BOOL(slot, handle);
+    return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
 }
 
 /* `entry_env` is a box with the initializer; the slot owns it. */
@@ -801,39 +638,26 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
         return 4;
     }
 
-    for (int64_t i = 0; i < AIC_RT_CONC_TL_CAP; ++i) {
-        AicConcThreadLocalSlot* slot = &aic_rt_conc_tls[i];
-        int expected = 0;
-        if (!atomic_compare_exchange_strong_explicit(
-                &slot->active,
-                &expected,
-                1,
-                memory_order_seq_cst,
-                memory_order_seq_cst
-            )) {
-            continue;
-        }
-
-        slot->value_size = value_size;
-        slot->init_fn = (AicConcEntryFn)(intptr_t)entry_fn;
-        slot->init_env = (void*)(intptr_t)entry_env;
-        int key_rc = pthread_key_create(&slot->key, aic_rt_conc_tl_value_destroy);
-        if (key_rc != 0) {
-            slot->value_size = 0;
-            slot->init_fn = NULL;
-            slot->init_env = NULL;
-            atomic_store_explicit(&slot->active, 0, memory_order_seq_cst);
-            aic_rt_box_release((void*)(intptr_t)entry_env);
-            return aic_rt_conc_map_errno(key_rc);
-        }
-
-        if (out_handle != NULL) {
-            *out_handle = i + 1;
-        }
-        return 0;
+    AicConcThreadLocalSlot* slot =
+        (AicConcThreadLocalSlot*)aic_rt_slot_take(&aic_rt_conc_tls, AIC_RT_CONC_TL_CAP);
+    if (slot == NULL) {
+        aic_rt_box_release((void*)(intptr_t)entry_env);
+        return 7;
     }
-    aic_rt_box_release((void*)(intptr_t)entry_env);
-    return 7;
+    int key_rc = pthread_key_create(&slot->key, aic_rt_conc_tl_value_destroy);
+    if (key_rc != 0) {
+        aic_rt_slot_put(&aic_rt_conc_tls, slot);
+        aic_rt_box_release((void*)(intptr_t)entry_env);
+        return aic_rt_conc_map_errno(key_rc);
+    }
+    slot->value_size = value_size;
+    slot->init_fn = (AicConcEntryFn)(intptr_t)entry_fn;
+    slot->init_env = (void*)(intptr_t)entry_env;
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
@@ -846,28 +670,36 @@ static void aic_rt_release_process_values(void) {
     aic_rt_router_release_all();
     free(aic_rt_mock_stdin_data);
     aic_rt_mock_stdin_data = NULL;
-    for (int64_t i = 0; i < AIC_RT_CONC_TL_CAP; ++i) {
-        AicConcThreadLocalSlot* slot = &aic_rt_conc_tls[i];
-        if (!atomic_load_explicit(&slot->active, memory_order_seq_cst)) {
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_tls); ++i) {
+        AicConcThreadLocalSlot* slot =
+            aic_rt_conc_get_tl(aic_rt_slot_handle_at(&aic_rt_conc_tls, i));
+        if (slot == NULL || !aic_rt_slot_end(slot)) {
             continue;
         }
         aic_rt_conc_tl_value_destroy(pthread_getspecific(slot->key));
         (void)pthread_setspecific(slot->key, NULL);
         aic_rt_box_release(slot->init_env);
         slot->init_env = NULL;
-        atomic_store_explicit(&slot->active, 0, memory_order_seq_cst);
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_MUTEX_CAP; ++i) {
-        AicConcMutexSlot* slot = &aic_rt_conc_mutexes[i];
-        if (slot->active && !slot->closed && !slot->locked) {
-            (void)aic_rt_conc_payload_drop(slot->value, NULL);
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_mutexes); ++i) {
+        AicConcMutexSlot* slot =
+            aic_rt_conc_get_mutex(aic_rt_slot_handle_at(&aic_rt_conc_mutexes, i));
+        if (slot == NULL || pthread_mutex_lock(&slot->mutex) != 0) {
+            continue;
         }
+        int64_t value = !slot->closed && !slot->locked ? slot->value : 0;
+        pthread_mutex_unlock(&slot->mutex);
+        (void)aic_rt_conc_payload_drop(value, NULL);
     }
-    for (int64_t i = 0; i < AIC_RT_CONC_RWLOCK_CAP; ++i) {
-        AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[i];
-        if (slot->active && !slot->write_locked) {
-            (void)aic_rt_conc_payload_drop(slot->value, NULL);
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_rwlocks); ++i) {
+        AicConcRwLockSlot* slot =
+            aic_rt_conc_get_rwlock(aic_rt_slot_handle_at(&aic_rt_conc_rwlocks, i));
+        if (slot == NULL || pthread_mutex_lock(&slot->meta_mutex) != 0) {
+            continue;
         }
+        int64_t value = !slot->write_locked ? slot->value : 0;
+        pthread_mutex_unlock(&slot->meta_mutex);
+        (void)aic_rt_conc_payload_drop(value, NULL);
     }
 }
 #endif
@@ -1061,16 +893,19 @@ static int64_t aic_rt_net_map_gai_error(int err) {
 #define AIC_RT_NET_KIND_UDP 3
 
 typedef struct {
-    int active;
-    uint32_t use; /* see aic_rt_handle_make */
+    AicSlotHeader header;
     aic_rt_socket_t fd;
     int kind;
-    int owned; /* a `TcpReader` closes it; other sockets are plain numbers */
+    atomic_int owned; /* a `TcpReader` closes it; other sockets are plain numbers */
+    /* Calls that need the socket in non-blocking mode; see
+     * aic_rt_net_nonblocking_begin. Guarded by aic_rt_net_nonblocking_mutex. */
+    int nonblocking_users;
+    int nonblocking_before;
 } AicNetSlot;
 
-static AicNetSlot aic_rt_net_table[AIC_RT_NET_TABLE_CAP];
+static AicSlotTable aic_rt_net_sockets = AIC_RT_SLOT_TABLE_INIT(AicNetSlot);
 static int64_t aic_rt_net_table_limit = AIC_RT_NET_TABLE_CAP;
-static pthread_mutex_t aic_rt_net_table_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t aic_rt_net_nonblocking_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t aic_rt_net_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_net_limits_init(void) {
@@ -1169,17 +1004,6 @@ static int aic_rt_net_set_nonblocking_state(aic_rt_socket_t fd, int enabled) {
 }
 #endif
 
-static void aic_rt_net_reset_slot(AicNetSlot* slot) {
-    if (slot == NULL) {
-        return;
-    }
-    slot->active = 0;
-    slot->use += 1;
-    slot->fd = AIC_RT_INVALID_SOCKET;
-    slot->kind = 0;
-    slot->owned = 0;
-}
-
 static int64_t aic_rt_net_close_fd(aic_rt_socket_t fd) {
 #ifdef _WIN32
     if (closesocket(fd) != 0) {
@@ -1193,90 +1017,159 @@ static int64_t aic_rt_net_close_fd(aic_rt_socket_t fd) {
     return 0;
 }
 
-static AicNetSlot* aic_rt_net_get_slot(int64_t handle) {
-    aic_rt_net_limits_ensure();
-    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
-    if (index < 0) {
-        return NULL;
+/* Leaves a socket. The last thread that leaves a closed socket closes the file
+ * descriptor, so its number is never reused under a thread that waits on it.
+ * Returns the result of that close, or 0. */
+static int64_t aic_rt_net_socket_leave(AicNetSlot* slot) {
+    if (slot == NULL || !aic_rt_slot_leave(slot)) {
+        return 0;
     }
-    AicNetSlot* slot = &aic_rt_net_table[index];
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use)) {
-        return NULL;
-    }
-    return slot;
+    aic_rt_socket_t fd = slot->fd;
+    slot->fd = AIC_RT_INVALID_SOCKET;
+    aic_rt_slot_put(&aic_rt_net_sockets, slot);
+    return fd == AIC_RT_INVALID_SOCKET ? 0 : aic_rt_net_close_fd(fd);
 }
+
+static void aic_rt_net_socket_exit(AicNetSlot** slot) {
+    (void)aic_rt_net_socket_leave(*slot);
+    *slot = NULL;
+}
+
+/* Declares `slot` as the entered socket of `handle` until the end of the scope,
+ * or NULL when it is closed. */
+#define AIC_RT_USE_SOCKET(slot, handle) \
+    AicNetSlot* slot AIC_RT_ON_EXIT(aic_rt_net_socket_exit) = \
+        (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle)
 
 static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
     aic_rt_net_limits_ensure();
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_table_mutex);
-    if (lock_rc != 0) {
+    AicNetSlot* slot =
+        (AicNetSlot*)aic_rt_slot_take(&aic_rt_net_sockets, aic_rt_net_table_limit);
+    if (slot == NULL) {
         aic_rt_net_close_fd(fd);
-        return aic_rt_net_map_errno(lock_rc);
+        return 7;
     }
-    for (int64_t i = 0; i < aic_rt_net_table_limit; ++i) {
-        if (!aic_rt_net_table[i].active) {
-            aic_rt_net_table[i].active = 1;
-            aic_rt_net_table[i].fd = fd;
-            aic_rt_net_table[i].kind = kind;
-            if (out_handle != NULL) {
-                *out_handle = aic_rt_handle_make(i, aic_rt_net_table[i].use);
-            }
-            pthread_mutex_unlock(&aic_rt_net_table_mutex);
-            return 0;
-        }
-    }
-    pthread_mutex_unlock(&aic_rt_net_table_mutex);
-    aic_rt_net_close_fd(fd);
-    return 7;
-}
-
-static int64_t aic_rt_net_take_handle(int64_t handle, int kind_a, int kind_b, aic_rt_socket_t* out_fd) {
-    if (out_fd != NULL) {
-        *out_fd = AIC_RT_INVALID_SOCKET;
-    }
-    aic_rt_net_limits_ensure();
-    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
-    if (index < 0) {
-        return 6;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_table_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    AicNetSlot* slot = &aic_rt_net_table[index];
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use) ||
-        (slot->kind != kind_a && slot->kind != kind_b)) {
-        pthread_mutex_unlock(&aic_rt_net_table_mutex);
-        return 6;
-    }
-    aic_rt_socket_t fd = slot->fd;
-    aic_rt_net_reset_slot(slot);
-    pthread_mutex_unlock(&aic_rt_net_table_mutex);
-    if (out_fd != NULL) {
-        *out_fd = fd;
+    slot->fd = fd;
+    slot->kind = kind;
+    atomic_store_explicit(&slot->owned, 0, memory_order_relaxed);
+    slot->nonblocking_users = 0;
+    slot->nonblocking_before = 0;
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
     }
     return 0;
 }
 
-static void aic_rt_net_reset_handle_if_matches(int64_t handle, aic_rt_socket_t fd, int kind) {
-    aic_rt_net_limits_ensure();
-    int64_t index = aic_rt_handle_index(handle, aic_rt_net_table_limit);
-    if (index < 0) {
-        return;
+/* Wakes the threads that wait in a call on `fd`. A listener or a UDP socket
+ * does not wake on every platform; its waits are short, see
+ * aic_rt_net_wait_open. */
+static void aic_rt_net_wake_users(aic_rt_socket_t fd) {
+#ifdef SO_NOSIGPIPE
+    /* A thread that sends at this moment gets an error, not a signal. */
+    int on = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+#ifdef SHUT_RDWR
+    (void)shutdown(fd, SHUT_RDWR);
+#else
+    (void)shutdown(fd, SD_BOTH);
+#endif
+}
+
+static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
+    AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);
+    if (slot == NULL) {
+        return 6;
     }
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_table_mutex);
+    if ((slot->kind != kind_a && slot->kind != kind_b) || !aic_rt_slot_end(slot)) {
+        (void)aic_rt_net_socket_leave(slot);
+        return 6;
+    }
+    if (aic_rt_slot_is_shared(slot)) {
+        aic_rt_net_wake_users(slot->fd);
+    }
+    return aic_rt_net_socket_leave(slot);
+}
+
+/* Closes the handle but keeps the file descriptor, which now belongs to the
+ * caller. The caller has entered the slot. Waits until no other thread works
+ * with the socket. Returns 0 when another thread closed the handle first. */
+static int aic_rt_net_socket_give_away(AicNetSlot* slot) {
+    if (!aic_rt_slot_end(slot)) {
+        return 0;
+    }
+    aic_rt_slot_wait_alone(slot);
+    slot->fd = AIC_RT_INVALID_SOCKET;
+    return 1;
+}
+
+/* Switches the socket to non-blocking mode until the matching `_end`. Several
+ * calls can overlap; the last one restores the mode that the first one found.
+ * The caller has entered the slot. Returns 0 or a network error code. */
+static int64_t aic_rt_net_nonblocking_begin(AicNetSlot* slot) {
+    int lock_rc = pthread_mutex_lock(&aic_rt_net_nonblocking_mutex);
     if (lock_rc != 0) {
+        return aic_rt_net_map_errno(lock_rc);
+    }
+    int rc = 0;
+    if (slot->nonblocking_users == 0) {
+        rc = aic_rt_net_get_nonblocking_state(slot->fd, &slot->nonblocking_before);
+        if (rc == 0 && slot->nonblocking_before == 0) {
+            rc = aic_rt_net_set_nonblocking_state(slot->fd, 1);
+        }
+    }
+    if (rc == 0) {
+        slot->nonblocking_users += 1;
+    }
+    pthread_mutex_unlock(&aic_rt_net_nonblocking_mutex);
+    return rc == 0 ? 0 : aic_rt_net_map_errno(rc);
+}
+
+static void aic_rt_net_nonblocking_end(AicNetSlot* slot) {
+    if (pthread_mutex_lock(&aic_rt_net_nonblocking_mutex) != 0) {
         return;
     }
-    AicNetSlot* slot = &aic_rt_net_table[index];
-    if (slot->active && aic_rt_handle_is_current(handle, slot->use) && slot->fd == fd &&
-        slot->kind == kind) {
-        aic_rt_net_reset_slot(slot);
+    slot->nonblocking_users -= 1;
+    if (slot->nonblocking_users == 0) {
+        (void)aic_rt_net_set_nonblocking_state(slot->fd, slot->nonblocking_before);
     }
-    pthread_mutex_unlock(&aic_rt_net_table_mutex);
+    pthread_mutex_unlock(&aic_rt_net_nonblocking_mutex);
+}
+
+static int aic_rt_net_is_would_block(int err) {
+#ifdef _WIN32
+    if (err == WSAEWOULDBLOCK) {
+        return 1;
+    }
+#endif
+#ifdef EAGAIN
+    if (err == EAGAIN) {
+        return 1;
+    }
+#endif
+#ifdef EWOULDBLOCK
+#if !defined(EAGAIN) || EWOULDBLOCK != EAGAIN
+    if (err == EWOULDBLOCK) {
+        return 1;
+    }
+#endif
+#endif
+    return 0;
+}
+
+/* The time `timeout_ms` from now, for aic_rt_net_time_left. */
+static int64_t aic_rt_net_deadline(int64_t timeout_ms) {
+    int64_t now_ms = aic_rt_clock_monotonic_ms();
+    return timeout_ms > INT64_MAX - now_ms ? INT64_MAX : now_ms + timeout_ms;
+}
+
+static int64_t aic_rt_net_time_left(int64_t deadline_ms) {
+    int64_t now_ms = aic_rt_clock_monotonic_ms();
+    return now_ms >= deadline_ms ? 0 : deadline_ms - now_ms;
 }
 
 static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t timeout_ms) {
@@ -1319,6 +1212,40 @@ static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t tim
         return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
     }
     return 0;
+}
+
+/* Another thread can take the data between the wait and the read. The read must
+ * not block then. Windows has no such flag: there a read blocks until more data
+ * arrives or the socket is closed. */
+#ifdef MSG_DONTWAIT
+#define AIC_RT_NET_RECV_FLAGS MSG_DONTWAIT
+#else
+#define AIC_RT_NET_RECV_FLAGS 0
+#endif
+
+/* How long a wait can miss that another thread closed the object. */
+#define AIC_RT_NET_CLOSE_CHECK_MS 50
+
+/* Waits for `fd`, which belongs to the entered slot `slot` of any table. Ends
+ * with 8 (ConnectionClosed) soon after another thread closed the handle. */
+static int64_t aic_rt_net_wait_open(
+    void* slot,
+    aic_rt_socket_t fd,
+    int want_read,
+    int64_t timeout_ms
+) {
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    for (;;) {
+        if (aic_rt_slot_is_closing(slot)) {
+            return 8;
+        }
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
+        int64_t waited = aic_rt_net_wait_fd(fd, want_read, slice);
+        if (waited != 4 || slice == left) {
+            return waited;
+        }
+    }
 }
 
 static int64_t aic_rt_net_split_host_port(const char* addr, char** out_host, char** out_port) {
@@ -1499,12 +1426,15 @@ int64_t aic_rt_tls_recv(
 #define AIC_RT_NET_ASYNC_EVENT_WRITE 2
 #define AIC_RT_NET_ASYNC_EVENT_ERROR 4
 
+/* An operation that a worker thread runs. `mutex` guards every field after it.
+ * A thread that uses the operation has entered its slot. */
 typedef struct {
-    int initialized;
-    int active;
+    AicSlotHeader header;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
     int queued;
     int done;
-    int claimed;
+    int claimed; /* one caller waits for the result, or took it */
     int op_kind;
     int64_t arg0;
     int64_t arg1;
@@ -1515,13 +1445,10 @@ typedef struct {
     int64_t out_int;
     char* out_string_ptr;
     int64_t out_string_len;
-    aic_rt_socket_t reactor_fd;
+    AicNetSlot* socket; /* entered and non-blocking while a worker runs the operation */
     int reactor_events;
-    int nonblocking_held;
     int64_t send_progress;
     int64_t deadline_ms;
-    pthread_mutex_t mutex;
-    pthread_cond_t cond;
 } AicNetAsyncOp;
 
 typedef struct {
@@ -1530,7 +1457,9 @@ typedef struct {
     int ready;
 } AicNetAsyncWatcher;
 
-static AicNetAsyncOp aic_rt_net_async_ops[AIC_RT_NET_ASYNC_OP_CAP];
+static AicSlotTable aic_rt_net_async_ops = AIC_RT_SLOT_TABLE_INIT(AicNetAsyncOp);
+/* aic_rt_net_async_queue_mutex guards the queue, the workers and the shutdown.
+ * It is locked before the mutex of an operation. */
 static int64_t aic_rt_net_async_queue[AIC_RT_NET_ASYNC_QUEUE_CAP];
 static int64_t aic_rt_net_async_queue_head = 0;
 static int64_t aic_rt_net_async_queue_tail = 0;
@@ -1538,13 +1467,11 @@ static int64_t aic_rt_net_async_queue_len = 0;
 static pthread_mutex_t aic_rt_net_async_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t aic_rt_net_async_queue_not_empty = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t aic_rt_net_async_queue_not_full = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t aic_rt_net_async_stopped = PTHREAD_COND_INITIALIZER;
 static pthread_t aic_rt_net_async_workers[AIC_RT_NET_ASYNC_WORKER_CAP];
 static int aic_rt_net_async_workers_started = 0;
 static int64_t aic_rt_net_async_worker_count = 0;
 static int aic_rt_net_async_shutdown_requested = 0;
-static int aic_rt_net_async_nonblock_refs[AIC_RT_NET_TABLE_CAP];
-static int aic_rt_net_async_nonblock_prev_flags[AIC_RT_NET_TABLE_CAP];
-static pthread_mutex_t aic_rt_net_async_nonblock_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int64_t aic_rt_net_async_op_limit = AIC_RT_NET_ASYNC_OP_CAP;
 static int64_t aic_rt_net_async_queue_limit = AIC_RT_NET_ASYNC_QUEUE_CAP;
 static int64_t aic_rt_net_async_watcher_limit = AIC_RT_NET_TABLE_CAP;
@@ -1581,35 +1508,52 @@ static void aic_rt_net_async_limits_ensure(void) {
     (void)pthread_once(&aic_rt_net_async_limits_once, aic_rt_net_async_limits_init);
 }
 
-static void aic_rt_net_async_reset_op(AicNetAsyncOp* op) {
-    if (op == NULL) {
+static void aic_rt_net_async_release_socket(AicNetSlot* socket) {
+    if (socket != NULL) {
+        aic_rt_net_nonblocking_end(socket);
+        (void)aic_rt_net_socket_leave(socket);
+    }
+}
+
+static void aic_rt_net_async_op_leave(AicNetAsyncOp** op_ptr) {
+    AicNetAsyncOp* op = *op_ptr;
+    *op_ptr = NULL;
+    if (op == NULL || !aic_rt_slot_leave(op)) {
         return;
     }
-    if (op->payload_ptr != NULL) {
-        free(op->payload_ptr);
-        op->payload_ptr = NULL;
-    }
-    if (op->out_string_ptr != NULL) {
-        free(op->out_string_ptr);
-        op->out_string_ptr = NULL;
-    }
-    op->active = 0;
+    free(op->payload_ptr);
+    op->payload_ptr = NULL;
+    free(op->out_string_ptr);
+    op->out_string_ptr = NULL;
+    pthread_cond_destroy(&op->cond);
+    pthread_mutex_destroy(&op->mutex);
+    aic_rt_slot_put(&aic_rt_net_async_ops, op);
+}
+
+#define AIC_RT_USE_NET_OP(op, handle) \
+    AicNetAsyncOp* op AIC_RT_ON_EXIT(aic_rt_net_async_op_leave) = \
+        (AicNetAsyncOp*)aic_rt_slot_enter(&aic_rt_net_async_ops, handle)
+
+/* Stores the result and wakes the waiting thread. The caller holds `op->mutex`;
+ * after the unlock it passes the returned socket to
+ * aic_rt_net_async_release_socket. */
+static AicNetSlot* aic_rt_net_async_finish_locked(
+    AicNetAsyncOp* op,
+    int64_t err_code,
+    int64_t out_int,
+    char* out_ptr,
+    int64_t out_len
+) {
+    op->err_code = err_code;
+    op->out_int = out_int;
+    op->out_string_ptr = out_ptr;
+    op->out_string_len = out_len;
+    op->done = 1;
     op->queued = 0;
-    op->done = 0;
-    op->claimed = 0;
-    op->op_kind = 0;
-    op->arg0 = 0;
-    op->arg1 = 0;
-    op->arg2 = 0;
-    op->payload_len = 0;
-    op->err_code = 0;
-    op->out_int = 0;
-    op->out_string_len = 0;
-    op->reactor_fd = AIC_RT_INVALID_SOCKET;
-    op->reactor_events = 0;
-    op->nonblocking_held = 0;
-    op->send_progress = 0;
-    op->deadline_ms = -1;
+    AicNetSlot* socket = op->socket;
+    op->socket = NULL;
+    pthread_cond_broadcast(&op->cond);
+    return socket;
 }
 
 static int aic_rt_net_async_make_deadline(int64_t timeout_ms, struct timespec* out_deadline) {
@@ -1625,22 +1569,6 @@ static int aic_rt_net_async_make_deadline(int64_t timeout_ms, struct timespec* o
         out_deadline->tv_sec += out_deadline->tv_nsec / 1000000000L;
         out_deadline->tv_nsec = out_deadline->tv_nsec % 1000000000L;
     }
-    return 0;
-}
-
-static int aic_rt_net_async_is_would_block_errno(int err) {
-#ifdef EAGAIN
-    if (err == EAGAIN) {
-        return 1;
-    }
-#endif
-#ifdef EWOULDBLOCK
-#if !defined(EAGAIN) || EWOULDBLOCK != EAGAIN
-    if (err == EWOULDBLOCK) {
-        return 1;
-    }
-#endif
-#endif
     return 0;
 }
 
@@ -1667,204 +1595,56 @@ static int64_t aic_rt_net_async_deadline_for_timeout(int64_t timeout_ms) {
     return now_ms + timeout_ms;
 }
 
-static int64_t aic_rt_net_async_enable_nonblocking_for_handle(int64_t handle) {
-    aic_rt_net_limits_ensure();
-    int64_t idx = aic_rt_handle_index(handle, aic_rt_net_table_limit);
-    if (idx < 0) {
-        return 6;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_nonblock_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
-    if (slot == NULL) {
-        pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-        return 6;
-    }
-    if (aic_rt_net_async_nonblock_refs[idx] == 0) {
-        int prev_state = 0;
-        int get_rc = aic_rt_net_get_nonblocking_state(slot->fd, &prev_state);
-        if (get_rc != 0) {
-            pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-            return aic_rt_net_map_errno(get_rc);
-        }
-        aic_rt_net_async_nonblock_prev_flags[idx] = prev_state;
-        if (prev_state == 0) {
-            int set_rc = aic_rt_net_set_nonblocking_state(slot->fd, 1);
-            if (set_rc != 0) {
-                pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-                return aic_rt_net_map_errno(set_rc);
-            }
-        }
-    }
-    aic_rt_net_async_nonblock_refs[idx] += 1;
-    pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-    return 0;
-}
-
-static void aic_rt_net_async_release_nonblocking_for_handle(int64_t handle) {
-    aic_rt_net_limits_ensure();
-    int64_t idx = aic_rt_handle_index(handle, aic_rt_net_table_limit);
-    if (idx < 0) {
+static void aic_rt_net_async_fail_op(int64_t op_handle, int64_t err_code) {
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
         return;
     }
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_nonblock_mutex);
-    if (lock_rc != 0) {
-        return;
-    }
-    if (aic_rt_net_async_nonblock_refs[idx] <= 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-        return;
-    }
-    aic_rt_net_async_nonblock_refs[idx] -= 1;
-    if (aic_rt_net_async_nonblock_refs[idx] != 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-        return;
-    }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
-    if (slot == NULL) {
-        pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-        return;
-    }
-    (void)aic_rt_net_set_nonblocking_state(slot->fd, aic_rt_net_async_nonblock_prev_flags[idx]);
-    pthread_mutex_unlock(&aic_rt_net_async_nonblock_mutex);
-}
-
-static void aic_rt_net_async_complete_op(
-    int64_t op_handle,
-    int64_t err_code,
-    int64_t out_int,
-    char* out_ptr,
-    int64_t out_len
-) {
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-        if (out_ptr != NULL) {
-            free(out_ptr);
-        }
-        return;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int64_t release_handle = 0;
-    int release_nonblocking = 0;
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        if (out_ptr != NULL) {
-            free(out_ptr);
-        }
-        return;
-    }
-    if (op->active && !op->done) {
-        op->err_code = err_code;
-        op->out_int = out_int;
-        op->out_string_ptr = out_ptr;
-        op->out_string_len = out_len;
-        op->done = 1;
-        op->queued = 0;
-        op->reactor_fd = AIC_RT_INVALID_SOCKET;
-        op->reactor_events = 0;
-        op->deadline_ms = -1;
-        if (op->nonblocking_held) {
-            release_nonblocking = 1;
-            release_handle = op->arg0;
-            op->nonblocking_held = 0;
-        }
-        pthread_cond_broadcast(&op->cond);
-    } else if (out_ptr != NULL) {
-        free(out_ptr);
-    }
+    AicNetSlot* socket =
+        op->done ? NULL : aic_rt_net_async_finish_locked(op, err_code, 0, NULL, 0);
     pthread_mutex_unlock(&op->mutex);
-    if (release_nonblocking) {
-        aic_rt_net_async_release_nonblocking_for_handle(release_handle);
-    }
+    aic_rt_net_async_release_socket(socket);
 }
 
-static void aic_rt_net_async_activate_op(int64_t op_handle, int64_t* active_ops, int64_t* active_len) {
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-        return;
+/* Prepares an operation that a worker took from the queue. Returns 1 when the
+ * worker has to run it. */
+static int aic_rt_net_async_activate_op(int64_t op_handle) {
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
+        return 0;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int64_t kind = 0;
-    int64_t handle = 0;
-    int64_t timeout_ms = -1;
-
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return;
-    }
-    if (!op->active || op->done) {
+    if (op->done) {
         pthread_mutex_unlock(&op->mutex);
-        return;
-    }
-    kind = op->op_kind;
-    handle = op->arg0;
-    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
-        timeout_ms = op->arg1;
-    } else if (kind == AIC_RT_NET_ASYNC_OP_RECV) {
-        timeout_ms = op->arg2;
+        return 0;
     }
     op->queued = 0;
-    op->reactor_fd = AIC_RT_INVALID_SOCKET;
-    op->reactor_events = 0;
-    op->send_progress = 0;
-    op->deadline_ms = -1;
-    pthread_mutex_unlock(&op->mutex);
-
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
-    if (slot == NULL) {
-        aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-        return;
-    }
-    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT && slot->kind != AIC_RT_NET_KIND_TCP_LISTENER) {
-        aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-        return;
-    }
-    if ((kind == AIC_RT_NET_ASYNC_OP_SEND || kind == AIC_RT_NET_ASYNC_OP_RECV)
-        && slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-        return;
-    }
-
-    int64_t nonblock = aic_rt_net_async_enable_nonblocking_for_handle(handle);
-    if (nonblock != 0) {
-        aic_rt_net_async_complete_op(op_handle, nonblock, 0, NULL, 0);
-        return;
-    }
-    slot = aic_rt_net_get_slot(handle);
-    if (slot == NULL) {
-        aic_rt_net_async_release_nonblocking_for_handle(handle);
-        aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-        return;
-    }
-
-    lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        aic_rt_net_async_release_nonblocking_for_handle(handle);
-        return;
-    }
-    if (!op->active || op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        aic_rt_net_async_release_nonblocking_for_handle(handle);
-        return;
-    }
-    op->reactor_fd = slot->fd;
-    op->reactor_events = (kind == AIC_RT_NET_ASYNC_OP_SEND)
-        ? AIC_RT_NET_ASYNC_EVENT_WRITE
-        : AIC_RT_NET_ASYNC_EVENT_READ;
-    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT || kind == AIC_RT_NET_ASYNC_OP_RECV) {
-        op->deadline_ms = aic_rt_net_async_deadline_for_timeout(timeout_ms);
+    int kind = op->op_kind;
+    int wanted = kind == AIC_RT_NET_ASYNC_OP_ACCEPT ? AIC_RT_NET_KIND_TCP_LISTENER
+                                                    : AIC_RT_NET_KIND_TCP_STREAM;
+    AicNetSlot* socket = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, op->arg0);
+    int64_t err = 0;
+    if (socket == NULL || socket->kind != wanted) {
+        err = 6;
     } else {
-        op->deadline_ms = -1;
+        err = aic_rt_net_nonblocking_begin(socket);
     }
-    op->nonblocking_held = 1;
+    if (err != 0) {
+        (void)aic_rt_net_async_finish_locked(op, err, 0, NULL, 0);
+        pthread_mutex_unlock(&op->mutex);
+        (void)aic_rt_net_socket_leave(socket);
+        return 0;
+    }
+    op->socket = socket;
+    op->reactor_events = kind == AIC_RT_NET_ASYNC_OP_SEND ? AIC_RT_NET_ASYNC_EVENT_WRITE
+                                                          : AIC_RT_NET_ASYNC_EVENT_READ;
+    op->deadline_ms = -1;
+    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
+        op->deadline_ms = aic_rt_net_async_deadline_for_timeout(op->arg1);
+    } else if (kind == AIC_RT_NET_ASYNC_OP_RECV) {
+        op->deadline_ms = aic_rt_net_async_deadline_for_timeout(op->arg2);
+    }
     pthread_mutex_unlock(&op->mutex);
-
-    if (*active_len >= aic_rt_net_async_op_limit) {
-        aic_rt_net_async_complete_op(op_handle, 4, 0, NULL, 0);
-        return;
-    }
-    active_ops[*active_len] = op_handle;
-    *active_len += 1;
+    return 1;
 }
 
 static void aic_rt_net_async_build_watchers(
@@ -1875,19 +1655,14 @@ static void aic_rt_net_async_build_watchers(
 ) {
     *watcher_len = 0;
     for (int64_t i = 0; i < active_len; ++i) {
-        int64_t op_handle = active_ops[i];
-        if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-            continue;
-        }
-        AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
+        AIC_RT_USE_NET_OP(op, active_ops[i]);
         aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
         int events = 0;
-        int lock_rc = pthread_mutex_lock(&op->mutex);
-        if (lock_rc != 0) {
+        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
             continue;
         }
-        if (op->active && !op->done) {
-            fd = op->reactor_fd;
+        if (op->socket != NULL) {
+            fd = op->socket->fd;
             events = op->reactor_events;
         }
         pthread_mutex_unlock(&op->mutex);
@@ -2154,80 +1929,47 @@ static int aic_rt_net_async_reactor_wait(
 }
 
 static int aic_rt_net_async_op_matches_fd(int64_t op_handle, aic_rt_socket_t fd) {
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
         return 0;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int matches = 0;
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 0;
-    }
-    if (op->active && !op->done && op->reactor_fd == fd) {
-        matches = 1;
-    }
+    int matches = op->socket != NULL && op->socket->fd == fd;
     pthread_mutex_unlock(&op->mutex);
     return matches;
 }
 
-static int aic_rt_net_async_try_progress(int64_t op_handle, int ready_mask) {
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-        return 1;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int64_t kind = 0;
-    aic_rt_socket_t reactor_fd = AIC_RT_INVALID_SOCKET;
-    int reactor_events = 0;
-    int64_t payload_len = 0;
-    int64_t send_progress = 0;
-    char* payload_ptr = NULL;
-    int64_t max_bytes = 0;
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 1;
-    }
-    if (!op->active || op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    kind = op->op_kind;
-    reactor_fd = op->reactor_fd;
-    reactor_events = op->reactor_events;
-    payload_len = op->payload_len;
-    send_progress = op->send_progress;
-    payload_ptr = op->payload_ptr;
-    max_bytes = op->arg1;
-    pthread_mutex_unlock(&op->mutex);
-
-    if (reactor_fd == AIC_RT_INVALID_SOCKET) {
-        aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-        return 1;
-    }
-    if ((ready_mask & reactor_events) == 0 && (ready_mask & AIC_RT_NET_ASYNC_EVENT_ERROR) == 0) {
-        return 0;
-    }
-
-    if (kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
+/* Runs the operation as far as it goes. The caller holds `op->mutex`: the
+ * socket is in non-blocking mode, so no call waits here. Returns 1 when the
+ * operation has a result, which is in the out parameters. */
+static int aic_rt_net_async_progress_locked(
+    AicNetAsyncOp* op,
+    int64_t* out_err,
+    int64_t* out_int,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    aic_rt_socket_t fd = op->socket->fd;
+    if (op->op_kind == AIC_RT_NET_ASYNC_OP_ACCEPT) {
         struct sockaddr_storage peer;
         socklen_t peer_len = (socklen_t)sizeof(peer);
-        aic_rt_socket_t client_fd = accept(reactor_fd, (struct sockaddr*)&peer, &peer_len);
+        aic_rt_socket_t client_fd = accept(fd, (struct sockaddr*)&peer, &peer_len);
         if (client_fd == AIC_RT_INVALID_SOCKET) {
             int err = aic_rt_net_last_socket_error();
-            if (err == EINTR || aic_rt_net_async_is_would_block_errno(err)) {
+            if (err == EINTR || aic_rt_net_is_would_block(err)) {
                 return 0;
             }
-            aic_rt_net_async_complete_op(op_handle, aic_rt_net_map_errno(err), 0, NULL, 0);
+            *out_err = aic_rt_net_map_errno(err);
             return 1;
         }
-        int64_t out_handle = 0;
-        int64_t alloc = aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, &out_handle);
-        aic_rt_net_async_complete_op(op_handle, alloc, out_handle, NULL, 0);
+        /* The new socket can inherit the non-blocking mode of the listener. */
+        (void)aic_rt_net_set_nonblocking_state(client_fd, 0);
+        *out_err = aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, out_int);
         return 1;
     }
 
-    if (kind == AIC_RT_NET_ASYNC_OP_SEND) {
-        if (payload_len <= 0 || send_progress >= payload_len) {
-            aic_rt_net_async_complete_op(op_handle, 0, payload_len, NULL, 0);
+    if (op->op_kind == AIC_RT_NET_ASYNC_OP_SEND) {
+        if (op->payload_len <= 0 || op->send_progress >= op->payload_len) {
+            *out_int = op->payload_len;
             return 1;
         }
         int send_flags = 0;
@@ -2237,113 +1979,111 @@ static int aic_rt_net_async_try_progress(int64_t op_handle, int ready_mask) {
 #ifdef MSG_DONTWAIT
         send_flags |= MSG_DONTWAIT;
 #endif
-        const char* cursor = payload_ptr + send_progress;
-        size_t remaining = (size_t)(payload_len - send_progress);
-        ssize_t n = send(reactor_fd, cursor, remaining, send_flags);
+        const char* cursor = op->payload_ptr + op->send_progress;
+        size_t remaining = (size_t)(op->payload_len - op->send_progress);
+        ssize_t n = send(fd, cursor, remaining, send_flags);
         if (n > 0) {
-            int64_t next_progress = send_progress + (int64_t)n;
-            if (next_progress >= payload_len) {
-                aic_rt_net_async_complete_op(op_handle, 0, next_progress, NULL, 0);
-                return 1;
-            }
-            lock_rc = pthread_mutex_lock(&op->mutex);
-            if (lock_rc == 0) {
-                if (op->active && !op->done) {
-                    op->send_progress = next_progress;
-                }
-                pthread_mutex_unlock(&op->mutex);
-            }
-            return 0;
+            op->send_progress += (int64_t)n;
+            *out_int = op->send_progress;
+            return op->send_progress >= op->payload_len;
         }
         if (n == 0) {
-            aic_rt_net_async_complete_op(op_handle, 0, send_progress, NULL, 0);
+            *out_int = op->send_progress;
             return 1;
         }
         int err = aic_rt_net_last_socket_error();
-        if (err == EINTR || aic_rt_net_async_is_would_block_errno(err)) {
+        if (err == EINTR || aic_rt_net_is_would_block(err)) {
             return 0;
         }
-        aic_rt_net_async_complete_op(op_handle, aic_rt_net_map_errno(err), 0, NULL, 0);
+        *out_err = aic_rt_net_map_errno(err);
         return 1;
     }
 
-    if (kind == AIC_RT_NET_ASYNC_OP_RECV) {
-        if (max_bytes < 0) {
-            aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
-            return 1;
-        }
-        size_t cap = (size_t)max_bytes;
-        char* buffer = (char*)malloc(cap + 1);
-        if (buffer == NULL) {
-            aic_rt_net_async_complete_op(op_handle, 7, 0, NULL, 0);
-            return 1;
-        }
-        int recv_flags = 0;
+    size_t cap = (size_t)op->arg1;
+    char* buffer = (char*)malloc(cap + 1);
+    if (buffer == NULL) {
+        *out_err = 7;
+        return 1;
+    }
+    int recv_flags = 0;
 #ifdef MSG_DONTWAIT
-        recv_flags |= MSG_DONTWAIT;
+    recv_flags |= MSG_DONTWAIT;
 #endif
-        ssize_t n = recv(reactor_fd, buffer, cap, recv_flags);
-        if (n < 0) {
-            int err = aic_rt_net_last_socket_error();
-            free(buffer);
-            if (err == EINTR || aic_rt_net_async_is_would_block_errno(err)) {
-                return 0;
-            }
-            aic_rt_net_async_complete_op(op_handle, aic_rt_net_map_errno(err), 0, NULL, 0);
-            return 1;
-        }
-        if (n == 0) {
-            free(buffer);
-            aic_rt_net_async_complete_op(op_handle, 8, 0, NULL, 0);
-            return 1;
-        }
+    ssize_t n = recv(fd, buffer, cap, recv_flags);
+    if (n > 0) {
         buffer[(size_t)n] = '\0';
-        aic_rt_net_async_complete_op(op_handle, 0, 0, buffer, (int64_t)n);
+        *out_ptr = buffer;
+        *out_len = (int64_t)n;
         return 1;
     }
-
-    aic_rt_net_async_complete_op(op_handle, 6, 0, NULL, 0);
+    int err = n < 0 ? aic_rt_net_last_socket_error() : 0;
+    free(buffer);
+    if (n == 0) {
+        *out_err = 8;
+        return 1;
+    }
+    if (err == EINTR || aic_rt_net_is_would_block(err)) {
+        return 0;
+    }
+    *out_err = aic_rt_net_map_errno(err);
     return 1;
 }
 
-static int aic_rt_net_async_handle_timeout(int64_t op_handle, int64_t now_ms) {
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
+/* Returns 1 when the worker is done with the operation. */
+static int aic_rt_net_async_try_progress(int64_t op_handle, int ready_mask) {
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
         return 1;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int64_t deadline_ms = -1;
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 1;
-    }
-    if (!op->active || op->done) {
+    if (op->done) {
         pthread_mutex_unlock(&op->mutex);
         return 1;
     }
-    deadline_ms = op->deadline_ms;
+    if ((ready_mask & (op->reactor_events | AIC_RT_NET_ASYNC_EVENT_ERROR)) == 0) {
+        pthread_mutex_unlock(&op->mutex);
+        return 0;
+    }
+    int64_t err = 0;
+    int64_t value = 0;
+    char* text = NULL;
+    int64_t text_len = 0;
+    int finished = aic_rt_net_async_progress_locked(op, &err, &value, &text, &text_len);
+    AicNetSlot* socket =
+        finished ? aic_rt_net_async_finish_locked(op, err, value, text, text_len) : NULL;
     pthread_mutex_unlock(&op->mutex);
-    if (deadline_ms >= 0 && now_ms >= deadline_ms) {
-        aic_rt_net_async_complete_op(op_handle, 4, 0, NULL, 0);
+    aic_rt_net_async_release_socket(socket);
+    return finished;
+}
+
+/* Ends an operation whose time is over or whose socket another thread closed.
+ * Returns 1 when the worker is done with the operation. */
+static int aic_rt_net_async_handle_timeout(int64_t op_handle, int64_t now_ms) {
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
         return 1;
     }
-    return 0;
+    AicNetSlot* socket = NULL;
+    if (!op->done && aic_rt_slot_is_closing(op->socket)) {
+        socket = aic_rt_net_async_finish_locked(op, 8, 0, NULL, 0);
+    } else if (!op->done && op->deadline_ms >= 0 && now_ms >= op->deadline_ms) {
+        socket = aic_rt_net_async_finish_locked(op, 4, 0, NULL, 0);
+    }
+    int done = op->done;
+    pthread_mutex_unlock(&op->mutex);
+    aic_rt_net_async_release_socket(socket);
+    return done;
 }
 
 static int64_t aic_rt_net_async_compute_wait_timeout(const int64_t* active_ops, int64_t active_len) {
     int64_t now_ms = aic_rt_net_async_now_ms();
     int64_t best = -1;
     for (int64_t i = 0; i < active_len; ++i) {
-        int64_t op_handle = active_ops[i];
-        if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-            continue;
-        }
-        AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
+        AIC_RT_USE_NET_OP(op, active_ops[i]);
         int64_t deadline_ms = -1;
-        int lock_rc = pthread_mutex_lock(&op->mutex);
-        if (lock_rc != 0) {
+        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
             continue;
         }
-        if (op->active && !op->done) {
+        if (!op->done) {
             deadline_ms = op->deadline_ms;
         }
         pthread_mutex_unlock(&op->mutex);
@@ -2367,7 +2107,8 @@ static int64_t aic_rt_net_async_compute_wait_timeout(const int64_t* active_ops, 
     return best;
 }
 
-static int64_t aic_rt_net_async_worker_active_target(void) {
+/* The caller holds aic_rt_net_async_queue_mutex. */
+static int64_t aic_rt_net_async_worker_target_locked(void) {
     int64_t worker_count = aic_rt_net_async_worker_count;
     if (worker_count <= 1) {
         return aic_rt_net_async_op_limit;
@@ -2393,7 +2134,6 @@ static void* aic_rt_net_async_worker_main(void* raw) {
     AicNetAsyncWatcher watchers[AIC_RT_NET_ASYNC_WATCHER_CAP];
 
     for (;;) {
-        int64_t worker_target = aic_rt_net_async_worker_active_target();
         for (;;) {
             int64_t queued_op = 0;
             int should_exit = 0;
@@ -2409,7 +2149,8 @@ static void* aic_rt_net_async_worker_main(void* raw) {
                     &aic_rt_net_async_queue_mutex
                 );
             }
-            if (aic_rt_net_async_queue_len > 0 && active_len < worker_target) {
+            if (aic_rt_net_async_queue_len > 0 &&
+                active_len < aic_rt_net_async_worker_target_locked()) {
                 queued_op = aic_rt_net_async_queue[aic_rt_net_async_queue_head];
                 aic_rt_net_async_queue_head =
                     (aic_rt_net_async_queue_head + 1) % aic_rt_net_async_queue_limit;
@@ -2427,7 +2168,10 @@ static void* aic_rt_net_async_worker_main(void* raw) {
             if (queued_op == 0) {
                 break;
             }
-            aic_rt_net_async_activate_op(queued_op, active_ops, &active_len);
+            if (aic_rt_net_async_activate_op(queued_op)) {
+                active_ops[active_len] = queued_op;
+                active_len += 1;
+            }
         }
 
         if (active_len == 0) {
@@ -2453,7 +2197,7 @@ static void* aic_rt_net_async_worker_main(void* raw) {
         int reactor_ok = aic_rt_net_async_reactor_wait(watchers, watcher_len, wait_timeout_ms);
         if (!reactor_ok) {
             for (int64_t i = 0; i < active_len; ++i) {
-                aic_rt_net_async_complete_op(active_ops[i], 7, 0, NULL, 0);
+                aic_rt_net_async_fail_op(active_ops[i], 7);
             }
         } else {
             for (int64_t w = 0; w < watcher_len; ++w) {
@@ -2541,25 +2285,80 @@ static int aic_rt_net_async_remove_queued_op_locked(int64_t op_handle) {
     return removed;
 }
 
-static int64_t aic_rt_net_async_alloc_slot_locked(void) {
-    aic_rt_net_async_limits_ensure();
-    for (int64_t i = 0; i < aic_rt_net_async_op_limit; ++i) {
-        if (!aic_rt_net_async_ops[i].active) {
-            AicNetAsyncOp* op = &aic_rt_net_async_ops[i];
-            if (!op->initialized) {
-                if (pthread_mutex_init(&op->mutex, NULL) != 0) {
-                    return -1;
-                }
-                if (pthread_cond_init(&op->cond, NULL) != 0) {
-                    pthread_mutex_destroy(&op->mutex);
-                    return -1;
-                }
-                op->initialized = 1;
-            }
-            return i;
+/* Puts a new operation into the queue. `payload` belongs to the operation, or
+ * is released here on failure. */
+static int64_t aic_rt_net_async_submit(
+    int op_kind,
+    int64_t arg0,
+    int64_t arg1,
+    int64_t arg2,
+    char* payload,
+    int64_t payload_len,
+    int64_t* out_op
+) {
+    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
+    if (lock_rc != 0) {
+        free(payload);
+        return aic_rt_net_map_errno(lock_rc);
+    }
+    int64_t err = 0;
+    AicNetAsyncOp* op = NULL;
+    if (aic_rt_net_async_shutdown_requested) {
+        err = 4;
+    } else if (!aic_rt_net_async_ensure_workers_locked()) {
+        err = 7;
+    } else if (aic_rt_net_async_queue_len >= aic_rt_net_async_queue_limit) {
+        err = 4;
+    } else {
+        op = (AicNetAsyncOp*)aic_rt_slot_take(&aic_rt_net_async_ops, aic_rt_net_async_op_limit);
+        if (op == NULL) {
+            err = 7;
+        } else if (pthread_mutex_init(&op->mutex, NULL) != 0) {
+            aic_rt_slot_put(&aic_rt_net_async_ops, op);
+            err = 7;
+        } else if (pthread_cond_init(&op->cond, NULL) != 0) {
+            pthread_mutex_destroy(&op->mutex);
+            aic_rt_slot_put(&aic_rt_net_async_ops, op);
+            err = 7;
         }
     }
-    return -1;
+    if (err != 0) {
+        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+        free(payload);
+        return err;
+    }
+    op->queued = 1;
+    op->done = 0;
+    op->claimed = 0;
+    op->op_kind = op_kind;
+    op->arg0 = arg0;
+    op->arg1 = arg1;
+    op->arg2 = arg2;
+    op->payload_ptr = payload;
+    op->payload_len = payload_len;
+    op->err_code = 0;
+    op->out_int = 0;
+    op->out_string_ptr = NULL;
+    op->out_string_len = 0;
+    op->socket = NULL;
+    op->reactor_events = 0;
+    op->send_progress = 0;
+    op->deadline_ms = -1;
+    int64_t op_handle = aic_rt_slot_open(op);
+    aic_rt_net_async_queue[aic_rt_net_async_queue_tail] = op_handle;
+    aic_rt_net_async_queue_tail =
+        (aic_rt_net_async_queue_tail + 1) % aic_rt_net_async_queue_limit;
+    aic_rt_net_async_queue_len += 1;
+    if (aic_rt_net_async_worker_count > 1) {
+        pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
+    } else {
+        pthread_cond_signal(&aic_rt_net_async_queue_not_empty);
+    }
+    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+    if (out_op != NULL) {
+        *out_op = op_handle;
+    }
+    return 0;
 }
 
 int64_t aic_rt_net_async_accept_submit(int64_t listener, int64_t timeout_ms, int64_t* out_op) {
@@ -2571,51 +2370,15 @@ int64_t aic_rt_net_async_accept_submit(int64_t listener, int64_t timeout_ms, int
     if (timeout_ms < 0) {
         return 6;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (aic_rt_net_async_shutdown_requested) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
-    }
-    if (!aic_rt_net_async_ensure_workers_locked()) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
-    }
-    if (aic_rt_net_async_queue_len >= aic_rt_net_async_queue_limit) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
-    }
-    int64_t slot_index = aic_rt_net_async_alloc_slot_locked();
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[slot_index];
-    aic_rt_net_async_reset_op(op);
-    op->active = 1;
-    op->queued = 1;
-    op->op_kind = AIC_RT_NET_ASYNC_OP_ACCEPT;
-    op->arg0 = listener;
-    op->arg1 = timeout_ms;
-    int64_t op_handle = slot_index + 1;
-    aic_rt_net_async_queue[aic_rt_net_async_queue_tail] = op_handle;
-    aic_rt_net_async_queue_tail =
-        (aic_rt_net_async_queue_tail + 1) % aic_rt_net_async_queue_limit;
-    aic_rt_net_async_queue_len += 1;
-    if (aic_rt_net_async_worker_count > 1) {
-        pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
-    } else {
-        pthread_cond_signal(&aic_rt_net_async_queue_not_empty);
-    }
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-
-    if (out_op != NULL) {
-        *out_op = op_handle;
-    }
-    return 0;
+    return aic_rt_net_async_submit(
+        AIC_RT_NET_ASYNC_OP_ACCEPT,
+        listener,
+        timeout_ms,
+        0,
+        NULL,
+        0,
+        out_op
+    );
 }
 
 int64_t aic_rt_net_async_send_submit(
@@ -2634,57 +2397,19 @@ int64_t aic_rt_net_async_send_submit(
     if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 6;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (aic_rt_net_async_shutdown_requested) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
-    }
-    if (!aic_rt_net_async_ensure_workers_locked()) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
+    char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
+    if (payload_len > 0 && payload == NULL) {
         return 7;
     }
-    if (aic_rt_net_async_queue_len >= aic_rt_net_async_queue_limit) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
-    }
-    int64_t slot_index = aic_rt_net_async_alloc_slot_locked();
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[slot_index];
-    aic_rt_net_async_reset_op(op);
-    op->active = 1;
-    op->queued = 1;
-    op->op_kind = AIC_RT_NET_ASYNC_OP_SEND;
-    op->arg0 = handle;
-    op->payload_ptr = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    if (payload_len > 0 && op->payload_ptr == NULL) {
-        aic_rt_net_async_reset_op(op);
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
-    }
-    op->payload_len = payload_len;
-    int64_t op_handle = slot_index + 1;
-    aic_rt_net_async_queue[aic_rt_net_async_queue_tail] = op_handle;
-    aic_rt_net_async_queue_tail =
-        (aic_rt_net_async_queue_tail + 1) % aic_rt_net_async_queue_limit;
-    aic_rt_net_async_queue_len += 1;
-    if (aic_rt_net_async_worker_count > 1) {
-        pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
-    } else {
-        pthread_cond_signal(&aic_rt_net_async_queue_not_empty);
-    }
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-
-    if (out_op != NULL) {
-        *out_op = op_handle;
-    }
-    return 0;
+    return aic_rt_net_async_submit(
+        AIC_RT_NET_ASYNC_OP_SEND,
+        handle,
+        0,
+        0,
+        payload,
+        payload_len,
+        out_op
+    );
 }
 
 int64_t aic_rt_net_async_recv_submit(int64_t handle, int64_t max_bytes, int64_t timeout_ms, int64_t* out_op) {
@@ -2696,52 +2421,84 @@ int64_t aic_rt_net_async_recv_submit(int64_t handle, int64_t max_bytes, int64_t 
     if (max_bytes < 0 || timeout_ms < 0) {
         return 6;
     }
+    return aic_rt_net_async_submit(
+        AIC_RT_NET_ASYNC_OP_RECV,
+        handle,
+        max_bytes,
+        timeout_ms,
+        NULL,
+        0,
+        out_op
+    );
+}
 
-    int lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
+/* Takes the result of an operation and closes its handle. `want_text` says which
+ * result the caller expects. With `timeout_ms` below 0 it does not wait: it
+ * returns -1 while there is no result. */
+static int64_t aic_rt_net_async_take_result(
+    int64_t op_handle,
+    int want_text,
+    int64_t timeout_ms,
+    int64_t* out_value,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    if (aic_rt_handle_index(op_handle, aic_rt_net_async_op_limit) < 0) {
+        return 6;
+    }
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL) {
+        return 1;
+    }
+    int lock_rc = pthread_mutex_lock(&op->mutex);
     if (lock_rc != 0) {
         return aic_rt_net_map_errno(lock_rc);
     }
-    if (aic_rt_net_async_shutdown_requested) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
+    if ((op->op_kind == AIC_RT_NET_ASYNC_OP_RECV) != want_text) {
+        pthread_mutex_unlock(&op->mutex);
+        return 6;
     }
-    if (!aic_rt_net_async_ensure_workers_locked()) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
+    if (op->claimed) {
+        pthread_mutex_unlock(&op->mutex);
+        return 1;
     }
-    if (aic_rt_net_async_queue_len >= aic_rt_net_async_queue_limit) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 4;
-    }
-    int64_t slot_index = aic_rt_net_async_alloc_slot_locked();
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 7;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[slot_index];
-    aic_rt_net_async_reset_op(op);
-    op->active = 1;
-    op->queued = 1;
-    op->op_kind = AIC_RT_NET_ASYNC_OP_RECV;
-    op->arg0 = handle;
-    op->arg1 = max_bytes;
-    op->arg2 = timeout_ms;
-    int64_t op_handle = slot_index + 1;
-    aic_rt_net_async_queue[aic_rt_net_async_queue_tail] = op_handle;
-    aic_rt_net_async_queue_tail =
-        (aic_rt_net_async_queue_tail + 1) % aic_rt_net_async_queue_limit;
-    aic_rt_net_async_queue_len += 1;
-    if (aic_rt_net_async_worker_count > 1) {
-        pthread_cond_broadcast(&aic_rt_net_async_queue_not_empty);
+    if (timeout_ms < 0) {
+        if (!op->done) {
+            pthread_mutex_unlock(&op->mutex);
+            return -1;
+        }
+        op->claimed = 1;
     } else {
-        pthread_cond_signal(&aic_rt_net_async_queue_not_empty);
+        op->claimed = 1;
+        struct timespec deadline;
+        int wait_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
+        while (wait_rc == 0 && !op->done) {
+            wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
+        }
+        if (!op->done) {
+            op->claimed = 0;
+            pthread_mutex_unlock(&op->mutex);
+            return wait_rc == ETIMEDOUT ? 4 : aic_rt_net_map_errno(wait_rc);
+        }
     }
-    pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
 
-    if (out_op != NULL) {
-        *out_op = op_handle;
+    int64_t err = op->err_code;
+    if (err == 0 && out_value != NULL) {
+        *out_value = op->out_int;
     }
-    return 0;
+    if (err == 0 && out_ptr != NULL) {
+        *out_ptr = op->out_string_ptr;
+        op->out_string_ptr = NULL;
+    }
+    if (err == 0 && out_len != NULL) {
+        *out_len = op->out_string_len;
+    }
+    pthread_mutex_unlock(&op->mutex);
+    /* The worker leaves the socket and then the operation. When this call
+     * returns, both slots are free for the next call of this thread. */
+    (void)aic_rt_slot_end(op);
+    aic_rt_slot_wait_alone(op);
+    return err;
 }
 
 int64_t aic_rt_net_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t* out_value) {
@@ -2750,59 +2507,10 @@ int64_t aic_rt_net_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t
     if (out_value != NULL) {
         *out_value = 0;
     }
-    if (timeout_ms < 0 || op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
+    if (timeout_ms < 0) {
         return 6;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (op->op_kind != AIC_RT_NET_ASYNC_OP_ACCEPT && op->op_kind != AIC_RT_NET_ASYNC_OP_SEND) {
-        pthread_mutex_unlock(&op->mutex);
-        return 6;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    op->claimed = 1;
-
-    struct timespec deadline;
-    int deadline_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        op->claimed = 0;
-        pthread_mutex_unlock(&op->mutex);
-        return aic_rt_net_map_errno(deadline_rc);
-    }
-    while (!op->done) {
-        int wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return 4;
-        }
-#endif
-        if (wait_rc != 0) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return aic_rt_net_map_errno(wait_rc);
-        }
-    }
-
-    int64_t err = op->err_code;
-    int64_t out = op->out_int;
-    aic_rt_net_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err == 0 && out_value != NULL) {
-        *out_value = out;
-    }
-    return err;
+    return aic_rt_net_async_take_result(op_handle, 0, timeout_ms, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_net_async_wait_string(
@@ -2814,77 +2522,13 @@ int64_t aic_rt_net_async_wait_string(
     AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("async_wait_string", 2);
     aic_rt_net_async_limits_ensure();
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (timeout_ms < 0 || op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
+    if (timeout_ms < 0) {
         return 6;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (op->op_kind != AIC_RT_NET_ASYNC_OP_RECV) {
-        pthread_mutex_unlock(&op->mutex);
-        return 6;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    op->claimed = 1;
-
-    struct timespec deadline;
-    int deadline_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        op->claimed = 0;
-        pthread_mutex_unlock(&op->mutex);
-        return aic_rt_net_map_errno(deadline_rc);
-    }
-    while (!op->done) {
-        int wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return 4;
-        }
-#endif
-        if (wait_rc != 0) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return aic_rt_net_map_errno(wait_rc);
-        }
-    }
-
-    int64_t err = op->err_code;
-    char* text = op->out_string_ptr;
-    int64_t text_len = op->out_string_len;
-    op->out_string_ptr = NULL;
-    op->out_string_len = 0;
-    aic_rt_net_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err != 0) {
-        free(text);
-        return err;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
-    if (out_len != NULL) {
-        *out_len = text_len;
-    }
-    return 0;
+    return aic_rt_net_async_take_result(op_handle, 1, timeout_ms, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_net_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
@@ -2893,12 +2537,12 @@ int64_t aic_rt_net_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
+    if (aic_rt_handle_index(op_handle, aic_rt_slot_table_len(&aic_rt_net_async_ops)) < 0) {
         return 6;
     }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    if (!op->initialized) {
-        return 6;
+    AIC_RT_USE_NET_OP(op, op_handle);
+    if (op == NULL) {
+        return 1;
     }
     int queue_lock_rc = pthread_mutex_lock(&aic_rt_net_async_queue_mutex);
     if (queue_lock_rc != 0) {
@@ -2909,44 +2553,19 @@ int64_t aic_rt_net_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
         pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
         return aic_rt_net_map_errno(lock_rc);
     }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 1;
+    AicNetSlot* socket = NULL;
+    if (!op->done) {
+        if (op->queued) {
+            (void)aic_rt_net_async_remove_queued_op_locked(op_handle);
+        }
+        socket = aic_rt_net_async_finish_locked(op, 9, 0, NULL, 0);
+        if (out_cancelled != NULL) {
+            *out_cancelled = 1;
+        }
     }
-    if (op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-        return 0;
-    }
-
-    int64_t release_handle = 0;
-    if (op->queued) {
-        (void)aic_rt_net_async_remove_queued_op_locked(op_handle);
-        op->queued = 0;
-    }
-    if (op->nonblocking_held) {
-        release_handle = op->arg0;
-        op->nonblocking_held = 0;
-    }
-    op->err_code = 9;
-    op->out_int = 0;
-    if (op->out_string_ptr != NULL) {
-        free(op->out_string_ptr);
-        op->out_string_ptr = NULL;
-        op->out_string_len = 0;
-    }
-    op->done = 1;
-    if (out_cancelled != NULL) {
-        *out_cancelled = 1;
-    }
-    pthread_cond_broadcast(&op->cond);
     pthread_mutex_unlock(&op->mutex);
     pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
-
-    if (release_handle > 0) {
-        aic_rt_net_async_release_nonblocking_for_handle(release_handle);
-    }
+    aic_rt_net_async_release_socket(socket);
     return 0;
 }
 
@@ -2957,8 +2576,11 @@ int64_t aic_rt_net_async_shutdown(void) {
     if (lock_rc != 0) {
         return aic_rt_net_map_errno(lock_rc);
     }
+    while (aic_rt_net_async_shutdown_requested) {
+        /* Another thread joins the workers. */
+        pthread_cond_wait(&aic_rt_net_async_stopped, &aic_rt_net_async_queue_mutex);
+    }
     if (!aic_rt_net_async_workers_started || aic_rt_net_async_worker_count <= 0) {
-        aic_rt_net_async_shutdown_requested = 0;
         pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
         return 0;
     }
@@ -2976,6 +2598,7 @@ int64_t aic_rt_net_async_shutdown(void) {
         aic_rt_net_async_workers_started = 0;
         aic_rt_net_async_worker_count = 0;
         aic_rt_net_async_shutdown_requested = 0;
+        pthread_cond_broadcast(&aic_rt_net_async_stopped);
         pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
     }
     return 0;
@@ -3016,9 +2639,9 @@ int64_t aic_rt_net_async_pressure(
     op_limit = aic_rt_net_async_op_limit;
     queue_limit = aic_rt_net_async_queue_limit;
 
-    for (int64_t i = 0; i < op_limit; ++i) {
-        AicNetAsyncOp* op = &aic_rt_net_async_ops[i];
-        if (!op->initialized) {
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_net_async_ops); ++i) {
+        AIC_RT_USE_NET_OP(op, aic_rt_slot_handle_at(&aic_rt_net_async_ops, i));
+        if (op == NULL) {
             continue;
         }
         int op_lock_rc = pthread_mutex_lock(&op->mutex);
@@ -3026,7 +2649,7 @@ int64_t aic_rt_net_async_pressure(
             pthread_mutex_unlock(&aic_rt_net_async_queue_mutex);
             return aic_rt_net_map_errno(op_lock_rc);
         }
-        if (op->active && !op->done) {
+        if (!op->done) {
             active_ops += 1;
         }
         pthread_mutex_unlock(&op->mutex);
@@ -3115,7 +2738,7 @@ int64_t aic_rt_net_tcp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
         *out_len = 0;
     }
 
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || (slot->kind != AIC_RT_NET_KIND_TCP_LISTENER && slot->kind != AIC_RT_NET_KIND_TCP_STREAM)) {
         return 6;
     }
@@ -3145,21 +2768,40 @@ int64_t aic_rt_net_tcp_accept(int64_t listener, int64_t timeout_ms, int64_t* out
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(listener);
+    AIC_RT_USE_SOCKET(slot, listener);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_LISTENER) {
         return 6;
     }
-    int64_t waited = aic_rt_net_wait_fd(slot->fd, 1, timeout_ms);
-    if (waited != 0) {
-        return waited;
+    /* Another thread can take the connection between the wait and the accept.
+     * The call must not block then, or a close would never end it. */
+    int64_t err = aic_rt_net_nonblocking_begin(slot);
+    if (err != 0) {
+        return err;
     }
-    struct sockaddr_storage peer;
-    socklen_t peer_len = (socklen_t)sizeof(peer);
-    aic_rt_socket_t client_fd = accept(slot->fd, (struct sockaddr*)&peer, &peer_len);
-    if (client_fd == AIC_RT_INVALID_SOCKET) {
-        return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    for (;;) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        err = aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        if (err != 0) {
+            break;
+        }
+        struct sockaddr_storage peer;
+        socklen_t peer_len = (socklen_t)sizeof(peer);
+        aic_rt_socket_t client_fd = accept(slot->fd, (struct sockaddr*)&peer, &peer_len);
+        if (client_fd != AIC_RT_INVALID_SOCKET) {
+            /* The new socket can inherit the non-blocking mode of the listener. */
+            (void)aic_rt_net_set_nonblocking_state(client_fd, 0);
+            err = aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, out_handle);
+            break;
+        }
+        int accept_err = aic_rt_net_last_socket_error();
+        if (!aic_rt_net_is_would_block(accept_err) || left == 0) {
+            err = aic_rt_net_map_errno(accept_err);
+            break;
+        }
     }
-    return aic_rt_net_alloc_handle(client_fd, AIC_RT_NET_KIND_TCP_STREAM, out_handle);
+    aic_rt_net_nonblocking_end(slot);
+    return err;
 }
 
 int64_t aic_rt_net_tcp_connect(
@@ -3295,7 +2937,7 @@ int64_t aic_rt_net_tcp_send(
     if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3345,7 +2987,7 @@ int64_t aic_rt_net_tcp_send_timeout(
     if (payload_len < 0 || timeout_ms < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3378,7 +3020,7 @@ int64_t aic_rt_net_tcp_send_timeout(
             }
         }
 
-        int64_t waited = aic_rt_net_wait_fd(slot->fd, 0, wait_timeout);
+        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 0, wait_timeout);
         if (waited != 0) {
             if (out_sent != NULL) {
                 *out_sent = (int64_t)total;
@@ -3448,24 +3090,33 @@ int64_t aic_rt_net_tcp_recv(
     if (max_bytes < 0 || timeout_ms < 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
-    int64_t waited = aic_rt_net_wait_fd(slot->fd, 1, timeout_ms);
-    if (waited != 0) {
-        return waited;
-    }
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     size_t cap = (size_t)max_bytes;
-    char* buffer = (char*)malloc(cap + 1);
-    if (buffer == NULL) {
-        return 7;
-    }
-    ssize_t n = recv(slot->fd, buffer, cap, 0);
-    if (n < 0) {
-        int err = aic_rt_net_last_socket_error();
-        free(buffer);
-        return aic_rt_net_map_errno(err);
+    char* buffer = NULL;
+    ssize_t n = -1;
+    while (n < 0) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        if (waited != 0) {
+            free(buffer);
+            return waited;
+        }
+        if (buffer == NULL) {
+            buffer = (char*)malloc(cap + 1);
+        }
+        if (buffer == NULL) {
+            return 7;
+        }
+        n = recv(slot->fd, buffer, cap, AIC_RT_NET_RECV_FLAGS);
+        int err = n < 0 ? aic_rt_net_last_socket_error() : 0;
+        if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
+            free(buffer);
+            return aic_rt_net_map_errno(err);
+        }
     }
     if (n == 0) {
         free(buffer);
@@ -3485,25 +3136,19 @@ int64_t aic_rt_net_tcp_recv(
 
 /* A `TcpReader` owns the socket from now on. */
 void aic_rt_net_tcp_own(int64_t handle) {
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot != NULL) {
-        slot->owned = 1;
+        atomic_store_explicit(&slot->owned, 1, memory_order_relaxed);
     }
 }
 
 int64_t aic_rt_net_tcp_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_NET("tcp_close", 2);
-    aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
-    int64_t take = aic_rt_net_take_handle(
+    return aic_rt_net_socket_close(
         handle,
         AIC_RT_NET_KIND_TCP_LISTENER,
-        AIC_RT_NET_KIND_TCP_STREAM,
-        &fd
+        AIC_RT_NET_KIND_TCP_STREAM
     );
-    if (take != 0) {
-        return take;
-    }
-    return aic_rt_net_close_fd(fd);
 }
 
 int64_t aic_rt_net_tcp_set_nodelay(int64_t handle, int64_t enabled) {
@@ -3511,7 +3156,7 @@ int64_t aic_rt_net_tcp_set_nodelay(int64_t handle, int64_t enabled) {
     if (enabled != 0 && enabled != 1) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3531,7 +3176,7 @@ int64_t aic_rt_net_tcp_get_nodelay(int64_t handle, int64_t* out_enabled) {
     if (out_enabled != NULL) {
         *out_enabled = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3555,7 +3200,7 @@ int64_t aic_rt_net_tcp_set_keepalive(int64_t handle, int64_t enabled) {
     if (enabled != 0 && enabled != 1) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3575,7 +3220,7 @@ int64_t aic_rt_net_tcp_get_keepalive(int64_t handle, int64_t* out_enabled) {
     if (out_enabled != NULL) {
         *out_enabled = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3599,7 +3244,7 @@ int64_t aic_rt_net_tcp_set_keepalive_idle_secs(int64_t handle, int64_t idle_secs
     if (idle_secs <= 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3631,7 +3276,7 @@ int64_t aic_rt_net_tcp_get_keepalive_idle_secs(int64_t handle, int64_t* out_idle
     if (out_idle_secs != NULL) {
         *out_idle_secs = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3665,7 +3310,7 @@ int64_t aic_rt_net_tcp_set_keepalive_interval_secs(int64_t handle, int64_t inter
     if (interval_secs <= 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3688,7 +3333,7 @@ int64_t aic_rt_net_tcp_get_keepalive_interval_secs(int64_t handle, int64_t* out_
     if (out_interval_secs != NULL) {
         *out_interval_secs = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3712,7 +3357,7 @@ int64_t aic_rt_net_tcp_set_keepalive_count(int64_t handle, int64_t probe_count) 
     if (probe_count <= 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3735,7 +3380,7 @@ int64_t aic_rt_net_tcp_get_keepalive_count(int64_t handle, int64_t* out_probe_co
     if (out_probe_count != NULL) {
         *out_probe_count = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3764,7 +3409,7 @@ int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_le
         *out_len = 0;
     }
 
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3790,7 +3435,7 @@ int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_le
 }
 
 static int64_t aic_rt_net_tcp_shutdown_mode(int64_t handle, int how) {
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3835,7 +3480,7 @@ int64_t aic_rt_net_tcp_set_send_buffer_size(int64_t handle, int64_t size_bytes) 
     if (size_bytes <= 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3858,7 +3503,7 @@ int64_t aic_rt_net_tcp_get_send_buffer_size(int64_t handle, int64_t* out_size_by
     if (out_size_bytes != NULL) {
         *out_size_bytes = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3882,7 +3527,7 @@ int64_t aic_rt_net_tcp_set_recv_buffer_size(int64_t handle, int64_t size_bytes) 
     if (size_bytes <= 0) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3905,7 +3550,7 @@ int64_t aic_rt_net_tcp_get_recv_buffer_size(int64_t handle, int64_t* out_size_by
     if (out_size_bytes != NULL) {
         *out_size_bytes = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 6;
     }
@@ -3983,7 +3628,7 @@ int64_t aic_rt_net_udp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
         return 6;
     }
@@ -4026,7 +3671,7 @@ int64_t aic_rt_net_udp_send_to(
     if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 6;
     }
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
         return 6;
     }
@@ -4109,35 +3754,44 @@ int64_t aic_rt_net_udp_recv_from(
         return 6;
     }
 
-    AicNetSlot* slot = aic_rt_net_get_slot(handle);
+    AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
         return 6;
     }
 
-    int64_t waited = aic_rt_net_wait_fd(slot->fd, 1, timeout_ms);
-    if (waited != 0) {
-        return waited;
-    }
-
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     size_t cap = (size_t)max_bytes;
-    char* payload = (char*)malloc(cap + 1);
-    if (payload == NULL) {
-        return 7;
-    }
+    char* payload = NULL;
     struct sockaddr_storage from;
     socklen_t from_len = (socklen_t)sizeof(from);
-    ssize_t got = recvfrom(
-        slot->fd,
-        payload,
-        cap,
-        0,
-        (struct sockaddr*)&from,
-        &from_len
-    );
-    if (got < 0) {
-        int err = aic_rt_net_last_socket_error();
-        free(payload);
-        return aic_rt_net_map_errno(err);
+    ssize_t got = -1;
+    while (got < 0) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, left);
+        if (waited != 0) {
+            free(payload);
+            return waited;
+        }
+        if (payload == NULL) {
+            payload = (char*)malloc(cap + 1);
+        }
+        if (payload == NULL) {
+            return 7;
+        }
+        from_len = (socklen_t)sizeof(from);
+        got = recvfrom(
+            slot->fd,
+            payload,
+            cap,
+            AIC_RT_NET_RECV_FLAGS,
+            (struct sockaddr*)&from,
+            &from_len
+        );
+        int err = got < 0 ? aic_rt_net_last_socket_error() : 0;
+        if (got < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
+            free(payload);
+            return aic_rt_net_map_errno(err);
+        }
     }
     payload[(size_t)got] = '\0';
 
@@ -4169,12 +3823,7 @@ int64_t aic_rt_net_udp_recv_from(
 
 int64_t aic_rt_net_udp_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_NET("udp_close", 2);
-    aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
-    int64_t take = aic_rt_net_take_handle(handle, AIC_RT_NET_KIND_UDP, AIC_RT_NET_KIND_UDP, &fd);
-    if (take != 0) {
-        return take;
-    }
-    return aic_rt_net_close_fd(fd);
+    return aic_rt_net_socket_close(handle, AIC_RT_NET_KIND_UDP, AIC_RT_NET_KIND_UDP);
 }
 
 static int aic_rt_net_contains_string_item(const AicString* items, size_t count, const char* value) {
@@ -4416,57 +4065,50 @@ int64_t aic_rt_net_dns_reverse(
 #define AIC_RT_TLS_ASYNC_OP_SEND 1
 #define AIC_RT_TLS_ASYNC_OP_RECV 2
 
+/* The socket of a stream is always in non-blocking mode. OpenSSL forbids two
+ * calls at a time with one SSL object, so every call holds `mutex`. No thread
+ * holds it while it waits for the peer. */
 typedef struct {
-    int active;
+    AicSlotHeader header;
 #if AIC_RT_TLS_OPENSSL
     SSL* ssl;
     SSL_CTX* ctx;
 #endif
-    uint32_t use; /* see aic_rt_handle_make */
     aic_rt_socket_t fd;
-    int64_t consumed_net_handle;
+    pthread_mutex_t mutex;
+    int writing; /* a thread sends a message; guarded by `mutex` */
 } AicTlsSlot;
 
+/* A send or a receive on a thread of its own. `mutex` guards every field after
+ * it. A thread that uses the operation has entered its slot. */
 typedef struct {
-    int initialized;
-    int active;
+    AicSlotHeader header;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
     int done;
-    int claimed;
+    int claimed; /* one caller waits for the result, or took it */
     int worker_running;
     int op_kind;
     int64_t tls_handle;
     int64_t max_bytes;
     int64_t timeout_ms;
-    char* payload_ptr;
+    char* payload_ptr; /* does not change while the worker runs */
     int64_t payload_len;
     int64_t err_code;
     int64_t out_int;
     char* out_string_ptr;
     int64_t out_string_len;
-    pthread_t worker;
-    pthread_mutex_t mutex;
-    pthread_cond_t cond;
 } AicTlsAsyncOp;
 
-static AicTlsSlot aic_rt_tls_table[AIC_RT_TLS_TABLE_CAP];
-static AicTlsAsyncOp aic_rt_tls_async_ops[AIC_RT_TLS_ASYNC_OP_CAP];
-static pthread_mutex_t aic_rt_tls_async_ops_mutex = PTHREAD_MUTEX_INITIALIZER;
-/* Async TLS ops on one stream run on separate worker threads. OpenSSL forbids
-   concurrent calls on one SSL object, so every SSL_read/SSL_write of an async
-   op (with its SSL_get_error and errno capture) holds this lock. The lock also
-   guards the per-stream count of running async ops: the first op switches the
-   socket to non-blocking and the last one restores the mode it found, so one
-   op never flips the mode under another. */
-static pthread_mutex_t aic_rt_tls_async_io_mutex = PTHREAD_MUTEX_INITIALIZER;
-static int64_t aic_rt_tls_async_io_users[AIC_RT_TLS_TABLE_CAP];
-static int aic_rt_tls_async_io_restore_blocking[AIC_RT_TLS_TABLE_CAP];
+static AicSlotTable aic_rt_tls_streams = AIC_RT_SLOT_TABLE_INIT(AicTlsSlot);
+static AicSlotTable aic_rt_tls_async_ops = AIC_RT_SLOT_TABLE_INIT(AicTlsAsyncOp);
 static int64_t aic_rt_tls_table_limit = AIC_RT_TLS_TABLE_CAP;
 static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
-static int aic_rt_tls_async_shutdown_requested = 0;
 static pthread_once_t aic_rt_tls_limits_once = PTHREAD_ONCE_INIT;
 #if AIC_RT_TLS_OPENSSL
-static int aic_rt_tls_initialized = 0;
-static int aic_rt_tls_warned_insecure = 0;
+static pthread_once_t aic_rt_tls_init_once = PTHREAD_ONCE_INIT;
+static int aic_rt_tls_init_ok = 0;
+static atomic_int aic_rt_tls_warned_insecure = 0;
 #endif
 
 static void aic_rt_tls_limits_init(void) {
@@ -4488,64 +4130,75 @@ static void aic_rt_tls_limits_ensure(void) {
     (void)pthread_once(&aic_rt_tls_limits_once, aic_rt_tls_limits_init);
 }
 
-static void aic_rt_tls_reset_slot(AicTlsSlot* slot) {
-    if (slot == NULL) {
-        return;
+/* Leaves a stream. The last thread that leaves a closed stream releases it.
+ * Returns the result of closing the socket, or 0. */
+static int64_t aic_rt_tls_stream_leave(AicTlsSlot* slot) {
+    if (slot == NULL || !aic_rt_slot_leave(slot)) {
+        return 0;
     }
-    slot->active = 0;
 #if AIC_RT_TLS_OPENSSL
+    SSL_free(slot->ssl);
+    SSL_CTX_free(slot->ctx);
     slot->ssl = NULL;
     slot->ctx = NULL;
 #endif
-    slot->use += 1;
+    aic_rt_socket_t fd = slot->fd;
     slot->fd = AIC_RT_INVALID_SOCKET;
-    slot->consumed_net_handle = 0;
+    pthread_mutex_destroy(&slot->mutex);
+    aic_rt_slot_put(&aic_rt_tls_streams, slot);
+    return aic_rt_net_close_fd(fd);
 }
 
-static AicTlsSlot* aic_rt_tls_get_slot(int64_t handle) {
-    aic_rt_tls_limits_ensure();
-    int64_t index = aic_rt_handle_index(handle, aic_rt_tls_table_limit);
-    if (index < 0) {
-        return NULL;
-    }
-    AicTlsSlot* slot = &aic_rt_tls_table[index];
-    if (!slot->active || !aic_rt_handle_is_current(handle, slot->use)) {
-        return NULL;
-    }
-    return slot;
+static void aic_rt_tls_stream_exit(AicTlsSlot** slot) {
+    (void)aic_rt_tls_stream_leave(*slot);
+    *slot = NULL;
 }
 
-static int64_t aic_rt_tls_alloc_slot(
+/* Declares `slot` as the entered stream of `handle` until the end of the scope,
+ * or NULL when it is closed. */
+#define AIC_RT_USE_TLS(slot, handle) \
+    AicTlsSlot* slot AIC_RT_ON_EXIT(aic_rt_tls_stream_exit) = \
+        (AicTlsSlot*)aic_rt_slot_enter(&aic_rt_tls_streams, handle)
+
 #if AIC_RT_TLS_OPENSSL
+/* Makes a stream from a finished handshake. The stream takes the socket over
+ * from `net_slot`, which the caller has entered. On failure the caller still
+ * owns `ssl`, `ctx` and the socket. */
+static int64_t aic_rt_tls_adopt(
     SSL* ssl,
     SSL_CTX* ctx,
-#endif
-    aic_rt_socket_t fd,
-    int64_t consumed_net_handle,
+    AicNetSlot* net_slot,
     int64_t* out_tls_handle
 ) {
     aic_rt_tls_limits_ensure();
+    AicTlsSlot* slot =
+        (AicTlsSlot*)aic_rt_slot_take(&aic_rt_tls_streams, aic_rt_tls_table_limit);
+    if (slot == NULL) {
+        return 7;
+    }
+    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
+        aic_rt_slot_put(&aic_rt_tls_streams, slot);
+        return 7;
+    }
+    aic_rt_socket_t fd = net_slot->fd;
+    if (!aic_rt_net_socket_give_away(net_slot)) {
+        /* Another thread closed the socket during the handshake. */
+        pthread_mutex_destroy(&slot->mutex);
+        aic_rt_slot_put(&aic_rt_tls_streams, slot);
+        return 6;
+    }
+    (void)aic_rt_net_set_nonblocking_state(fd, 1);
+    slot->ssl = ssl;
+    slot->ctx = ctx;
+    slot->fd = fd;
+    slot->writing = 0;
+    int64_t handle = aic_rt_slot_open(slot);
     if (out_tls_handle != NULL) {
-        *out_tls_handle = 0;
+        *out_tls_handle = handle;
     }
-    for (int64_t i = 0; i < aic_rt_tls_table_limit; ++i) {
-        AicTlsSlot* slot = &aic_rt_tls_table[i];
-        if (!slot->active) {
-            slot->active = 1;
-#if AIC_RT_TLS_OPENSSL
-            slot->ssl = ssl;
-            slot->ctx = ctx;
-#endif
-            slot->fd = fd;
-            slot->consumed_net_handle = consumed_net_handle;
-            if (out_tls_handle != NULL) {
-                *out_tls_handle = aic_rt_handle_make(i, slot->use);
-            }
-            return 0;
-        }
-    }
-    return 7;
+    return 0;
 }
+#endif
 
 static int64_t aic_rt_tls_copy_optional_string(
     const char* ptr,
@@ -4593,530 +4246,344 @@ static int64_t aic_rt_tls_map_net_error(int64_t net_error) {
     return 7;
 }
 
-static void aic_rt_tls_async_interrupt_handle(int64_t tls_handle) {
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
+static void aic_rt_tls_async_op_leave(AicTlsAsyncOp** op_ptr) {
+    AicTlsAsyncOp* op = *op_ptr;
+    *op_ptr = NULL;
+    if (op == NULL || !aic_rt_slot_leave(op)) {
         return;
     }
-    (void)shutdown(slot->fd, SHUT_RDWR);
+    free(op->payload_ptr);
+    op->payload_ptr = NULL;
+    free(op->out_string_ptr);
+    op->out_string_ptr = NULL;
+    pthread_cond_destroy(&op->cond);
+    pthread_mutex_destroy(&op->mutex);
+    aic_rt_slot_put(&aic_rt_tls_async_ops, op);
 }
 
-static void aic_rt_tls_async_reset_op(AicTlsAsyncOp* op) {
-    if (op == NULL) {
-        return;
-    }
-    int worker_running = op->worker_running;
-    if (op->payload_ptr != NULL) {
-        free(op->payload_ptr);
-        op->payload_ptr = NULL;
-    }
-    if (op->out_string_ptr != NULL) {
-        free(op->out_string_ptr);
-        op->out_string_ptr = NULL;
-    }
-    op->active = 0;
-    op->done = 0;
-    op->claimed = 0;
-    op->worker_running = worker_running;
-    op->op_kind = 0;
-    op->tls_handle = 0;
-    op->max_bytes = 0;
-    op->timeout_ms = 0;
-    op->payload_len = 0;
-    op->err_code = 0;
-    op->out_int = 0;
-    op->out_string_len = 0;
-    op->worker = (pthread_t)0;
-}
+#define AIC_RT_USE_TLS_OP(op, handle) \
+    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = \
+        (AicTlsAsyncOp*)aic_rt_slot_enter(&aic_rt_tls_async_ops, handle)
 
-static void aic_rt_tls_async_complete_op(
-    int64_t op_handle,
-    int64_t err_code,
-    int64_t out_int,
-    char* out_ptr,
-    int64_t out_len
-) {
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
-        if (out_ptr != NULL) {
-            free(out_ptr);
-        }
-        return;
-    }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        if (out_ptr != NULL) {
-            free(out_ptr);
-        }
-        return;
-    }
-    if (op->active && !op->done) {
-        op->err_code = err_code;
-        op->out_int = out_int;
-        op->out_string_ptr = out_ptr;
-        op->out_string_len = out_len;
-        op->done = 1;
-        pthread_cond_broadcast(&op->cond);
-    } else if (out_ptr != NULL) {
-        free(out_ptr);
-    }
-    pthread_mutex_unlock(&op->mutex);
-}
-
-static int64_t aic_rt_tls_async_current_error(int64_t op_handle) {
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
-        return 9;
-    }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    if (!op->initialized) {
-        return 9;
-    }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    int64_t err = 0;
-    if (!op->active) {
-        err = 9;
-    } else if (op->done) {
-        err = op->err_code;
-    }
-    pthread_mutex_unlock(&op->mutex);
-    return err;
-}
-
-static int64_t aic_rt_tls_async_wait_slice(int64_t timeout_ms, int64_t deadline_ms) {
-    int64_t wait_timeout = timeout_ms;
-    if (deadline_ms >= 0) {
-        int64_t now_ms = aic_rt_time_monotonic_ms();
-        if (now_ms >= 0) {
-            if (now_ms >= deadline_ms) {
-                return -1;
-            }
-            wait_timeout = deadline_ms - now_ms;
-        }
-    }
-    if (wait_timeout > 25) {
-        wait_timeout = 25;
-    }
-    if (wait_timeout < 0) {
-        wait_timeout = 0;
-    }
-    return wait_timeout;
+/* Ends an operation that has no result yet. The caller holds `op->mutex`. */
+static void aic_rt_tls_async_cancel_locked(AicTlsAsyncOp* op) {
+    op->err_code = 9;
+    op->done = 1;
+    pthread_cond_broadcast(&op->cond);
 }
 
 #if AIC_RT_TLS_OPENSSL
-/* Registers an async op on `tls_handle`; returns 0 or a TLS error code. */
-static int64_t aic_rt_tls_async_io_begin(int64_t tls_handle, AicTlsSlot* slot) {
-    int64_t index = aic_rt_handle_index(tls_handle, AIC_RT_TLS_TABLE_CAP);
-    if (pthread_mutex_lock(&aic_rt_tls_async_io_mutex) != 0) {
-        return 7;
-    }
-    if (aic_rt_tls_async_io_users[index] == 0) {
-        int prev_nonblocking = 0;
-        int get_rc = aic_rt_net_get_nonblocking_state(slot->fd, &prev_nonblocking);
-        if (get_rc != 0) {
-            pthread_mutex_unlock(&aic_rt_tls_async_io_mutex);
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(get_rc));
-        }
-        aic_rt_tls_async_io_restore_blocking[index] = 0;
-        if (prev_nonblocking == 0) {
-            int set_rc = aic_rt_net_set_nonblocking_state(slot->fd, 1);
-            if (set_rc != 0) {
-                pthread_mutex_unlock(&aic_rt_tls_async_io_mutex);
-                return aic_rt_tls_map_net_error(aic_rt_net_map_errno(set_rc));
-            }
-            aic_rt_tls_async_io_restore_blocking[index] = 1;
-        }
-    }
-    aic_rt_tls_async_io_users[index] += 1;
-    pthread_mutex_unlock(&aic_rt_tls_async_io_mutex);
-    return 0;
-}
+/* How long a wait can miss that another thread cancelled the operation or
+ * closed the stream. */
+#define AIC_RT_TLS_WAIT_SLICE_MS 25
 
-static void aic_rt_tls_async_io_end(int64_t tls_handle, AicTlsSlot* slot) {
-    int64_t index = aic_rt_handle_index(tls_handle, AIC_RT_TLS_TABLE_CAP);
-    if (pthread_mutex_lock(&aic_rt_tls_async_io_mutex) != 0) {
-        return;
-    }
-    if (aic_rt_tls_async_io_users[index] > 0) {
-        aic_rt_tls_async_io_users[index] -= 1;
-        if (aic_rt_tls_async_io_users[index] == 0
-            && aic_rt_tls_async_io_restore_blocking[index]) {
-            (void)aic_rt_net_set_nonblocking_state(slot->fd, 0);
-            aic_rt_tls_async_io_restore_blocking[index] = 0;
-        }
-    }
-    pthread_mutex_unlock(&aic_rt_tls_async_io_mutex);
-}
-
-/* One SSL_read or SSL_write under the async I/O lock. Returns the SSL call's
-   result; `*out_ssl_error` is SSL_get_error's verdict and `*out_net_error` the
-   mapped socket error for SSL_ERROR_SYSCALL (0 when errno was 0). */
-static int aic_rt_tls_async_ssl_io(
-    SSL* ssl,
+/* One SSL_read or SSL_write. Returns the result of the call. `*out_error` is 0
+ * when the call has to be repeated after the socket is ready for reading or
+ * writing (`*out_want_read`), and an error code when the stream failed. */
+static int aic_rt_tls_io(
+    AicTlsSlot* slot,
     int is_write,
     void* buffer,
     int len,
-    int* out_ssl_error,
-    int64_t* out_net_error
+    int* out_want_read,
+    int64_t* out_error
 ) {
-    *out_ssl_error = SSL_ERROR_SSL;
-    *out_net_error = 0;
-    if (pthread_mutex_lock(&aic_rt_tls_async_io_mutex) != 0) {
+    *out_want_read = 1;
+    *out_error = 7;
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
         return -1;
     }
     errno = 0;
-    int rc = is_write ? SSL_write(ssl, buffer, len) : SSL_read(ssl, buffer, len);
+    int rc = is_write ? SSL_write(slot->ssl, buffer, len) : SSL_read(slot->ssl, buffer, len);
     if (rc <= 0) {
-        *out_ssl_error = SSL_get_error(ssl, rc);
-        if (*out_ssl_error == SSL_ERROR_SYSCALL && errno != 0) {
-            *out_net_error = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
+        int system_error = errno;
+        int ssl_error = SSL_get_error(slot->ssl, rc);
+        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
+            *out_want_read = ssl_error == SSL_ERROR_WANT_READ;
+            *out_error = 0;
+        } else if (ssl_error == SSL_ERROR_ZERO_RETURN) {
+            *out_error = 6;
+        } else if (ssl_error == SSL_ERROR_SYSCALL) {
+            *out_error = system_error == 0
+                ? 6
+                : aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
         }
     }
-    pthread_mutex_unlock(&aic_rt_tls_async_io_mutex);
+    pthread_mutex_unlock(&slot->mutex);
     return rc;
+}
+
+/* Why the caller must stop to wait: an error code, or 0. `op` is the operation
+ * that the caller runs, or NULL. */
+static int64_t aic_rt_tls_stop_reason(AicTlsSlot* slot, AicTlsAsyncOp* op, int64_t deadline_ms) {
+    if (op != NULL) {
+        if (pthread_mutex_lock(&op->mutex) != 0) {
+            return 7;
+        }
+        int64_t err = op->done ? op->err_code : 0;
+        pthread_mutex_unlock(&op->mutex);
+        if (err != 0) {
+            return err;
+        }
+    }
+    if (aic_rt_slot_is_closing(slot)) {
+        return 6;
+    }
+    return aic_rt_net_time_left(deadline_ms) == 0 ? 8 : 0;
+}
+
+/* Waits until the socket is ready or the caller must stop. */
+static int64_t aic_rt_tls_wait_ready(
+    AicTlsSlot* slot,
+    AicTlsAsyncOp* op,
+    int want_read,
+    int64_t deadline_ms
+) {
+    for (;;) {
+        int64_t stop = aic_rt_tls_stop_reason(slot, op, deadline_ms);
+        if (stop != 0) {
+            return stop;
+        }
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t waited = aic_rt_net_wait_fd(
+            slot->fd,
+            want_read,
+            left > AIC_RT_TLS_WAIT_SLICE_MS ? AIC_RT_TLS_WAIT_SLICE_MS : left
+        );
+        if (waited != 4) {
+            return aic_rt_tls_map_net_error(waited);
+        }
+    }
+}
+
+/* OpenSSL must finish one message before the next one starts, so a second
+ * sender waits for its turn. */
+static int64_t aic_rt_tls_write_begin(AicTlsSlot* slot, AicTlsAsyncOp* op, int64_t deadline_ms) {
+    for (;;) {
+        if (pthread_mutex_lock(&slot->mutex) != 0) {
+            return 7;
+        }
+        int busy = slot->writing;
+        slot->writing = 1;
+        pthread_mutex_unlock(&slot->mutex);
+        if (!busy) {
+            return 0;
+        }
+        int64_t stop = aic_rt_tls_stop_reason(slot, op, deadline_ms);
+        if (stop != 0) {
+            return stop;
+        }
+        aic_rt_slot_lock_wait(128);
+    }
+}
+
+static void aic_rt_tls_write_end(AicTlsSlot* slot) {
+    if (pthread_mutex_lock(&slot->mutex) == 0) {
+        slot->writing = 0;
+        pthread_mutex_unlock(&slot->mutex);
+    }
 }
 #endif
 
-static int64_t aic_rt_tls_async_send_timeout(
-    int64_t op_handle,
+/* `timeout_ms` below 0 means no timeout. `*out_sent` is right after an error
+ * too. */
+static int64_t aic_rt_tls_send_all(
+    AicTlsAsyncOp* op,
     int64_t tls_handle,
     const char* payload_ptr,
     int64_t payload_len,
     int64_t timeout_ms,
     int64_t* out_sent
 ) {
-    if (out_sent != NULL) {
-        *out_sent = 0;
-    }
-    if (payload_len < 0 || timeout_ms < 0 || (payload_len > 0 && payload_ptr == NULL)) {
-        return 5;
-    }
-
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
+    *out_sent = 0;
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
+    (void)op;
+    (void)payload_ptr;
+    (void)payload_len;
+    (void)timeout_ms;
     return 5;
 #else
-    int64_t begin_err = aic_rt_tls_async_io_begin(tls_handle, slot);
-    if (begin_err != 0) {
-        return begin_err;
+    int64_t deadline_ms = timeout_ms < 0 ? INT64_MAX : aic_rt_net_deadline(timeout_ms);
+    int64_t err = aic_rt_tls_write_begin(slot, op, deadline_ms);
+    if (err != 0) {
+        return err;
     }
-
-    int64_t deadline_ms = -1;
-    int64_t start_ms = aic_rt_time_monotonic_ms();
-    if (start_ms >= 0) {
-        if (timeout_ms > INT64_MAX - start_ms) {
-            deadline_ms = INT64_MAX;
-        } else {
-            deadline_ms = start_ms + timeout_ms;
-        }
-    } else if (timeout_ms == 0) {
-        aic_rt_tls_async_io_end(tls_handle, slot);
-        return 8;
-    }
-
-    int64_t result = 7;
-    size_t remaining = (size_t)payload_len;
-    const unsigned char* cursor = (const unsigned char*)payload_ptr;
-    size_t total = 0;
-    while (remaining > 0) {
-        int64_t cancel_err = aic_rt_tls_async_current_error(op_handle);
-        if (cancel_err != 0) {
-            result = cancel_err;
-            goto cleanup;
-        }
-
-        size_t chunk = remaining > (size_t)INT_MAX ? (size_t)INT_MAX : remaining;
-        int ssl_error = 0;
-        int64_t net_error = 0;
-        int rc = aic_rt_tls_async_ssl_io(
-            slot->ssl,
+    while (err == 0 && *out_sent < payload_len) {
+        int64_t remaining = payload_len - *out_sent;
+        int want_read = 0;
+        int rc = aic_rt_tls_io(
+            slot,
             1,
-            (void*)cursor,
-            (int)chunk,
-            &ssl_error,
-            &net_error
+            (void*)(payload_ptr + *out_sent),
+            remaining > INT_MAX ? INT_MAX : (int)remaining,
+            &want_read,
+            &err
         );
         if (rc > 0) {
-            total += (size_t)rc;
-            cursor += (size_t)rc;
-            remaining -= (size_t)rc;
-            continue;
+            *out_sent += rc;
+            err = 0;
+        } else if (err == 0) {
+            err = aic_rt_tls_wait_ready(slot, op, want_read, deadline_ms);
         }
-
-        if (ssl_error == SSL_ERROR_ZERO_RETURN) {
-            result = 6;
-            goto cleanup;
-        }
-        if (ssl_error == SSL_ERROR_SYSCALL) {
-            result = net_error == 0 ? 6 : aic_rt_tls_map_net_error(net_error);
-            goto cleanup;
-        }
-        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
-            int64_t wait_timeout = aic_rt_tls_async_wait_slice(timeout_ms, deadline_ms);
-            if (wait_timeout < 0) {
-                result = 8;
-                goto cleanup;
-            }
-            int64_t waited = aic_rt_net_wait_fd(
-                slot->fd,
-                ssl_error == SSL_ERROR_WANT_READ ? 1 : 0,
-                wait_timeout
-            );
-            if (waited == 4) {
-                continue;
-            }
-            if (waited != 0) {
-                result = aic_rt_tls_map_net_error(waited);
-                goto cleanup;
-            }
-            continue;
-        }
-        result = 7;
-        goto cleanup;
     }
-    result = 0;
-
-cleanup:
-    aic_rt_tls_async_io_end(tls_handle, slot);
-    if (out_sent != NULL) {
-        *out_sent = (int64_t)total;
-    }
-    return result;
+    aic_rt_tls_write_end(slot);
+    return err;
 #endif
 }
 
-static int64_t aic_rt_tls_async_recv(
-    int64_t op_handle,
+static int64_t aic_rt_tls_recv_some(
+    AicTlsAsyncOp* op,
     int64_t tls_handle,
     int64_t max_bytes,
     int64_t timeout_ms,
     char** out_ptr,
     int64_t* out_len
 ) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (max_bytes < 0 || timeout_ms < 0) {
-        return 5;
-    }
-
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
+    (void)op;
+    (void)max_bytes;
+    (void)timeout_ms;
     return 5;
 #else
-    int64_t begin_err = aic_rt_tls_async_io_begin(tls_handle, slot);
-    if (begin_err != 0) {
-        return begin_err;
-    }
-
-    int64_t deadline_ms = -1;
-    int64_t start_ms = aic_rt_time_monotonic_ms();
-    if (start_ms >= 0) {
-        if (timeout_ms > INT64_MAX - start_ms) {
-            deadline_ms = INT64_MAX;
-        } else {
-            deadline_ms = start_ms + timeout_ms;
-        }
-    } else if (timeout_ms == 0) {
-        aic_rt_tls_async_io_end(tls_handle, slot);
-        return 8;
-    }
-
-    size_t cap = (size_t)max_bytes;
-    char* buffer = (char*)malloc(cap + 1);
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    char* buffer = (char*)malloc((size_t)max_bytes + 1);
     if (buffer == NULL) {
-        aic_rt_tls_async_io_end(tls_handle, slot);
         return 7;
     }
-
-    int64_t result = 7;
-    int chunk = cap > (size_t)INT_MAX ? INT_MAX : (int)cap;
     for (;;) {
-        int64_t cancel_err = aic_rt_tls_async_current_error(op_handle);
-        if (cancel_err != 0) {
-            result = cancel_err;
-            break;
-        }
-
-        int64_t wait_timeout = aic_rt_tls_async_wait_slice(timeout_ms, deadline_ms);
-        if (wait_timeout < 0) {
-            result = 8;
-            break;
-        }
-
-        int64_t waited = aic_rt_net_wait_fd(slot->fd, 1, wait_timeout);
-        if (waited == 4) {
-            continue;
-        }
-        if (waited != 0) {
-            result = aic_rt_tls_map_net_error(waited);
-            break;
-        }
-
-        int ssl_error = 0;
-        int64_t net_error = 0;
-        int rc = aic_rt_tls_async_ssl_io(slot->ssl, 0, buffer, chunk, &ssl_error, &net_error);
+        /* Reads before it waits: another reader can have moved the data from the
+         * socket into the SSL object. */
+        int want_read = 1;
+        int64_t err = 0;
+        int rc = aic_rt_tls_io(
+            slot,
+            0,
+            buffer,
+            max_bytes > INT_MAX ? INT_MAX : (int)max_bytes,
+            &want_read,
+            &err
+        );
         if (rc > 0) {
             buffer[(size_t)rc] = '\0';
-            if (out_ptr != NULL) {
-                *out_ptr = buffer;
-                buffer = NULL;
-            }
-            if (out_len != NULL) {
-                *out_len = (int64_t)rc;
-            }
-            result = 0;
-            break;
+            *out_ptr = buffer;
+            *out_len = rc;
+            return 0;
         }
-
-        if (ssl_error == SSL_ERROR_ZERO_RETURN) {
-            result = 6;
-            break;
+        if (err == 0) {
+            err = aic_rt_tls_wait_ready(slot, op, want_read, deadline_ms);
         }
-        if (ssl_error == SSL_ERROR_SYSCALL) {
-            result = net_error == 0 ? 6 : aic_rt_tls_map_net_error(net_error);
-            break;
+        if (err != 0) {
+            free(buffer);
+            return err;
         }
-        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
-            continue;
-        }
-        result = 7;
-        break;
     }
-
-    if (buffer != NULL) {
-        free(buffer);
-    }
-    aic_rt_tls_async_io_end(tls_handle, slot);
-    return result;
 #endif
 }
 
+/* The submitting thread entered the operation for this thread. */
 static void* aic_rt_tls_async_worker_main(void* raw) {
-    int64_t op_handle = (int64_t)(intptr_t)raw;
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
-        return NULL;
+    AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = (AicTlsAsyncOp*)raw;
+    int64_t err = 0;
+    int64_t sent = 0;
+    char* text = NULL;
+    int64_t text_len = 0;
+    if (op->op_kind == AIC_RT_TLS_ASYNC_OP_SEND) {
+        err = aic_rt_tls_send_all(
+            op,
+            op->tls_handle,
+            op->payload_ptr,
+            op->payload_len,
+            op->timeout_ms,
+            &sent
+        );
+    } else {
+        err = aic_rt_tls_recv_some(
+            op,
+            op->tls_handle,
+            op->max_bytes,
+            op->timeout_ms,
+            &text,
+            &text_len
+        );
     }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    int64_t op_kind = 0;
-    int64_t tls_handle = 0;
-    int64_t max_bytes = 0;
-    int64_t timeout_ms = 0;
-    const char* payload_ptr = NULL;
-    int64_t payload_len = 0;
-    char* worker_payload_ptr = NULL;
-    int have_lock = 0;
-    int should_complete = 0;
-    /* Declared before the first `goto unlock_then_finish` so the finish path
-       never reads (or frees) an uninitialized value. */
-    int64_t err = 5;
-    int64_t out_int = 0;
-    char* out_string_ptr = NULL;
-    int64_t out_string_len = 0;
-
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return NULL;
+    pthread_mutex_lock(&op->mutex);
+    if (!op->done) {
+        op->err_code = err;
+        op->out_int = sent;
+        op->out_string_ptr = text;
+        op->out_string_len = text_len;
+        op->done = 1;
+        text = NULL;
     }
-    have_lock = 1;
-    if (!op->active || op->done) {
-        should_complete = 0;
-        goto unlock_then_finish;
-    }
-    op_kind = op->op_kind;
-    tls_handle = op->tls_handle;
-    max_bytes = op->max_bytes;
-    timeout_ms = op->timeout_ms;
-    payload_ptr = op->payload_ptr;
-    payload_len = op->payload_len;
-    if (op_kind == AIC_RT_TLS_ASYNC_OP_SEND && payload_len > 0) {
-        worker_payload_ptr = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-        if (worker_payload_ptr == NULL) {
-            should_complete = 1;
-            goto unlock_then_finish;
-        }
-        payload_ptr = worker_payload_ptr;
-    }
+    op->worker_running = 0;
+    pthread_cond_broadcast(&op->cond);
     pthread_mutex_unlock(&op->mutex);
-    have_lock = 0;
-
-    should_complete = 1;
-
-    if (op_kind == AIC_RT_TLS_ASYNC_OP_SEND) {
-        err = aic_rt_tls_async_send_timeout(
-            op_handle,
-            tls_handle,
-            payload_ptr,
-            payload_len,
-            timeout_ms,
-            &out_int
-        );
-    } else if (op_kind == AIC_RT_TLS_ASYNC_OP_RECV) {
-        err = aic_rt_tls_async_recv(
-            op_handle,
-            tls_handle,
-            max_bytes,
-            timeout_ms,
-            &out_string_ptr,
-            &out_string_len
-        );
-    }
-
-unlock_then_finish:
-    if (have_lock) {
-        pthread_mutex_unlock(&op->mutex);
-        have_lock = 0;
-    }
-    if (should_complete) {
-        aic_rt_tls_async_complete_op(op_handle, err, out_int, out_string_ptr, out_string_len);
-    } else if (out_string_ptr != NULL) {
-        free(out_string_ptr);
-    }
-    if (worker_payload_ptr != NULL) {
-        free(worker_payload_ptr);
-    }
-    lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc == 0) {
-        op->worker_running = 0;
-        pthread_cond_broadcast(&op->cond);
-        pthread_mutex_unlock(&op->mutex);
-    }
+    free(text);
     return NULL;
 }
 
-static int64_t aic_rt_tls_async_alloc_slot_locked(void) {
-    aic_rt_tls_limits_ensure();
-    for (int64_t i = 0; i < aic_rt_tls_async_op_limit; ++i) {
-        AicTlsAsyncOp* op = &aic_rt_tls_async_ops[i];
-        if (op->active || op->worker_running) {
-            continue;
-        }
-        if (!op->initialized) {
-            if (pthread_mutex_init(&op->mutex, NULL) != 0) {
-                return -2;
-            }
-            if (pthread_cond_init(&op->cond, NULL) != 0) {
-                pthread_mutex_destroy(&op->mutex);
-                return -2;
-            }
-            op->initialized = 1;
-        }
-        aic_rt_tls_async_reset_op(op);
-        op->active = 1;
-        return i;
+/* `payload` belongs to the operation, or is released here on failure. */
+static int64_t aic_rt_tls_async_submit(
+    int op_kind,
+    int64_t tls_handle,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    char* payload,
+    int64_t payload_len,
+    int64_t* out_op
+) {
+    AicTlsAsyncOp* op =
+        (AicTlsAsyncOp*)aic_rt_slot_take(&aic_rt_tls_async_ops, aic_rt_tls_async_op_limit);
+    if (op == NULL) {
+        free(payload);
+        return 8;
     }
-    return -1;
+    int has_mutex = pthread_mutex_init(&op->mutex, NULL) == 0;
+    if (!has_mutex || pthread_cond_init(&op->cond, NULL) != 0) {
+        if (has_mutex) {
+            pthread_mutex_destroy(&op->mutex);
+        }
+        aic_rt_slot_put(&aic_rt_tls_async_ops, op);
+        free(payload);
+        return 7;
+    }
+    op->done = 0;
+    op->claimed = 0;
+    op->worker_running = 1;
+    op->op_kind = op_kind;
+    op->tls_handle = tls_handle;
+    op->max_bytes = max_bytes;
+    op->timeout_ms = timeout_ms;
+    op->payload_ptr = payload;
+    op->payload_len = payload_len;
+    op->err_code = 0;
+    op->out_int = 0;
+    op->out_string_ptr = NULL;
+    op->out_string_len = 0;
+
+    int64_t op_handle = aic_rt_slot_open(op);
+    AIC_RT_USE_TLS_OP(for_worker, op_handle);
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, aic_rt_tls_async_worker_main, for_worker) != 0) {
+        (void)aic_rt_slot_end(op);
+        return 7;
+    }
+    for_worker = NULL;
+    (void)pthread_detach(worker);
+    if (out_op != NULL) {
+        *out_op = op_handle;
+    }
+    return 0;
 }
 
 int64_t aic_rt_tls_async_send_submit(
@@ -5136,58 +4603,19 @@ int64_t aic_rt_tls_async_send_submit(
     if (payload_len < 0 || timeout_ms < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 5;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_tls_async_ops_mutex);
-    if (lock_rc != 0) {
+    char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
+    if (payload_len > 0 && payload == NULL) {
         return 7;
     }
-    if (aic_rt_tls_async_shutdown_requested) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 8;
-    }
-    int64_t slot_index = aic_rt_tls_async_alloc_slot_locked();
-    if (slot_index == -1) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 8;
-    }
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 7;
-    }
-
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[slot_index];
-    op->op_kind = AIC_RT_TLS_ASYNC_OP_SEND;
-    op->tls_handle = tls_handle;
-    op->timeout_ms = timeout_ms;
-    op->payload_ptr = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    if (payload_len > 0 && op->payload_ptr == NULL) {
-        aic_rt_tls_async_reset_op(op);
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 7;
-    }
-    op->payload_len = payload_len;
-    op->worker_running = 1;
-    int64_t op_handle = slot_index + 1;
-
-    int create_rc = pthread_create(
-        &op->worker,
-        NULL,
-        aic_rt_tls_async_worker_main,
-        (void*)(intptr_t)op_handle
+    return aic_rt_tls_async_submit(
+        AIC_RT_TLS_ASYNC_OP_SEND,
+        tls_handle,
+        0,
+        timeout_ms,
+        payload,
+        payload_len,
+        out_op
     );
-    if (create_rc != 0) {
-        op->worker_running = 0;
-        aic_rt_tls_async_reset_op(op);
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 7;
-    }
-    (void)pthread_detach(op->worker);
-    pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-
-    if (out_op != NULL) {
-        *out_op = op_handle;
-    }
-    return 0;
 }
 
 int64_t aic_rt_tls_async_recv_submit(
@@ -5204,116 +4632,93 @@ int64_t aic_rt_tls_async_recv_submit(
     if (max_bytes < 0 || timeout_ms < 0) {
         return 5;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_tls_async_ops_mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    if (aic_rt_tls_async_shutdown_requested) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 8;
-    }
-    int64_t slot_index = aic_rt_tls_async_alloc_slot_locked();
-    if (slot_index == -1) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 8;
-    }
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 7;
-    }
-
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[slot_index];
-    op->op_kind = AIC_RT_TLS_ASYNC_OP_RECV;
-    op->tls_handle = tls_handle;
-    op->max_bytes = max_bytes;
-    op->timeout_ms = timeout_ms;
-    op->worker_running = 1;
-    int64_t op_handle = slot_index + 1;
-
-    int create_rc = pthread_create(
-        &op->worker,
+    return aic_rt_tls_async_submit(
+        AIC_RT_TLS_ASYNC_OP_RECV,
+        tls_handle,
+        max_bytes,
+        timeout_ms,
         NULL,
-        aic_rt_tls_async_worker_main,
-        (void*)(intptr_t)op_handle
+        0,
+        out_op
     );
-    if (create_rc != 0) {
-        op->worker_running = 0;
-        aic_rt_tls_async_reset_op(op);
-        pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-        return 7;
-    }
-    (void)pthread_detach(op->worker);
-    pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-
-    if (out_op != NULL) {
-        *out_op = op_handle;
-    }
-    return 0;
 }
 
-int64_t aic_rt_tls_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t* out_value) {
-    AIC_RT_SANDBOX_BLOCK_NET("tls_async_wait_int", 2);
-    aic_rt_tls_limits_ensure();
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (timeout_ms < 0 || op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
+/* Takes the result of an operation and closes its handle. `op_kind` says which
+ * result the caller expects. With `timeout_ms` below 0 it does not wait: it
+ * returns -1 while the worker runs. */
+static int64_t aic_rt_tls_async_take_result(
+    int64_t op_handle,
+    int op_kind,
+    int64_t timeout_ms,
+    int64_t* out_value,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AIC_RT_USE_TLS_OP(op, op_handle);
+    if (op == NULL) {
         return 5;
     }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    if (!op->initialized) {
-        return 5;
-    }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
+    if (pthread_mutex_lock(&op->mutex) != 0) {
         return 7;
     }
-    if (!op->active) {
+    if (op->op_kind != op_kind || op->claimed) {
         pthread_mutex_unlock(&op->mutex);
         return 5;
     }
-    if (op->op_kind != AIC_RT_TLS_ASYNC_OP_SEND) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    op->claimed = 1;
-
-    struct timespec deadline;
-    int deadline_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        op->claimed = 0;
-        pthread_mutex_unlock(&op->mutex);
-        return 7;
-    }
-    while (!op->done || op->worker_running) {
-        int wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            op->claimed = 0;
+    if (timeout_ms < 0) {
+        if (!op->done || op->worker_running) {
             pthread_mutex_unlock(&op->mutex);
-            return 8;
+            return -1;
         }
-#endif
-        if (wait_rc != 0) {
+        op->claimed = 1;
+    } else {
+        op->claimed = 1;
+        struct timespec deadline;
+        int wait_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
+        while (wait_rc == 0 && (!op->done || op->worker_running)) {
+            wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
+        }
+        if (!op->done || op->worker_running) {
             op->claimed = 0;
             pthread_mutex_unlock(&op->mutex);
-            return 7;
+            return wait_rc == ETIMEDOUT ? 8 : 7;
         }
     }
 
     int64_t err = op->err_code;
-    int64_t out = op->out_int;
-    aic_rt_tls_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
     if (err == 0 && out_value != NULL) {
-        *out_value = out;
+        *out_value = op->out_int;
     }
+    if (err == 0 && out_ptr != NULL) {
+        *out_ptr = op->out_string_ptr;
+        op->out_string_ptr = NULL;
+    }
+    if (err == 0 && out_len != NULL) {
+        *out_len = op->out_string_len;
+    }
+    pthread_mutex_unlock(&op->mutex);
+    /* The worker is at its end. When this call returns, the slot is free. */
+    (void)aic_rt_slot_end(op);
+    aic_rt_slot_wait_alone(op);
     return err;
+}
+
+int64_t aic_rt_tls_async_wait_int(int64_t op_handle, int64_t timeout_ms, int64_t* out_value) {
+    AIC_RT_SANDBOX_BLOCK_NET("tls_async_wait_int", 2);
+    if (out_value != NULL) {
+        *out_value = 0;
+    }
+    if (timeout_ms < 0) {
+        return 5;
+    }
+    return aic_rt_tls_async_take_result(
+        op_handle,
+        AIC_RT_TLS_ASYNC_OP_SEND,
+        timeout_ms,
+        out_value,
+        NULL,
+        NULL
+    );
 }
 
 int64_t aic_rt_tls_async_wait_string(
@@ -5324,164 +4729,69 @@ int64_t aic_rt_tls_async_wait_string(
 ) {
     AIC_RT_CLEAR_OUT(out_ptr);
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_wait_string", 2);
-    aic_rt_tls_limits_ensure();
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (timeout_ms < 0 || op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
+    if (timeout_ms < 0) {
         return 5;
     }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    if (!op->initialized) {
-        return 5;
-    }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->op_kind != AIC_RT_TLS_ASYNC_OP_RECV) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    op->claimed = 1;
-
-    struct timespec deadline;
-    int deadline_rc = aic_rt_net_async_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        op->claimed = 0;
-        pthread_mutex_unlock(&op->mutex);
-        return 7;
-    }
-    while (!op->done || op->worker_running) {
-        int wait_rc = pthread_cond_timedwait(&op->cond, &op->mutex, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return 8;
-        }
-#endif
-        if (wait_rc != 0) {
-            op->claimed = 0;
-            pthread_mutex_unlock(&op->mutex);
-            return 7;
-        }
-    }
-
-    int64_t err = op->err_code;
-    char* text = op->out_string_ptr;
-    int64_t text_len = op->out_string_len;
-    op->out_string_ptr = NULL;
-    op->out_string_len = 0;
-    aic_rt_tls_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err != 0) {
-        free(text);
-        return err;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
-    if (out_len != NULL) {
-        *out_len = text_len;
-    }
-    return 0;
+    return aic_rt_tls_async_take_result(
+        op_handle,
+        AIC_RT_TLS_ASYNC_OP_RECV,
+        timeout_ms,
+        NULL,
+        out_ptr,
+        out_len
+    );
 }
 
 int64_t aic_rt_tls_async_cancel(int64_t op_handle, int64_t* out_cancelled) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_cancel", 2);
-    aic_rt_tls_limits_ensure();
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
+    AIC_RT_USE_TLS_OP(op, op_handle);
+    if (op == NULL) {
         return 5;
     }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    if (!op->initialized) {
-        return 5;
-    }
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
+    if (pthread_mutex_lock(&op->mutex) != 0) {
         return 7;
     }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
+    if (!op->done) {
+        aic_rt_tls_async_cancel_locked(op);
+        if (out_cancelled != NULL) {
+            *out_cancelled = 1;
+        }
     }
-    if (op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return 0;
-    }
-    op->err_code = 9;
-    op->out_int = 0;
-    if (op->out_string_ptr != NULL) {
-        free(op->out_string_ptr);
-        op->out_string_ptr = NULL;
-        op->out_string_len = 0;
-    }
-    op->done = 1;
-    if (out_cancelled != NULL) {
-        *out_cancelled = 1;
-    }
-    pthread_cond_broadcast(&op->cond);
     pthread_mutex_unlock(&op->mutex);
     return 0;
 }
 
 int64_t aic_rt_tls_async_shutdown(void) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_shutdown", 2);
-    aic_rt_tls_limits_ensure();
-    int lock_rc = pthread_mutex_lock(&aic_rt_tls_async_ops_mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    aic_rt_tls_async_shutdown_requested = 1;
-    for (int64_t i = 0; i < aic_rt_tls_async_op_limit; ++i) {
-        AicTlsAsyncOp* op = &aic_rt_tls_async_ops[i];
-        if (!op->initialized) {
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_tls_async_ops); ++i) {
+        AIC_RT_USE_TLS_OP(op, aic_rt_slot_handle_at(&aic_rt_tls_async_ops, i));
+        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
             continue;
         }
         int64_t interrupt_handle = 0;
-        int op_lock_rc = pthread_mutex_lock(&op->mutex);
-        if (op_lock_rc != 0) {
-            continue;
-        }
-        if (op->active && !op->done) {
+        if (!op->done) {
             interrupt_handle = op->tls_handle;
-            op->err_code = 9;
-            op->out_int = 0;
-            if (op->out_string_ptr != NULL) {
-                free(op->out_string_ptr);
-                op->out_string_ptr = NULL;
-                op->out_string_len = 0;
-            }
-            op->done = 1;
-            pthread_cond_broadcast(&op->cond);
+            aic_rt_tls_async_cancel_locked(op);
         }
-        if (op->active && op->done && !op->claimed && !op->worker_running) {
-            aic_rt_tls_async_reset_op(op);
+        int unused = !op->claimed && !op->worker_running;
+        if (unused) {
+            op->claimed = 1;
         }
         pthread_mutex_unlock(&op->mutex);
-        if (interrupt_handle > 0) {
-            aic_rt_tls_async_interrupt_handle(interrupt_handle);
+        if (unused) {
+            (void)aic_rt_slot_end(op);
+        }
+        AIC_RT_USE_TLS(stream, interrupt_handle);
+        if (stream != NULL) {
+            aic_rt_net_wake_users(stream->fd);
         }
     }
-    aic_rt_tls_async_shutdown_requested = 0;
-    pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
     return 0;
 }
 
@@ -5493,63 +4803,17 @@ int64_t aic_rt_tls_async_pressure(
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_async_pressure", 2);
     aic_rt_tls_limits_ensure();
-
-    if (out_active_ops != NULL) {
-        *out_active_ops = 0;
-    }
-    if (out_queue_depth != NULL) {
-        *out_queue_depth = 0;
-    }
-    if (out_op_limit != NULL) {
-        *out_op_limit = aic_rt_tls_async_op_limit;
-    }
-    if (out_queue_limit != NULL) {
-        *out_queue_limit = 0;
-    }
-
     int64_t active_ops = 0;
     int64_t occupied_ops = 0;
-    int64_t op_limit = aic_rt_tls_async_op_limit;
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_tls_async_ops_mutex);
-    if (lock_rc != 0) {
-        return 7;
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_tls_async_ops); ++i) {
+        AIC_RT_USE_TLS_OP(op, aic_rt_slot_handle_at(&aic_rt_tls_async_ops, i));
+        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
+            continue;
+        }
+        occupied_ops += 1;
+        active_ops += !op->done;
+        pthread_mutex_unlock(&op->mutex);
     }
-    op_limit = aic_rt_tls_async_op_limit;
-    for (int64_t i = 0; i < op_limit; ++i) {
-        AicTlsAsyncOp* op = &aic_rt_tls_async_ops[i];
-        if (!op->initialized) {
-            continue;
-        }
-        int op_lock_rc = pthread_mutex_trylock(&op->mutex);
-        if (op_lock_rc == 0) {
-            if (op->active || op->worker_running) {
-                occupied_ops += 1;
-            }
-            if (op->active && !op->done) {
-                active_ops += 1;
-            }
-            pthread_mutex_unlock(&op->mutex);
-            continue;
-        }
-#ifdef EBUSY
-        if (op_lock_rc == EBUSY) {
-            if (op->active || op->worker_running) {
-                occupied_ops += 1;
-            }
-            if (op->active && !op->done) {
-                active_ops += 1;
-            }
-            continue;
-        }
-#endif
-        if (op_lock_rc != 0) {
-            pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-            return 7;
-        }
-    }
-    pthread_mutex_unlock(&aic_rt_tls_async_ops_mutex);
-
     if (out_active_ops != NULL) {
         *out_active_ops = active_ops;
     }
@@ -5557,30 +4821,29 @@ int64_t aic_rt_tls_async_pressure(
         *out_queue_depth = occupied_ops;
     }
     if (out_op_limit != NULL) {
-        *out_op_limit = op_limit;
+        *out_op_limit = aic_rt_tls_async_op_limit;
     }
     if (out_queue_limit != NULL) {
-        *out_queue_limit = op_limit;
+        *out_queue_limit = aic_rt_tls_async_op_limit;
     }
     return 0;
 }
 
 #if AIC_RT_TLS_OPENSSL
-static int aic_rt_tls_ensure_initialized(void) {
-    if (aic_rt_tls_initialized) {
-        return 1;
-    }
+static void aic_rt_tls_init(void) {
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L
-    if (OPENSSL_init_ssl(0, NULL) != 1) {
-        return 0;
-    }
+    aic_rt_tls_init_ok = OPENSSL_init_ssl(0, NULL) == 1;
 #else
     SSL_library_init();
     SSL_load_error_strings();
     OpenSSL_add_ssl_algorithms();
+    aic_rt_tls_init_ok = 1;
 #endif
-    aic_rt_tls_initialized = 1;
-    return 1;
+}
+
+static int aic_rt_tls_ensure_initialized(void) {
+    (void)pthread_once(&aic_rt_tls_init_once, aic_rt_tls_init);
+    return aic_rt_tls_init_ok;
 }
 
 static int64_t aic_rt_tls_map_verify_error(int64_t verify_error) {
@@ -5667,7 +4930,7 @@ static int64_t aic_rt_tls_connect_core(
         return 5;
     }
 
-    AicNetSlot* net_slot = aic_rt_net_get_slot(tcp_handle);
+    AIC_RT_USE_SOCKET(net_slot, tcp_handle);
     if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 5;
     }
@@ -5761,8 +5024,7 @@ static int64_t aic_rt_tls_connect_core(
         }
     } else {
         SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
-        if (!aic_rt_tls_warned_insecure) {
-            aic_rt_tls_warned_insecure = 1;
+        if (!atomic_exchange(&aic_rt_tls_warned_insecure, 1)) {
             fprintf(
                 stderr,
                 "[aic][tls-policy][unsafe] AIC_TLS_POLICY_UNSAFE verify_server=false disables certificate and hostname validation\n"
@@ -5847,15 +5109,13 @@ static int64_t aic_rt_tls_connect_core(
         goto cleanup;
     }
 
-    result = aic_rt_tls_alloc_slot(ssl, ctx, fd, tcp_handle, out_tls_handle);
+    result = aic_rt_tls_adopt(ssl, ctx, net_slot, out_tls_handle);
     if (result != 0) {
         SSL_shutdown(ssl);
         SSL_free(ssl);
         SSL_CTX_free(ctx);
         goto cleanup;
     }
-
-    aic_rt_net_reset_handle_if_matches(tcp_handle, fd, AIC_RT_NET_KIND_TCP_STREAM);
 #else
     result = 5;
 #endif
@@ -5907,7 +5167,7 @@ static int64_t aic_rt_tls_accept_core(
         return 5;
     }
 
-    AicNetSlot* net_slot = aic_rt_net_get_slot(tcp_handle);
+    AIC_RT_USE_SOCKET(net_slot, tcp_handle);
     if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return 5;
     }
@@ -6029,15 +5289,13 @@ static int64_t aic_rt_tls_accept_core(
         goto cleanup;
     }
 
-    result = aic_rt_tls_alloc_slot(ssl, ctx, fd, tcp_handle, out_tls_handle);
+    result = aic_rt_tls_adopt(ssl, ctx, net_slot, out_tls_handle);
     if (result != 0) {
         SSL_shutdown(ssl);
         SSL_free(ssl);
         SSL_CTX_free(ctx);
         goto cleanup;
     }
-
-    aic_rt_net_reset_handle_if_matches(tcp_handle, fd, AIC_RT_NET_KIND_TCP_STREAM);
 #else
     result = 5;
 #endif
@@ -6213,46 +5471,12 @@ int64_t aic_rt_tls_send(
     if (payload_len < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 5;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
-        return 5;
+    int64_t sent = 0;
+    int64_t err = aic_rt_tls_send_all(NULL, tls_handle, payload_ptr, payload_len, -1, &sent);
+    if (err == 0 && out_sent != NULL) {
+        *out_sent = sent;
     }
-#if !AIC_RT_TLS_OPENSSL
-    return 5;
-#else
-    size_t remaining = (size_t)payload_len;
-    const unsigned char* cursor = (const unsigned char*)payload_ptr;
-    size_t total = 0;
-    while (remaining > 0) {
-        size_t chunk = remaining > (size_t)INT_MAX ? (size_t)INT_MAX : remaining;
-        errno = 0;
-        int rc = SSL_write(slot->ssl, cursor, (int)chunk);
-        if (rc > 0) {
-            total += (size_t)rc;
-            cursor += (size_t)rc;
-            remaining -= (size_t)rc;
-            continue;
-        }
-        int ssl_error = SSL_get_error(slot->ssl, rc);
-        if (ssl_error == SSL_ERROR_ZERO_RETURN) {
-            return 6;
-        }
-        if (ssl_error == SSL_ERROR_SYSCALL) {
-            if (errno == 0) {
-                return 6;
-            }
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
-        }
-        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
-            continue;
-        }
-        return 7;
-    }
-    if (out_sent != NULL) {
-        *out_sent = (int64_t)total;
-    }
-    return 0;
-#endif
+    return err;
 }
 
 int64_t aic_rt_tls_send_timeout(
@@ -6271,87 +5495,13 @@ int64_t aic_rt_tls_send_timeout(
     if (payload_len < 0 || timeout_ms < 0 || (payload_len > 0 && payload_ptr == NULL)) {
         return 5;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
-        return 5;
-    }
-#if !AIC_RT_TLS_OPENSSL
-    return 5;
-#else
-    int64_t deadline_ms = -1;
-    int64_t start_ms = aic_rt_time_monotonic_ms();
-    if (start_ms >= 0) {
-        if (timeout_ms > INT64_MAX - start_ms) {
-            deadline_ms = INT64_MAX;
-        } else {
-            deadline_ms = start_ms + timeout_ms;
-        }
-    }
-
-    size_t remaining = (size_t)payload_len;
-    const unsigned char* cursor = (const unsigned char*)payload_ptr;
-    size_t total = 0;
-    while (remaining > 0) {
-        size_t chunk = remaining > (size_t)INT_MAX ? (size_t)INT_MAX : remaining;
-        errno = 0;
-        int rc = SSL_write(slot->ssl, cursor, (int)chunk);
-        if (rc > 0) {
-            total += (size_t)rc;
-            cursor += (size_t)rc;
-            remaining -= (size_t)rc;
-            continue;
-        }
-
-        int ssl_error = SSL_get_error(slot->ssl, rc);
-        if (ssl_error == SSL_ERROR_ZERO_RETURN) {
-            if (out_sent != NULL) {
-                *out_sent = (int64_t)total;
-            }
-            return 6;
-        }
-        if (ssl_error == SSL_ERROR_SYSCALL) {
-            if (out_sent != NULL) {
-                *out_sent = (int64_t)total;
-            }
-            if (errno == 0) {
-                return 6;
-            }
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
-        }
-        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
-            int64_t wait_timeout = timeout_ms;
-            if (deadline_ms >= 0) {
-                int64_t now_ms = aic_rt_time_monotonic_ms();
-                if (now_ms >= 0) {
-                    if (now_ms >= deadline_ms) {
-                        if (out_sent != NULL) {
-                            *out_sent = (int64_t)total;
-                        }
-                        return 8;
-                    }
-                    wait_timeout = deadline_ms - now_ms;
-                }
-            }
-            int want_read = ssl_error == SSL_ERROR_WANT_READ ? 1 : 0;
-            int64_t waited = aic_rt_net_wait_fd(slot->fd, want_read, wait_timeout);
-            if (waited != 0) {
-                if (out_sent != NULL) {
-                    *out_sent = (int64_t)total;
-                }
-                return aic_rt_tls_map_net_error(waited);
-            }
-            continue;
-        }
-        if (out_sent != NULL) {
-            *out_sent = (int64_t)total;
-        }
-        return 7;
-    }
+    int64_t sent = 0;
+    int64_t err =
+        aic_rt_tls_send_all(NULL, tls_handle, payload_ptr, payload_len, timeout_ms, &sent);
     if (out_sent != NULL) {
-        *out_sent = (int64_t)total;
+        *out_sent = sent;
     }
-    return 0;
-#endif
+    return err;
 }
 
 int64_t aic_rt_tls_recv(
@@ -6372,108 +5522,39 @@ int64_t aic_rt_tls_recv(
     if (max_bytes < 0 || timeout_ms < 0) {
         return 5;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
-    if (slot == NULL || slot->fd == AIC_RT_INVALID_SOCKET) {
-        return 5;
+    char* text = NULL;
+    int64_t text_len = 0;
+    int64_t err = aic_rt_tls_recv_some(NULL, tls_handle, max_bytes, timeout_ms, &text, &text_len);
+    if (out_ptr != NULL) {
+        *out_ptr = text;
+    } else {
+        free(text);
     }
-#if !AIC_RT_TLS_OPENSSL
-    return 5;
-#else
-    int64_t deadline_ms = -1;
-    if (timeout_ms > 0) {
-        int64_t now_ms = aic_rt_time_monotonic_ms();
-        if (now_ms >= 0 && now_ms <= INT64_MAX - timeout_ms) {
-            deadline_ms = now_ms + timeout_ms;
-        }
+    if (out_len != NULL) {
+        *out_len = text_len;
     }
-
-    size_t cap = (size_t)max_bytes;
-    char* buffer = (char*)malloc(cap + 1);
-    if (buffer == NULL) {
-        return 7;
-    }
-    int chunk = cap > (size_t)INT_MAX ? INT_MAX : (int)cap;
-    for (;;) {
-        int64_t wait_timeout = timeout_ms;
-        if (deadline_ms >= 0) {
-            int64_t now_ms = aic_rt_time_monotonic_ms();
-            if (now_ms >= 0) {
-                if (now_ms >= deadline_ms) {
-                    free(buffer);
-                    return 8;
-                }
-                wait_timeout = deadline_ms - now_ms;
-            }
-        }
-
-        int64_t waited = aic_rt_net_wait_fd(slot->fd, 1, wait_timeout);
-        if (waited != 0) {
-            free(buffer);
-            return aic_rt_tls_map_net_error(waited);
-        }
-
-        errno = 0;
-        int rc = SSL_read(slot->ssl, buffer, chunk);
-        if (rc > 0) {
-            buffer[(size_t)rc] = '\0';
-            if (out_ptr != NULL) {
-                *out_ptr = buffer;
-            } else {
-                free(buffer);
-            }
-            if (out_len != NULL) {
-                *out_len = (int64_t)rc;
-            }
-            return 0;
-        }
-
-        int ssl_error = SSL_get_error(slot->ssl, rc);
-        if (ssl_error == SSL_ERROR_ZERO_RETURN) {
-            free(buffer);
-            return 6;
-        }
-        if (ssl_error == SSL_ERROR_SYSCALL) {
-            free(buffer);
-            if (errno == 0) {
-                return 6;
-            }
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
-        }
-        if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE) {
-            continue;
-        }
-        free(buffer);
-        return 7;
-    }
-#endif
+    return err;
 }
 
 int64_t aic_rt_tls_close(int64_t tls_handle) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_close", 2);
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AicTlsSlot* slot = (AicTlsSlot*)aic_rt_slot_close(&aic_rt_tls_streams, tls_handle);
     if (slot == NULL) {
         return 5;
     }
-    aic_rt_socket_t fd = slot->fd;
-#if AIC_RT_TLS_OPENSSL
-    SSL* ssl = slot->ssl;
-    SSL_CTX* ctx = slot->ctx;
-#endif
-    aic_rt_tls_reset_slot(slot);
-#if AIC_RT_TLS_OPENSSL
-    if (ssl != NULL) {
-        (void)SSL_shutdown(ssl);
-        SSL_free(ssl);
+    if (!aic_rt_slot_is_shared(slot)) {
+        /* No other thread waits, so the last message to the peer may block. */
+        (void)aic_rt_net_set_nonblocking_state(slot->fd, 0);
     }
-    if (ctx != NULL) {
-        SSL_CTX_free(ctx);
+#if AIC_RT_TLS_OPENSSL
+    if (pthread_mutex_lock(&slot->mutex) == 0) {
+        (void)SSL_shutdown(slot->ssl);
+        pthread_mutex_unlock(&slot->mutex);
     }
 #endif
-    if (fd >= 0) {
-        int64_t close_rc = aic_rt_net_close_fd(fd);
-        return aic_rt_tls_map_net_error(close_rc);
-    }
-    return 0;
+    /* The other threads see the close at their next look, see
+     * aic_rt_tls_wait_ready. */
+    return aic_rt_tls_map_net_error(aic_rt_tls_stream_leave(slot));
 }
 
 static int64_t aic_rt_tls_push_string_item_slice(
@@ -6526,6 +5607,16 @@ static int64_t aic_rt_tls_push_string_item_slice(
 }
 
 #if AIC_RT_TLS_OPENSSL
+/* The caller releases the certificate. */
+static X509* aic_rt_tls_peer_certificate(AicTlsSlot* slot) {
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
+        return NULL;
+    }
+    X509* cert = SSL_get_peer_certificate(slot->ssl);
+    pthread_mutex_unlock(&slot->mutex);
+    return cert;
+}
+
 static int64_t aic_rt_tls_peer_name_copy(X509_NAME* name, char** out_ptr, int64_t* out_len) {
     if (name == NULL) {
         return 7;
@@ -6561,14 +5652,14 @@ int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
 #else
-    X509* cert = SSL_get_peer_certificate(slot->ssl);
+    X509* cert = aic_rt_tls_peer_certificate(slot);
     if (cert == NULL) {
         return 6;
     }
@@ -6587,14 +5678,14 @@ int64_t aic_rt_tls_peer_issuer(int64_t tls_handle, char** out_ptr, int64_t* out_
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
 #else
-    X509* cert = SSL_get_peer_certificate(slot->ssl);
+    X509* cert = aic_rt_tls_peer_certificate(slot);
     if (cert == NULL) {
         return 6;
     }
@@ -6613,14 +5704,14 @@ int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, i
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
 #else
-    X509* cert = SSL_get_peer_certificate(slot->ssl);
+    X509* cert = aic_rt_tls_peer_certificate(slot);
     if (cert == NULL) {
         return 6;
     }
@@ -6670,14 +5761,14 @@ int64_t aic_rt_tls_peer_san_entries(int64_t tls_handle, char** out_ptr, int64_t*
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
 #else
-    X509* cert = SSL_get_peer_certificate(slot->ssl);
+    X509* cert = aic_rt_tls_peer_certificate(slot);
     if (cert == NULL) {
         return 6;
     }
@@ -6774,14 +5865,18 @@ int64_t aic_rt_tls_version(int64_t tls_handle, int64_t* out_version) {
     if (out_version != NULL) {
         *out_version = 0;
     }
-    AicTlsSlot* slot = aic_rt_tls_get_slot(tls_handle);
+    AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
         return 5;
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
 #else
-    int version = SSL_version(slot->ssl);
+    int version = 0;
+    if (pthread_mutex_lock(&slot->mutex) == 0) {
+        version = SSL_version(slot->ssl);
+        pthread_mutex_unlock(&slot->mutex);
+    }
 #ifdef TLS1_3_VERSION
     if (version == TLS1_3_VERSION) {
         if (out_version != NULL) {
@@ -6811,39 +5906,7 @@ int64_t aic_rt_net_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-        return 6;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (op->op_kind != AIC_RT_NET_ASYNC_OP_ACCEPT && op->op_kind != AIC_RT_NET_ASYNC_OP_SEND) {
-        pthread_mutex_unlock(&op->mutex);
-        return 6;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (!op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return -1;
-    }
-
-    int64_t err = op->err_code;
-    int64_t out = op->out_int;
-    aic_rt_net_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err == 0 && out_value != NULL) {
-        *out_value = out;
-    }
-    return err;
+    return aic_rt_net_async_take_result(op_handle, 0, -1, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_net_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
@@ -6856,51 +5919,7 @@ int64_t aic_rt_net_async_poll_string_once(int64_t op_handle, char** out_ptr, int
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_net_async_op_limit) {
-        return 6;
-    }
-    AicNetAsyncOp* op = &aic_rt_net_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_net_map_errno(lock_rc);
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (op->op_kind != AIC_RT_NET_ASYNC_OP_RECV) {
-        pthread_mutex_unlock(&op->mutex);
-        return 6;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 1;
-    }
-    if (!op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return -1;
-    }
-
-    int64_t err = op->err_code;
-    char* text = op->out_string_ptr;
-    int64_t text_len = op->out_string_len;
-    op->out_string_ptr = NULL;
-    op->out_string_len = 0;
-    aic_rt_net_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err == 0) {
-        if (out_ptr != NULL) {
-            *out_ptr = text;
-        } else {
-            free(text);
-        }
-        if (out_len != NULL) {
-            *out_len = text_len;
-        }
-    } else {
-        free(text);
-    }
-    return err;
+    return aic_rt_net_async_take_result(op_handle, 1, -1, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_tls_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
@@ -6909,39 +5928,7 @@ int64_t aic_rt_tls_async_poll_int_once(int64_t op_handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
-        return 5;
-    }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->op_kind != AIC_RT_TLS_ASYNC_OP_SEND) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (!op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return -1;
-    }
-
-    int64_t err = op->err_code;
-    int64_t out = op->out_int;
-    aic_rt_tls_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err == 0 && out_value != NULL) {
-        *out_value = out;
-    }
-    return err;
+    return aic_rt_tls_async_take_result(op_handle, AIC_RT_TLS_ASYNC_OP_SEND, -1, out_value, NULL, NULL);
 }
 
 int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int64_t* out_len) {
@@ -6954,51 +5941,7 @@ int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int
     if (out_len != NULL) {
         *out_len = 0;
     }
-    if (op_handle <= 0 || op_handle > aic_rt_tls_async_op_limit) {
-        return 5;
-    }
-    AicTlsAsyncOp* op = &aic_rt_tls_async_ops[op_handle - 1];
-    int lock_rc = pthread_mutex_lock(&op->mutex);
-    if (lock_rc != 0) {
-        return 7;
-    }
-    if (!op->active) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->op_kind != AIC_RT_TLS_ASYNC_OP_RECV) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (op->claimed) {
-        pthread_mutex_unlock(&op->mutex);
-        return 5;
-    }
-    if (!op->done) {
-        pthread_mutex_unlock(&op->mutex);
-        return -1;
-    }
-
-    int64_t err = op->err_code;
-    char* text = op->out_string_ptr;
-    int64_t text_len = op->out_string_len;
-    op->out_string_ptr = NULL;
-    op->out_string_len = 0;
-    aic_rt_tls_async_reset_op(op);
-    pthread_mutex_unlock(&op->mutex);
-    if (err == 0) {
-        if (out_ptr != NULL) {
-            *out_ptr = text;
-        } else {
-            free(text);
-        }
-        if (out_len != NULL) {
-            *out_len = text_len;
-        }
-    } else {
-        free(text);
-    }
-    return err;
+    return aic_rt_tls_async_take_result(op_handle, AIC_RT_TLS_ASYNC_OP_RECV, -1, NULL, out_ptr, out_len);
 }
 
 int64_t aic_rt_async_poll_int(int64_t op_handle, int64_t* out_value) {

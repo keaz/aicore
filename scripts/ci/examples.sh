@@ -74,6 +74,7 @@ check_pass=(
   "examples/io/secure_error_contract.aic"
   "examples/io/retry_with_jitter.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/maps_in_threads.aic"
   "examples/io/connection_pool.aic"
   "examples/io/channel_slot_reuse.aic"
   "examples/io/mutex_rwlock_shared_state.aic"
@@ -400,6 +401,7 @@ run_pass=(
   "examples/io/secure_error_contract.aic"
   "examples/io/retry_with_jitter.aic"
   "examples/io/worker_pool.aic"
+  "examples/io/maps_in_threads.aic"
   "examples/io/connection_pool.aic"
   "examples/io/channel_slot_reuse.aic"
   "examples/io/mutex_rwlock_shared_state.aic"
@@ -1100,6 +1102,7 @@ if "${AIC[@]}" run "examples/io/cli_flags.aic" -- --times >"$EXAMPLE_OUT" 2>"$EX
 fi
 grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/io/worker_pool.aic" "42"
+    expect_run_value "examples/io/maps_in_threads.aic" "2042000"
     expect_run_value "examples/io/connection_pool.aic" "42"
     expect_run_value "examples/io/channel_slot_reuse.aic" "42"
     expect_run_value "examples/io/mutex_rwlock_shared_state.aic" "42"

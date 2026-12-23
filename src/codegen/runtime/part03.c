@@ -1991,17 +1991,19 @@ static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_pa
     *out_path = out;
     return 0;
 #else
-    const char* tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
+    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    if (tmp == NULL) {
+        return 4;
     }
     const char* eff = (prefix != NULL && prefix[0] != '\0') ? prefix : "aic_proc_";
     size_t needed = strlen(tmp) + 1 + strlen(eff) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
     if (tmpl == NULL) {
+        aic_rt_sys_free(tmp);
         return 4;
     }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, eff);
+    aic_rt_sys_free(tmp);
     int fd = mkstemp(tmpl);
     if (fd < 0) {
         int err = errno;
@@ -2423,38 +2425,91 @@ static int64_t aic_rt_proc_run_shell_with_options(
 #endif
 
 #ifndef _WIN32
-static int64_t aic_rt_proc_apply_env_items(const AicString* items, int64_t count) {
-    if (count <= 0) {
+/*
+ * The child of a `fork` in a program with threads may call only functions that
+ * take no lock and allocate nothing: another thread can hold the lock of
+ * `malloc` or `setenv` at the moment of the fork. The parent therefore prepares
+ * everything, and each `fork` holds `aic_rt_env_lock`. The same lock covers the
+ * creation of a pipe until it is marked close-on-exec, so no other child
+ * inherits it.
+ */
+static int aic_rt_proc_env_same_name(const char* entry, const AicString* item) {
+    const char* eq = memchr(item->ptr, '=', (size_t)item->len);
+    if (eq == NULL) {
         return 0;
     }
+    size_t bytes = (size_t)(eq - item->ptr) + 1; /* the name and the '=' */
+    return strncmp(entry, item->ptr, bytes) == 0;
+}
+
+/* The environment for a child: the present one, with `items` (NAME=VALUE) in
+ * place of variables with the same name. The caller holds `aic_rt_env_lock`
+ * until the fork, because the block points to the present environment. It is one
+ * allocation for `aic_rt_sys_free`. */
+static char** aic_rt_proc_build_env(const AicString* items, int64_t count) {
     size_t count_n = (size_t)count;
-    for (size_t i = 0; i < count_n; ++i) {
-        int64_t item_len_long = items[i].len;
-        const char* item_ptr = items[i].ptr;
-        if (item_len_long <= 0 || item_ptr == NULL) {
-            return 3;
-        }
-        size_t item_len = (size_t)item_len_long;
-        char* owned = (char*)malloc(item_len + 1);
-        if (owned == NULL) {
-            return 4;
-        }
-        memcpy(owned, item_ptr, item_len);
-        owned[item_len] = '\0';
-        char* eq = strchr(owned, '=');
-        if (eq == NULL || eq == owned) {
-            free(owned);
-            return 3;
-        }
-        *eq = '\0';
-        if (setenv(owned, eq + 1, 1) != 0) {
-            int err = errno;
-            free(owned);
-            return aic_rt_proc_map_errno(err);
-        }
-        free(owned);
+    size_t present = 0;
+    while (environ != NULL && environ[present] != NULL) {
+        present += 1;
     }
-    return 0;
+    size_t text = 0;
+    for (size_t i = 0; i < count_n; ++i) {
+        text += (size_t)items[i].len + 1;
+    }
+    char** block = (char**)aic_rt_sys_malloc((present + count_n + 1) * sizeof(char*) + text);
+    if (block == NULL) {
+        return NULL;
+    }
+    char* cursor = (char*)(block + present + count_n + 1);
+    size_t len = 0;
+    for (size_t i = 0; i < present; ++i) {
+        int replaced = 0;
+        for (size_t j = 0; j < count_n && !replaced; ++j) {
+            replaced = aic_rt_proc_env_same_name(environ[i], &items[j]);
+        }
+        if (!replaced) {
+            block[len++] = environ[i];
+        }
+    }
+    for (size_t i = 0; i < count_n; ++i) {
+        /* The last item with a name counts. */
+        int replaced = 0;
+        for (size_t j = i + 1; j < count_n && !replaced; ++j) {
+            replaced = aic_rt_proc_env_same_name(items[i].ptr, &items[j]);
+        }
+        if (!replaced) {
+            memcpy(cursor, items[i].ptr, (size_t)items[i].len);
+            cursor[items[i].len] = '\0';
+            block[len++] = cursor;
+            cursor += (size_t)items[i].len + 1;
+        }
+    }
+    block[len] = NULL;
+    return block;
+}
+
+/* Runs `command` with the shell and waits for it. `system` would do the same,
+ * but POSIX does not require it to be safe for threads, and on macOS it runs
+ * one command of the process at a time. Returns -1 with `errno` set on failure. */
+static int aic_rt_proc_shell_status(const char* command) {
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl("/bin/sh", "sh", "-c", command, (char*)NULL);
+        _exit(127);
+    }
+    int fork_errno = errno;
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
+    if (pid < 0) {
+        errno = fork_errno;
+        return -1;
+    }
+    int status = 0;
+    pid_t rc = waitpid(pid, &status, 0);
+    while (rc < 0 && errno == EINTR) {
+        rc = waitpid(pid, &status, 0);
+    }
+    return rc < 0 ? -1 : status;
 }
 
 static int64_t aic_rt_proc_wait_for_pid(
@@ -2613,34 +2668,46 @@ static int64_t aic_rt_proc_run_shell_with_options(
         return wrote;
     }
 
-    int setup_pipe[2];
-    if (pipe(setup_pipe) != 0) {
-        int err = errno;
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return aic_rt_proc_map_errno(err);
+    int setup_pipe[2] = {-1, -1};
+    pid_t pid = -1;
+    int start_errno = 0;
+    char** child_env = NULL;
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    if (env_count > 0) {
+        child_env = aic_rt_proc_build_env(env_items, env_count);
     }
-    int flags = fcntl(setup_pipe[1], F_GETFD);
-    if (flags >= 0) {
-        (void)fcntl(setup_pipe[1], F_SETFD, flags | FD_CLOEXEC);
+    if (env_count > 0 && child_env == NULL) {
+        start_errno = ENOMEM;
+    } else if (pipe(setup_pipe) != 0) {
+        start_errno = errno;
+    } else {
+        for (int i = 0; i < 2; ++i) {
+            int flags = fcntl(setup_pipe[i], F_GETFD);
+            if (flags >= 0) {
+                (void)fcntl(setup_pipe[i], F_SETFD, flags | FD_CLOEXEC);
+            }
+        }
+        pid = fork();
+        if (pid < 0) {
+            start_errno = errno;
+        }
     }
-
-    pid_t pid = fork();
+    if (pid != 0) {
+        (void)pthread_mutex_unlock(&aic_rt_env_lock);
+        aic_rt_sys_free(child_env);
+    }
     if (pid < 0) {
-        int err = errno;
-        close(setup_pipe[0]);
-        close(setup_pipe[1]);
+        if (setup_pipe[0] >= 0) {
+            close(setup_pipe[0]);
+            close(setup_pipe[1]);
+        }
         remove(stdout_path);
         remove(stderr_path);
         remove(stdin_path);
         free(stdout_path);
         free(stderr_path);
         free(stdin_path);
-        return aic_rt_proc_map_errno(err);
+        return aic_rt_proc_map_errno(start_errno);
     }
     if (pid == 0) {
         close(setup_pipe[0]);
@@ -2685,13 +2752,9 @@ static int64_t aic_rt_proc_run_shell_with_options(
             _exit(126);
         }
 
-        int64_t env_applied = aic_rt_proc_apply_env_items(env_items, env_count);
-        if (env_applied != 0) {
-            int mapped = (int)(-env_applied);
-            (void)write(setup_pipe[1], &mapped, sizeof(mapped));
-            _exit(126);
+        if (child_env != NULL) {
+            environ = child_env;
         }
-
         execl("/bin/sh", "sh", "-c", command, (char*)NULL);
         int child_err = errno;
         (void)write(setup_pipe[1], &child_err, sizeof(child_err));
@@ -2701,6 +2764,9 @@ static int64_t aic_rt_proc_run_shell_with_options(
     close(setup_pipe[1]);
     int setup_result = 0;
     ssize_t setup_n = read(setup_pipe[0], &setup_result, sizeof(setup_result));
+    while (setup_n < 0 && errno == EINTR) {
+        setup_n = read(setup_pipe[0], &setup_result, sizeof(setup_result));
+    }
     close(setup_pipe[0]);
     if (setup_n < 0) {
         int err = errno;
@@ -2721,9 +2787,6 @@ static int64_t aic_rt_proc_run_shell_with_options(
         free(stdout_path);
         free(stderr_path);
         free(stdin_path);
-        if (setup_result < 0) {
-            return (int64_t)(-setup_result);
-        }
         return aic_rt_proc_map_errno(setup_result);
     }
 
@@ -2842,10 +2905,14 @@ static int64_t aic_rt_proc_run_shell(
         stderr_path
     );
 
+#ifdef _WIN32
     int rc = system(wrapped);
+#else
+    int rc = aic_rt_proc_shell_status(wrapped);
+#endif
+    int err = errno;
     free(wrapped);
     if (rc == -1) {
-        int err = errno;
         remove(stdout_path);
         remove(stderr_path);
         free(stdout_path);
@@ -2890,22 +2957,21 @@ static int64_t aic_rt_proc_run_shell(
 }
 
 #define AIC_RT_PROC_TABLE_CAP 64
+
+/* A child process. Threads that wait for it hold no lock. The process is reaped
+ * by the last thread that leaves the closed slot, so its id cannot belong to
+ * another process while a thread uses it. */
 typedef struct {
-    int active;
+    AicSlotHeader header;
 #ifdef _WIN32
-    int64_t pid;
     HANDLE process;
 #else
     pid_t pid;
 #endif
 } AicProcSlot;
-static AicProcSlot aic_rt_proc_table[AIC_RT_PROC_TABLE_CAP];
+static AicSlotTable aic_rt_procs = AIC_RT_ID_TABLE_INIT(AicProcSlot);
 static int64_t aic_rt_proc_table_limit = AIC_RT_PROC_TABLE_CAP;
-#ifdef _WIN32
-static volatile LONG aic_rt_proc_limits_initialized = 0;
-#else
 static pthread_once_t aic_rt_proc_limits_once = PTHREAD_ONCE_INIT;
-#endif
 
 static void aic_rt_proc_limits_init(void) {
     aic_rt_proc_table_limit = aic_rt_env_parse_bounded_long(
@@ -2917,14 +2983,42 @@ static void aic_rt_proc_limits_init(void) {
 }
 
 static void aic_rt_proc_limits_ensure(void) {
-#ifdef _WIN32
-    if (InterlockedCompareExchange(&aic_rt_proc_limits_initialized, 1, 0) == 0) {
-        aic_rt_proc_limits_init();
-    }
-#else
     (void)pthread_once(&aic_rt_proc_limits_once, aic_rt_proc_limits_init);
-#endif
 }
+
+static AicProcSlot* aic_rt_proc_enter(int64_t id) {
+    return (AicProcSlot*)aic_rt_slot_enter(&aic_rt_procs, aic_rt_handle_of_id(id));
+}
+
+static void aic_rt_proc_leave(AicProcSlot* slot) {
+    if (!aic_rt_slot_leave(slot)) {
+        return;
+    }
+    /* The handle is closed only after the process ended, so this does not wait. */
+#ifdef _WIN32
+    CloseHandle(slot->process);
+    slot->process = NULL;
+#else
+    while (waitpid(slot->pid, NULL, 0) < 0 && errno == EINTR) {
+    }
+    slot->pid = 0;
+#endif
+    aic_rt_slot_put(&aic_rt_procs, slot);
+}
+
+#ifndef _WIN32
+/* Waits for the end of the process and leaves it to `aic_rt_proc_leave` to reap
+ * it. Returns 0 with `si_pid` 0 in `out_info` when WNOHANG is set and the
+ * process still runs, and an `errno` on failure. */
+static int aic_rt_proc_wait_exit(pid_t pid, int options, siginfo_t* out_info) {
+    int rc = 0;
+    do {
+        memset(out_info, 0, sizeof(*out_info));
+        rc = waitid(P_PID, (id_t)pid, out_info, WEXITED | WNOWAIT | options);
+    } while (rc != 0 && errno == EINTR);
+    return rc == 0 ? 0 : errno;
+}
+#endif
 
 int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t command_cap, int64_t* out_handle) {
     (void)command_cap;
@@ -2937,12 +3031,19 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
         free(command);
         return 3;
     }
-#ifdef _WIN32
     aic_rt_proc_limits_ensure();
+    AicProcSlot* slot =
+        (AicProcSlot*)aic_rt_slot_take(&aic_rt_procs, aic_rt_proc_table_limit);
+    if (slot == NULL) {
+        free(command);
+        return 4;
+    }
+#ifdef _WIN32
     size_t wrapped_n = strlen(command) + 12;
     char* wrapped = (char*)malloc(wrapped_n);
     if (wrapped == NULL) {
         free(command);
+        aic_rt_slot_put(&aic_rt_procs, slot);
         return 4;
     }
     snprintf(wrapped, wrapped_n, "cmd.exe /C %s", command);
@@ -2964,66 +3065,36 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
         &startup,
         &process_info
     );
+    DWORD create_error = created ? 0 : GetLastError();
     free(wrapped);
     free(command);
     if (!created) {
-        return aic_rt_proc_map_win_error(GetLastError());
+        aic_rt_slot_put(&aic_rt_procs, slot);
+        return aic_rt_proc_map_win_error(create_error);
     }
     CloseHandle(process_info.hThread);
-
-    int64_t slot = -1;
-    for (int64_t i = 0; i < aic_rt_proc_table_limit; ++i) {
-        if (!aic_rt_proc_table[i].active) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot < 0) {
-        (void)TerminateProcess(process_info.hProcess, 1);
-        (void)WaitForSingleObject(process_info.hProcess, INFINITE);
-        CloseHandle(process_info.hProcess);
-        return 4;
-    }
-    aic_rt_proc_table[slot].active = 1;
-    aic_rt_proc_table[slot].pid = (int64_t)process_info.dwProcessId;
-    aic_rt_proc_table[slot].process = process_info.hProcess;
-    if (out_handle != NULL) {
-        *out_handle = slot + 1;
-    }
-    return 0;
+    slot->process = process_info.hProcess;
 #else
-    aic_rt_proc_limits_ensure();
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
     pid_t pid = fork();
-    if (pid < 0) {
-        int64_t mapped = aic_rt_proc_map_errno(errno);
-        free(command);
-        return mapped;
-    }
     if (pid == 0) {
         execl("/bin/sh", "sh", "-c", command, (char*)NULL);
         _exit(127);
     }
+    int fork_errno = errno;
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
     free(command);
-
-    int64_t slot = -1;
-    for (int64_t i = 0; i < aic_rt_proc_table_limit; ++i) {
-        if (!aic_rt_proc_table[i].active) {
-            slot = i;
-            break;
-        }
+    if (pid < 0) {
+        aic_rt_slot_put(&aic_rt_procs, slot);
+        return aic_rt_proc_map_errno(fork_errno);
     }
-    if (slot < 0) {
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-        return 4;
-    }
-    aic_rt_proc_table[slot].active = 1;
-    aic_rt_proc_table[slot].pid = pid;
+    slot->pid = pid;
+#endif
+    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
     if (out_handle != NULL) {
-        *out_handle = slot + 1;
+        *out_handle = handle;
     }
     return 0;
-#endif
 }
 
 int64_t aic_rt_proc_wait(int64_t handle, int64_t* out_status) {
@@ -3031,49 +3102,40 @@ int64_t aic_rt_proc_wait(int64_t handle, int64_t* out_status) {
     if (out_status != NULL) {
         *out_status = 0;
     }
+    AicProcSlot* slot = aic_rt_proc_enter(handle);
+    if (slot == NULL) {
+        return 5;
+    }
+    int64_t result = 0;
+    int64_t status = 0;
 #ifdef _WIN32
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
-    }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    DWORD wait_rc = WaitForSingleObject(aic_rt_proc_table[slot].process, INFINITE);
-    if (wait_rc == WAIT_FAILED) {
-        return aic_rt_proc_map_win_error(GetLastError());
-    }
     DWORD exit_code = 0;
-    if (!GetExitCodeProcess(aic_rt_proc_table[slot].process, &exit_code)) {
-        return aic_rt_proc_map_win_error(GetLastError());
+    if (WaitForSingleObject(slot->process, INFINITE) == WAIT_FAILED ||
+        !GetExitCodeProcess(slot->process, &exit_code)) {
+        result = aic_rt_proc_map_win_error(GetLastError());
     }
-    CloseHandle(aic_rt_proc_table[slot].process);
-    memset(&aic_rt_proc_table[slot], 0, sizeof(AicProcSlot));
-    if (out_status != NULL) {
-        *out_status = (int64_t)exit_code;
-    }
-    return 0;
+    status = (int64_t)exit_code;
 #else
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
+    siginfo_t info;
+    int err = aic_rt_proc_wait_exit(slot->pid, 0, &info);
+    if (err != 0) {
+        result = aic_rt_proc_map_errno(err);
+    } else if (info.si_code == CLD_EXITED) {
+        status = (int64_t)(info.si_status & 0xff);
+    } else {
+        status = 128 + (int64_t)info.si_status;
     }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    int status = 0;
-    pid_t rc = waitpid(aic_rt_proc_table[slot].pid, &status, 0);
-    if (rc < 0) {
-        return aic_rt_proc_map_errno(errno);
-    }
-    aic_rt_proc_table[slot].active = 0;
-    if (out_status != NULL) {
-        *out_status = aic_rt_proc_decode_wait_status(status);
-    }
-    return 0;
 #endif
+    if (result == 0) {
+        if (!aic_rt_slot_end(slot)) {
+            /* Another thread waited for the process too and was first. */
+            result = 5;
+        } else if (out_status != NULL) {
+            *out_status = status;
+        }
+    }
+    aic_rt_proc_leave(slot);
+    return result;
 }
 
 int64_t aic_rt_proc_is_running(int64_t handle, int64_t* out_running) {
@@ -3081,73 +3143,36 @@ int64_t aic_rt_proc_is_running(int64_t handle, int64_t* out_running) {
     if (out_running != NULL) {
         *out_running = 0;
     }
+    AicProcSlot* slot = aic_rt_proc_enter(handle);
+    if (slot == NULL) {
+        return 5;
+    }
+    int64_t result = 0;
+    int running = 0;
 #ifdef _WIN32
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
-    }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    DWORD wait_rc = WaitForSingleObject(aic_rt_proc_table[slot].process, 0);
+    DWORD wait_rc = WaitForSingleObject(slot->process, 0);
     if (wait_rc == WAIT_TIMEOUT) {
-        if (out_running != NULL) {
-            *out_running = 1;
-        }
-        return 0;
+        running = 1;
+    } else if (wait_rc != WAIT_OBJECT_0) {
+        result = aic_rt_proc_map_win_error(GetLastError());
     }
-    if (wait_rc == WAIT_OBJECT_0) {
-        CloseHandle(aic_rt_proc_table[slot].process);
-        memset(&aic_rt_proc_table[slot], 0, sizeof(AicProcSlot));
-        if (out_running != NULL) {
-            *out_running = 0;
-        }
-        return 0;
-    }
-    DWORD err = GetLastError();
-    if (err == ERROR_INVALID_HANDLE) {
-        memset(&aic_rt_proc_table[slot], 0, sizeof(AicProcSlot));
-        return 5;
-    }
-    return aic_rt_proc_map_win_error(err);
 #else
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
+    siginfo_t info;
+    int err = aic_rt_proc_wait_exit(slot->pid, WNOHANG, &info);
+    if (err == 0) {
+        running = info.si_pid == 0;
+    } else if (err != ECHILD && err != ESRCH) {
+        result = aic_rt_proc_map_errno(err);
     }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    int status = 0;
-    pid_t rc = waitpid(aic_rt_proc_table[slot].pid, &status, WNOHANG);
-    if (rc == 0) {
-        if (out_running != NULL) {
-            *out_running = 1;
-        }
-        return 0;
-    }
-    if (rc == aic_rt_proc_table[slot].pid) {
-        aic_rt_proc_table[slot].active = 0;
-        if (out_running != NULL) {
-            *out_running = 0;
-        }
-        return 0;
-    }
-    if (errno == ECHILD
-#ifdef ESRCH
-        || errno == ESRCH
 #endif
-    ) {
-        aic_rt_proc_table[slot].active = 0;
-        if (out_running != NULL) {
-            *out_running = 0;
-        }
-        return 0;
+    if (result == 0 && !running) {
+        (void)aic_rt_slot_end(slot);
     }
-    return aic_rt_proc_map_errno(errno);
-#endif
+    aic_rt_proc_leave(slot);
+    if (result == 0 && running && out_running != NULL) {
+        *out_running = 1;
+    }
+    return result;
 }
 
 int64_t aic_rt_proc_current_pid(int64_t* out_pid) {
@@ -3169,44 +3194,34 @@ int64_t aic_rt_proc_current_pid(int64_t* out_pid) {
 
 int64_t aic_rt_proc_kill(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_PROC("kill", 2);
+    AicProcSlot* slot = aic_rt_proc_enter(handle);
+    if (slot == NULL) {
+        return 5;
+    }
+    int64_t result = 0;
 #ifdef _WIN32
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
-    }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    if (!TerminateProcess(aic_rt_proc_table[slot].process, 143)) {
+    if (!TerminateProcess(slot->process, 143)) {
         DWORD err = GetLastError();
         if (err != ERROR_ACCESS_DENIED) {
-            return aic_rt_proc_map_win_error(err);
+            result = aic_rt_proc_map_win_error(err);
         }
     }
-    DWORD wait_rc = WaitForSingleObject(aic_rt_proc_table[slot].process, INFINITE);
-    if (wait_rc == WAIT_FAILED) {
-        return aic_rt_proc_map_win_error(GetLastError());
+    if (result == 0 && WaitForSingleObject(slot->process, INFINITE) == WAIT_FAILED) {
+        result = aic_rt_proc_map_win_error(GetLastError());
     }
-    CloseHandle(aic_rt_proc_table[slot].process);
-    memset(&aic_rt_proc_table[slot], 0, sizeof(AicProcSlot));
-    return 0;
 #else
-    aic_rt_proc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_proc_table_limit) {
-        return 5;
+    if (kill(slot->pid, SIGTERM) != 0) {
+        result = aic_rt_proc_map_errno(errno);
+    } else {
+        siginfo_t info;
+        (void)aic_rt_proc_wait_exit(slot->pid, 0, &info);
     }
-    int64_t slot = handle - 1;
-    if (!aic_rt_proc_table[slot].active) {
-        return 5;
-    }
-    if (kill(aic_rt_proc_table[slot].pid, SIGTERM) != 0) {
-        return aic_rt_proc_map_errno(errno);
-    }
-    waitpid(aic_rt_proc_table[slot].pid, NULL, 0);
-    aic_rt_proc_table[slot].active = 0;
-    return 0;
 #endif
+    if (result == 0) {
+        (void)aic_rt_slot_end(slot);
+    }
+    aic_rt_proc_leave(slot);
+    return result;
 }
 
 int64_t aic_rt_proc_run(
@@ -3478,7 +3493,7 @@ int64_t aic_rt_proc_pipe_chain(
 typedef int64_t (*AicConcEntryFn)(void*);
 
 typedef struct {
-    int active;
+    AicSlotHeader header;
     int finished;
     int cancelled;
     int panic;
@@ -3522,7 +3537,7 @@ typedef struct {
 } AicConcChannelSlot;
 
 typedef struct {
-    int active;
+    AicSlotHeader header;
     int closed;
     int locked;
     int detached; /* see aic_rt_handle_detach */
@@ -3532,7 +3547,7 @@ typedef struct {
 } AicConcMutexSlot;
 
 typedef struct {
-    int active;
+    AicSlotHeader header;
     int closed;
     int write_locked;
     int detached; /* see aic_rt_handle_detach */
@@ -3551,31 +3566,30 @@ typedef struct {
  * aic_rt_box_alloc) that owns a deep copy of the value; for the text of a mutex
  * or a byte channel it holds the bytes. aic_rt_box_release frees both. */
 typedef struct {
-    int active;
+    AicSlotHeader header;
     char* ptr;
     int64_t len;
 } AicConcPayloadSlot;
 
 typedef struct {
-    int active;
-    uint32_t use; /* see aic_rt_handle_make */
-    _Atomic int64_t ref_count;
+    AicSlotHeader header;
+    int64_t ref_count;
     char* payload_ptr;
     int64_t payload_len;
 } AicConcArcSlot;
 
 typedef struct {
-    atomic_int active;
+    AicSlotHeader header;
     _Atomic int64_t value;
 } AicConcAtomicIntSlot;
 
 typedef struct {
-    atomic_int active;
+    AicSlotHeader header;
     atomic_int value;
 } AicConcAtomicBoolSlot;
 
 typedef struct {
-    atomic_int active;
+    AicSlotHeader header;
     int64_t value_size;
     AicConcEntryFn init_fn;
     void* init_env;
@@ -3587,22 +3601,23 @@ typedef struct {
     void* block;
 } AicConcThreadLocalValue;
 
-static AicConcTaskSlot aic_rt_conc_tasks[AIC_RT_CONC_TASK_CAP];
+/* The threads that use a task, an atomic or a thread-local enter its slot. The
+ * slot of a payload or an `Arc` is locked for each use. Mutexes, reader-writer
+ * locks and thread-locals keep their slot until the program ends. */
+static AicSlotTable aic_rt_conc_tasks = AIC_RT_ID_TABLE_INIT(AicConcTaskSlot);
 static AicConcChannelSlot aic_rt_conc_channels[AIC_RT_CONC_CHANNEL_CAP];
-static AicConcMutexSlot aic_rt_conc_mutexes[AIC_RT_CONC_MUTEX_CAP];
-static AicConcRwLockSlot aic_rt_conc_rwlocks[AIC_RT_CONC_RWLOCK_CAP];
+static AicSlotTable aic_rt_conc_mutexes = AIC_RT_SLOT_TABLE_INIT(AicConcMutexSlot);
+static AicSlotTable aic_rt_conc_rwlocks = AIC_RT_SLOT_TABLE_INIT(AicConcRwLockSlot);
 static AicConcScopeSlot aic_rt_conc_scopes[AIC_RT_CONC_SCOPE_CAP];
-static AicConcPayloadSlot aic_rt_conc_payloads[AIC_RT_CONC_PAYLOAD_CAP];
-static AicConcArcSlot aic_rt_conc_arcs[AIC_RT_CONC_ARC_CAP];
-static AicConcAtomicIntSlot aic_rt_conc_atomic_ints[AIC_RT_CONC_ATOMIC_INT_CAP];
-static AicConcAtomicBoolSlot aic_rt_conc_atomic_bools[AIC_RT_CONC_ATOMIC_BOOL_CAP];
-static AicConcThreadLocalSlot aic_rt_conc_tls[AIC_RT_CONC_TL_CAP];
+static AicSlotTable aic_rt_conc_payloads = AIC_RT_ID_TABLE_INIT(AicConcPayloadSlot);
+static AicSlotTable aic_rt_conc_arcs = AIC_RT_ID_TABLE_INIT(AicConcArcSlot);
+static AicSlotTable aic_rt_conc_atomic_ints = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicIntSlot);
+static AicSlotTable aic_rt_conc_atomic_bools = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicBoolSlot);
+static AicSlotTable aic_rt_conc_tls = AIC_RT_SLOT_TABLE_INIT(AicConcThreadLocalSlot);
 static pthread_mutex_t aic_rt_conc_channel_table_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t aic_rt_conc_channel_table_once = PTHREAD_ONCE_INIT;
 static int64_t aic_rt_conc_channel_next = 0;
 static pthread_mutex_t aic_rt_conc_scope_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t aic_rt_conc_payload_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t aic_rt_conc_arc_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int64_t aic_rt_conc_task_limit = AIC_RT_CONC_TASK_CAP;
 static int64_t aic_rt_conc_channel_limit = AIC_RT_CONC_CHANNEL_CAP;
 static int64_t aic_rt_conc_mutex_limit = AIC_RT_CONC_MUTEX_CAP;
@@ -3641,16 +3656,28 @@ static void aic_rt_conc_limits_ensure(void) {
     (void)pthread_once(&aic_rt_conc_limits_once, aic_rt_conc_limits_init);
 }
 
-static int aic_rt_conc_task_is_fs_async(const AicConcTaskSlot* slot) {
-    return slot != NULL
-        && slot->active
-        && strncmp(slot->thread_name, "fs.", 3) == 0;
+/* The last thread that leaves a joined task releases its slot. */
+static void aic_rt_conc_task_leave(AicConcTaskSlot** slot) {
+    if (*slot != NULL && aic_rt_slot_leave(*slot)) {
+        pthread_cond_destroy(&(*slot)->cond);
+        pthread_mutex_destroy(&(*slot)->mutex);
+        aic_rt_slot_put(&aic_rt_conc_tasks, *slot);
+    }
+    *slot = NULL;
 }
+
+/* Declares `slot` as the entered task of `handle` until the end of the scope,
+ * or NULL when it was joined already. */
+#define AIC_RT_USE_TASK(slot, handle) \
+    AicConcTaskSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_task_leave) = \
+        (AicConcTaskSlot*)aic_rt_slot_enter(&aic_rt_conc_tasks, aic_rt_handle_of_id(handle))
 
 static int64_t aic_rt_fs_async_active_count(void) {
     int64_t active = 0;
-    for (int64_t i = 0; i < aic_rt_conc_task_limit; ++i) {
-        if (aic_rt_conc_task_is_fs_async(&aic_rt_conc_tasks[i])) {
+    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
+    for (int64_t i = 0; i < len; ++i) {
+        AIC_RT_USE_TASK(slot, aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i)));
+        if (slot != NULL && strncmp(slot->thread_name, "fs.", 3) == 0) {
             active += 1;
         }
     }
@@ -3789,18 +3816,6 @@ static int aic_rt_conc_scope_is_active(int64_t scope_id) {
     return active;
 }
 
-static AicConcTaskSlot* aic_rt_conc_get_task(int64_t handle) {
-    aic_rt_conc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_conc_task_limit) {
-        return NULL;
-    }
-    AicConcTaskSlot* slot = &aic_rt_conc_tasks[handle - 1];
-    if (!slot->active) {
-        return NULL;
-    }
-    return slot;
-}
-
 #define AIC_RT_CONC_CHANNEL_LIVE 0
 #define AIC_RT_CONC_CHANNEL_RETIRED 1
 #define AIC_RT_CONC_CHANNEL_MISSING 2
@@ -3913,60 +3928,35 @@ static int aic_rt_conc_channel_wait(
 }
 
 static AicConcMutexSlot* aic_rt_conc_get_mutex(int64_t handle) {
-    aic_rt_conc_limits_ensure();
-    if (handle <= 0 || handle > aic_rt_conc_mutex_limit) {
-        return NULL;
-    }
-    AicConcMutexSlot* slot = &aic_rt_conc_mutexes[handle - 1];
-    if (!slot->active) {
-        return NULL;
-    }
-    return slot;
+    return (AicConcMutexSlot*)aic_rt_slot_get(&aic_rt_conc_mutexes, handle);
 }
 
 static AicConcRwLockSlot* aic_rt_conc_get_rwlock(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_RWLOCK_CAP) {
-        return NULL;
-    }
-    AicConcRwLockSlot* slot = &aic_rt_conc_rwlocks[handle - 1];
-    if (!slot->active) {
-        return NULL;
-    }
-    return slot;
-}
-
-static AicConcAtomicIntSlot* aic_rt_conc_get_atomic_int(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_ATOMIC_INT_CAP) {
-        return NULL;
-    }
-    AicConcAtomicIntSlot* slot = &aic_rt_conc_atomic_ints[handle - 1];
-    if (!atomic_load_explicit(&slot->active, memory_order_seq_cst)) {
-        return NULL;
-    }
-    return slot;
-}
-
-static AicConcAtomicBoolSlot* aic_rt_conc_get_atomic_bool(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_ATOMIC_BOOL_CAP) {
-        return NULL;
-    }
-    AicConcAtomicBoolSlot* slot = &aic_rt_conc_atomic_bools[handle - 1];
-    if (!atomic_load_explicit(&slot->active, memory_order_seq_cst)) {
-        return NULL;
-    }
-    return slot;
+    return (AicConcRwLockSlot*)aic_rt_slot_get(&aic_rt_conc_rwlocks, handle);
 }
 
 static AicConcThreadLocalSlot* aic_rt_conc_get_tl(int64_t handle) {
-    if (handle <= 0 || handle > AIC_RT_CONC_TL_CAP) {
-        return NULL;
-    }
-    AicConcThreadLocalSlot* slot = &aic_rt_conc_tls[handle - 1];
-    if (!atomic_load_explicit(&slot->active, memory_order_seq_cst)) {
-        return NULL;
-    }
-    return slot;
+    return (AicConcThreadLocalSlot*)aic_rt_slot_get(&aic_rt_conc_tls, handle);
 }
+
+static void aic_rt_conc_atomic_int_leave(AicConcAtomicIntSlot** slot) {
+    if (*slot != NULL && aic_rt_slot_leave(*slot)) {
+        aic_rt_slot_put(&aic_rt_conc_atomic_ints, *slot);
+    }
+}
+
+static void aic_rt_conc_atomic_bool_leave(AicConcAtomicBoolSlot** slot) {
+    if (*slot != NULL && aic_rt_slot_leave(*slot)) {
+        aic_rt_slot_put(&aic_rt_conc_atomic_bools, *slot);
+    }
+}
+
+#define AIC_RT_USE_ATOMIC_INT(slot, handle) \
+    AicConcAtomicIntSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_atomic_int_leave) = \
+        (AicConcAtomicIntSlot*)aic_rt_slot_enter(&aic_rt_conc_atomic_ints, handle)
+#define AIC_RT_USE_ATOMIC_BOOL(slot, handle) \
+    AicConcAtomicBoolSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_atomic_bool_leave) = \
+        (AicConcAtomicBoolSlot*)aic_rt_slot_enter(&aic_rt_conc_atomic_bools, handle)
 
 static void aic_rt_conc_tl_value_destroy(void* raw_value) {
     AicConcThreadLocalValue* value = (AicConcThreadLocalValue*)raw_value;
@@ -3976,6 +3966,9 @@ static void aic_rt_conc_tl_value_destroy(void* raw_value) {
     aic_rt_box_release(value->block);
     value->block = NULL;
     free(value);
+    /* At the end of a thread this runs after `aic_rt_conc_task_main`, and a
+     * `drop` method can have opened a map again. */
+    aic_rt_slots_thread_ends();
 }
 
 /* Takes ownership of `block`. */
@@ -4033,52 +4026,43 @@ static void* aic_rt_conc_block_clone(const void* block, int64_t len) {
     return copy != NULL ? copy : (void*)aic_rt_string_clone((const char*)block, len);
 }
 
+/* Takes over the counted block `block`, or releases it when the table is full. */
+int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_payload_id) {
+    if (out_payload_id != NULL) {
+        *out_payload_id = 0;
+    }
+    if (block == NULL) {
+        return 7;
+    }
+    AicConcPayloadSlot* slot =
+        (AicConcPayloadSlot*)aic_rt_slot_take(&aic_rt_conc_payloads, AIC_RT_CONC_PAYLOAD_CAP);
+    if (slot == NULL) {
+        aic_rt_box_release(block);
+        return 7;
+    }
+    slot->ptr = (char*)block;
+    slot->len = len;
+    int64_t payload_id = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (out_payload_id != NULL) {
+        *out_payload_id = payload_id;
+    }
+    return 0;
+}
+
 static int64_t aic_rt_conc_payload_clone_internal(int64_t payload_id, int64_t* out_payload_id) {
     if (out_payload_id != NULL) {
         *out_payload_id = 0;
     }
-    if (payload_id <= 0 || payload_id > AIC_RT_CONC_PAYLOAD_CAP) {
+    AicConcPayloadSlot* src =
+        (AicConcPayloadSlot*)
+            aic_rt_slot_lock(&aic_rt_conc_payloads, aic_rt_handle_of_id(payload_id));
+    if (src == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_payload_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-
-    AicConcPayloadSlot* src = &aic_rt_conc_payloads[payload_id - 1];
-    if (!src->active || src->ptr == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 1;
-    }
-
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < AIC_RT_CONC_PAYLOAD_CAP; ++i) {
-        if (!aic_rt_conc_payloads[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 7;
-    }
-
-    char* copy = (char*)aic_rt_conc_block_clone(src->ptr, src->len);
-    if (copy == NULL) {
-        pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-        return 7;
-    }
-
-    aic_rt_conc_payloads[slot_index].active = 1;
-    aic_rt_conc_payloads[slot_index].ptr = copy;
-    aic_rt_conc_payloads[slot_index].len = src->len;
-    if (out_payload_id != NULL) {
-        *out_payload_id = slot_index + 1;
-    }
-
-    pthread_mutex_unlock(&aic_rt_conc_payload_mutex);
-    return 0;
+    int64_t len = src->len;
+    void* copy = aic_rt_conc_block_clone(src->ptr, len);
+    aic_rt_slot_unlock(src);
+    return aic_rt_conc_payload_store_block(copy, len, out_payload_id);
 }
 
 static void aic_rt_conc_task_set_name(
@@ -4112,18 +4096,7 @@ static void aic_rt_conc_set_thread_name(const char* name) {
 #endif
 }
 
-static void* aic_rt_conc_task_main(void* raw_slot) {
-    int64_t slot_index = -1;
-    if (raw_slot != NULL) {
-        slot_index = *(int64_t*)raw_slot;
-    }
-    free(raw_slot);
-    aic_rt_conc_limits_ensure();
-    if (slot_index < 0 || slot_index >= aic_rt_conc_task_limit) {
-        return NULL;
-    }
-    AicConcTaskSlot* slot = &aic_rt_conc_tasks[slot_index];
-    aic_rt_conc_set_thread_name(slot->thread_name);
+static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
     if (slot->mode == 1) {
         pthread_mutex_lock(&slot->mutex);
         if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
@@ -4134,7 +4107,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
             pthread_cond_broadcast(&slot->cond);
             pthread_mutex_unlock(&slot->mutex);
             aic_rt_box_release(entry_env);
-            return NULL;
+            return;
         }
         AicConcEntryFn entry_fn = slot->entry_fn;
         void* entry_env = slot->entry_env;
@@ -4148,22 +4121,25 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
             slot->finished = 1;
             pthread_cond_broadcast(&slot->cond);
             pthread_mutex_unlock(&slot->mutex);
-            return NULL;
+            return;
         }
 
         int64_t result = entry_fn(entry_env);
         aic_rt_box_release(entry_env);
+        void* unused = NULL;
         pthread_mutex_lock(&slot->mutex);
         if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
             slot->cancelled = 1;
-            aic_rt_box_release((void*)(intptr_t)result);
+            unused = (void*)(intptr_t)result;
         } else {
             slot->result = result;
         }
         slot->finished = 1;
         pthread_cond_broadcast(&slot->cond);
         pthread_mutex_unlock(&slot->mutex);
-        return NULL;
+        /* This can run a `drop` method, which must not wait for this lock. */
+        aic_rt_box_release(unused);
+        return;
     }
 
     int64_t remaining = slot->delay_ms;
@@ -4181,7 +4157,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
             slot->finished = 1;
             pthread_cond_broadcast(&slot->cond);
             pthread_mutex_unlock(&slot->mutex);
-            return NULL;
+            return;
         }
     }
 
@@ -4191,7 +4167,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
         slot->finished = 1;
         pthread_cond_broadcast(&slot->cond);
         pthread_mutex_unlock(&slot->mutex);
-        return NULL;
+        return;
     }
     if (slot->input_value < 0) {
         slot->panic = 1;
@@ -4201,11 +4177,65 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
     slot->finished = 1;
     pthread_cond_broadcast(&slot->cond);
     pthread_mutex_unlock(&slot->mutex);
+}
+
+/* The slot stays in use until a join has seen the thread end. */
+static void* aic_rt_conc_task_main(void* raw_slot) {
+    AicConcTaskSlot* slot = (AicConcTaskSlot*)raw_slot;
+    aic_rt_conc_set_thread_name(slot->thread_name);
+    aic_rt_conc_task_run(slot);
+    aic_rt_slots_thread_ends();
     return NULL;
 }
 
-static int64_t aic_rt_conc_spawn_with_scope(int64_t value, int64_t delay_ms, int64_t scope_id, int64_t* out_handle) {
+/* Takes a slot for a task that is not started yet. */
+static AicConcTaskSlot* aic_rt_conc_task_take(int mode, int64_t scope_id) {
     aic_rt_conc_limits_ensure();
+    AicConcTaskSlot* slot =
+        (AicConcTaskSlot*)aic_rt_slot_take(&aic_rt_conc_tasks, aic_rt_conc_task_limit);
+    if (slot == NULL) {
+        return NULL;
+    }
+    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
+        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
+        return NULL;
+    }
+    if (pthread_cond_init(&slot->cond, NULL) != 0) {
+        pthread_mutex_destroy(&slot->mutex);
+        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
+        return NULL;
+    }
+    slot->finished = 0;
+    slot->cancelled = 0;
+    slot->panic = 0;
+    slot->mode = mode;
+    slot->scope_id = scope_id;
+    slot->input_value = 0;
+    slot->delay_ms = 0;
+    slot->result = 0;
+    slot->entry_fn = NULL;
+    slot->entry_env = NULL;
+    slot->thread_name[0] = '\0';
+    return slot;
+}
+
+/* Starts the thread and only then opens the handle, so nobody can join a task
+ * whose `thread` is not set. */
+static int64_t aic_rt_conc_task_start(AicConcTaskSlot* slot, int64_t* out_handle) {
+    if (pthread_create(&slot->thread, NULL, aic_rt_conc_task_main, slot) != 0) {
+        pthread_cond_destroy(&slot->cond);
+        pthread_mutex_destroy(&slot->mutex);
+        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
+        return 7;
+    }
+    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
+}
+
+static int64_t aic_rt_conc_spawn_with_scope(int64_t value, int64_t delay_ms, int64_t scope_id, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
@@ -4215,53 +4245,13 @@ static int64_t aic_rt_conc_spawn_with_scope(int64_t value, int64_t delay_ms, int
     if (scope_id > 0 && aic_rt_conc_scope_is_cancelled(scope_id)) {
         return 3;
     }
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < aic_rt_conc_task_limit; ++i) {
-        if (!aic_rt_conc_tasks[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
+    AicConcTaskSlot* slot = aic_rt_conc_task_take(0, scope_id);
+    if (slot == NULL) {
         return 7;
     }
-
-    AicConcTaskSlot* slot = &aic_rt_conc_tasks[slot_index];
-    memset(slot, 0, sizeof(*slot));
-    slot->active = 1;
-    slot->scope_id = scope_id;
     slot->input_value = value;
     slot->delay_ms = delay_ms;
-    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    if (pthread_cond_init(&slot->cond, NULL) != 0) {
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-
-    int64_t* arg = (int64_t*)malloc(sizeof(int64_t));
-    if (arg == NULL) {
-        pthread_cond_destroy(&slot->cond);
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    *arg = slot_index;
-    int create_rc = pthread_create(&slot->thread, NULL, aic_rt_conc_task_main, arg);
-    if (create_rc != 0) {
-        free(arg);
-        pthread_cond_destroy(&slot->cond);
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    if (out_handle != NULL) {
-        *out_handle = slot_index + 1;
-    }
-    return 0;
+    return aic_rt_conc_task_start(slot, out_handle);
 }
 
 int64_t aic_rt_conc_spawn(int64_t value, int64_t delay_ms, int64_t* out_handle) {
@@ -4276,7 +4266,6 @@ static int64_t aic_rt_conc_start_thread(
     int64_t name_len,
     int64_t* out_handle
 ) {
-    aic_rt_conc_limits_ensure();
     if (out_handle != NULL) {
         *out_handle = 0;
     }
@@ -4290,55 +4279,14 @@ static int64_t aic_rt_conc_start_thread(
         return 3;
     }
 
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < aic_rt_conc_task_limit; ++i) {
-        if (!aic_rt_conc_tasks[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
+    AicConcTaskSlot* slot = aic_rt_conc_task_take(1, scope_id);
+    if (slot == NULL) {
         return 7;
     }
-
-    AicConcTaskSlot* slot = &aic_rt_conc_tasks[slot_index];
-    memset(slot, 0, sizeof(*slot));
-    slot->active = 1;
-    slot->mode = 1;
-    slot->scope_id = scope_id;
     slot->entry_fn = (AicConcEntryFn)(intptr_t)entry_fn;
     slot->entry_env = (void*)(intptr_t)entry_env;
     aic_rt_conc_task_set_name(slot, name_ptr, name_len);
-    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    if (pthread_cond_init(&slot->cond, NULL) != 0) {
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-
-    int64_t* arg = (int64_t*)malloc(sizeof(int64_t));
-    if (arg == NULL) {
-        pthread_cond_destroy(&slot->cond);
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    *arg = slot_index;
-    int create_rc = pthread_create(&slot->thread, NULL, aic_rt_conc_task_main, arg);
-    if (create_rc != 0) {
-        free(arg);
-        pthread_cond_destroy(&slot->cond);
-        pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
-        return 7;
-    }
-    if (out_handle != NULL) {
-        *out_handle = slot_index + 1;
-    }
-    return 0;
+    return aic_rt_conc_task_start(slot, out_handle);
 }
 
 /* `entry_env` is a box with the closure to run. It belongs to the thread, or
@@ -4436,7 +4384,7 @@ static int64_t aic_rt_conc_join_internal(
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicConcTaskSlot* slot = aic_rt_conc_get_task(handle);
+    AIC_RT_USE_TASK(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -4481,13 +4429,14 @@ static int64_t aic_rt_conc_join_internal(
     int64_t result = slot->result;
     pthread_mutex_unlock(&slot->mutex);
 
+    if (!aic_rt_slot_end(slot)) {
+        /* Another thread joined the task first. */
+        return 1;
+    }
     int join_rc = pthread_join(slot->thread, NULL);
     if (join_rc != 0) {
         return 7;
     }
-    pthread_cond_destroy(&slot->cond);
-    pthread_mutex_destroy(&slot->mutex);
-    memset(slot, 0, sizeof(*slot));
 
     if (cancelled) {
         return 3;
@@ -4588,7 +4537,7 @@ int64_t aic_rt_conc_cancel(int64_t handle, int64_t* out_cancelled) {
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
     }
-    AicConcTaskSlot* slot = aic_rt_conc_get_task(handle);
+    AIC_RT_USE_TASK(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -4673,13 +4622,14 @@ int64_t aic_rt_conc_scope_join_all(int64_t scope_id) {
     }
     int64_t handles[AIC_RT_CONC_TASK_CAP];
     int64_t handle_count = 0;
-    for (int64_t i = 0; i < aic_rt_conc_task_limit; ++i) {
-        AicConcTaskSlot* slot = &aic_rt_conc_tasks[i];
-        if (!slot->active || slot->scope_id != scope_id) {
-            continue;
+    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
+    for (int64_t i = 0; i < len; ++i) {
+        int64_t handle = aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i));
+        AIC_RT_USE_TASK(slot, handle);
+        if (slot != NULL && slot->scope_id == scope_id) {
+            handles[handle_count] = handle;
+            handle_count += 1;
         }
-        handles[handle_count] = i + 1;
-        handle_count += 1;
     }
     int64_t first_err = 0;
     for (int64_t i = 0; i < handle_count; ++i) {
@@ -4697,13 +4647,14 @@ int64_t aic_rt_conc_scope_cancel(int64_t scope_id) {
         return 4;
     }
     aic_rt_conc_scope_cancel_internal(scope_id);
-    for (int64_t i = 0; i < aic_rt_conc_task_limit; ++i) {
-        AicConcTaskSlot* slot = &aic_rt_conc_tasks[i];
-        if (!slot->active || slot->scope_id != scope_id) {
-            continue;
+    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
+    for (int64_t i = 0; i < len; ++i) {
+        int64_t handle = aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i));
+        AIC_RT_USE_TASK(slot, handle);
+        if (slot != NULL && slot->scope_id == scope_id) {
+            int64_t out_cancelled = 0;
+            (void)aic_rt_conc_cancel(handle, &out_cancelled);
         }
-        int64_t out_cancelled = 0;
-        (void)aic_rt_conc_cancel(i + 1, &out_cancelled);
     }
     return 0;
 }
@@ -5247,35 +5198,27 @@ int64_t aic_rt_conc_mutex_int(int64_t initial, int64_t* out_handle) {
         *out_handle = 0;
     }
 
-    int64_t slot_index = -1;
-    for (int64_t i = 0; i < aic_rt_conc_mutex_limit; ++i) {
-        if (!aic_rt_conc_mutexes[i].active) {
-            slot_index = i;
-            break;
-        }
-    }
-    if (slot_index < 0) {
+    AicConcMutexSlot* slot =
+        (AicConcMutexSlot*)aic_rt_slot_take(&aic_rt_conc_mutexes, aic_rt_conc_mutex_limit);
+    if (slot == NULL) {
         return 7;
     }
-
-    AicConcMutexSlot* slot = &aic_rt_conc_mutexes[slot_index];
-    memset(slot, 0, sizeof(*slot));
     if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-        memset(slot, 0, sizeof(*slot));
+        aic_rt_slot_put(&aic_rt_conc_mutexes, slot);
         return 7;
     }
     if (pthread_cond_init(&slot->cond, NULL) != 0) {
         pthread_mutex_destroy(&slot->mutex);
-        memset(slot, 0, sizeof(*slot));
+        aic_rt_slot_put(&aic_rt_conc_mutexes, slot);
         return 7;
     }
-    slot->active = 1;
     slot->closed = 0;
     slot->locked = 0;
+    slot->detached = 0;
     slot->value = initial;
-
+    int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
-        *out_handle = slot_index + 1;
+        *out_handle = handle;
     }
     return 0;
 }

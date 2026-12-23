@@ -148,15 +148,11 @@ static int clock_gettime(int clock_id, struct timespec* out_ts) {
         return 0;
     }
     if (clock_id == CLOCK_MONOTONIC) {
-        static LARGE_INTEGER freq;
-        static int freq_ready = 0;
+        LARGE_INTEGER freq;
         LARGE_INTEGER counter;
-        if (!freq_ready) {
-            if (!QueryPerformanceFrequency(&freq)) {
-                SetLastError(GetLastError());
-                return -1;
-            }
-            freq_ready = 1;
+        if (!QueryPerformanceFrequency(&freq)) {
+            SetLastError(GetLastError());
+            return -1;
         }
         if (!QueryPerformanceCounter(&counter)) {
             SetLastError(GetLastError());
@@ -560,9 +556,477 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
     return (uint32_t)((uint64_t)handle >> 32) == (use & AIC_RT_HANDLE_USE_MASK);
 }
 
+/*
+ * Tables of slots that every thread can use.
+ *
+ * A table is a list of blocks. A block never moves and is never freed, so a
+ * pointer to a slot stays valid. Block k holds 64 << k slots. Taking and
+ * returning a slot is one step on a list of free slots, and finding the slot of
+ * a handle reads only atomics. No lock guards the table as a whole.
+ *
+ * `state` holds the use counter of the slot in its upper half. The lower half
+ * holds AIC_RT_SLOT_LIVE while the handle is open. A table uses one of two
+ * protocols for the rest of it:
+ *
+ *   - Maps and buffers, and the payloads and shared values of `std.concurrent`:
+ *     `aic_rt_slot_lock` and `aic_rt_slot_unlock` let one thread at a time work
+ *     with the object. A map has one owner, but an `Arc` hands it out to several
+ *     threads. Every slot has a lock of its own, which is taken before the
+ *     handle is checked. A close takes the lock too, so a handle that was found
+ *     open stays open until the unlock.
+ *   - Files, sockets, processes and other objects whose calls can block:
+ *     `aic_rt_slot_enter` and `aic_rt_slot_leave` count the threads that work
+ *     with the object. The check of the handle and the count are one atomic
+ *     step. `aic_rt_slot_close` ends the handle at once: every later use of it
+ *     is refused. The object itself is released by the last thread that leaves
+ *     it, so no thread loses an object that it works with.
+ */
+#define AIC_RT_INLINE inline __attribute__((always_inline))
+#define AIC_RT_NOINLINE __attribute__((noinline))
+
+#define AIC_RT_SLOT_LIVE UINT64_C(0x80000000)
+#define AIC_RT_SLOT_USERS UINT64_C(0x7fffffff)
+#define AIC_RT_SLOT_FIRST_BLOCK_BITS 6
+#define AIC_RT_SLOT_BLOCKS 26
+#define AIC_RT_SLOT_MAX INT64_C(0x7fffffff)
+
+/* The first member of every slot. */
 typedef struct {
-    int in_use;
-    uint32_t use; /* see aic_rt_handle_make */
+    _Atomic uint64_t state;
+    _Atomic uint32_t next_free; /* index + 1 of the next free slot, or 0 */
+    uint32_t index;             /* written once, before the slot is first used */
+    int kept;                   /* a thread keeps the slot, see aic_rt_slot_take_kept */
+} AicSlotHeader;
+
+typedef struct {
+    size_t slot_size;
+    uint32_t use_mask; /* the use counter of a slot starts again after this value */
+    /* The lower half is index + 1 of the first free slot, or 0. The upper half
+     * counts the changes, so that a compare-exchange with an old value fails. */
+    _Atomic uint64_t free_head;
+    _Atomic int64_t len; /* slots that were used at least once */
+    _Atomic(unsigned char*) blocks[AIC_RT_SLOT_BLOCKS];
+} AicSlotTable;
+
+#define AIC_RT_SLOT_TABLE_INIT(type) \
+    {.slot_size = sizeof(type), .use_mask = AIC_RT_HANDLE_USE_MASK}
+
+/*
+ * `std` hands out the ids of processes, tasks, payloads and shared values as
+ * `UInt32` numbers too, and some of these must not be above 2^31 - 1. Such an id
+ * holds the slot index in 12 bits and the use counter above them. The counter
+ * of these tables has only 18 bits.
+ */
+#define AIC_RT_ID_SLOTS INT64_C(4096)
+#define AIC_RT_ID_USE_MASK UINT32_C(0x3ffff)
+#define AIC_RT_ID_TABLE_INIT(type) \
+    {.slot_size = sizeof(type), .use_mask = AIC_RT_ID_USE_MASK}
+
+static int64_t aic_rt_id_of_handle(int64_t handle) {
+    return handle <= 0
+        ? 0
+        : (handle >> 32) * AIC_RT_ID_SLOTS + (int64_t)((uint64_t)handle & UINT32_MAX);
+}
+
+/* The slot handle of an id, or 0, which no slot has. */
+static int64_t aic_rt_handle_of_id(int64_t id) {
+    if (id <= 0 || id > ((int64_t)AIC_RT_ID_USE_MASK + 1) * AIC_RT_ID_SLOTS) {
+        return 0;
+    }
+    return aic_rt_handle_make((id - 1) % AIC_RT_ID_SLOTS, (uint32_t)((id - 1) / AIC_RT_ID_SLOTS));
+}
+
+static unsigned aic_rt_slot_block_of(int64_t index, size_t* out_offset) {
+    uint64_t position = (uint64_t)index + (UINT64_C(1) << AIC_RT_SLOT_FIRST_BLOCK_BITS);
+    unsigned top = 63u - (unsigned)__builtin_clzll(position);
+    *out_offset = (size_t)(position - (UINT64_C(1) << top));
+    return top - AIC_RT_SLOT_FIRST_BLOCK_BITS;
+}
+
+/* The slot with this index, which must be below `len`. */
+static void* aic_rt_slot_at(AicSlotTable* table, int64_t index) {
+    size_t offset = 0;
+    unsigned block = aic_rt_slot_block_of(index, &offset);
+    unsigned char* base = atomic_load_explicit(&table->blocks[block], memory_order_acquire);
+    return base + offset * table->slot_size;
+}
+
+static int aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
+    size_t offset = 0;
+    unsigned block = aic_rt_slot_block_of(index, &offset);
+    if (atomic_load_explicit(&table->blocks[block], memory_order_acquire) != NULL) {
+        return 1;
+    }
+    size_t slots = (size_t)1 << (block + AIC_RT_SLOT_FIRST_BLOCK_BITS);
+    unsigned char* fresh = (unsigned char*)calloc(slots, table->slot_size);
+    if (fresh == NULL) {
+        return 0;
+    }
+    unsigned char* expected = NULL;
+    if (!atomic_compare_exchange_strong_explicit(
+            &table->blocks[block],
+            &expected,
+            fresh,
+            memory_order_acq_rel,
+            memory_order_acquire
+        )) {
+        /* Another thread added the block first. */
+        free(fresh);
+    }
+    return 1;
+}
+
+/* Takes a slot that no other thread can reach, or returns NULL when `limit`
+ * slots are in use or memory is exhausted. The caller fills the slot in and
+ * then calls `aic_rt_slot_open`. */
+static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
+    for (;;) {
+        uint64_t head = atomic_load_explicit(&table->free_head, memory_order_acquire);
+        while ((head & UINT64_C(0xffffffff)) != 0) {
+            AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(
+                table,
+                (int64_t)(head & UINT64_C(0xffffffff)) - 1
+            );
+            uint64_t next = atomic_load_explicit(&slot->next_free, memory_order_relaxed);
+            uint64_t replacement = (((head >> 32) + 1) << 32) | next;
+            if (atomic_compare_exchange_weak_explicit(
+                    &table->free_head,
+                    &head,
+                    replacement,
+                    memory_order_acq_rel,
+                    memory_order_acquire
+                )) {
+                return slot;
+            }
+        }
+        int64_t len = atomic_load_explicit(&table->len, memory_order_acquire);
+        if (len >= limit) {
+            return NULL;
+        }
+        if (!aic_rt_slot_reserve_block(table, len)) {
+            return NULL;
+        }
+        if (atomic_compare_exchange_strong_explicit(
+                &table->len,
+                &len,
+                len + 1,
+                memory_order_acq_rel,
+                memory_order_acquire
+            )) {
+            AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, len);
+            slot->index = (uint32_t)len;
+            return slot;
+        }
+    }
+}
+
+static int64_t aic_rt_slot_open(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    uint64_t state = atomic_load_explicit(&header->state, memory_order_relaxed);
+    atomic_store_explicit(&header->state, state | AIC_RT_SLOT_LIVE, memory_order_release);
+    return aic_rt_handle_make((int64_t)header->index, (uint32_t)(state >> 32));
+}
+
+/* Ends the use of the slot: handles of this use are refused from now on. */
+static void aic_rt_slot_retire(AicSlotTable* table, void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    uint64_t use = atomic_load_explicit(&header->state, memory_order_relaxed) >> 32;
+    use = (use + 1) & table->use_mask;
+    atomic_store_explicit(&header->state, use << 32, memory_order_release);
+}
+
+/* Adds a slot that is not in use to the free list. */
+static void aic_rt_slot_push(AicSlotTable* table, void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    uint64_t head = atomic_load_explicit(&table->free_head, memory_order_relaxed);
+    uint64_t replacement = 0;
+    do {
+        atomic_store_explicit(
+            &header->next_free,
+            (uint32_t)(head & UINT64_C(0xffffffff)),
+            memory_order_relaxed
+        );
+        replacement = (((head >> 32) + 1) << 32) | ((uint64_t)header->index + 1);
+    } while (!atomic_compare_exchange_weak_explicit(
+        &table->free_head,
+        &head,
+        replacement,
+        memory_order_acq_rel,
+        memory_order_relaxed
+    ));
+}
+
+/* Returns a slot that no thread can reach any more: one that was taken and not
+ * opened, or one that was closed and left by its last thread. */
+static void aic_rt_slot_put(AicSlotTable* table, void* slot) {
+    aic_rt_slot_retire(table, slot);
+    aic_rt_slot_push(table, slot);
+}
+
+/* The slot that `handle` names, or NULL when its block does not exist. A slot
+ * that was never used is not open, and a number that is no handle has a use
+ * counter that no slot has, so the caller refuses both. */
+static AIC_RT_INLINE AicSlotHeader* aic_rt_slot_header(AicSlotTable* table, int64_t handle) {
+    uint32_t index = (uint32_t)((uint64_t)handle & UINT64_C(0xffffffff)) - 1;
+    size_t offset = index;
+    unsigned block = 0;
+    if (index >= (UINT32_C(1) << AIC_RT_SLOT_FIRST_BLOCK_BITS)) {
+        if (index >= AIC_RT_SLOT_MAX) {
+            return NULL;
+        }
+        block = aic_rt_slot_block_of(index, &offset);
+    }
+    unsigned char* base = atomic_load_explicit(&table->blocks[block], memory_order_acquire);
+    return base == NULL ? NULL : (AicSlotHeader*)(void*)(base + offset * table->slot_size);
+}
+
+static int aic_rt_slot_is_open(uint64_t state, int64_t handle) {
+    return (state & AIC_RT_SLOT_LIVE) != 0 &&
+           aic_rt_handle_is_current(handle, (uint32_t)(state >> 32));
+}
+
+static void* aic_rt_slot_enter_with(AicSlotTable* table, int64_t handle, uint64_t cleared) {
+    AicSlotHeader* slot = aic_rt_slot_header(table, handle);
+    if (slot == NULL) {
+        return NULL;
+    }
+    uint64_t state = atomic_load_explicit(&slot->state, memory_order_acquire);
+    do {
+        if (!aic_rt_slot_is_open(state, handle)) {
+            return NULL;
+        }
+    } while (!atomic_compare_exchange_weak_explicit(
+        &slot->state,
+        &state,
+        (state & ~cleared) + 1,
+        memory_order_acq_rel,
+        memory_order_acquire
+    ));
+    return slot;
+}
+
+/* Starts to work with an object that other threads can reach too. Every call
+ * that does not return NULL needs one `aic_rt_slot_leave`. */
+static void* aic_rt_slot_enter(AicSlotTable* table, int64_t handle) {
+    return aic_rt_slot_enter_with(table, handle, 0);
+}
+
+/* Ends the handle. Exactly one caller gets the slot; it has entered it, and
+ * leaves it like every other thread. */
+static void* aic_rt_slot_close(AicSlotTable* table, int64_t handle) {
+    return aic_rt_slot_enter_with(table, handle, AIC_RT_SLOT_LIVE);
+}
+
+/* The same for a thread that has entered the slot already. Returns 1 for the
+ * one thread that ends the handle. */
+static int aic_rt_slot_end(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    uint64_t before =
+        atomic_fetch_and_explicit(&header->state, ~AIC_RT_SLOT_LIVE, memory_order_acq_rel);
+    return (before & AIC_RT_SLOT_LIVE) != 0;
+}
+
+/* Whether the handle was closed while this thread works with the slot. */
+static int aic_rt_slot_is_closing(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    return (atomic_load_explicit(&header->state, memory_order_acquire) & AIC_RT_SLOT_LIVE) == 0;
+}
+
+/* Whether another thread works with the slot that this thread has entered. */
+static int aic_rt_slot_is_shared(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    return (atomic_load_explicit(&header->state, memory_order_acquire) & AIC_RT_SLOT_USERS) > 1;
+}
+
+/* Returns 1 when the handle is closed and this was the last thread. The caller
+ * then releases what the slot holds and calls `aic_rt_slot_put`. */
+static int aic_rt_slot_leave(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    uint64_t before = atomic_fetch_sub_explicit(&header->state, 1, memory_order_acq_rel);
+    return (before & (AIC_RT_SLOT_LIVE | AIC_RT_SLOT_USERS)) == 1;
+}
+
+/* Lets other threads run. The holder of a slot lock does only work in memory,
+ * so the wait is short unless the holder is not scheduled. */
+static void aic_rt_slot_lock_wait(unsigned attempt) {
+    if (attempt < 64) {
+        return;
+    }
+#ifdef _WIN32
+    if (attempt < 128) {
+        (void)SwitchToThread();
+    } else {
+        Sleep(1);
+    }
+#else
+    if (attempt < 128) {
+        (void)sched_yield();
+    } else {
+        struct timespec pause = {0, 50000};
+        (void)nanosleep(&pause, NULL);
+    }
+#endif
+}
+
+/* Waits until the other threads have left the slot. The caller has entered it and
+ * ended its handle, so no new thread comes. */
+static void aic_rt_slot_wait_alone(void* slot) {
+    unsigned attempt = 0;
+    while (aic_rt_slot_is_shared(slot)) {
+        aic_rt_slot_lock_wait(attempt++);
+    }
+}
+
+/* Takes the lock of a slot, whether it is open or not. */
+static void aic_rt_slot_lock_any(AicSlotHeader* slot) {
+    unsigned attempt = 0;
+    for (;;) {
+        uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+        if ((state & AIC_RT_SLOT_USERS) == 0 &&
+            atomic_compare_exchange_weak_explicit(
+                &slot->state,
+                &state,
+                state + 1,
+                memory_order_acquire,
+                memory_order_relaxed
+            )) {
+            return;
+        }
+        aic_rt_slot_lock_wait(attempt++);
+    }
+}
+
+/* The part of `aic_rt_slot_lock` for a slot that another thread has locked, or
+ * that is not open for this handle. */
+static AIC_RT_NOINLINE void* aic_rt_slot_lock_slow(AicSlotHeader* slot, int64_t handle) {
+    aic_rt_slot_lock_any(slot);
+    uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+    if (!aic_rt_slot_is_open(state, handle)) {
+        atomic_store_explicit(&slot->state, state - 1, memory_order_release);
+        return NULL;
+    }
+    return slot;
+}
+
+/* Starts to work with the object as the only thread. NULL when the handle is
+ * closed. Not recursive. The user count in `state` is the lock: the only state
+ * that lets a thread in is the one of an open slot with this use and no user, so
+ * one compare-exchange checks the handle and takes the lock. */
+static AIC_RT_INLINE void* aic_rt_slot_lock(AicSlotTable* table, int64_t handle) {
+    AicSlotHeader* slot = aic_rt_slot_header(table, handle);
+    if (slot == NULL) {
+        return NULL;
+    }
+    uint64_t open = ((uint64_t)handle & ~UINT64_C(0xffffffff)) | AIC_RT_SLOT_LIVE;
+    if (atomic_compare_exchange_strong_explicit(
+            &slot->state,
+            &open,
+            open + 1,
+            memory_order_acquire,
+            memory_order_relaxed
+        )) {
+        return slot;
+    }
+    return aic_rt_slot_lock_slow(slot, handle);
+}
+
+/* Each thread keeps the first slot that it takes from the table of maps and from
+ * the table of buffers, so a loop that opens and closes one object does not
+ * touch the free list. `kept` points to that slot. It is free when it is not
+ * open: another thread that closes the object leaves the slot to its keeper. */
+static void* aic_rt_slot_take_kept(AicSlotTable* table, void** kept) {
+    AicSlotHeader* slot = (AicSlotHeader*)*kept;
+    if (slot != NULL) {
+        uint64_t state = atomic_load_explicit(&slot->state, memory_order_acquire);
+        if ((state & AIC_RT_SLOT_LIVE) == 0) {
+            return slot;
+        }
+        return aic_rt_slot_take(table, AIC_RT_SLOT_MAX);
+    }
+    slot = (AicSlotHeader*)aic_rt_slot_take(table, AIC_RT_SLOT_MAX);
+    if (slot != NULL) {
+        slot->kept = 1;
+        *kept = slot;
+    }
+    return slot;
+}
+
+/* Closes the object of a slot that this thread has locked, and unlocks it. The
+ * contents are released already. */
+static void aic_rt_slot_close_locked(AicSlotTable* table, void* slot, int64_t handle) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    int kept = header->kept;
+    uint64_t use = (((uint64_t)handle >> 32) + 1) & table->use_mask;
+    atomic_store_explicit(&header->state, use << 32, memory_order_release);
+    if (!kept) {
+        aic_rt_slot_push(table, slot);
+    }
+}
+
+/* The thread ends and gives up the slot that it keeps. */
+static void aic_rt_slot_give_up(AicSlotTable* table, void** kept) {
+    AicSlotHeader* slot = (AicSlotHeader*)*kept;
+    if (slot == NULL) {
+        return;
+    }
+    *kept = NULL;
+    aic_rt_slot_lock_any(slot);
+    slot->kept = 0;
+    uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+    atomic_store_explicit(&slot->state, state - 1, memory_order_release);
+    if ((state & AIC_RT_SLOT_LIVE) == 0) {
+        aic_rt_slot_push(table, slot);
+    }
+}
+
+static void aic_rt_slot_unlock(void* slot) {
+    AicSlotHeader* header = (AicSlotHeader*)slot;
+    /* Only the holder of the lock changes the state. */
+    uint64_t state = atomic_load_explicit(&header->state, memory_order_relaxed);
+    atomic_store_explicit(&header->state, state - 1, memory_order_release);
+}
+
+/* The slot of an open handle in a table whose slots are never closed. */
+static void* aic_rt_slot_get(AicSlotTable* table, int64_t handle) {
+    AicSlotHeader* slot = aic_rt_slot_header(table, handle);
+    if (slot == NULL ||
+        !aic_rt_slot_is_open(atomic_load_explicit(&slot->state, memory_order_acquire), handle)) {
+        return NULL;
+    }
+    return slot;
+}
+
+/* Runs `leave(&variable)` at each way out of the scope of the variable. */
+#define AIC_RT_ON_EXIT(leave) __attribute__((cleanup(leave)))
+
+/* For loops over a table: the handle that is open in the slot with this index,
+ * or 0. It can close at any time, so the caller enters or locks it. */
+static int64_t aic_rt_slot_handle_at(AicSlotTable* table, int64_t index) {
+    AicSlotHeader* slot = (AicSlotHeader*)aic_rt_slot_at(table, index);
+    uint64_t state = atomic_load_explicit(&slot->state, memory_order_acquire);
+    if ((state & AIC_RT_SLOT_LIVE) == 0) {
+        return 0;
+    }
+    return aic_rt_handle_make(index, (uint32_t)(state >> 32));
+}
+
+static int64_t aic_rt_slot_table_len(AicSlotTable* table) {
+    return atomic_load_explicit(&table->len, memory_order_acquire);
+}
+
+#ifdef AIC_RT_CHECK_LEAKS
+static size_t aic_rt_slot_open_count(AicSlotTable* table) {
+    size_t count = 0;
+    int64_t len = aic_rt_slot_table_len(table);
+    for (int64_t i = 0; i < len; ++i) {
+        count += aic_rt_slot_handle_at(table, i) != 0;
+    }
+    return count;
+}
+#endif
+
+typedef struct {
+    AicSlotHeader header;
     int key_kind;
     int value_kind;
     size_t len;
@@ -571,8 +1035,7 @@ typedef struct {
 } AicMapSlot;
 
 typedef struct {
-    int in_use;
-    uint32_t use; /* see aic_rt_handle_make */
+    AicSlotHeader header;
     int growable;
     unsigned char* data;
     size_t len;
@@ -626,10 +1089,17 @@ typedef struct {
     AicString value;
 } AicEnvEntry;
 
-static AicMapSlot* aic_rt_maps = NULL;
-static size_t aic_rt_maps_len = 0;
-static AicBufferSlot* aic_rt_buffers = NULL;
-static size_t aic_rt_buffers_len = 0;
+static AicSlotTable aic_rt_maps = AIC_RT_SLOT_TABLE_INIT(AicMapSlot);
+static AicSlotTable aic_rt_buffers = AIC_RT_SLOT_TABLE_INIT(AicBufferSlot);
+static _Thread_local void* aic_rt_map_kept = NULL;
+static _Thread_local void* aic_rt_buffer_kept = NULL;
+
+/* Every thread that runs AICore code calls this at its end. */
+static void aic_rt_slots_thread_ends(void) {
+    aic_rt_slot_give_up(&aic_rt_maps, &aic_rt_map_kept);
+    aic_rt_slot_give_up(&aic_rt_buffers, &aic_rt_buffer_kept);
+}
+
 static int aic_rt_argc = 0;
 static char** aic_rt_argv = NULL;
 #ifndef _WIN32
@@ -653,6 +1123,90 @@ static void* aic_rt_sys_realloc(void* ptr, size_t size) {
 
 static void aic_rt_sys_free(void* ptr) {
     free(ptr);
+}
+
+/*
+ * The environment of the process.
+ *
+ * `setenv` can move or change the text that `getenv` returned to another
+ * thread. The runtime therefore changes and reads the environment only under
+ * this lock, and a reader copies the text before it releases the lock. The lock
+ * is also held for each `fork`, so that a child gets a complete environment.
+ */
+static pthread_mutex_t aic_rt_env_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Copies the start of the variable to `out` and returns its full length. A
+ * variable that is not set has the length 0, like an empty one. */
+static size_t aic_rt_env_read(const char* name, char* out, size_t size) {
+    size_t len = 0;
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    const char* value = getenv(name);
+    if (value != NULL) {
+        len = strlen(value);
+        size_t copied = len < size ? len : size - 1;
+        memcpy(out, value, copied);
+        out[copied] = '\0';
+    }
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
+    if (len == 0) {
+        out[0] = '\0';
+    }
+    return len;
+}
+
+/* A copy of the variable for `aic_rt_sys_free`. NULL when it is not set, or
+ * with `*out_failed` set when memory is exhausted. */
+static char* aic_rt_env_copy(const char* name, int* out_failed) {
+    char* copy = NULL;
+    *out_failed = 0;
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    const char* value = getenv(name);
+    if (value != NULL) {
+        size_t bytes = strlen(value) + 1;
+        copy = (char*)aic_rt_sys_malloc(bytes);
+        if (copy != NULL) {
+            memcpy(copy, value, bytes);
+        } else {
+            *out_failed = 1;
+        }
+    }
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
+    return copy;
+}
+
+/* The same as `aic_rt_env_copy`, with `fallback` for a variable that is not
+ * set, is empty, or cannot be copied. */
+static char* aic_rt_env_copy_or(const char* name, const char* fallback) {
+    int failed = 0;
+    char* copy = aic_rt_env_copy(name, &failed);
+    if (copy != NULL && copy[0] != '\0') {
+        return copy;
+    }
+    aic_rt_sys_free(copy);
+    size_t bytes = strlen(fallback) + 1;
+    copy = (char*)aic_rt_sys_malloc(bytes);
+    if (copy != NULL) {
+        memcpy(copy, fallback, bytes);
+    }
+    return copy;
+}
+
+/* Several calls on one stream that belong together, such as the parts of a
+ * line, hold its lock. The C library takes the same lock for each call. */
+static void aic_rt_file_lock(FILE* file) {
+#ifdef _WIN32
+    _lock_file(file);
+#else
+    flockfile(file);
+#endif
+}
+
+static void aic_rt_file_unlock(FILE* file) {
+#ifdef _WIN32
+    _unlock_file(file);
+#else
+    funlockfile(file);
+#endif
 }
 
 /*
@@ -719,29 +1273,15 @@ static uint64_t aic_rt_leak_sequence = 0;
 static size_t aic_rt_leak_live_bytes = 0;
 static size_t aic_rt_leak_peak_bytes = 0;
 static int aic_rt_leak_report_registered = 0;
-static int aic_rt_leak_report_disabled = 0;
+static atomic_int aic_rt_leak_report_disabled = 0;
 static AicRtTrack* aic_rt_quarantine[AIC_RT_QUARANTINE_SLOTS];
 static size_t aic_rt_quarantine_next = 0;
 static size_t aic_rt_quarantine_oldest = 0;
 static size_t aic_rt_quarantine_len = 0;
 static size_t aic_rt_quarantine_bytes = 0;
 
-#ifdef _WIN32
-static CRITICAL_SECTION aic_rt_leak_lock;
-static int aic_rt_leak_lock_initialized = 0;
-
-static void aic_rt_leak_lock_acquire(void) {
-    if (!aic_rt_leak_lock_initialized) {
-        InitializeCriticalSection(&aic_rt_leak_lock);
-        aic_rt_leak_lock_initialized = 1;
-    }
-    EnterCriticalSection(&aic_rt_leak_lock);
-}
-
-static void aic_rt_leak_lock_release(void) {
-    LeaveCriticalSection(&aic_rt_leak_lock);
-}
-#else
+/* Guards the list of live blocks, the counters and the quarantine. It is the
+ * innermost lock of the runtime: nothing is locked while it is held. */
 static pthread_mutex_t aic_rt_leak_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void aic_rt_leak_lock_acquire(void) {
@@ -751,7 +1291,6 @@ static void aic_rt_leak_lock_acquire(void) {
 static void aic_rt_leak_lock_release(void) {
     (void)pthread_mutex_unlock(&aic_rt_leak_lock);
 }
-#endif
 
 static void aic_rt_leak_json_write_string(const char* value) {
     const unsigned char* cursor =
@@ -951,8 +1490,8 @@ static void* aic_rt_track_realloc(void* ptr, size_t bytes, const char* site, int
 }
 
 static int aic_rt_leak_env_flag(const char* name) {
-    const char* value = getenv(name);
-    return value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
+    char value[8];
+    return aic_rt_env_read(name, value, sizeof(value)) != 0 && strcmp(value, "0") != 0;
 }
 
 /* AIC_LEAK_TRACE=1 lists every live block: where it was allocated, its size
@@ -989,6 +1528,7 @@ static void aic_rt_leak_report_if_needed(void) {
     int64_t first_line = 0;
     uint64_t first_sequence = UINT64_MAX;
     int trace = aic_rt_leak_env_flag("AIC_LEAK_TRACE");
+    int stats = aic_rt_leak_env_flag("AIC_LEAK_STATS");
 
     aic_rt_leak_lock_acquire();
     for (AicRtTrack* track = aic_rt_leak_head; track != NULL; track = track->next) {
@@ -1005,7 +1545,7 @@ static void aic_rt_leak_report_if_needed(void) {
     }
     /* AIC_LEAK_STATS=1 reports how much memory the program used: a workload in
      * constant memory has the same peak for any number of iterations. */
-    if (aic_rt_leak_env_flag("AIC_LEAK_STATS")) {
+    if (stats) {
         fprintf(
             stderr,
             "{\"code\":\"memory_usage\",\"allocations\":%" PRIu64 ",\"peak_bytes\":%zu}\n",
@@ -1352,7 +1892,8 @@ static void aic_rt_shared_owner_add(int64_t key, AicRtOwnedFn fn) {
 
 /* Removes one owner. Returns 0 when it was the last one. */
 static int aic_rt_shared_owner_drop(int64_t key, AicRtOwnedFn fn) {
-    if (atomic_load_explicit(&aic_rt_shared_owner_count, memory_order_seq_cst) == 0) {
+    /* Whoever has one of several owners got it after the count went up. */
+    if (atomic_load_explicit(&aic_rt_shared_owner_count, memory_order_acquire) == 0) {
         return 0;
     }
     aic_rt_shared_owner_lock_acquire();
@@ -1450,8 +1991,8 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
 }
 
 static int aic_rt_sandbox_flag_enabled(const char* name, int default_value) {
-    const char* value = getenv(name);
-    if (value == NULL || value[0] == '\0') {
+    char value[16];
+    if (aic_rt_env_read(name, value, sizeof(value)) == 0) {
         return default_value;
     }
     if (strcmp(value, "0") == 0 || strcmp(value, "false") == 0 || strcmp(value, "FALSE") == 0) {
@@ -1478,23 +2019,19 @@ static int aic_rt_sandbox_allow_time(void) {
 
 static int64_t aic_rt_sandbox_violation(const char* domain, const char* operation, int64_t error_code) {
     if (aic_rt_sandbox_flag_enabled("AIC_SANDBOX_DIAGNOSTIC_JSON", 0)) {
-        const char* profile = getenv("AIC_SANDBOX_PROFILE");
-        const char* trace_id = getenv("AIC_TRACE_ID");
-        if (profile == NULL || profile[0] == '\0') {
-            profile = "unknown";
-        }
-        if (trace_id == NULL || trace_id[0] == '\0') {
-            trace_id = "unknown";
-        }
+        char* profile = aic_rt_env_copy_or("AIC_SANDBOX_PROFILE", "unknown");
+        char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
         fprintf(
             stderr,
             "{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"%s\",\"profile\":\"%s\",\"domain\":\"%s\",\"operation\":\"%s\"}\n",
-            trace_id,
-            profile,
+            trace_id == NULL ? "unknown" : trace_id,
+            profile == NULL ? "unknown" : profile,
             domain == NULL ? "" : domain,
             operation == NULL ? "" : operation
         );
         fflush(stderr);
+        aic_rt_sys_free(profile);
+        aic_rt_sys_free(trace_id);
     }
     return error_code;
 }
@@ -1561,6 +2098,8 @@ typedef struct {
     size_t cap;
 } AicRtMockBuffer;
 
+/* Guards the mocked input and the captured output below. */
+static pthread_mutex_t aic_rt_mock_lock = PTHREAD_MUTEX_INITIALIZER;
 static char* aic_rt_mock_stdin_data = NULL;
 static size_t aic_rt_mock_stdin_len = 0;
 static size_t aic_rt_mock_stdin_offset = 0;
@@ -1571,8 +2110,8 @@ static AicRtMockBuffer aic_rt_mock_stdout = { NULL, 0, 0 };
 static AicRtMockBuffer aic_rt_mock_stderr = { NULL, 0, 0 };
 
 static int aic_rt_mock_truthy(const char* name) {
-    const char* value = getenv(name);
-    if (value == NULL || value[0] == '\0') {
+    char value[16];
+    if (aic_rt_env_read(name, value, sizeof(value)) == 0) {
         return 0;
     }
     if (strcmp(value, "0") == 0 ||
@@ -1668,9 +2207,11 @@ static int64_t aic_rt_mock_take_buffer(AicRtMockBuffer* buf, char** out_ptr, int
         return 2;
     }
 
+    (void)pthread_mutex_lock(&aic_rt_mock_lock);
     size_t len = buf->len;
     char* out = (char*)malloc(len + 1);
     if (out == NULL) {
+        (void)pthread_mutex_unlock(&aic_rt_mock_lock);
         return 3;
     }
     if (len > 0) {
@@ -1680,11 +2221,11 @@ static int64_t aic_rt_mock_take_buffer(AicRtMockBuffer* buf, char** out_ptr, int
     *out_ptr = out;
     *out_len = (int64_t)len;
     aic_rt_mock_buffer_clear(buf);
+    (void)pthread_mutex_unlock(&aic_rt_mock_lock);
     return 0;
 }
 
-int64_t aic_rt_mock_io_set_stdin(const char* ptr, int64_t len, int64_t cap) {
-    (void)cap;
+static int64_t aic_rt_mock_set_stdin_locked(const char* ptr, int64_t len) {
     if (len < 0) {
         return 2;
     }
@@ -1712,13 +2253,22 @@ int64_t aic_rt_mock_io_set_stdin(const char* ptr, int64_t len, int64_t cap) {
     return 0;
 }
 
-static void aic_rt_mock_io_load_stdin_from_env_once(void) {
+int64_t aic_rt_mock_io_set_stdin(const char* ptr, int64_t len, int64_t cap) {
+    (void)cap;
+    (void)pthread_mutex_lock(&aic_rt_mock_lock);
+    int64_t result = aic_rt_mock_set_stdin_locked(ptr, len);
+    (void)pthread_mutex_unlock(&aic_rt_mock_lock);
+    return result;
+}
+
+static void aic_rt_mock_load_stdin_from_env_locked(void) {
     if (aic_rt_mock_stdin_loaded_from_env) {
         return;
     }
     aic_rt_mock_stdin_loaded_from_env = 1;
 
-    const char* raw = getenv("AIC_TEST_IO_STDIN");
+    int failed = 0;
+    char* raw = aic_rt_env_copy("AIC_TEST_IO_STDIN", &failed);
     if (raw == NULL) {
         return;
     }
@@ -1727,10 +2277,11 @@ static void aic_rt_mock_io_load_stdin_from_env_once(void) {
     if (len > (size_t)INT64_MAX) {
         len = (size_t)INT64_MAX;
     }
-    (void)aic_rt_mock_io_set_stdin(raw, (int64_t)len, (int64_t)len);
+    (void)aic_rt_mock_set_stdin_locked(raw, (int64_t)len);
+    aic_rt_sys_free(raw);
 }
 
-static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
+static int64_t aic_rt_mock_read_line_locked(char** out_ptr, int64_t* out_len) {
     if (out_ptr != NULL) {
         *out_ptr = NULL;
     }
@@ -1788,6 +2339,15 @@ static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
     return 0;
 }
 
+/* Returns 1 when no mocked input is left. */
+static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
+    (void)pthread_mutex_lock(&aic_rt_mock_lock);
+    aic_rt_mock_load_stdin_from_env_locked();
+    int64_t result = aic_rt_mock_read_line_locked(out_ptr, out_len);
+    (void)pthread_mutex_unlock(&aic_rt_mock_lock);
+    return result;
+}
+
 int64_t aic_rt_mock_io_take_stdout(char** out_ptr, int64_t* out_len) {
     return aic_rt_mock_take_buffer(&aic_rt_mock_stdout, out_ptr, out_len);
 }
@@ -1798,13 +2358,17 @@ int64_t aic_rt_mock_io_take_stderr(char** out_ptr, int64_t* out_len) {
 
 static void aic_rt_mock_write_stdout(const char* ptr, size_t len) {
     if (aic_rt_mock_capture_enabled()) {
+        (void)pthread_mutex_lock(&aic_rt_mock_lock);
         (void)aic_rt_mock_buffer_append(&aic_rt_mock_stdout, ptr, len);
+        (void)pthread_mutex_unlock(&aic_rt_mock_lock);
     }
 }
 
 static void aic_rt_mock_write_stderr(const char* ptr, size_t len) {
     if (aic_rt_mock_capture_enabled()) {
+        (void)pthread_mutex_lock(&aic_rt_mock_lock);
         (void)aic_rt_mock_buffer_append(&aic_rt_mock_stderr, ptr, len);
+        (void)pthread_mutex_unlock(&aic_rt_mock_lock);
     }
 }
 void aic_rt_print_int(int64_t x) {
@@ -1887,23 +2451,7 @@ static size_t aic_rt_io_utf8_char_width(unsigned char lead) {
     return 0;
 }
 
-int64_t aic_rt_read_line(char** out_ptr, int64_t* out_len) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-
-    aic_rt_mock_io_load_stdin_from_env_once();
-    int64_t mock_rc = aic_rt_mock_read_line(out_ptr, out_len);
-    if (mock_rc != 1) {
-        return mock_rc;
-    }
-    if (aic_rt_mock_no_real_io()) {
-        return 1;
-    }
-
+static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
     size_t cap = 128;
     char* line = (char*)malloc(cap + 1);
     if (line == NULL) {
@@ -1960,6 +2508,29 @@ int64_t aic_rt_read_line(char** out_ptr, int64_t* out_len) {
         *out_len = (int64_t)len;
     }
     return 0;
+}
+
+int64_t aic_rt_read_line(char** out_ptr, int64_t* out_len) {
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+
+    int64_t mock_rc = aic_rt_mock_read_line(out_ptr, out_len);
+    if (mock_rc != 1) {
+        return mock_rc;
+    }
+    if (aic_rt_mock_no_real_io()) {
+        return 1;
+    }
+
+    /* One line belongs to one reader. */
+    aic_rt_file_lock(stdin);
+    int64_t result = aic_rt_read_stdin_line(out_ptr, out_len);
+    aic_rt_file_unlock(stdin);
+    return result;
 }
 
 int64_t aic_rt_read_int(int64_t* out_value) {
@@ -2178,8 +2749,10 @@ void aic_rt_println_str(const char* ptr, int64_t len, int64_t cap) {
     aic_rt_mock_write_stdout(out_ptr, out_len);
     aic_rt_mock_write_stdout("\n", 1);
     if (!aic_rt_mock_no_real_io()) {
+        aic_rt_file_lock(stdout);
         fwrite(out_ptr, 1, out_len, stdout);
         fputc('\n', stdout);
+        aic_rt_file_unlock(stdout);
     }
 }
 
@@ -2225,9 +2798,9 @@ void aic_rt_flush_stderr(void) {
     }
 }
 
-static int64_t aic_rt_log_level = 1;
-static int aic_rt_log_json = 0;
-static int aic_rt_log_initialized = 0;
+static _Atomic int64_t aic_rt_log_level = 1;
+static atomic_int aic_rt_log_json = 0;
+static pthread_once_t aic_rt_log_once = PTHREAD_ONCE_INIT;
 
 static int64_t aic_rt_log_level_from_env(const char* value) {
     if (value == NULL || value[0] == '\0') {
@@ -2334,13 +2907,15 @@ static void aic_rt_log_write_json_escaped(FILE* out, const char* ptr, size_t len
     }
 }
 
-static void aic_rt_log_init(void) {
-    if (aic_rt_log_initialized) {
-        return;
-    }
-    aic_rt_log_initialized = 1;
-    aic_rt_log_level = aic_rt_log_level_from_env(getenv("AIC_LOG_LEVEL"));
+static void aic_rt_log_init_once(void) {
+    char level[16];
+    (void)aic_rt_env_read("AIC_LOG_LEVEL", level, sizeof(level));
+    aic_rt_log_level = aic_rt_log_level_from_env(level);
     aic_rt_log_json = aic_rt_sandbox_flag_enabled("AIC_LOG_JSON", 0);
+}
+
+static void aic_rt_log_init(void) {
+    (void)pthread_once(&aic_rt_log_once, aic_rt_log_init_once);
 }
 
 void aic_rt_log_set_level(int64_t level) {
@@ -2377,12 +2952,10 @@ void aic_rt_log_emit(int64_t level, const char* ptr, int64_t len, int64_t cap) {
     aic_rt_log_timestamp_iso8601(timestamp, sizeof(timestamp));
     const char* level_lower = aic_rt_log_level_name_lower(level);
     const char* level_upper = aic_rt_log_level_name_upper(level);
-    const char* trace_id = getenv("AIC_TRACE_ID");
-    if (trace_id == NULL || trace_id[0] == '\0') {
-        trace_id = "unknown";
-    }
 
     if (aic_rt_log_json) {
+        char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
+        aic_rt_file_lock(stderr);
         fputs("{\"level\":\"", stderr);
         fputs(level_lower, stderr);
         fputs("\",\"msg\":\"", stderr);
@@ -2390,14 +2963,19 @@ void aic_rt_log_emit(int64_t level, const char* ptr, int64_t len, int64_t cap) {
         fputs("\",\"ts\":\"", stderr);
         fputs(timestamp, stderr);
         fputs("\",\"trace_id\":\"", stderr);
-        aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
+        if (trace_id != NULL) {
+            aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
+        }
         fputs("\"}\n", stderr);
+        aic_rt_sys_free(trace_id);
     } else {
+        aic_rt_file_lock(stderr);
         fprintf(stderr, "[%s] %s ", timestamp, level_upper);
         fwrite(ptr, 1, message_len, stderr);
         fputc('\n', stderr);
     }
     fflush(stderr);
+    aic_rt_file_unlock(stderr);
 }
 
 int64_t aic_rt_strlen(const char* ptr, int64_t len, int64_t cap) {
@@ -3513,8 +4091,8 @@ static int aic_rt_env_truthy(const char* name) {
     if (name == NULL) {
         return 0;
     }
-    const char* value = getenv(name);
-    if (value == NULL || value[0] == '\0') {
+    char value[16];
+    if (aic_rt_env_read(name, value, sizeof(value)) == 0) {
         return 0;
     }
     if (strcmp(value, "0") == 0 ||
@@ -3530,8 +4108,9 @@ static int aic_rt_env_parse_long(const char* name, int64_t* out_value) {
     if (name == NULL || out_value == NULL) {
         return 0;
     }
-    const char* raw = getenv(name);
-    if (raw == NULL || raw[0] == '\0') {
+    char raw[128];
+    size_t raw_len = aic_rt_env_read(name, raw, sizeof(raw));
+    if (raw_len == 0 || raw_len >= sizeof(raw)) {
         return 0;
     }
     errno = 0;
@@ -3599,11 +4178,8 @@ int64_t aic_rt_time_now_ms(void) {
 #endif
 }
 
-int64_t aic_rt_time_monotonic_ms(void) {
-    if (!aic_rt_sandbox_allow_time()) {
-        (void)aic_rt_sandbox_violation("time", "monotonic_ms", 5);
-        return 0;
-    }
+/* The clock for timeouts inside the runtime. A sandbox does not stop it. */
+static int64_t aic_rt_clock_monotonic_ms(void) {
 #ifdef _WIN32
     return (int64_t)GetTickCount64();
 #else
@@ -3615,6 +4191,14 @@ int64_t aic_rt_time_monotonic_ms(void) {
 #endif
     return aic_rt_time_now_ms();
 #endif
+}
+
+int64_t aic_rt_time_monotonic_ms(void) {
+    if (!aic_rt_sandbox_allow_time()) {
+        (void)aic_rt_sandbox_violation("time", "monotonic_ms", 5);
+        return 0;
+    }
+    return aic_rt_clock_monotonic_ms();
 }
 
 void aic_rt_time_sleep_ms(int64_t ms) {
@@ -6413,59 +6997,46 @@ int64_t aic_rt_numeric_decimal_div(
         out_err_len);
 }
 
-static unsigned long long aic_rt_rand_state = 0x9e3779b97f4a7c15ULL;
-static int aic_rt_rand_seeded = 0;
+/* The state of the generator that all threads share. A generated state is never
+ * 0, so 0 stands for a generator without a seed. */
+static _Atomic uint64_t aic_rt_rand_state = 0;
 
-static unsigned long long aic_rt_rand_step(void) {
-    unsigned long long x = aic_rt_rand_state;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    aic_rt_rand_state = x;
-    return x * 0x2545F4914F6CDD1DULL;
-}
+#define AIC_RT_RAND_DEFAULT_SEED UINT64_C(0x9e3779b97f4a7c15)
 
-static void aic_rt_rand_ensure_seeded(void) {
-    if (aic_rt_rand_seeded) {
-        return;
-    }
+static uint64_t aic_rt_rand_first_seed(void) {
     int64_t forced_seed = 0;
+    uint64_t seed = 0;
     if (aic_rt_env_parse_long("AIC_TEST_SEED", &forced_seed)) {
-        unsigned long long seed = (unsigned long long)forced_seed;
-        if (seed == 0) {
-            seed = 0x9e3779b97f4a7c15ULL;
-        }
-        aic_rt_rand_state = seed;
-        aic_rt_rand_seeded = 1;
-        return;
+        seed = (uint64_t)forced_seed;
+    } else if (!aic_rt_env_truthy("AIC_TEST_MODE")) {
+        seed = (uint64_t)aic_rt_time_now_ms();
+        seed ^= (uint64_t)aic_rt_time_monotonic_ms() << 1;
+        seed ^= UINT64_C(0xa1c0de5eed);
     }
-    if (aic_rt_env_truthy("AIC_TEST_MODE")) {
-        aic_rt_rand_state = 0x9e3779b97f4a7c15ULL;
-        aic_rt_rand_seeded = 1;
-        return;
-    }
-    unsigned long long seed = (unsigned long long)aic_rt_time_now_ms();
-    seed ^= ((unsigned long long)aic_rt_time_monotonic_ms() << 1);
-    seed ^= 0xa1c0de5eedULL;
-    if (seed == 0) {
-        seed = 0x9e3779b97f4a7c15ULL;
-    }
-    aic_rt_rand_state = seed;
-    aic_rt_rand_seeded = 1;
+    return seed == 0 ? AIC_RT_RAND_DEFAULT_SEED : seed;
 }
 
 void aic_rt_rand_seed(int64_t seed) {
-    unsigned long long state = (unsigned long long)seed;
-    if (state == 0) {
-        state = 0x9e3779b97f4a7c15ULL;
-    }
-    aic_rt_rand_state = state;
-    aic_rt_rand_seeded = 1;
+    atomic_store(&aic_rt_rand_state, seed == 0 ? AIC_RT_RAND_DEFAULT_SEED : (uint64_t)seed);
 }
 
 int64_t aic_rt_rand_next(void) {
-    aic_rt_rand_ensure_seeded();
-    return (int64_t)(aic_rt_rand_step() & 0x7FFFFFFFFFFFFFFFULL);
+    uint64_t state = atomic_load(&aic_rt_rand_state);
+    if (state == 0) {
+        uint64_t seed = aic_rt_rand_first_seed();
+        /* On failure `state` becomes the seed of the thread that was first. */
+        if (atomic_compare_exchange_strong(&aic_rt_rand_state, &state, seed)) {
+            state = seed;
+        }
+    }
+    uint64_t next = 0;
+    do {
+        next = state;
+        next ^= next >> 12;
+        next ^= next << 25;
+        next ^= next >> 27;
+    } while (!atomic_compare_exchange_weak(&aic_rt_rand_state, &state, next));
+    return (int64_t)((next * UINT64_C(0x2545F4914F6CDD1D)) & UINT64_C(0x7FFFFFFFFFFFFFFF));
 }
 
 int64_t aic_rt_rand_range(int64_t min_inclusive, int64_t max_exclusive) {
@@ -7648,11 +8219,10 @@ static int aic_rt_fs_invalid_input_path(const char* path) {
 
 #define AIC_RT_FS_FILE_TABLE_CAP 1024
 typedef struct {
-    int in_use;
-    uint32_t use; /* see aic_rt_handle_make */
-    FILE* file;
+    AicSlotHeader header;
+    FILE* file; /* locked by the C library, see aic_rt_fs_file_leave */
 } AicFsFileSlot;
-static AicFsFileSlot aic_rt_fs_file_table[AIC_RT_FS_FILE_TABLE_CAP];
+static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_FS_FILE_TABLE_CAP;
 static pthread_once_t aic_rt_fs_limits_once = PTHREAD_ONCE_INIT;
 
@@ -7669,17 +8239,22 @@ static void aic_rt_fs_limits_ensure(void) {
     (void)pthread_once(&aic_rt_fs_limits_once, aic_rt_fs_limits_init);
 }
 
-static AicFsFileSlot* aic_rt_fs_file_slot(int64_t handle) {
-    aic_rt_fs_limits_ensure();
-    int64_t index = aic_rt_handle_index(handle, aic_rt_fs_file_table_limit);
-    if (index < 0) {
-        return NULL;
+/* Several threads can use one file through its id. The C library locks a FILE
+ * for each call, and a call that needs more than one step locks it itself. */
+static AicFsFileSlot* aic_rt_fs_file_enter(int64_t handle) {
+    return (AicFsFileSlot*)aic_rt_slot_enter(&aic_rt_fs_files, handle);
+}
+
+/* The last thread that leaves a closed file closes it. Returns the `errno` of a
+ * close that failed, or 0. */
+static int aic_rt_fs_file_leave(AicFsFileSlot* slot) {
+    if (!aic_rt_slot_leave(slot)) {
+        return 0;
     }
-    AicFsFileSlot* slot = &aic_rt_fs_file_table[index];
-    if (!slot->in_use || slot->file == NULL || !aic_rt_handle_is_current(handle, slot->use)) {
-        return NULL;
-    }
-    return slot;
+    FILE* file = slot->file;
+    slot->file = NULL;
+    aic_rt_slot_put(&aic_rt_fs_files, slot);
+    return fclose(file) == 0 ? 0 : errno;
 }
 
 static int64_t aic_rt_fs_store_file_handle(FILE* file, int64_t* out_handle) {
@@ -7690,18 +8265,18 @@ static int64_t aic_rt_fs_store_file_handle(FILE* file, int64_t* out_handle) {
         return 5;
     }
     aic_rt_fs_limits_ensure();
-    for (int64_t i = 0; i < aic_rt_fs_file_table_limit; ++i) {
-        if (!aic_rt_fs_file_table[i].in_use) {
-            aic_rt_fs_file_table[i].in_use = 1;
-            aic_rt_fs_file_table[i].file = file;
-            if (out_handle != NULL) {
-                *out_handle = aic_rt_handle_make(i, aic_rt_fs_file_table[i].use);
-            }
-            return 0;
-        }
+    AicFsFileSlot* slot =
+        (AicFsFileSlot*)aic_rt_slot_take(&aic_rt_fs_files, aic_rt_fs_file_table_limit);
+    if (slot == NULL) {
+        fclose(file);
+        return 5;
     }
-    fclose(file);
-    return 5;
+    slot->file = file;
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 static int aic_rt_fs_is_sep(char ch) {

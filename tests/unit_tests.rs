@@ -5464,7 +5464,8 @@ fn unit_tls_timeout_is_typed_across_std_runtime_and_docs() {
         "runtime TLS net->TLS mapping must preserve typed cancelled status codes"
     );
     assert!(
-        runtime_source.matches("op->err_code = 9;").count() >= 2,
+        runtime_source.contains("aic_rt_net_async_finish_locked(op, 9,")
+            && runtime_source.contains("op->err_code = 9;"),
         "runtime async cancel paths must surface typed cancelled status for both net and tls"
     );
 

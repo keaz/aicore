@@ -1,0 +1,101 @@
+import std.buffer;
+import std.concurrent;
+import std.io;
+import std.map;
+import std.set;
+
+// Four tasks work at the same time. Each one creates, fills, reads and drops its
+// own maps, sets and buffers. The runtime keeps the entries of all of them in
+// tables that every thread uses, and no task sees the entries of another one.
+
+// The sum of `count` prices, read back from a map: `base + 0`, `base + 1`, ...
+fn sum_from_map(base: Int, count: Int) -> Int {
+    let prices: Map[String, Int] = map.new_map();
+    let mut i = 0;
+    while i < count {
+        map.insert(prices, f"item-{i}", base + i);
+        i = i + 1;
+    };
+    let mut sum = 0;
+    i = 0;
+    while i < count {
+        sum = sum + match map.get(prices, f"item-{i}") {
+            Some(price) => price,
+            None => 0,
+        };
+        i = i + 1;
+    };
+    sum
+}
+
+// How many different values `base + i % 5` has.
+fn distinct_values(base: Int, count: Int) -> Int {
+    let seen: Set[Int] = set.new_set();
+    let mut i = 0;
+    while i < count {
+        set.add(seen, base + i % 5);
+        i = i + 1;
+    };
+    set.set_size(seen)
+}
+
+// Writes a number to a buffer and reads it back.
+fn through_buffer(value: Int) -> Int {
+    let buf = new_buffer(16);
+    let _written = buf_write_i64_be(buf, value as Int64);
+    let _start = buf_seek(buf, 0);
+    match buf_read_i64_be(buf) {
+        Ok(out) => out as Int,
+        Err(_) => -1,
+    }
+}
+
+fn work(id: Int, rounds: Int) -> Int {
+    let mut total = 0;
+    let mut round = 0;
+    while round < rounds {
+        total = total + sum_from_map(id * 100, 10) + distinct_values(id, 10);
+        total = total + through_buffer(id);
+        round = round + 1;
+    };
+    total
+}
+
+fn expected(id: Int, rounds: Int) -> Int {
+    rounds * (id * 100 * 10 + 45 + 5 + id)
+}
+
+fn result_of(joined: Result[Int, ConcurrencyError]) -> Int {
+    match joined {
+        Ok(value) => value,
+        Err(_) => -1,
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let rounds = 200;
+    let first = spawn(|| -> Int {
+        work(1, rounds)
+    });
+    let second = spawn(|| -> Int {
+        work(2, rounds)
+    });
+    let third = spawn(|| -> Int {
+        work(3, rounds)
+    });
+    let fourth = spawn(|| -> Int {
+        work(4, rounds)
+    });
+
+    let a = result_of(join_value(first));
+    let b = result_of(join_value(second));
+    let c = result_of(join_value(third));
+    let d = result_of(join_value(fourth));
+
+    if a == expected(1, rounds) && b == expected(2, rounds) && c == expected(3, rounds) && d == expected(4, rounds) {
+        println_int(a + b + c + d);
+    } else {
+        println_str("a task has a wrong sum");
+    };
+    0
+}

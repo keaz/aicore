@@ -228,6 +228,52 @@ many a process creates over its life:
   case, and every operation on handle `0` fails. Use `try_buffered_channel` when
   the caller must tell exhaustion apart from success.
 
+## Objects and Threads
+
+Every task can create, use and close its own objects while other tasks do the
+same. No program needs a lock for that:
+[`examples/io/maps_in_threads.aic`](../examples/io/maps_in_threads.aic) runs four
+tasks that work with their own maps, sets and buffers. An id of a closed object
+is refused, also after another object took over its place in the table.
+
+When several tasks use *one* object, the runtime stays intact, and the calls
+have this effect:
+
+| Object | Several threads at the same time |
+|---|---|
+| `Map`, `Set` | One call at a time. Only calls on the same map wait for each other. Several calls are not one step: another thread can come between `get` and `insert`. Use a `Mutex` for that. |
+| `ByteBuffer` | One call at a time. All threads share one position. |
+| `FileHandle` | Calls run one after the other, in any order. `file_close` ends the handle at once; a call that already runs finishes first. |
+| `ProcHandle` | One thread gets the result of `wait`; the others get `UnknownProcess`. `kill` and `is_running` work while another thread waits. |
+| TCP and UDP sockets, listeners | Calls run at the same time. A close wakes the threads that wait for the socket; they return `ConnectionClosed` within about 50 ms. |
+| `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close ends waiting calls with `ConnectionClosed`. |
+| Async operations of `std.net` and `std.tls` | Any thread can wait, poll or cancel. One waiting thread gets the result. |
+| `Router` | `add_route` and `match_route` run one at a time for each router. |
+| `Task` | One `join` gets the result; the others get `NotFound`. |
+| `Sender`, `Receiver`, `Mutex`, `RwLock`, `Arc`, atomics, `ThreadLocal`, `Scope` | Made to be shared. |
+| Environment (`std.env`) | `env.set` and reads of the runtime use one lock. The C library reads some variables itself, for example `TZ` and the settings of the name service. Set those before you start tasks. |
+
+Mock input and output, the log level and the random numbers can be used from all
+threads. A line of `print` or of the log is never mixed with another line.
+
+### Lock order
+
+The runtime takes its locks in this order. Not every call needs all of them, and
+no call takes them in another order.
+
+1. The lock of the queue of async operations, or the lock of the channel table
+   or of the scopes.
+2. The lock of one object: a channel, an async operation, a router, a TLS
+   stream, an `Arc` or a payload.
+3. The lock of a map or buffer, and the lock for the non-blocking mode of
+   sockets.
+4. The lock of the environment or of the mock streams.
+5. The lock of the leak check (`--check-leaks`).
+
+No lock is held while a thread waits for a socket, a process, a task or a timer.
+A file is different: the C library holds the lock of the stream during a read or
+write.
+
 ## Arc Usage Pattern
 
 Idiomatic shared mutable state uses `Arc[Mutex[T]]`. The task closure can match on `arc_get` and `lock` inline: names bound by `match` arms and `if let` inside a closure are locals of the closure, not captures, and module-qualified calls such as `map.get` work there too.
@@ -349,7 +395,7 @@ Sunset policy:
 ## Runtime Semantics
 
 - Generic task scheduler:
-  - Runtime uses host threads with bounded handle tables and payload slots.
+  - Runtime uses host threads with bounded handle tables and payload slots. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
   - Fixed-width wrapper surfaces expose those non-negative domains as `ConcurrencyHandleU32` and `ConcurrencyPayloadIdU32`.
   - `spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
   - `join(task)` / `join_value(task)` block until completion and deserialize captured result payload as `T`.
@@ -424,9 +470,9 @@ Sunset policy:
   - Read paths clone payload handles to keep read operations non-destructive.
 - Arc shared ownership:
   - `arc_new` encodes payloads and stores them behind shared handles.
-  - `arc_clone` increments Arc refcount with sequentially-consistent atomics (`fetch_add`).
+  - `arc_clone` increments the Arc refcount under the lock of that Arc.
   - Every `Arc[T]` value counts as one owner and releases its count when it goes away, also inside a field, container, closure or task; `arc_clone` makes another owner, and `let b = a;` moves it.
-  - `arc_release` is runtime-managed and decrements refcount with sequentially-consistent atomics (`fetch_sub`).
+  - `arc_release` is runtime-managed and decrements the refcount under the same lock.
   - Arc payload storage is freed automatically when strong count reaches `0`.
   - `arc_strong_count_u32` is additive and returns `Result[ConcurrencyCountU32, ConcurrencyError]`; `arc_strong_count` remains available for legacy `Int` callers.
   - `Arc[T]` is treated as a thread-safe wrapper and supports `Arc[Mutex[T]]` for shared mutable state.
@@ -434,7 +480,7 @@ Sunset policy:
   - `atomic_add`/`atomic_sub` lower to host `fetch_add`/`fetch_sub` with sequential consistency.
   - `atomic_cas` lowers to compare-and-swap (`compare_exchange`) with sequential consistency.
   - `atomic_*_bool` operations map to sequentially-consistent load/store/swap on bool slots.
-  - Atomic handle allocation uses lock-free slot activation (`compare_exchange` on active flags).
+  - Atomic handle allocation takes a slot from a lock-free list of free slots.
 - Thread-local storage:
   - `thread_local(init)` registers an init closure and value layout for per-thread storage.
   - `tl_get` lazily initializes the current thread value on first access, then returns that thread's copy.

@@ -1053,7 +1053,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 6. A table that stores typed values must release them with `aic_rt_box_release` when the entry is removed, replaced or closed. If nothing can close it, release it in `aic_rt_release_process_values`.
 7. Run a program that uses the function, on its success and failure paths, with `--check-leaks`.
 
-A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot.
+A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot. See [Runtime Tables and Threads](#runtime-tables-and-threads-mem-t13).
 
 **Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and compares the output, which finds a plain read of a released block; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
@@ -1062,6 +1062,50 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 **Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 
 Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_owner` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
+
+## Runtime Tables and Threads (MEM-T13)
+
+User-facing rules and the lock order: [Objects and Threads](io-concurrency-runtime.md#objects-and-threads). The code is at the top of `src/codegen/runtime/part01.c` (`AicSlotHeader`, `AicSlotTable`).
+
+**Slot table.** A table is a list of blocks with 64, 128, 256, ... slots. A block never moves and is never freed, so a pointer to a slot stays valid. Free slots are in a lock-free list, so taking and returning a slot is one step. The upper half of the list head counts the changes, which protects the compare-exchange from an old value. A handle is refused when the use counter in it is not that of the slot.
+
+Pick one of two protocols for a new table:
+
+| Protocol | For | Calls |
+|---|---|---|
+| One thread at a time | objects whose calls only work in memory: maps, buffers, payloads, `Arc` | `aic_rt_slot_lock`, `aic_rt_slot_unlock`, `aic_rt_slot_close_locked`. The user count in the state of the slot is the lock, so one compare-exchange checks the handle and takes it. |
+| Counted users | objects whose calls can block: files, processes, sockets, TLS streams, async operations, tasks, locks | `aic_rt_slot_enter`, `aic_rt_slot_leave`, `aic_rt_slot_close`. The check and the count are one atomic step. The last thread that leaves a closed slot releases the object and calls `aic_rt_slot_put`. An object that needs one, has a lock of its own. |
+
+- Use the `AIC_RT_USE_...` macros (`AIC_RT_USE_MAP`, `AIC_RT_USE_SOCKET`, ...) where they exist: they leave the slot at every way out of the scope. Never keep a slot pointer after that.
+- A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. A deep copy (`aic_rt_box_clone`) is allowed.
+- Do not wait for a socket, a process, a task or a timer with a lock.
+- `AIC_RT_ID_TABLE_INIT` is for ids that `std` also gives out as `UInt32` (processes, tasks, payloads, `Arc`): 12 bits for the slot and 18 for the use counter. `aic_rt_id_of_handle` and `aic_rt_handle_of_id` convert. A stale id is recognized until its slot was used 262,144 times more.
+- Each thread keeps one map slot and one buffer slot for itself (`aic_rt_slot_take_kept`), so a loop that creates and drops maps does not touch the shared list. A new kind of thread that runs AICore code has to call `aic_rt_slots_thread_ends` at its end.
+
+**All variables of the runtime.** Every `static` variable that is not `const` is in this list. Add a new one here with its reason. *Once* means that `pthread_once` writes it before the first read.
+
+| Variables | Why they are safe |
+|---|---|
+| `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; atomics and thread-locals are never closed, and their values are atomic or belong to one thread. |
+| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_release_*`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
+| `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
+| `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
+| The environment of the process (`getenv`, `setenv`, `environ`) | Lock `aic_rt_env_lock`. Use `aic_rt_env_read` or `aic_rt_env_copy`, not `getenv`. The lock is held for each `fork`. |
+| `aic_rt_leak_head`, `_sequence`, `_live_bytes`, `_peak_bytes`, `_report_registered`, `aic_rt_quarantine*` | Lock `aic_rt_leak_lock`. |
+| `aic_rt_leak_report_disabled` | Atomic. |
+| `aic_rt_shared_owners`, `last_number` in `aic_rt_drop_flag_share` | Lock `aic_rt_shared_owner_lock`. `aic_rt_shared_owner_count` is atomic. |
+| `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
+| `aic_rt_log_level`, `aic_rt_log_json`, `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. The first two get their start value once. |
+| `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_http_*_limit`, `aic_rt_router_route_limit`, `aic_rt_map_sso`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
+| `aic_rt_conc_channels` | A lock in each channel. Lock `aic_rt_conc_channel_table_mutex` for taking a slot and for `aic_rt_conc_channel_next`. |
+| `aic_rt_conc_scopes` | Lock `aic_rt_conc_scope_mutex`. |
+| `aic_rt_net_async_queue`, `_queue_head`, `_queue_tail`, `_queue_len`, `aic_rt_net_async_workers`, `_workers_started`, `_worker_count`, `_shutdown_requested` | Lock `aic_rt_net_async_queue_mutex`. |
+| The non-blocking mode of a socket (`nonblocking_users`, `nonblocking_before` in its slot) | Lock `aic_rt_net_nonblocking_mutex`. |
+| Every `pthread_mutex_t`, `pthread_cond_t`, `pthread_once_t`, `atomic_flag` | Made for several threads. |
+
+Not covered here: the reference counts of heap blocks are not atomic. Two threads never share a block, because a value that crosses threads is a deep copy.
+
+Verification: `exec_tasks_use_maps_sets_buffers_and_files_at_the_same_time` and `exec_stale_ids_are_refused_after_their_slot_is_used_again` in `tests/execution_tests.rs`, and the example `examples/io/maps_in_threads.aic`.
 
 ## Handle Ownership and Last Use (MEM-T3, #471)
 

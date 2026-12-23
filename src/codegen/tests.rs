@@ -2446,8 +2446,23 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_tl_set(int64_t handle, void* block, int64_t value_size)"));
     assert!(runtime_c_source().contains("#include <stdatomic.h>"));
-    assert!(runtime_c_source().contains("atomic_fetch_add_explicit(&slot->ref_count"));
-    assert!(runtime_c_source().contains("atomic_fetch_sub_explicit(&slot->ref_count"));
+    // The count of a shared value only changes while its slot is locked, and
+    // the lock is taken with one atomic compare and exchange.
+    assert!(runtime_c_source().contains("static AicSlotTable aic_rt_conc_arcs"));
+    assert!(runtime_c_source().contains(
+        "    if (atomic_compare_exchange_strong_explicit(\n            &slot->state,\n            &open,\n            open + 1,\n            memory_order_acquire,"
+    ));
+    for change in ["+= 1", "-= 1"] {
+        assert!(runtime_c_source().contains(&format!(
+            "    AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);\n    if (slot == NULL) {{\n        return 1;\n    }}\n    slot->ref_count {change};\n"
+        )));
+        assert_eq!(
+            runtime_c_source()
+                .matches(&format!("slot->ref_count {change};"))
+                .count(),
+            1
+        );
+    }
     assert!(runtime_c_source().contains("atomic_fetch_add_explicit(&slot->value"));
     assert!(runtime_c_source().contains("atomic_fetch_sub_explicit(&slot->value"));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_tcp_listen("));
@@ -2462,9 +2477,17 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_net_udp_recv_from("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_dns_lookup("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_dns_lookup_all("));
-    assert!(runtime_c_source().contains("static pthread_mutex_t aic_rt_net_table_mutex"));
-    assert!(runtime_c_source().contains("static int64_t aic_rt_net_take_handle("));
-    assert!(runtime_c_source().contains("static void aic_rt_net_reset_handle_if_matches("));
+    // Only one thread can close a socket or give it away, and only with the
+    // handle that names it now.
+    assert!(runtime_c_source().contains("static AicSlotTable aic_rt_net_sockets"));
+    assert!(runtime_c_source().contains(
+        "static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {\n    AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);"
+    ));
+    assert!(runtime_c_source()
+        .contains("(slot->kind != kind_a && slot->kind != kind_b) || !aic_rt_slot_end(slot)"));
+    assert!(runtime_c_source().contains(
+        "static int aic_rt_net_socket_give_away(AicNetSlot* slot) {\n    if (!aic_rt_slot_end(slot)) {\n        return 0;\n    }\n    aic_rt_slot_wait_alone(slot);"
+    ));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_accept_submit("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_send_submit("));
     assert!(runtime_c_source().contains("int64_t aic_rt_net_async_recv_submit("));

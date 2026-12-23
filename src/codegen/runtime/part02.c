@@ -180,17 +180,20 @@ int64_t aic_rt_fs_temp_file(
     }
     return 0;
 #else
-    const char* tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
+    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    if (tmp == NULL) {
+        free(prefix);
+        return 5;
     }
     size_t needed = strlen(tmp) + 1 + strlen(effective_prefix) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
     if (tmpl == NULL) {
+        aic_rt_sys_free(tmp);
         free(prefix);
         return 5;
     }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, effective_prefix);
+    aic_rt_sys_free(tmp);
     int fd = mkstemp(tmpl);
     free(prefix);
     if (fd < 0) {
@@ -266,17 +269,20 @@ int64_t aic_rt_fs_temp_dir(
     }
     return 0;
 #else
-    const char* tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
+    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    if (tmp == NULL) {
+        free(prefix);
+        return 5;
     }
     size_t needed = strlen(tmp) + 1 + strlen(effective_prefix) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
     if (tmpl == NULL) {
+        aic_rt_sys_free(tmp);
         free(prefix);
         return 5;
     }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, effective_prefix);
+    aic_rt_sys_free(tmp);
     free(prefix);
     char* out = mkdtemp(tmpl);
     if (out == NULL) {
@@ -502,23 +508,12 @@ int64_t aic_rt_fs_open_append(const char* path_ptr, int64_t path_len, int64_t pa
     return aic_rt_fs_open_file_mode(path_ptr, path_len, path_cap, "ab", out_handle);
 }
 
-int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_len, int64_t* out_has_line) {
-    AIC_RT_CLEAR_OUT(out_ptr);
-    AIC_RT_SANDBOX_BLOCK_FS("file_read_line", 2);
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (out_has_line != NULL) {
-        *out_has_line = 0;
-    }
-    AicFsFileSlot* slot = aic_rt_fs_file_slot(handle);
-    if (slot == NULL) {
-        return 4;
-    }
-
+static int64_t aic_rt_fs_read_line_from(
+    FILE* file,
+    char** out_ptr,
+    int64_t* out_len,
+    int64_t* out_has_line
+) {
     size_t cap = 128;
     char* line = (char*)malloc(cap + 1);
     if (line == NULL) {
@@ -526,14 +521,14 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
     }
     size_t len = 0;
     int ch = EOF;
-    while ((ch = fgetc(slot->file)) != EOF) {
+    while ((ch = fgetc(file)) != EOF) {
         if (ch == '\n') {
             break;
         }
         if (ch == '\r') {
-            int next = fgetc(slot->file);
+            int next = fgetc(file);
             if (next != '\n' && next != EOF) {
-                ungetc(next, slot->file);
+                ungetc(next, file);
             }
             break;
         }
@@ -554,7 +549,7 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
         line[len++] = (char)ch;
     }
 
-    if (ch == EOF && ferror(slot->file)) {
+    if (ch == EOF && ferror(file)) {
         int err = errno;
         free(line);
         return aic_rt_fs_map_errno(err);
@@ -579,6 +574,30 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
     return 0;
 }
 
+int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_len, int64_t* out_has_line) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_FS("file_read_line", 2);
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    if (out_has_line != NULL) {
+        *out_has_line = 0;
+    }
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+    if (slot == NULL) {
+        return 4;
+    }
+    /* One line belongs to one reader. */
+    aic_rt_file_lock(slot->file);
+    int64_t result = aic_rt_fs_read_line_from(slot->file, out_ptr, out_len, out_has_line);
+    aic_rt_file_unlock(slot->file);
+    (void)aic_rt_fs_file_leave(slot);
+    return result;
+}
+
 int64_t aic_rt_fs_file_write_str(
     int64_t handle,
     const char* content_ptr,
@@ -590,37 +609,31 @@ int64_t aic_rt_fs_file_write_str(
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
-    AicFsFileSlot* slot = aic_rt_fs_file_slot(handle);
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
     if (slot == NULL) {
         return 4;
     }
     size_t target = (size_t)content_len;
-    if (target > 0) {
-        size_t written = fwrite(content_ptr, 1, target, slot->file);
-        if (written != target) {
-            return aic_rt_fs_map_errno(errno);
-        }
+    int64_t result = 0;
+    /* The lock keeps an error of this write apart from one of another thread. */
+    aic_rt_file_lock(slot->file);
+    if ((target > 0 && fwrite(content_ptr, 1, target, slot->file) != target) ||
+        fflush(slot->file) != 0) {
+        result = aic_rt_fs_map_errno(errno);
     }
-    if (fflush(slot->file) != 0) {
-        return aic_rt_fs_map_errno(errno);
-    }
-    return 0;
+    aic_rt_file_unlock(slot->file);
+    (void)aic_rt_fs_file_leave(slot);
+    return result;
 }
 
 int64_t aic_rt_fs_file_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_FS("file_close", 2);
-    AicFsFileSlot* slot = aic_rt_fs_file_slot(handle);
+    AicFsFileSlot* slot = (AicFsFileSlot*)aic_rt_slot_close(&aic_rt_fs_files, handle);
     if (slot == NULL) {
         return 4;
     }
-    FILE* file = slot->file;
-    slot->in_use = 0;
-    slot->use += 1;
-    slot->file = NULL;
-    if (fclose(file) != 0) {
-        return aic_rt_fs_map_errno(errno);
-    }
-    return 0;
+    int err = aic_rt_fs_file_leave(slot);
+    return err == 0 ? 0 : aic_rt_fs_map_errno(err);
 }
 
 int64_t aic_rt_fs_mkdir(const char* path_ptr, int64_t path_len, int64_t path_cap) {
@@ -1214,6 +1227,46 @@ static int aic_rt_env_split_pair(const char* entry, AicEnvPair* out_pair) {
 
 #ifndef _WIN32
 extern char** environ;
+
+static void aic_rt_env_all_vars_locked(char** out_ptr, int64_t* out_count) {
+    if (environ == NULL) {
+        return;
+    }
+    size_t count = 0;
+    for (char** cursor = environ; *cursor != NULL; ++cursor) {
+        AicEnvPair pair;
+        if (aic_rt_env_split_pair(*cursor, &pair)) {
+            count += 1;
+        }
+    }
+    AicEnvEntry* entries = count == 0 ? NULL : (AicEnvEntry*)calloc(count, sizeof(AicEnvEntry));
+    if (count > 0 && entries == NULL) {
+        return;
+    }
+    size_t out_index = 0;
+    for (char** cursor = environ; *cursor != NULL; ++cursor) {
+        AicEnvPair pair;
+        if (!aic_rt_env_split_pair(*cursor, &pair)) {
+            continue;
+        }
+        char* key_owned = aic_rt_env_copy_bytes(pair.key_ptr, pair.key_len);
+        char* value_owned = aic_rt_env_copy_bytes(pair.value_ptr, pair.value_len);
+        if (key_owned == NULL || value_owned == NULL) {
+            free(key_owned);
+            free(value_owned);
+            aic_rt_env_free_entries(entries, out_index);
+            return;
+        }
+        entries[out_index].key.ptr = key_owned;
+        entries[out_index].key.len = (int64_t)pair.key_len;
+        entries[out_index].key.cap = (int64_t)pair.key_len;
+        entries[out_index].value.ptr = value_owned;
+        entries[out_index].value.len = (int64_t)pair.value_len;
+        entries[out_index].value.cap = (int64_t)pair.value_len;
+        out_index += 1;
+    }
+    aic_rt_env_write_entries_out(out_ptr, out_count, entries, out_index);
+}
 #endif
 
 void aic_rt_env_all_vars(char** out_ptr, int64_t* out_count) {
@@ -1267,44 +1320,28 @@ void aic_rt_env_all_vars(char** out_ptr, int64_t* out_count) {
     FreeEnvironmentStringsA(env_block);
     aic_rt_env_write_entries_out(out_ptr, out_count, entries, out_index);
 #else
-    if (environ == NULL) {
-        return;
-    }
-    size_t count = 0;
-    for (char** cursor = environ; *cursor != NULL; ++cursor) {
-        AicEnvPair pair;
-        if (aic_rt_env_split_pair(*cursor, &pair)) {
-            count += 1;
-        }
-    }
-    AicEnvEntry* entries = count == 0 ? NULL : (AicEnvEntry*)calloc(count, sizeof(AicEnvEntry));
-    if (count > 0 && entries == NULL) {
-        return;
-    }
-    size_t out_index = 0;
-    for (char** cursor = environ; *cursor != NULL; ++cursor) {
-        AicEnvPair pair;
-        if (!aic_rt_env_split_pair(*cursor, &pair)) {
-            continue;
-        }
-        char* key_owned = aic_rt_env_copy_bytes(pair.key_ptr, pair.key_len);
-        char* value_owned = aic_rt_env_copy_bytes(pair.value_ptr, pair.value_len);
-        if (key_owned == NULL || value_owned == NULL) {
-            free(key_owned);
-            free(value_owned);
-            aic_rt_env_free_entries(entries, out_index);
-            return;
-        }
-        entries[out_index].key.ptr = key_owned;
-        entries[out_index].key.len = (int64_t)pair.key_len;
-        entries[out_index].key.cap = (int64_t)pair.key_len;
-        entries[out_index].value.ptr = value_owned;
-        entries[out_index].value.len = (int64_t)pair.value_len;
-        entries[out_index].value.cap = (int64_t)pair.value_len;
-        out_index += 1;
-    }
-    aic_rt_env_write_entries_out(out_ptr, out_count, entries, out_index);
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    aic_rt_env_all_vars_locked(out_ptr, out_count);
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
 #endif
+}
+
+/* Returns 1 when the variable is not set or empty, and 4 when memory is
+ * exhausted. */
+static int64_t aic_rt_env_copy_out(const char* name, char** out_ptr, int64_t* out_len) {
+    int failed = 0;
+    char* value = aic_rt_env_copy(name, &failed);
+    if (value == NULL || value[0] == '\0') {
+        aic_rt_sys_free(value);
+        return failed ? 4 : 1;
+    }
+    char* owned = aic_rt_env_copy_bytes(value, strlen(value));
+    aic_rt_sys_free(value);
+    if (owned == NULL) {
+        return 4;
+    }
+    aic_rt_env_write_string_out(out_ptr, out_len, owned);
+    return 0;
 }
 
 int64_t aic_rt_env_home_dir(char** out_ptr, int64_t* out_len) {
@@ -1315,42 +1352,35 @@ int64_t aic_rt_env_home_dir(char** out_ptr, int64_t* out_len) {
         *out_len = 0;
     }
 #ifdef _WIN32
-    const char* profile = getenv("USERPROFILE");
-    if (profile != NULL && profile[0] != '\0') {
-        char* owned = aic_rt_env_copy_bytes(profile, strlen(profile));
-        if (owned == NULL) {
-            return 4;
-        }
-        aic_rt_env_write_string_out(out_ptr, out_len, owned);
-        return 0;
+    int failed = 0;
+    int64_t from_profile = aic_rt_env_copy_out("USERPROFILE", out_ptr, out_len);
+    if (from_profile != 1) {
+        return from_profile;
     }
-    const char* drive = getenv("HOMEDRIVE");
-    const char* path = getenv("HOMEPATH");
+    char* drive = aic_rt_env_copy("HOMEDRIVE", &failed);
+    char* path = failed ? NULL : aic_rt_env_copy("HOMEPATH", &failed);
     if (drive == NULL || drive[0] == '\0' || path == NULL || path[0] == '\0') {
-        return 1;
+        aic_rt_sys_free(drive);
+        aic_rt_sys_free(path);
+        return failed ? 4 : 1;
     }
     size_t drive_len = strlen(drive);
     size_t path_len = strlen(path);
     char* owned = (char*)malloc(drive_len + path_len + 1);
+    if (owned != NULL) {
+        memcpy(owned, drive, drive_len);
+        memcpy(owned + drive_len, path, path_len);
+        owned[drive_len + path_len] = '\0';
+    }
+    aic_rt_sys_free(drive);
+    aic_rt_sys_free(path);
     if (owned == NULL) {
         return 4;
     }
-    memcpy(owned, drive, drive_len);
-    memcpy(owned + drive_len, path, path_len);
-    owned[drive_len + path_len] = '\0';
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 #else
-    const char* home = getenv("HOME");
-    if (home == NULL || home[0] == '\0') {
-        return 1;
-    }
-    char* owned = aic_rt_env_copy_bytes(home, strlen(home));
-    if (owned == NULL) {
-        return 4;
-    }
-    aic_rt_env_write_string_out(out_ptr, out_len, owned);
-    return 0;
+    return aic_rt_env_copy_out("HOME", out_ptr, out_len);
 #endif
 }
 
@@ -1374,11 +1404,12 @@ int64_t aic_rt_env_temp_dir(char** out_ptr, int64_t* out_len) {
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 #else
-    const char* tmp = getenv("TMPDIR");
-    if (tmp == NULL || tmp[0] == '\0') {
-        tmp = "/tmp";
+    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    if (tmp == NULL) {
+        return 4;
     }
     char* owned = aic_rt_env_copy_bytes(tmp, strlen(tmp));
+    aic_rt_sys_free(tmp);
     if (owned == NULL) {
         return 4;
     }
@@ -1468,17 +1499,18 @@ int64_t aic_rt_env_get(
         free(key);
         return 3;
     }
-    const char* value = getenv(key);
+    int failed = 0;
+    char* value = aic_rt_env_copy(key, &failed);
     free(key);
     if (value == NULL) {
-        return 1;
+        return failed ? 4 : 1;
     }
     size_t n = strlen(value);
-    char* owned = (char*)malloc(n + 1);
+    char* owned = aic_rt_env_copy_bytes(value, n);
+    aic_rt_sys_free(value);
     if (owned == NULL) {
         return 4;
     }
-    memcpy(owned, value, n + 1);
     if (out_ptr != NULL) {
         *out_ptr = owned;
     } else {
@@ -1510,24 +1542,17 @@ int64_t aic_rt_env_set(
         free(value);
         return 3;
     }
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
 #ifdef _WIN32
-    if (_putenv_s(key, value) != 0) {
-        int64_t mapped = aic_rt_env_map_errno(errno);
-        free(key);
-        free(value);
-        return mapped;
-    }
+    int failed = _putenv_s(key, value) != 0;
 #else
-    if (setenv(key, value, 1) != 0) {
-        int64_t mapped = aic_rt_env_map_errno(errno);
-        free(key);
-        free(value);
-        return mapped;
-    }
+    int failed = setenv(key, value, 1) != 0;
 #endif
+    int err = errno;
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
     free(key);
     free(value);
-    return 0;
+    return failed ? aic_rt_env_map_errno(err) : 0;
 }
 
 int64_t aic_rt_env_remove(const char* key_ptr, int64_t key_len, int64_t key_cap) {
@@ -1537,21 +1562,16 @@ int64_t aic_rt_env_remove(const char* key_ptr, int64_t key_len, int64_t key_cap)
         free(key);
         return 3;
     }
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
 #ifdef _WIN32
-    if (_putenv_s(key, "") != 0) {
-        int64_t mapped = aic_rt_env_map_errno(errno);
-        free(key);
-        return mapped;
-    }
+    int failed = _putenv_s(key, "") != 0;
 #else
-    if (unsetenv(key) != 0) {
-        int64_t mapped = aic_rt_env_map_errno(errno);
-        free(key);
-        return mapped;
-    }
+    int failed = unsetenv(key) != 0;
 #endif
+    int err = errno;
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
     free(key);
-    return 0;
+    return failed ? aic_rt_env_map_errno(err) : 0;
 }
 
 int64_t aic_rt_env_cwd(char** out_ptr, int64_t* out_len) {
@@ -2112,17 +2132,22 @@ static const char* aic_rt_map_storage_ptr(
     return heap_ptr;
 }
 
-static int aic_rt_map_sso_enabled(void) {
-    const char* disable = getenv("AIC_RT_DISABLE_MAP_SSO");
-    if (disable == NULL || disable[0] == '\0') {
-        return 1;
-    }
-    if (strcmp(disable, "0") == 0 ||
+static int aic_rt_map_sso = 1;
+static pthread_once_t aic_rt_map_sso_once = PTHREAD_ONCE_INIT;
+
+static void aic_rt_map_sso_init(void) {
+    char disable[16];
+    aic_rt_map_sso =
+        aic_rt_env_read("AIC_RT_DISABLE_MAP_SSO", disable, sizeof(disable)) == 0 ||
+        strcmp(disable, "0") == 0 ||
         strcmp(disable, "false") == 0 ||
-        strcmp(disable, "FALSE") == 0) {
-        return 1;
-    }
-    return 0;
+        strcmp(disable, "FALSE") == 0;
+}
+
+/* Read once: a map must not wait for a lock that other maps use. */
+static int aic_rt_map_sso_enabled(void) {
+    (void)pthread_once(&aic_rt_map_sso_once, aic_rt_map_sso_init);
+    return aic_rt_map_sso;
 }
 
 static void aic_rt_map_string_storage_free(
@@ -2304,23 +2329,21 @@ static void aic_rt_map_free_entry(AicMapEntryStorage* entry) {
     entry->int_value = 0;
 }
 
-static AicMapSlot* aic_rt_map_get_slot(int64_t handle) {
-    int64_t index = aic_rt_handle_index(handle, (int64_t)aic_rt_maps_len);
-    if (index < 0) {
-        return NULL;
+static void aic_rt_map_leave(AicMapSlot** slot) {
+    if (*slot != NULL) {
+        aic_rt_slot_unlock(*slot);
+        *slot = NULL;
     }
-    AicMapSlot* slot = &aic_rt_maps[index];
-    if (!slot->in_use || !aic_rt_handle_is_current(handle, slot->use)) {
-        return NULL;
-    }
-    return slot;
 }
 
-int64_t aic_rt_map_close(int64_t handle) {
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
-    if (slot == NULL) {
-        return 0;
-    }
+/* Declares `slot` as the locked map of `handle` until the end of the scope. It
+ * is NULL when the handle is closed. The scope must not use the map through its
+ * handle again, and must not wait for anything. */
+#define AIC_RT_USE_MAP(slot, handle) \
+    AicMapSlot* slot AIC_RT_ON_EXIT(aic_rt_map_leave) = \
+        (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, handle)
+
+static AIC_RT_NOINLINE void aic_rt_map_free_entries(AicMapSlot* slot) {
     for (size_t i = 0; i < slot->len; ++i) {
         aic_rt_map_free_entry(&slot->entries[i]);
     }
@@ -2328,10 +2351,17 @@ int64_t aic_rt_map_close(int64_t handle) {
     slot->entries = NULL;
     slot->len = 0;
     slot->cap = 0;
-    slot->in_use = 0;
-    slot->use += 1;
-    slot->key_kind = 0;
-    slot->value_kind = 0;
+}
+
+int64_t aic_rt_map_close(int64_t handle) {
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, handle);
+    if (slot == NULL) {
+        return 0;
+    }
+    if (slot->entries != NULL) {
+        aic_rt_map_free_entries(slot);
+    }
+    aic_rt_slot_close_locked(&aic_rt_maps, slot, handle);
     return 0;
 }
 
@@ -2452,39 +2482,16 @@ int64_t aic_rt_map_new(int64_t key_kind, int64_t value_kind, int64_t* out_handle
         return 1;
     }
 
-    size_t index = SIZE_MAX;
-    for (size_t i = 0; i < aic_rt_maps_len; ++i) {
-        if (!aic_rt_maps[i].in_use) {
-            index = i;
-            break;
-        }
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_kept(&aic_rt_maps, &aic_rt_map_kept);
+    if (slot == NULL) {
+        return 1;
     }
-    if (index == SIZE_MAX) {
-        size_t next_len = aic_rt_maps_len + 1;
-        AicMapSlot* grown = (AicMapSlot*)aic_rt_sys_realloc(
-            aic_rt_maps,
-            next_len * sizeof(AicMapSlot)
-        );
-        if (grown == NULL) {
-            return 1;
-        }
-        aic_rt_maps = grown;
-        memset(&aic_rt_maps[aic_rt_maps_len], 0, sizeof(AicMapSlot));
-        index = aic_rt_maps_len;
-        aic_rt_maps_len = next_len;
-    }
-
-    AicMapSlot* slot = &aic_rt_maps[index];
-    slot->in_use = 1;
+    /* A free slot has no entries: `aic_rt_map_close` freed them. */
     slot->key_kind = (int)key_kind;
     slot->value_kind = (int)value_kind;
-    slot->len = 0;
-    slot->cap = 0;
-    free(slot->entries);
-    slot->entries = NULL;
-
+    int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
-        *out_handle = aic_rt_handle_make((int64_t)index, slot->use);
+        *out_handle = handle;
     }
     return 0;
 }
@@ -2504,7 +2511,7 @@ int64_t aic_rt_map_insert_string(
         !aic_rt_map_valid_slice(value_ptr, value_len)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
         return 1;
     }
@@ -2576,7 +2583,7 @@ int64_t aic_rt_map_insert_string_int_key(
     if (!aic_rt_map_valid_slice(value_ptr, value_len)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
         return 1;
     }
@@ -2641,7 +2648,7 @@ int64_t aic_rt_map_insert_string_bool_key(
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
         return 1;
     }
@@ -2702,7 +2709,7 @@ int64_t aic_rt_map_insert_int(
     if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -2747,7 +2754,7 @@ int64_t aic_rt_map_insert_int(
 }
 
 int64_t aic_rt_map_insert_int_int_key(int64_t handle, int64_t key_value, int64_t value) {
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -2785,7 +2792,7 @@ int64_t aic_rt_map_insert_int_bool_key(int64_t handle, int64_t key_value, int64_
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -2836,7 +2843,7 @@ int64_t aic_rt_map_get_string(
     if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
         return 0;
     }
@@ -2876,7 +2883,7 @@ int64_t aic_rt_map_get_string_int_key(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
         return 0;
     }
@@ -2920,7 +2927,7 @@ int64_t aic_rt_map_get_string_bool_key(
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
         return 0;
     }
@@ -2962,7 +2969,7 @@ int64_t aic_rt_map_get_int(
     if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -2982,7 +2989,7 @@ int64_t aic_rt_map_get_int_int_key(int64_t handle, int64_t key_value, int64_t* o
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -3006,7 +3013,7 @@ int64_t aic_rt_map_get_int_bool_key(int64_t handle, int64_t key_value, int64_t* 
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 ||
         (slot->value_kind != 2 && slot->value_kind != 3 &&
          slot->value_kind != 4)) {
@@ -3027,7 +3034,7 @@ int64_t aic_rt_map_contains(int64_t handle, const char* key_ptr, int64_t key_len
     if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1) {
         return 0;
     }
@@ -3035,7 +3042,7 @@ int64_t aic_rt_map_contains(int64_t handle, const char* key_ptr, int64_t key_len
 }
 
 int64_t aic_rt_map_contains_int(int64_t handle, int64_t key_value) {
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2) {
         return 0;
     }
@@ -3047,7 +3054,7 @@ int64_t aic_rt_map_contains_bool(int64_t handle, int64_t key_value) {
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3) {
         return 0;
     }
@@ -3059,7 +3066,7 @@ int64_t aic_rt_map_remove(int64_t handle, const char* key_ptr, int64_t key_len, 
     if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1) {
         return 1;
     }
@@ -3080,7 +3087,7 @@ int64_t aic_rt_map_remove(int64_t handle, const char* key_ptr, int64_t key_len, 
 }
 
 int64_t aic_rt_map_remove_int(int64_t handle, int64_t key_value) {
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2) {
         return 1;
     }
@@ -3105,7 +3112,7 @@ int64_t aic_rt_map_remove_bool(int64_t handle, int64_t key_value) {
     if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
         return 1;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3) {
         return 1;
     }
@@ -3129,7 +3136,7 @@ int64_t aic_rt_map_size(int64_t handle, int64_t* out_size) {
     if (out_size != NULL) {
         *out_size = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL) {
         return 1;
     }
@@ -3150,7 +3157,7 @@ int64_t aic_rt_map_keys(int64_t handle, char** out_ptr, int64_t* out_count) {
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1) {
         return 1;
     }
@@ -3196,7 +3203,7 @@ int64_t aic_rt_map_keys_int(int64_t handle, int64_t** out_ptr, int64_t* out_coun
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2) {
         return 1;
     }
@@ -3238,7 +3245,7 @@ int64_t aic_rt_map_keys_bool(int64_t handle, char** out_ptr, int64_t* out_count)
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3) {
         return 1;
     }
@@ -3280,7 +3287,7 @@ int64_t aic_rt_map_values_string(int64_t handle, char** out_ptr, int64_t* out_co
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->value_kind != 1) {
         return 1;
     }
@@ -3326,7 +3333,7 @@ int64_t aic_rt_map_values_int(int64_t handle, int64_t** out_ptr, int64_t* out_co
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || (slot->value_kind != 2 && slot->value_kind != 4)) {
         return 1;
     }
@@ -3368,7 +3375,7 @@ int64_t aic_rt_map_values_bool(int64_t handle, char** out_ptr, int64_t* out_coun
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->value_kind != 3) {
         return 1;
     }
@@ -3461,7 +3468,7 @@ int64_t aic_rt_map_entries_string(int64_t handle, char** out_ptr, int64_t* out_c
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
         return 1;
     }
@@ -3526,7 +3533,7 @@ int64_t aic_rt_map_entries_int(int64_t handle, char** out_ptr, int64_t* out_coun
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 ||
         (slot->value_kind != 2 && slot->value_kind != 4)) {
         return 1;
@@ -3585,7 +3592,7 @@ int64_t aic_rt_map_entries_bool(int64_t handle, char** out_ptr, int64_t* out_cou
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 3) {
         return 1;
     }
@@ -3643,7 +3650,7 @@ int64_t aic_rt_map_entries_string_int_key(int64_t handle, char** out_ptr, int64_
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
         return 1;
     }
@@ -3702,7 +3709,7 @@ int64_t aic_rt_map_entries_bool_int_key(int64_t handle, char** out_ptr, int64_t*
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 3) {
         return 1;
     }
@@ -3747,7 +3754,7 @@ int64_t aic_rt_map_entries_string_bool_key(int64_t handle, char** out_ptr, int64
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
         return 1;
     }
@@ -3806,7 +3813,7 @@ int64_t aic_rt_map_entries_bool_bool_key(int64_t handle, char** out_ptr, int64_t
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 3) {
         return 1;
     }
@@ -3851,7 +3858,7 @@ int64_t aic_rt_map_entries_int_int_key(int64_t handle, char** out_ptr, int64_t* 
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 2 ||
         (slot->value_kind != 2 && slot->value_kind != 4)) {
         return 1;
@@ -3897,7 +3904,7 @@ int64_t aic_rt_map_entries_int_bool_key(int64_t handle, char** out_ptr, int64_t*
     if (out_count != NULL) {
         *out_count = 0;
     }
-    AicMapSlot* slot = aic_rt_map_get_slot(handle);
+    AIC_RT_USE_MAP(slot, handle);
     if (slot == NULL || slot->key_kind != 3 ||
         (slot->value_kind != 2 && slot->value_kind != 4)) {
         return 1;
@@ -3936,17 +3943,17 @@ int64_t aic_rt_map_entries_int_bool_key(int64_t handle, char** out_ptr, int64_t*
     return 0;
 }
 
-static AicBufferSlot* aic_rt_buffer_get_slot(int64_t handle) {
-    int64_t index = aic_rt_handle_index(handle, (int64_t)aic_rt_buffers_len);
-    if (index < 0) {
-        return NULL;
+static void aic_rt_buffer_leave(AicBufferSlot** slot) {
+    if (*slot != NULL) {
+        aic_rt_slot_unlock(*slot);
+        *slot = NULL;
     }
-    AicBufferSlot* slot = &aic_rt_buffers[index];
-    if (!slot->in_use || !aic_rt_handle_is_current(handle, slot->use)) {
-        return NULL;
-    }
-    return slot;
 }
+
+/* The same as AIC_RT_USE_MAP for a buffer. */
+#define AIC_RT_USE_BUFFER(slot, handle) \
+    AicBufferSlot* slot AIC_RT_ON_EXIT(aic_rt_buffer_leave) = \
+        (AicBufferSlot*)aic_rt_slot_lock(&aic_rt_buffers, handle)
 
 static int aic_rt_buffer_valid_slice(const char* ptr, int64_t len) {
     if (len < 0) {
@@ -3958,70 +3965,6 @@ static int aic_rt_buffer_valid_slice(const char* ptr, int64_t len) {
     return 1;
 }
 
-static int aic_rt_buffer_ensure_slot_capacity(size_t needed) {
-    if (needed <= aic_rt_buffers_len) {
-        return 1;
-    }
-    size_t next = aic_rt_buffers_len == 0 ? 8 : aic_rt_buffers_len;
-    while (next < needed) {
-        if (next > SIZE_MAX / 2) {
-            return 0;
-        }
-        next *= 2;
-    }
-    AicBufferSlot* grown =
-        (AicBufferSlot*)aic_rt_sys_realloc(aic_rt_buffers, next * sizeof(AicBufferSlot));
-    if (grown == NULL) {
-        return 0;
-    }
-    if (next > aic_rt_buffers_len) {
-        memset(grown + aic_rt_buffers_len, 0, (next - aic_rt_buffers_len) * sizeof(AicBufferSlot));
-    }
-    aic_rt_buffers = grown;
-    aic_rt_buffers_len = next;
-    return 1;
-}
-
-static int64_t aic_rt_buffer_alloc_slot(AicBufferSlot** out_slot, int64_t* out_handle) {
-    if (out_slot != NULL) {
-        *out_slot = NULL;
-    }
-    if (out_handle != NULL) {
-        *out_handle = 0;
-    }
-
-    size_t index = 0;
-    while (index < aic_rt_buffers_len) {
-        if (!aic_rt_buffers[index].in_use) {
-            break;
-        }
-        index += 1;
-    }
-
-    if (index == aic_rt_buffers_len) {
-        if (!aic_rt_buffer_ensure_slot_capacity(index + 1)) {
-            return 4;
-        }
-    }
-
-    if (index >= (size_t)UINT32_MAX) {
-        return 4;
-    }
-    AicBufferSlot* slot = &aic_rt_buffers[index];
-    uint32_t use = slot->use;
-    memset(slot, 0, sizeof(*slot));
-    slot->use = use;
-    slot->in_use = 1;
-
-    if (out_slot != NULL) {
-        *out_slot = slot;
-    }
-    if (out_handle != NULL) {
-        *out_handle = aic_rt_handle_make((int64_t)index, slot->use);
-    }
-    return 0;
-}
-
 static int64_t aic_rt_buffer_read_span(
     AicBufferSlot* slot,
     size_t count,
@@ -4030,7 +3973,7 @@ static int64_t aic_rt_buffer_read_span(
     if (out_data != NULL) {
         *out_data = NULL;
     }
-    if (slot == NULL || !slot->in_use) {
+    if (slot == NULL) {
         return 4;
     }
     if (count > SIZE_MAX - slot->pos) {
@@ -4055,7 +3998,7 @@ static int64_t aic_rt_buffer_write_span(
     if (out_data != NULL) {
         *out_data = NULL;
     }
-    if (slot == NULL || !slot->in_use) {
+    if (slot == NULL) {
         return 4;
     }
     if (count > SIZE_MAX - slot->pos) {
@@ -4103,19 +4046,31 @@ static int64_t aic_rt_buffer_write_span(
     return 0;
 }
 
-static void aic_rt_buffer_release_slot(AicBufferSlot* slot) {
+/* Opens a buffer that takes over `data`, or releases `data` and returns 4. */
+static int64_t aic_rt_buffer_open(
+    unsigned char* data,
+    size_t len,
+    size_t cap,
+    size_t max_cap,
+    int growable,
+    int64_t* out_handle
+) {
+    AicBufferSlot* slot = (AicBufferSlot*)aic_rt_slot_take_kept(&aic_rt_buffers, &aic_rt_buffer_kept);
     if (slot == NULL) {
-        return;
+        free(data);
+        return 4;
     }
-    free(slot->data);
-    slot->data = NULL;
-    slot->len = 0;
-    slot->cap = 0;
-    slot->max_cap = 0;
+    slot->data = data;
+    slot->len = len;
+    slot->cap = cap;
+    slot->max_cap = max_cap;
     slot->pos = 0;
-    slot->growable = 0;
-    slot->in_use = 0;
-    slot->use += 1;
+    slot->growable = growable;
+    int64_t handle = aic_rt_slot_open(slot);
+    if (out_handle != NULL) {
+        *out_handle = handle;
+    }
+    return 0;
 }
 
 int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle) {
@@ -4135,23 +4090,7 @@ int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle) {
         memset(data, 0, cap);
     }
 
-    AicBufferSlot* slot = NULL;
-    int64_t handle = 0;
-    int64_t alloc_err = aic_rt_buffer_alloc_slot(&slot, &handle);
-    if (alloc_err != 0) {
-        free(data);
-        return alloc_err;
-    }
-    slot->data = data;
-    slot->len = 0;
-    slot->cap = cap;
-    slot->max_cap = cap;
-    slot->pos = 0;
-    slot->growable = 0;
-    if (out_handle != NULL) {
-        *out_handle = handle;
-    }
-    return 0;
+    return aic_rt_buffer_open(data, 0, cap, cap, 0, out_handle);
 }
 
 int64_t aic_rt_buffer_new_growable(int64_t initial_capacity, int64_t max_capacity, int64_t* out_handle) {
@@ -4172,23 +4111,7 @@ int64_t aic_rt_buffer_new_growable(int64_t initial_capacity, int64_t max_capacit
         memset(data, 0, cap);
     }
 
-    AicBufferSlot* slot = NULL;
-    int64_t handle = 0;
-    int64_t alloc_err = aic_rt_buffer_alloc_slot(&slot, &handle);
-    if (alloc_err != 0) {
-        free(data);
-        return alloc_err;
-    }
-    slot->data = data;
-    slot->len = 0;
-    slot->cap = cap;
-    slot->max_cap = max_cap;
-    slot->pos = 0;
-    slot->growable = 1;
-    if (out_handle != NULL) {
-        *out_handle = handle;
-    }
-    return 0;
+    return aic_rt_buffer_open(data, 0, cap, max_cap, 1, out_handle);
 }
 
 int64_t aic_rt_buffer_from_bytes(
@@ -4214,27 +4137,16 @@ int64_t aic_rt_buffer_from_bytes(
         memcpy(data, data_ptr, len);
     }
 
-    AicBufferSlot* slot = NULL;
-    int64_t handle = 0;
-    int64_t alloc_err = aic_rt_buffer_alloc_slot(&slot, &handle);
-    if (alloc_err != 0) {
-        free(data);
-        return alloc_err;
-    }
-    slot->data = data;
-    slot->len = len;
-    slot->cap = len;
-    slot->max_cap = len;
-    slot->pos = 0;
-    slot->growable = 0;
-    if (out_handle != NULL) {
-        *out_handle = handle;
-    }
-    return 0;
+    return aic_rt_buffer_open(data, len, len, len, 0, out_handle);
 }
 
 int64_t aic_rt_buffer_close(int64_t handle) {
-    aic_rt_buffer_release_slot(aic_rt_buffer_get_slot(handle));
+    AicBufferSlot* slot = (AicBufferSlot*)aic_rt_slot_lock(&aic_rt_buffers, handle);
+    if (slot != NULL) {
+        free(slot->data);
+        slot->data = NULL;
+        aic_rt_slot_close_locked(&aic_rt_buffers, slot, handle);
+    }
     return 0;
 }
 
@@ -4245,7 +4157,7 @@ int64_t aic_rt_buffer_to_bytes(int64_t handle, char** out_ptr, int64_t* out_len)
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4272,7 +4184,7 @@ int64_t aic_rt_buffer_position(int64_t handle, int64_t* out_pos) {
     if (out_pos != NULL) {
         *out_pos = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4290,7 +4202,7 @@ int64_t aic_rt_buffer_remaining(int64_t handle, int64_t* out_remaining) {
     if (out_remaining != NULL) {
         *out_remaining = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4306,7 +4218,7 @@ int64_t aic_rt_buffer_remaining(int64_t handle, int64_t* out_remaining) {
 }
 
 int64_t aic_rt_buffer_seek(int64_t handle, int64_t position) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4322,7 +4234,7 @@ int64_t aic_rt_buffer_seek(int64_t handle, int64_t position) {
 }
 
 int64_t aic_rt_buffer_reset(int64_t handle) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4334,7 +4246,7 @@ int64_t aic_rt_buffer_read_u8(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 1, &bytes);
     if (err != 0) {
@@ -4350,7 +4262,7 @@ int64_t aic_rt_buffer_read_i16_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 2, &bytes);
     if (err != 0) {
@@ -4367,7 +4279,7 @@ int64_t aic_rt_buffer_read_u16_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 2, &bytes);
     if (err != 0) {
@@ -4384,7 +4296,7 @@ int64_t aic_rt_buffer_read_i32_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 4, &bytes);
     if (err != 0) {
@@ -4404,7 +4316,7 @@ int64_t aic_rt_buffer_read_u32_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 4, &bytes);
     if (err != 0) {
@@ -4424,7 +4336,7 @@ int64_t aic_rt_buffer_read_i64_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
     if (err != 0) {
@@ -4448,7 +4360,7 @@ int64_t aic_rt_buffer_read_u64_be(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
     if (err != 0) {
@@ -4475,7 +4387,7 @@ int64_t aic_rt_buffer_read_i16_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 2, &bytes);
     if (err != 0) {
@@ -4492,7 +4404,7 @@ int64_t aic_rt_buffer_read_u16_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 2, &bytes);
     if (err != 0) {
@@ -4509,7 +4421,7 @@ int64_t aic_rt_buffer_read_i32_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 4, &bytes);
     if (err != 0) {
@@ -4529,7 +4441,7 @@ int64_t aic_rt_buffer_read_u32_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 4, &bytes);
     if (err != 0) {
@@ -4549,7 +4461,7 @@ int64_t aic_rt_buffer_read_i64_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
     if (err != 0) {
@@ -4573,7 +4485,7 @@ int64_t aic_rt_buffer_read_u64_le(int64_t handle, int64_t* out_value) {
     if (out_value != NULL) {
         *out_value = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
     if (err != 0) {
@@ -4607,7 +4519,7 @@ int64_t aic_rt_buffer_read_bytes(int64_t handle, int64_t count, char** out_ptr, 
         return 4;
     }
     size_t needed = (size_t)count;
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     const unsigned char* bytes = NULL;
     int64_t err = aic_rt_buffer_read_span(slot, needed, &bytes);
     if (err != 0) {
@@ -4635,7 +4547,7 @@ int64_t aic_rt_buffer_read_cstring(int64_t handle, char** out_ptr, int64_t* out_
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4678,7 +4590,7 @@ int64_t aic_rt_buffer_read_length_prefixed(int64_t handle, char** out_ptr, int64
     if (out_len != NULL) {
         *out_len = 0;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -4727,7 +4639,7 @@ int64_t aic_rt_buffer_write_u8(int64_t handle, int64_t value) {
     if (value < 0 || value > 255) {
         return 4;
     }
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 1, &out);
     if (err != 0) {
@@ -4745,7 +4657,24 @@ int64_t aic_rt_buffer_write_i16_be(int64_t handle, int64_t value) {
     unsigned char bytes[2];
     bytes[0] = (unsigned char)((raw >> 8) & 0xFFu);
     bytes[1] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
+    unsigned char* out = NULL;
+    int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
+    if (err != 0) {
+        return err;
+    }
+    memcpy(out, bytes, 2);
+    return 0;
+}
+
+static int64_t aic_rt_buffer_put_u16_be(AicBufferSlot* slot, int64_t value) {
+    if (value < 0 || value > 65535) {
+        return 4;
+    }
+    uint16_t raw = (uint16_t)value;
+    unsigned char bytes[2];
+    bytes[0] = (unsigned char)((raw >> 8) & 0xFFu);
+    bytes[1] = (unsigned char)(raw & 0xFFu);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
     if (err != 0) {
@@ -4756,21 +4685,8 @@ int64_t aic_rt_buffer_write_i16_be(int64_t handle, int64_t value) {
 }
 
 int64_t aic_rt_buffer_write_u16_be(int64_t handle, int64_t value) {
-    if (value < 0 || value > 65535) {
-        return 4;
-    }
-    uint16_t raw = (uint16_t)value;
-    unsigned char bytes[2];
-    bytes[0] = (unsigned char)((raw >> 8) & 0xFFu);
-    bytes[1] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 2);
-    return 0;
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u16_be(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i32_be(int64_t handle, int64_t value) {
@@ -4783,7 +4699,26 @@ int64_t aic_rt_buffer_write_i32_be(int64_t handle, int64_t value) {
     bytes[1] = (unsigned char)((raw >> 16) & 0xFFu);
     bytes[2] = (unsigned char)((raw >> 8) & 0xFFu);
     bytes[3] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
+    unsigned char* out = NULL;
+    int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
+    if (err != 0) {
+        return err;
+    }
+    memcpy(out, bytes, 4);
+    return 0;
+}
+
+static int64_t aic_rt_buffer_put_u32_be(AicBufferSlot* slot, int64_t value) {
+    if (value < 0 || (uint64_t)value > (uint64_t)UINT32_MAX) {
+        return 4;
+    }
+    uint32_t raw = (uint32_t)value;
+    unsigned char bytes[4];
+    bytes[0] = (unsigned char)((raw >> 24) & 0xFFu);
+    bytes[1] = (unsigned char)((raw >> 16) & 0xFFu);
+    bytes[2] = (unsigned char)((raw >> 8) & 0xFFu);
+    bytes[3] = (unsigned char)(raw & 0xFFu);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
     if (err != 0) {
@@ -4794,23 +4729,8 @@ int64_t aic_rt_buffer_write_i32_be(int64_t handle, int64_t value) {
 }
 
 int64_t aic_rt_buffer_write_u32_be(int64_t handle, int64_t value) {
-    if (value < 0 || (uint64_t)value > (uint64_t)UINT32_MAX) {
-        return 4;
-    }
-    uint32_t raw = (uint32_t)value;
-    unsigned char bytes[4];
-    bytes[0] = (unsigned char)((raw >> 24) & 0xFFu);
-    bytes[1] = (unsigned char)((raw >> 16) & 0xFFu);
-    bytes[2] = (unsigned char)((raw >> 8) & 0xFFu);
-    bytes[3] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 4);
-    return 0;
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u32_be(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i64_be(int64_t handle, int64_t value) {
@@ -4824,7 +4744,7 @@ int64_t aic_rt_buffer_write_i64_be(int64_t handle, int64_t value) {
     bytes[5] = (unsigned char)((raw >> 16) & 0xFFu);
     bytes[6] = (unsigned char)((raw >> 8) & 0xFFu);
     bytes[7] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
     if (err != 0) {
@@ -4834,7 +4754,7 @@ int64_t aic_rt_buffer_write_i64_be(int64_t handle, int64_t value) {
     return 0;
 }
 
-int64_t aic_rt_buffer_write_u64_be(int64_t handle, int64_t value) {
+static int64_t aic_rt_buffer_put_u64_be(AicBufferSlot* slot, int64_t value) {
     if (value < 0) {
         return 4;
     }
@@ -4848,7 +4768,6 @@ int64_t aic_rt_buffer_write_u64_be(int64_t handle, int64_t value) {
     bytes[5] = (unsigned char)((raw >> 16) & 0xFFu);
     bytes[6] = (unsigned char)((raw >> 8) & 0xFFu);
     bytes[7] = (unsigned char)(raw & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
     if (err != 0) {
@@ -4856,6 +4775,11 @@ int64_t aic_rt_buffer_write_u64_be(int64_t handle, int64_t value) {
     }
     memcpy(out, bytes, 8);
     return 0;
+}
+
+int64_t aic_rt_buffer_write_u64_be(int64_t handle, int64_t value) {
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u64_be(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i16_le(int64_t handle, int64_t value) {
@@ -4866,7 +4790,24 @@ int64_t aic_rt_buffer_write_i16_le(int64_t handle, int64_t value) {
     unsigned char bytes[2];
     bytes[0] = (unsigned char)(raw & 0xFFu);
     bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
+    unsigned char* out = NULL;
+    int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
+    if (err != 0) {
+        return err;
+    }
+    memcpy(out, bytes, 2);
+    return 0;
+}
+
+static int64_t aic_rt_buffer_put_u16_le(AicBufferSlot* slot, int64_t value) {
+    if (value < 0 || value > 65535) {
+        return 4;
+    }
+    uint16_t raw = (uint16_t)value;
+    unsigned char bytes[2];
+    bytes[0] = (unsigned char)(raw & 0xFFu);
+    bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
     if (err != 0) {
@@ -4877,21 +4818,8 @@ int64_t aic_rt_buffer_write_i16_le(int64_t handle, int64_t value) {
 }
 
 int64_t aic_rt_buffer_write_u16_le(int64_t handle, int64_t value) {
-    if (value < 0 || value > 65535) {
-        return 4;
-    }
-    uint16_t raw = (uint16_t)value;
-    unsigned char bytes[2];
-    bytes[0] = (unsigned char)(raw & 0xFFu);
-    bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 2, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 2);
-    return 0;
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u16_le(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i32_le(int64_t handle, int64_t value) {
@@ -4904,7 +4832,26 @@ int64_t aic_rt_buffer_write_i32_le(int64_t handle, int64_t value) {
     bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
     bytes[2] = (unsigned char)((raw >> 16) & 0xFFu);
     bytes[3] = (unsigned char)((raw >> 24) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
+    unsigned char* out = NULL;
+    int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
+    if (err != 0) {
+        return err;
+    }
+    memcpy(out, bytes, 4);
+    return 0;
+}
+
+static int64_t aic_rt_buffer_put_u32_le(AicBufferSlot* slot, int64_t value) {
+    if (value < 0 || (uint64_t)value > (uint64_t)UINT32_MAX) {
+        return 4;
+    }
+    uint32_t raw = (uint32_t)value;
+    unsigned char bytes[4];
+    bytes[0] = (unsigned char)(raw & 0xFFu);
+    bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
+    bytes[2] = (unsigned char)((raw >> 16) & 0xFFu);
+    bytes[3] = (unsigned char)((raw >> 24) & 0xFFu);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
     if (err != 0) {
@@ -4915,23 +4862,8 @@ int64_t aic_rt_buffer_write_i32_le(int64_t handle, int64_t value) {
 }
 
 int64_t aic_rt_buffer_write_u32_le(int64_t handle, int64_t value) {
-    if (value < 0 || (uint64_t)value > (uint64_t)UINT32_MAX) {
-        return 4;
-    }
-    uint32_t raw = (uint32_t)value;
-    unsigned char bytes[4];
-    bytes[0] = (unsigned char)(raw & 0xFFu);
-    bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
-    bytes[2] = (unsigned char)((raw >> 16) & 0xFFu);
-    bytes[3] = (unsigned char)((raw >> 24) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 4, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 4);
-    return 0;
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u32_le(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i64_le(int64_t handle, int64_t value) {
@@ -4945,7 +4877,7 @@ int64_t aic_rt_buffer_write_i64_le(int64_t handle, int64_t value) {
     bytes[5] = (unsigned char)((raw >> 40) & 0xFFu);
     bytes[6] = (unsigned char)((raw >> 48) & 0xFFu);
     bytes[7] = (unsigned char)((raw >> 56) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
     if (err != 0) {
@@ -4955,7 +4887,7 @@ int64_t aic_rt_buffer_write_i64_le(int64_t handle, int64_t value) {
     return 0;
 }
 
-int64_t aic_rt_buffer_write_u64_le(int64_t handle, int64_t value) {
+static int64_t aic_rt_buffer_put_u64_le(AicBufferSlot* slot, int64_t value) {
     if (value < 0) {
         return 4;
     }
@@ -4969,7 +4901,6 @@ int64_t aic_rt_buffer_write_u64_le(int64_t handle, int64_t value) {
     bytes[5] = (unsigned char)((raw >> 40) & 0xFFu);
     bytes[6] = (unsigned char)((raw >> 48) & 0xFFu);
     bytes[7] = (unsigned char)((raw >> 56) & 0xFFu);
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
     if (err != 0) {
@@ -4979,13 +4910,18 @@ int64_t aic_rt_buffer_write_u64_le(int64_t handle, int64_t value) {
     return 0;
 }
 
+int64_t aic_rt_buffer_write_u64_le(int64_t handle, int64_t value) {
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_u64_le(slot, value);
+}
+
 int64_t aic_rt_buffer_write_bytes(int64_t handle, const char* data_ptr, int64_t data_len, int64_t data_cap) {
     (void)data_cap;
     if (!aic_rt_buffer_valid_slice(data_ptr, data_len)) {
         return 4;
     }
     size_t len = (size_t)data_len;
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, len, &out);
     if (err != 0) {
@@ -5007,7 +4943,7 @@ int64_t aic_rt_buffer_write_cstring(int64_t handle, const char* s_ptr, int64_t s
         return 2;
     }
     size_t total = text_len + 1;
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, total, &out);
     if (err != 0) {
@@ -5033,7 +4969,7 @@ int64_t aic_rt_buffer_write_string_prefixed(int64_t handle, const char* s_ptr, i
         return 2;
     }
     size_t total = text_len + 4;
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     unsigned char* out = NULL;
     int64_t err = aic_rt_buffer_write_span(slot, total, &out);
     if (err != 0) {
@@ -5051,7 +4987,7 @@ int64_t aic_rt_buffer_write_string_prefixed(int64_t handle, const char* s_ptr, i
 }
 
 int64_t aic_rt_buffer_patch_u16_be(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5061,13 +4997,13 @@ int64_t aic_rt_buffer_patch_u16_be(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u16_be(handle, value);
+    int64_t err = aic_rt_buffer_put_u16_be(slot, value);
     slot->pos = saved_pos;
     return err;
 }
 
 int64_t aic_rt_buffer_patch_u32_be(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5077,13 +5013,13 @@ int64_t aic_rt_buffer_patch_u32_be(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u32_be(handle, value);
+    int64_t err = aic_rt_buffer_put_u32_be(slot, value);
     slot->pos = saved_pos;
     return err;
 }
 
 int64_t aic_rt_buffer_patch_u64_be(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5093,13 +5029,13 @@ int64_t aic_rt_buffer_patch_u64_be(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u64_be(handle, value);
+    int64_t err = aic_rt_buffer_put_u64_be(slot, value);
     slot->pos = saved_pos;
     return err;
 }
 
 int64_t aic_rt_buffer_patch_u16_le(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5109,13 +5045,13 @@ int64_t aic_rt_buffer_patch_u16_le(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u16_le(handle, value);
+    int64_t err = aic_rt_buffer_put_u16_le(slot, value);
     slot->pos = saved_pos;
     return err;
 }
 
 int64_t aic_rt_buffer_patch_u32_le(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5125,13 +5061,13 @@ int64_t aic_rt_buffer_patch_u32_le(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u32_le(handle, value);
+    int64_t err = aic_rt_buffer_put_u32_le(slot, value);
     slot->pos = saved_pos;
     return err;
 }
 
 int64_t aic_rt_buffer_patch_u64_le(int64_t handle, int64_t offset, int64_t value) {
-    AicBufferSlot* slot = aic_rt_buffer_get_slot(handle);
+    AIC_RT_USE_BUFFER(slot, handle);
     if (slot == NULL || offset < 0) {
         return 4;
     }
@@ -5141,7 +5077,7 @@ int64_t aic_rt_buffer_patch_u64_le(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_write_u64_le(handle, value);
+    int64_t err = aic_rt_buffer_put_u64_le(slot, value);
     slot->pos = saved_pos;
     return err;
 }

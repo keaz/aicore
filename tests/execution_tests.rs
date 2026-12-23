@@ -8703,6 +8703,189 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 #[cfg(not(target_os = "windows"))]
 #[test]
+fn exec_tasks_use_maps_sets_buffers_and_files_at_the_same_time() {
+    // Every task opens and closes hundreds of objects in the tables that all
+    // threads share, and checks what it reads back from its own ones.
+    let src = r#"
+import std.buffer;
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.map;
+import std.set;
+
+fn through_file(path: String, text: String) -> Int effects { fs } capabilities { fs } {
+    let written = match open_write(path) {
+        Ok(file) => match file_write_str(file, text) {
+            Ok(_) => true,
+            Err(_) => false,
+        },
+        Err(_) => false,
+    };
+    let same = match open_read(path) {
+        Ok(file) => match file_read_line(file) {
+            Ok(line) => match line {
+                Some(found) => found == text,
+                None => false,
+            },
+            Err(_) => false,
+        },
+        Err(_) => false,
+    };
+    if written && same { 1 } else { 0 }
+}
+
+fn round_ok(id: Int, round: Int, path: String) -> Int effects { fs } capabilities { fs } {
+    let numbers: Map[String, Int] = map.new_map();
+    let other: Map[Int, String] = map.new_map();
+    let seen: Set[Int] = set.new_set();
+    let mut i = 0;
+    while i < 12 {
+        map.insert(numbers, f"n{i}", id * 1000 + i);
+        map.insert(other, i, f"task {id}");
+        set.add(seen, id + i % 4);
+        i = i + 1;
+    };
+    let first = match map.get(numbers, "n11") {
+        Some(value) => value == id * 1000 + 11,
+        None => false,
+    };
+    let second = match map.get(other, 3) {
+        Some(value) => value == f"task {id}",
+        None => false,
+    };
+    let sizes = map.size(numbers) == 12 && map.size(other) == 12 && set.set_size(seen) == 4;
+
+    let buf = new_buffer(16);
+    let _written = buf_write_i64_be(buf, (id * 7 + round) as Int64);
+    let _start = buf_seek(buf, 0);
+    let third = match buf_read_i64_be(buf) {
+        Ok(value) => value as Int == id * 7 + round,
+        Err(_) => false,
+    };
+    let _closed = buf_close(buf);
+
+    let file_ok = if round % 5 == 0 { through_file(path, f"task {id} round {round}") } else { 1 };
+    if first && second && sizes && third { file_ok } else { 0 }
+}
+
+fn work(id: Int) -> Int effects { fs } capabilities { fs } {
+    let path = f"task-{id}.txt";
+    let mut ok = 0;
+    let mut round = 0;
+    while round < 300 {
+        ok = ok + round_ok(id, round, path);
+        round = round + 1;
+    };
+    ok
+}
+
+fn joined(result: Result[Int, ConcurrencyError]) -> Int {
+    match result {
+        Ok(value) => value,
+        Err(_) => -1,
+    }
+}
+
+fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let a = spawn(|| -> Int { work(1) });
+    let b = spawn(|| -> Int { work(2) });
+    let c = spawn(|| -> Int { work(3) });
+    let d = spawn(|| -> Int { work(4) });
+    let ra = joined(join_value(a));
+    let rb = joined(join_value(b));
+    let rc = joined(join_value(c));
+    let rd = joined(join_value(d));
+    println_str(f"{ra} {rb} {rc} {rd}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "300 300 300 300\n");
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn exec_stale_ids_are_refused_after_their_slot_is_used_again() {
+    // The table entries of a closed file, buffer and task are used again, also by
+    // other tasks. The old ids are refused, and the new objects work.
+    let src = r#"
+import std.buffer;
+import std.concurrent;
+import std.fs;
+import std.io;
+
+fn file_of(result: Result[FileHandle, FsError]) -> FileHandle {
+    match result {
+        Ok(file) => file,
+        Err(_) => FileHandle { handle: 0 },
+    }
+}
+
+fn refused[T, E](result: Result[T, E]) -> Int {
+    match result {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}
+
+fn accepted[T, E](result: Result[T, E]) -> Int {
+    1 - refused(result)
+}
+
+// Opens and closes objects, so that other tasks use the free slots too.
+fn churn() -> Int effects { fs } capabilities { fs } {
+    let mut i = 0;
+    while i < 200 {
+        let buf = new_buffer(8);
+        let _closed_buffer = buf_close(buf);
+        let file = file_of(open_read("stale.txt"));
+        let _closed_file = file_close(file);
+        i = i + 1;
+    };
+    1
+}
+
+fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    // Slot 0 of each table is used, closed and used again.
+    let old_file = file_of(open_write("stale.txt"));
+    let old_file_id = old_file.handle;
+    let file_closed = accepted(file_close(old_file));
+    let new_file = file_of(open_write("stale.txt"));
+    let file_reused = if new_file.handle % 4294967296 == old_file_id && new_file.handle != old_file_id { 1 } else { 0 };
+    let file_refused = refused(file_write_str(FileHandle { handle: old_file_id }, "old")) + refused(file_close(FileHandle { handle: old_file_id }));
+    let file_works = accepted(file_write_str(new_file, "new"));
+
+    let old_buffer = new_buffer(8);
+    let old_buffer_id = old_buffer.handle;
+    let buffer_closed = accepted(buf_close(old_buffer));
+    let new_buf = new_buffer(8);
+    let buffer_reused = if new_buf.handle != old_buffer_id { 1 } else { 0 };
+    let buffer_refused = refused(buf_seek(ByteBuffer { handle: old_buffer_id }, 0));
+    let buffer_works = accepted(buf_seek(new_buf, 0));
+
+    let first: Task[Int] = spawn(|| -> Int { churn() });
+    let first_id = first.handle;
+    let second: Task[Int] = spawn(|| -> Int { churn() });
+    let tasks_joined = accepted(join_value(first)) + accepted(join_value(second));
+    let third: Task[Int] = spawn(|| -> Int { churn() });
+    let old_task: Task[Int] = Task { handle: first_id };
+    let task_refused = refused(join_value(old_task));
+    let task_works = accepted(join_value(third));
+
+    let still_refused = refused(file_close(FileHandle { handle: old_file_id })) + refused(buf_seek(ByteBuffer { handle: old_buffer_id }, 0));
+    println_str(f"{file_closed}{file_reused}{file_refused}{file_works} {buffer_closed}{buffer_reused}{buffer_refused}{buffer_works} {tasks_joined}{task_refused}{task_works} {still_refused}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "1121 1111 211 2\n");
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
 fn exec_channel_stale_handle_after_slot_reuse_fails_closed() {
     // A handle kept after its channel was released must not reach the new channel
     // that reuses the slot: operations fail with Closed and the new channel stays empty.
