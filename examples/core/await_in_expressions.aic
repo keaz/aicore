@@ -23,14 +23,13 @@ async fn size_of(path: String) -> Int effects { concurrency, fs } capabilities {
     }
 }
 
-async fn title(name: String) -> String effects { concurrency, fs } capabilities { concurrency, fs } {
-    let empty = "/dev/null";
-    f"{name}-{await size_of(empty)}"
+async fn title(name: String, path: String) -> String effects { concurrency, fs } capabilities { concurrency, fs } {
+    f"{name}-{await size_of(path)}"
 }
 
-async fn report(name: String) -> Report effects { concurrency, fs } capabilities { concurrency, fs } {
+async fn report(name: String, path: String) -> Report effects { concurrency, fs } capabilities { concurrency, fs } {
     let next = "next";
-    Report {title: f"{await title(name)} and {await title(next)}", lines: 20 + await size_of("/dev/null") + await size_of("/dev/null"), tags: [name, await title("tag")]}
+    Report {title: f"{await title(name, path)} and {await title(next, path)}", lines: 12 + await size_of(path) + await size_of(path), tags: [name, await title("tag", path)]}
 }
 
 /// Every arm leaves the function, so the `match` has no value.
@@ -42,8 +41,13 @@ fn points(found: Option[Int]) -> Int {
 }
 
 async fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs, io } {
-    let made = await report("first");
-    let matches = made.title == "first-0 and next-0" && made.tags[1] == "tag-0";
+    let Ok(path) = temp_file("aic_await_") else {
+        return 1;
+    };
+    let _written = write_text(path, "four");
+    let made = await report("first", path);
+    let _deleted = delete(path);
+    let matches = made.title == "first-4 and next-4" && made.tags[1] == "tag-4";
     if matches {
         print_int(made.lines + points(Some(21)) + points(None));
     } else {
