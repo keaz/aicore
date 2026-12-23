@@ -3883,10 +3883,10 @@ struct Generator<'a> {
     fn_sigs: BTreeMap<String, FnSig>,
     fn_sigs_by_symbol: BTreeMap<ir::SymbolId, FnSig>,
     fn_llvm_names: BTreeMap<ir::SymbolId, String>,
-    /// Declared name (`helper`, `Meter::read`) of every function and impl
-    /// method, by symbol.
     /// The function behind each LLVM name, except for generic instances.
     fn_symbols: BTreeMap<String, ir::SymbolId>,
+    /// Declared name (`helper`, `Meter::read`) of every function and impl
+    /// method, by symbol.
     fn_names_by_symbol: BTreeMap<ir::SymbolId, String>,
     extern_decls: BTreeSet<String>,
     type_map: BTreeMap<ir::TypeId, String>,

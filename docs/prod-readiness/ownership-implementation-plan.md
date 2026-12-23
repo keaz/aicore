@@ -24,7 +24,7 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 | 3.12 | Runtime tables that several threads can use | MEM-T13, needs issue | M | 3.8 | no |
 | 3.13 | Memory test gates: sanitizers and generated programs | MEM-T14, needs issue | M | 3.12 | no |
 | 3.14 | Out of memory and stack overflow stop with a message | MEM-T15, needs issue | M | 3.5 | no |
-| 3.15 | Owners for channels, locks, tasks and sockets; no fixed limits | MEM-T16, needs issue | L | 4.9 | depends on the open decision below |
+| 3.15 | Owners for channels, locks, tasks and sockets; no fixed limits | MEM-T16, needs issue | L | 4.9 | yes: using a copy of a socket or process after a move is `E1277` |
 | 3.16 | Take values out of containers; release large buffers behind small views | MEM-T17, needs issue | S | 3.9 | no |
 | 3.17 | Production gate | MEM-T18, needs issue | M | all of the above, 4.7 | no |
 
@@ -391,7 +391,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Problem.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners, processes and routers are plain ids. Nothing closes them, some cannot be closed at all, and their tables are small and fixed. A server that makes one lock for each request stops working after 128 requests.
 
-**Scope.** (Proposed. See [the open decision](#open-decision-for-315).)
+**Scope.** (Decided on 2026-12-23, see [the decision](#decision-for-315).)
 
 - **Counted:** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`. Copies stay allowed, because threads share them. Each copy adds an atomic count, and the last one closes the object and releases what it stores.
 - When the last `Sender` ends, a waiting receiver gets `Closed` after the values that are still in the queue. When the last `Receiver` ends, the queue is emptied and senders get `Closed`.
@@ -470,12 +470,11 @@ The three decisions are in [ADR 0002](../adr/0002-ownership-memory-model.md#deci
 | 2. One owner for `Drop` types | 3.7 is dropped. 3.8 and 3.9 keep the exception for drop cells, and `drop` stays at the last copy |
 | 3. Second-class references | 3.4 needs lifetimes for stored and returned references and becomes much larger. The other steps do not change |
 
-### Open decision for 3.15
+### Decision for 3.15
 
-Sockets, listeners, TLS streams, processes and routers can become unique, or stay ids that are closed by hand.
+Accepted on 2026-12-23: sockets, listeners, TLS streams, processes and routers become unique and close themselves, like files. A program that uses a copy after a move gets `E1277`, so some programs must change.
 
-- **Unique (recommended).** They close themselves, like files. A program that uses a copy after a move gets `E1277`, so some programs must change.
-- **Ids.** No program changes, but a forgotten close stays a leak that ends a server after 128 sockets or, with growing tables, when the system has no file descriptors left.
+The rejected alternative keeps them as ids that are closed by hand. It changes no program, but a forgotten close stays a leak. That leak ends a server after 128 sockets or, with growing tables, when the system has no file descriptors left.
 
 Channels and locks do not depend on this decision: counting their copies keeps every program valid. One result changes: a receiver whose senders are all gone gets `Closed` instead of waiting forever.
 
