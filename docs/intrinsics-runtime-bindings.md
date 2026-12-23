@@ -48,7 +48,7 @@ These acceptance checks are wired into repository tests/examples:
 - `sha256("hello")` returns the expected digest:
   - `tests/execution_tests.rs::exec_crypto_vectors_roundtrip_and_secure_compare_paths`
   - `tests/execution_tests.rs::exec_prod_t1_intrinsics_runtime_smoke`
-- `spawn(|| -> Int { 42 })` runs on runtime-backed task execution:
+- `try_spawn(|| -> Int { 42 })` runs on runtime-backed task execution:
   - `tests/execution_tests.rs::exec_concurrency_spawn_join_generic_closure_capture_is_stable`
   - `tests/execution_tests.rs::exec_prod_t1_intrinsics_runtime_smoke`
 - `std.http_server` request/response helpers and `std.router` dispatch helpers are covered by the current runtime-backed REST examples and router conformance checks.

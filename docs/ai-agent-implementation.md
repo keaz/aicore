@@ -1019,7 +1019,7 @@ Verifier-focused examples:
 
 User-facing rules: `docs/reference/memory.md`. The module documentation of `src/codegen/generator_memory.rs` states the lowering rules next to the code.
 
-**Blocks.** Every heap block of the runtime has a 16-byte header in front of its data (`AicRtBlock` in `src/codegen/runtime/part01.c`): the reference count, then one word that a `Vec` buffer uses for the number of initialized elements (`meta.committed`) and a type-erased box for its routines (`meta.ops`). A negative count marks static data: a string literal is emitted as `{ i64 -1, i64 0, [L x i8] }`, and retain and release ignore it. Inside the runtime `malloc`, `calloc`, `realloc` and `free` are macros for counted blocks. Memory that libc or another library allocated must go back through `aic_rt_sys_free`. Counts are not atomic.
+**Blocks.** Every heap block of the runtime has a 16-byte header in front of its data (`AicRtBlock` in `src/codegen/runtime/part01.c`): the reference count, then one word that a `Vec` buffer uses for the number of initialized elements (`meta.committed`) and a type-erased box for its routines (`meta.ops`). A count of -1 marks static data: a string literal is emitted as `{ i64 -1, i64 0, [L x i8] }`, and retain and release ignore it. A count below -1 marks a block that several threads can see, see [Values Between Threads](#values-between-threads-trait-t8). Inside the runtime `malloc`, `calloc`, `realloc` and `free` are macros for counted blocks. Memory that libc or another library allocated must go back through `aic_rt_sys_free`.
 
 **Two layers.** They are independent, and a value can need both.
 
@@ -1038,13 +1038,13 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 - `gen_expr` returns `None` after an expression that leaves (`return`, `break`, a `match` whose arms all return), with `fctx.terminated` set. Pass the `None` on; do not write more lines or report an error.
 - A scope ends with its temporaries (newest first), then its locals in reverse lexical order. One release per value covers both layers.
 
-**Glue.** `memory_glue(kind, ty)` emits `@aic_mem_retain_N`, `@aic_mem_release_N` and `@aic_mem_clone_N` once per type. `clone` is the deep copy for values that cross threads. `elem_ops_operand` gives the runtime the three routines for `Vec` elements, and `box_ops_operand` those for a type-erased box (map values, channel payloads, mutex values, `Arc`). `@aic_mem_retain` and `@aic_mem_release` change the count of a block in generated code (`push_inline_count`), so LLVM can remove a copy whose end it sees; the last release goes to the runtime. `count_in_runtime` sends every change there for `--check-leaks`, AddressSanitizer and wasm builds.
+**Glue.** `memory_glue(kind, ty)` emits `@aic_mem_retain_N`, `@aic_mem_release_N`, `@aic_mem_share_N` and `@aic_mem_hand_over_N` once per type. `share` makes a second owner of a value, also of the handles in it. `hand_over` prepares a value in its slot for another thread. `elem_ops_operand` gives the runtime the four routines for `Vec` elements, and `box_ops_operand` those for a type-erased value (map values, channel payloads, mutex values, `Arc`, closures of threads), together with its size. `@aic_mem_retain` and `@aic_mem_release` change the count of a block in generated code (`push_inline_count`), so LLVM can remove a copy whose end it sees; the last release goes to the runtime. `count_in_runtime` sends every change there for `--check-leaks`, AddressSanitizer and wasm builds.
 
 **`Vec` buffers.** A buffer owns its first `committed` elements, whatever length the values that share it have. `committed` replaces the former frontier table: a value whose length equals it may write the next slot in place. An element that leads back to that buffer (a closure that captures the vector, a `dyn` value with it in a field, a struct with a `Vec` of its own type) would make the buffer keep itself alive, so `emit_hold` marks a buffer (`AIC_RT_VEC_HELD`, a bit of `committed`) before a heap block refers to it, for element types that can do this (`type_has_self_holder`): in `emit_owned_box`, in the `hold` routine of `AicRtElemOps`, and for a place inside an element or a box. A shared buffer with the mark is copied before an append. Code that stores a value in a heap block in a new way must call `emit_hold` too. A front-removal view stores its offset in the upper bits of `cap` (`AIC_RT_VEC_CAP_MASK`), so the base buffer can be found for retain and release. `aic_rt_vec_element_mut` makes a buffer unique before an element is changed.
 
 **Adding a runtime function that takes or returns a shared value.**
 
-1. Borrow the arguments. To keep one after the call, copy it or add a reference (`aic_rt_retain`, `aic_rt_vec_retain`, or `aic_rt_box_clone` when another thread can see it).
+1. Borrow the arguments. To keep one after the call, copy it or add a reference (`aic_rt_retain`, `aic_rt_vec_retain`, or the hand-over functions when another thread gets it).
 2. Return new storage: allocate with `malloc` (the macro) or `aic_rt_string_clone`. Never return a pointer into an argument, a static buffer or memory from libc.
 3. Set every out pointer to `NULL` first (`AIC_RT_CLEAR_OUT(out)`). On failure it must be `NULL` or a valid block, because the generated code releases it either way.
 4. Mark an array that becomes a `Vec` with `aic_rt_vec_adopt(ptr, len)`.
@@ -1088,7 +1088,7 @@ Pick one of two protocols for a new table:
 
 - Use the `AIC_RT_USE_...` macros (`AIC_RT_USE_MAP`, `AIC_RT_USE_SOCKET`, ...) where they exist: they leave the slot at every way out of the scope. Never keep a slot pointer after that.
 - A slot that is not open belongs to one thread (the one that took it, keeps it, or left it last), which changes `state` with a plain load and store. Every other thread, also one with an old handle, changes `state` only with a compare-exchange from a value that is open for its handle. ThreadSanitizer does not find a mistake here, because all accesses are atomic. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` (`src/codegen/tests.rs`) does.
-- A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. A deep copy (`aic_rt_box_clone`) is allowed. The `eq` and `cmp` of map keys run under the lock too: a key cannot hold a handle, so they do not reach the map.
+- A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. Making a second owner of a value and handing it over with `AIC_RT_SHARE` are allowed, because they run no code of the program. `AIC_RT_SEND` can run a `drop` method. The `eq` and `cmp` of map keys run under the lock too: a key cannot hold a handle, so they do not reach the map.
 - Do not wait for a socket, a process, a task or a timer with a lock.
 - `AIC_RT_ID_TABLE_INIT` is for ids that `std` also gives out as `UInt32` (processes, tasks, payloads, `Arc`): 12 bits for the slot and 18 for the use counter. `aic_rt_id_of_handle` and `aic_rt_handle_of_id` convert. A stale id is recognized until its slot was used 262,144 times more.
 - Each thread keeps one map slot and one buffer slot for itself (`aic_rt_slot_take_kept`), so a loop that creates and drops maps does not touch the shared list. A new kind of thread that runs AICore code has to call `aic_rt_slots_thread_ends` at its end.
@@ -1098,7 +1098,7 @@ Pick one of two protocols for a new table:
 | Variables | Why they are safe |
 |---|---|
 | `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; atomics and thread-locals are never closed, and their values are atomic or belong to one thread. |
-| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_release_*`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
+| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
 | `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
 | `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
 | The environment of the process (`getenv`, `setenv`, `environ`) | Lock `aic_rt_env_lock`. Use `aic_rt_env_read` or `aic_rt_env_copy`, not `getenv`. The lock is held for each `fork`. |
@@ -1114,9 +1114,53 @@ Pick one of two protocols for a new table:
 | The non-blocking mode of a socket (`nonblocking_users`, `nonblocking_before` in its slot) | Lock `aic_rt_net_nonblocking_mutex`. |
 | Every `pthread_mutex_t`, `pthread_cond_t`, `pthread_once_t`, `atomic_flag` | Made for several threads. |
 
-Not covered here: the reference counts of heap blocks are not atomic. Two threads never share a block, because a value that crosses threads is a deep copy.
+The reference counts of heap blocks and the way of a value between threads: [Values Between Threads](#values-between-threads-trait-t8).
 
 Verification: `exec_tasks_use_maps_sets_buffers_and_files_at_the_same_time` and `exec_stale_ids_are_refused_after_their_slot_is_used_again` in `tests/execution_tests.rs`, and the example `examples/io/maps_in_threads.aic`.
+
+## Values Between Threads (TRAIT-T8)
+
+User-facing rules: [Values that cross threads](reference/memory.md#values-that-cross-threads). The code is in `src/codegen/runtime/part01.c`, section "Values that leave their thread", and in the `hand_over` functions of `src/codegen/generator_memory.rs`.
+
+**Counts.** `AicRtBlock.count` has three ranges:
+
+| Count | Meaning | Change |
+|---|---|---|
+| 1 and more | References of one thread | Plain load and store, in generated code |
+| -1 (`AIC_RT_COUNT_STATIC`) | Static data, and boxes on the stack | Never |
+| `INT64_MIN + references` (`AIC_RT_COUNT_SHARED`) | A block that several threads can see | Atomic, in the runtime |
+
+- `push_inline_count` tests `count > 0` and changes it. All other cases take the slow path. The load and store are `unordered` atomics: they cost nothing, LLVM still removes pairs of them, and ThreadSanitizer knows that another thread can change the count of a marked block.
+- `aic_rt_is_unique` is false for a marked block, so every change copies it. A marked block never gets a plain count again.
+- The decrement of a marked count is `ACQ_REL`, not a release with a fence, because ThreadSanitizer does not know fences.
+
+**One walk, two modes.** Every hand-over function takes the mode as its last argument (`HandOver` in the generator):
+
+- `AIC_RT_SEND` (0): one thread gets the value. A block with one owner goes as it is. A block with several owners gets a copy with references to the same parts, and the walk then goes on in the copy.
+- `AIC_RT_SHARE` (1): several threads get the value. The walk marks each block. It stops at a block that is marked already, because everything in it is marked too.
+
+The walk ends early at static data. Below `AIC_RT_RELEASE_DEPTH` levels it uses a list instead of the C stack, so a long chain of values does not overflow it.
+
+A block that the value holds more than once gets one copy (`aic_rt_walk_find_copy`). Without this, a value that joins two copies of itself again and again would need twice the memory for each step. The table has a box, or a `Vec` with elements that need a walk, under its address. The references to these blocks end after the walk (`aic_rt_walk_end`): the address stays taken until then, and no `drop` method runs during the walk. So `aic_rt_vec_hand_over` and `aic_rt_box_hand_over` may run `drop` methods before they return: call them without a slot lock in the mode `AIC_RT_SEND`.
+
+| Function | Works on |
+|---|---|
+| `aic_rt_string_hand_over(slot, mode)` | the `String` in a slot |
+| `aic_rt_vec_hand_over(slot, elem_size, ops, mode)` | the `Vec` in a slot |
+| `aic_rt_box_hand_over(slot, mode)` | the block pointer in a slot: a `Box`, a closure environment or a `dyn` value |
+| `aic_rt_box_contents_hand_over(block, mode)` | what a block holds, when the block itself stays with one owner |
+| `aic_rt_map_expose(handle)` | the entries of a map, see [Generic Maps](#generic-maps-trait-t7-483). Always `AIC_RT_SHARE`, because other handles can name the same map |
+| `aic_rt_async_hand_over(frame)` | the frame of a future. Always `AIC_RT_SHARE`: a temporary in a frame can point into a block of another slot, so no block may move |
+
+**Tables.** `AicConcValue` holds a value of a payload or an `Arc` in the slot itself (up to 64 bytes) or in a block. `aic_rt_conc_payload_store_value` and `aic_rt_conc_arc_new_value` take the value over, also when they fail: then they release it. `aic_rt_conc_payload_take_value` moves it out, and `aic_rt_conc_arc_get_value` makes a second owner. Nothing goes through JSON.
+
+**Guards.** `MutexGuard` has one owner because its field `guard_kind` has the type `GuardKind`, which `Analysis::category_of_name` in `src/ownership.rs` treats as a type with one owner (`LOCK_RIGHT`). Only the analysis knows this. The generated code sees a plain enum, because nothing closes a guard.
+
+**A new way between threads** has to hand the value over before another thread can see it: use `emit_value_for_runtime` for a value and `gen_thread_entry` for a closure.
+
+**A new type with storage** needs a case in `type_has_blocks`, `push_hand_over` and `push_share`.
+
+Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
 
 ## Handle Ownership and Last Use (MEM-T3, #471)
 
@@ -1136,9 +1180,9 @@ User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`
 - Every other copy of a value with a handle is an *alias*: bit 62 of the id (`HANDLE_ALIAS_BIT`) is set, a future loses its drop function and a user `Drop` value its drop flag. Releasing an alias closes nothing and runs no `drop`; it only gives back the references to shared fields. `emit_handle_id` removes the bit before an id goes to the runtime or to user code.
 - So a handle is closed at most once even if the analysis is imprecise; a missing move entry shows up as an open handle or a use after close, not as a double close.
 - **Drop flag.** A user type with a `Drop` impl has a hidden last field of type `i64` (`layout.drop_flag`, `drop_flag_index`). `set_drop_flag` sets it to 1 when a value is built, also by the JSON decoder; everything that builds such a value has to call it. It is 0 in a moved value, in an alias, and in the value that `drop` receives. The release glue (`push_owner_drop`) calls `drop` when the flag is set, and `drop` then owns the fields; with a flag of 0 it only releases the fields. A handle type with a `Drop` impl needs no flag, because its id says who owns it.
-- A deep copy for another thread shares the duty to run `drop`: `push_share_drop_flags` calls `aic_rt_drop_flag_share` on the flags of the source before the copy, which gives both the same number above 1. The release glue asks `aic_rt_drop_flag_ends` for such a number, and the last one runs `drop`.
+- A second owner of a value shares the duty to run `drop`: `push_share_drop_flags` calls `aic_rt_drop_flag_share` on the flags of the source before the copy, which gives both the same number above 1. The release glue asks `aic_rt_drop_flag_ends` for such a number, and the last one runs `drop`.
 - `aic_vec_take_intrinsic(v, i)` moves an element out of a `Vec`; `vec.take_at`, iterators and deques use it. `aic_vec_swap_remove_intrinsic` is the same for `vec.swap_remove`. `aic_conc_own_handle_intrinsic`, `aic_io_own_handle_intrinsic` and `aic_tls_own_handle_intrinsic` turn a literal around a raw id (`Arc { handle: id }`, an alias) into the owner. `aic_conc_detach_intrinsic` does the opposite for the plain ids in `Sender`, `Receiver`, `Mutex` and `RwLock`.
-- A deep copy for another thread registers a second owner in the runtime (`aic_rt_handle_share`), and the last owner closes the resource.
+- A second owner of a value registers itself in the runtime (`aic_rt_handle_share`), and the last owner closes the resource.
 
 **Last use (`src/last_use.rs`).** The pass runs when the generator starts, after contracts became assertions. It turns each function into a tree of steps in evaluation order and walks it backward with the places that are still read later. It knows names and control flow only, no types.
 
@@ -1223,7 +1267,7 @@ User-facing rules: "`Box` and recursive types" in `docs/reference/types.md`, "`B
 - **Finite types.** `find_infinite_types` in the type checker looks at all declarations once: an edge through `Box`, `Vec`, a function type or a `dyn` type is no containment. The same pass refuses types that grow (`E1337`), because code generation makes one layout per type. A walk over a type needs a set of the types it is in, or has to stop at a `Box`, a `Vec` and a function type.
 - **Routines call each other by name.** `memory_glue` and `box_ops_operand` enter the name into `memory_ops_globals` before they generate the body, so a recursive type refers to its own routine.
 - **Pending releases (`aic_rt_releases` in `part01.c`).** The first `AIC_RT_RELEASE_DEPTH` levels release inside each other. A block below that is put on a list of the thread, and the outermost release drains it. `ordered` in the operations says that the type can run a `drop`; what one item adds is then reversed, so the order stays first field, first element. A value with a `drop` method behind pending work waits in a box of its own (`push_deferral`). `aic_rt_release_suspend` and `aic_rt_release_resume` stand around the call of a `drop` method, so what its body releases is gone before the body goes on. The method gets the address of the value and can take parts out; the caller releases the rest.
-- **Deep copies (`aic_rt_clones`).** The same with a list of blocks to fill. A block with several references is in a table, so it gets one copy.
+- **The way to another thread (`aic_rt_walks`).** The same with a list of values to walk through, and a table for blocks that the value holds more than once. See [Values Between Threads](#values-between-threads-trait-t8).
 - **Patterns.** The type checker replaces the scrutinee type by the contents of the box (`box_pattern`), also for exhaustiveness. The generator loads the contents as a borrowed value whose owner is the box. A part that is kept leaves the cell when the box has one owner and ends there: `take_from_cells` in `src/codegen/generator_box.rs` leaves zeros behind for the release of the cell. A change goes through `own_cell`, which copies a shared cell first.
 - **JSON (`src/codegen/generator_json_box.rs`).** One encode and one decode function per type in a box, with a count of levels (`aic_rt_json_enter`). Decoded values get their drop flags after the whole value is read, so a failed decode runs no `drop`.
 - **Tail calls.** A function with a large result returns it through a pointer when it takes part in a tail call (`src/codegen/generator_tail_call.rs`): LLVM has no `musttail` for a result in memory, and how many registers there are depends on the target.

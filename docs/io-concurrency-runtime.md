@@ -94,12 +94,12 @@ struct IntRwLock { handle: Int }
 ## API
 
 Typechecker compatibility rule: `std.concurrent.spawn`, `spawn_named`, `scope_spawn`, `send`, and `try_send`
-enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures.
+enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named` and `try_scope_spawn`.
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
 ```aic fragment
-fn spawn[T](f: Fn() -> T) -> Task[T] effects { concurrency }
-fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency }
+fn try_spawn[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
+fn try_spawn_named[T](name: String, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn task_handle_u32[T](task: Task[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
@@ -107,8 +107,8 @@ fn scope_handle_u32(scope: Scope) -> Result[ConcurrencyHandleU32, ConcurrencyErr
 fn sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 fn receiver_handle_u32[T](rx: Receiver[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 
-fn scoped[T](f: Fn(Scope) -> T) -> T effects { concurrency }
-fn scope_spawn[T](scope: Scope, f: Fn() -> T) -> Task[T] effects { concurrency }
+fn try_scoped[T](f: Fn(Scope) -> T) -> Result[T, ConcurrencyError] effects { concurrency }
+fn try_scope_spawn[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
@@ -120,18 +120,14 @@ fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyE
 fn select_first(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency }
 fn select_first_u32(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelectionU32, ConcurrencyError] effects { concurrency }
 
-fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency }
-fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency }
-fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency }
+fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
+fn try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
 fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
 fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }
 fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }
 fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }
 fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }
 fn recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] effects { concurrency }
-fn bytes_channel() -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency }
-fn buffered_bytes_channel(capacity: Int) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency }
-fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency }
 fn send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] effects { concurrency }
 fn try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] effects { concurrency }
 fn recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { concurrency }
@@ -166,27 +162,27 @@ fn lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] e
 fn unlock_int(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn arc_new[T](value: T) -> Arc[T] effects { concurrency }
-fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }
+fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency }
+fn try_arc_clone[T](a: Arc[T]) -> Result[Arc[T], ConcurrencyError] effects { concurrency }
 fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 fn arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn arc_strong_count[T](a: Arc[T]) -> Int effects { concurrency }
 fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, ConcurrencyError] effects { concurrency }
-fn atomic_int(initial: Int) -> AtomicInt effects { concurrency }
+fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency }
 fn atomic_load(a: AtomicInt) -> Int effects { concurrency }
 fn atomic_store(a: AtomicInt, value: Int) -> () effects { concurrency }
 fn atomic_add(a: AtomicInt, delta: Int) -> Int effects { concurrency }
 fn atomic_sub(a: AtomicInt, delta: Int) -> Int effects { concurrency }
 fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concurrency }
-fn atomic_bool(initial: Bool) -> AtomicBool effects { concurrency }
+fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency }
 fn atomic_load_bool(a: AtomicBool) -> Bool effects { concurrency }
 fn atomic_store_bool(a: AtomicBool, value: Bool) -> () effects { concurrency }
 fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency }
-fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency }
+fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency }
 fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency }
 fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }
 
-fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency }
+fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency }
 fn lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
@@ -194,11 +190,28 @@ fn guard_value[T](g: MutexGuard[T]) -> T
 fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }
 
-fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency }
+fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }
 fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 ```
+
+## Constructors
+
+The runtime has room for a limited number of objects, so each function that
+creates one returns a `Result`: `try_channel`, `try_buffered_channel`,
+`try_spawn`, `try_spawn_named`, `try_scoped`, `try_scope_spawn`, `try_arc_new`,
+`try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
+`try_new_mutex` and `try_new_rwlock`. `Io` means that there is no room. A value
+or closure that the function got is dropped then.
+
+- Name the type of a channel in the call, because no argument shows it:
+  `let (tx, rx) = try_buffered_channel::[String](8)?;`.
+- `?` needs a function that returns a `Result` with `ConcurrencyError`. Elsewhere
+  use `let Ok(task) = try_spawn(work) else { return 1; };`.
+- The same functions without `try_` are deprecated (`E6001`). After a failure
+  they return an object with handle `0`, and every operation on it fails later,
+  far from the cause. `std.pool` and the examples use the `try_` functions.
 
 ## Channel Slot Lifetime
 
@@ -224,9 +237,7 @@ many a process creates over its life:
   the generation wraps after 8,388,608 reuses of one slot, and slots are reused
   round-robin to keep that far away.
 - When all slots are open, `try_buffered_channel(...)` and `channel_int(...)`
-  return `Err(Io)`. `channel()`/`buffered_channel(...)` return handle `0` in that
-  case, and every operation on handle `0` fails. Use `try_buffered_channel` when
-  the caller must tell exhaustion apart from success.
+  return `Err(Io)`.
 
 ## Objects and Threads
 
@@ -282,13 +293,13 @@ Idiomatic shared mutable state uses `Arc[Mutex[T]]`. The task closure can match 
 import std.concurrent;
 import std.map;
 
-fn start_counter() -> Task[Int] effects { concurrency, env } capabilities { concurrency, env } {
+fn start_counter() -> Result[Task[Int], ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
     let base: Map[String, Int] = map.new_map();
     let seeded = map.insert(base, "count", 0);
-    let shared: Arc[Mutex[Map[String, Int]]] = arc_new(new_mutex(seeded));
+    let shared: Arc[Mutex[Map[String, Int]]] = try_arc_new(try_new_mutex(seeded)?)?;
 
-    let worker_shared: Arc[Mutex[Map[String, Int]]] = arc_clone(shared);
-    spawn_named("worker", || -> Int {
+    let worker_shared: Arc[Mutex[Map[String, Int]]] = try_arc_clone(shared)?;
+    try_spawn_named("worker", || -> Int {
         match arc_get(worker_shared) {
             Ok(mutex) => match lock(mutex) {
                 Ok(g) => {
@@ -313,23 +324,23 @@ Use atomics for lock-free counters/flags where shared mutable state does not req
 import std.concurrent;
 import std.vec;
 
-fn count_in_tasks() -> Vec[Task[Int]] effects { concurrency } capabilities { concurrency } {
-    let counter = atomic_int(0);
+fn count_in_tasks() -> Result[Vec[Task[Int]], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let counter = try_atomic_int(0)?;
     let mut tasks: Vec[Task[Int]] = vec.new_vec();
     let mut i = 0;
     while i < 10 {
-        tasks = vec.push(tasks, spawn(|| -> Int {
+        tasks = vec.push(tasks, try_spawn(|| -> Int {
             let mut j = 0;
             while j < 1000 {
                 let _old = atomic_add(counter, 1);
                 j = j + 1;
             };
             1
-        }));
+        })?);
         i = i + 1;
     };
     // counter == 10000 after the caller joins every task
-    tasks
+    Ok(tasks)
 }
 ```
 
@@ -340,19 +351,19 @@ Use `ThreadLocal[T]` when each thread should own an independent copy of state wi
 ```aic
 import std.concurrent;
 
-fn thread_local_demo() -> Int effects { concurrency } capabilities { concurrency } {
-    let init_runs = atomic_int(0);
-    let tl = thread_local(|| -> Int {
+fn thread_local_demo() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let init_runs = try_atomic_int(0)?;
+    let tl = try_thread_local(|| -> Int {
         let _old = atomic_add(init_runs, 1);
         5
-    });
+    })?;
 
-    let _task: Task[Int] = spawn(|| -> Int {
+    let _task: Task[Int] = try_spawn(|| -> Int {
         tl_set(tl, 11);
         tl_get(tl) // 11 in this worker thread
-    });
+    })?;
 
-    tl_get(tl) // 5 in main thread
+    Ok(tl_get(tl)) // 5 in main thread
 }
 ```
 
@@ -368,27 +379,31 @@ Legacy `IntChannel` APIs remain available for compatibility during migration and
 
 Legacy-to-preferred mapping:
 
-- `channel_int(cap)` -> `buffered_channel[Int](cap)`
-- `buffered_channel_int(cap)` -> `buffered_channel[Int](cap)`
-- `channel_int_buffered(cap)` -> `buffered_channel[Int](cap)`
+- `channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
+- `buffered_channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
+- `channel_int_buffered(cap)` -> `try_buffered_channel::[Int](cap)`
 - `send_int(ch, value, timeout)` -> `send(Sender { handle: ch.handle }, value)` (or migrate producer to typed sender)
 - `recv_int(ch, timeout)` -> `recv_timeout(Receiver { handle: ch.handle }, timeout)` (or migrate consumer to typed receiver)
 - `try_send_int(ch, value)` -> `try_send(Sender { handle: ch.handle }, value)`
 - `try_recv_int(ch)` -> `try_recv(Receiver { handle: ch.handle })`
 - `select_recv_int(ch1, ch2, timeout)` -> `select2(Receiver { handle: ch1.handle }, Receiver { handle: ch2.handle }, timeout)`
 
-Planned legacy-to-generic transitions (sequenced with MT-T2/MT-T4):
+- `close_channel(ch)` -> `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
+- `mutex_int` / `lock_int` / `unlock_int` -> `try_new_mutex(value)` / `lock(m)` / `unlock_guard(g)`
+- `close_mutex(m)` -> nothing: a `Mutex[T]` has no close function
+- the constructors without `try_` -> the ones with it, see [Constructors](#constructors)
 
-- `mutex_int` / `lock_int` / `unlock_int` -> `new_mutex[T]` / `lock[T]` / `unlock_guard[T]`
-- `Task` + `spawn_task(value, delay_ms)` -> `Task[T]` + closure-based `spawn(fn() -> T)`
+More changes for old code:
+
+- `Task` + `spawn_task(value, delay_ms)` -> `Task[T]` + closure-based `try_spawn(fn() -> T)`
 - Named/structured threads:
-  - `spawn_named("worker-a", || -> T { ... })` for debuggable thread labels
-  - `scoped(|scope| -> T { let _t = scope_spawn(scope, || -> U { ... }); ... })` for join-on-scope-exit guarantees
+  - `try_spawn_named("worker-a", || -> T { ... })` for debuggable thread labels
+  - `try_scoped(|scope| -> T { let _t = try_scope_spawn(scope, || -> U { ... }); ... })` for join-on-scope-exit guarantees
 - During transition, legacy forms remain supported and should be migrated incrementally with deterministic diagnostics.
 
 Sunset policy:
 
-- Legacy `IntChannel` APIs are compatibility wrappers in the 0.2.x line.
+- Legacy `IntChannel` and `IntMutex` APIs, and the constructors that return a zero handle, are compatibility wrappers in the 0.2.x line.
 - New code should use generic APIs by default.
 - Agent migrations should treat `E6001` warnings as actionable and rewrite callsites incrementally.
 
@@ -397,12 +412,12 @@ Sunset policy:
 - Generic task scheduler:
   - Runtime uses host threads with bounded handle tables and payload slots. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
   - Fixed-width wrapper surfaces expose those non-negative domains as `ConcurrencyHandleU32` and `ConcurrencyPayloadIdU32`.
-  - `spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
-  - `join(task)` / `join_value(task)` block until completion and deserialize captured result payload as `T`.
-  - `spawn_named(name, f)` behaves like `spawn`, additionally attaching best-effort OS thread names on supported platforms.
+  - `try_spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
+  - `join(task)` / `join_value(task)` block until completion and return the result of the closure itself, without a copy.
+  - `try_spawn_named(name, f)` behaves like `try_spawn`, additionally attaching best-effort OS thread names on supported platforms.
 - Scoped threads:
-  - `scoped(f)` creates a runtime scope, executes `f(scope)`, and always performs `scope_join_all` + scope close before returning.
-  - `scope_spawn(scope, f)` ties child task lifecycle to the owning scope.
+  - `try_scoped(f)` creates a runtime scope, executes `f(scope)`, and always performs `scope_join_all` + scope close before returning.
+  - `try_scope_spawn(scope, f)` ties child task lifecycle to the owning scope.
   - `scope_cancel(scope)` requests cooperative cancellation for all tasks currently tracked by that scope.
 - Structured fork-join:
   - `spawn_group(values, delay_ms)` spawns one task per input value, executes them in parallel, and joins in input order.
@@ -419,13 +434,13 @@ Sunset policy:
   - `channel_int`, `buffered_channel_int`, and `channel_int_buffered` create bounded buffered channels.
   - Capacity must be positive and within runtime limits.
 - Generic channel payload transport:
-  - `send[T]` stores a deep copy of the value in a concurrency payload slot: the receiver gets storage of its own, because reference counts are not atomic (see [Memory](reference/memory.md)). Values that are never received are released when the channel is closed.
+  - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the channel is closed.
   - Channel runtime transports payload IDs across thread boundaries.
   - `ConcurrencyPayloadIdU32` wrappers provide the fixed-width view; legacy `Int` payload-id paths remain for ABI parity.
-  - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` decode payload snapshots back to `T` with runtime size checks.
+  - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` move the value out of its payload slot.
   - On send failure paths, staged payloads are dropped to avoid payload-slot leaks.
-  - `send_bytes`/`try_send_bytes` and `recv_bytes`/`try_recv_bytes`/`recv_bytes_timeout` remain the explicit binary-bytes fast path for protocol payloads.
-  - Compatibility guidance: generic channel payloads are now opaque binary snapshots; if tooling relied on JSON payload text in channel internals, migrate to explicit `std.json` encode/decode at the application boundary.
+  - `send_bytes`/`try_send_bytes` and `recv_bytes`/`try_recv_bytes`/`recv_bytes_timeout` do the same as the generic functions with `Bytes`.
+  - No value goes through JSON. A program that needs JSON text sends a `String` that it made with `std.json`.
 - Backpressure when full:
   - `send_int` blocks while channel is full, up to `timeout_ms`.
   - If no space is available before deadline, `send_int` returns `Err(Timeout)`.
@@ -467,11 +482,11 @@ Sunset policy:
   - `Mutex[T]` stores typed payloads via concurrency payload slots and exposes updates through `MutexGuard[T]`.
   - `MutexGuard[T].guard_kind` uses typed discriminator `GuardKind` (`MutexGuardKind` or `RwLockWriteGuardKind`) instead of raw sentinel integers.
   - `RwLock[T]` supports concurrent read access and exclusive write access.
-  - Read paths clone payload handles to keep read operations non-destructive.
+  - `lock` and `write_lock` move the value into the guard, and `unlock_guard` moves it back. A guard has one owner: a use after `unlock_guard`, or of the old guard after `guard_set`, is `E1277`. `read_lock` returns a value that shares the storage of the stored one.
 - Arc shared ownership:
-  - `arc_new` encodes payloads and stores them behind shared handles.
-  - `arc_clone` increments the Arc refcount under the lock of that Arc.
-  - Every `Arc[T]` value counts as one owner and releases its count when it goes away, also inside a field, container, closure or task; `arc_clone` makes another owner, and `let b = a;` moves it.
+  - `try_arc_new` moves its value behind a handle. `arc_get` returns a value that shares the storage of the stored one, for every size at the same cost.
+  - `try_arc_clone` increments the Arc refcount under the lock of that Arc.
+  - Every `Arc[T]` value counts as one owner and releases its count when it goes away, also inside a field, container, closure or task; `try_arc_clone` makes another owner, and `let b = a;` moves it.
   - `arc_release` is runtime-managed and decrements the refcount under the same lock.
   - Arc payload storage is freed automatically when strong count reaches `0`.
   - `arc_strong_count_u32` is additive and returns `Result[ConcurrencyCountU32, ConcurrencyError]`; `arc_strong_count` remains available for legacy `Int` callers.
@@ -482,7 +497,7 @@ Sunset policy:
   - `atomic_*_bool` operations map to sequentially-consistent load/store/swap on bool slots.
   - Atomic handle allocation takes a slot from a lock-free list of free slots.
 - Thread-local storage:
-  - `thread_local(init)` registers an init closure and value layout for per-thread storage.
+  - `try_thread_local(init)` registers an init closure and value layout for per-thread storage.
   - `tl_get` lazily initializes the current thread value on first access, then returns that thread's copy.
   - `tl_set` updates only the current thread's value and does not affect other threads.
 
@@ -541,13 +556,15 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_rwlock_write_unlock`
 - `aic_rt_conc_rwlock_close`
 - `aic_rt_conc_payload_store`
-- `aic_rt_conc_payload_store_block`
+- `aic_rt_conc_payload_store_value`
 - `aic_rt_conc_payload_take`
+- `aic_rt_conc_payload_take_value`
 - `aic_rt_conc_payload_drop`
 - `aic_rt_conc_arc_new`
-- `aic_rt_conc_arc_new_block`
+- `aic_rt_conc_arc_new_value`
 - `aic_rt_conc_arc_clone`
 - `aic_rt_conc_arc_get`
+- `aic_rt_conc_arc_get_value`
 - `aic_rt_conc_arc_strong_count`
 - `aic_rt_conc_arc_release`
 - `aic_rt_conc_atomic_int_new`

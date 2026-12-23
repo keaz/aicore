@@ -76,7 +76,7 @@ closed that way and never drained keeps its slot.
 When all slots are open, channel creation returns `Io` (7). `channel_int(...)`
 and the new `try_buffered_channel(...)` surface it as `Err(Io)`.
 `channel()`/`buffered_channel(...)` keep their tuple signature and return handle
-`0`; `std.pool` `acquire(...)` now checks for that handle and returns `Closed`
+`0`; they are deprecated. `std.pool` `acquire(...)` returns `Closed` in that case
 without sending a request the manager could not answer.
 
 ### Windows

@@ -52,10 +52,30 @@ A panic stops the process at once: no `Drop` method runs and no handle is closed
 
 - A copy is an independent value. No program can observe that two copies share storage, except through speed and memory use.
 - A change is made in place when the value has the only reference to its storage, and on a new copy otherwise.
-- The reference counts are not atomic. A value that crosses to another thread (a value sent on a channel, stored in a mutex or `Arc`, or captured by a task closure) is a deep copy, so two threads never share a block.
+- **Threads.** A value that crosses to another thread is handed over, see [Values that cross threads](#values-that-cross-threads).
 - **Last use.** When a value is used for the last time and something keeps it there (a call, a new binding, a field, a container, a closure or a result), the compiler hands the reference over instead of adding one. The only effects are speed and memory use: the value then has a single reference, so the next change is made in place. A closure or `dyn` value is not handed over, because it can contain a value with a `drop` method. That `drop` runs at the end of the scope, as described in [Semantics and Rules](#semantics-and-rules).
 - The rules of the language allow no reference cycle, so nothing needs a cycle collector.
 - A C function called through `extern "C"` borrows its arguments: it must not free them or keep the pointer after it returns. A `String` that a C function returns is copied; the C side keeps its own storage.
+
+### Values that cross threads
+
+A copy on another thread is as independent as any other copy. What it costs depends on the way it takes:
+
+| Way | What happens | Cost |
+|---|---|---|
+| A channel (`send`), a `Mutex` or `RwLock` (`try_new_mutex`, `unlock_guard`), a task closure (`try_spawn`), a message to `std.pool` | One thread gets the value. Storage that only this value uses goes with it. Storage that another value uses too is copied, so each thread keeps its own. | One walk through the value. Nothing is allocated when it has one owner. |
+| `try_arc_new`, and the closure of `try_thread_local` | Several threads read the value. Its storage is marked as shared between threads, also when other values use it. | One walk through the value. Nothing is copied. |
+| `arc_get`, `read_lock` | The result shares the storage of the stored value. A change of it makes a copy first, so nobody else sees the change. | The same for every size. The first `read_lock` after a write marks the value. |
+| `lock`, `write_lock` | The guard gets the value itself. | The same for every size. |
+
+- To send a value without a copy, give the last use of it to `send`: `send(tx, words)` copies nothing when `words` is not read again, and copies its storage when the sender keeps it.
+- Change a value of a mutex in its guard, `guard.value = vec.push(guard.value, line);`. The guard is the only owner, so the change is made in place. The walk of `unlock_guard` still visits every element, so keep a value that changes often small, or give each thread its own and combine them at the end.
+- A `Map` or `Set` has one owner, and the storage of its entries is marked as soon as the map takes one of these ways. Entries that come later are marked too. So `insert` and `get` copy nothing, also when several threads use the map.
+- A guard has one owner, also when its value is plain data: `unlock_guard(guard)` takes it, and every later use of the guard is `E1277`. `guard_set(guard, value)` moves the lock into the guard that it returns. A guard that goes away without `unlock_guard` keeps the lock.
+- The reference count of marked storage changes with an atomic operation, and storage keeps its mark until it is freed. All other counts are plain numbers of one thread. A program without threads has no atomic operation.
+- The rule for data races: two threads never use the same storage, unless it is marked, and nobody changes marked storage. `aic run --tsan` checks that.
+
+[`examples/io/shared_values.aic`](../../examples/io/shared_values.aic) sends a list 1,000 times without a copy, reads one list from eight threads, and lets four threads append to one list.
 
 ## Ownership of resource handles
 
@@ -303,7 +323,7 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
 - A part that is kept, as in `Node(left, key, right) => Node(left, key, new_right)`, moves out of the box when the box ends there and nobody shares it. It gets a second owner otherwise.
 - A change through `*b` is made in place when the box has one owner. Otherwise the cell is copied first. That copies one cell: its parts get a second owner.
 - `insert` on a search tree with a second owner therefore copies the cells on the way to the new key, and the two trees share all others.
-- The release of a value goes through its cells one after the other. It needs the same small amount of stack for a list with a million cells as for a short one. So does the deep copy of a value that crosses to another thread, and a cell that the value holds twice stays one cell in the copy.
+- The release of a value goes through its cells one after the other. It needs the same small amount of stack for a list with a million cells as for a short one. So does the walk through a value that crosses to another thread, and a cell that the value holds twice stays one cell there.
 - Your own recursive functions do need stack for each level. A call in [tail position](#tail-calls) does not, and neither does a loop: `while let Cons(value, rest) = list { ...; list = *rest; }`.
 
 ## Semantics and Rules
@@ -339,7 +359,7 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
   - a value of the type has one owner: `drop` runs once, when that owner goes away, wherever the value lives (a local, field, container, closure or async frame). A value that moved runs `drop` in the scope of its new owner, and one that moved on some paths only runs it at the end of its scope on the others
   - after `drop` returns, the memory of the value is freed and the handles in the fields of `self` are closed, unless `drop` closed them
   - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
-  - a value that crosses to another thread is a deep copy, as for every type; `drop` runs once for all of these copies, when the last one goes away
+  - a value that crosses to another thread is one value with the one that stays: `drop` runs once for both, when the last one goes away
   - a `Drop` impl for a handle type itself (`impl Drop[Map[String, Int]]`) works the same way: `drop` runs for the owner, and the handle is closed after it when it is still open. `Async` and `Set` cannot have one
   - every other type is `E1375`: a primitive type, `String`, `Vec`, `Option`, `Result`, a tuple, `Fn`, a `dyn` type, a type with a `Ref` in it, and the structs of `std`. Put the value into a struct of your program, `struct Owner { value: .. }`, and implement `Drop` for the struct. An alias of your struct is fine
   - only the owner runs `drop`: a call in the program is `E1374`, see [Calling `drop`](#calling-drop)

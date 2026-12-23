@@ -24,14 +24,15 @@ aic migrate <path> --report target/ops/migration-report.json
 
 ## Concurrency Migration (AGX3)
 
-For legacy `std.concurrent` int-only APIs (`channel_int`, `send_int`, `recv_int`, etc.),
+For legacy `std.concurrent` int-only APIs (`channel_int`, `send_int`, `recv_int`, etc.)
+and for the constructors that return a zero handle on failure (`channel`, `spawn`, `arc_new`, etc.),
 use deterministic deprecation diagnostics as the migration driver:
 
 ```bash
 aic check <path> --json
 ```
 
-Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to generic `Sender[T]` / `Receiver[T]` APIs.
+Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to generic `Sender[T]` / `Receiver[T]` APIs and to the `try_` constructors.
 
 ## Compatibility strategy
 

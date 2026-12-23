@@ -747,6 +747,448 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+const SEND_LOOP: &str = r#"
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+fn total(words: Vec[String]) -> Int {
+    let mut n = 0;
+    for word in words { n = n + len(word); }
+    n
+}
+
+fn turns() -> Int effects { env } capabilities { env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    match string.parse_int(text) { Ok(n) => n, Err(_) => 0 }
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let Ok(pair) = try_buffered_channel::[Vec[String]](1) else { return 1; };
+    let (tx, rx) = pair;
+    let mut words = [f"one{1}", f"two{2}", "static"];
+    for _ in 0..turns() {
+        BODY
+        words = match recv(rx) { Ok(got) => got, Err(_) => [] };
+    }
+    let _closed = close_receiver(rx);
+    println_str(f"{total(words)}");
+    0
+}
+"#;
+
+#[test]
+fn sending_a_value_with_one_owner_allocates_nothing() {
+    let source = SEND_LOOP.replace("BODY", "send(tx, words);");
+    let (none, allocations_for_none, _) = memory_usage(&source, "0");
+    let (text, allocations, _) = memory_usage(&source, "10000");
+    assert_eq!((none.as_str(), text.as_str()), ("14", "14"));
+    assert_eq!(allocations, allocations_for_none);
+}
+
+#[test]
+fn sending_copies_only_the_blocks_with_several_owners() {
+    // The sender keeps the list: its buffer and the two texts that are not
+    // static data need a copy for the other thread.
+    let source = SEND_LOOP.replace(
+        "BODY",
+        "let kept = words; send(tx, words); n = n + kept.len;",
+    );
+    let source = source.replace("let mut words", "let mut n = 0; let mut words");
+    let source = source.replace("{total(words)}", "{total(words)} {n}");
+    let (_, few, _) = memory_usage(&source, "10");
+    let (text, many, _) = memory_usage(&source, "1010");
+    assert_eq!(text, "14 3030");
+    assert_eq!(many - few, 3 * 1000);
+
+    // Only the text has another owner, so only the text is copied.
+    let source = SEND_LOOP.replace(
+        "BODY",
+        "let first = words[0]; let mut own: Vec[String] = []; own = vec.push(own, first); send(tx, own); n = n + len(first);",
+    );
+    let source = source.replace("let mut words", "let mut n = 0; let mut words");
+    let source = source.replace("{total(words)}", "{total(words)} {n}");
+    let (_, few, _) = memory_usage(&source, "10");
+    let (text, many, _) = memory_usage(&source, "1010");
+    assert_eq!(text, "4 4040");
+    assert_eq!(many - few, 2 * 1000, "a buffer and a copy of the text");
+}
+
+#[test]
+fn an_arc_gives_its_value_to_threads_without_a_copy() {
+    let source = r#"
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+fn read(shared: Arc[Vec[String]], turns: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut n = 0;
+    for _ in 0..turns {
+        match arc_get(shared) {
+            Ok(words) => { for word in words { let part = word; n = n + len(part); } },
+            Err(_) => (),
+        };
+    }
+    n
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let turns = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let Ok(shared) = try_arc_new([f"one{1}", f"two{2}", "static"]) else { return 1; };
+    let mut tasks: Vec[Task[Int]] = [];
+    for _ in 0..8 {
+        let Ok(own) = try_arc_clone(shared) else { return 1; };
+        let Ok(task) = try_spawn(|| -> Int { read(own, turns) }) else { return 1; };
+        tasks = vec.push(tasks, task);
+    }
+    let mut n = 0;
+    for task in tasks { n = n + (match join_value(task) { Ok(v) => v, Err(_) => -1 }); }
+    println_str(f"{n} {arc_strong_count(shared)}");
+    0
+}
+"#;
+    let (none, allocations_for_none, _) = memory_usage(source, "0");
+    let (text, allocations, _) = memory_usage(source, "200");
+    assert_eq!((none.as_str(), text.as_str()), ("0 1", "22400 1"));
+    assert_eq!(allocations, allocations_for_none);
+}
+
+#[test]
+fn a_change_of_a_shared_value_stays_in_its_thread() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Page { title: String, lines: Vec[Vec[String]], next: Option[String] }
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let page = Page { title: f"page {1}", lines: [[f"a{1}"], [f"b{2}", "c"]], next: Some(f"page {2}") };
+    let kept = page;
+    let Ok(shared) = try_arc_new(page) else { return 1; };
+    let mut tasks: Vec[Task[String]] = [];
+    for id in 0..8 {
+        let Ok(own) = try_arc_clone(shared) else { return 1; };
+        let Ok(task) = try_spawn(|| -> String {
+            match arc_get(own) {
+                Ok(got) => {
+                    let mut lines = got.lines;
+                    lines[1] = vec.push(lines[1], f"{got.title}/{id}");
+                    lines = vec.push(lines, [f"end {id}"]);
+                    f"{lines[1][2]} {lines[1].len} {lines.len}"
+                },
+                Err(_) => "gone",
+            }
+        }) else { return 1; };
+        tasks = vec.push(tasks, task);
+    }
+    for task in tasks { println_str(match join_value(task) { Ok(v) => v, Err(_) => "failed" }); }
+    let mut mine = kept;
+    mine.title = f"{mine.title}!";
+    println_str(f"{mine.title} {kept.title} {kept.lines[1].len} {kept.lines.len}");
+    println_str(match arc_get(shared) {
+        Ok(got) => {
+            let next = match got.next { Some(n) => n, None => "none" };
+            f"{got.title} {got.lines[1].len} {next}"
+        },
+        Err(_) => "gone",
+    });
+    0
+}
+"#,
+        &[
+            "page 1/0 3 3",
+            "page 1/1 3 3",
+            "page 1/2 3 3",
+            "page 1/3 3 3",
+            "page 1/4 3 3",
+            "page 1/5 3 3",
+            "page 1/6 3 3",
+            "page 1/7 3 3",
+            "page 1! page 1 2 2",
+            "page 1 2 page 2",
+        ],
+    );
+}
+
+#[test]
+fn every_kind_of_value_can_cross_threads() {
+    // Closures, trait objects, enums, futures, recursive types, maps and a value
+    // that is larger than the space that the runtime has for a value in its
+    // tables.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.map;
+import std.string;
+import std.traits;
+import std.vec;
+
+trait Shape { fn name(self: Self) -> String; }
+struct Square { label: String }
+impl Shape[Square] { fn name(self: Square) -> String { f"square {self.label}" } }
+
+enum Step { Stop, Say(String), Many(Vec[Vec[String]]) }
+
+struct Wide { a: String, b: String, c: String, d: String, e: Vec[String], f: Int }
+
+enum Chain { End, Link(String, Box[Chain]) }
+
+fn text(chain: Chain) -> String {
+    match chain { End => ".", Link(word, rest) => f"{word} {text(*rest)}" }
+}
+
+fn show(step: Step) -> String {
+    match step {
+        Stop => "stop",
+        Say(text) => text,
+        Many(steps) => {
+            let mut out = "";
+            for words in steps {
+                for word in words { out = f"{out}[{word}]"; }
+            }
+            out
+        },
+    }
+}
+
+async fn greet(name: String, words: Vec[String]) -> String { f"{name} {words.len}" }
+async fn greet_twice(name: String) -> String {
+    let first = await greet(name, [name, f"x{name}"]);
+    f"{first} {name}"
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let name = f"n{1}";
+    let say = || -> String { f"closure {name}" };
+    let Ok(shared) = try_arc_new(say) else { return 1; };
+    let Ok(first) = try_spawn(|| -> String {
+        match arc_get(shared) { Ok(f) => f(), Err(_) => "gone" }
+    }) else { return 1; };
+    println_str(match join_value(first) { Ok(v) => v, Err(_) => "failed" });
+    println_str(say());
+
+    let shape: dyn Shape = Square { label: name };
+    let Ok(held) = try_arc_new(shape) else { return 1; };
+    println_str(match arc_get(held) { Ok(s) => s.name(), Err(_) => "gone" });
+    println_str(shape.name());
+
+    let steps = Many([[name, "still"], [f"deep {name}"]]);
+    let Ok(steps_channel) = try_buffered_channel::[Vec[Step]](2) else { return 1; };
+    send(steps_channel.0, [steps, Stop(), Say(name)]);
+    let Ok(second) = try_spawn(|| -> String {
+        match recv(steps_channel.1) {
+            Ok(got) => {
+                let mut out = "";
+                for step in got { out = f"{out}{show(step)} "; }
+                out
+            },
+            Err(_) => "gone",
+        }
+    }) else { return 1; };
+    println_str(match join_value(second) { Ok(v) => v, Err(_) => "failed" });
+    println_str(show(steps));
+    let _closed = close_receiver(steps_channel.1);
+
+    let wide = Wide { a: name, b: f"b{2}", c: "c", d: name, e: [name, f"e{3}"], f: 7 };
+    let Ok(lock_of_wide) = try_new_rwlock(wide) else { return 1; };
+    let Ok(third) = try_spawn(|| -> String {
+        match read_lock(lock_of_wide) { Ok(w) => f"{w.a}{w.b}{w.c}{w.d}{w.e[1]}{w.f}", Err(_) => "gone" }
+    }) else { return 1; };
+    println_str(match join_value(third) { Ok(v) => v, Err(_) => "failed" });
+    println_str(match read_lock(lock_of_wide) { Ok(w) => f"{w.e.len} {wide.e.len}", Err(_) => "gone" });
+    let _closed_lock = close_rwlock(lock_of_wide);
+
+    let mut chain = Link(name, box.new_box(Link(f"b{4}", box.new_box(End()))));
+    let Ok(shared_chain) = try_arc_new(chain) else { return 1; };
+    let Ok(chains) = try_buffered_channel::[Vec[Chain]](1) else { return 1; };
+    send(chains.0, [chain, chain, Link("new", box.new_box(chain))]);
+    let Ok(fourth) = try_spawn(|| -> String {
+        let mut out = match arc_get(shared_chain) { Ok(c) => text(c), Err(_) => "gone" };
+        match recv(chains.1) {
+            Ok(got) => { for c in got { out = f"{out} {text(c)}"; } },
+            Err(_) => { out = "gone"; },
+        }
+        out
+    }) else { return 1; };
+    println_str(match join_value(fourth) { Ok(v) => v, Err(_) => "failed" });
+    chain = match chain { Link(word, rest) => Link(f"{word}!", rest), End => End() };
+    println_str(text(chain));
+    let _closed_chains = close_receiver(chains.1);
+
+    let mut notes: Map[String, Vec[String]] = map.new_map();
+    notes = map.insert(notes, name, wide.e);
+    let Ok(maps) = try_buffered_channel::[Map[String, Vec[String]]](1) else { return 1; };
+    send(maps.0, notes);
+    let Ok(fifth) = try_spawn(|| -> String {
+        let Ok(got) = recv(maps.1) else { return "gone"; };
+        map.insert(got, "new", [f"new{5}"]);
+        let Some(words) = map.get(got, "n1") else { return "lost"; };
+        let longer = vec.push(words, "more");
+        f"{longer.debug()} {map.size(got)}"
+    }) else { return 1; };
+    println_str(vec.push(wide.e, name).debug());
+    println_str(match join_value(fifth) { Ok(v) => v, Err(_) => "failed" });
+    let _closed_maps = close_receiver(maps.1);
+
+    // Nobody runs these. They end with the last owner.
+    let Ok(waiting) = try_arc_new(greet_twice(name)) else { return 1; };
+    println_str(f"{arc_strong_count(waiting)} {name}");
+    0
+}
+"#,
+        &[
+            "closure n1",
+            "closure n1",
+            "square n1",
+            "square n1",
+            "[n1][still][deep n1] stop n1 ",
+            "[n1][still][deep n1]",
+            "n1b2cn1e37",
+            "2 2",
+            "n1 b4 . n1 b4 . n1 b4 . new n1 b4 .",
+            "n1! b4 .",
+            r#"["n1", "e3", "n1"]"#,
+            r#"["n1", "e3", "more"] 2"#,
+            "1 n1",
+        ],
+    );
+}
+
+#[test]
+fn a_guard_changes_the_value_of_a_mutex_in_place() {
+    let source = r#"
+import std.concurrent;
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let turns = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let start: Vec[Int] = vec.new_vec_with_capacity(2000);
+    let Ok(numbers) = try_new_mutex(start) else { return 1; };
+    for i in 0..turns {
+        match lock(numbers) {
+            Ok(held) => {
+                let mut guard = held;
+                guard.value = vec.push(guard.value, i);
+                unlock_guard(guard);
+            },
+            Err(_) => (),
+        };
+    }
+    match lock(numbers) {
+        Ok(guard) => { println_str(f"{guard.value.len}"); unlock_guard(guard); },
+        Err(_) => (),
+    };
+    0
+}
+"#;
+    let (_, few, _) = memory_usage(source, "10");
+    let (length, many, _) = memory_usage(source, "1010");
+    assert_eq!(length, "1010");
+    assert_eq!(many, few);
+}
+
+#[test]
+fn a_constructor_that_fails_returns_an_error_and_drops_its_value() {
+    let source = format!(
+        "{NOISY}{}",
+        r#"
+fn code(err: ConcurrencyError) -> String {
+    match err { Io => "io", InvalidInput => "invalid", NotFound => "not found", _ => "other" }
+}
+
+fn wait_for(rx: Receiver[Int]) -> Int effects { concurrency } capabilities { concurrency } {
+    match recv(rx) { Ok(n) => n, Err(_) => -1 }
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let Ok(open) = try_channel::[Int]() else { return 1; };
+    println_str(match try_channel::[Int]() { Ok(_) => "second channel", Err(err) => code(err) });
+    println_str(match try_buffered_channel::[Int](0) { Ok(_) => "no room", Err(err) => code(err) });
+
+    let Ok(held) = try_new_mutex(make("held")) else { return 1; };
+    println_str(match try_new_mutex(make("refused")) { Ok(_) => "second mutex", Err(err) => code(err) });
+
+    let rx = open.1;
+    let Ok(waiting) = try_spawn(|| -> Int { wait_for(rx) }) else { return 1; };
+    {
+        let crate_name = make("captured");
+        println_str(match try_spawn(|| -> Int { len(crate_name.name) }) { Ok(_) => "second task", Err(err) => code(err) });
+    }
+    let started: Result[Result[Task[Int], ConcurrencyError], ConcurrencyError] = try_scoped(|scope: Scope| -> Result[Task[Int], ConcurrencyError] {
+        try_scope_spawn(scope, || -> Int { 1 })
+    });
+    println_str(match started {
+        Ok(task) => match task { Ok(_) => "third task", Err(err) => code(err) },
+        Err(_) => "no scope",
+    });
+    send(open.0, 5);
+    println_str(match join_value(waiting) { Ok(n) => f"joined {n}", Err(_) => "failed" });
+    let _closed = close_receiver(rx);
+
+    let gone: Arc[Int] = Arc { handle: 0 };
+    println_str(match try_arc_clone(gone) { Ok(_) => "a clone of nothing", Err(err) => code(err) });
+
+    let mut all: Vec[Arc[String]] = [];
+    let mut last = "";
+    while last == "" {
+        match try_arc_new(f"text {all.len}") {
+            Ok(shared) => { all = vec.push(all, shared); },
+            Err(err) => { last = code(err); },
+        };
+    }
+    println_str(f"{all.len} {last}");
+    all = [];
+    println_str(match try_arc_new("again") { Ok(shared) => f"count {arc_strong_count(shared)}", Err(err) => code(err) });
+
+    match lock(held) { Ok(guard) => { println_str(guard.value.name); unlock_guard(guard); }, Err(_) => () };
+    0
+}
+"#
+    );
+    let limits = [
+        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
+        ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
+        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+    ];
+    let output = run_with_leak_check(&source, &[], &limits);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "io",
+            "invalid",
+            "drop refused",
+            "io",
+            "drop captured",
+            "io",
+            "io",
+            "joined 5",
+            "not found",
+            "4096 io",
+            "count 1",
+            "held",
+            // A mutex has no close function. The leak check empties it.
+            "drop held",
+        ]
+    );
+}
+
 #[test]
 fn map_and_set_values_are_owned_by_the_handle() {
     assert_clean_output(
@@ -786,7 +1228,7 @@ import std.concurrent;
 
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
     let (tx, rx): (Sender[String], Receiver[String]) = buffered_channel(2);
-    send(tx, "left behind");
+    send(tx, f"left behind {1}");
     0
 }
 "#,

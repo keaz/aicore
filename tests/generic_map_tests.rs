@@ -299,8 +299,8 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
-/// The counts of the blocks are not atomic, so no thread may get a block that
-/// the map, or a value of another thread, still refers to.
+/// The blocks of the entries have shared counts, because the map and the values
+/// of several threads refer to them at the same time.
 #[test]
 fn threads_can_share_a_map_of_vectors() {
     assert_lines(
@@ -347,7 +347,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 
 /// Entries can be longer than the stack is deep. That is true for a release, for
-/// `==`, for the copy that a second thread gets, and for maps that hold each
+/// `==`, for a value that goes to a second thread, and for maps that hold each
 /// other through closures.
 #[test]
 fn recursive_values_and_boxes_can_be_stored() {

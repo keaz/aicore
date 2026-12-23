@@ -105,13 +105,40 @@ Migration action:
 - when targeting Windows, treat TCP loopback plus async accept/recv wait/cancel/shutdown as the smoke-backed `std.net` subset.
 - keep typed fallback branches around UDP/DNS/socket-tuning paths until your library validates them on Windows, and always branch `NetError::Io` separately from `InvalidInput` / `ConnectionClosed`.
 
+### 7. `std.concurrent`: constructors that return a `Result`
+
+A constructor without `try_` returns an object with handle `0` when the runtime has no room for it, and the error shows up later in another call. Each one now has a form that returns the error, and the old form emits `E6001`:
+
+| Old | New |
+|---|---|
+| `channel()`, `bytes_channel()` | `try_channel::[T]()` |
+| `buffered_channel(n)`, `buffered_bytes_channel(n)` | `try_buffered_channel::[T](n)` |
+| `buffered_channel_u32(n)`, `buffered_bytes_channel_u32(n)` | `try_buffered_channel_u32::[T](n)` |
+| `spawn(f)`, `spawn_named(name, f)` | `try_spawn(f)`, `try_spawn_named(name, f)` |
+| `scoped(f)`, `scope_spawn(scope, f)` | `try_scoped(f)`, `try_scope_spawn(scope, f)` |
+| `arc_new(v)`, `arc_clone(a)` | `try_arc_new(v)`, `try_arc_clone(a)` |
+| `atomic_int(n)`, `atomic_bool(b)` | `try_atomic_int(n)`, `try_atomic_bool(b)` |
+| `thread_local(f)` | `try_thread_local(f)` |
+| `new_mutex(v)`, `new_rwlock(v)` | `try_new_mutex(v)`, `try_new_rwlock(v)` |
+
+The types that only hold `Int` are deprecated too. `IntChannel` becomes `Sender[Int]` and `Receiver[Int]`, and `IntMutex` becomes `Mutex[Int]`. The mapping of their functions is in [Concurrency runtime](io-concurrency-runtime.md#migration-strategy-legacy---generic).
+
+Migration action:
+
+- replace a check of `handle > 0` with `?`, or with `let Ok(x) = try_... else { ... };`.
+- name the type of a channel in the call: `try_buffered_channel::[Int](1)?`.
+
+New error: a `MutexGuard` has one owner. A program that uses a guard after `unlock_guard(guard)` gets `E1277`. Read what you need before the call: `let count = guard.value.len; unlock_guard(guard);`.
+
+Behavior that did not change: a copy of a value on another thread is independent. It costs less now, see [Values that cross threads](reference/memory.md#values-that-cross-threads).
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |
 |---|---|---|
 | `E2001` | direct undeclared effect use | declare missing effects on function |
 | `E2005` | transitive undeclared effect path | declare effect at call-chain root |
-| `E6001` | deprecated std API usage | move to replacement API (`std.time.now_ms`) |
+| `E6001` | deprecated std API usage | move to the replacement API that the help names (`std.time.now_ms`, `std.concurrent.try_spawn`) |
 | `E6002` | std API compatibility check failure | update baseline only for intentional additive API changes |
 
 ## Example Migration Targets
