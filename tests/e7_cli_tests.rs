@@ -628,10 +628,15 @@ fn write_leak_positive_project(root: &std::path::Path) {
         concat!(
             "module leak.positive;\n",
             "import std.concurrent;\n",
-            // A channel stays open until the program closes it.
+            // A lock whose value has a copy of the lock is never closed, so the text in
+            // the value stays too.
+            "struct Node { name: String, link: Option[Mutex[Node]] }\n",
             "fn main() -> Int effects { concurrency } capabilities { concurrency } {\n",
-            "    let (tx, rx): (Sender[String], Receiver[String]) = buffered_channel(2);\n",
-            "    send(tx, \"never received\");\n",
+            "    let node: Mutex[Node] = new_mutex(Node { name: \"loop\", link: None() });\n",
+            "    match lock(node) {\n",
+            "        Ok(guard) => unlock_guard(guard_set(guard, Node { name: f\"loop {1}\", link: Some(node) })),\n",
+            "        Err(_) => (),\n",
+            "    };\n",
             "    0\n",
             "}\n",
         ),
