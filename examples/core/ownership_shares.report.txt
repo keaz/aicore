@@ -1,0 +1,4 @@
+check: ok
+examples/core/ownership_shares.aic:33:25: 'tags' gets a second owner here: 'vec.push' keeps it, and it is read again at 34:29
+    type Vec[String]
+shares: 1 place

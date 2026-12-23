@@ -27,7 +27,7 @@ use crate::parser;
 use crate::project_root::find_project_root;
 use crate::session;
 
-const DAEMON_PROTOCOL_VERSION: &str = "1.0";
+pub const DAEMON_PROTOCOL_VERSION: &str = "1.0";
 
 #[derive(Default)]
 struct DaemonState {
@@ -683,7 +683,8 @@ fn optional_u64(params: &Value, key: &str) -> anyhow::Result<Option<u64>> {
     }
 }
 
-fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
+/// Identifies the state of everything that a check of `input` depends on.
+pub fn compute_input_fingerprint(input: &Path, offline: bool) -> anyhow::Result<String> {
     let canonical_input = canonical_or_self(input.to_path_buf());
     let project_root = canonical_or_self(find_project_root(input));
     let self_checksum = compute_package_checksum_for_path(&project_root)

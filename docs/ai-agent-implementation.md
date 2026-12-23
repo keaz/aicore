@@ -1070,7 +1070,7 @@ User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`
 **Ownership pass (`src/ownership.rs`).** Runs in the driver after type checking, on the final IR and with the checker's resolved type of every expression, so a binding needs no written type. Values without a handle are skipped.
 
 - State per local: the parts that moved, as field paths, with the span and the callee of the move. Branches are joined by union; loop bodies run until the state at the loop head is stable. Diagnostics: `E1277`, `E1278`, `E1327`, `E1328`.
-- Every function gets a summary (`FnOwnership`), computed to a fixpoint over the call graph: `params` (`Use` or `Take`), `returned` (the result is, or contains, a part of a parameter), `viewed` (the result refers to a value that the parameter keeps, like `vec.get`), and the type parameters it copies. `known_summary` lists the intrinsics. **Add an entry there when you add an intrinsic that closes, stores or returns a handle**; without one, the arguments count as only used.
+- Every function gets a summary (`FnOwnership`), computed to a fixpoint over the call graph: `params` (`Use` or `Take`), `returned` (the result is, or contains, a part of a parameter), `viewed` (the result refers to a value that the parameter keeps, like `vec.get`), and the type parameters it copies. `known_summary` lists the intrinsics. **Add an entry there for every intrinsic with a parameter that is not plain** (see [Ownership of Data](#ownership-of-data-mem-t7)); without one, handles count as only used and data as taken, and a test fails.
 - Results for the code generator, in `ir::Program::ownership`: the summaries by function symbol, and `moves`, which maps an expression that names a place to the parts that move out of it (for a closure, the variables that move in). An expression without an entry leaves its value in place. `contracts::lower_runtime_asserts` adds the entries of the expressions it creates.
 
 **Moves in generated code (`src/codegen/generator_memory.rs`).** There are no drop flags.
@@ -1093,6 +1093,20 @@ User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`
 Counts of empty values are skipped in generated code (`push_unless_null`), so that the optimizer can drop the release of a value that was handed over. `take_first_uncounted` does the work of `aic_rt_vec_take_at` inline for the first element of a `Vec` whose elements are not counted, which is every turn of `for x in v`.
 
 Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, and shared values that are never reported), `tests/handle_cleanup_tests.rs` (what is closed, how often and in which order, under `--check-leaks`), the tests in `src/last_use.rs` (sources with their last uses marked), and `make examples-leak-check`. Examples: `examples/core/handle_ownership.aic`, `examples/core/handle_ownership_invalid.aic`.
+
+## Ownership of Data (MEM-T7)
+
+User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md). The analysis changes no program: only `aic check --report-shares` runs it, through `FrontendOutput::share_report`. Without the flag it costs nothing, except that the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
+
+- **Type categories (`ownership::category_of_name`).** Plain, data or unique, by the name of a type that no declaration explains. This is the only list: the handle pass (`Analysis::holds`), the data analysis (`DataAnalysis::category`) and the code generator (`leaf_category` in `src/codegen/generator_memory.rs`) all use it. Types with a `drop` method count as data until they get one owner.
+- **Data analysis (`src/ownership/data.rs`).** `analyze_data` turns a function into `Step`s in evaluation order (`Lowering`), then walks them backward with the places that are read later (`Liveness`). A value that something keeps is taken when no later step reads it; otherwise it is a share. A binding or closure starts as a borrow of the place it comes from. When that place changes or moves while the binding is in use, the binding goes into `Owners` and the function is turned into steps again.
+- **Modes.** `solve` computes the `ParamMode`s, callees first, by call group (`Analysis::call_order`, the strongly connected components of the call graph). A mode only changes from `Use` to `Take`, and then the callers that read it are analyzed again.
+- **Unknown means share or take.** A callee that cannot be found takes everything, and an unknown type is data. Keep it this way: later steps free memory by these answers, so a wrong borrow is a use after free.
+- **Intrinsics (`src/ownership/intrinsics.rs`).** `known_summary` says what an intrinsic keeps; `BORROWING` lists the ones that keep nothing. An argument is kept when the code generator stores it (`own_value`) or gives it to another thread. The unit tests compare the table with the declarations in `std/`.
+- **Results.** `ir::Program::ownership.data`: `params`, the modes by function, and `kept`, every value that something keeps, with the share or `None` when it is handed over. `src/ownership/report.rs` turns the shares into the text and JSON report.
+- When you add an expression kind to the IR, add it to `Lowering::eval` in evaluation order, as in `src/last_use.rs`.
+
+Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` on in `tests/ownership_tests.rs` (one for each rule), `check_report_shares_*` in `tests/e7_cli_tests.rs`, and `examples/core/ownership_shares.aic`, whose report `make examples-check` compares with `examples/core/ownership_shares.report.txt`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 

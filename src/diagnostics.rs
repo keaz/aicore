@@ -38,33 +38,47 @@ pub struct DiagnosticSpan {
 /// Unicode scalar values. Offsets past the end clamp to the end of `source`;
 /// offsets inside a multi-byte character resolve to that character.
 pub fn offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
-    let mut line = 1usize;
-    let mut col = 1usize;
-    let clamped = offset.min(source.len());
-    for (idx, ch) in source.char_indices() {
-        if idx >= clamped || idx + ch.len_utf8() > clamped {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            col += 1;
+    Lines::new(source).position(offset)
+}
+
+/// A source text with the starts of its lines, for many lookups.
+struct Lines<'a> {
+    source: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(source: &'a str) -> Self {
+        let breaks = source.match_indices('\n').map(|(index, _)| index + 1);
+        Lines {
+            source,
+            starts: std::iter::once(0).chain(breaks).collect(),
         }
     }
-    (line, col)
+
+    /// See [`offset_to_line_col`].
+    fn position(&self, offset: usize) -> (usize, usize) {
+        let mut offset = offset.min(self.source.len());
+        while !self.source.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line = self.starts.partition_point(|start| *start <= offset);
+        let before = &self.source[self.starts[line - 1]..offset];
+        (line, before.chars().count() + 1)
+    }
 }
 
 /// Fills `start_line`/`start_column`/`end_line`/`end_column` for spans in
 /// `file` using the given source text. Spans that already have positions are
 /// left unchanged.
 pub fn attach_line_columns_with_source(diagnostics: &mut [Diagnostic], file: &str, source: &str) {
+    let lines = Lines::new(source);
     for span in diagnostics
         .iter_mut()
         .flat_map(|diag| diag.spans.iter_mut())
         .filter(|span| span.file == file)
     {
-        fill_span_position(span, source);
+        fill_span_position(span, &lines);
     }
 }
 
@@ -72,18 +86,27 @@ pub fn attach_line_columns_with_source(diagnostics: &mut [Diagnostic], file: &st
 /// disk. Each file is read at most once. Spans of unreadable files keep only
 /// their byte offsets.
 pub fn attach_line_columns(diagnostics: &mut [Diagnostic]) {
-    let mut sources: std::collections::BTreeMap<String, Option<String>> =
+    attach_positions(
+        diagnostics
+            .iter_mut()
+            .flat_map(|diag| diag.spans.iter_mut()),
+    );
+}
+
+/// The same for spans that are not in a diagnostic.
+pub fn attach_positions<'a>(spans: impl Iterator<Item = &'a mut DiagnosticSpan>) {
+    let mut by_file: std::collections::BTreeMap<String, Vec<&mut DiagnosticSpan>> =
         std::collections::BTreeMap::new();
-    for span in diagnostics
-        .iter_mut()
-        .flat_map(|diag| diag.spans.iter_mut())
-        .filter(|span| span.start_line.is_none() && !span.file.is_empty())
-    {
-        let source = sources
-            .entry(span.file.clone())
-            .or_insert_with(|| std::fs::read_to_string(&span.file).ok());
-        if let Some(source) = source {
-            fill_span_position(span, source);
+    for span in spans.filter(|span| span.start_line.is_none() && !span.file.is_empty()) {
+        by_file.entry(span.file.clone()).or_default().push(span);
+    }
+    for (file, spans) in by_file {
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let lines = Lines::new(&source);
+        for span in spans {
+            fill_span_position(span, &lines);
         }
     }
 }
@@ -102,12 +125,12 @@ pub fn dedup_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
     });
 }
 
-fn fill_span_position(span: &mut DiagnosticSpan, source: &str) {
+fn fill_span_position(span: &mut DiagnosticSpan, lines: &Lines) {
     if span.start_line.is_some() {
         return;
     }
-    let (start_line, start_column) = offset_to_line_col(source, span.start);
-    let (end_line, end_column) = offset_to_line_col(source, span.end.max(span.start));
+    let (start_line, start_column) = lines.position(span.start);
+    let (end_line, end_column) = lines.position(span.end.max(span.start));
     span.start_line = Some(start_line);
     span.start_column = Some(start_column);
     span.end_line = Some(end_line);

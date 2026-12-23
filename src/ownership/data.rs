@@ -1,0 +1,2287 @@
+//! Borrow, take and share for data (ADR 0002, rules 4 to 8).
+//!
+//! [`analyze_data`] answers two questions about values that are not resource
+//! handles. Which parameters does a function take over? And where does
+//! something keep a value that is also needed elsewhere, so that the value gets
+//! a second owner (a *share*)?
+//!
+//! It turns each function into [`Step`]s: reads, kept values and changes, in
+//! evaluation order. [`Liveness`] then walks the steps backwards with the set of
+//! places that are read later. A kept value that is not read later is taken.
+//!
+//! Bindings borrow where they can: `let name = user.name;`, a pattern binding,
+//! the item of a `for` loop and what a closure captures stand for the place
+//! they come from. When that place changes or moves while the binding is still
+//! used, the binding has to own its value. The walk finds this out, so such a
+//! function is turned into steps again with the binding as an owner.
+//!
+//! Whatever the analysis cannot decide counts as a share.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use super::*;
+
+/// What [`analyze_data`] found out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DataOwnership {
+    /// What each function does with its parameters. A parameter that is not
+    /// data has the mode of its handles, or [`ParamMode::Use`].
+    pub params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
+    /// The values that something keeps, by file and position.
+    pub kept: Vec<KeptValue>,
+}
+
+/// A place in the source where something keeps a value of a data type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptValue {
+    pub file: String,
+    pub module: Option<String>,
+    pub function: String,
+    /// The expression whose value is kept.
+    pub span: Span,
+    /// The name of the value, or a description of it.
+    pub value: String,
+    pub ty: String,
+    pub keeper: Keeper,
+    /// Whether this happens on every turn of a loop.
+    pub in_loop: bool,
+    /// `None` when the value is handed over: this was its last use.
+    pub share: Option<Share>,
+}
+
+/// Why a kept value needs a second owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Share {
+    pub reason: ShareReason,
+    pub later_use: Option<Span>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ShareReason {
+    /// The value is read again.
+    ReadAgain,
+    /// The value is an element, and its container keeps it.
+    Element,
+    /// The value belongs to a closure, which can be called again.
+    Closure,
+    /// The value belongs to the caller: it is part of `&mut self`, of a
+    /// reference, or of a resource that the function only uses.
+    Caller,
+    /// The value is a part of something whose `drop` method needs all of it.
+    Drop,
+}
+
+/// What keeps a value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Keeper {
+    /// The function or method that is called.
+    Call(String),
+    Field(String),
+    /// An element that is assigned; the name is that of the `Vec`.
+    Element(String),
+    /// The payload of this enum variant.
+    Payload(String),
+    Variable(String),
+    Closure,
+    Result,
+    /// A value of this `dyn` type.
+    Dyn(String),
+    /// The value of an `if`, a `match` or a block, which is a new value on
+    /// another path.
+    Branch,
+    ForLoop,
+    /// An operand whose place changes before the operation reads it.
+    Operand,
+}
+
+impl Keeper {
+    /// The kind and the name of the keeper, as the JSON report has them.
+    pub fn parts(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Keeper::Call(name) => ("call", Some(name)),
+            Keeper::Field(name) => ("field", Some(name)),
+            Keeper::Element(name) => ("element", Some(name)),
+            Keeper::Payload(name) => ("payload", Some(name)),
+            Keeper::Variable(name) => ("variable", Some(name)),
+            Keeper::Closure => ("closure", None),
+            Keeper::Result => ("result", None),
+            Keeper::Dyn(name) => ("dyn", Some(name)),
+            Keeper::Branch => ("branch", None),
+            Keeper::ForLoop => ("for_loop", None),
+            Keeper::Operand => ("operand", None),
+        }
+    }
+}
+
+impl ShareReason {
+    pub fn name(self) -> &'static str {
+        match self {
+            ShareReason::ReadAgain => "read_again",
+            ShareReason::Element => "element",
+            ShareReason::Closure => "closure",
+            ShareReason::Caller => "caller",
+            ShareReason::Drop => "drop",
+        }
+    }
+}
+
+/// Finds the parameter modes of every function and the values that something
+/// keeps, for all types without a handle, and stores them in
+/// `program.ownership.data`. The program must have passed [`check`].
+pub fn analyze_data(
+    program: &mut ir::Program,
+    checked: &TypecheckOutput,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) {
+    let analysis = Analysis::new(program, checked, file, item_modules, module_files);
+    let mut data = DataAnalysis {
+        order: analysis.call_order(),
+        plain_types: checked.plain_expr_types.iter().copied().collect(),
+        analysis: &analysis,
+        handles: &program.ownership.functions,
+        params: BTreeMap::new(),
+        params_read: RefCell::default(),
+        known_categories: RefCell::default(),
+    };
+    data.solve();
+    let kept = data.kept_values();
+    let params = data.params;
+    program.ownership.data = DataOwnership { params, kept };
+}
+
+/// The step from a `Vec` to an element that something reads out of it. It
+/// stands for the `Option` around the element too.
+const ELEMENT: &str = "[]";
+/// The step from a value to one that it only leads to, as an `Arc` does.
+const SHARED_VALUE: &str = "[shared]";
+
+struct DataAnalysis<'a> {
+    analysis: &'a Analysis<'a>,
+    /// What the functions do with handles.
+    handles: &'a BTreeMap<ir::SymbolId, FnOwnership>,
+    order: CallOrder,
+    /// The types of the expressions that `TypecheckOutput::expr_types` leaves
+    /// out.
+    plain_types: HashMap<ir::NodeId, &'static str>,
+    params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
+    /// The functions whose modes were read, see `solve`.
+    params_read: RefCell<BTreeSet<ir::SymbolId>>,
+    known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
+}
+
+/// What the result of a call refers to, when it is not a new value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultView {
+    /// An element of this argument.
+    Element(usize),
+    /// A value that something outside the function keeps.
+    Shared,
+}
+
+impl DataAnalysis<'_> {
+    /// Computes the modes of all functions, callees first. They only change
+    /// from "use" to "take", so this ends.
+    fn solve(&mut self) {
+        let mut pending = BTreeSet::new();
+        for (symbol, info) in &self.analysis.functions {
+            let func = info.func;
+            let mut params = self.handle_modes(*symbol, func);
+            let is_data: Vec<bool> = func
+                .params
+                .iter()
+                .map(|param| self.param_is_data(func, param))
+                .collect();
+            let known = known_summary(&func.name);
+            let keeps_all = func.is_async || (func.is_intrinsic && known.is_none());
+            for (index, mode) in params.iter_mut().enumerate() {
+                let keeps = keeps_all || known.as_ref().is_some_and(|known| known.takes(index));
+                if is_data[index] && keeps {
+                    *mode = ParamMode::Take;
+                }
+            }
+            self.params.insert(*symbol, params);
+            if !func.is_intrinsic && !func.is_extern {
+                pending.insert((self.order.group_of(*symbol), *symbol));
+            }
+        }
+        let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
+        while let Some((_, symbol)) = pending.pop_first() {
+            let found = self.analyze(symbol).takes;
+            for callee in self.params_read.take() {
+                readers.entry(callee).or_default().insert(symbol);
+            }
+            for (symbol, index) in found {
+                let Some(modes) = self.params.get_mut(&symbol) else {
+                    continue;
+                };
+                if modes[index] == ParamMode::Use {
+                    modes[index] = ParamMode::Take;
+                    let again = readers.get(&symbol).into_iter().flatten();
+                    pending.extend(again.map(|reader| (self.order.group_of(*reader), *reader)));
+                }
+            }
+        }
+    }
+
+    /// What the function does with the handles in its parameters. Returning a
+    /// parameter takes it over.
+    fn handle_modes(&self, symbol: ir::SymbolId, func: &ir::Function) -> Vec<ParamMode> {
+        let generics = generics_of(func);
+        let summary = self.handles.get(&symbol);
+        func.params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                let ty = self.analysis.type_of_id(param.ty);
+                let is_unique = self.category(&ty, &generics) == ValueCategory::Unique;
+                let takes = summary.is_some_and(|summary| {
+                    summary.takes(index) || summary.returned.contains_key(&index)
+                });
+                if is_unique && takes {
+                    ParamMode::Take
+                } else {
+                    ParamMode::Use
+                }
+            })
+            .collect()
+    }
+
+    /// `&mut self` is an exclusive borrow and never takes.
+    fn param_is_data(&self, func: &ir::Function, param: &ir::Param) -> bool {
+        let ty = self.analysis.type_of_id(param.ty);
+        !param.mutable_receiver && self.category(&ty, &generics_of(func)) == ValueCategory::Data
+    }
+
+    fn kept_values(&self) -> Vec<KeptValue> {
+        let mut kept = Vec::new();
+        for (symbol, info) in &self.analysis.functions {
+            if !info.func.is_intrinsic && !info.func.is_extern {
+                kept.extend(self.analyze(*symbol).kept);
+            }
+        }
+        kept.sort_by(|a, b| {
+            let key = |kept: &KeptValue| (kept.span.start, kept.span.end);
+            (&a.file, key(a), &a.keeper).cmp(&(&b.file, key(b), &b.keeper))
+        });
+        kept.dedup();
+        kept
+    }
+
+    /// Turns the function into steps and walks them, until no other binding or
+    /// closure has to own its value.
+    fn analyze(&self, symbol: ir::SymbolId) -> Analyzed {
+        let info = &self.analysis.functions[&symbol];
+        let mut owners = Owners::default();
+        loop {
+            let mut lowering = Lowering::new(self, symbol, info, owners.clone());
+            lowering.run();
+            let mut walk = Liveness {
+                lowering: &lowering,
+                record: true,
+                owners: owners.clone(),
+                shares: vec![None; lowering.keeps.len()],
+            };
+            walk.run_all();
+            if walk.owners == owners {
+                let shares = walk.shares;
+                return lowering.finish(shares);
+            }
+            owners = walk.owners;
+        }
+    }
+
+    fn category(&self, ty: &str, generics: &BTreeSet<String>) -> ValueCategory {
+        let known = self.known_categories.borrow();
+        if let Some(category) = known.get(generics).and_then(|types| types.get(ty)) {
+            return *category;
+        }
+        drop(known);
+        let category = match self.analysis.holds(ty, generics) {
+            Holds::Yes => ValueCategory::Unique,
+            Holds::Generic(_) => ValueCategory::Data,
+            Holds::No if self.is_plain(ty, &mut Vec::new()) => ValueCategory::Plain,
+            Holds::No => ValueCategory::Data,
+        };
+        let mut known = self.known_categories.borrow_mut();
+        let types = known.entry(generics.clone()).or_default();
+        types.insert(ty.to_string(), category);
+        category
+    }
+
+    /// Whether every part of the type is plain. A type that nothing explains
+    /// counts as data.
+    fn is_plain(&self, ty: &str, open: &mut Vec<String>) -> bool {
+        let ty = ty.trim();
+        let short = short_name(ty);
+        if let Some(category) = self.analysis.category_of_name(short) {
+            return category == ValueCategory::Plain;
+        }
+        let args = type_args(ty);
+        if matches!(short, "Tuple" | "Option" | "Result") {
+            return args.iter().all(|arg| self.is_plain(arg, open));
+        }
+        // A recursive type needs heap blocks.
+        if short == "Vec" || open.iter().any(|seen| seen == ty) || open.len() > 24 {
+            return false;
+        }
+        open.push(ty.to_string());
+        let mut parts = Vec::new();
+        let mut is_known = false;
+        if let Some((params, target)) = self.analysis.alias(short) {
+            is_known = true;
+            parts.push(substitute(target, params, &args));
+        } else {
+            for def in self.analysis.structs.get(short).into_iter().flatten() {
+                is_known = true;
+                let fields = def.fields.iter();
+                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, &args)));
+            }
+            for def in self.analysis.enums.get(short).into_iter().flatten() {
+                is_known = true;
+                let payloads = def.variants.iter().filter_map(|(_, ty)| ty.as_ref());
+                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, &args)));
+            }
+        }
+        let is_plain = is_known
+            && !self.analysis.has_drop(ty)
+            && parts.iter().all(|part| self.is_plain(part, open));
+        open.pop();
+        is_plain
+    }
+
+    /// What the result of `symbol` refers to: the element reads of `std.vec`,
+    /// the reads of shared values, and functions that only pass such a result
+    /// on.
+    fn result_view(&self, symbol: ir::SymbolId, depth: usize) -> Option<ResultView> {
+        let func = self.analysis.functions.get(&symbol)?.func;
+        match func.name.as_str() {
+            "aic_vec_get_intrinsic" | "aic_vec_first_intrinsic" | "aic_vec_last_intrinsic" => {
+                return Some(ResultView::Element(0));
+            }
+            name if known_summary(name).is_some_and(|known| known.borrowed_result) => {
+                return Some(ResultView::Shared);
+            }
+            _ => {}
+        }
+        if func.is_async || !func.body.stmts.is_empty() || depth > 8 {
+            return None;
+        }
+        let ir::ExprKind::Call {
+            args,
+            symbol: Some(callee),
+            ..
+        } = &func.body.tail.as_ref()?.kind
+        else {
+            return None;
+        };
+        match self.result_view(*callee, depth + 1)? {
+            ResultView::Shared => Some(ResultView::Shared),
+            ResultView::Element(index) => {
+                let ir::ExprKind::Var(name) = &args.get(index)?.kind else {
+                    return None;
+                };
+                let index = func.params.iter().position(|param| param.name == *name)?;
+                Some(ResultView::Element(index))
+            }
+        }
+    }
+}
+
+fn generics_of(func: &ir::Function) -> BTreeSet<String> {
+    func.generics.iter().map(|g| g.name.clone()).collect()
+}
+
+/// The result for one function.
+struct Analyzed {
+    /// Parameters that turned out to take, of this function and of the ones it
+    /// calls in tail position.
+    takes: BTreeSet<(ir::SymbolId, usize)>,
+    kept: Vec<KeptValue>,
+}
+
+/// What identifies a binding when a function is turned into steps again.
+type BindingKey = (u8, u32, String);
+
+/// The bindings and closures that cannot borrow.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Owners {
+    bindings: BTreeSet<BindingKey>,
+    closures: BTreeSet<ir::NodeId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalKind {
+    Owned,
+    Param(usize),
+    /// `&mut self`.
+    MutableSelf,
+    /// A variable of the function around a closure, inside the closure.
+    Captured,
+    /// Stands for all values that something outside the function keeps.
+    Outside,
+}
+
+#[derive(Debug, Clone)]
+struct Local {
+    name: String,
+    ty: String,
+    kind: LocalKind,
+    /// The places the binding stands for. Without any, it owns its value.
+    origins: Vec<Place>,
+    /// For a binding whose value is a closure that borrows: the closure, and
+    /// what it captured.
+    closures: BTreeSet<ir::NodeId>,
+    captures: Vec<Place>,
+    /// `None` for a binding that can never become an owner.
+    key: Option<BindingKey>,
+    /// The hidden iterator of a `for` loop over the elements of a `Vec`.
+    steps_through_vec: bool,
+}
+
+/// Where the value of an expression is.
+#[derive(Debug, Clone, Default)]
+struct Value {
+    /// Still in these places. The span is that of the expression.
+    places: Vec<Place>,
+    span: Option<Span>,
+    ty: String,
+    /// It belongs to the expression. A value with neither an owner nor a place
+    /// needs none: plain data, or a constant.
+    owned: bool,
+    /// Closures inside the value that borrow what they captured.
+    closures: BTreeSet<ir::NodeId>,
+    captures: Vec<Place>,
+}
+
+impl Value {
+    fn owned() -> Self {
+        Value {
+            owned: true,
+            ..Value::default()
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Step {
+    Read(Place, Span),
+    /// A value is kept: an index into `Lowering::keeps`.
+    Keep(usize),
+    /// A new value replaces the one in the place.
+    Write(Place),
+    /// The value in the place changes.
+    Change(Place, Span),
+    /// The place gets its first value; there is nothing in it before.
+    Begin(Place),
+    Choice(Vec<Vec<Step>>),
+    Loop(usize, Vec<Step>),
+    Break(usize),
+    Continue(usize),
+    Return,
+    /// The program ends here.
+    Stop,
+}
+
+struct Keep {
+    places: Vec<Place>,
+    span: Span,
+    ty: String,
+    keeper: Keeper,
+    in_loop: bool,
+    /// Set when the value can never be handed over.
+    refused: Option<ShareReason>,
+}
+
+/// What the code around an expression does with its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Need {
+    Borrow,
+    Keep(Keeper),
+}
+
+enum Operand {
+    Borrow,
+    Keep(Keeper),
+    /// The receiver of a `&mut self` method.
+    Change,
+}
+
+struct Lowering<'l> {
+    data: &'l DataAnalysis<'l>,
+    symbol: ir::SymbolId,
+    info: &'l FnInfo<'l>,
+    generics: BTreeSet<String>,
+    owners: Owners,
+    locals: Vec<Local>,
+    scopes: Vec<BTreeMap<String, RootId>>,
+    /// The first local of each scope.
+    scope_starts: Vec<RootId>,
+    /// The open loops: label and number.
+    loops: Vec<(Option<String>, usize)>,
+    loop_count: usize,
+    closure_depth: usize,
+    keeps: Vec<Keep>,
+    /// The places that steps changed, in the order in which they were added.
+    changes: Vec<Place>,
+    takes: BTreeSet<(ir::SymbolId, usize)>,
+    /// The function, and the closures in it.
+    bodies: Vec<Vec<Step>>,
+    /// What runs after the result of the function is there.
+    exit: Vec<Step>,
+}
+
+/// The local for `LocalKind::Outside`.
+const OUTSIDE: RootId = 0;
+
+impl<'l> Lowering<'l> {
+    fn new(
+        data: &'l DataAnalysis<'l>,
+        symbol: ir::SymbolId,
+        info: &'l FnInfo<'l>,
+        owners: Owners,
+    ) -> Self {
+        let mut lowering = Lowering {
+            data,
+            symbol,
+            info,
+            generics: generics_of(info.func),
+            owners,
+            locals: Vec::new(),
+            scopes: vec![BTreeMap::new()],
+            scope_starts: vec![0],
+            loops: Vec::new(),
+            loop_count: 0,
+            closure_depth: 0,
+            keeps: Vec::new(),
+            changes: Vec::new(),
+            takes: BTreeSet::new(),
+            bodies: Vec::new(),
+            exit: Vec::new(),
+        };
+        lowering.new_local("", "", LocalKind::Outside);
+        lowering
+    }
+
+    fn run(&mut self) {
+        let func = self.info.func;
+        for (index, param) in func.params.iter().enumerate() {
+            let kind = if param.mutable_receiver {
+                LocalKind::MutableSelf
+            } else {
+                LocalKind::Param(index)
+            };
+            let ty = self.data.analysis.type_of_id(param.ty);
+            let local = self.new_local(&param.name, &ty, kind);
+            self.name_local(&param.name, local);
+        }
+        let mut steps = Vec::new();
+        if let Some(requires) = &func.requires {
+            self.eval(requires, &Need::Borrow, &mut steps);
+        }
+        if let Some(ensures) = self.checked_ensures() {
+            let mut exit = Vec::new();
+            self.eval(ensures, &Need::Borrow, &mut exit);
+            self.exit = exit;
+        }
+        let ret = self.data.analysis.type_of_id(func.ret_type);
+        self.eval_body(&func.body, &ret, &mut steps);
+        self.bodies.push(steps);
+    }
+
+    /// The `ensures` clause, when the program checks it after the body.
+    fn checked_ensures(&self) -> Option<&'l ir::Expr> {
+        let ensures = self.info.func.ensures.as_ref()?;
+        crate::contracts::ensures_checked_at_runtime(self.info.func).then_some(ensures)
+    }
+
+    /// Runs the body of a function or closure and hands its result out.
+    fn eval_body(&mut self, body: &ir::Block, ret: &str, out: &mut Vec<Step>) {
+        self.open_scope();
+        self.eval_stmts(body, out);
+        if let Some(tail) = &body.tail {
+            if self.closure_depth == 0 && self.data.result_view(self.symbol, 0).is_some() {
+                // The caller decides what happens to the value.
+                self.eval(tail, &Need::Borrow, out);
+            } else {
+                self.keep_expr(tail, ret, Keeper::Result, out);
+            }
+        }
+        self.close_scope();
+        out.push(Step::Return);
+    }
+
+    fn finish(self, shares: Vec<Option<Share>>) -> Analyzed {
+        let mut takes = self.takes.clone();
+        for keep in self.keeps.iter().filter(|keep| keep.refused.is_none()) {
+            for place in &keep.places {
+                for base in self.bases(place) {
+                    if let LocalKind::Param(index) = self.locals[base.root].kind {
+                        if self.param_is_data(index) {
+                            takes.insert((self.symbol, index));
+                        }
+                    }
+                }
+            }
+        }
+        let kept = self
+            .keeps
+            .iter()
+            .zip(shares)
+            .map(|(keep, share)| KeptValue {
+                file: self.info.file.clone(),
+                module: self.info.module.clone(),
+                function: self.info.func.name.clone(),
+                span: keep.span,
+                value: self.describe(&keep.places[0]),
+                ty: keep.ty.clone(),
+                keeper: keep.keeper.clone(),
+                in_loop: keep.in_loop,
+                share,
+            })
+            .collect();
+        Analyzed { takes, kept }
+    }
+
+    fn param_is_data(&self, index: usize) -> bool {
+        let func = self.info.func;
+        self.data.param_is_data(func, &func.params[index])
+    }
+
+    // ---- types ----
+
+    fn category(&self, ty: &str) -> ValueCategory {
+        self.data.category(ty, &self.generics)
+    }
+
+    /// Empty for an expression that nothing gives a type.
+    fn expr_type(&self, expr: &ir::Expr) -> String {
+        let known = self.data.analysis.checked.expr_types.get(&expr.node);
+        if known.is_none_or(|ty| ty.contains("<?>")) {
+            if let Some(name) = self.data.plain_types.get(&expr.node) {
+                return name.to_string();
+            }
+        }
+        self.data.analysis.expr_type(expr, &|name| {
+            let local = self.lookup(name)?;
+            Some(self.locals[local].ty.clone())
+        })
+    }
+
+    fn step_type(&self, ty: &str, step: &str) -> Option<String> {
+        match step.split_once('.') {
+            Some((variant, _)) => self.data.analysis.payload_type(ty, variant),
+            None => self.data.analysis.field_type(ty, step),
+        }
+    }
+
+    /// Whether storing a `from` as a `to` puts it in a box, which keeps it.
+    fn boxes(&self, from: &str, to: &str) -> bool {
+        let is_dyn = |ty: &str| self.data.analysis.expand(ty).starts_with("dyn ");
+        is_dyn(to) && !is_dyn(from)
+    }
+
+    // ---- bindings and places ----
+
+    fn open_scope(&mut self) {
+        self.scopes.push(BTreeMap::new());
+        self.scope_starts.push(self.locals.len());
+    }
+
+    fn close_scope(&mut self) {
+        self.scopes.pop();
+        self.scope_starts.pop();
+    }
+
+    fn new_local(&mut self, name: &str, ty: &str, kind: LocalKind) -> RootId {
+        self.locals.push(Local {
+            name: name.to_string(),
+            ty: ty.to_string(),
+            kind,
+            origins: Vec::new(),
+            closures: BTreeSet::new(),
+            captures: Vec::new(),
+            key: None,
+            steps_through_vec: false,
+        });
+        self.locals.len() - 1
+    }
+
+    fn name_local(&mut self, name: &str, local: RootId) {
+        let scope = self.scopes.last_mut().expect("open scope");
+        scope.insert(name.to_string(), local);
+    }
+
+    fn lookup(&self, name: &str) -> Option<RootId> {
+        let mut scopes = self.scopes.iter().rev();
+        scopes.find_map(|scope| scope.get(name).copied())
+    }
+
+    fn place_of(&self, expr: &ir::Expr) -> Option<Place> {
+        match &expr.kind {
+            ir::ExprKind::Var(name) => self.lookup(name).map(Place::root),
+            ir::ExprKind::FieldAccess { base, field } => {
+                self.place_of(base).map(|base| base.child(field.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The places that own the value which `place` names.
+    fn bases(&self, place: &Place) -> Vec<Place> {
+        let origins = &self.locals[place.root].origins;
+        if origins.is_empty() {
+            return vec![place.clone()];
+        }
+        origins
+            .iter()
+            .flat_map(|origin| self.bases(&origin.join(&place.path)))
+            .collect()
+    }
+
+    /// Every place that is read when `place` is: also those it stands for, and
+    /// what a closure in it borrows. Each comes with the binding that leads
+    /// there, when it is not `place` itself.
+    fn read_with(&self, place: &Place) -> Vec<(Place, Option<RootId>)> {
+        let mut read = vec![(place.clone(), None)];
+        let local = &self.locals[place.root];
+        let origins = local.origins.iter().map(|origin| origin.join(&place.path));
+        for origin in origins.chain(local.captures.iter().cloned()) {
+            let further = self.read_with(&origin).into_iter();
+            read.extend(further.map(|(origin, _)| (origin, Some(place.root))));
+        }
+        read
+    }
+
+    /// Whether the value in `place` can never leave it, and why.
+    fn refusal(&self, place: &Place) -> Option<ShareReason> {
+        let mut found = None;
+        for base in self.bases(place) {
+            let local = &self.locals[base.root];
+            let reason = if base.path.iter().any(|step| step == ELEMENT)
+                || local.kind == LocalKind::Outside
+            {
+                Some(ShareReason::Element)
+            } else if local.kind == LocalKind::Captured {
+                Some(ShareReason::Closure)
+            } else {
+                self.refusal_on_path(&base)
+            };
+            found = found.or(reason);
+        }
+        found
+    }
+
+    fn refusal_on_path(&self, base: &Place) -> Option<ShareReason> {
+        let local = &self.locals[base.root];
+        if let LocalKind::Param(index) = local.kind {
+            let mode = self.data.params[&self.symbol].get(index);
+            let is_unique = self.category(&local.ty) == ValueCategory::Unique;
+            if is_unique && mode != Some(&ParamMode::Take) {
+                return Some(ShareReason::Caller);
+            }
+        }
+        let mut ty = local.ty.clone();
+        for step in &base.path {
+            if matches!(short_name(&ty), "Ref" | "RefMut") {
+                return Some(ShareReason::Caller);
+            }
+            if self.data.analysis.has_drop(&ty) && !self.info.drops {
+                return Some(ShareReason::Drop);
+            }
+            ty = self.step_type(&ty, step)?;
+        }
+        None
+    }
+
+    /// The name of a value in a report.
+    fn describe(&self, place: &Place) -> String {
+        let local = &self.locals[place.root];
+        let is_hidden = |name: &str| name.starts_with('$') || name.starts_with("aic_for_");
+        if is_hidden(&local.name) && !local.origins.is_empty() {
+            return self.describe(&local.origins[0].join(&place.path));
+        }
+        if local.kind == LocalKind::Outside {
+            return "a shared value".to_string();
+        }
+        let end = place
+            .path
+            .iter()
+            .position(|step| step.starts_with('['))
+            .unwrap_or(place.path.len());
+        let mut name = match local.name.as_str() {
+            "" => "a temporary value".to_string(),
+            name => name.to_string(),
+        };
+        for step in place.path[..end].iter().filter(|step| !step.contains('.')) {
+            name.push('.');
+            name.push_str(step);
+        }
+        if local.name.is_empty() || end == place.path.len() {
+            name = quoted(&name, local.name.is_empty());
+        } else {
+            name = format!("an element of '{name}'");
+        }
+        name
+    }
+
+    // ---- steps ----
+
+    fn read(&self, place: &Place, span: Span, out: &mut Vec<Step>) {
+        out.push(Step::Read(place.clone(), span));
+    }
+
+    /// Something keeps `value`.
+    fn keep(&mut self, value: &Value, keeper: Keeper, out: &mut Vec<Step>) {
+        self.owners.closures.extend(&value.closures);
+        let (Some(span), false) = (value.span, value.places.is_empty()) else {
+            return;
+        };
+        for place in &value.places {
+            for (read, _) in self.read_with(place) {
+                let closures = self.locals[read.root].closures.clone();
+                self.owners.closures.extend(closures);
+            }
+        }
+        if self.category(&value.ty) != ValueCategory::Data {
+            return;
+        }
+        let refused = value.places.iter().find_map(|place| self.refusal(place));
+        out.push(Step::Keep(self.keeps.len()));
+        self.keeps.push(Keep {
+            places: value.places.clone(),
+            span,
+            ty: value.ty.clone(),
+            keeper,
+            in_loop: !self.loops.is_empty(),
+            refused,
+        });
+    }
+
+    fn write(&mut self, place: Place, out: &mut Vec<Step>) {
+        self.changes.extend(self.bases(&place));
+        out.push(Step::Write(place));
+    }
+
+    fn change(&mut self, place: Place, span: Span, out: &mut Vec<Step>) {
+        self.changes.extend(self.bases(&place));
+        out.push(Step::Change(place, span));
+    }
+
+    /// Evaluates an expression whose value something of type `to` keeps.
+    fn keep_expr(&mut self, expr: &ir::Expr, to: &str, keeper: Keeper, out: &mut Vec<Step>) {
+        let keeper = if self.boxes(&self.expr_type(expr), to) {
+            Keeper::Dyn(to.to_string())
+        } else {
+            keeper
+        };
+        let value = self.eval(expr, &Need::Keep(keeper.clone()), out);
+        self.keep(&value, keeper, out);
+    }
+
+    /// Declares a binding for `value`. It borrows if the value is in a place,
+    /// unless it was found that the binding has to own it.
+    fn bind_value(
+        &mut self,
+        key: BindingKey,
+        ty: &str,
+        value: Value,
+        out: &mut Vec<Step>,
+    ) -> RootId {
+        let name = key.2.clone();
+        let owns = self.owners.bindings.contains(&key);
+        if owns {
+            self.keep(&value, Keeper::Variable(name.clone()), out);
+        }
+        let local = self.new_local(&name, ty, LocalKind::Owned);
+        if !owns {
+            self.locals[local].origins = value.places;
+            self.locals[local].closures = value.closures;
+            self.locals[local].captures = value.captures;
+            self.locals[local].key = Some(key);
+        }
+        out.push(Step::Begin(Place::root(local)));
+        self.name_local(&name, local);
+        local
+    }
+
+    /// Gives a value that belongs to an expression a place, so that its parts
+    /// have names.
+    fn settle(&mut self, value: Value, ty: &str, out: &mut Vec<Step>) -> Value {
+        if !value.owned || !value.places.is_empty() {
+            return value;
+        }
+        let local = self.new_local("", ty, LocalKind::Owned);
+        self.locals[local].closures = value.closures;
+        self.locals[local].captures = value.captures;
+        out.push(Step::Begin(Place::root(local)));
+        Value {
+            places: vec![Place::root(local)],
+            ty: ty.to_string(),
+            ..Value::default()
+        }
+    }
+
+    /// The part of `value` behind `step`.
+    fn part(&self, value: &Value, step: &str, ty: &str, span: Span) -> Value {
+        if value.places.is_empty() || self.is_untracked(ty) {
+            return Value::default();
+        }
+        Value {
+            places: value.places.iter().map(|place| place.child(step)).collect(),
+            span: Some(span),
+            ty: ty.to_string(),
+            ..Value::default()
+        }
+    }
+
+    /// A value that needs no owner. A reference needs none either, but the
+    /// place behind it matters.
+    fn is_untracked(&self, ty: &str) -> bool {
+        self.category(ty) == ValueCategory::Plain && !self.is_reference(ty)
+    }
+
+    fn is_reference(&self, ty: &str) -> bool {
+        matches!(short_name(&self.data.analysis.expand(ty)), "Ref" | "RefMut")
+    }
+
+    fn owned_unless_plain(&self, ty: &str) -> Value {
+        if self.category(ty) == ValueCategory::Plain {
+            Value::default()
+        } else {
+            Value::owned()
+        }
+    }
+
+    // ---- statements ----
+
+    fn eval_stmts(&mut self, block: &ir::Block, out: &mut Vec<Step>) {
+        for stmt in &block.stmts {
+            self.eval_stmt(stmt, out);
+        }
+    }
+
+    fn eval_stmt(&mut self, stmt: &ir::Stmt, out: &mut Vec<Step>) {
+        match stmt {
+            ir::Stmt::Let {
+                symbol,
+                name,
+                mutable,
+                ty,
+                expr,
+                ..
+            } => {
+                let declared = ty.map(|id| self.data.analysis.type_of_id(id));
+                let key = (1, symbol.0, name.clone());
+                self.eval_let(key, *mutable, declared, expr, out);
+            }
+            ir::Stmt::Assign {
+                target,
+                path,
+                op,
+                expr,
+                span,
+            } => self.eval_assign(target, path, op.is_some(), expr, *span, out),
+            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
+                self.eval(expr, &Need::Borrow, out);
+            }
+            ir::Stmt::Return { expr, .. } => self.eval_return(expr.as_ref(), out),
+        }
+    }
+
+    fn eval_let(
+        &mut self,
+        key: BindingKey,
+        mutable: bool,
+        declared: Option<String>,
+        expr: &ir::Expr,
+        out: &mut Vec<Step>,
+    ) {
+        if key.2 == DISCARD_BINDING {
+            self.eval(expr, &Need::Borrow, out);
+            return;
+        }
+        let expr_ty = self.expr_type(expr);
+        let ty = match declared {
+            Some(declared) if !declared.contains("<?>") => declared,
+            _ => expr_ty.clone(),
+        };
+        if let Some(items) = self.for_source(expr) {
+            self.bind_iterator(key, &ty, items, out);
+            return;
+        }
+        // The hidden iterator of a `for` loop is mutable too, and owns its value.
+        if mutable || self.owners.bindings.contains(&key) || self.boxes(&expr_ty, &ty) {
+            let name = key.2;
+            let keeper = match &expr.kind {
+                ir::ExprKind::Call { callee, .. } if callee_name(callee) == FOR_ITERATOR => {
+                    Keeper::ForLoop
+                }
+                _ => Keeper::Variable(name.clone()),
+            };
+            self.keep_expr(expr, &ty, keeper, out);
+            let local = self.new_local(&name, &ty, LocalKind::Owned);
+            out.push(Step::Begin(Place::root(local)));
+            self.name_local(&name, local);
+            return;
+        }
+        let value = self.eval(expr, &Need::Borrow, out);
+        self.bind_value(key, &ty, value, out);
+    }
+
+    /// The value that a `for` loop steps through, when it is a `Vec`: the loop
+    /// reads its elements in place. Other iterators are ordinary calls.
+    fn for_source<'e>(&self, expr: &'e ir::Expr) -> Option<&'e ir::Expr> {
+        let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+            return None;
+        };
+        let source = args.first()?;
+        let ty = self.data.analysis.expand(&self.expr_type(source));
+        (callee_name(callee) == FOR_ITERATOR && short_name(&ty) == "Vec").then_some(source)
+    }
+
+    fn bind_iterator(&mut self, key: BindingKey, ty: &str, source: &ir::Expr, out: &mut Vec<Step>) {
+        let source_ty = self.expr_type(source);
+        let mut value = self.eval(source, &Need::Borrow, out);
+        if self.owners.bindings.contains(&key) {
+            self.keep(&value, Keeper::ForLoop, out);
+            value = Value::owned();
+        }
+        let value = self.settle(value, &source_ty, out);
+        let name = key.2.clone();
+        let local = self.new_local(&name, ty, LocalKind::Owned);
+        self.locals[local].origins = value.places;
+        self.locals[local].key = Some(key);
+        self.locals[local].steps_through_vec = true;
+        self.name_local(&name, local);
+    }
+
+    /// `aic_for_next_iter(iter)` for a `Vec`: the next element, in place.
+    fn next_element(&mut self, expr: &ir::Expr, args: &[ir::Expr], out: &mut Vec<Step>) -> Value {
+        let iterator = args.first().and_then(|arg| self.place_of(arg));
+        let Some(iterator) = iterator else {
+            return Value::owned();
+        };
+        self.read(&iterator.child("[next]"), expr.span, out);
+        // Each turn has an element of its own.
+        let element = iterator.child(format!("[item {}]", iterator.root));
+        out.push(Step::Begin(element.clone()));
+        Value {
+            places: vec![element],
+            span: Some(expr.span),
+            ty: self.expr_type(expr),
+            ..Value::default()
+        }
+    }
+
+    fn eval_assign(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        compound: bool,
+        expr: &ir::Expr,
+        span: Span,
+        out: &mut Vec<Step>,
+    ) {
+        let Some(root) = self.lookup(target) else {
+            self.eval(expr, &Need::Borrow, out);
+            return;
+        };
+        if self.locals[root].steps_through_vec {
+            // The iterator moves on; `next_element` reads it.
+            return;
+        }
+        let mut place = Place::root(root);
+        let mut into_element = false;
+        for projection in path {
+            match projection {
+                ir::PlaceProjection::Field { name, .. } => place = place.child(name.clone()),
+                ir::PlaceProjection::Index { .. } => {
+                    into_element = true;
+                    break;
+                }
+            }
+        }
+        if compound {
+            self.eval(expr, &Need::Borrow, out);
+            self.change(place, span, out);
+            return;
+        }
+        let keeper = if into_element {
+            Keeper::Element(self.plain_name(&place))
+        } else if path.is_empty() {
+            Keeper::Variable(target.to_string())
+        } else {
+            Keeper::Field(self.plain_name(&place))
+        };
+        let to = match into_element {
+            // The type of an element is that of the value, unless it is boxed.
+            true => self.element_type(&place, path),
+            false => self.place_type(&place),
+        };
+        let to = to.unwrap_or_else(|| self.expr_type(expr));
+        self.keep_expr(expr, &to, keeper, out);
+        if into_element {
+            self.change(place, span, out);
+            return;
+        }
+        let checked = self.with_invariant(&place);
+        self.write(place, out);
+        if let Some(whole) = checked {
+            // The invariant is checked again, and reads the whole struct.
+            self.read(&whole, span, out);
+        }
+    }
+
+    fn plain_name(&self, place: &Place) -> String {
+        let mut name = self.locals[place.root].name.clone();
+        for step in &place.path {
+            name.push('.');
+            name.push_str(step);
+        }
+        name
+    }
+
+    fn place_type(&self, place: &Place) -> Option<String> {
+        let mut ty = self.locals[place.root].ty.clone();
+        for step in &place.path {
+            ty = self.step_type(&ty, step)?;
+        }
+        Some(ty)
+    }
+
+    /// The type of the place that the whole `path` leads to, from the `Vec` in
+    /// `place` on.
+    fn element_type(&self, place: &Place, path: &[ir::PlaceProjection]) -> Option<String> {
+        let mut ty = self.place_type(place)?;
+        for projection in &path[place.path.len()..] {
+            ty = match projection {
+                ir::PlaceProjection::Field { name, .. } => self.step_type(&ty, name)?,
+                ir::PlaceProjection::Index { .. } => {
+                    type_args(&self.data.analysis.expand(&ty)).first()?.clone()
+                }
+            };
+        }
+        Some(ty)
+    }
+
+    /// The outermost struct with an invariant around the field `place`.
+    fn with_invariant(&self, place: &Place) -> Option<Place> {
+        (0..place.path.len()).find_map(|depth| {
+            let whole = Place {
+                root: place.root,
+                path: place.path[..depth].to_vec(),
+            };
+            let ty = self.data.analysis.expand(&self.place_type(&whole)?);
+            let defs = self.data.analysis.structs.get(short_name(&ty))?;
+            defs.iter().any(|def| def.has_invariant).then_some(whole)
+        })
+    }
+
+    fn eval_return(&mut self, expr: Option<&ir::Expr>, out: &mut Vec<Step>) {
+        if let Some(expr) = expr {
+            let ret = match self.closure_depth {
+                0 => self.data.analysis.type_of_id(self.info.func.ret_type),
+                _ => self.expr_type(expr),
+            };
+            self.keep_expr(expr, &ret, Keeper::Result, out);
+        }
+        out.push(Step::Return);
+    }
+
+    // ---- expressions ----
+
+    /// Adds the steps of an expression and tells where its value is. With
+    /// `Need::Keep`, the branches of an expression keep their values
+    /// themselves; the places that are left are for the caller to keep.
+    fn eval(&mut self, expr: &ir::Expr, need: &Need, out: &mut Vec<Step>) -> Value {
+        match &expr.kind {
+            ir::ExprKind::Int(..)
+            | ir::ExprKind::Float(..)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::String(_)
+            | ir::ExprKind::Unit => Value::default(),
+            ir::ExprKind::Var(_) => self.eval_place(expr, out),
+            ir::ExprKind::FieldAccess { base, field } => {
+                if self.place_of(expr).is_some() {
+                    return self.eval_place(expr, out);
+                }
+                let value = self.eval(base, &Need::Borrow, out);
+                let value = self.settle(value, &self.expr_type(base), out);
+                self.part(&value, field, &self.expr_type(expr), expr.span)
+            }
+            ir::ExprKind::TemplateLiteral { args, .. } => {
+                let args = args.iter().map(|arg| (arg, Operand::Borrow)).collect();
+                self.eval_operands(args, expr.span, out);
+                Value::owned()
+            }
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol,
+                ..
+            } => self.eval_call(expr, callee, args, *symbol, need, out),
+            ir::ExprKind::Closure { params, body, .. } => {
+                self.eval_closure(expr, params, body, out)
+            }
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.eval(cond, &Need::Borrow, out);
+                let mut branches = Vec::new();
+                for block in [then_block, else_block] {
+                    let mut steps = Vec::new();
+                    let value = self.eval_block(block, need, &mut steps);
+                    branches.push((steps, value));
+                }
+                self.join_branches(branches, out)
+            }
+            ir::ExprKind::While { cond, body, label } => {
+                self.eval_loop(label.as_deref(), Some(cond), body, out);
+                Value::default()
+            }
+            ir::ExprKind::Loop { body, label } => {
+                self.eval_loop(label.as_deref(), None, body, out);
+                self.owned_unless_plain(&self.expr_type(expr))
+            }
+            ir::ExprKind::Break { expr: value, label } => {
+                if let Some(value) = value {
+                    self.keep_expr(value, &self.expr_type(value), Keeper::Branch, out);
+                }
+                let number = self.loop_number(label.as_deref());
+                out.push(number.map_or(Step::Stop, Step::Break));
+                Value::default()
+            }
+            ir::ExprKind::Continue { label } => {
+                let number = self.loop_number(label.as_deref());
+                out.push(number.map_or(Step::Stop, Step::Continue));
+                Value::default()
+            }
+            ir::ExprKind::Return { expr: value } => {
+                self.eval_return(value.as_deref(), out);
+                Value::default()
+            }
+            ir::ExprKind::Match {
+                expr: scrutinee,
+                arms,
+            } => self.eval_match(scrutinee, arms, need, out),
+            ir::ExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, crate::ast::BinOp::And | crate::ast::BinOp::Or) {
+                    self.eval(lhs, &Need::Borrow, out);
+                    let mut steps = Vec::new();
+                    self.eval(rhs, &Need::Borrow, &mut steps);
+                    out.push(Step::Choice(vec![steps, Vec::new()]));
+                } else {
+                    let operands = [lhs, rhs].map(|operand| (&**operand, Operand::Borrow));
+                    self.eval_operands(operands.into(), expr.span, out);
+                }
+                self.owned_unless_plain(&self.expr_type(expr))
+            }
+            ir::ExprKind::Unary { expr: inner, .. } => {
+                self.eval(inner, &Need::Borrow, out);
+                self.owned_unless_plain(&self.expr_type(expr))
+            }
+            ir::ExprKind::Borrow { expr: inner, .. } => {
+                // The reference stands for the place.
+                let value = self.eval(inner, &Need::Borrow, out);
+                Value {
+                    ty: self.expr_type(expr),
+                    ..self.settle(value, &self.expr_type(inner), out)
+                }
+            }
+            ir::ExprKind::Await { expr: inner } => {
+                self.eval(inner, &Need::Borrow, out);
+                self.owned_unless_plain(&self.expr_type(expr))
+            }
+            ir::ExprKind::Try { expr: inner } => self.eval_try(expr, inner, out),
+            ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
+                self.eval_block(block, need, out)
+            }
+            ir::ExprKind::StructInit { name, fields } => {
+                let ty = self.expr_type(expr);
+                let operands = fields
+                    .iter()
+                    .map(|(field, value, _)| {
+                        let to = self.data.analysis.field_type(&ty, field);
+                        let name = format!("{}.{field}", last_segment(name));
+                        self.kept_operand(value, to.as_deref(), Keeper::Field(name))
+                    })
+                    .collect();
+                self.eval_operands(operands, expr.span, out);
+                self.owned_unless_plain(&ty)
+            }
+        }
+    }
+
+    fn eval_place(&mut self, expr: &ir::Expr, out: &mut Vec<Step>) -> Value {
+        // Without a binding, the name is a function or a constant.
+        let Some(place) = self.place_of(expr) else {
+            return Value::default();
+        };
+        self.read(&place, expr.span, out);
+        let ty = self.expr_type(expr);
+        if self.is_untracked(&ty) {
+            return Value::default();
+        }
+        Value {
+            places: vec![place],
+            span: Some(expr.span),
+            ty,
+            ..Value::default()
+        }
+    }
+
+    fn eval_block(&mut self, block: &ir::Block, need: &Need, out: &mut Vec<Step>) -> Value {
+        self.open_scope();
+        self.eval_stmts(block, out);
+        let mut value = Value::default();
+        if let Some(tail) = &block.tail {
+            value = self.eval(tail, need, out);
+            value = self.leave(value, need, out);
+        }
+        self.close_scope();
+        value
+    }
+
+    /// The value of a block or a branch leaves the current scope.
+    fn leave(&mut self, mut value: Value, need: &Need, out: &mut Vec<Step>) -> Value {
+        if let Need::Keep(keeper) = need {
+            let is_owned = value.owned || !value.places.is_empty();
+            self.keep(&value, keeper.clone(), out);
+            return Value {
+                owned: is_owned,
+                ..Value::default()
+            };
+        }
+        let start = *self.scope_starts.last().expect("open scope");
+        let mut outer = Vec::new();
+        let mut open = std::mem::take(&mut value.places);
+        let mut ends_here = false;
+        while let Some(place) = open.pop() {
+            let local = &self.locals[place.root];
+            if place.root < start || local.name.is_empty() {
+                outer.push(place);
+            } else if local.origins.is_empty() {
+                ends_here = true;
+                outer.push(place);
+            } else {
+                open.extend(local.origins.iter().map(|origin| origin.join(&place.path)));
+            }
+        }
+        value.places = outer;
+        if ends_here || !self.closures_end_here(&value, start).is_empty() {
+            self.keep(&value, Keeper::Branch, out);
+            return Value::owned();
+        }
+        value
+    }
+
+    /// The closures in `value` that borrow a variable of the scope that begins
+    /// with the local `start`.
+    fn closures_end_here(&self, value: &Value, start: RootId) -> BTreeSet<ir::NodeId> {
+        let ends = |place: &Place| place.root >= start;
+        if value.captures.iter().any(ends) {
+            value.closures.clone()
+        } else {
+            BTreeSet::new()
+        }
+    }
+
+    /// The value of an expression with several paths. If it is a new value on
+    /// one path, it has to be one on all of them.
+    fn join_branches(
+        &mut self,
+        mut branches: Vec<(Vec<Step>, Value)>,
+        out: &mut Vec<Step>,
+    ) -> Value {
+        let mut joined = Value {
+            owned: branches.iter().any(|(_, value)| value.owned),
+            ..Value::default()
+        };
+        for (steps, value) in &mut branches {
+            joined.closures.extend(&value.closures);
+            joined.captures.append(&mut value.captures);
+            if joined.owned {
+                self.keep(value, Keeper::Branch, steps);
+            } else if !value.places.is_empty() {
+                joined.places.append(&mut value.places);
+                joined.span = joined.span.or(value.span);
+                joined.ty = std::mem::take(&mut value.ty);
+            }
+        }
+        out.push(Step::Choice(
+            branches.into_iter().map(|(steps, _)| steps).collect(),
+        ));
+        joined
+    }
+
+    fn loop_number(&self, label: Option<&str>) -> Option<usize> {
+        let mut loops = self.loops.iter().rev();
+        let found = loops.find(|(name, _)| label.is_none() || name.as_deref() == label);
+        found.map(|(_, number)| *number)
+    }
+
+    fn eval_loop(
+        &mut self,
+        label: Option<&str>,
+        cond: Option<&ir::Expr>,
+        body: &ir::Block,
+        out: &mut Vec<Step>,
+    ) {
+        self.loop_count += 1;
+        let number = self.loop_count;
+        self.loops.push((label.map(str::to_string), number));
+        let mut steps = Vec::new();
+        if let Some(cond) = cond {
+            self.eval(cond, &Need::Borrow, &mut steps);
+            steps.push(Step::Choice(vec![Vec::new(), vec![Step::Break(number)]]));
+        }
+        self.eval_block(body, &Need::Borrow, &mut steps);
+        self.loops.pop();
+        out.push(Step::Loop(number, steps));
+    }
+
+    fn eval_match(
+        &mut self,
+        scrutinee: &ir::Expr,
+        arms: &[ir::MatchArm],
+        need: &Need,
+        out: &mut Vec<Step>,
+    ) -> Value {
+        let ty = self.expr_type(scrutinee);
+        let value = self.eval(scrutinee, &Need::Borrow, out);
+        let value = self.settle(value, &ty, out);
+        let mut branches = Vec::new();
+        for arm in arms {
+            self.open_scope();
+            let mut steps = Vec::new();
+            self.bind_pattern(&arm.pattern, &value, &ty, scrutinee.span, &mut steps);
+            if let Some(guard) = &arm.guard {
+                // The guard runs before the bodies of the later arms too.
+                let mut guard_steps = Vec::new();
+                self.eval(guard, &Need::Borrow, &mut guard_steps);
+                out.push(Step::Choice(vec![guard_steps, Vec::new()]));
+            }
+            let result = self.eval(&arm.body, need, &mut steps);
+            let result = self.leave(result, need, &mut steps);
+            self.close_scope();
+            branches.push((steps, result));
+        }
+        self.join_branches(branches, out)
+    }
+
+    fn bind_pattern(
+        &mut self,
+        pattern: &ir::Pattern,
+        value: &Value,
+        ty: &str,
+        span: Span,
+        out: &mut Vec<Step>,
+    ) {
+        match &pattern.kind {
+            ir::PatternKind::Var(name) => self.bind_part(pattern.node, name, value, ty, span, out),
+            ir::PatternKind::Binding {
+                name,
+                pattern: inner,
+            } => {
+                self.bind_part(pattern.node, name, value, ty, span, out);
+                self.bind_pattern(inner, value, ty, span, out);
+            }
+            ir::PatternKind::Or { patterns } => {
+                for alternative in patterns {
+                    self.bind_pattern(alternative, value, ty, span, out);
+                }
+            }
+            ir::PatternKind::Variant { name, args } if name == TUPLE_PATTERN => {
+                self.bind_elements(args, value, ty, span, out);
+            }
+            ir::PatternKind::Variant { name, args } => {
+                let payload = self.data.analysis.payload_type(ty, name);
+                let payload = payload.unwrap_or_default();
+                let step = format!("{}.0", last_segment(name));
+                let part = self.part(value, &step, &payload, span);
+                match args.as_slice() {
+                    [arg] => self.bind_pattern(arg, &part, &payload, span, out),
+                    args => self.bind_elements(args, &part, &payload, span, out),
+                }
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    let field_ty = self.data.analysis.field_type(ty, &field.name);
+                    let field_ty = field_ty.unwrap_or_default();
+                    let part = self.part(value, &field.name, &field_ty, span);
+                    self.bind_pattern(&field.pattern, &part, &field_ty, span, out);
+                }
+            }
+            ir::PatternKind::Wildcard
+            | ir::PatternKind::Int(..)
+            | ir::PatternKind::Bool(_)
+            | ir::PatternKind::Char(_)
+            | ir::PatternKind::String(_)
+            | ir::PatternKind::Unit
+            | ir::PatternKind::Float(_)
+            | ir::PatternKind::Range { .. } => {}
+        }
+    }
+
+    /// Binds the elements of a tuple of type `ty`.
+    fn bind_elements(
+        &mut self,
+        elements: &[ir::Pattern],
+        value: &Value,
+        ty: &str,
+        span: Span,
+        out: &mut Vec<Step>,
+    ) {
+        for (index, element) in elements.iter().enumerate() {
+            let step = index.to_string();
+            let element_ty = self.data.analysis.field_type(ty, &step).unwrap_or_default();
+            let part = self.part(value, &step, &element_ty, span);
+            self.bind_pattern(element, &part, &element_ty, span, out);
+        }
+    }
+
+    fn bind_part(
+        &mut self,
+        node: ir::NodeId,
+        name: &str,
+        value: &Value,
+        ty: &str,
+        span: Span,
+        out: &mut Vec<Step>,
+    ) {
+        // The alternatives of an or-pattern bind the same name.
+        let known = self.scopes.last().and_then(|scope| scope.get(name));
+        if let Some(local) = known.copied() {
+            let local = &mut self.locals[local];
+            if !local.origins.is_empty() {
+                local.origins.extend(value.places.iter().cloned());
+            }
+            return;
+        }
+        let value = Value {
+            span: Some(span),
+            ty: ty.to_string(),
+            ..value.clone()
+        };
+        self.bind_value((5, node.0, name.to_string()), ty, value, out);
+    }
+
+    fn eval_try(&mut self, expr: &ir::Expr, inner: &ir::Expr, out: &mut Vec<Step>) -> Value {
+        let inner_ty = self.expr_type(inner);
+        let value = self.eval(inner, &Need::Borrow, out);
+        let value = self.settle(value, &inner_ty, out);
+        // The other path returns the error.
+        let expanded = self.data.analysis.expand(&inner_ty);
+        let mut early = Vec::new();
+        let is_option = short_name(&expanded) == "Option";
+        if !is_option {
+            let error = self.data.analysis.payload_type(&expanded, "Err");
+            let error = self.part(&value, "Err.0", &error.unwrap_or_default(), inner.span);
+            self.keep(&error, Keeper::Result, &mut early);
+        }
+        early.push(Step::Return);
+        out.push(Step::Choice(vec![Vec::new(), early]));
+        let step = if is_option { "Some.0" } else { "Ok.0" };
+        self.part(&value, step, &self.expr_type(expr), expr.span)
+    }
+
+    fn eval_closure(
+        &mut self,
+        expr: &ir::Expr,
+        params: &[ir::ClosureParam],
+        body: &ir::Block,
+        out: &mut Vec<Step>,
+    ) -> Value {
+        let owns = self.owners.closures.contains(&expr.node);
+        let mut value = Value::owned();
+        let mut captured = Vec::new();
+        for name in free_variables(params, body) {
+            let Some(local) = self.lookup(&name) else {
+                continue;
+            };
+            let ty = self.locals[local].ty.clone();
+            let place = Place::root(local);
+            self.read(&place, expr.span, out);
+            if !self.is_untracked(&ty) {
+                let capture = Value {
+                    places: vec![place.clone()],
+                    span: Some(expr.span),
+                    ty: ty.clone(),
+                    ..Value::default()
+                };
+                if owns {
+                    self.keep(&capture, Keeper::Closure, out);
+                } else {
+                    value.captures.push(place);
+                }
+            }
+            captured.push((name, ty));
+        }
+        if !owns {
+            value.closures.insert(expr.node);
+        }
+        let loops = std::mem::take(&mut self.loops);
+        self.closure_depth += 1;
+        self.open_scope();
+        for (name, ty) in captured {
+            let local = self.new_local(&name, &ty, LocalKind::Captured);
+            self.name_local(&name, local);
+        }
+        for param in params {
+            let ty = param.ty.map(|id| self.data.analysis.type_of_id(id));
+            let ty = ty.unwrap_or_else(|| "<?>".to_string());
+            let local = self.new_local(&param.name, &ty, LocalKind::Owned);
+            self.name_local(&param.name, local);
+        }
+        let ret = body.tail.as_ref().map(|tail| self.expr_type(tail));
+        let mut steps = Vec::new();
+        self.eval_body(body, &ret.unwrap_or_default(), &mut steps);
+        self.close_scope();
+        self.closure_depth -= 1;
+        self.loops = loops;
+        self.bodies.push(steps);
+        value
+    }
+
+    // ---- calls ----
+
+    /// An operand that a part of type `to` keeps.
+    fn kept_operand<'e>(
+        &self,
+        expr: &'e ir::Expr,
+        to: Option<&str>,
+        keeper: Keeper,
+    ) -> (&'e ir::Expr, Operand) {
+        match to {
+            Some(to) if self.boxes(&self.expr_type(expr), to) => {
+                (expr, Operand::Keep(Keeper::Dyn(to.to_string())))
+            }
+            _ => (expr, Operand::Keep(keeper)),
+        }
+    }
+
+    fn eval_call(
+        &mut self,
+        expr: &ir::Expr,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
+        need: &Need,
+        out: &mut Vec<Step>,
+    ) -> Value {
+        let name = callee_name(callee);
+        let ty = self.expr_type(expr);
+        if name == FOR_NEXT && self.steps_through_vec(args) {
+            return self.next_element(expr, args, out);
+        }
+        let is_local = |name: &str| self.lookup(name).is_some();
+        if symbol.is_none() {
+            let is_function_value = match &callee.kind {
+                ir::ExprKind::Var(name) => is_local(name),
+                ir::ExprKind::FieldAccess { .. } => {
+                    short_name(&self.expr_type(callee)) == "Fn" && self.place_of(callee).is_some()
+                }
+                _ => true,
+            };
+            if is_function_value {
+                // The type of a function value does not say what it keeps.
+                self.eval(callee, &Need::Borrow, out);
+                let keeper = Keeper::Call(name);
+                let args = args.iter();
+                let args = args.map(|arg| (arg, Operand::Keep(keeper.clone())));
+                self.eval_operands(args.collect(), expr.span, out);
+                return self.owned_unless_plain(&ty);
+            }
+            let analysis = self.data.analysis;
+            if analysis.is_variant(&name) && analysis.function_named(&name).is_empty() {
+                return self.eval_variant(expr, &name, args, out);
+            }
+        }
+        let is_method = matches!(&callee.kind, ir::ExprKind::FieldAccess { base, .. }
+            if !is_module_path(base, &is_local));
+        let targets = match symbol {
+            Some(symbol) => self.data.analysis.targets_of(symbol),
+            None => {
+                let first = args.first().map(|arg| self.expr_type(arg));
+                let analysis = self.data.analysis;
+                analysis.named_targets(&name, first.as_deref(), is_method)
+            }
+        };
+        let callee_info = self.callee_info(&name, &targets, &ty);
+        let mut exprs: Vec<&ir::Expr> = Vec::new();
+        if is_method && callee_info.params != Some(args.len()) {
+            if let ir::ExprKind::FieldAccess { base, .. } = &callee.kind {
+                exprs.push(base);
+            }
+        }
+        exprs.extend(args);
+        let shown_name = match name.as_str() {
+            FOR_ITERATOR | FOR_NEXT => Keeper::ForLoop,
+            _ => Keeper::Call(if is_method { name } else { path_text(callee) }),
+        };
+        let operands = exprs
+            .iter()
+            .enumerate()
+            .map(|(index, operand)| {
+                let param = callee_info.param_types.get(index).map(String::as_str);
+                if index == 0 && callee_info.changes_receiver {
+                    return (*operand, Operand::Change);
+                }
+                let is_boxed = param.is_some_and(|to| self.boxes(&self.expr_type(operand), to));
+                if callee_info.takes(index) || is_boxed {
+                    return self.kept_operand(operand, param, shown_name.clone());
+                }
+                (*operand, Operand::Borrow)
+            })
+            .collect();
+        let values = self.eval_operands(operands, expr.span, out);
+        if *need == Need::Keep(Keeper::Result) && self.closure_depth == 0 {
+            if let (Some(_), [target]) = (symbol, targets.as_slice()) {
+                self.take_in_tail_call(*target, &callee_info, &values);
+            }
+        }
+        if is_never(&ty) {
+            out.push(Step::Stop);
+            return Value::default();
+        }
+        if self.is_untracked(&ty) {
+            return Value::default();
+        }
+        let view = match targets.as_slice() {
+            [target] => self.data.result_view(*target, 0),
+            _ => None,
+        };
+        match view {
+            None => Value::owned(),
+            Some(ResultView::Shared) => Value {
+                places: vec![Place::root(OUTSIDE).child(SHARED_VALUE)],
+                span: Some(expr.span),
+                ty,
+                ..Value::default()
+            },
+            Some(ResultView::Element(index)) => match values.into_iter().nth(index) {
+                Some(container) if !container.places.is_empty() => {
+                    self.part(&container, ELEMENT, &ty, expr.span)
+                }
+                _ => {
+                    let container = self.settle(Value::owned(), "", out);
+                    self.part(&container, ELEMENT, &ty, expr.span)
+                }
+            },
+        }
+    }
+
+    fn steps_through_vec(&self, args: &[ir::Expr]) -> bool {
+        args.first()
+            .and_then(|arg| self.place_of(arg))
+            .is_some_and(|place| self.locals[place.root].steps_through_vec)
+    }
+
+    /// What the call can reach, and what that does with the arguments.
+    fn callee_info(&self, name: &str, targets: &[ir::SymbolId], ty: &str) -> CalleeInfo {
+        let analysis = self.data.analysis;
+        self.data.params_read.borrow_mut().extend(targets);
+        let infos = targets
+            .iter()
+            .filter_map(|symbol| analysis.functions.get(symbol));
+        let infos: Vec<_> = infos.collect();
+        let mut takes = BTreeSet::new();
+        for modes in targets.iter().filter_map(|t| self.data.params.get(t)) {
+            let kept = modes.iter().enumerate();
+            let kept = kept.filter(|(_, mode)| **mode == ParamMode::Take);
+            takes.extend(kept.map(|(index, _)| index));
+        }
+        // The operators and checks that the compiler inserts, and `panic`, read
+        // their arguments. Nothing is known about any other name.
+        let is_builtin = name.starts_with('$') || is_never(ty);
+        CalleeInfo {
+            takes,
+            takes_all: infos.is_empty() && !is_builtin,
+            params: infos.first().map(|info| info.func.params.len()),
+            param_types: match infos.as_slice() {
+                [info] => {
+                    let params = info.func.params.iter();
+                    params.map(|param| analysis.type_of_id(param.ty)).collect()
+                }
+                _ => Vec::new(),
+            },
+            changes_receiver: infos.iter().any(|info| {
+                let receiver = info.func.params.first();
+                receiver.is_some_and(|param| param.mutable_receiver)
+            }),
+        }
+    }
+
+    /// A tail call ends the current frame, so what the frame owns cannot wait
+    /// for the callee to finish: a recursive callee takes it. `values` are the
+    /// arguments.
+    fn take_in_tail_call(&mut self, target: ir::SymbolId, callee: &CalleeInfo, values: &[Value]) {
+        let order = &self.data.order;
+        let is_recursive = order.group_of(target) == order.group_of(self.symbol);
+        let (caller, called) = (self.info.func, self.data.analysis.functions[&target].func);
+        let types = |func: &ir::Function| {
+            let params = func.params.iter().map(|param| param.ty);
+            params.chain([func.ret_type]).collect::<Vec<_>>()
+        };
+        // Only a call with the same signature is a guaranteed tail call.
+        let is_guaranteed = is_recursive
+            && !caller.is_async
+            && !called.is_async
+            && self.exit.is_empty()
+            && types(caller) == types(called);
+        if !is_guaranteed {
+            return;
+        }
+        for (index, value) in values.iter().enumerate() {
+            let is_data = called
+                .params
+                .get(index)
+                .is_some_and(|param| self.data.param_is_data(called, param));
+            if is_data && !callee.takes(index) && self.frame_owns(value) {
+                self.takes.insert((target, index));
+            }
+        }
+    }
+
+    /// Whether a value goes away with the current frame.
+    fn frame_owns(&self, value: &Value) -> bool {
+        let modes = &self.data.params[&self.symbol];
+        value.owned
+            || value.places.iter().any(|place| {
+                let mut bases = self.bases(place).into_iter();
+                bases.any(|base| match self.locals[base.root].kind {
+                    LocalKind::Owned => true,
+                    LocalKind::Param(index) => modes.get(index) == Some(&ParamMode::Take),
+                    LocalKind::MutableSelf | LocalKind::Captured | LocalKind::Outside => false,
+                })
+            })
+    }
+
+    fn eval_variant(
+        &mut self,
+        expr: &ir::Expr,
+        name: &str,
+        args: &[ir::Expr],
+        out: &mut Vec<Step>,
+    ) -> Value {
+        let ty = self.expr_type(expr);
+        let payload = self.data.analysis.payload_type(&ty, name);
+        let keeper = Keeper::Payload(last_segment(name).to_string());
+        let operands = args
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| {
+                let to = match &payload {
+                    Some(payload) if args.len() > 1 => {
+                        self.data.analysis.field_type(payload, &index.to_string())
+                    }
+                    payload => payload.clone(),
+                };
+                self.kept_operand(arg, to.as_deref(), keeper.clone())
+            })
+            .collect();
+        self.eval_operands(operands, expr.span, out);
+        if args.is_empty() {
+            return Value::default();
+        }
+        self.owned_unless_plain(&ty)
+    }
+
+    /// Evaluates operands from left to right, then takes the kept ones
+    /// (rule 6). The values that are borrowed are in use until `span` is done.
+    fn eval_operands(
+        &mut self,
+        operands: Vec<(&ir::Expr, Operand)>,
+        span: Span,
+        out: &mut Vec<Step>,
+    ) -> Vec<Value> {
+        let mut parts = Vec::with_capacity(operands.len());
+        for (expr, operand) in operands {
+            let mut steps = Vec::new();
+            let need = match &operand {
+                // The branches of an operand keep their values one by one.
+                Operand::Keep(keeper) if has_branches(expr) => Need::Keep(keeper.clone()),
+                _ => Need::Borrow,
+            };
+            let mut value = self.eval(expr, &need, &mut steps);
+            if value.span.is_some() {
+                value.span = Some(expr.span);
+            }
+            parts.push((steps, value, operand, self.changes.len()));
+        }
+        // A later operand can replace the value of an earlier one.
+        for (steps, value, operand, since) in &mut parts {
+            let bases = value.places.iter().flat_map(|place| self.bases(place));
+            let bases: Vec<_> = bases.collect();
+            let is_changed = self.changes[*since..]
+                .iter()
+                .any(|changed| bases.iter().any(|base| base.overlaps(changed)));
+            if is_changed && !matches!(operand, Operand::Change) {
+                let keeper = match operand {
+                    Operand::Keep(keeper) => keeper.clone(),
+                    _ => Keeper::Operand,
+                };
+                self.keep(value, keeper, steps);
+                *value = Value::owned();
+            }
+        }
+        let mut values = Vec::with_capacity(parts.len());
+        let mut modes = Vec::with_capacity(parts.len());
+        for (mut steps, value, operand, _) in parts {
+            out.append(&mut steps);
+            values.push(value);
+            modes.push(operand);
+        }
+        let mut kept: Vec<usize> = (0..values.len())
+            .filter(|index| matches!(modes[*index], Operand::Keep(_)))
+            .collect();
+        // A part first, then the whole: that shares less.
+        kept.sort_by_key(|index| {
+            let places = values[*index].places.iter();
+            std::cmp::Reverse(places.map(|place| self.depth(place)).max())
+        });
+        for index in kept {
+            if let Operand::Keep(keeper) = &modes[index] {
+                self.keep(&values[index], keeper.clone(), out);
+                if !values[index].places.is_empty() {
+                    values[index] = Value::owned();
+                }
+            }
+        }
+        for (value, mode) in values.iter().zip(&modes) {
+            match mode {
+                Operand::Keep(_) => {}
+                Operand::Borrow => {
+                    let changes = short_name(&value.ty) == "RefMut";
+                    for place in &value.places {
+                        self.read(place, value.span.unwrap_or(span), out);
+                        if changes {
+                            self.change(place.clone(), span, out);
+                        }
+                    }
+                    for place in &value.captures {
+                        self.read(place, span, out);
+                    }
+                }
+                Operand::Change => {
+                    for place in &value.places {
+                        self.change(place.clone(), span, out);
+                    }
+                }
+            }
+        }
+        values
+    }
+
+    /// The number of steps to the value that `place` names, from its owner.
+    fn depth(&self, place: &Place) -> usize {
+        let bases = self.bases(place).into_iter();
+        bases.map(|base| base.path.len()).max().unwrap_or(0)
+    }
+}
+
+struct CalleeInfo {
+    takes: BTreeSet<usize>,
+    /// Nothing is known about the callee.
+    takes_all: bool,
+    params: Option<usize>,
+    param_types: Vec<String>,
+    changes_receiver: bool,
+}
+
+impl CalleeInfo {
+    fn takes(&self, index: usize) -> bool {
+        self.takes_all || self.takes.contains(&index)
+    }
+}
+
+fn quoted(name: &str, is_description: bool) -> String {
+    if is_description {
+        name.to_string()
+    } else {
+        format!("'{name}'")
+    }
+}
+
+/// The callee as the source has it, such as `vec.push`.
+fn path_text(callee: &ir::Expr) -> String {
+    match &callee.kind {
+        ir::ExprKind::FieldAccess { base, field } => format!("{}.{field}", path_text(base)),
+        _ => callee_name(callee),
+    }
+}
+
+/// Whether the value of an expression comes from one of several paths, or from
+/// a scope that ends with it.
+fn has_branches(expr: &ir::Expr) -> bool {
+    matches!(
+        expr.kind,
+        ir::ExprKind::If { .. }
+            | ir::ExprKind::Match { .. }
+            | ir::ExprKind::Block { .. }
+            | ir::ExprKind::UnsafeBlock { .. }
+    )
+}
+
+/// A place that is read later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaterUse {
+    /// The next read; `None` for the caller of a `&mut self` method.
+    span: Option<Span>,
+    /// Parts that get a new value before the read.
+    replaced: BTreeSet<Vec<String>>,
+}
+
+/// The places that are read later. A read through a binding that borrows comes
+/// with that binding.
+type Live = BTreeMap<(Place, Option<RootId>), LaterUse>;
+
+fn join_live(live: &mut Live, other: Live) {
+    for (key, more) in other {
+        match live.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(more);
+            }
+            Entry::Occupied(mut entry) => {
+                let known = entry.get_mut();
+                known.span = match (known.span, more.span) {
+                    (Some(known), Some(more)) if more.start < known.start => Some(more),
+                    (known, more) => known.or(more),
+                };
+                known.replaced.retain(|part| more.replaced.contains(part));
+            }
+        }
+    }
+}
+
+/// Walks the steps backwards and decides for each kept value whether it is
+/// read later.
+struct Liveness<'w, 'l> {
+    lowering: &'w Lowering<'l>,
+    /// Off while a loop is walked to find out what its next turn reads.
+    record: bool,
+    owners: Owners,
+    shares: Vec<Option<Share>>,
+}
+
+impl Liveness<'_, '_> {
+    fn run_all(&mut self) {
+        // `keep` found out about these.
+        self.owners.closures.extend(&self.lowering.owners.closures);
+        let mut end = Live::new();
+        for (root, local) in self.lowering.locals.iter().enumerate() {
+            if local.kind == LocalKind::MutableSelf {
+                let later = LaterUse {
+                    span: None,
+                    replaced: BTreeSet::new(),
+                };
+                end.insert((Place::root(root), None), later);
+            }
+        }
+        let end = self.run(&self.lowering.exit, end, &mut BTreeMap::new(), &Live::new());
+        // The body of the function comes after those of its closures.
+        let (body, closures) = self.lowering.bodies.split_last().expect("a body");
+        for closure in closures {
+            self.run(closure, Live::new(), &mut BTreeMap::new(), &Live::new());
+        }
+        self.run(body, end.clone(), &mut BTreeMap::new(), &end);
+    }
+
+    /// The places that are live before `steps`, when `live` are live after
+    /// them. `loops` has what is live after each open loop and before its next
+    /// turn, `end` what is live when the function returns.
+    fn run(
+        &mut self,
+        steps: &[Step],
+        mut live: Live,
+        loops: &mut BTreeMap<usize, (Live, Live)>,
+        end: &Live,
+    ) -> Live {
+        for step in steps.iter().rev() {
+            match step {
+                Step::Read(place, span) => self.read(place, *span, &mut live),
+                Step::Keep(index) => self.keep(*index, &mut live),
+                Step::Write(place) => {
+                    for place in self.lowering.bases(place) {
+                        self.lose_borrows(&place, &live);
+                        replace(&place, &mut live);
+                    }
+                }
+                Step::Change(place, span) => {
+                    for place in self.lowering.bases(place) {
+                        self.lose_borrows(&place, &live);
+                    }
+                    self.read(place, *span, &mut live);
+                }
+                Step::Begin(place) => {
+                    for place in self.lowering.bases(place) {
+                        live.retain(|(read, _), _| !read.is_within(&place));
+                    }
+                    let root = place.root;
+                    if place.path.is_empty() {
+                        live.retain(|(read, through), _| {
+                            read.root != root && *through != Some(root)
+                        });
+                    }
+                }
+                Step::Choice(branches) => {
+                    let mut joined = Live::new();
+                    for branch in branches {
+                        join_live(&mut joined, self.run(branch, live.clone(), loops, end));
+                    }
+                    live = joined;
+                }
+                Step::Loop(number, body) => {
+                    let mut head = Live::new();
+                    let record = std::mem::replace(&mut self.record, false);
+                    loop {
+                        loops.insert(*number, (live.clone(), head.clone()));
+                        let mut next = head.clone();
+                        join_live(&mut next, self.run(body, head.clone(), loops, end));
+                        if next == head {
+                            break;
+                        }
+                        head = next;
+                    }
+                    self.record = record;
+                    live = self.run(body, head, loops, end);
+                    loops.remove(number);
+                }
+                Step::Break(number) => {
+                    live = loops
+                        .get(number)
+                        .map(|(after, _)| after.clone())
+                        .unwrap_or_default();
+                }
+                Step::Continue(number) => {
+                    live = loops
+                        .get(number)
+                        .map(|(_, next)| next.clone())
+                        .unwrap_or_default();
+                }
+                Step::Return => live = end.clone(),
+                Step::Stop => live = Live::new(),
+            }
+        }
+        live
+    }
+
+    fn read(&self, place: &Place, span: Span, live: &mut Live) {
+        for key in self.lowering.read_with(place) {
+            let read = LaterUse {
+                span: Some(span),
+                replaced: BTreeSet::new(),
+            };
+            live.insert(key, read);
+        }
+    }
+
+    fn keep(&mut self, index: usize, live: &mut Live) {
+        let keep = &self.lowering.keeps[index];
+        let mut share = keep.refused.map(|reason| Share {
+            reason,
+            later_use: None,
+        });
+        if share.is_none() {
+            let later = self.later_use(keep, live);
+            share = later.map(|later| Share {
+                reason: match later.span {
+                    Some(_) => ShareReason::ReadAgain,
+                    None => ShareReason::Caller,
+                },
+                later_use: later.span,
+            });
+        }
+        if share.is_none() {
+            // The value moves away from the bindings that borrow it.
+            for place in keep.places.iter().flat_map(|p| self.lowering.bases(p)) {
+                self.lose_borrows(&place, live);
+            }
+        }
+        if self.record {
+            self.shares[index] = share;
+        }
+        for place in &keep.places {
+            self.read(place, keep.span, live);
+        }
+    }
+
+    /// A later read of the kept value that keeps it where it is. A read
+    /// through another binding does not: that binding can own its value.
+    fn later_use(&self, keep: &Keep, live: &Live) -> Option<LaterUse> {
+        let own: BTreeSet<RootId> = keep
+            .places
+            .iter()
+            .flat_map(|place| self.lowering.read_with(place))
+            .map(|(place, _)| place.root)
+            .collect();
+        let bases = keep.places.iter().flat_map(|p| self.lowering.bases(p));
+        let bases: Vec<Place> = bases.collect();
+        let uses = live.iter().filter(|((read, through), later)| {
+            let counts =
+                through.is_none_or(|root| own.contains(&root) || !self.lowering.can_own(root));
+            counts && bases.iter().any(|base| reads(read, later, base))
+        });
+        // The next one in the source, or the first one of the next turn.
+        let start = keep.span.start;
+        uses.map(|(_, later)| later)
+            .min_by_key(|later| match later.span {
+                Some(span) => (span.start <= start, span.start),
+                None => (true, usize::MAX),
+            })
+            .cloned()
+    }
+
+    /// The value in `place` changes or moves away: bindings that still borrow
+    /// it have to own theirs.
+    fn lose_borrows(&mut self, place: &Place, live: &Live) {
+        for ((read, through), later) in live {
+            let Some(root) = through else {
+                continue;
+            };
+            if !reads(read, later, place) {
+                continue;
+            }
+            let local = &self.lowering.locals[*root];
+            self.owners.closures.extend(&local.closures);
+            if !local.origins.is_empty() {
+                self.owners.bindings.extend(local.key.clone());
+            }
+        }
+    }
+}
+
+impl Lowering<'_> {
+    /// Whether a binding that borrows could own its value instead.
+    fn can_own(&self, root: RootId) -> bool {
+        let local = &self.locals[root];
+        let is_binding = local.key.is_some() && !self.is_reference(&local.ty);
+        is_binding || !local.closures.is_empty()
+    }
+}
+
+/// Whether the later read of `read` needs the value in `place`.
+fn reads(read: &Place, later: &LaterUse, place: &Place) -> bool {
+    if place.is_within(read) {
+        let part = &place.path[read.path.len()..];
+        return !later.replaced.iter().any(|known| part.starts_with(known));
+    }
+    read.is_within(place)
+}
+
+/// `place` gets a new value: reads of it and its parts do not need the old one.
+fn replace(place: &Place, live: &mut Live) {
+    live.retain(|(read, _), _| !read.is_within(place));
+    for ((read, _), later) in live.iter_mut() {
+        if place.is_within(read) {
+            let part = place.path[read.path.len()..].to_vec();
+            later.replaced.insert(part);
+        }
+    }
+}

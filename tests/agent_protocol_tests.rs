@@ -1013,6 +1013,20 @@ fn documented_protocol_fixtures_smoke_against_live_surfaces() {
         &check_json,
         "daemon check fixture smoke",
     );
+    let shares = run_aic(&[
+        "check",
+        "examples/core/ownership_shares.aic",
+        "--report-shares",
+        "--json",
+    ]);
+    assert_eq!(shares.status.code(), Some(0));
+    let shares: Value = serde_json::from_slice(&shares.stdout).expect("share report");
+    assert!(!shares["shares"].as_array().expect("shares").is_empty());
+    assert_valid_against_schema(
+        "docs/agent-tooling/schemas/check-response.schema.json",
+        &shares,
+        "aic check --report-shares --json",
+    );
 
     let context_fixture = read_json("examples/agent/protocol_context.json");
     let context = run_aic(&[

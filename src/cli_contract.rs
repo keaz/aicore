@@ -50,7 +50,13 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "check",
         description: "Type/effect/contracts checks without compilation",
-        stable_flags: &["--json", "--sarif", "--offline", "--warn-unused"],
+        stable_flags: &[
+            "--json",
+            "--sarif",
+            "--offline",
+            "--warn-unused",
+            "--report-shares",
+        ],
         output_modes: &["text", "json", "sarif"],
     },
     CommandContract {
@@ -397,7 +403,7 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         phase: "check",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         example_path: "examples/agent/protocol_check.json",
-        description: "Daemon `check` method result payload with cache metadata and diagnostics.",
+        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`.",
     },
     PhaseSchemaContract {
         phase: "build",
@@ -478,6 +484,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --json",
         schema_path: "docs/diagnostics.schema.json",
         description: "Raw diagnostics array emitted by `aic check --json`.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.check --report-shares --json",
+        schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
+        description: "Check result with the places where a value gets a second owner.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

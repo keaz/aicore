@@ -17,9 +17,13 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 const NEVER_TYPE: &str = "!";
 
 /// Types of most expressions; no analysis after the type check needs them.
-fn is_plain_scalar_type(ty: &str) -> bool {
-    matches!(ty, "Int" | "Bool" | "String" | "()" | "Char" | "Float64")
+/// The name of a common type without parts; `None` for every other type.
+fn plain_type_name(ty: &str) -> Option<&'static str> {
+    ["Int", "Bool", "String", "()", "Char", "Float64"]
+        .into_iter()
+        .find(|name| *name == ty)
 }
+
 /// Builtin that panics with its message and never returns (`! effects { panic }`).
 pub(crate) const UNREACHABLE_BUILTIN: &str = "unreachable";
 /// Codes of non-exhaustive `match` diagnostics.
@@ -112,6 +116,9 @@ pub struct TypecheckOutput {
     /// The type of every expression that is not a plain scalar or string, for
     /// the ownership analysis (`crate::ownership`).
     pub expr_types: BTreeMap<ir::NodeId, String>,
+    /// The types that `expr_types` leaves out, in the order of checking. There
+    /// are many of them, and only a share report needs them.
+    pub plain_expr_types: Vec<(ir::NodeId, &'static str)>,
     /// Type aliases by name: their type parameters and their target.
     pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
 }
@@ -479,6 +486,7 @@ struct Checker<'a> {
     let_binding_types: BTreeMap<ir::SymbolId, String>,
     let_types_from_later_use: BTreeSet<ir::SymbolId>,
     expr_types: BTreeMap<ir::NodeId, String>,
+    plain_expr_types: Vec<(ir::NodeId, &'static str)>,
     fn_param_holes: BTreeMap<(String, usize), DeferredHole>,
     fn_param_inferred: BTreeMap<(String, usize), String>,
     fn_return_holes: BTreeMap<String, DeferredHole>,
@@ -1124,6 +1132,7 @@ impl<'a> Checker<'a> {
             call_graph: BTreeMap::new(),
             let_binding_types: BTreeMap::new(),
             expr_types: BTreeMap::new(),
+            plain_expr_types: Vec::new(),
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             current_function: None,
@@ -2482,6 +2491,7 @@ impl<'a> Checker<'a> {
             expr_rewrites: self.expr_rewrites,
             closure_signatures: self.closure_signatures,
             expr_types: self.expr_types,
+            plain_expr_types: self.plain_expr_types,
             type_aliases: self
                 .type_aliases
                 .into_iter()
@@ -7226,8 +7236,11 @@ impl<'a> Checker<'a> {
         ) {
             self.record_branching_expr_type(expr.node, &ty, expected_ty);
         }
-        if !is_plain_scalar_type(&ty) {
-            self.expr_types.insert(expr.node, ty.clone());
+        match plain_type_name(&ty) {
+            Some(name) => self.plain_expr_types.push((expr.node, name)),
+            None => {
+                self.expr_types.insert(expr.node, ty.clone());
+            }
         }
         if !contract_mode && self.total_active() {
             match &expr.kind {

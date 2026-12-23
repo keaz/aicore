@@ -109,6 +109,38 @@ fn main() -> Int effects { io } capabilities { io } {
 
 `Map` and `Set` cannot store a handle (`E1292`): keep the handles in a `Vec` and store their indexes.
 
+## Ownership of data
+
+*Data* is every value that lives in heap blocks and has no handle: `String`, `Bytes`, `Vec`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
+
+- **Borrow.** A function borrows a parameter that its body only reads. The caller stays the owner. A local name for a part of a value (`let n = user.name;`, a pattern binding, the item of a `for` loop) and a closure that does not leave its scope borrow too, as long as the value they come from stays the same.
+- **Take.** A function takes a parameter that its body keeps on some path: returns, stores, captures in a closure that leaves the scope, or passes to a function that takes it. The last use of a value hands it over, without a second owner.
+- **Share.** Something keeps a value that is still needed elsewhere. The value gets a second owner.
+
+A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends.
+
+`aic check --report-shares` lists the shares:
+
+```text
+$ aic check --report-shares examples/core/ownership_shares.aic
+check: ok
+examples/core/ownership_shares.aic:33:25: 'tags' gets a second owner here: 'vec.push' keeps it, and it is read again at 34:29
+    type Vec[String]
+shares: 1 place
+```
+
+The second part of the line says why the value cannot be handed over:
+
+| Reason in `--json` | Text | Meaning |
+|---|---|---|
+| `read_again` | `it is read again at 34:29` | A later line, or the next turn of a loop, reads the value. |
+| `element` | `its container still holds it` | The value was read out of a `Vec`, an `Arc` or a similar container. |
+| `closure` | `the closure around it needs it for its next call` | A closure keeps a value that it captured. |
+| `caller` | `it still belongs to the caller` | The value is a part of `&mut self`, of a reference, or of a resource that the function only uses. |
+| `drop` | `the value it is part of has a 'drop' method` | `drop` needs the whole value. |
+
+A share is not a mistake. To avoid one, make the keeping use the last one, or build a new value instead of keeping the old one. The report never claims a borrow that is not certain: what the compiler cannot decide is listed as a share. The report has no effect on the program that is built.
+
 ## Grammar
 
 ```ebnf

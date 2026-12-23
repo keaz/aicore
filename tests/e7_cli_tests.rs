@@ -804,6 +804,7 @@ fn cli_help_snapshots_are_stable() {
         "--json",
         "--sarif",
         "--show-holes",
+        "--report-shares",
         "--offline",
         "--warn-unused",
         "--max-errors <N>",
@@ -4006,6 +4007,106 @@ fn check_show_holes_outputs_structured_hole_report() {
             .unwrap_or_default()
             .contains("let binding")
     }));
+}
+
+const SHARES_SOURCE: &str = r#"import std.vec;
+
+fn main() -> Int {
+    let base = [1, 2];
+    let mut total = 0;
+    let left = vec.push(base, 3);
+    let right = vec.push(base, 4);
+    for n in 0..2 {
+        let more = vec.push(right, n);
+        total += vec.vec_len(more);
+    };
+    total + vec.vec_len(left)
+}
+"#;
+
+#[test]
+fn check_report_shares_prints_every_second_owner() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, SHARES_SOURCE).expect("write source");
+    let input = path.to_string_lossy().to_string();
+
+    let out = run_aic(&["check", &input, "--report-shares"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let expected = [
+        "check: ok",
+        ":6:25: 'base' gets a second owner here: 'vec.push' keeps it, and it is read again at 7:26",
+        "    type Vec[Int]",
+        ":9:29: 'right' gets a second owner here: 'vec.push' keeps it, and it is read again at 9:29, on the next turn of the loop",
+        "    type Vec[Int], on every turn of a loop",
+        "shares: 2 places",
+    ];
+    assert_eq!(text.lines().count(), expected.len(), "{text}");
+    for (line, expected) in text.lines().zip(expected) {
+        assert!(line.ends_with(expected), "expected {expected:?} in {text}");
+    }
+
+    let out = run_aic(&["check", &input, "--report-shares", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).expect("response");
+    assert_eq!(response["phase"], "check");
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["diagnostics"], serde_json::json!([]));
+    let shares = response["shares"].as_array().expect("shares");
+    assert_eq!(shares.len(), 2, "{response:#}");
+    assert_eq!(shares[0]["function"], "main");
+    assert_eq!(shares[0]["value"], "'base'");
+    assert_eq!(shares[0]["type"], "Vec[Int]");
+    assert_eq!(
+        shares[0]["kept_by"],
+        serde_json::json!({"kind": "call", "name": "vec.push"})
+    );
+    assert_eq!(shares[0]["reason"], "read_again");
+    assert_eq!(shares[0]["span"]["start_line"], 6);
+    assert_eq!(shares[0]["later_use"]["start_line"], 7);
+    assert_eq!(shares[0]["in_loop"], false);
+    assert_eq!(shares[1]["in_loop"], true);
+
+    // Without the flag, nothing changes.
+    let plain = run_aic(&["check", &input]);
+    assert_eq!(String::from_utf8_lossy(&plain.stdout), "check: ok\n");
+    let plain = run_aic(&["check", &input, "--json"]);
+    assert_eq!(String::from_utf8_lossy(&plain.stdout).trim(), "[]");
+}
+
+#[test]
+fn check_report_shares_keeps_diagnostics_and_exit_codes() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, "fn main() -> Int { missing(1) }\n").expect("write source");
+    let input = path.to_string_lossy().to_string();
+
+    let plain = run_aic(&["check", &input]);
+    let out = run_aic(&["check", &input, "--report-shares"]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "{}shares: not computed, because the program has errors\n",
+            String::from_utf8_lossy(&plain.stdout)
+        )
+    );
+
+    let plain = run_aic(&["check", &input, "--json"]);
+    let out = run_aic(&["check", &input, "--report-shares", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let diagnostics: serde_json::Value = serde_json::from_slice(&plain.stdout).expect("array");
+    let response: serde_json::Value = serde_json::from_slice(&out.stdout).expect("response");
+    assert_eq!(response["diagnostics"], diagnostics);
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["shares"], serde_json::Value::Null);
+
+    for other in ["--sarif", "--show-holes"] {
+        let out = run_aic(&["check", &input, "--report-shares", other]);
+        assert_eq!(out.status.code(), Some(2), "{other}");
+    }
 }
 
 #[test]

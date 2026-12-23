@@ -1,12 +1,15 @@
 //! Ownership of resource handles in the checker (MEM-T3, #471): every way a
 //! handle can move, with its diagnostic, and proof that shared values are
-//! never reported.
+//! never reported. And ownership of data (MEM-T7): what each function borrows
+//! and takes, and where a value gets a second owner.
 
 use std::fs;
 use std::thread;
 
 use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
+use aicore::ir;
+use aicore::ownership::ParamMode;
 
 const PRELUDE: &str = r#"
 import std.bytes;
@@ -87,6 +90,11 @@ fn check_all(cases: &[(&str, &str, &[&str])]) {
 #[test]
 fn a_handle_moves_once_on_every_path() {
     check_all(&[
+        (
+            "in a struct with the name of a primitive type",
+            "struct Float32 { m: Map[String, Int] }\nfn main() -> Int { let a = Float32 { m: open() }; let b = a; size_of(a.m) + size_of(b.m) }",
+            &["E1277 use of moved value 'a.m'"],
+        ),
         (
             "let",
             "fn main() -> Int { let a = open(); let b = a; size_of(a) + size_of(b) }",
@@ -465,6 +473,311 @@ fn shared_values_are_never_reported() {
             "borrowed shared value is copied",
             "struct H { v: Int }\nfn main() -> Int { let h = H { v: 1 }; let r = &h; let k = h; k.v + h.v }",
             &[],
+        ),
+    ]);
+}
+
+/// What the analysis finds in a program: for each of its functions `name:
+/// modes`, and for each kept value `function: value by keeper: result`, where
+/// the result is `takes`, or the reason of a share and the later use.
+fn data_facts(source: &str) -> Vec<String> {
+    let source = format!("{DATA_PRELUDE}{source}");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, &source).expect("write source");
+    let mut front = run_on_compiler_stack("ownership", || run_frontend(&path))
+        .expect("compiler thread")
+        .expect("frontend");
+    let errors: Vec<_> = front
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| matches!(diagnostic.severity, Severity::Error))
+        .map(|diagnostic| &diagnostic.message)
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?} in {source}");
+    front.share_report();
+
+    let data = &front.ir.ownership.data;
+    let mut facts = Vec::new();
+    let functions = front.ir.items.iter().flat_map(|item| match item {
+        ir::Item::Function(func) => std::slice::from_ref(func),
+        ir::Item::Impl(def) => &def.methods,
+        _ => &[],
+    });
+    for func in functions {
+        // The functions of `std` are in the program too.
+        let short = func.name.rsplit("::").next().unwrap_or(&func.name);
+        if !source.contains(&format!("fn {short}")) {
+            continue;
+        }
+        if let Some(modes) = data.params.get(&func.symbol) {
+            let modes = modes.iter().map(|mode| match mode {
+                ParamMode::Use => "borrow",
+                ParamMode::Take => "take",
+            });
+            facts.push(format!(
+                "{}: {}",
+                func.name,
+                modes.collect::<Vec<_>>().join(" ")
+            ));
+        }
+    }
+    for kept in data.kept.iter().filter(|kept| kept.module.is_none()) {
+        let (kind, name) = kept.keeper.parts();
+        let keeper = name.unwrap_or(kind);
+        let result = match kept.share {
+            None => "takes".to_string(),
+            Some(share) => match share.later_use {
+                Some(later) => format!(
+                    "{} {}",
+                    share.reason.name(),
+                    &source[later.start..later.end]
+                ),
+                None => share.reason.name().to_string(),
+            },
+        };
+        let in_loop = if kept.in_loop { " in a loop" } else { "" };
+        facts.push(format!(
+            "{}: {} by {keeper}: {result}{in_loop}",
+            kept.function, kept.value
+        ));
+    }
+    facts
+}
+
+const DATA_PRELUDE: &str = r#"
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+fn flag() -> Bool { true }
+"#;
+
+/// Checks that the analysis finds each of the facts, and no fact with a text
+/// that is listed after `!`.
+fn check_facts(cases: &[(&str, &str, &[&str])]) {
+    let found: Vec<Vec<String>> = thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|(_, source, _)| scope.spawn(|| data_facts(source)))
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().expect("analyze a program"))
+            .collect()
+    });
+    let mut wrong = Vec::new();
+    for ((name, _, expected), found) in cases.iter().zip(found) {
+        for fact in *expected {
+            let holds = match fact.strip_prefix('!') {
+                Some(absent) => !found.iter().any(|found| found.contains(absent)),
+                None => found.iter().any(|found| found == fact),
+            };
+            if !holds {
+                wrong.push(format!("{name}: `{fact}` does not hold in {found:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[test]
+fn a_parameter_is_borrowed_unless_the_body_keeps_it() {
+    check_facts(&[
+        (
+            "reads only",
+            "fn f(u: User) -> Int { len(u.name) + vec.vec_len(u.tags) }\nfn main() -> Int { f(User { name: \"a\", tags: [] }) }",
+            &["f: borrow", "!f: 'u"],
+        ),
+        (
+            "returned, stored and passed on",
+            "fn id(s: String) -> String { s }\nfn store(s: String, t: String) -> User { User { name: s, tags: [t] } }\nfn pass(s: String) -> String { id(s) }\nfn main() -> Int { len(id(\"a\")) + len(pass(\"b\")) + len(store(\"c\", \"d\").name) }",
+            &["id: take", "store: take take", "pass: take", "id: 's' by result: takes", "pass: 's' by id: takes"],
+        ),
+        (
+            "one part is kept",
+            "fn name(u: User) -> String { u.name }\nfn main() -> Int { len(name(User { name: \"a\", tags: [] })) }",
+            &["name: take", "name: 'u.name' by result: takes"],
+        ),
+        (
+            "only one path keeps it",
+            "fn pick(a: String, b: String, c: String) -> String { if flag() { a } else { if len(c) > 0 { b } else { \"\" } } }\nfn main() -> Int { len(pick(\"a\", \"b\", \"c\")) }",
+            &["pick: take take borrow"],
+        ),
+        (
+            "plain data has no owner",
+            "struct P { x: Int, y: Int }\nfn sum(p: P, n: Int) -> P { P { x: p.x + n, y: p.y } }\nfn main() -> Int { let p = P { x: 1, y: 2 }; let a = sum(p, 1); let b = sum(p, 2); a.x + b.y }",
+            &["sum: borrow borrow", "!main: '"],
+        ),
+        (
+            "a method that updates its receiver",
+            "impl User { fn add(&mut self, tag: String) -> () { self.tags = vec.push(self.tags, tag); } }\nfn main() -> Int { let mut u = User { name: \"a\", tags: [] }; u.add(\"b\"); vec.vec_len(u.tags) }",
+            &["User::add: borrow take", "User::add: 'self.tags' by vec.push: takes", "User::add: 'tag' by vec.push: takes"],
+        ),
+    ]);
+}
+
+#[test]
+fn the_last_use_takes_and_an_earlier_one_shares() {
+    check_facts(&[
+        (
+            "second push",
+            "fn main() -> Int { let base = [1]; let a = vec.push(base, 2); let b = vec.push(base, 3); vec.vec_len(a) + vec.vec_len(b) }",
+            &["main: 'base' by vec.push: read_again base", "main: 'base' by vec.push: takes"],
+        ),
+        (
+            "on every turn of a loop",
+            "fn main() -> Int { let base = [1]; let mut n = 0; while n < 3 { let a = vec.push(base, n); n += vec.vec_len(a); }; n }",
+            &["main: 'base' by vec.push: read_again base in a loop"],
+        ),
+        (
+            "assigned again",
+            "fn main() -> Int { let mut v: Vec[Int] = []; while vec.vec_len(v) < 3 { v = vec.push(v, 1); }; vec.vec_len(v) }",
+            &["main: 'v' by vec.push: takes in a loop"],
+        ),
+        (
+            "read on one path only",
+            "fn main() -> Int { let s = [1]; let t = vec.push(s, 2); if flag() { vec.vec_len(s) } else { vec.vec_len(t) } }",
+            &["main: 's' by vec.push: read_again s"],
+        ),
+        (
+            "different paths",
+            "fn main() -> Int { let s = [1]; let t = if flag() { vec.push(s, 2) } else { vec.push(s, 3) }; vec.vec_len(t) }",
+            &["main: 's' by vec.push: takes", "!read_again"],
+        ),
+        (
+            "parts are separate",
+            "fn main() -> Int { let u = User { name: \"a\", tags: [\"b\"] }; let v = vec.push(u.tags, \"c\"); len(u.name) + vec.vec_len(v) }",
+            &["main: 'u.tags' by vec.push: takes"],
+        ),
+        (
+            "borrowed by the same call",
+            "fn both(a: Vec[Int], b: Vec[Int]) -> Vec[Int] { vec.push(a, vec.vec_len(b)) }\nfn main() -> Int { let v = [1]; vec.vec_len(both(v, v)) }",
+            &["both: take borrow", "main: 'v' by both: read_again v"],
+        ),
+        (
+            "a call in a later argument comes before the take",
+            "fn main() -> Int { let v = [1]; vec.vec_len(vec.push(v, vec.vec_len(v))) }",
+            &["main: 'v' by vec.push: takes"],
+        ),
+    ]);
+}
+
+#[test]
+fn an_alias_borrows_until_its_source_changes() {
+    check_facts(&[
+        (
+            "let, pattern and loop item",
+            "fn main() -> Int { let u = User { name: \"a\", tags: [\"b\"] }; let n = u.name; let o = Some(u.tags); let c = match o { Some(t) => vec.vec_len(t), None => 0 }; let mut sum = c + len(n); for t in u.tags { sum += len(t); }; sum }",
+            &["!'u.name'", "!for_loop", "main: 'u.tags' by Some: read_again u.tags"],
+        ),
+        (
+            "source changes",
+            "fn main() -> Int { let mut v = [1]; let old = v; v = [2]; vec.vec_len(old) + vec.vec_len(v) }",
+            &["main: 'v' by old: takes"],
+        ),
+        (
+            "source changes and is read before",
+            "fn main() -> Int { let mut v = [1]; let old = v; v = vec.push(v, 2); vec.vec_len(old) + vec.vec_len(v) }",
+            &["main: 'v' by old: read_again v"],
+        ),
+        (
+            "an element that is kept",
+            "fn main() -> Int { let v = [\"a\"]; let u = match vec.get(v, 0) { Some(s) => User { name: s, tags: [] }, None => User { name: \"\", tags: [] } }; len(u.name) }",
+            &["main: 's' by User.name: element"],
+        ),
+        (
+            "a part of a value with drop",
+            "trait Drop[T] { fn drop(self: T) -> (); }\nstruct D { s: String }\nimpl Drop[D] { fn drop(self: D) -> () { () } }\nfn main() -> Int { let d = D { s: \"a\" }; let u = User { name: d.s, tags: [] }; len(u.name) }",
+            &["main: 'd.s' by User.name: drop"],
+        ),
+    ]);
+}
+
+#[test]
+fn functions_that_call_each_other_are_solved_together() {
+    check_facts(&[
+        (
+            "borrow everywhere",
+            "fn even(v: Vec[Int], n: Int) -> Bool { if n == 0 { vec.vec_len(v) > 0 } else { odd(v, n - 1) } }\nfn odd(v: Vec[Int], n: Int) -> Bool { if n == 0 { false } else { even(v, n - 1) } }\nfn main() -> Int { if even([1], 2) { 0 } else { 1 } }",
+            &["even: borrow borrow", "odd: borrow borrow"],
+        ),
+        (
+            "one of them keeps it",
+            "fn ping(v: Vec[Int], n: Int) -> Vec[Int] { if n == 0 { vec.push(v, 1) } else { pong(v, n - 1) } }\nfn pong(v: Vec[Int], n: Int) -> Vec[Int] { if n == 0 { [] } else { ping(v, n - 1) } }\nfn main() -> Int { vec.vec_len(ping([], 2)) }",
+            &["ping: take borrow", "pong: take borrow"],
+        ),
+        (
+            "a tail call hands over what the function owns",
+            "fn walk(v: Vec[Int], n: Int) -> Int { if n == 0 { vec.vec_len(v) } else { let next = vec.push([n], n); walk(next, n - 1) } }\nfn main() -> Int { walk([], 3) }",
+            &["walk: take borrow"],
+        ),
+    ]);
+}
+
+#[test]
+fn calls_that_nobody_can_look_into_take_their_arguments() {
+    check_facts(&[
+        (
+            "closure value",
+            "fn call(f: Fn(Vec[Int]) -> Int, v: Vec[Int]) -> Int { f(v) + vec.vec_len(v) }\nfn main() -> Int { call(|v: Vec[Int]| -> Int { vec.vec_len(v) }, [1]) }",
+            &["call: borrow take", "call: 'v' by f: read_again v"],
+        ),
+        (
+            "async function",
+            "async fn f(s: String) -> Int { len(s) }\nfn main() -> Int { 0 }",
+            &["f: take"],
+        ),
+        (
+            "extern function",
+            "extern \"C\" fn text_len(s: String) -> Int effects { };\nfn f(s: String) -> Int { unsafe { text_len(s) } }\nfn main() -> Int { f(\"a\") }",
+            &["f: borrow", "text_len: borrow"],
+        ),
+        (
+            "trait objects join the implementations",
+            "trait Sink { fn put(self: Self, s: String) -> Int; }\nstruct A { n: Int }\nstruct B { n: Int }\nimpl Sink[A] { fn put(self: A, s: String) -> Int { self.n + len(s) } }\nimpl Sink[B] { fn put(self: B, s: String) -> Int { vec.vec_len([s]) } }\nfn send(d: dyn Sink, s: String) -> Int { d.put(s) }\nfn main() -> Int { let a: dyn Sink = A { n: 1 }; let b: dyn Sink = B { n: 2 }; send(a, \"x\") + send(b, \"y\") }",
+            &["send: borrow take"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_closure_owns_what_outlives_the_scope() {
+    check_facts(&[
+        (
+            "called in its own scope",
+            "fn main() -> Int { let v = [1]; let f = || -> Int { vec.vec_len(v) }; f() + vec.vec_len(v) }",
+            &["!by closure"],
+        ),
+        (
+            "returned",
+            "fn make(v: Vec[Int]) -> Fn() -> Int { || -> Int { vec.vec_len(v) } }\nfn main() -> Int { let f = make([1]); f() }",
+            &["make: take", "make: 'v' by closure: takes"],
+        ),
+        (
+            "keeps a captured value on every call",
+            "fn make(v: Vec[Int]) -> Fn() -> Vec[Int] { || -> Vec[Int] { vec.push(v, 1) } }\nfn main() -> Int { let f = make([1]); vec.vec_len(f()) + vec.vec_len(f()) }",
+            &["make: 'v' by vec.push: closure"],
+        ),
+    ]);
+}
+
+#[test]
+fn generic_functions_and_contracts_count_their_reads() {
+    check_facts(&[
+        (
+            "a value of a type parameter is data",
+            "fn wrap[T](x: T) -> Option[T] { Some(x) }\nfn count[T](v: Vec[T]) -> Int { vec.vec_len(v) }\nfn twice[T](x: T) -> Vec[T] { [x, x] }\nfn main() -> Int { count(twice(\"a\")) + (match wrap(1) { Some(n) => n, None => 0 }) }",
+            &["wrap: take", "count: borrow", "twice: take", "twice: 'x' by vec.push: takes", "twice: 'x' by vec.vec_of: read_again x"],
+        ),
+        (
+            "ensures reads the parameter after the body",
+            "fn grow(v: Vec[Int]) -> Vec[Int] ensures vec.vec_len(result) > vec.vec_len(v) { vec.push(v, 1) }\nfn main() -> Int { vec.vec_len(grow([1])) }",
+            &["grow: take", "grow: 'v' by vec.push: read_again v"],
+        ),
+        (
+            "requires reads it before",
+            "fn grow(v: Vec[Int]) -> Vec[Int] requires vec.vec_len(v) > 0 { vec.push(v, 1) }\nfn main() -> Int { vec.vec_len(grow([1])) }",
+            &["grow: 'v' by vec.push: takes"],
         ),
     ]);
 }

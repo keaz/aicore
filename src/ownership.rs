@@ -1,11 +1,15 @@
-//! Ownership of resource handles (ADR 0001, rules 4 to 6).
+//! Ownership: resource handles have one owner (ADR 0001, rules 4 to 6), and
+//! data gets a second one only where the program needs it (ADR 0002).
 //!
 //! A resource handle (`Map`, `FileHandle`, a future, ...) and every value that
 //! contains one has a single owner. This pass follows such values through each
 //! function: it reports a use after a move (`E1277`), a move of a borrowed
 //! value (`E1278`), a move out of something that keeps its value (`E1327`) and
 //! a generic call that would copy a handle (`E1328`). Values without a handle
-//! are shared and never tracked.
+//! are never an error. [`analyze_data`] follows those: for each parameter it
+//! finds out whether the function borrows or takes it, and for each value that
+//! something keeps, whether the value can be handed over or needs a second
+//! owner. It runs only for a report, because no generated code depends on it.
 //!
 //! It also decides what each function does with its parameters, because a
 //! signature does not say it: a call *takes over* an argument when the callee
@@ -29,6 +33,14 @@ use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
+mod data;
+mod intrinsics;
+mod report;
+
+pub use data::{analyze_data, DataOwnership, Keeper, KeptValue, Share, ShareReason};
+pub use intrinsics::known_summary;
+pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
+
 /// The std types that the compiler closes when their owner goes away.
 pub const HANDLE_TYPES: &[&str] = &[
     "Arc",
@@ -43,6 +55,38 @@ pub const HANDLE_TYPES: &[&str] = &[
     "TcpReader",
     "TlsStream",
 ];
+
+/// What the compiler has to do for the owners of a value (ADR 0002). The
+/// variants are in the order in which a part decides about the whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ValueCategory {
+    /// Copied bit by bit; nothing to release.
+    Plain,
+    /// Lives in heap blocks that several owners can share. Values of a type
+    /// with a `drop` method are among them: they can be copied, and `drop`
+    /// runs for the last copy.
+    Data,
+    /// A resource handle, a future, or something that contains one: it has
+    /// exactly one owner.
+    Unique,
+}
+
+/// The category of the types that no declaration explains; `None` for a type
+/// whose parts decide, such as a struct or `Option`. A `Vec` is at least data,
+/// and its elements can make it unique. `name` has no module path and no type
+/// arguments.
+pub fn category_of_name(name: &str) -> Option<ValueCategory> {
+    if HANDLE_TYPES.contains(&name) {
+        return Some(ValueCategory::Unique);
+    }
+    match name {
+        "String" | "Fn" | "dyn" => Some(ValueCategory::Data),
+        "()" | "!" | "Bool" | "Char" | "Int" | "ISize" | "USize" | "Int8" | "Int16" | "Int32"
+        | "Int64" | "Int128" | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "UInt128"
+        | "Float" | "Float32" | "Float64" | "Ref" | "RefMut" => Some(ValueCategory::Plain),
+        _ => None,
+    }
+}
 
 /// The name of tuples in patterns.
 const TUPLE_PATTERN: &str = "Tuple";
@@ -74,6 +118,8 @@ pub struct Ownership {
     /// expression that names a place leaves the value there. For a closure,
     /// the paths are the names of the variables that move into it.
     pub moves: BTreeMap<ir::NodeId, MovedParts>,
+    /// The same for values without a handle; empty until [`analyze_data`] runs.
+    pub data: DataOwnership,
 }
 
 /// What a call does with one argument.
@@ -181,6 +227,7 @@ pub fn check(
     program.ownership = Ownership {
         functions: analysis.summaries,
         moves,
+        data: DataOwnership::default(),
     };
     diagnostics
 }
@@ -458,6 +505,7 @@ struct LoopFrame {
 struct FnInfo<'a> {
     func: &'a ir::Function,
     file: String,
+    module: Option<String>,
     /// The type whose `Drop::drop` this is.
     drops: bool,
 }
@@ -465,6 +513,7 @@ struct FnInfo<'a> {
 struct StructFacts {
     generics: Vec<String>,
     fields: Vec<(String, String)>,
+    has_invariant: bool,
 }
 
 struct EnumFacts {
@@ -491,6 +540,18 @@ struct Analysis<'a> {
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
 }
 
+/// The functions of a program in call order: a function comes after the ones
+/// it calls, and functions that call each other form one group.
+struct CallOrder {
+    group: BTreeMap<ir::SymbolId, usize>,
+}
+
+impl CallOrder {
+    fn group_of(&self, symbol: ir::SymbolId) -> usize {
+        self.group.get(&symbol).copied().unwrap_or(usize::MAX)
+    }
+}
+
 impl<'a> Analysis<'a> {
     fn new(
         program: &'a ir::Program,
@@ -499,16 +560,18 @@ impl<'a> Analysis<'a> {
         item_modules: Option<&[Option<Vec<String>>]>,
         module_files: Option<&BTreeMap<String, String>>,
     ) -> Self {
-        let item_file = |index: usize| {
+        let item_origin = |index: usize| {
             let module = item_modules
                 .and_then(|modules| modules.get(index))
                 .and_then(|module| module.as_ref())
                 .or(program.module.as_ref())
                 .map(|module| module.join("."));
-            module
-                .and_then(|module| module_files?.get(&module))
+            let module_file = module
+                .as_ref()
+                .and_then(|module| module_files?.get(module))
                 .cloned()
-                .unwrap_or_else(|| file.to_string())
+                .unwrap_or_else(|| file.to_string());
+            (module_file, module)
         };
         let types: BTreeMap<_, _> = program
             .types
@@ -543,6 +606,7 @@ impl<'a> Analysis<'a> {
                             .iter()
                             .map(|field| (field.name.clone(), analysis.types[&field.ty].clone()))
                             .collect(),
+                        has_invariant: def.invariant.is_some(),
                     }),
                 ir::Item::Enum(def) => {
                     analysis
@@ -562,7 +626,7 @@ impl<'a> Analysis<'a> {
                                 .collect(),
                         })
                 }
-                ir::Item::Function(func) => analysis.add_function(item_file(index), func, false),
+                ir::Item::Function(func) => analysis.add_function(item_origin(index), func, false),
                 ir::Item::Impl(def) => {
                     let is_drop = !def.is_inherent && last_segment(&def.trait_name) == "Drop";
                     let target = def
@@ -575,7 +639,7 @@ impl<'a> Analysis<'a> {
                             .insert(last_segment(base_of(target)).to_string());
                     }
                     for method in &def.methods {
-                        analysis.add_function(item_file(index), method, is_drop);
+                        analysis.add_function(item_origin(index), method, is_drop);
                         if !def.is_inherent {
                             implementations
                                 .entry((
@@ -606,18 +670,98 @@ impl<'a> Analysis<'a> {
         analysis
     }
 
-    fn add_function(&mut self, file: String, func: &'a ir::Function, drops: bool) {
-        self.functions
-            .insert(func.symbol, FnInfo { func, file, drops });
+    fn add_function(
+        &mut self,
+        (file, module): (String, Option<String>),
+        func: &'a ir::Function,
+        drops: bool,
+    ) {
+        let info = FnInfo {
+            func,
+            file,
+            module,
+            drops,
+        };
+        self.functions.insert(func.symbol, info);
         self.by_name
             .entry(func.name.clone())
             .or_default()
             .push(func.symbol);
     }
 
-    /// Computes the summary of every function. They depend on each other, so a
-    /// function is analyzed again when a summary that it read has changed. This
-    /// ends because a summary only ever grows.
+    /// The functions that the calls in each body can reach, as far as names
+    /// tell, and the groups of functions that call each other.
+    fn call_order(&self) -> CallOrder {
+        let mut callees: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
+        for (symbol, info) in &self.functions {
+            let found = callees.entry(*symbol).or_default();
+            visit_block(&info.func.body, &mut |expr| {
+                let ir::ExprKind::Call {
+                    callee,
+                    args,
+                    symbol,
+                    ..
+                } = &expr.kind
+                else {
+                    return;
+                };
+                match symbol {
+                    Some(symbol) => found.extend(self.targets_of(*symbol)),
+                    None => {
+                        let first = args.first().and_then(|arg| {
+                            let ty = self.checked.expr_types.get(&arg.node);
+                            ty.map(String::as_str)
+                        });
+                        let is_method = matches!(callee.kind, ir::ExprKind::FieldAccess { .. });
+                        found.extend(self.named_targets(&callee_name(callee), first, is_method));
+                    }
+                }
+            });
+        }
+        CallOrder {
+            group: call_groups(&callees),
+        }
+    }
+
+    /// The functions a call without a resolved target can reach: the iterator
+    /// methods behind a `for` loop, or a method of a trait that bounds a type
+    /// parameter or of a `dyn` value, where any implementation can run.
+    fn named_targets(
+        &self,
+        name: &str,
+        first_arg: Option<&str>,
+        is_method_syntax: bool,
+    ) -> Vec<ir::SymbolId> {
+        let method = match name {
+            FOR_ITERATOR => "iter",
+            FOR_NEXT => "next",
+            _ if is_method_syntax => {
+                let suffix = format!("::{name}");
+                return self
+                    .by_name
+                    .iter()
+                    .filter(|(candidate, _)| candidate.ends_with(&suffix))
+                    .flat_map(|(_, symbols)| symbols.iter().copied())
+                    .collect();
+            }
+            _ => return Vec::new(),
+        };
+        let ty = self.expand(first_arg.unwrap_or_default());
+        let base = last_segment(base_of(&ty));
+        self.function_named(&format!("{base}::{method}")).to_vec()
+    }
+
+    fn function_named(&self, name: &str) -> &[ir::SymbolId] {
+        self.by_name
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Computes the summary of every function in call order. Functions of one
+    /// group depend on each other, so a function is analyzed again when a
+    /// summary that it read has changed. This ends because a summary only ever
+    /// grows.
     fn solve_summaries(&mut self) {
         let symbols: Vec<_> = self.functions.keys().copied().collect();
         for symbol in symbols {
@@ -637,25 +781,26 @@ impl<'a> Analysis<'a> {
             }
             self.summaries.insert(symbol, summary);
         }
-        let mut pending = self.tracked.clone();
-        pending.retain(|symbol| known_summary(&self.functions[symbol].func.name).is_none());
+        let order = self.call_order();
+        let mut pending: BTreeSet<_> = self
+            .tracked
+            .iter()
+            .filter(|symbol| known_summary(&self.functions[symbol].func.name).is_none())
+            .map(|symbol| (order.group_of(*symbol), *symbol))
+            .collect();
         let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
-        while !pending.is_empty() {
-            let mut again = BTreeSet::new();
-            for symbol in &pending {
-                again.remove(symbol);
-                let found = Walker::analyze(self, &self.functions[symbol], false).summary;
-                for callee in self.summaries_read.take() {
-                    readers.entry(callee).or_default().insert(*symbol);
-                }
-                let summary = self.summaries.get_mut(symbol).expect("summary exists");
-                let before = summary.clone();
-                summary.join(&found);
-                if *summary != before {
-                    again.extend(readers.get(symbol).into_iter().flatten().copied());
-                }
+        while let Some((_, symbol)) = pending.pop_first() {
+            let found = Walker::analyze(self, &self.functions[&symbol], false).summary;
+            for callee in self.summaries_read.take() {
+                readers.entry(callee).or_default().insert(symbol);
             }
-            pending = again.into_iter().collect();
+            let summary = self.summaries.get_mut(&symbol).expect("summary exists");
+            let before = summary.clone();
+            summary.join(&found);
+            if *summary != before {
+                let again = readers.get(&symbol).into_iter().flatten();
+                pending.extend(again.map(|reader| (order.group_of(*reader), *reader)));
+            }
         }
     }
 
@@ -708,19 +853,15 @@ impl<'a> Analysis<'a> {
 
     fn holds_at(&self, ty: &str, generics: &BTreeSet<String>, open: &mut Vec<String>) -> Holds {
         let ty = ty.trim();
-        if ty.starts_with("dyn ") || ty == "()" {
-            return Holds::No;
-        }
         let base = base_of(ty);
         if generics.contains(base) {
             return Holds::Generic(BTreeSet::from([base.to_string()]));
         }
-        let short = last_segment(base);
-        if HANDLE_TYPES.contains(&short) {
-            return Holds::Yes;
-        }
-        if matches!(short, "Fn" | "Ref" | "RefMut") {
-            return Holds::No;
+        let short = short_name(ty);
+        match self.category_of_name(short) {
+            Some(ValueCategory::Unique) => return Holds::Yes,
+            Some(_) => return Holds::No,
+            None => {}
         }
         let args = type_args(ty);
         if matches!(short, "Vec" | "Tuple" | "Option" | "Result") {
@@ -755,6 +896,52 @@ impl<'a> Analysis<'a> {
         }
         open.pop();
         found
+    }
+
+    /// [`category_of_name`], unless the program declares a type with the name
+    /// of a primitive one: then the parts of that type decide.
+    fn category_of_name(&self, short: &str) -> Option<ValueCategory> {
+        let category = category_of_name(short)?;
+        let is_declared = self.structs.contains_key(short) || self.enums.contains_key(short);
+        let is_primitive =
+            category != ValueCategory::Unique && !matches!(short, "Fn" | "Ref" | "RefMut");
+        (!(is_declared && is_primitive)).then_some(category)
+    }
+
+    fn type_of_id(&self, id: ir::TypeId) -> String {
+        self.types
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "<?>".to_string())
+    }
+
+    /// The type of an expression: the checker's, or what the parts tell when it
+    /// has none. `local_type` gives the types of the bindings in scope.
+    fn expr_type(&self, expr: &ir::Expr, local_type: &dyn Fn(&str) -> Option<String>) -> String {
+        if let Some(ty) = self.checked.expr_types.get(&expr.node) {
+            return ty.clone();
+        }
+        match &expr.kind {
+            ir::ExprKind::Var(name) => local_type(name).unwrap_or_default(),
+            ir::ExprKind::FieldAccess { base, field } => self
+                .field_type(&self.expr_type(base, local_type), field)
+                .unwrap_or_default(),
+            ir::ExprKind::StructInit { name, .. } => name.clone(),
+            ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => block
+                .tail
+                .as_ref()
+                .map(|tail| self.expr_type(tail, local_type))
+                .unwrap_or_else(|| "()".to_string()),
+            ir::ExprKind::Call {
+                symbol: Some(symbol),
+                ..
+            } => self
+                .functions
+                .get(symbol)
+                .map(|info| self.type_of_id(info.func.ret_type))
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
     }
 
     fn alias(&self, name: &str) -> Option<(&[String], &str)> {
@@ -968,11 +1155,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     // ---- types ----
 
     fn type_of_id(&self, id: ir::TypeId) -> String {
-        self.analysis
-            .types
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| "<?>".to_string())
+        self.analysis.type_of_id(id)
     }
 
     fn holds(&self, ty: &str) -> Holds {
@@ -980,35 +1163,10 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn expr_type(&self, expr: &ir::Expr) -> String {
-        if let Some(ty) = self.analysis.checked.expr_types.get(&expr.node) {
-            return ty.clone();
-        }
-        match &expr.kind {
-            ir::ExprKind::Var(name) => self
-                .lookup(name)
-                .map(|root| self.roots[root].ty.clone())
-                .unwrap_or_default(),
-            ir::ExprKind::FieldAccess { base, field } => self
-                .analysis
-                .field_type(&self.expr_type(base), field)
-                .unwrap_or_default(),
-            ir::ExprKind::StructInit { name, .. } => name.clone(),
-            ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => block
-                .tail
-                .as_ref()
-                .map(|tail| self.expr_type(tail))
-                .unwrap_or_else(|| "()".to_string()),
-            ir::ExprKind::Call {
-                symbol: Some(symbol),
-                ..
-            } => self
-                .analysis
-                .functions
-                .get(symbol)
-                .map(|info| self.type_of_id(info.func.ret_type))
-                .unwrap_or_default(),
-            _ => String::new(),
-        }
+        self.analysis.expr_type(expr, &|name| {
+            let root = self.lookup(name)?;
+            Some(self.roots[root].ty.clone())
+        })
     }
 
     // ---- bindings ----
@@ -2490,7 +2648,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 }
                 return self.owned_if_handle(expr);
             }
-            if self.analysis.is_variant(&name) && self.function_named(&name).is_empty() {
+            if self.analysis.is_variant(&name) && self.analysis.function_named(&name).is_empty() {
                 return self.eval_variant(expr, &name, args);
             }
         }
@@ -2514,14 +2672,6 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             _ => true,
         }
-    }
-
-    fn function_named(&self, name: &str) -> &[ir::SymbolId] {
-        self.analysis
-            .by_name
-            .get(name)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
     }
 
     fn eval_variant(&mut self, expr: &ir::Expr, name: &str, args: &[ir::Expr]) -> Flow {
@@ -2566,7 +2716,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         };
         let targets = match symbol {
             Some(symbol) => self.analysis.targets_of(symbol),
-            None => self.named_targets(name, args, is_method_syntax),
+            None => {
+                let first = args.first().map(|arg| self.expr_type(arg));
+                self.analysis
+                    .named_targets(name, first.as_deref(), is_method_syntax)
+            }
         };
         let infos: Vec<_> = targets
             .iter()
@@ -2605,36 +2759,6 @@ impl<'w, 'a> Walker<'w, 'a> {
             summary,
             signature,
         }
-    }
-
-    /// The functions a call without a resolved target can reach: the iterator
-    /// methods behind a `for` loop, or a method of a trait that bounds a type
-    /// parameter or of a `dyn` value, where any implementation can run.
-    fn named_targets(
-        &self,
-        name: &str,
-        args: &[ir::Expr],
-        is_method_syntax: bool,
-    ) -> Vec<ir::SymbolId> {
-        let method = match name {
-            FOR_ITERATOR => "iter",
-            FOR_NEXT => "next",
-            _ if is_method_syntax => {
-                let suffix = format!("::{name}");
-                return self
-                    .analysis
-                    .by_name
-                    .iter()
-                    .filter(|(candidate, _)| candidate.ends_with(&suffix))
-                    .flat_map(|(_, symbols)| symbols.iter().copied())
-                    .collect();
-            }
-            _ => return Vec::new(),
-        };
-        let ty = args.first().map(|arg| self.expr_type(arg));
-        let ty = self.analysis.expand(&ty.unwrap_or_default());
-        let base = last_segment(base_of(&ty));
-        self.function_named(&format!("{base}::{method}")).to_vec()
     }
 
     fn eval_operands(&mut self, expr: &ir::Expr, callee: &Callee, operands: &[&ir::Expr]) -> Flow {
@@ -2918,61 +3042,6 @@ enum OuterOwner {
     Inner,
 }
 
-/// What the intrinsics and a few std functions do, which no body shows.
-pub fn known_summary(name: &str) -> Option<FnOwnership> {
-    let mut summary = FnOwnership::default();
-    let (takes, returned, viewed): (&[usize], &[usize], &[usize]) = match name {
-        "aic_buffer_close_intrinsic"
-        | "aic_conc_close_channel_intrinsic"
-        | "aic_conc_mutex_close_intrinsic"
-        | "aic_conc_rwlock_close_intrinsic"
-        | "aic_conc_detach_intrinsic"
-        | "aic_fs_file_close_intrinsic"
-        | "aic_io_file_close_intrinsic"
-        | "aic_io_tcp_close_intrinsic"
-        | "aic_tls_close_intrinsic"
-        | "aic_map_close_intrinsic"
-        | "aic_conc_payload_store_value_intrinsic"
-        | "aic_conc_arc_new_value_intrinsic"
-        | "aic_vec_of_intrinsic"
-        | "aic_vec_pop_intrinsic"
-        | "aic_vec_remove_at_intrinsic"
-        | "aic_vec_reverse_intrinsic"
-        | "aic_vec_clear_intrinsic"
-        | "aic_vec_reserve_intrinsic"
-        | "aic_vec_shrink_to_fit_intrinsic"
-        | "aic_vec_take_intrinsic"
-        | "aic_conc_own_handle_intrinsic"
-        | "aic_io_own_handle_intrinsic"
-        | "aic_tls_own_handle_intrinsic" => (&[0], &[], &[]),
-        "aic_conc_tl_set_intrinsic" => (&[1], &[], &[]),
-        "aic_vec_push_intrinsic" | "aic_vec_append_intrinsic" => (&[0, 1], &[], &[]),
-        "aic_vec_set_intrinsic" | "aic_vec_insert_intrinsic" => (&[0, 2], &[], &[]),
-        "aic_map_insert_intrinsic" | "aic_map_remove_intrinsic" => (&[], &[0], &[]),
-        "aic_vec_get_intrinsic"
-        | "aic_vec_first_intrinsic"
-        | "aic_vec_last_intrinsic"
-        | "aic_vec_slice_intrinsic" => (&[], &[], &[0]),
-        "aic_conc_arc_get_value_intrinsic"
-        | "aic_conc_tl_get_intrinsic"
-        | "aic_conc_payload_view_value_intrinsic" => {
-            summary.borrowed_result = true;
-            (&[], &[], &[])
-        }
-        _ => return None,
-    };
-    for index in takes {
-        summary.take(*index);
-    }
-    for index in returned {
-        summary
-            .returned
-            .insert(*index, BTreeSet::from([Vec::new()]));
-    }
-    summary.viewed.extend(viewed);
-    Some(summary)
-}
-
 fn is_never(ty: &str) -> bool {
     ty == "!"
 }
@@ -3001,6 +3070,15 @@ fn last_segment(name: &str) -> &str {
 
 fn base_of(ty: &str) -> &str {
     ty.split('[').next().unwrap_or(ty).trim()
+}
+
+/// The name that [`category_of_name`] knows a type by.
+fn short_name(ty: &str) -> &str {
+    if ty.starts_with("dyn ") {
+        "dyn"
+    } else {
+        last_segment(base_of(ty))
+    }
 }
 
 fn type_args(ty: &str) -> Vec<String> {
@@ -3084,6 +3162,64 @@ fn is_module_path(base: &ir::Expr, is_local: &dyn Fn(&str) -> bool) -> bool {
         ir::ExprKind::FieldAccess { base, .. } => is_module_path(base, is_local),
         _ => false,
     }
+}
+
+/// Numbers the groups of functions that call each other (the strongly connected
+/// components, after Tarjan), callees first.
+fn call_groups(
+    callees: &BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>>,
+) -> BTreeMap<ir::SymbolId, usize> {
+    let mut group = BTreeMap::new();
+    let mut groups = 0;
+    // The number of each visited function, and the lowest one it reaches.
+    let mut seen: BTreeMap<ir::SymbolId, (usize, usize)> = BTreeMap::new();
+    let mut open = Vec::new();
+    for start in callees.keys() {
+        if seen.contains_key(start) {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut next = Some(*start);
+        loop {
+            if let Some(symbol) = next.take() {
+                seen.insert(symbol, (seen.len(), seen.len()));
+                open.push(symbol);
+                path.push((symbol, callees[&symbol].iter()));
+            }
+            let Some((symbol, rest)) = path.last_mut() else {
+                break;
+            };
+            let symbol = *symbol;
+            if let Some(callee) = rest.find(|callee| callees.contains_key(callee)) {
+                match seen.get(callee) {
+                    None => next = Some(*callee),
+                    Some((number, _)) if !group.contains_key(callee) => {
+                        let number = *number;
+                        let lowest = &mut seen.get_mut(&symbol).expect("visited").1;
+                        *lowest = number.min(*lowest);
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            path.pop();
+            let (number, lowest) = seen[&symbol];
+            if let Some((caller, _)) = path.last() {
+                let above = &mut seen.get_mut(caller).expect("visited").1;
+                *above = lowest.min(*above);
+            }
+            if number == lowest {
+                while let Some(member) = open.pop() {
+                    group.insert(member, groups);
+                    if member == symbol {
+                        break;
+                    }
+                }
+                groups += 1;
+            }
+        }
+    }
+    group
 }
 
 fn visit_block(block: &ir::Block, visit: &mut dyn FnMut(&ir::Expr)) {

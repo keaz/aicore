@@ -46,6 +46,16 @@
     "duration_ms": {
       "type": "integer",
       "minimum": 0
+    },
+    "shares": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Places where a value of a data type gets a second owner. Only for `aic check --report-shares --json`; null when the program has errors.",
+      "items": {
+        "$ref": "#/$defs/share"
+      }
     }
   },
   "$defs": {
@@ -253,6 +263,144 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        }
+      }
+    },
+    "share_span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "start",
+        "end",
+        "label"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based line of `start`; present when the source file is readable."
+        },
+        "start_column": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based column of `start`, counted in Unicode scalar values."
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based line of `end`."
+        },
+        "end_column": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based column of `end` (exclusive, like `end`)."
+        }
+      }
+    },
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "span",
+        "function",
+        "value",
+        "type",
+        "kept_by",
+        "reason",
+        "later_use",
+        "in_loop"
+      ],
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/share_span",
+          "description": "The expression whose value is kept."
+        },
+        "function": {
+          "type": "string",
+          "description": "The function that contains the expression."
+        },
+        "value": {
+          "type": "string",
+          "description": "The value as the text report names it."
+        },
+        "type": {
+          "type": "string"
+        },
+        "kept_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "field",
+                "element",
+                "payload",
+                "variable",
+                "closure",
+                "result",
+                "dyn",
+                "branch",
+                "for_loop",
+                "operand"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "read_again",
+            "element",
+            "closure",
+            "caller",
+            "drop"
+          ],
+          "description": "Why the value cannot be handed over."
+        },
+        "later_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/share_span"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next read of the value; only for `read_again`."
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "Whether the share is made on every turn of a loop."
         }
       }
     }

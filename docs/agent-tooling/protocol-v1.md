@@ -21,7 +21,7 @@ Negotiation rules:
 
 - Parse response: `docs/agent-tooling/schemas/parse-response.schema.json`
 - AST response: `docs/agent-tooling/schemas/ast-response.schema.json`
-- Check response: `docs/agent-tooling/schemas/check-response.schema.json`
+- Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `aic check --report-shares --json`, with `shares`)
 - Build response: `docs/agent-tooling/schemas/build-response.schema.json`
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`

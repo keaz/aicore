@@ -23,7 +23,7 @@ use aicore::codegen::{
 };
 use aicore::context_query;
 use aicore::contracts::lower_runtime_asserts;
-use aicore::daemon;
+use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, Severity};
@@ -36,8 +36,10 @@ use aicore::formatter::{format_program, format_source, FormatError};
 use aicore::intrinsic_verifier::verify_intrinsics;
 use aicore::ir::migrate_json_to_current;
 use aicore::lsp;
+use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
+use aicore::ownership::{render_share_report, ShareEntry};
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
     publish_with_options as pkg_publish_with_options,
@@ -113,6 +115,9 @@ enum Command {
         sarif: bool,
         #[arg(long, conflicts_with_all = ["json", "sarif"])]
         show_holes: bool,
+        /// Report where a value gets a second owner, and why
+        #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
+        report_shares: bool,
         #[arg(long)]
         offline: bool,
         #[arg(long)]
@@ -1133,6 +1138,23 @@ struct CheckHolesResponse {
     holes: Vec<CheckHoleEntry>,
 }
 
+/// `aic check --report-shares --json`: the check response of the daemon with
+/// the shares.
+#[derive(Debug, Serialize)]
+struct CheckSharesResponse {
+    protocol_version: &'static str,
+    phase: &'static str,
+    input: String,
+    ok: bool,
+    cache_hit: bool,
+    fingerprint: String,
+    has_errors: bool,
+    diagnostics: Vec<Diagnostic>,
+    /// `None` when the program has errors.
+    shares: Option<Vec<ShareEntry>>,
+    duration_ms: u128,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct CheckHoleEntry {
     line: usize,
@@ -1441,13 +1463,38 @@ fn run_cli() -> anyhow::Result<i32> {
             json,
             sarif,
             show_holes,
+            report_shares,
             offline,
             warn_unused,
             max_errors,
         } => {
-            let (diagnostics, holes) = collect_check_data(&input, offline, warn_unused)?;
+            let started = Instant::now();
+            let options = CheckOptions {
+                offline,
+                warn_unused,
+                report_shares,
+            };
+            let CheckData {
+                diagnostics,
+                holes,
+                shares,
+            } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
-            if show_holes {
+            if report_shares && json {
+                let response = CheckSharesResponse {
+                    protocol_version: DAEMON_PROTOCOL_VERSION,
+                    phase: "check",
+                    input: canonical_machine_path(&input),
+                    ok: !has_any_errors,
+                    cache_hit: false,
+                    fingerprint: compute_input_fingerprint(&input, offline)?,
+                    has_errors: has_any_errors,
+                    diagnostics: sort_and_cap_diagnostics(diagnostics, max_errors),
+                    shares: shares.filter(|_| !has_any_errors),
+                    duration_ms: started.elapsed().as_millis(),
+                };
+                println!("{}", serde_json::to_string_pretty(&response)?);
+            } else if show_holes {
                 let response = typed_holes_response(holes);
                 println!("{}", serde_json::to_string_pretty(&response)?);
             } else {
@@ -1462,6 +1509,11 @@ fn run_cli() -> anyhow::Result<i32> {
                     println!("check: ok");
                 } else {
                     print!("{}", diagnostics_pretty(&diagnostics));
+                }
+                if report_shares && has_any_errors {
+                    println!("shares: not computed, because the program has errors");
+                } else if let Some(shares) = shares {
+                    print!("{}", render_share_report(&shares));
                 }
             }
 
@@ -4980,59 +5032,84 @@ fn line_number_for_offset(source: &str, offset: usize) -> usize {
     1 + bytes[..upto].iter().filter(|&&byte| byte == b'\n').count()
 }
 
-fn collect_check_data(
-    input: &Path,
+#[derive(Debug, Clone, Copy, Default)]
+struct CheckOptions {
     offline: bool,
     warn_unused: bool,
-) -> anyhow::Result<(Vec<Diagnostic>, Vec<aicore::typecheck::TypedHole>)> {
-    let (mut diagnostics, holes) = collect_check_data_unpositioned(input, offline, warn_unused)?;
-    aicore::diagnostics::dedup_diagnostics(&mut diagnostics);
-    aicore::diagnostics::attach_line_columns(&mut diagnostics);
-    Ok((diagnostics, holes))
+    report_shares: bool,
+}
+
+#[derive(Default)]
+struct CheckData {
+    diagnostics: Vec<Diagnostic>,
+    holes: Vec<aicore::typecheck::TypedHole>,
+    /// Only on request, and only for programs without errors.
+    shares: Option<Vec<ShareEntry>>,
+}
+
+fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<CheckData> {
+    let mut data = collect_check_data_unpositioned(input, options)?;
+    aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
+    aicore::diagnostics::attach_line_columns(&mut data.diagnostics);
+    Ok(data)
 }
 
 fn collect_check_data_unpositioned(
     input: &Path,
-    offline: bool,
-    warn_unused: bool,
-) -> anyhow::Result<(Vec<Diagnostic>, Vec<aicore::typecheck::TypedHole>)> {
+    options: CheckOptions,
+) -> anyhow::Result<CheckData> {
+    let frontend = FrontendOptions {
+        offline: options.offline,
+    };
     if input.is_dir() {
         match workspace_build_plan(input) {
             Ok(Some(plan)) => {
-                let mut all = Vec::new();
-                let mut holes = Vec::new();
+                let mut all = CheckData::default();
                 for member in &plan.members {
                     let entry = member.root.join(&member.main);
-                    let front = run_frontend_with_options(&entry, FrontendOptions { offline })?;
-                    let (diagnostics, member_holes) =
-                        finalize_frontend_output(front, warn_unused, &entry);
-                    all.extend(diagnostics);
-                    holes.extend(member_holes);
+                    let front = run_frontend_with_options(&entry, frontend)?;
+                    let member = finalize_frontend_output(front, options, &entry);
+                    all.diagnostics.extend(member.diagnostics);
+                    all.holes.extend(member.holes);
+                    if let Some(shares) = member.shares {
+                        all.shares.get_or_insert_default().extend(shares);
+                    }
                 }
-                Ok((all, holes))
+                if let Some(shares) = &mut all.shares {
+                    // Members can have modules in common.
+                    let mut seen = Vec::with_capacity(shares.len());
+                    shares.retain(|share| {
+                        let is_new = !seen.contains(share);
+                        if is_new {
+                            seen.push(share.clone());
+                        }
+                        is_new
+                    });
+                }
+                Ok(all)
             }
             Ok(None) => {
-                let front = run_frontend_with_options(input, FrontendOptions { offline })?;
-                Ok(finalize_frontend_output(
-                    front,
-                    warn_unused,
-                    &unused_warning_source_path(input),
-                ))
+                let front = run_frontend_with_options(input, frontend)?;
+                let source_path = unused_warning_source_path(input);
+                Ok(finalize_frontend_output(front, options, &source_path))
             }
-            Err(diag) => Ok((vec![diag], Vec::new())),
+            Err(diag) => Ok(CheckData {
+                diagnostics: vec![diag],
+                ..CheckData::default()
+            }),
         }
     } else {
-        let front = run_frontend_with_options(input, FrontendOptions { offline })?;
-        Ok(finalize_frontend_output(front, warn_unused, input))
+        let front = run_frontend_with_options(input, frontend)?;
+        Ok(finalize_frontend_output(front, options, input))
     }
 }
 
 fn finalize_frontend_output(
     mut front: FrontendOutput,
-    warn_unused: bool,
+    options: CheckOptions,
     source_path: &Path,
-) -> (Vec<Diagnostic>, Vec<aicore::typecheck::TypedHole>) {
-    if warn_unused {
+) -> CheckData {
+    if options.warn_unused {
         if let Ok(source) = fs::read_to_string(source_path) {
             let source_file = source_path.to_string_lossy().to_string();
             let warnings = aicore::unused_analysis::analyze_unused_warnings(
@@ -5046,7 +5123,13 @@ fn finalize_frontend_output(
             sort_diagnostics(&mut front.diagnostics);
         }
     }
-    (front.diagnostics, front.typecheck.holes)
+    let shares =
+        (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
+    CheckData {
+        diagnostics: front.diagnostics,
+        holes: front.typecheck.holes,
+        shares,
+    }
 }
 
 fn unused_warning_source_path(input: &Path) -> PathBuf {
@@ -5062,8 +5145,12 @@ fn collect_diagnostics(
     offline: bool,
     warn_unused: bool,
 ) -> anyhow::Result<Vec<Diagnostic>> {
-    let (diagnostics, _) = collect_check_data(input, offline, warn_unused)?;
-    Ok(diagnostics)
+    let options = CheckOptions {
+        offline,
+        warn_unused,
+        report_shares: false,
+    };
+    Ok(collect_check_data(input, options)?.diagnostics)
 }
 
 fn resolve_native_link_options(project_root: &Path) -> anyhow::Result<LinkOptions> {

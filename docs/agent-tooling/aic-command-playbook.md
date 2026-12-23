@@ -47,6 +47,7 @@ These are the command outputs automation should parse directly:
 |---|---|
 | `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`) |
 | `aic check --sarif` | SARIF 2.1.0 JSON document |
+| `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `diagnostics`) |

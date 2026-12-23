@@ -44,7 +44,7 @@
 
 use super::*;
 use crate::last_use::LastUse;
-use crate::ownership::MovedParts;
+use crate::ownership::{category_of_name, MovedParts, ValueCategory};
 
 /// The parameter that points to the caller's value in a `&mut self` method.
 const BY_REF_RECEIVER: &str = "%arg0";
@@ -153,7 +153,7 @@ pub(super) enum Content {
 
 impl Content {
     fn is_directly(self, ty: &LType) -> bool {
-        let handle = matches!(ty, LType::Async(_)) || handle_leaf(ty).is_some();
+        let handle = leaf_category(ty) == Some(ValueCategory::Unique);
         let opaque = matches!(ty, LType::Fn(_) | LType::DynTrait(_));
         let dropped = drop_cell_index(ty).is_some();
         match self {
@@ -162,6 +162,24 @@ impl Content {
             Content::VisibleRelease => handle || opaque || dropped,
             Content::VisibleReleaseInFor => handle || dropped,
         }
+    }
+}
+
+/// The ownership category of a type whose parts do not decide it, by the same
+/// table as the ownership analysis. `None` for all other types.
+fn leaf_category(ty: &LType) -> Option<ValueCategory> {
+    match ty {
+        LType::Async(_) => category_of_name("Async"),
+        LType::String => category_of_name("String"),
+        LType::Fn(_) => category_of_name("Fn"),
+        LType::DynTrait(_) => category_of_name("dyn"),
+        LType::Struct(layout) => {
+            // A struct of the program can have the name of a std handle.
+            handle_leaf(ty)?;
+            let base = base_type_name(&layout.repr);
+            category_of_name(base.rsplit('.').next().unwrap_or(base))
+        }
+        _ => None,
     }
 }
 
@@ -221,12 +239,13 @@ impl<'a> Generator<'a> {
     /// Whether copies of `ty` are tracked: the value holds a counted heap
     /// block or a resource handle, and has to be released.
     pub(super) fn type_has_shared(&self, ty: &LType) -> bool {
+        if leaf_category(ty).is_some_and(|category| category != ValueCategory::Plain) {
+            return true;
+        }
         match ty {
-            LType::String | LType::Fn(_) | LType::DynTrait(_) | LType::Async(_) => true,
             LType::Struct(layout) => {
                 layout.drop_cell
                     || is_vec_type(ty)
-                    || handle_leaf(ty).is_some()
                     || layout
                         .fields
                         .iter()

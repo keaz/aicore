@@ -37,7 +37,27 @@ pub struct FrontendOutput {
     pub typecheck: TypecheckOutput,
     pub diagnostics: Vec<Diagnostic>,
     pub item_modules: Vec<Option<Vec<String>>>,
+    /// The source file of each module.
+    pub module_files: BTreeMap<String, String>,
+    /// The file of the items without a module.
+    pub file: String,
     pub timings: FrontendTimings,
+}
+
+impl FrontendOutput {
+    /// Finds the values of data types that get a second owner (`aic check
+    /// --report-shares`). The program must have no errors: the analysis relies
+    /// on resolved calls and checked types.
+    pub fn share_report(&mut self) -> Vec<ownership::ShareEntry> {
+        ownership::analyze_data(
+            &mut self.ir,
+            &self.typecheck,
+            &self.file,
+            Some(&self.item_modules),
+            Some(&self.module_files),
+        );
+        ownership::share_report(&self.ir)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -184,6 +204,8 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
             typecheck: TypecheckOutput::default(),
             diagnostics,
             item_modules: Vec::new(),
+            module_files: load.module_files,
+            file,
             timings,
         });
     };
@@ -309,6 +331,8 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
         typecheck,
         diagnostics,
         item_modules,
+        module_files: load.module_files,
+        file,
         timings,
     })
 }

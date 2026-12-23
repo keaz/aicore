@@ -212,6 +212,7 @@ check_pass=(
   "examples/core/discard_bindings.aic"
   "examples/core/constant_memory.aic"
   "examples/core/handle_ownership.aic"
+  "examples/core/ownership_shares.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
   "examples/core/explicit_type_arguments.aic"
   "examples/core/tuple_structs.aic"
@@ -306,6 +307,7 @@ fmt_roundtrip=(
   "examples/core/discard_bindings.aic"
   "examples/core/constant_memory.aic"
   "examples/core/handle_ownership.aic"
+  "examples/core/ownership_shares.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
   "examples/e7/typed_holes.aic"
   "examples/e1/syntax_showcase.aic"
@@ -515,6 +517,7 @@ run_pass=(
   "examples/core/discard_bindings.aic"
   "examples/core/constant_memory.aic"
   "examples/core/handle_ownership.aic"
+  "examples/core/ownership_shares.aic"
   "examples/core/heads_indexes_and_pub_fields.aic"
   "examples/core/explicit_type_arguments.aic"
   "examples/core/tuple_structs.aic"
@@ -730,6 +733,22 @@ expect_run_value() {
   if [[ "$got" != "$expected" ]]; then
     echo "unexpected output for $file: expected '$expected' got '$got'" >&2
     cat "$EXAMPLE_OUT" >&2 || true
+    exit 1
+  fi
+}
+
+# `aic check --report-shares` prints what the file next to the example has.
+expect_share_report() {
+  local file="$1"
+  local expected="${file%.aic}.report.txt"
+  if ! "${AIC[@]}" check --report-shares "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+    echo "expected check success but failed: $file" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  # The report has absolute paths.
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | sed 's|^[^ ].*/examples/|examples/|' | diff "$expected" - >&2; then
+    echo "unexpected share report for $file" >&2
     exit 1
   fi
 }
@@ -1007,6 +1026,7 @@ case "$MODE" in
       "${AIC[@]}" check "$f" >/dev/null
     done
     expect_relative_entry_paths check "check: ok"
+    expect_share_report "examples/core/ownership_shares.aic"
     for f in "${fmt_check_pass[@]}"; do
       "${AIC[@]}" fmt "$f" --check
     done
@@ -1180,6 +1200,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/core/discard_bindings.aic" "close 1"
     expect_run_value "examples/core/constant_memory.aic" "200000"
     expect_run_value "examples/core/handle_ownership.aic" "42"
+    expect_run_value "examples/core/ownership_shares.aic" "3"
     expect_run_value "examples/core/heads_indexes_and_pub_fields.aic" "42"
     expect_run_value "examples/core/explicit_type_arguments.aic" "42"
     expect_run_value "examples/core/tuple_structs.aic" "42"

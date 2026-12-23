@@ -37,6 +37,7 @@ Published patch authoring schema:
 ## Canonical schema mapping by live surface
 
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
+- `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -825,6 +826,20 @@ Check mode behavior:
   - `{"holes":[{"line":<line>,"inferred":"<type>","context":"..."}]}`
 
 `--json`, `--sarif`, and `--show-holes` are mutually exclusive for `aic check`.
+
+`aic check --report-shares` adds a report of the places where a value of a data type gets a second owner (see "Ownership of data" in `docs/reference/memory.md`). It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif` or `--show-holes` it is a usage error (exit code `2`).
+
+- Text: after the usual output, two lines for each share and a last line with their number (`shares: none`, `shares: 1 place`, `shares: 3 places`). A program with errors has no report: `shares: not computed, because the program has errors`.
+
+  ```text
+  check: ok
+  main.aic:6:22: 'base' gets a second owner here: 'vec.push' keeps it, and it is read again at 7:22
+      type Vec[Int]
+  shares: 1 place
+  ```
+
+- `--json`: one object with the fields of the daemon's `check` result and `shares`. Each share has `span`, `function`, `value`, `type`, `kept_by` (`kind`, `name`), `reason` (`read_again`, `element`, `closure`, `caller`, `drop`), `later_use` (a span or `null`) and `in_loop`. `shares` is `null` for a program with errors.
+- The report covers the modules of the program, not those of `std`, sorted by file and position. If the input is itself a module of `std`, the report covers that module.
 
 Diagnostic JSON versioning notes:
 

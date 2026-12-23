@@ -1,0 +1,40 @@
+// Borrow, take and share (ADR 0002). `aic check --report-shares` shows where a
+// value gets a second owner. Here that is one place.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct User {
+    name: String,
+    tags: Vec[String],
+}
+
+// Only reads `u`, so it borrows it.
+fn label(u: User) -> String {
+    f"{u.name} ({vec.vec_len(u.tags)})"
+}
+
+// Keeps `name` in the result, so it takes it.
+fn new_user(name: String) -> User {
+    User {name: name, tags: []}
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let ada = new_user("Ada");
+    // Borrowed twice.
+    println_str(label(ada));
+    println_str(label(ada));
+
+    // Taken: this is the last use of `ada.tags`.
+    let tags = vec.push(ada.tags, "admin");
+
+    // Shared: `vec.push` keeps `tags`, and the next line reads it again.
+    let more = vec.push(tags, "editor");
+    println_int(vec.vec_len(tags));
+
+    // Taken: the last use of `more`.
+    let all = vec.push(more, "author");
+    print_int(vec.vec_len(all));
+    0
+}
