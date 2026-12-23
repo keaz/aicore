@@ -45,6 +45,8 @@ reduced program (output):
 3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
 4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
 
+Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
+
 Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
 
 **When the language gets a new form** that moves, shares or borrows a value, add it to `Generator` in `memory_programs.py`. Such a change gives every seed another program, so check the errors in the table below again and choose another `FIRST_SEED` when one is no longer found.

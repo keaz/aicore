@@ -48,6 +48,12 @@ REFERENCE = ("--check-leaks", "--count-every-copy")
 CHECKED = ("--check-leaks",)
 ADDRESS = ("--asan",)
 
+# Clang itself stops at some large functions with AddressSanitizer and without
+# optimization ("Incomplete scavenging after 2nd pass"). Such a program is built
+# again with this flag. In a build without the sanitizer, this is a failure.
+CLANG_CRASH = b"error in backend"
+CLANG_RETRY_FLAG = "-O1"
+
 RECORD = re.compile(
     r'^.*(?:"code":"(?:memory_error|memory_leak|open_handle)_detected"|ERROR: AddressSanitizer).*$',
     re.MULTILINE,
@@ -88,6 +94,7 @@ class Runner:
     def __init__(self, aic: str, runs: list[tuple[str, ...]]):
         self.aic = aic
         self.runs = runs
+        self.retried: set[str] = set()
 
     def run(self, source: str, flags: tuple[str, ...]) -> Run:
         with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz.") as name:
@@ -96,10 +103,10 @@ class Runner:
             file.write_text(source, encoding="utf-8")
             env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}
             try:
-                result = examples.run_aic(
-                    self.aic, "run", str(file), *flags,
-                    scratch=scratch, timeout=TIMEOUT_SECONDS, env=env,
-                )
+                result = self.run_file(file, flags, env)
+                if flags == ADDRESS and CLANG_CRASH in result.stderr:
+                    self.retried.add(source)
+                    result = self.run_file(file, flags, env | {"AIC_CLANG_LAST_FLAG": CLANG_RETRY_FLAG})
             except subprocess.TimeoutExpired:
                 return Run(-1, {}, f"no result after {TIMEOUT_SECONDS} s")
         stdout = result.stdout.decode("utf-8", "replace")
@@ -112,6 +119,12 @@ class Runner:
             run.error = (errors or lines[-1:] or ["no output"])[0][:300]
             run.error += f" (exit code {run.code})"
         return run
+
+    def run_file(self, file: Path, flags: tuple[str, ...], env: dict[str, str]):
+        return examples.run_aic(
+            self.aic, "run", str(file), *flags,
+            scratch=file.parent, timeout=TIMEOUT_SECONDS, env=env,
+        )
 
     def judge(self, cases: list[Case], prelude: str = PRELUDE) -> Problem | None:
         """The first problem with a program of these cases."""
@@ -298,6 +311,8 @@ def main() -> int:
         f"memory-fuzz: {done} cases from seed {options.first_seed} in {seconds:.0f} s: "
         f"{len(failures)} of {-(-done // options.batch)} programs failed"
     )
+    if runner.retried:
+        print(f"memory-fuzz: clang stopped at {len(runner.retried)} programs, built with {CLANG_RETRY_FLAG}")
     for number, (cases, problem) in enumerate(failures):
         print(f"memory-fuzz: {explain(runner, cases, problem, options, number)}", file=sys.stderr)
     return 1 if failures else 0

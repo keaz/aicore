@@ -6,9 +6,11 @@
 #
 #   AIC_RUNTIME_CACHE   directory for the objects; the gate removes it
 #   AIC_REAL_CLANG      the compiler to use, `clang` by default
+#   AIC_CLANG_LAST_FLAG one more flag after all others, for example `-O1`
 set -u
 
 clang="${AIC_REAL_CLANG:-clang}"
+set -- "$@" ${AIC_CLANG_LAST_FLAG:+"$AIC_CLANG_LAST_FLAG"}
 runtime=""
 flags=() # for the object, without what differs from program to program
 paths=()
