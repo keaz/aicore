@@ -277,6 +277,10 @@ def run_command(
     artifact_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env.setdefault("AIC_SELFHOST_PARITY", "1")
+    # Under `make -j`, cargo would write a warning about the job server of make to
+    # stderr, which is part of the comparison.
+    for name in ("MAKEFLAGS", "MFLAGS", "CARGO_MAKEFLAGS"):
+        env.pop(name, None)
     process: subprocess.Popen[str] | None = None
     try:
         process = subprocess.Popen(
