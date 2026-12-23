@@ -28,15 +28,15 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 | 3.16 | Take values out of containers; release large buffers behind small views | MEM-T17, needs issue | S | 3.9 | no |
 | 3.17 | Production gate | MEM-T18, needs issue | M | all of the above, 4.7 | no |
 
-Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-how-they-are-addressed): 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.7 ([#483]), 3.17. 3.12 comes first after 3.8 because it fixes a crash in programs that are correct. 3.13 comes before 3.9 so that the largest change to code generation is made under the new gates.
+Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-how-they-are-addressed): 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.1 ([#481]), 4.7 ([#483]), 3.17. 3.12 comes first after 3.8 because it fixes a crash in programs that are correct. 3.13 comes before 3.9 so that the largest change to code generation is made under the new gates.
 
 From 2026-12-23 on, three sessions work at the same time, so the order above is split into three lanes. The lanes mostly change different files:
 
 - **Runtime, concurrency and test gates:** 3.12, 3.13, 4.9, 3.15.
 - **Analysis and code generation:** 3.9, 3.3, 3.4, 3.5, 3.14.
-- **Tools, diagnostics and library:** 3.10, 4.7, 3.16.
+- **Tools, diagnostics and library:** 3.10, 3.16, 4.1 ([#481]), 4.7 ([#483]).
 
-3.17 comes last. 4.9 and 3.16 wait for 3.9, and 4.7 waits for 3.12. 3.10 starts early, so that people and AI agents can see who takes a value before `Box` and references arrive. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
+3.17 comes last. 4.9 and 3.16 wait for 3.9. 4.7 waits for 3.12 and for 4.1, because a `Map` with any key type needs the traits `Eq` and `Hash`, which do not exist yet. 3.10 starts early, so that people and AI agents can see who takes a value before `Box` and references arrive. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
 
 3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
 
@@ -413,6 +413,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 - **Tasks:** dropping a `Task` lets it run to its end and then releases its result. Scopes keep their rule.
 - Tables grow as in 3.12. A constructor that fails for another reason returns an error (4.9).
 - **Cycles.** A lock can now contain itself, for example a `Mutex` in a struct that the same mutex stores. Such a cycle is never released. It is a leak and not a memory error; `--check-leaks` reports it by type, and `docs/reference/memory.md` describes it. An emptied queue breaks the usual case of a message that carries its own reply channel. Rule 12 of ADR 0002 gets this exception.
+- **Writing to a closed TLS peer** returns an error. Today it can end the program with `SIGPIPE` (exit code 141), because OpenSSL writes to the socket itself and does not suppress the signal.
 - [#495] then only adds states and closed constructors.
 
 **Files.** `src/ownership.rs`, `src/ownership/intrinsics.rs`, `src/codegen/generator_memory.rs`, `src/codegen/runtime/part03.c`, `part04.c`, `part05.c`, `std/concurrent.aic`, `std/net.aic`, `std/tls.aic`, `std/proc.aic`, `std/router.aic`, `docs/adr/0002-ownership-memory-model.md`, `docs/reference/memory.md`, `docs/io-concurrency-runtime.md`.
@@ -499,6 +500,7 @@ Channels and locks do not depend on this decision: counting their copies keeps e
 [#472]: https://github.com/keaz/aicore/issues/472
 [#473]: https://github.com/keaz/aicore/issues/473
 [#474]: https://github.com/keaz/aicore/issues/474
+[#481]: https://github.com/keaz/aicore/issues/481
 [#483]: https://github.com/keaz/aicore/issues/483
 [#484]: https://github.com/keaz/aicore/issues/484
 [#495]: https://github.com/keaz/aicore/issues/495
