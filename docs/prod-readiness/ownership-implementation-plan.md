@@ -477,6 +477,10 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Files.** `scripts/ci/`, `benchmarks/`, `Makefile`, `.github/workflows/`, `docs/reference/memory.md`, `docs/prod-readiness/language-production-roadmap.md`.
 
+**Status.** In progress, the parts that do not wait for 3.4, 3.5 and 3.15.
+
+- *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,520 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). Open: a handler that panics now and then waits for 3.5, tasks and scopes are not in the report of open objects before 3.15 ends, and nothing ran on Linux yet.
+
 **Codes.** None. **Size.** M.
 
 ## After the acceptance of ADR 0002

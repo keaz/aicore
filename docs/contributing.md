@@ -62,6 +62,7 @@ make init
 - `make examples-asan-check`
 - `make examples-tsan-check`
 - `make memory-fuzz`
+- `make memory-soak`
 
 `make examples-check` runs `aic check` on every `*.aic` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the

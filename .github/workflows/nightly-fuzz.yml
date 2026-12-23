@@ -130,3 +130,7 @@ jobs:
       - name: Thread tests with ThreadSanitizer
         if: always()
         run: make test-tsan
+
+      - name: HTTP server with 1,000,000 requests
+        if: always()
+        run: make memory-soak-nightly

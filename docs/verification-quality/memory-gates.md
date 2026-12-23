@@ -10,10 +10,12 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-asan-check` | every example, `--asan` | each read and write of a released block, also when the output is right; accesses outside of a block | leaks; a wrong value in memory that is still valid |
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
 | `make memory-fuzz` | 200 random programs with fixed seeds, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
+| `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
+| `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first four are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
+The first five are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
@@ -65,6 +67,27 @@ Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--
 
 A mistake that needs a rare combination can pass the 200 cases. The first long run, with 26,500 cases, found nine programs with a wrong borrow and one for which the compiler never ended. All other tests had passed.
 
+## Soak test
+
+`scripts/ci/memory-soak.py` starts `benchmarks/memory/soak_server.aic` and sends it requests from four clients. The server decodes orders from JSON, keeps two maps behind a mutex and a read-write lock, finds routes with `std.router`, and starts one to four tasks for each report, which send their results through a channel. Four worker threads get the connections through a channel. A client uses each connection for 50 requests.
+
+- **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
+- **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. The gate fails when the last value is more than 5% above the first one.
+- **Open objects.** The same requests go to a build with `--check-leaks`. The server ends after `POST /stop`, and the runtime reports every block and handle that is left. Tasks and scopes are not in this report before the end of step 3.15.
+- **Not covered:** a handler that panics. This needs step 3.5. `KINDS` in the script is the place for such a request.
+
+**The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,520 KiB. So a server in production can be some hundred KiB larger than its live blocks.
+
+**When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
+
+**What the gate can prove.** These errors were put into the server on purpose, and `make memory-soak` had to find them:
+
+| Error | Result |
+|---|---|
+| Each order adds one `Int` to a vector that is never emptied (4 bytes for each request on average) | +22% in the normal build |
+| The request that stops the server makes one lock that contains itself | `open_handle_detected` with one `Mutex` |
+| One of 40 requests adds one `Int` to such a vector (0.2 bytes for each request) | not found with 100,000 requests: +4.2% |
+
 ## Sanitizers
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
@@ -74,6 +97,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

@@ -1,0 +1,315 @@
+import std.concurrent;
+import std.http_server;
+import std.io;
+import std.json;
+import std.map;
+import std.net;
+import std.router;
+import std.string;
+import std.vec;
+
+// The server of the soak test, `scripts/ci/memory-soak.py`. Nothing in it closes
+// a connection, a channel or a lock by hand, except where it stops: each one
+// ends with its last owner. After `POST /stop` the server ends, so that
+// `--check-leaks` can look for objects that are still open.
+//
+// A thread for each of `WORKERS` serves one connection at a time, for any number
+// of requests. It gets the connections through a channel from `main`.
+
+const WORKERS: Int = 4;
+const MAX_REQUEST_BYTES: Int = 16384;
+const REQUEST_TIMEOUT_MS: Int = 60000;
+const ACCEPT_TIMEOUT_MS: Int = 100;
+// The server also ends after five minutes without a connection, so that it does
+// not stay when something killed the script.
+const IDLE_ROUNDS: Int = 3000;
+
+const ROUTE_ORDER: Int = 1;
+const ROUTE_CUSTOMER: Int = 2;
+const ROUTE_REPORT: Int = 3;
+const ROUTE_STOP: Int = 4;
+
+struct Item {
+    name: String,
+    count: Int,
+    price: Int,
+}
+
+struct Order {
+    id: Int,
+    customer: String,
+    first: Item,
+    second: Option[Item],
+}
+
+struct Receipt {
+    order: Int,
+    customer: String,
+    names: String,
+    total: Int,
+}
+
+struct Account {
+    customer: String,
+    orders: Int,
+    spent: Int,
+}
+
+struct Part {
+    number: Int,
+    label: String,
+    values: Vec[Int],
+}
+
+// What all requests share. A copy has the same locks and the same channels.
+struct Shop {
+    spent: Mutex[Map[String, Int]],
+    orders: RwLock[Map[String, Int]],
+    log: Sender[String],
+    stop: Sender[Int],
+}
+
+enum Failure {
+    BadRequest(String),
+    NotFound,
+    Unavailable,
+}
+
+fn bad_json(err: JsonError) -> Failure {
+    BadRequest("not a valid order")
+}
+
+fn add_to(table: Map[String, Int], key: String, number: Int) -> Map[String, Int] {
+    let before = map.get(table, key).unwrap_or(0);
+    map.insert(table, key, before + number)
+}
+
+// The guards give the locks back at the end of the function.
+fn count_order(shop: Shop, customer: String, total: Int) -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut spent = lock(shop.spent)?;
+    spent.value = add_to(spent.value, customer, total);
+    let mut orders = write_lock(shop.orders)?;
+    orders.value = add_to(orders.value, customer, 1);
+    Ok(true)
+}
+
+// Reads the order, changes both tables and returns the receipt.
+fn take_order(shop: Shop, request: Request) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let marker: Option[Order] = None();
+    let order = json.decode_with(json.parse(request.body).map_err(bad_json)?, marker).map_err(bad_json)?;
+    let mut items = [order.first];
+    if let Some(item) = order.second {
+        items = vec.push(items, item);
+    };
+    let mut total = 0;
+    let mut names: Vec[String] = [];
+    for item in items {
+        if item.count < 1 {
+            return Err(BadRequest(f"order {order.id} has no {item.name}"));
+        };
+        total = total + item.count * item.price;
+        names = vec.push(names, item.name);
+    };
+    let Ok(_) = count_order(shop, order.customer, total) else { return Err(Unavailable()); };
+    json.encode(Receipt {
+        order: order.id,
+        customer: order.customer,
+        names: string.join(names, "+"),
+        total: total,
+    }).map_err(bad_json)
+}
+
+fn show_customer(shop: Shop, params: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let Some(name) = map.get(params, "name") else { return Err(NotFound()); };
+    let Ok(orders) = read_lock(shop.orders) else { return Err(Unavailable()); };
+    let Some(count) = map.get(orders, name) else { return Err(NotFound()); };
+    let Ok(spent) = lock(shop.spent) else { return Err(Unavailable()); };
+    let account = Account {
+        customer: name,
+        orders: count,
+        spent: map.get(spent.value, name).unwrap_or(0),
+    };
+    json.encode(account).map_err(bad_json)
+}
+
+fn work_on_part(number: Int, size: Int, out: Sender[Part]) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut values: Vec[Int] = [];
+    for i in 0..size {
+        values = vec.push(values, number * i);
+    };
+    match send(out, Part { number: number, label: f"part {number}", values: values }) {
+        Ok(_) => size,
+        Err(_) => 0,
+    }
+}
+
+// One task for each part. They send their parts through a channel with room for
+// one, so most of them wait. The loop ends when the last task drops its sender.
+fn report(params: Map[String, String], query: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let Ok(parts) = string.parse_int(map.get(params, "parts").unwrap_or("")) else { return Err(Unavailable()); };
+    let Ok(size) = string.parse_int(map.get(query, "size").unwrap_or("10")) else { return Err(Unavailable()); };
+    if parts < 1 || parts > 8 || size < 0 || size > 1000 {
+        return Err(BadRequest("parts or size out of range"));
+    };
+    let mut tasks: Vec[Task[Int]] = [];
+    let input = {
+        let Ok(ends) = try_buffered_channel::[Part](1) else { return Err(Unavailable()); };
+        let (out, input) = ends;
+        for number in 0..parts {
+            let Ok(task) = try_spawn(|| -> Int { work_on_part(number, size, out) }) else { return Err(Unavailable()); };
+            tasks = vec.push(tasks, task);
+        };
+        input
+    };
+    let mut result = json.object_empty();
+    loop {
+        match recv(input) {
+            Ok(part) => {
+                let mut sum = 0;
+                for value in part.values {
+                    sum = sum + value;
+                };
+                result = json.object_set(result, part.label, json.encode_int(sum)).map_err(bad_json)?;
+            },
+            Err(_) => { break; },
+        };
+    };
+    let mut done = 0;
+    for task in tasks {
+        let Ok(count) = join_value(task) else { return Err(Unavailable()); };
+        done = done + count;
+    };
+    json.object_set(result, "values", json.encode_int(done)).map_err(bad_json)
+}
+
+fn answer(shop: Shop, routes: Router, request: Request) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let Ok(found) = match_route(routes, request.method, request.path) else { return Err(Unavailable()); };
+    let Some(route) = found else { return Err(NotFound()); };
+    let Ok(_) = send(shop.log, f"route {route.route_id}") else { return Err(Unavailable()); };
+    if route.route_id == ROUTE_ORDER {
+        take_order(shop, request)
+    } else if route.route_id == ROUTE_CUSTOMER {
+        show_customer(shop, route.params)
+    } else if route.route_id == ROUTE_REPORT {
+        report(route.params, request.query)
+    } else {
+        let Ok(_) = send(shop.stop, 1) else { return Err(Unavailable()); };
+        Ok(json.encode_string("stopping"))
+    }
+}
+
+fn respond(result: Result[JsonValue, Failure]) -> ResponseView {
+    match result {
+        Ok(value) => match json.stringify(value) {
+            Ok(text) => json_response(200, text),
+            Err(_) => error_response(500, "no text"),
+        },
+        Err(BadRequest(reason)) => error_response(400, reason),
+        Err(NotFound) => error_response(404, "not found"),
+        Err(Unavailable) => error_response(503, "unavailable"),
+    }
+}
+
+fn make_routes() -> Result[Router, RouterError] {
+    let routes = new_router()?;
+    add_route(routes, "POST", "/orders", ROUTE_ORDER)?;
+    add_route(routes, "GET", "/customers/:name", ROUTE_CUSTOMER)?;
+    add_route(routes, "GET", "/reports/:parts", ROUTE_REPORT)?;
+    add_route(routes, "POST", "/stop", ROUTE_STOP)?;
+    Ok(routes)
+}
+
+// Serves the requests of one connection until the client closes it. Returns
+// how many it answered.
+fn serve(shop: Shop, routes: Router, connection: TcpStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let mut answered = 0;
+    loop {
+        let Ok(request) = read_request(connection, MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS) else { break; };
+        let response = respond(answer(shop, routes, request));
+        match write_response(connection, response) {
+            Ok(_) => { answered = answered + 1; },
+            Err(_) => { break; },
+        };
+    };
+    answered
+}
+
+fn work(shop: Shop, connections: Receiver[TcpStream]) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let Ok(routes) = make_routes() else { return 0; };
+    let mut answered = 0;
+    loop {
+        match recv(connections) {
+            Ok(connection) => { answered = answered + serve(shop, routes, connection); },
+            Err(_) => { break; },
+        };
+    };
+    answered
+}
+
+// Counts the messages until the last sender is gone.
+fn keep_log(messages: Receiver[String]) -> Map[String, Int] effects { concurrency } capabilities { concurrency } {
+    let mut counts: Map[String, Int] = map.new_map();
+    loop {
+        match recv(messages) {
+            Ok(message) => { counts = add_to(counts, message, 1); },
+            Err(_) => { break; },
+        };
+    };
+    counts
+}
+
+fn accept_until_stopped(listener: TcpListener, connections: Sender[TcpStream], stop: Receiver[Int]) -> () effects { net, concurrency } capabilities { net, concurrency } {
+    let mut idle = 0;
+    while idle < IDLE_ROUNDS {
+        match accept(listener, ACCEPT_TIMEOUT_MS) {
+            Ok(connection) => match send(connections, connection) {
+                Ok(_) => { idle = 0; },
+                Err(_) => { break; },
+            },
+            Err(_) => match try_recv(stop) {
+                Ok(_) => { break; },
+                Err(_) => { idle = idle + 1; },
+            },
+        };
+    };
+}
+
+fn run(listener: TcpListener) -> Result[Map[String, Int], ConcurrencyError] effects { net, concurrency } capabilities { net, concurrency } {
+    let (log, messages) = try_buffered_channel::[String](64)?;
+    let logger = try_spawn(|| -> Map[String, Int] { keep_log(messages) })?;
+    let mut workers: Vec[Task[Int]] = [];
+    {
+        let (stop, stopped) = try_buffered_channel::[Int](1)?;
+        let nothing: Map[String, Int] = map.new_map();
+        let no_orders: Map[String, Int] = map.new_map();
+        let shop = Shop {
+            spent: try_new_mutex(nothing)?,
+            orders: try_new_rwlock(no_orders)?,
+            log: log,
+            stop: stop,
+        };
+        let (out, connections) = try_buffered_channel::[TcpStream](16)?;
+        for i in 0..WORKERS {
+            workers = vec.push(workers, try_spawn(|| -> Int { work(shop, connections) })?);
+        };
+        accept_until_stopped(listener, out, stopped);
+    };
+    let mut answered = 0;
+    for worker in workers {
+        answered = answered + join_value(worker)?;
+    };
+    Ok(map.insert(join_value(logger)?, "answered", answered))
+}
+
+// Prints the address first, and at the end how many requests each route had.
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let Ok(listener) = listen("127.0.0.1:0") else { return 2; };
+    let Ok(address) = tcp_local_addr(listener) else { return 2; };
+    println_str(address);
+    flush_stdout();
+    let Ok(counts) = run(listener) else { return 3; };
+    for entry in map.entries(counts) {
+        println_str(f"{entry.key} {entry.value}");
+    };
+    0
+}

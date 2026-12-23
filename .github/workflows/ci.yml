@@ -127,6 +127,9 @@ jobs:
       - name: Memory fuzz
         run: make memory-fuzz
 
+      - name: Memory soak
+        run: make memory-soak
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 
