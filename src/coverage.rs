@@ -182,7 +182,9 @@ fn error_count_for_file(path: &Path, diagnostics: &[Diagnostic]) -> usize {
         .iter()
         .filter(|diag| matches!(diag.severity, Severity::Error))
         .filter(|diag| {
-            diag.spans.iter().any(|span| {
+            // The first span is the error; the others can point into the file
+            // of a function that is called.
+            diag.spans.first().is_some_and(|span| {
                 span_matches_file(&span.file, path, &file_display, file_canonical.as_deref())
             })
         })

@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::ast::BinOp;
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
 use crate::std_policy::find_deprecated_api;
 
@@ -70,6 +71,9 @@ struct DocItem {
     source_path: Option<String>,
     source_line: Option<usize>,
     deprecated: Option<DocDeprecated>,
+    /// What a function does with each parameter that is not plain.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parameters: Vec<ParameterMode>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,6 +105,7 @@ pub fn generate_docs(
         type_map.insert(ty.id, ty.repr.clone());
     }
     let source_meta = collect_source_doc_meta(input_path)?;
+    let mut parameter_modes = front.parameter_modes().unwrap_or_default();
 
     let mut modules = BTreeMap::<String, Vec<DocItem>>::new();
 
@@ -156,6 +161,7 @@ pub fn generate_docs(
                         Some(meta.source_line)
                     },
                     deprecated,
+                    parameters: parameter_modes.remove(&func.symbol).unwrap_or_default(),
                 }
             }
             ir::Item::Struct(strukt) => build_non_function_doc_item(
@@ -310,6 +316,13 @@ fn render_markdown(index: &DocIndex) -> String {
                     out.push_str(&format!("- Returns: `{}`\n", ret));
                 }
             }
+            for param in &item.parameters {
+                out.push_str(&format!(
+                    "- Parameter `{}` {}\n",
+                    param.name,
+                    param.describe()
+                ));
+            }
             if !item.effects.is_empty() {
                 out.push_str(&format!("- Effects: `{}`\n", item.effects.join(", ")));
             }
@@ -378,6 +391,7 @@ fn build_non_function_doc_item(
             Some(meta.source_line)
         },
         deprecated: None,
+        parameters: Vec::new(),
     }
 }
 
@@ -669,6 +683,13 @@ fn render_html(index: &DocIndex) -> String {
                         escape_html(ret)
                     ));
                 }
+            }
+            for param in &item.parameters {
+                out.push_str(&format!(
+                    "<p>Parameter <code>{}</code> {}</p>",
+                    escape_html(&param.name),
+                    escape_html(&param.describe())
+                ));
             }
             if !item.effects.is_empty() {
                 out.push_str(&format!(

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "symbols": [
     {
       "module": "std.args",
@@ -69,27 +69,42 @@
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "flag_text(a: ParsedArgs, name: String, kind: FlagKind, kind_name: String) -> Result[String, ArgsError]"
+      "signature": "flag_text(a: ParsedArgs, name: String, kind: FlagKind, kind_name: String) -> Result[String, ArgsError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError]"
+      "signature": "get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError]"
+      "signature": "get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "get_positional(a: ParsedArgs, name: String) -> Result[String, ArgsError]"
+      "signature": "get_positional(a: ParsedArgs, name: String) -> Result[String, ArgsError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "get_string(a: ParsedArgs, name: String) -> Result[String, ArgsError]"
+      "signature": "get_string(a: ParsedArgs, name: String) -> Result[String, ArgsError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
@@ -114,7 +129,10 @@
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "is_given(a: ParsedArgs, name: String) -> Bool"
+      "signature": "is_given(a: ParsedArgs, name: String) -> Bool",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
@@ -164,7 +182,10 @@
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "rest_values(a: ParsedArgs) -> Vec[String]"
+      "signature": "rest_values(a: ParsedArgs) -> Vec[String]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.args",
@@ -234,7 +255,10 @@
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_close_intrinsic(buf: ByteBuffer) -> Result[Bool, BufferError]"
+      "signature": "aic_buffer_close_intrinsic(buf: ByteBuffer) -> Result[Bool, BufferError]",
+      "modes": {
+        "buf": "takes"
+      }
     },
     {
       "module": "std.buffer",
@@ -254,477 +278,762 @@
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u16_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u16_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u16_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u16_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u32_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u32_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u32_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u32_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u64_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u64_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_patch_u64_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_patch_u64_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_position_intrinsic(buf: ByteBuffer) -> Int"
+      "signature": "aic_buffer_position_intrinsic(buf: ByteBuffer) -> Int",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_bytes_intrinsic(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError]"
+      "signature": "aic_buffer_read_bytes_intrinsic(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_cstring_intrinsic(buf: ByteBuffer) -> Result[String, BufferError]"
+      "signature": "aic_buffer_read_cstring_intrinsic(buf: ByteBuffer) -> Result[String, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i16_be_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError]"
+      "signature": "aic_buffer_read_i16_be_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i16_le_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError]"
+      "signature": "aic_buffer_read_i16_le_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i32_be_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError]"
+      "signature": "aic_buffer_read_i32_be_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i32_le_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError]"
+      "signature": "aic_buffer_read_i32_le_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i64_be_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError]"
+      "signature": "aic_buffer_read_i64_be_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_i64_le_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError]"
+      "signature": "aic_buffer_read_i64_le_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_length_prefixed_intrinsic(buf: ByteBuffer) -> Result[Bytes, BufferError]"
+      "signature": "aic_buffer_read_length_prefixed_intrinsic(buf: ByteBuffer) -> Result[Bytes, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u16_be_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError]"
+      "signature": "aic_buffer_read_u16_be_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u16_le_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError]"
+      "signature": "aic_buffer_read_u16_le_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u32_be_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError]"
+      "signature": "aic_buffer_read_u32_be_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u32_le_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError]"
+      "signature": "aic_buffer_read_u32_le_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u64_be_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError]"
+      "signature": "aic_buffer_read_u64_be_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u64_le_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError]"
+      "signature": "aic_buffer_read_u64_le_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_read_u8_intrinsic(buf: ByteBuffer) -> Result[UInt8, BufferError]"
+      "signature": "aic_buffer_read_u8_intrinsic(buf: ByteBuffer) -> Result[UInt8, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_remaining_intrinsic(buf: ByteBuffer) -> Int"
+      "signature": "aic_buffer_remaining_intrinsic(buf: ByteBuffer) -> Int",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_reset_intrinsic(buf: ByteBuffer) -> ()"
+      "signature": "aic_buffer_reset_intrinsic(buf: ByteBuffer) -> ()",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_seek_intrinsic(buf: ByteBuffer, position: Int) -> Result[(), BufferError]"
+      "signature": "aic_buffer_seek_intrinsic(buf: ByteBuffer, position: Int) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_to_bytes_intrinsic(buf: ByteBuffer) -> Bytes"
+      "signature": "aic_buffer_to_bytes_intrinsic(buf: ByteBuffer) -> Bytes",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_bytes_intrinsic(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_bytes_intrinsic(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_cstring_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_cstring_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i16_be_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i16_be_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i16_le_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i16_le_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i32_be_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i32_be_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i32_le_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i32_le_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i64_be_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i64_be_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_i64_le_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_i64_le_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_string_prefixed_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_string_prefixed_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u16_be_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u16_be_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u16_le_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u16_le_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u32_be_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u32_be_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u32_le_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u32_le_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u64_be_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u64_be_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u64_le_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u64_le_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "aic_buffer_write_u8_intrinsic(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError]"
+      "signature": "aic_buffer_write_u8_intrinsic(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_close(buf: ByteBuffer) -> Result[Bool, BufferError]"
+      "signature": "buf_close(buf: ByteBuffer) -> Result[Bool, BufferError]",
+      "modes": {
+        "buf": "takes"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u16_be(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]"
+      "signature": "buf_patch_u16_be(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u16_le(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]"
+      "signature": "buf_patch_u16_le(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u32_be(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]"
+      "signature": "buf_patch_u32_be(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u32_le(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]"
+      "signature": "buf_patch_u32_le(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u64_be(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]"
+      "signature": "buf_patch_u64_be(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_patch_u64_le(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]"
+      "signature": "buf_patch_u64_le(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError]"
+      "signature": "buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_position(buf: ByteBuffer) -> Int"
+      "signature": "buf_position(buf: ByteBuffer) -> Int",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_position_u32(buf: ByteBuffer) -> Result[BufferOffsetU32, BufferError]"
+      "signature": "buf_position_u32(buf: ByteBuffer) -> Result[BufferOffsetU32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_bytes(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError]"
+      "signature": "buf_read_bytes(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_bytes_u32(buf: ByteBuffer, count: BufferCountU32) -> Result[Bytes, BufferError]"
+      "signature": "buf_read_bytes_u32(buf: ByteBuffer, count: BufferCountU32) -> Result[Bytes, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_cstring(buf: ByteBuffer) -> Result[String, BufferError]"
+      "signature": "buf_read_cstring(buf: ByteBuffer) -> Result[String, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i16_be(buf: ByteBuffer) -> Result[Int16, BufferError]"
+      "signature": "buf_read_i16_be(buf: ByteBuffer) -> Result[Int16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i16_le(buf: ByteBuffer) -> Result[Int16, BufferError]"
+      "signature": "buf_read_i16_le(buf: ByteBuffer) -> Result[Int16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i32_be(buf: ByteBuffer) -> Result[Int32, BufferError]"
+      "signature": "buf_read_i32_be(buf: ByteBuffer) -> Result[Int32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i32_le(buf: ByteBuffer) -> Result[Int32, BufferError]"
+      "signature": "buf_read_i32_le(buf: ByteBuffer) -> Result[Int32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i64_be(buf: ByteBuffer) -> Result[Int64, BufferError]"
+      "signature": "buf_read_i64_be(buf: ByteBuffer) -> Result[Int64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_i64_le(buf: ByteBuffer) -> Result[Int64, BufferError]"
+      "signature": "buf_read_i64_le(buf: ByteBuffer) -> Result[Int64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_length_prefixed(buf: ByteBuffer) -> Result[Bytes, BufferError]"
+      "signature": "buf_read_length_prefixed(buf: ByteBuffer) -> Result[Bytes, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u16_be(buf: ByteBuffer) -> Result[UInt16, BufferError]"
+      "signature": "buf_read_u16_be(buf: ByteBuffer) -> Result[UInt16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u16_le(buf: ByteBuffer) -> Result[UInt16, BufferError]"
+      "signature": "buf_read_u16_le(buf: ByteBuffer) -> Result[UInt16, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u32_be(buf: ByteBuffer) -> Result[UInt32, BufferError]"
+      "signature": "buf_read_u32_be(buf: ByteBuffer) -> Result[UInt32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u32_le(buf: ByteBuffer) -> Result[UInt32, BufferError]"
+      "signature": "buf_read_u32_le(buf: ByteBuffer) -> Result[UInt32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u64_be(buf: ByteBuffer) -> Result[UInt64, BufferError]"
+      "signature": "buf_read_u64_be(buf: ByteBuffer) -> Result[UInt64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u64_le(buf: ByteBuffer) -> Result[UInt64, BufferError]"
+      "signature": "buf_read_u64_le(buf: ByteBuffer) -> Result[UInt64, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_read_u8(buf: ByteBuffer) -> Result[UInt8, BufferError]"
+      "signature": "buf_read_u8(buf: ByteBuffer) -> Result[UInt8, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_remaining(buf: ByteBuffer) -> Int"
+      "signature": "buf_remaining(buf: ByteBuffer) -> Int",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_remaining_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError]"
+      "signature": "buf_remaining_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_reset(buf: ByteBuffer) -> ()"
+      "signature": "buf_reset(buf: ByteBuffer) -> ()",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_seek(buf: ByteBuffer, position: Int) -> Result[(), BufferError]"
+      "signature": "buf_seek(buf: ByteBuffer, position: Int) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_seek_u32(buf: ByteBuffer, position: BufferOffsetU32) -> Result[(), BufferError]"
+      "signature": "buf_seek_u32(buf: ByteBuffer, position: BufferOffsetU32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_size(buf: ByteBuffer) -> Int"
+      "signature": "buf_size(buf: ByteBuffer) -> Int",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_size_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError]"
+      "signature": "buf_size_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, BufferError]"
+      "signature": "buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_slice_u32(buf: ByteBuffer, start: BufferOffsetU32, length: BufferCountU32) -> Result[ByteBuffer, BufferError]"
+      "signature": "buf_slice_u32(buf: ByteBuffer, start: BufferOffsetU32, length: BufferCountU32) -> Result[ByteBuffer, BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_bytes(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError]"
+      "signature": "buf_write_bytes(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_cstring(buf: ByteBuffer, s: String) -> Result[(), BufferError]"
+      "signature": "buf_write_cstring(buf: ByteBuffer, s: String) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i16_be(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]"
+      "signature": "buf_write_i16_be(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i16_le(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]"
+      "signature": "buf_write_i16_le(buf: ByteBuffer, value: Int16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i32_be(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]"
+      "signature": "buf_write_i32_be(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i32_le(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]"
+      "signature": "buf_write_i32_le(buf: ByteBuffer, value: Int32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i64_be(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]"
+      "signature": "buf_write_i64_be(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_i64_le(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]"
+      "signature": "buf_write_i64_le(buf: ByteBuffer, value: Int64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_string_prefixed(buf: ByteBuffer, s: String) -> Result[(), BufferError]"
+      "signature": "buf_write_string_prefixed(buf: ByteBuffer, s: String) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u16_be(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]"
+      "signature": "buf_write_u16_be(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u16_le(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]"
+      "signature": "buf_write_u16_le(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u32_be(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]"
+      "signature": "buf_write_u32_be(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u32_le(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]"
+      "signature": "buf_write_u32_le(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u64_be(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]"
+      "signature": "buf_write_u64_be(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u64_le(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]"
+      "signature": "buf_write_u64_le(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buf_write_u8(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError]"
+      "signature": "buf_write_u8(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError]",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
@@ -744,7 +1053,10 @@
     {
       "module": "std.buffer",
       "kind": "fn",
-      "signature": "buffer_to_bytes(buf: ByteBuffer) -> Bytes"
+      "signature": "buffer_to_bytes(buf: ByteBuffer) -> Bytes",
+      "modes": {
+        "buf": "borrows"
+      }
     },
     {
       "module": "std.buffer",
@@ -1049,7 +1361,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_arc_get_value_intrinsic[T](handle: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_arc_get_value_intrinsic[T](handle: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1059,7 +1374,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_arc_new_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_arc_new_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "payload": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1139,12 +1457,18 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_detach_intrinsic[T](handle: T) -> Int effects { concurrency }"
+      "signature": "aic_conc_detach_intrinsic[T](handle: T) -> Int effects { concurrency }",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1164,7 +1488,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_mutex_close_intrinsic(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_mutex_close_intrinsic(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1174,17 +1501,26 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_mutex_lock_intrinsic(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_mutex_lock_intrinsic(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_mutex_unlock_intrinsic(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_mutex_unlock_intrinsic(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_own_handle_intrinsic[T](handle: T) -> T"
+      "signature": "aic_conc_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1199,7 +1535,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "payload": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1209,7 +1548,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_payload_take_value_intrinsic[T](payload_id: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_payload_take_value_intrinsic[T](payload_id: Int, marker: Option[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1219,12 +1561,18 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_recv_int_intrinsic(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_recv_int_intrinsic(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_rwlock_close_intrinsic(rwlock: IntRwLock) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_rwlock_close_intrinsic(rwlock: IntRwLock) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "rwlock": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1234,17 +1582,26 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_rwlock_read_intrinsic(rwlock: IntRwLock, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_rwlock_read_intrinsic(rwlock: IntRwLock, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "rwlock": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_rwlock_write_lock_intrinsic(rwlock: IntRwLock, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_rwlock_write_lock_intrinsic(rwlock: IntRwLock, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "rwlock": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_rwlock_write_unlock_intrinsic(rwlock: IntRwLock, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_rwlock_write_unlock_intrinsic(rwlock: IntRwLock, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "rwlock": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1279,12 +1636,19 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_select_recv_int_intrinsic(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }"
+      "signature": "aic_conc_select_recv_int_intrinsic(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch1": "borrows",
+        "ch2": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_send_int_intrinsic(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_send_int_intrinsic(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1319,47 +1683,74 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_tl_set_intrinsic[T](handle: Int, value: T) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_tl_set_intrinsic[T](handle: Int, value: T) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_try_recv_int_intrinsic(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }"
+      "signature": "aic_conc_try_recv_int_intrinsic(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_try_send_int_intrinsic(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }"
+      "signature": "aic_conc_try_send_int_intrinsic(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }"
+      "signature": "arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]"
+      "signature": "arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_new[T](value: T) -> Arc[T] effects { concurrency }"
+      "signature": "arc_new[T](value: T) -> Arc[T] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_strong_count[T](a: Arc[T]) -> Int effects { concurrency }"
+      "signature": "arc_strong_count[T](a: Arc[T]) -> Int effects { concurrency }",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, ConcurrencyError] effects { concurrency }"
+      "signature": "arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "a": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1494,12 +1885,18 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1604,12 +2001,19 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]"
+      "signature": "guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]",
+      "modes": {
+        "g": "borrows",
+        "value": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "guard_value[T](g: MutexGuard[T]) -> T"
+      "signature": "guard_value[T](g: MutexGuard[T]) -> T",
+      "modes": {
+        "g": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1629,7 +2033,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "json_encode_payload[T](value: T) -> Result[String, ChannelError]"
+      "signature": "json_encode_payload[T](value: T) -> Result[String, ChannelError]",
+      "modes": {
+        "value": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1644,7 +2051,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1674,17 +2084,26 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "new_mutex[T](value: T) -> Mutex[T] effects { concurrency }"
+      "signature": "new_mutex[T](value: T) -> Mutex[T] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "new_rwlock[T](value: T) -> RwLock[T] effects { concurrency }"
+      "signature": "new_rwlock[T](value: T) -> RwLock[T] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "none_from_arc[T](hint: Arc[T]) -> Option[T]"
+      "signature": "none_from_arc[T](hint: Arc[T]) -> Option[T]",
+      "modes": {
+        "hint": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1734,7 +2153,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1809,12 +2231,20 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }"
+      "signature": "select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch1": "borrows",
+        "ch2": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "select_recv_int_u32(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency }"
+      "signature": "select_recv_int_u32(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch1": "borrows",
+        "ch2": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1824,7 +2254,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }"
+      "signature": "send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1839,7 +2272,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1869,17 +2305,26 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }"
+      "signature": "store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency }"
+      "signature": "store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "store_payload_for_channel_u32[T](value: T) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }"
+      "signature": "store_payload_for_channel_u32[T](value: T) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1944,7 +2389,10 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }"
+      "signature": "tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1969,12 +2417,18 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_recv_int(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }"
+      "signature": "try_recv_int(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }"
+      "signature": "try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -1989,17 +2443,26 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }"
+      "signature": "try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }",
+      "modes": {
+        "ch": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }"
+      "signature": "unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }",
+      "modes": {
+        "g": "takes"
+      }
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "unlock_int(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+      "signature": "unlock_int(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "mutex": "borrows"
+      }
     },
     {
       "module": "std.concurrent",
@@ -2149,7 +2612,10 @@
     {
       "module": "std.config",
       "kind": "fn",
-      "signature": "get_or_default(config: Map[String, String], key: String, fallback: String) -> String"
+      "signature": "get_or_default(config: Map[String, String], key: String, fallback: String) -> String",
+      "modes": {
+        "config": "borrows"
+      }
     },
     {
       "module": "std.config",
@@ -2174,7 +2640,10 @@
     {
       "module": "std.config",
       "kind": "fn",
-      "signature": "require(config: Map[String, String], key: String) -> Result[String, ConfigError]"
+      "signature": "require(config: Map[String, String], key: String) -> Result[String, ConfigError]",
+      "modes": {
+        "config": "borrows"
+      }
     },
     {
       "module": "std.crypto",
@@ -2309,17 +2778,27 @@
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "deque_len[T](d: Deque[T]) -> Int"
+      "signature": "deque_len[T](d: Deque[T]) -> Int",
+      "modes": {
+        "d": "borrows"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "dequeue[T](q: Queue[T]) -> Tuple[Option[T], Queue[T]]"
+      "signature": "dequeue[T](q: Queue[T]) -> Tuple[Option[T], Queue[T]]",
+      "modes": {
+        "q": "takes"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "enqueue[T](q: Queue[T], value: T) -> Queue[T]"
+      "signature": "enqueue[T](q: Queue[T], value: T) -> Queue[T]",
+      "modes": {
+        "q": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.deque",
@@ -2334,27 +2813,44 @@
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "pop_back[T](d: Deque[T]) -> Tuple[Option[T], Deque[T]]"
+      "signature": "pop_back[T](d: Deque[T]) -> Tuple[Option[T], Deque[T]]",
+      "modes": {
+        "d": "takes"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "pop_front[T](d: Deque[T]) -> Tuple[Option[T], Deque[T]]"
+      "signature": "pop_front[T](d: Deque[T]) -> Tuple[Option[T], Deque[T]]",
+      "modes": {
+        "d": "takes"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "push_back[T](d: Deque[T], value: T) -> Deque[T]"
+      "signature": "push_back[T](d: Deque[T], value: T) -> Deque[T]",
+      "modes": {
+        "d": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "push_front[T](d: Deque[T], value: T) -> Deque[T]"
+      "signature": "push_front[T](d: Deque[T], value: T) -> Deque[T]",
+      "modes": {
+        "d": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.deque",
       "kind": "fn",
-      "signature": "queue_len[T](q: Queue[T]) -> Int"
+      "signature": "queue_len[T](q: Queue[T]) -> Int",
+      "modes": {
+        "q": "borrows"
+      }
     },
     {
       "module": "std.deque",
@@ -2539,37 +3035,58 @@
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "error_chain[E](ctx: ErrorContext[E]) -> String"
+      "signature": "error_chain[E](ctx: ErrorContext[E]) -> String",
+      "modes": {
+        "ctx": "borrows"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "error_value[E](ctx: ErrorContext[E]) -> E"
+      "signature": "error_value[E](ctx: ErrorContext[E]) -> E",
+      "modes": {
+        "ctx": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "new_error_context[E](error: E, context: String) -> ErrorContext[E]"
+      "signature": "new_error_context[E](error: E, context: String) -> ErrorContext[E]",
+      "modes": {
+        "error": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "with_cause[E](error: E, context: String, cause: String) -> ErrorContext[E]"
+      "signature": "with_cause[E](error: E, context: String, cause: String) -> ErrorContext[E]",
+      "modes": {
+        "error": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "with_cause_context[E](ctx: ErrorContext[E], cause: String) -> ErrorContext[E]"
+      "signature": "with_cause_context[E](ctx: ErrorContext[E], cause: String) -> ErrorContext[E]",
+      "modes": {
+        "ctx": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "with_context[E](ctx: ErrorContext[E], context: String) -> ErrorContext[E]"
+      "signature": "with_context[E](ctx: ErrorContext[E], context: String) -> ErrorContext[E]",
+      "modes": {
+        "ctx": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
       "kind": "fn",
-      "signature": "with_context_error[E](error: E, context: String) -> ErrorContext[E]"
+      "signature": "with_context_error[E](error: E, context: String) -> ErrorContext[E]",
+      "modes": {
+        "error": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.error_context",
@@ -2629,17 +3146,26 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "aic_fs_file_close_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }"
+      "signature": "aic_fs_file_close_intrinsic(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "takes"
+      }
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs }"
+      "signature": "aic_fs_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "aic_fs_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "aic_fs_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.fs",
@@ -2909,17 +3435,26 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }"
+      "signature": "file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "takes"
+      }
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }"
+      "signature": "file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.fs",
@@ -3304,7 +3839,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "aic_http_server_async_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net }"
+      "signature": "aic_http_server_async_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "response": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3314,7 +3852,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "aic_http_server_header_intrinsic(resp: Response, name: String) -> Option[String]"
+      "signature": "aic_http_server_header_intrinsic(resp: Response, name: String) -> Option[String]",
+      "modes": {
+        "resp": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3339,7 +3880,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "aic_http_server_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net }"
+      "signature": "aic_http_server_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "response": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3374,12 +3918,18 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "async_write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }"
+      "signature": "async_write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "response": "borrows"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "begin_streaming_response(conn: Int, status: UInt16, headers: Map[String, String], content_length: Int, timeout_ms: Int) -> Result[ResponseBodyWriter, ServerError] effects { net }"
+      "signature": "begin_streaming_response(conn: Int, status: UInt16, headers: Map[String, String], content_length: Int, timeout_ms: Int) -> Result[ResponseBodyWriter, ServerError] effects { net }",
+      "modes": {
+        "headers": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3399,12 +3949,18 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "header(resp: ResponseView, name: String) -> Option[String]"
+      "signature": "header(resp: ResponseView, name: String) -> Option[String]",
+      "modes": {
+        "resp": "borrows"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_header_lines(headers: Map[String, String]) -> String"
+      "signature": "http_server_header_lines(headers: Map[String, String]) -> String",
+      "modes": {
+        "headers": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3424,22 +3980,34 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_request_body_reader_from_request(request: Request, chunk_bytes: Int) -> RequestBodyReader"
+      "signature": "http_server_request_body_reader_from_request(request: Request, chunk_bytes: Int) -> RequestBodyReader",
+      "modes": {
+        "request": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_request_head_from_request(request: Request, body: Bytes, chunked: Bool) -> RequestHead"
+      "signature": "http_server_request_head_from_request(request: Request, body: Bytes, chunked: Bool) -> RequestHead",
+      "modes": {
+        "request": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_response_from_raw(raw: Response) -> Result[ResponseView, ServerError]"
+      "signature": "http_server_response_from_raw(raw: Response) -> Result[ResponseView, ServerError]",
+      "modes": {
+        "raw": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_response_to_raw(response: ResponseView) -> Response"
+      "signature": "http_server_response_to_raw(response: ResponseView) -> Response",
+      "modes": {
+        "response": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
@@ -3464,7 +4032,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_streaming_response_wire_text(status: UInt16, headers: Map[String, String], content_length: Int) -> String"
+      "signature": "http_server_streaming_response_wire_text(status: UInt16, headers: Map[String, String], content_length: Int) -> String",
+      "modes": {
+        "headers": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3494,22 +4065,34 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "request_stream_done(reader: RequestBodyReader) -> Bool"
+      "signature": "request_stream_done(reader: RequestBodyReader) -> Bool",
+      "modes": {
+        "reader": "borrows"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "request_stream_head(reader: RequestBodyReader) -> RequestHead"
+      "signature": "request_stream_head(reader: RequestBodyReader) -> RequestHead",
+      "modes": {
+        "reader": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "request_stream_read_next(reader: RequestBodyReader) -> Result[RequestBodyStep, ServerError]"
+      "signature": "request_stream_read_next(reader: RequestBodyReader) -> Result[RequestBodyStep, ServerError]",
+      "modes": {
+        "reader": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView"
+      "signature": "response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView",
+      "modes": {
+        "headers": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.http_server",
@@ -3519,7 +4102,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }"
+      "signature": "write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "response": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3594,17 +4180,26 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "aic_io_file_close_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io }"
+      "signature": "aic_io_file_close_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io }",
+      "modes": {
+        "file": "takes"
+      }
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "aic_io_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], IoError] effects { io }"
+      "signature": "aic_io_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], IoError] effects { io }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "aic_io_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "aic_io_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Int, IoError] effects { io }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -3634,7 +4229,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "aic_io_own_handle_intrinsic[T](handle: T) -> T"
+      "signature": "aic_io_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.io",
@@ -3724,7 +4322,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_reader(reader: Reader) -> Result[Bool, IoError] effects { io }"
+      "signature": "close_reader(reader: Reader) -> Result[Bool, IoError] effects { io }",
+      "modes": {
+        "reader": "takes"
+      }
     },
     {
       "module": "std.io",
@@ -3739,7 +4340,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_writer(writer: Writer) -> Result[Bool, IoError] effects { io }"
+      "signature": "close_writer(writer: Writer) -> Result[Bool, IoError] effects { io }",
+      "modes": {
+        "writer": "takes"
+      }
     },
     {
       "module": "std.io",
@@ -3799,7 +4403,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io }"
+      "signature": "flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io }",
+      "modes": {
+        "writer": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4054,12 +4661,18 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_stream(reader: Reader) -> Result[String, IoError] effects { io }"
+      "signature": "read_stream(reader: Reader) -> Result[String, IoError] effects { io }",
+      "modes": {
+        "reader": "borrows"
+      }
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io }"
+      "signature": "read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io }",
+      "modes": {
+        "reader": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4079,7 +4692,11 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io }"
+      "signature": "stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io }",
+      "modes": {
+        "reader": "borrows",
+        "writer": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4109,7 +4726,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_file_stream(file: FileHandle, content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "write_file_stream(file: FileHandle, content: String) -> Result[Int, IoError] effects { io }",
+      "modes": {
+        "file": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4124,7 +4744,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io }",
+      "modes": {
+        "writer": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4149,117 +4772,195 @@
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, ChainState[T, LS, RS]]"
+      "signature": "chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, ChainState[T, LS, RS]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "deque_next[T](values: Deque[T]) -> IterStep[T, Deque[T]]"
+      "signature": "deque_next[T](values: Deque[T]) -> IterStep[T, Deque[T]]",
+      "modes": {
+        "values": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "enumerate_state_next[T, S](state: EnumerateState[T, S]) -> IterStep[EnumeratedValue[T], EnumerateState[T, S]]"
+      "signature": "enumerate_state_next[T, S](state: EnumerateState[T, S]) -> IterStep[EnumeratedValue[T], EnumerateState[T, S]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "filter_state_next[T, S](state: FilterState[T, S]) -> IterStep[T, FilterState[T, S]]"
+      "signature": "filter_state_next[T, S](state: FilterState[T, S]) -> IterStep[T, FilterState[T, S]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "from_state[T, S](state: S, next_fn: Fn[S, IterStep[T, S]]) -> LazyIter[T, S]"
+      "signature": "from_state[T, S](state: S, next_fn: Fn[S, IterStep[T, S]]) -> LazyIter[T, S]",
+      "modes": {
+        "state": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "lazy_next[T, S](iter: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]]"
+      "signature": "lazy_next[T, S](iter: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]]",
+      "modes": {
+        "iter": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]]"
+      "signature": "map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]]",
+      "modes": {
+        "values": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "map_state_next[T, U, S](state: MapState[T, U, S]) -> IterStep[U, MapState[T, U, S]]"
+      "signature": "map_state_next[T, U, S](state: MapState[T, U, S]) -> IterStep[U, MapState[T, U, S]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "set_next[T](values: Set[T]) -> IterStep[T, Set[T]]"
+      "signature": "set_next[T](values: Set[T]) -> IterStep[T, Set[T]]",
+      "modes": {
+        "values": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]]"
+      "signature": "skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "take_state_next[T, S](state: TakeState[T, S]) -> IterStep[T, TakeState[T, S]]"
+      "signature": "take_state_next[T, S](state: TakeState[T, S]) -> IterStep[T, TakeState[T, S]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]]"
+      "signature": "vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]]",
+      "modes": {
+        "values": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "zip_state_next[T, U, LS, RS](state: ZipState[T, U, LS, RS]) -> IterStep[ZipPair[T, U], ZipState[T, U, LS, RS]]"
+      "signature": "zip_state_next[T, U, LS, RS](state: ZipState[T, U, LS, RS]) -> IterStep[ZipPair[T, U], ZipState[T, U, LS, RS]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Deque[T], T, Deque[T]];"
+      "signature": "Iterable[Deque[T], T, Deque[T]];",
+      "modes": {
+        "iter.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Map[K, V], MapEntry[K, V], Map[K, V]];"
+      "signature": "Iterable[Map[K, V], MapEntry[K, V], Map[K, V]];",
+      "modes": {
+        "iter.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Set[T], T, Set[T]];"
+      "signature": "Iterable[Set[T], T, Set[T]];",
+      "modes": {
+        "iter.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Vec[T], T, Vec[T]];"
+      "signature": "Iterable[Vec[T], T, Vec[T]];",
+      "modes": {
+        "iter.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Deque[T], T];"
+      "signature": "Iterator[Deque[T], T];",
+      "modes": {
+        "next.self": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[LazyIter[T, S], T];"
+      "signature": "Iterator[LazyIter[T, S], T];",
+      "modes": {
+        "next.self": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Map[K, V], MapEntry[K, V]];"
+      "signature": "Iterator[Map[K, V], MapEntry[K, V]];",
+      "modes": {
+        "next.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Set[T], T];"
+      "signature": "Iterator[Set[T], T];",
+      "modes": {
+        "next.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Vec[T], T];"
+      "signature": "Iterator[Vec[T], T];",
+      "modes": {
+        "next.self": "takes"
+      }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "LazyIterOps[LazyIter[T, S], T, S];"
+      "signature": "LazyIterOps[LazyIter[T, S], T, S];",
+      "modes": {
+        "chain.other": "takes_if_result_kept",
+        "chain.self": "takes_if_result_kept",
+        "collect.self": "takes",
+        "enumerate.self": "takes_if_result_kept",
+        "filter.self": "takes_if_result_kept",
+        "map.self": "takes_if_result_kept",
+        "skip.self": "takes_if_result_kept",
+        "take.self": "takes_if_result_kept",
+        "zip.other": "takes_if_result_kept",
+        "zip.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.iterator",
@@ -4414,17 +5115,26 @@
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "aic_json_serde_decode_intrinsic[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]"
+      "signature": "aic_json_serde_decode_intrinsic[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "aic_json_serde_encode_intrinsic[T](value: T) -> Result[JsonValue, JsonError]"
+      "signature": "aic_json_serde_encode_intrinsic[T](value: T) -> Result[JsonValue, JsonError]",
+      "modes": {
+        "value": "borrows"
+      }
     },
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "aic_json_serde_schema_intrinsic[T](marker: Option[T]) -> Result[String, JsonError]"
+      "signature": "aic_json_serde_schema_intrinsic[T](marker: Option[T]) -> Result[String, JsonError]",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.json",
@@ -4454,12 +5164,18 @@
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]"
+      "signature": "decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError]",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "encode[T](value: T) -> Result[JsonValue, JsonError]"
+      "signature": "encode[T](value: T) -> Result[JsonValue, JsonError]",
+      "modes": {
+        "value": "borrows"
+      }
     },
     {
       "module": "std.json",
@@ -4519,7 +5235,10 @@
     {
       "module": "std.json",
       "kind": "fn",
-      "signature": "schema[T](marker: Option[T]) -> Result[String, JsonError]"
+      "signature": "schema[T](marker: Option[T]) -> Result[String, JsonError]",
+      "modes": {
+        "marker": "borrows"
+      }
     },
     {
       "module": "std.json",
@@ -4594,32 +5313,54 @@
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_close_intrinsic[K, V](m: Map[K, V]) -> ()"
+      "signature": "aic_map_close_intrinsic[K, V](m: Map[K, V]) -> ()",
+      "modes": {
+        "m": "takes"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_contains_key_intrinsic[K, V](m: Map[K, V], key: K) -> Bool"
+      "signature": "aic_map_contains_key_intrinsic[K, V](m: Map[K, V], key: K) -> Bool",
+      "modes": {
+        "key": "borrows",
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_entries_intrinsic[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]]"
+      "signature": "aic_map_entries_intrinsic[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_get_intrinsic[K, V](m: Map[K, V], key: K) -> Option[V]"
+      "signature": "aic_map_get_intrinsic[K, V](m: Map[K, V], key: K) -> Option[V]",
+      "modes": {
+        "key": "borrows",
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_insert_intrinsic[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]"
+      "signature": "aic_map_insert_intrinsic[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]",
+      "modes": {
+        "key": "borrows",
+        "m": "takes_if_result_kept",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_keys_intrinsic[K, V](m: Map[K, V]) -> Vec[K]"
+      "signature": "aic_map_keys_intrinsic[K, V](m: Map[K, V]) -> Vec[K]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
@@ -4629,47 +5370,79 @@
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_remove_intrinsic[K, V](m: Map[K, V], key: K) -> Map[K, V]"
+      "signature": "aic_map_remove_intrinsic[K, V](m: Map[K, V], key: K) -> Map[K, V]",
+      "modes": {
+        "key": "borrows",
+        "m": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_size_intrinsic[K, V](m: Map[K, V]) -> Int"
+      "signature": "aic_map_size_intrinsic[K, V](m: Map[K, V]) -> Int",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "aic_map_values_intrinsic[K, V](m: Map[K, V]) -> Vec[V]"
+      "signature": "aic_map_values_intrinsic[K, V](m: Map[K, V]) -> Vec[V]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "close_map[K, V](m: Map[K, V]) -> ()"
+      "signature": "close_map[K, V](m: Map[K, V]) -> ()",
+      "modes": {
+        "m": "takes"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "contains_key[K, V](m: Map[K, V], key: K) -> Bool"
+      "signature": "contains_key[K, V](m: Map[K, V], key: K) -> Bool",
+      "modes": {
+        "key": "borrows",
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "entries[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]]"
+      "signature": "entries[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "get[K, V](m: Map[K, V], key: K) -> Option[V]"
+      "signature": "get[K, V](m: Map[K, V], key: K) -> Option[V]",
+      "modes": {
+        "key": "borrows",
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]"
+      "signature": "insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]",
+      "modes": {
+        "key": "borrows",
+        "m": "takes_if_result_kept",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "keys[K, V](m: Map[K, V]) -> Vec[K]"
+      "signature": "keys[K, V](m: Map[K, V]) -> Vec[K]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
@@ -4679,17 +5452,27 @@
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "remove[K, V](m: Map[K, V], key: K) -> Map[K, V]"
+      "signature": "remove[K, V](m: Map[K, V], key: K) -> Map[K, V]",
+      "modes": {
+        "key": "borrows",
+        "m": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "size[K, V](m: Map[K, V]) -> Int"
+      "signature": "size[K, V](m: Map[K, V]) -> Int",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
       "kind": "fn",
-      "signature": "values[K, V](m: Map[K, V]) -> Vec[V]"
+      "signature": "values[K, V](m: Map[K, V]) -> Vec[V]",
+      "modes": {
+        "m": "borrows"
+      }
     },
     {
       "module": "std.map",
@@ -6039,7 +6822,27 @@
     {
       "module": "std.option",
       "kind": "impl",
-      "signature": "Option[];"
+      "signature": "Option[];",
+      "modes": {
+        "and_then.self": "takes",
+        "filter.self": "takes",
+        "is_none.self": "borrows",
+        "is_some.self": "borrows",
+        "map.self": "takes",
+        "map_or.fallback": "takes_if_result_kept",
+        "map_or.self": "takes",
+        "ok_or.err": "takes_if_result_kept",
+        "ok_or.self": "takes_if_result_kept",
+        "ok_or_else.self": "takes_if_result_kept",
+        "or.other": "takes_if_result_kept",
+        "or.self": "takes_if_result_kept",
+        "or_else.self": "takes_if_result_kept",
+        "unwrap_or.fallback": "takes_if_result_kept",
+        "unwrap_or.self": "takes_if_result_kept",
+        "unwrap_or_else.self": "takes_if_result_kept",
+        "zip.other": "takes_if_result_kept",
+        "zip.self": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.path",
@@ -6114,7 +6917,10 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "acquire_result_ok[T](conn: PooledConn[T]) -> Result[PooledConn[T], PoolError]"
+      "signature": "acquire_result_ok[T](conn: PooledConn[T]) -> Result[PooledConn[T], PoolError]",
+      "modes": {
+        "conn": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.pool",
@@ -6149,7 +6955,10 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "discard[T](conn: PooledConn[T]) -> () effects { concurrency }"
+      "signature": "discard[T](conn: PooledConn[T]) -> () effects { concurrency }",
+      "modes": {
+        "conn": "takes"
+      }
     },
     {
       "module": "std.pool",
@@ -6164,7 +6973,10 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "find_entry_index[T](entries: Vec[PoolEntry[T]], lease: Int) -> Int"
+      "signature": "find_entry_index[T](entries: Vec[PoolEntry[T]], lease: Int) -> Int",
+      "modes": {
+        "entries": "borrows"
+      }
     },
     {
       "module": "std.pool",
@@ -6199,12 +7011,19 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_entry_tick[T](entry: PoolEntry[T], delta_ms: Int, is_idle: Bool) -> PoolEntry[T]"
+      "signature": "pool_entry_tick[T](entry: PoolEntry[T], delta_ms: Int, is_idle: Bool) -> PoolEntry[T]",
+      "modes": {
+        "entry": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_handle_request[T](request_handle: Int, state: PoolState[T], req: PoolRequest[T], config: PoolConfig, create: Fn[Result[T, PoolError]], destroy: Fn[T, ()]) -> RequestOut[T] effects { concurrency }"
+      "signature": "pool_handle_request[T](request_handle: Int, state: PoolState[T], req: PoolRequest[T], config: PoolConfig, create: Fn[Result[T, PoolError]], destroy: Fn[T, ()]) -> RequestOut[T] effects { concurrency }",
+      "modes": {
+        "req": "takes",
+        "state": "takes"
+      }
     },
     {
       "module": "std.pool",
@@ -6224,27 +7043,43 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_acquire[T](request_handle: Int, state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> Tuple[PoolState[T], Result[PooledConn[T], PoolError]]"
+      "signature": "pool_state_acquire[T](request_handle: Int, state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> Tuple[PoolState[T], Result[PooledConn[T], PoolError]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_close_all[T](state: PoolState[T], destroy: Fn[T, ()]) -> PoolState[T]"
+      "signature": "pool_state_close_all[T](state: PoolState[T], destroy: Fn[T, ()]) -> PoolState[T]",
+      "modes": {
+        "state": "borrows"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_discard[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]"
+      "signature": "pool_state_discard[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]",
+      "modes": {
+        "state": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_ensure_min_size[T](state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> PoolState[T]"
+      "signature": "pool_state_ensure_min_size[T](state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> PoolState[T]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_maintain_idle[T](state: PoolState[T], config: PoolConfig, health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> PoolState[T]"
+      "signature": "pool_state_maintain_idle[T](state: PoolState[T], config: PoolConfig, health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> PoolState[T]",
+      "modes": {
+        "state": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.pool",
@@ -6254,27 +7089,43 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_reclaim[T](state: PoolState[T], lease: Int, destroy: Fn[T, ()]) -> PoolState[T]"
+      "signature": "pool_state_reclaim[T](state: PoolState[T], lease: Int, destroy: Fn[T, ()]) -> PoolState[T]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_release[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]"
+      "signature": "pool_state_release[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]",
+      "modes": {
+        "state": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_stats[T](state: PoolState[T]) -> PoolStats"
+      "signature": "pool_state_stats[T](state: PoolState[T]) -> PoolStats",
+      "modes": {
+        "state": "borrows"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_tick[T](state: PoolState[T], delta_ms: Int) -> PoolState[T]"
+      "signature": "pool_state_tick[T](state: PoolState[T], delta_ms: Int) -> PoolState[T]",
+      "modes": {
+        "state": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_total[T](state: PoolState[T]) -> Int"
+      "signature": "pool_state_total[T](state: PoolState[T]) -> Int",
+      "modes": {
+        "state": "borrows"
+      }
     },
     {
       "module": "std.pool",
@@ -6289,12 +7140,18 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pop_idle_entry[T](state: PoolState[T]) -> Tuple[PoolState[T], Option[PoolEntry[T]]]"
+      "signature": "pop_idle_entry[T](state: PoolState[T]) -> Tuple[PoolState[T], Option[PoolEntry[T]]]",
+      "modes": {
+        "state": "takes"
+      }
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "release[T](conn: PooledConn[T]) -> () effects { concurrency }"
+      "signature": "release[T](conn: PooledConn[T]) -> () effects { concurrency }",
+      "modes": {
+        "conn": "takes"
+      }
     },
     {
       "module": "std.pool",
@@ -6304,7 +7161,10 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "should_reap_idle_entry[T](entry: PoolEntry[T], config: PoolConfig) -> Bool"
+      "signature": "should_reap_idle_entry[T](entry: PoolEntry[T], config: PoolConfig) -> Bool",
+      "modes": {
+        "entry": "borrows"
+      }
     },
     {
       "module": "std.pool",
@@ -6609,7 +7469,11 @@
     {
       "module": "std.range",
       "kind": "fn",
-      "signature": "new_range[T](start: T, end: T, inclusive: Bool) -> Range[T]"
+      "signature": "new_range[T](start: T, end: T, inclusive: Bool) -> Range[T]",
+      "modes": {
+        "end": "takes_if_result_kept",
+        "start": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.range",
@@ -6659,12 +7523,18 @@
     {
       "module": "std.range",
       "kind": "fn",
-      "signature": "slice_vec[T](v: Vec[T], start: Int, end: Option[Int], inclusive: Bool) -> Option[Vec[T]]"
+      "signature": "slice_vec[T](v: Vec[T], start: Int, end: Option[Int], inclusive: Bool) -> Option[Vec[T]]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.range",
       "kind": "fn",
-      "signature": "slice_vec_by[T](v: Vec[T], r: Range[Int]) -> Option[Vec[T]]"
+      "signature": "slice_vec_by[T](v: Vec[T], r: Range[Int]) -> Option[Vec[T]]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.range",
@@ -6789,7 +7659,22 @@
     {
       "module": "std.result",
       "kind": "impl",
-      "signature": "Result[];"
+      "signature": "Result[];",
+      "modes": {
+        "and_then.self": "takes",
+        "err.self": "takes_if_result_kept",
+        "is_err.self": "borrows",
+        "is_ok.self": "borrows",
+        "map.self": "takes",
+        "map_err.self": "takes",
+        "map_or.fallback": "takes_if_result_kept",
+        "map_or.self": "takes",
+        "ok.self": "takes_if_result_kept",
+        "or_else.self": "takes",
+        "unwrap_or.fallback": "takes_if_result_kept",
+        "unwrap_or.self": "takes_if_result_kept",
+        "unwrap_or_else.self": "takes"
+      }
     },
     {
       "module": "std.retry",
@@ -6934,27 +7819,47 @@
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "add[T](s: Set[T], value: T) -> Set[T]"
+      "signature": "add[T](s: Set[T], value: T) -> Set[T]",
+      "modes": {
+        "s": "takes_if_result_kept",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "difference[T](left: Set[T], right: Set[T]) -> Set[T]"
+      "signature": "difference[T](left: Set[T], right: Set[T]) -> Set[T]",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "discard[T](s: Set[T], value: T) -> Set[T]"
+      "signature": "discard[T](s: Set[T], value: T) -> Set[T]",
+      "modes": {
+        "s": "takes_if_result_kept",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "has[T](s: Set[T], value: T) -> Bool"
+      "signature": "has[T](s: Set[T], value: T) -> Bool",
+      "modes": {
+        "s": "borrows",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "intersection[T](left: Set[T], right: Set[T]) -> Set[T]"
+      "signature": "intersection[T](left: Set[T], right: Set[T]) -> Set[T]",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.set",
@@ -6964,17 +7869,27 @@
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "set_size[T](s: Set[T]) -> Int"
+      "signature": "set_size[T](s: Set[T]) -> Int",
+      "modes": {
+        "s": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "to_vec[T](s: Set[T]) -> Vec[T]"
+      "signature": "to_vec[T](s: Set[T]) -> Vec[T]",
+      "modes": {
+        "s": "borrows"
+      }
     },
     {
       "module": "std.set",
       "kind": "fn",
-      "signature": "union[T](left: Set[T], right: Set[T]) -> Set[T]"
+      "signature": "union[T](left: Set[T], right: Set[T]) -> Set[T]",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.set",
@@ -7349,12 +8264,20 @@
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }"
+      "signature": "assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic }",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }"
+      "signature": "assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.testing",
@@ -7364,12 +8287,20 @@
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic }"
+      "signature": "assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic }",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }"
+      "signature": "assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic }",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.testing",
@@ -7809,7 +8740,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "aic_tls_own_handle_intrinsic[T](handle: T) -> T"
+      "signature": "aic_tls_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.tls",
@@ -7854,7 +8788,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effects { net }"
+      "signature": "byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",
@@ -7869,77 +8806,122 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_from_tls(stream: TlsStream) -> ByteStream"
+      "signature": "byte_stream_from_tls(stream: TlsStream) -> ByteStream",
+      "modes": {
+        "stream": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_map_net[T](raw: Result[T, NetError]) -> Result[T, ByteStreamError]"
+      "signature": "byte_stream_map_net[T](raw: Result[T, NetError]) -> Result[T, ByteStreamError]",
+      "modes": {
+        "raw": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_map_tls[T](raw: Result[T, TlsError]) -> Result[T, ByteStreamError]"
+      "signature": "byte_stream_map_tls[T](raw: Result[T, TlsError]) -> Result[T, ByteStreamError]",
+      "modes": {
+        "raw": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }"
+      "signature": "byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_exact_deadline_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_exact_deadline_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_framed_deadline_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_framed_deadline_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_framed_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
+      "signature": "byte_stream_recv_framed_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_recv_u32(stream: ByteStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }"
+      "signature": "byte_stream_recv_u32(stream: ByteStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStreamError] effects { net }"
+      "signature": "byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStreamError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ByteStreamError] effects { net }"
+      "signature": "byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ByteStreamError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -7989,22 +8971,34 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_recv_submit(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_recv_submit(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_recv_submit_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_recv_submit_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -8019,12 +9013,18 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[AsyncIntOp, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[AsyncIntOp, TlsError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -8084,7 +9084,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }"
+      "signature": "tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",
@@ -8154,117 +9157,186 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_peer_cn(stream: TlsStream) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_peer_cn(stream: TlsStream) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_peer_san_entries(stream: TlsStream) -> Result[Vec[String], TlsError] effects { net }"
+      "signature": "tls_peer_san_entries(stream: TlsStream) -> Result[Vec[String], TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }"
+      "signature": "tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_bytes_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }"
+      "signature": "tls_recv_bytes_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_exact_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed_deadline_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed_deadline_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed_payload(stream: TlsStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed_payload(stream: TlsStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed_payload_u32(stream: TlsStream, frame_header: Bytes, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed_payload_u32(stream: TlsStream, frame_header: Bytes, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
+      "signature": "tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
+      "signature": "tls_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[String, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }"
+      "signature": "tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }"
+      "signature": "tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_send_bytes_timeout(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+      "signature": "tls_send_bytes_timeout(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+      "signature": "tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -8304,12 +9376,18 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net }"
+      "signature": "tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effects { net }"
+      "signature": "tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -8454,42 +9532,70 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T]"
+      "signature": "aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T]",
+      "modes": {
+        "left": "takes",
+        "right": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T]"
+      "signature": "aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_contains_intrinsic[T](v: Vec[T], value: T) -> Bool"
+      "signature": "aic_vec_contains_intrinsic[T](v: Vec[T], value: T) -> Bool",
+      "modes": {
+        "v": "borrows",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_first_intrinsic[T](v: Vec[T]) -> Option[T]"
+      "signature": "aic_vec_first_intrinsic[T](v: Vec[T]) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_get_intrinsic[T](v: Vec[T], index: Int) -> Option[T]"
+      "signature": "aic_vec_get_intrinsic[T](v: Vec[T], index: Int) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_index_of_intrinsic[T](v: Vec[T], value: T) -> Option[Int]"
+      "signature": "aic_vec_index_of_intrinsic[T](v: Vec[T], value: T) -> Option[Int]",
+      "modes": {
+        "v": "borrows",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_insert_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]"
+      "signature": "aic_vec_insert_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_last_intrinsic[T](v: Vec[T]) -> Option[T]"
+      "signature": "aic_vec_last_intrinsic[T](v: Vec[T]) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
@@ -8504,142 +9610,234 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_of_intrinsic[T](value: T) -> Vec[T]"
+      "signature": "aic_vec_of_intrinsic[T](value: T) -> Vec[T]",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_pop_intrinsic[T](v: Vec[T]) -> Vec[T]"
+      "signature": "aic_vec_pop_intrinsic[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]"
+      "signature": "aic_vec_push_intrinsic[T](v: Vec[T], value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_remove_at_intrinsic[T](v: Vec[T], index: Int) -> Vec[T]"
+      "signature": "aic_vec_remove_at_intrinsic[T](v: Vec[T], index: Int) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Vec[T]"
+      "signature": "aic_vec_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_reverse_intrinsic[T](v: Vec[T]) -> Vec[T]"
+      "signature": "aic_vec_reverse_intrinsic[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_set_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]"
+      "signature": "aic_vec_set_intrinsic[T](v: Vec[T], index: Int, value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_shrink_to_fit_intrinsic[T](v: Vec[T]) -> Vec[T]"
+      "signature": "aic_vec_shrink_to_fit_intrinsic[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_slice_intrinsic[T](v: Vec[T], start: Int, end: Int) -> Vec[T]"
+      "signature": "aic_vec_slice_intrinsic[T](v: Vec[T], start: Int, end: Int) -> Vec[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]"
+      "signature": "aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "all[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool"
+      "signature": "all[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "any[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool"
+      "signature": "any[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "append[T](left: Vec[T], right: Vec[T]) -> Vec[T]"
+      "signature": "append[T](left: Vec[T], right: Vec[T]) -> Vec[T]",
+      "modes": {
+        "left": "takes",
+        "right": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "clear[T](v: Vec[T]) -> Vec[T]"
+      "signature": "clear[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "contains[T](v: Vec[T], value: T) -> Bool"
+      "signature": "contains[T](v: Vec[T], value: T) -> Bool",
+      "modes": {
+        "v": "borrows",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "count[T](v: Vec[T], predicate: Fn[T, Bool]) -> Int"
+      "signature": "count[T](v: Vec[T], predicate: Fn[T, Bool]) -> Int",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "enumerate[T](v: Vec[T]) -> Vec[IndexedValue[T]]"
+      "signature": "enumerate[T](v: Vec[T]) -> Vec[IndexedValue[T]]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "filter_vec[T](v: Vec[T], predicate: Fn[T, Bool]) -> Vec[T]"
+      "signature": "filter_vec[T](v: Vec[T], predicate: Fn[T, Bool]) -> Vec[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "find[T](v: Vec[T], predicate: Fn[T, Bool]) -> Option[T]"
+      "signature": "find[T](v: Vec[T], predicate: Fn[T, Bool]) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "first[T](v: Vec[T]) -> Option[T]"
+      "signature": "first[T](v: Vec[T]) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "fold_vec[T, S](v: Vec[T], init: S, reducer: Fn[S, T, S]) -> S"
+      "signature": "fold_vec[T, S](v: Vec[T], init: S, reducer: Fn[S, T, S]) -> S",
+      "modes": {
+        "init": "takes",
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "get[T](v: Vec[T], index: Int) -> Option[T]"
+      "signature": "get[T](v: Vec[T], index: Int) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "index_of[T](v: Vec[T], value: T) -> Option[Int]"
+      "signature": "index_of[T](v: Vec[T], value: T) -> Option[Int]",
+      "modes": {
+        "v": "borrows",
+        "value": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "insert[T](v: Vec[T], index: Int, value: T) -> Vec[T]"
+      "signature": "insert[T](v: Vec[T], index: Int, value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "is_empty[T](v: Vec[T]) -> Bool"
+      "signature": "is_empty[T](v: Vec[T]) -> Bool",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "last[T](v: Vec[T]) -> Option[T]"
+      "signature": "last[T](v: Vec[T]) -> Option[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "map_vec[T, U](v: Vec[T], mapper: Fn[T, U]) -> Vec[U]"
+      "signature": "map_vec[T, U](v: Vec[T], mapper: Fn[T, U]) -> Vec[U]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "merge_sorted[T](left: Vec[T], right: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]"
+      "signature": "merge_sorted[T](left: Vec[T], right: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.vec",
@@ -8654,12 +9852,19 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "pop[T](v: Vec[T]) -> Vec[T]"
+      "signature": "pop[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "push[T](v: Vec[T], value: T) -> Vec[T]"
+      "signature": "push[T](v: Vec[T], value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
@@ -8669,57 +9874,92 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "remove_at[T](v: Vec[T], index: Int) -> Vec[T]"
+      "signature": "remove_at[T](v: Vec[T], index: Int) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "reserve[T](v: Vec[T], additional: Int) -> Vec[T]"
+      "signature": "reserve[T](v: Vec[T], additional: Int) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "reverse[T](v: Vec[T]) -> Vec[T]"
+      "signature": "reverse[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "set[T](v: Vec[T], index: Int, value: T) -> Vec[T]"
+      "signature": "set[T](v: Vec[T], index: Int, value: T) -> Vec[T]",
+      "modes": {
+        "v": "takes",
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "shrink_to_fit[T](v: Vec[T]) -> Vec[T]"
+      "signature": "shrink_to_fit[T](v: Vec[T]) -> Vec[T]",
+      "modes": {
+        "v": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "slice[T](v: Vec[T], start: Int, end: Int) -> Vec[T]"
+      "signature": "slice[T](v: Vec[T], start: Int, end: Int) -> Vec[T]",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "sort[T](v: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]"
+      "signature": "sort[T](v: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]",
+      "modes": {
+        "v": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "vec_cap[T](v: Vec[T]) -> Int"
+      "signature": "vec_cap[T](v: Vec[T]) -> Int",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "vec_len[T](v: Vec[T]) -> Int"
+      "signature": "vec_len[T](v: Vec[T]) -> Int",
+      "modes": {
+        "v": "borrows"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "vec_of[T](value: T) -> Vec[T]"
+      "signature": "vec_of[T](value: T) -> Vec[T]",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "zip[T, U](left: Vec[T], right: Vec[U]) -> Vec[ZipPair[T, U]]"
+      "signature": "zip[T, U](left: Vec[T], right: Vec[U]) -> Vec[ZipPair[T, U]]",
+      "modes": {
+        "left": "borrows",
+        "right": "borrows"
+      }
     },
     {
       "module": "std.vec",

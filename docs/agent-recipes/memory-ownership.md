@@ -1,0 +1,229 @@
+# Memory And Ownership Recipe
+
+How to write AICore code that passes the ownership checks at the first try. CI compiles every program on this page (`tests/doc_code_blocks_tests.rs`, part of `make docs-check`). The full rules are in the [Memory reference](../reference/memory.md).
+
+## The Short Version
+
+1. Pass values by name: `size_of(users)`. There is no `&` for arguments, no `.clone()`, no lifetime and no `move`.
+2. `String`, `Vec`, `Bytes`, and structs, enums and tuples of them can be used any number of times. No use of them is ever an ownership error.
+3. A value with a resource handle (`Map`, `Set`, `FileHandle`, ...) or with a `drop` method has one owner. It moves when something keeps it, and a later use is `E1277`.
+4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `aic context --for function map.close_map`.
+5. Memory and handles are released automatically. Do not add close or free calls only to avoid a leak.
+
+## Which Types Move And Which Are Shared
+
+| Kind | Types | A second use |
+|---|---|---|
+| plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them, ids such as `Sender`, `Receiver`, `Mutex`, tasks, sockets | always allowed |
+| data | `String`, `Bytes`, `Vec`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
+| unique | `Map`, `Set`, `FileHandle`, `TcpReader`, `TlsStream`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
+
+One unique field makes the whole struct unique.
+
+```aic
+import std.map;
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }            // data
+struct Cache { name: String, entries: Map[String, Int] }   // unique, because of `entries`
+
+fn main() -> Int {
+    let user = User { name: "ada", tags: ["admin"] };
+    let same = user;                    // shared: `user` stays usable
+    let names = [user.name, same.name];
+
+    let cache = Cache { name: "main", entries: map.new_map() };
+    let owner = cache;                  // moves: from here on, use `owner`
+    string.len(user.name) + vec.vec_len(names) + map.size(owner.entries)
+}
+```
+
+## See What A Function Does With Its Parameters
+
+`aic context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
+
+```text
+$ aic context --for function map.close_map
+context target: function std.map.close_map
+signature: fn close_map[K, V](m: Map[K, V]) -> Unit
+parameter modes:
+  m takes: the caller loses the value
+...
+$ aic context --for function map.size
+...
+parameter modes:
+  m borrows: the caller keeps the value
+```
+
+With `--json` the modes are in `target.parameters`:
+
+```json
+[{ "name": "m", "mode": "takes", "value": "unique" }]
+```
+
+- `mode`: `borrows` (the function only reads the parameter) or `takes` (it keeps, closes or returns it).
+- `value`: `unique` (for `takes`: a later use by the caller is `E1277`), `data` (for `takes`: the value gets a second owner when the caller uses it again, which is allowed) or `generic` (it depends on the type of the argument).
+- `only_if_result_kept`: the result contains the parameter. The caller loses the value only when it keeps the result: `map.insert(m, "a", 1);` leaves `m` usable, and `let n = map.insert(m, "a", 1);` moves it into `n`.
+- `implementations`: the method is called through a trait, and the mode covers this number of implementations in the program. Another implementation can change it.
+
+A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `aic query --json`, `aic symbols --json`, `aic doc` and the hover text of `aic lsp` show the same modes.
+
+## Fix E1277
+
+The error has three places: the use, the call or statement that moved the value, and the line in the called function that keeps it. Read the last one first: it says why the function takes the value.
+
+```aic error=E1277
+import std.map;
+
+fn finish(scores: Map[String, Int]) -> Int {
+    let count = map.size(scores);
+    map.close_map(scores);          // 3. 'finish' passes 'scores' to 'close_map' here
+    count
+}
+
+fn main() -> Int {
+    let scores: Map[String, Int] = map.new_map();
+    let count = finish(scores);     // 2. value moved here, into 'finish'
+    count + map.size(scores)        // 1. use of moved value 'scores'
+}
+```
+
+Use the first of these that fits:
+
+1. **The function does not have to keep the value.** Remove what keeps it. The owner closes a map at the end of its scope, so `map.close_map` is not needed above.
+2. **The caller only needs a part of the value later.** Read it before the call.
+3. **The caller goes on with the value.** Return it from the function, and use the result.
+4. **Both need a value of their own.** Create a second one.
+
+```aic
+import std.map;
+
+// 1. Only reads `scores` now, so the caller keeps it.
+fn count(scores: Map[String, Int]) -> Int { map.size(scores) }
+
+// Takes `scores`, because it closes it.
+fn finish(scores: Map[String, Int]) -> () { map.close_map(scores); }
+
+// 3. Gives `scores` back.
+fn add(scores: Map[String, Int], name: String) -> Map[String, Int] {
+    map.insert(scores, name, 1)
+}
+
+fn main() -> Int {
+    let scores: Map[String, Int] = map.new_map();
+    let first = count(scores) + count(scores);
+    let more = add(scores, "ada");      // `scores` moved into `more`
+    let size = map.size(more);          // 2. read before the move
+    finish(more);
+    first + size
+}
+```
+
+Do not wrap the value in a `Vec` or a closure to get around the error: these keep the value too, and taking it out of them is `E1327`.
+
+## When `drop` Runs
+
+- The owner runs `drop` once, at the end of its scope. Locals go in reverse order.
+- A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
+- A function that only reads its argument does not drop it. One that keeps it drops it, or hands it on.
+- For an earlier `drop`, put the local into a block of its own. There is no `drop(x)` function. Do not call the method yourself: `x.drop()` is a normal call, and the owner runs `drop` again at the end of the scope.
+
+This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`, `drop first`:
+
+```aic
+import std.io;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Job { name: String }
+
+impl Drop[Job] {
+    fn drop(self: Job) -> () effects { io } {
+        println_str(f"drop {self.name}");
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let first = Job { name: "first" };
+    let second = Job { name: "second" };
+    {
+        let inner = Job { name: "inner" };
+    };
+    Job { name: "temporary" };
+    println_str("end of main");
+    0
+}
+```
+
+## Rust Habits That Are Not Needed
+
+| Rust | AICore |
+|---|---|
+| `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1026`), and `&user` for a `User` parameter is `E1214`. |
+| `user.clone()`, `clone(user)` | Use `user` again. The methods and functions do not exist (`E1228`, `E1218`). |
+| Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1005`. |
+| `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1041`. A closure shares the data it captures and takes over unique values. |
+| `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`). |
+| `fn push(list: &mut Vec<Int>, ..)` | Return the new value: `list = vec.push(list, 1);`. It changes the vector in place when `list` is its only owner. |
+| `Rc<T>` for a value with several users | Use the value several times; data is counted already. |
+
+`&x` and `&mut x` exist, but they create a `Ref[T]` or `RefMut[T]`, which has no fields to read (`E1229`). Do not use them to pass arguments.
+
+```aic
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+
+fn width(user: User) -> Int { string.len(user.name) }
+
+fn with_tag(user: User, tag: String) -> User {
+    User { name: user.name, tags: vec.push(user.tags, tag) }
+}
+
+fn main() -> Int {
+    let user = User { name: "ada", tags: [] };
+    let admin = with_tag(user, "admin");
+    let name_width = || -> Int { width(user) };
+    name_width() + width(admin) + vec.vec_len(admin.tags) - vec.vec_len(user.tags)
+}
+```
+
+## Avoid Hidden Copies
+
+A second owner of data is not an error, but the next change of the value then copies it. Two tools show this:
+
+- `aic check --report-shares --json` lists every place where a value gets a second owner.
+- `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
+
+```aic error=E1372
+import std.vec;
+
+#[no_share]
+fn append(lines: Vec[String], line: String) -> Int {
+    let more = vec.push(lines, line);           // `vec.push` keeps `lines`
+    vec.vec_len(more) - vec.vec_len(lines)      // and here it is read again
+}
+
+fn main() -> Int { append([], "a") }
+```
+
+Read the value before the call that keeps it:
+
+```aic
+import std.vec;
+
+#[no_share]
+fn append(lines: Vec[String], line: String) -> Int {
+    let before = vec.vec_len(lines);
+    let more = vec.push(lines, line);
+    vec.vec_len(more) - before
+}
+
+fn main() -> Int { append([], "a") }
+```
+
+Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Errors: [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).

@@ -7,6 +7,8 @@ use serde::Serialize;
 
 use crate::ast;
 use crate::machine_paths;
+use crate::ownership::ParameterMode;
+use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::span::Span;
@@ -92,6 +94,10 @@ pub struct SymbolRecord {
     pub invariant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
+    /// For a function: what it does with each parameter that is not plain.
+    /// `None` when that is not known, see [`fill_parameter_modes`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<Vec<ParameterMode>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
@@ -211,6 +217,47 @@ impl fmt::Display for QueryError {
 
 impl Error for QueryError {}
 
+/// Adds the parameter modes to the functions in `symbols`. They come from the
+/// program that `entry_path` names and, for functions outside of it, from
+/// compiling their files, see [`ModeIndex::complete`]. A function in a file
+/// with errors stays without.
+pub fn fill_parameter_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
+    let mut index = ModeIndex::default();
+    if symbols.iter().any(needs_parameter_modes) {
+        // A folder without a project is no program: its files are compiled one
+        // by one.
+        index.add_program(&symbol_index_root(entry_path));
+        if entry_path.is_file() {
+            index.add_program(entry_path);
+        }
+        complete_parameter_modes(&mut index, symbols);
+    }
+}
+
+/// Like [`fill_parameter_modes`], with the programs that `index` has.
+pub fn complete_parameter_modes(index: &mut ModeIndex, symbols: &mut [SymbolRecord]) {
+    fn place(symbol: &SymbolRecord) -> (&str, usize, &str) {
+        let location = &symbol.location;
+        (&location.file, location.span_start, &symbol.name)
+    }
+    index.complete(
+        symbols
+            .iter()
+            .filter(|symbol| needs_parameter_modes(symbol))
+            .map(place),
+    );
+    for symbol in symbols {
+        if needs_parameter_modes(symbol) {
+            let (file, start, name) = place(symbol);
+            symbol.parameters = index.get(file, start, name).cloned();
+        }
+    }
+}
+
+fn needs_parameter_modes(symbol: &SymbolRecord) -> bool {
+    symbol.kind == SymbolKind::Function && symbol.parameters.is_none()
+}
+
 pub fn list_symbols(entry_path: &Path) -> anyhow::Result<Vec<SymbolRecord>> {
     Ok(index_symbols(entry_path)?.symbols)
 }
@@ -276,6 +323,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                 ensures: None,
                 invariant: None,
                 container: None,
+                parameters: None,
             });
         }
 
@@ -338,6 +386,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         ensures: None,
                         invariant: None,
                         container: None,
+                        parameters: None,
                     });
                     for method in &impl_def.methods {
                         symbols.push(function_symbol_record(
@@ -426,6 +475,7 @@ pub fn query_symbols(entry_path: &Path, filters: QueryFilters) -> Result<QueryRe
     if let Some(limit) = filters.limit {
         matched.truncate(limit);
     }
+    fill_parameter_modes(entry_path, &mut matched);
 
     Ok(QueryReport {
         total_symbols,
@@ -503,7 +553,8 @@ pub fn build_symbols_response_with_options(
     strict_index: bool,
 ) -> anyhow::Result<SymbolsResponse> {
     let project_root = machine_paths::canonical_machine_path(&symbol_index_root(entry_path));
-    let index = index_symbols(entry_path)?;
+    let mut index = index_symbols(entry_path)?;
+    fill_parameter_modes(entry_path, &mut index.symbols);
     let strict_error = if strict_index {
         strict_index_error("symbols", index.files_skipped, &index.skipped_files)
     } else {
@@ -586,6 +637,7 @@ fn function_symbol_record(
         ensures,
         invariant: None,
         container,
+        parameters: has_only_plain_parameters(function).then(Vec::new),
     }
 }
 
@@ -622,6 +674,7 @@ fn struct_symbol_record(
         ensures: None,
         invariant,
         container: None,
+        parameters: None,
     }
 }
 
@@ -649,6 +702,7 @@ fn enum_symbol_record(
         ensures: None,
         invariant: None,
         container: None,
+        parameters: None,
     }
 }
 
@@ -673,6 +727,7 @@ fn enum_variant_symbol_record(
         ensures: None,
         invariant: None,
         container: Some(enm.name.clone()),
+        parameters: None,
     }
 }
 
@@ -700,6 +755,7 @@ fn trait_symbol_record(
         ensures: None,
         invariant: None,
         container: None,
+        parameters: None,
     }
 }
 

@@ -27,7 +27,7 @@ AIC_STD_ROOT=$PWD/std cargo run --quiet --bin aic -- std-compat --check --baseli
 - restore backward compatibility, or
 - explicitly document a migration and intentionally update baseline in the same change.
 
-The check treats removed/changed symbols as breaking and additive symbols as compatible.
+The check treats removed/changed symbols as breaking and additive symbols as compatible. A function that takes a parameter it only borrowed before is breaking too: restore the borrow, or add a new function.
 
 `aic std-compat` reads the std of the configured toolchain (`AIC_STD_ROOT`, else the installed `$AIC_HOME/toolchains/<version>/std` when it exists). Point `AIC_STD_ROOT` at the repository's `std/` when generating or checking the baseline, as `make docs-check` does; otherwise an older installed std is compared.
 

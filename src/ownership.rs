@@ -38,11 +38,15 @@ use crate::typecheck::TypecheckOutput;
 mod calls;
 mod data;
 mod intrinsics;
+mod modes;
+mod no_share;
 mod report;
 
 pub use calls::{call_plan, CallModes};
 pub use data::{analyze_data, DataOwnership, Keeper, KeptValue, Share, ShareReason};
 pub use intrinsics::known_summary;
+pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
+pub use no_share::{check_no_share, NO_SHARE};
 pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
 
 /// The std types that the compiler closes when their owner goes away.
@@ -442,12 +446,57 @@ fn join_views(views: &mut Views, more: impl IntoIterator<Item = (Owner, OnlyIf)>
 enum MovedHow {
     /// Moved into a binding, a new value or a result.
     Value,
-    Call(String),
+    Call(Taker),
     Closure,
     /// Used up by a `for` loop.
     Loop,
-    /// The binding referred to a value of this owner, which is gone.
-    OwnerGone(String),
+    /// The binding referred to a value of this owner, which is gone. When a
+    /// call took the owner over, the second part tells which one.
+    OwnerGone(String, Option<Taker>),
+}
+
+/// A call that takes an argument over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Taker {
+    /// The function, as the call names it.
+    name: String,
+    /// The parameter that gets the value. `None` when the body of the function
+    /// is not known, or does not show where it keeps the value.
+    param: Option<KeptParam>,
+}
+
+impl Taker {
+    /// A call that nobody can look into.
+    fn unknown(name: &str) -> Self {
+        Taker {
+            name: name.to_string(),
+            param: None,
+        }
+    }
+}
+
+/// A parameter that a function keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct KeptParam {
+    function: ir::SymbolId,
+    index: usize,
+    /// The result contains it. Otherwise the function takes it over.
+    returned: bool,
+}
+
+/// Where a function keeps a parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeptAt {
+    span: Span,
+    how: KeptHow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeptHow {
+    Moved(MovedHow),
+    Returned,
+    /// The future of an `async fn` owns all parameters.
+    Future,
 }
 
 /// The owner of a value that the current code only refers to.
@@ -590,6 +639,11 @@ struct Analysis<'a> {
     /// The implementations a call of a trait method can reach.
     trait_methods: BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
     summaries: BTreeMap<ir::SymbolId, FnOwnership>,
+    /// Where the functions keep their parameters, for `E1277`. A place is
+    /// recorded once, together with the mode in the summary. If it is a call,
+    /// the place in the called function was there before, so following the
+    /// calls comes to an end, also when functions call each other.
+    kept_at: BTreeMap<KeptParam, KeptAt>,
     /// The functions with a body that handles go through.
     tracked: Vec<ir::SymbolId>,
     /// The functions whose summaries were read, see `solve_summaries`.
@@ -648,6 +702,7 @@ impl<'a> Analysis<'a> {
             by_name: BTreeMap::new(),
             trait_methods: BTreeMap::new(),
             summaries: BTreeMap::new(),
+            kept_at: BTreeMap::new(),
             tracked: Vec::new(),
             summaries_read: RefCell::default(),
             known_holds: RefCell::default(),
@@ -842,6 +897,18 @@ impl<'a> Analysis<'a> {
             } else if func.is_async {
                 // The frame of the future owns what the call passes.
                 summary.params.fill(ParamMode::Take);
+                for (index, param) in func.params.iter().enumerate() {
+                    let kept = KeptParam {
+                        function: symbol,
+                        index,
+                        returned: false,
+                    };
+                    let at = KeptAt {
+                        span: param.span,
+                        how: KeptHow::Future,
+                    };
+                    self.kept_at.insert(kept, at);
+                }
             }
             self.summaries.insert(symbol, summary);
         }
@@ -854,13 +921,17 @@ impl<'a> Analysis<'a> {
             .collect();
         let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
         while let Some((_, symbol)) = pending.pop_first() {
-            let found = Walker::analyze(self, &self.functions[&symbol], false).summary;
+            let walked = Walker::analyze(self, &self.functions[&symbol], false);
+            let (found, kept_at) = (walked.summary, walked.kept_at);
             for callee in self.summaries_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
             let summary = self.summaries.get_mut(&symbol).expect("summary exists");
             let before = summary.clone();
             summary.join(&found);
+            for (kept, at) in kept_at {
+                self.kept_at.entry(kept).or_insert(at);
+            }
             if *summary != before {
                 let again = readers.get(&symbol).into_iter().flatten();
                 pending.extend(again.map(|reader| (order.group_of(*reader), *reader)));
@@ -1205,6 +1276,39 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// The first of these functions that shows where it keeps the parameter.
+    fn kept_param(
+        &self,
+        functions: &[ir::SymbolId],
+        index: usize,
+        returned: bool,
+    ) -> Option<KeptParam> {
+        functions
+            .iter()
+            .map(|function| KeptParam {
+                function: *function,
+                index,
+                returned,
+            })
+            .find(|kept| self.kept_at.contains_key(kept))
+    }
+
+    /// The parameter at the end of the calls that pass `kept` on.
+    fn last_kept_param(&self, kept: KeptParam) -> KeptParam {
+        let mut last = kept;
+        while let Some(KeptAt {
+            how:
+                KeptHow::Moved(MovedHow::Call(Taker {
+                    param: Some(next), ..
+                })),
+            ..
+        }) = self.kept_at.get(&last)
+        {
+            last = *next;
+        }
+        last
+    }
+
     fn join_summaries(&self, symbols: &[ir::SymbolId]) -> FnOwnership {
         self.summaries_read.borrow_mut().extend(symbols);
         let mut joined = FnOwnership::default();
@@ -1233,6 +1337,8 @@ const ELEMENT_STEP: &str = "[]";
 /// The parts a call site needs from its callee.
 struct Callee {
     name: String,
+    /// The functions that the call can reach.
+    targets: Vec<ir::SymbolId>,
     summary: FnOwnership,
     signature: Option<Signature>,
     has_receiver_base: bool,
@@ -1277,6 +1383,8 @@ struct Walker<'w, 'a> {
     /// Bodies of closures around the current code.
     closures: usize,
     summary: FnOwnership,
+    /// Where the function keeps its parameters: the first place for each.
+    kept_at: BTreeMap<KeptParam, KeptAt>,
     diagnostics: BTreeMap<(usize, String, String), Diagnostic>,
     moves: BTreeMap<ir::NodeId, MovedParts>,
     /// Arguments that the result of their call takes along, because something
@@ -1321,6 +1429,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 params: vec![ParamMode::Use; info.func.params.len()],
                 ..FnOwnership::default()
             },
+            kept_at: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             moves: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
@@ -1396,7 +1505,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// must not be used any more.
     fn end_roots(&self, ended: &[RootId], state: &mut State) {
         for root in ended.iter().rev() {
-            self.lose_owner(&Place::root(*root), state, self.here);
+            self.lose_owner(&Place::root(*root), state, self.here, None);
         }
         for root in ended {
             state.forget_root(*root);
@@ -1611,7 +1720,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if diagnostic
             .spans
             .iter()
-            .any(|note| note.start == span.start && note.label == label)
+            .any(|note| note.file == file && note.start == span.start && note.label == label)
         {
             return;
         }
@@ -1698,7 +1807,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let moved_name = self.describe(moved);
         let partial = moved.path.len() > alias.path.len();
         let message = match (&why.how, partial) {
-            (MovedHow::OwnerGone(owner), _) => {
+            (MovedHow::OwnerGone(owner, _), _) => {
                 format!("use of moved value '{name}': its owner '{owner}' no longer holds it")
             }
             (_, true) if moved_name != name => {
@@ -1712,8 +1821,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             None => "a value with a resource handle",
         };
         let help = match &why.how {
-            MovedHow::Call(callee) => format!(
-                "'{callee}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
+            MovedHow::Call(Taker { name, .. }) => format!(
+                "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
             ),
             MovedHow::Closure => format!(
                 "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"
@@ -1721,7 +1830,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::Loop => format!(
                 "a `for` loop uses up {unique}; use '{moved_name}' before the loop, or assign a new value to it"
             ),
-            MovedHow::OwnerGone(owner) => {
+            MovedHow::OwnerGone(owner, _) => {
                 format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
             }
             MovedHow::Value => format!(
@@ -1729,18 +1838,95 @@ impl<'w, 'a> Walker<'w, 'a> {
             ),
         };
         let mut label = match &why.how {
-            MovedHow::Call(callee) => format!("value moved here, into '{callee}'"),
+            MovedHow::Call(Taker { name, .. }) => format!("value moved here, into '{name}'"),
             MovedHow::Closure => "value moved here, into the closure".to_string(),
             MovedHow::Loop => "value moved here, into the `for` loop".to_string(),
-            MovedHow::OwnerGone(owner) => format!("'{owner}' gives up the value here"),
+            MovedHow::OwnerGone(owner, _) => format!("'{owner}' gives up the value here"),
             MovedHow::Value => "value moved here".to_string(),
         };
         if why.span.start >= span.start && !self.loops.is_empty() {
             label.push_str(", in the previous iteration of the loop");
         }
         let file = self.info.file.clone();
-        let diagnostic = self.unique_error("E1277", message, span, help, &ty);
-        Self::note(diagnostic, &file, why.span, label);
+        let mut notes = vec![(file, why.span, label)];
+        if let MovedHow::Call(taker) | MovedHow::OwnerGone(_, Some(taker)) = &why.how {
+            notes.extend(self.notes_of_taker(taker));
+        }
+        let mut diagnostic = self.unique_error("E1277", message, span, help, &ty);
+        for (file, span, label) in notes {
+            Self::note(diagnostic.as_deref_mut(), &file, span, label);
+        }
+    }
+
+    /// Where the called function keeps the value. When it only passes the
+    /// value on, also where the last function of these calls keeps it.
+    fn notes_of_taker(&self, taker: &Taker) -> Vec<(String, Span, String)> {
+        let Some(first) = taker.param else {
+            return Vec::new();
+        };
+        let last = self.analysis.last_kept_param(first);
+        let mut notes = vec![self.note_of_kept_param(first, last)];
+        if last != first {
+            notes.push(self.note_of_kept_param(last, last));
+        }
+        notes
+    }
+
+    fn note_of_kept_param(&self, kept: KeptParam, last: KeptParam) -> (String, Span, String) {
+        let info = &self.analysis.functions[&kept.function];
+        let at = &self.analysis.kept_at[&kept];
+        let function = &info.func.name;
+        let param = &info.func.params[kept.index].name;
+        let label = match &at.how {
+            KeptHow::Returned => format!("'{function}' returns '{param}' here"),
+            KeptHow::Future => {
+                format!("'{function}' is an `async fn`: its future owns '{param}'")
+            }
+            KeptHow::Moved(MovedHow::Call(next)) => {
+                let is_next_last = next.param.is_none_or(|next| next == last);
+                let end = if next.param.is_some_and(|next| next.returned) {
+                    " and keeps the result, which contains it".to_string()
+                } else if is_next_last {
+                    ", which takes it over".to_string()
+                } else {
+                    let last = &self.analysis.functions[&last.function].func.name;
+                    format!(", and the last function of these calls, '{last}', takes it over")
+                };
+                format!("'{function}' passes '{param}' to '{}' here{end}", next.name)
+            }
+            KeptHow::Moved(MovedHow::Closure) => {
+                format!("'{function}' moves '{param}' into a closure here")
+            }
+            KeptHow::Moved(MovedHow::Loop) => {
+                format!("'{function}' uses '{param}' up in a `for` loop here")
+            }
+            KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..)) => {
+                format!("'{function}' keeps '{param}' here")
+            }
+        };
+        (info.file.clone(), at.span, label)
+    }
+
+    /// Records where the function keeps a parameter.
+    fn keep_param(&mut self, index: usize, span: Span, how: KeptHow) {
+        let kept = KeptParam {
+            function: self.info.func.symbol,
+            index,
+            returned: how == KeptHow::Returned,
+        };
+        self.kept_at.entry(kept).or_insert(KeptAt { span, how });
+    }
+
+    /// How a call moves the argument at `index`. `returned`: not because the
+    /// function takes it over, but because something keeps the result.
+    fn moved_into(&self, callee: &Callee, index: usize, returned: bool) -> MovedHow {
+        if callee.name == "for" {
+            return MovedHow::Loop;
+        }
+        MovedHow::Call(Taker {
+            name: callee.name.clone(),
+            param: self.analysis.kept_param(&callee.targets, index, returned),
+        })
     }
 
     /// Moves the value that `sources` read out of `place`.
@@ -1767,9 +1953,13 @@ impl<'w, 'a> Walker<'w, 'a> {
                 return;
             }
         }
+        let taker = match how {
+            MovedHow::Call(taker) => Some(taker),
+            _ => None,
+        };
         for alias in &places {
             let mut state = std::mem::take(&mut self.state);
-            self.lose_owner(alias, &mut state, span);
+            self.lose_owner(alias, &mut state, span, taker);
             self.state = state;
         }
         for alias in places {
@@ -1904,8 +2094,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
-    /// The value in `place` goes away: bindings that refer to it are stale.
-    fn lose_owner(&self, place: &Place, state: &mut State, span: Span) {
+    /// The value in `place` goes away, into the call `taker` if there is one:
+    /// bindings that refer to it are stale.
+    fn lose_owner(&self, place: &Place, state: &mut State, span: Span, taker: Option<&Taker>) {
         let mut stale = Vec::new();
         for (root, owners) in &state.views {
             if *root == place.root {
@@ -1921,7 +2112,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         for (root, only_if) in stale {
             state.moved.entry(Place::root(root)).or_insert(Moved {
                 span,
-                how: MovedHow::OwnerGone(self.describe(place)),
+                how: MovedHow::OwnerGone(self.describe(place), taker.cloned()),
                 only_if,
             });
         }
@@ -1960,6 +2151,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.refuse_views(&name, ty, &taken.views, span, |_| true);
         for carried in taken.carried {
             self.summary.take(carried.param);
+            self.keep_param(carried.param, span, KeptHow::Moved(how.clone()));
         }
     }
 
@@ -2161,7 +2353,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         self.replaced.push((place.clone(), span));
         let mut state = std::mem::take(&mut self.state);
-        self.lose_owner(&place, &mut state, span);
+        self.lose_owner(&place, &mut state, span, None);
         // A pattern binding on the old value has lost it.
         let bindings: Vec<RootId> = self
             .scopes
@@ -2180,7 +2372,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             };
             state.moved.entry(Place::root(binding)).or_insert(Moved {
                 span,
-                how: MovedHow::OwnerGone(self.describe(&place)),
+                how: MovedHow::OwnerGone(self.describe(&place), None),
                 only_if,
             });
             self.roots[binding].origins.clear();
@@ -2243,6 +2435,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         for carried in &taken.carried {
             let paths = self.summary.returned.entry(carried.param).or_default();
             paths.insert(carried.path.clone());
+            self.keep_param(carried.param, span, KeptHow::Returned);
         }
         self.refuse_lost_views(&taken, ty, span);
         for (owner, only_if) in &taken.views {
@@ -2471,7 +2664,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let flow = self.eval(inner, Want::Value);
                 let ty = self.expr_type(inner);
                 if self.holds(&ty).any() {
-                    self.absorb(flow, &ty, inner.span, &MovedHow::Call("await".to_string()));
+                    self.absorb(
+                        flow,
+                        &ty,
+                        inner.span,
+                        &MovedHow::Call(Taker::unknown("await")),
+                    );
                 }
                 self.owned_if_handle(expr)
             }
@@ -2898,7 +3096,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                     let flow = self.eval(arg, Want::Value);
                     let ty = self.expr_type(arg);
                     if self.holds(&ty).any() {
-                        self.absorb(flow, &ty, arg.span, &MovedHow::Call(name.clone()));
+                        let how = MovedHow::Call(Taker::unknown(&name));
+                        self.absorb(flow, &ty, arg.span, &how);
                     }
                 }
                 return self.owned_if_handle(expr);
@@ -3001,6 +3200,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         });
         Callee {
             name: display_name.to_string(),
+            targets,
             has_receiver_base: is_method_syntax
                 && infos
                     .first()
@@ -3019,10 +3219,6 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn eval_operands(&mut self, expr: &ir::Expr, callee: &Callee, operands: &[&ir::Expr]) -> Flow {
         let mut flows = Vec::with_capacity(operands.len());
         let mut types = Vec::with_capacity(operands.len());
-        let how = match callee.name.as_str() {
-            "for" => MovedHow::Loop,
-            name => MovedHow::Call(name.to_string()),
-        };
         let mut call_borrows = Vec::new();
         let mut moved = vec![false; operands.len()];
         let mut replaced = Vec::with_capacity(operands.len());
@@ -3058,10 +3254,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             let flow = if !self.holds(&ty).any() {
                 Flow::default()
             } else if callee.summary.takes(index) || boxed {
+                let how = self.moved_into(callee, index, false);
                 self.absorb(flow, &ty, operand.span, &how);
                 Flow::owned()
             } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
                 moved[index] = true;
+                let how = self.moved_into(callee, index, true);
                 self.move_with_result(flow, &kept, operand, &how)
             } else {
                 self.settle(flow, &ty, (7, operand.node.0))
@@ -3085,7 +3283,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             // The method can replace any part of the receiver.
             for place in flow.places.clone().into_keys() {
                 let mut state = std::mem::take(&mut self.state);
-                self.lose_owner(&place, &mut state, expr.span);
+                self.lose_owner(&place, &mut state, expr.span, None);
                 self.state = state;
                 self.replaced.push((place, expr.span));
             }

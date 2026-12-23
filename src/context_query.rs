@@ -7,9 +7,13 @@ use serde::Serialize;
 
 use crate::ast;
 use crate::driver::{run_frontend_with_options, FrontendOptions};
+use crate::ownership::ParameterMode;
+use crate::package_loader::resolve_entry_path;
+use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
+use crate::toolchain::default_std_root_for_tools;
 
 const CONTEXT_PROTOCOL_VERSION: &str = "1.0";
 
@@ -20,6 +24,10 @@ pub struct ContextTarget {
     pub signature: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+    /// What a function does with each parameter that is not plain; missing
+    /// when its file has errors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<Vec<ParameterMode>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -31,6 +39,9 @@ pub struct ContextDependency {
     pub module: Option<String>,
     pub relation: String,
     pub distance: usize,
+    /// The same as in [`ContextTarget::parameters`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<Vec<ParameterMode>>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub effects: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -95,14 +106,47 @@ pub fn build_context_report(
     }
 
     let selector = parse_target_selector(target_tokens)?;
-    let symbols = symbol_query::list_symbols(project_root)?;
-    let target_symbol = select_target_symbol(&symbols, &selector)?;
+    let mut symbols = symbol_query::list_symbols(project_root)?;
+    let mut call_graph = BTreeMap::new();
+    let is_project_target = symbols
+        .iter()
+        .any(|symbol| symbol_matches_selector(symbol, &selector));
+    let std_selector = if is_project_target {
+        None
+    } else {
+        // `map.close_map` or `std.map.close_map`: `std` is not a part of the
+        // project, and the project does not have to use the module yet.
+        let std_root = default_std_root_for_tools();
+        let std_symbols = symbol_query::list_symbols(&std_root)?;
+        let found = std_target_selector(&std_symbols, &selector);
+        if found.is_some() {
+            symbols.extend(std_symbols);
+            call_graph = collect_syntactic_call_graph(&std_root)?;
+        }
+        found
+    };
+    let target_symbol = select_target_symbol(&symbols, std_selector.as_ref().unwrap_or(&selector))?;
 
-    let front = run_frontend_with_options(project_root, FrontendOptions::default())?;
-    let call_graph = merge_call_graphs(
-        normalize_call_graph(&front.typecheck.call_graph),
-        collect_syntactic_call_graph(project_root)?,
-    );
+    let mut modes = ModeIndex::default();
+    let front = resolve_entry_path(project_root)
+        .and_then(|entry| run_frontend_with_options(&entry, FrontendOptions::default()));
+    match front {
+        Ok(front) => {
+            modes.add(&front);
+            call_graph = merge_call_graphs(
+                call_graph,
+                normalize_call_graph(&front.typecheck.call_graph),
+            );
+        }
+        // A function of `std` has a context without a program too.
+        Err(_)
+            if target_symbol
+                .module
+                .as_deref()
+                .is_some_and(|module| module == "std" || module.starts_with("std.")) => {}
+        Err(error) => return Err(error),
+    }
+    let call_graph = merge_call_graphs(call_graph, collect_syntactic_call_graph(project_root)?);
 
     let type_dependency_names = collect_type_dependency_names(&target_symbol)?;
     let mut dependencies = Vec::new();
@@ -127,6 +171,7 @@ pub fn build_context_report(
                 requires: symbol.requires.clone(),
                 ensures: symbol.ensures.clone(),
                 invariant: symbol.invariant.clone(),
+                parameters: None,
             });
         }
     }
@@ -150,6 +195,7 @@ pub fn build_context_report(
                     requires: symbol.requires.clone(),
                     ensures: symbol.ensures.clone(),
                     invariant: symbol.invariant.clone(),
+                    parameters: None,
                 });
             }
         }
@@ -207,6 +253,33 @@ pub fn build_context_report(
     let mut callers = callers;
     truncate_if_needed(&mut callers, limit);
 
+    // Only the functions that the report shows need modes.
+    let mut target_symbol = target_symbol;
+    symbol_query::complete_parameter_modes(&mut modes, std::slice::from_mut(&mut target_symbol));
+    let mut called: Vec<SymbolRecord> = symbols
+        .into_iter()
+        .filter(|symbol| {
+            symbol.kind == SymbolKind::Function
+                && dependencies.iter().any(|dependency| {
+                    dependency.name == symbol.name
+                        && dependency.module == symbol.module
+                        && dependency.signature == symbol.signature
+                })
+        })
+        .collect();
+    symbol_query::complete_parameter_modes(&mut modes, &mut called);
+    for dependency in &mut dependencies {
+        dependency.parameters = called
+            .iter()
+            .find(|symbol| {
+                dependency.kind == SymbolKind::Function
+                    && dependency.name == symbol.name
+                    && dependency.module == symbol.module
+                    && dependency.signature == symbol.signature
+            })
+            .and_then(|symbol| symbol.parameters.clone());
+    }
+
     Ok(ContextReport {
         protocol_version: CONTEXT_PROTOCOL_VERSION.to_string(),
         phase: "context".to_string(),
@@ -218,6 +291,7 @@ pub fn build_context_report(
             kind: target_symbol.kind,
             signature: target_symbol.signature.clone(),
             module: target_symbol.module.clone(),
+            parameters: target_symbol.parameters.clone(),
         },
         dependencies,
         callers,
@@ -238,6 +312,20 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
         qualified_name(&report.target.module, &report.target.name)
     ));
     lines.push(format!("signature: {}", report.signature));
+    if report.target.kind == SymbolKind::Function {
+        match &report.target.parameters {
+            None => lines.push("parameter modes: unknown (the program has errors, or nothing implements the method)".to_string()),
+            Some(parameters) if parameters.is_empty() => {}
+            Some(parameters) => {
+                lines.push("parameter modes:".to_string());
+                lines.extend(
+                    parameters
+                        .iter()
+                        .map(|param| format!("  {} {}", param.name, param.describe())),
+                );
+            }
+        }
+    }
     lines.push(format!("depth: {}", report.depth));
     if let Some(limit) = report.limit {
         lines.push(format!("limit: {limit}"));
@@ -271,6 +359,9 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
                 dependency.kind.as_str(),
                 qualified_name(&dependency.module, &dependency.name)
             ));
+            for param in dependency.parameters.iter().flatten() {
+                lines.push(format!("      {} {}", param.name, param.describe()));
+            }
         }
     }
 
@@ -444,6 +535,23 @@ fn symbol_matches_selector(symbol: &SymbolRecord, selector: &TargetSelector) -> 
         Some(module) => symbol.module.as_deref() == Some(module.as_str()),
         None => true,
     }
+}
+
+/// The selector for a target in `std`: a module can be named without `std.`.
+fn std_target_selector(
+    std_symbols: &[SymbolRecord],
+    selector: &TargetSelector,
+) -> Option<TargetSelector> {
+    let mut found = selector.clone();
+    if let Some(module) = &selector.module {
+        if module != "std" && !module.starts_with("std.") {
+            found.module = Some(format!("std.{module}"));
+        }
+    }
+    std_symbols
+        .iter()
+        .any(|symbol| symbol_matches_selector(symbol, &found))
+        .then_some(found)
 }
 
 fn collect_call_distances(

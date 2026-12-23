@@ -26,6 +26,8 @@ examples/core/integer_width_type_arguments_invalid.aic E1202,E1204,E1214,E1226 #
 examples/core/intrinsic_declaration_invalid_body.aic E1093 # shows an intrinsic declaration with a body
 examples/core/let_typed_by_later_use_invalid.aic E1204 # shows `let` bindings whose type no later use fixes
 examples/core/match_missing_witness_invalid.aic E1247 # shows the non-exhaustive match witness
+examples/core/moved_by_call_invalid.aic E1277 # shows the place in the called function that keeps the value
+examples/core/no_share_invalid.aic E1372 # shows second owners in functions marked `#[no_share]`
 examples/core/non_generic_type_arguments_invalid.aic E1250 # shows type arguments on primitives, non-generic structs and generic parameters
 examples/core/other_language_syntax_invalid.aic E1322,E1323,E1325,E1326 # shows parse errors (with fixes) for syntax from other languages
 examples/core/pub_crate_boundary/app_invalid/src/main.aic E2102 # shows `pub(crate)` items of a dependency package used from another package

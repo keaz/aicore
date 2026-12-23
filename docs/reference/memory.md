@@ -92,6 +92,19 @@ fn main() -> Int effects { io } capabilities { io } {
 
 **Which calls take an argument over.** The signature does not say it; the body does. A function takes a parameter over when it closes it, stores it, sends it away, or passes it to something that does. Otherwise the function only uses it and the caller stays the owner. So `map.size(m)`, `map.get(m, k)`, `file_write_str(file, text)` and your own `size_of` above leave the argument usable, while `map.close_map(m)`, `vec.push(items, m)` and `finish` take it. A call through a closure or function value takes every argument over. A method call on a `dyn` value takes an argument over when one of the trait's implementations does.
 
+`aic context --for function map.close_map` prints what a function does with each parameter; [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter) lists the other tools. An `E1277` after a call also shows the line in the called function that keeps the value, and the line in the last function when the value goes through several calls:
+
+```text
+error[E1277]: use of moved value 'scores'
+  --> examples/core/moved_by_call_invalid.aic:21:25
+  --> examples/core/moved_by_call_invalid.aic:20:28
+      = value moved here, into 'archive'
+  --> examples/core/moved_by_call_invalid.aic:14:12
+      = 'archive' passes 'scores' to 'finish' here, and the last function of these calls, 'close_map', takes it over
+  --> std/map.aic:202:29
+      = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
+```
+
 **Results that are the argument.** Some functions return the handle they got: `map.insert(m, k, v)` returns `m`, `fn pass(m) { m }` too. Dropping such a result leaves the argument where it was (`map.insert(m, k, v);` keeps `m`), and keeping it moves the argument (`let n = map.insert(m, k, v);`). `set.union(a, b)` returns a new set, so `a` and `b` stay with their owners.
 
 **Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`).
@@ -178,6 +191,38 @@ The second part of the line says why the value cannot be handed over:
 | `scope_end` | `what a closure or 'dyn' value holds is dropped when the scope ends` | The value has a closure or a `dyn` value in it. That is never handed over, see [Rules for copies](#rules-for-copies). |
 
 A share is not a mistake. To avoid one, make the keeping use the last one, or build a new value instead of keeping the old one. The report never claims a borrow that is not certain: what the compiler cannot decide is listed as a share. The report has no effect on the program that is built.
+
+### `#[no_share]`
+
+`#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow.
+
+```aic
+import std.vec;
+
+#[no_share]
+fn append(lines: Vec[String], line: String) -> Int {
+    let before = vec.vec_len(lines);   // read first
+    let more = vec.push(lines, line);  // the last use: `lines` is handed over
+    vec.vec_len(more) - before
+}
+```
+
+- Only the body of the function is checked, not the functions it calls.
+- The check uses the same analysis as `--report-shares`. What the compiler cannot decide counts as a share.
+- On anything else than a function with a body the attribute is `E1373`.
+
+### How to see the mode of a parameter
+
+The mode says whether a function borrows or takes a parameter. No signature has it, and these tools show it for every parameter that is not plain:
+
+- `aic context --for function <name>`, also for a function of `std`, such as `map.close_map`
+- `aic query` and `aic symbols`
+- the pages of `aic doc`
+- the hover text of `aic lsp`
+
+For a parameter with one owner, the mode says whether the caller loses the value. For data it says whether a second owner is needed when the caller uses the value again. When the result contains the parameter, as in `map.insert`, a value is only lost when the caller keeps the result. The mode of a trait method covers the implementations in the program. A mode of data describes what the body does, as in the report of the shares; an `async fn` and a call through a function value still take every argument.
+
+The mode of a `std` parameter that can hold a value with one owner is part of the API: `aic std-compat --check` fails when a function takes a parameter that it borrowed before (see [Std Compatibility](../std-compatibility.md)).
 
 ## Grammar
 
@@ -473,3 +518,5 @@ fn demo() -> Int {
 - `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active
 - `E1327`: move of such a value out of something that keeps it
 - `E1328`: a generic function that copies its argument is called with such a value
+- `E1372`: a function marked `#[no_share]` needs a second owner of a value
+- `E1373`: `#[no_share]` on something that is not a function with a body

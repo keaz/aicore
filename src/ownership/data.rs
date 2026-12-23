@@ -355,7 +355,7 @@ impl<'a> DataAnalysis<'a> {
         }
     }
 
-    fn category(&self, ty: &str, generics: &BTreeSet<String>) -> ValueCategory {
+    pub(super) fn category(&self, ty: &str, generics: &BTreeSet<String>) -> ValueCategory {
         let known = self.known_categories.borrow();
         if let Some(category) = known.get(generics).and_then(|types| types.get(ty)) {
             return *category;

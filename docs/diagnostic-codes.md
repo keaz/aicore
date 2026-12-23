@@ -137,6 +137,8 @@ Recent core-language additions:
 - `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
+- `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
+- `E1373`: `#[no_share]` on something that is not a function or method with a body (a type, constant, field, parameter, `extern` or `intrinsic` declaration, trait method signature), or with arguments.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait.
@@ -158,7 +160,7 @@ Recent core-language additions:
 - `E1274`: `break` expression type does not match enclosing loop break type (a `while` loop's break type is `()`).
 - `E1275`: `break` used outside loop context.
 - `E1276`: `continue` used outside loop context.
-- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved.
+- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved. When a call moved it, the error also has the place in the called function that keeps the parameter, and for a chain of calls the place in the last function. An `intrinsic` or `extern` function and a function value have no such place.
 - `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active.
 - `E1280`: closure parameter type must be explicit.
 - `E1281`: closure body type does not match declared closure return type.
@@ -305,6 +307,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
+| `E1372` | A `#[no_share]` function needs a second owner of a value. | Read the value before something keeps it, or build the second value; remove `#[no_share]` when a copy is fine. |
+| `E1373` | `#[no_share]` on something that is not a function with a body. | Move it before a function or method; it takes no arguments. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Local variable is never used. | Prefix with `_` to mark intentional non-use, or remove the binding. |

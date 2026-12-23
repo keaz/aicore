@@ -755,6 +755,7 @@ Diagnostics:
   - `docs/agent-recipes/bugfix-loop.md`
   - `docs/agent-recipes/refactor-loop.md`
   - `docs/agent-recipes/diagnostics-loop.md`
+  - `docs/agent-recipes/memory-ownership.md`
 - Coverage:
   - feature delivery loop
   - bugfix/autofix loop
@@ -1182,6 +1183,18 @@ A `let`, a name in a pattern, the item of a `for` loop, a branch value and a clo
 - `for` loops are lowered to `if true { ... } else { () }`. `last_use` walks the dead branch without counting its reads (`Step::Unreached`); otherwise the hidden iterator would never have a last use.
 
 Verification: `a_for_loop_that_only_reads_does_not_count` in `src/codegen/tests.rs`; the tests from `a_name_keeps_its_value_when_the_source_changes` on in `tests/memory_management_tests.rs`; the marks in `src/last_use.rs`. Example: `examples/core/borrowing_loops.aic`.
+
+## Modes in the Tools (MEM-T11)
+
+User-facing rules: "How to see the mode of a parameter" and "`#[no_share]`" in `docs/reference/memory.md`, and the guide `docs/agent-recipes/memory-ownership.md`.
+
+- **Modes (`src/ownership/modes.rs`).** `parameter_modes` combines the two analyses. For a parameter that can hold a unique value the mode comes from the summaries of the handle pass, the ones that decide about `E1277`. For data it comes from `analyze_data`, so it describes the body, not what generated code does (`calls.rs`). A trait method has the join of its implementations in the program, and none without an implementation. It must only run on a program without errors: `FrontendOutput::parameter_modes` returns `None` otherwise.
+- **Index (`src/parameter_modes.rs`).** The tools find functions by syntax. `ModeIndex` connects such a function with its modes by file, start position and name, and compiles files that the entry file does not reach, at most `MAX_PROGRAMS`. `aic context`, `aic query`, `aic symbols` and the hover text ask only for the functions they show.
+- **Baseline (`src/std_policy.rs`).** `ApiMode` is ordered by what a caller loses; `mode_changes` compares two snapshots of schema version 2. Only parameters that can hold a unique value are recorded, because a change of the others breaks no caller.
+- **`#[no_share]` (`src/ownership/no_share.rs`).** `check_no_share` runs in the front end after `ownership::check`, only when a function has the attribute and the program has no error. It turns each share of `analyze_data` in these functions into an `E1372`. The parser reports the attribute in a wrong place (`E1373`).
+- **Place in the called function.** While `solve_summaries` works out that a function takes a parameter, it records the first place that keeps it (`KeptAt`). A place that is a call names the function called next. The first place is never replaced, so a chain of places has no cycle, also not for functions that call each other. `notes_of_taker` adds the first and the last place of the chain to the `E1277`. Spans keep the file of their function, so tools must use the first span of a diagnostic for its position and file.
+
+Verification: `a_lost_value_shows_where_the_called_function_keeps_it` and `no_share_refuses_every_second_owner` in `tests/ownership_tests.rs`; `tools_show_which_parameters_a_function_takes`, `a_lost_value_names_the_file_of_the_called_function_in_text_and_json` and `std_compat_reports_a_parameter_that_is_taken_now` in `tests/e7_cli_tests.rs`; `lsp_hover_shows_which_parameters_a_function_takes` in `tests/lsp_smoke_tests.rs`. Examples: `examples/core/no_share.aic`, `examples/core/no_share_invalid.aic`, `examples/core/moved_by_call_invalid.aic`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 

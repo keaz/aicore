@@ -1,10 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ast;
+use crate::machine_paths;
+use crate::ownership::{Mode, ParameterMode};
+use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,8 +106,43 @@ pub fn find_deprecated_api(module: &str, symbol: &str) -> Option<&'static Deprec
         .find(|entry| entry.module == module && entry.symbol == symbol)
 }
 
+/// The first version of the snapshot that has the parameter modes.
+pub const MODES_SCHEMA_VERSION: u32 = 2;
+
+/// What a function does with a parameter that can hold a unique value, from
+/// the caller's view: each mode allows less than the one before.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiMode {
+    /// The caller keeps the value.
+    Borrows,
+    /// The caller loses the value when it keeps the result.
+    TakesIfResultKept,
+    /// The caller loses the value.
+    Takes,
+}
+
+impl ApiMode {
+    fn of(param: &ParameterMode) -> Self {
+        match param.mode {
+            Mode::Borrows => ApiMode::Borrows,
+            Mode::Takes if param.only_if_result_kept => ApiMode::TakesIfResultKept,
+            Mode::Takes => ApiMode::Takes,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            ApiMode::Borrows => "borrows",
+            ApiMode::TakesIfResultKept => "takes when the result is kept",
+            ApiMode::Takes => "takes",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StdApiSnapshot {
+    /// 1: without `modes`. 2: with them.
     pub schema_version: u32,
     pub symbols: Vec<StdApiSymbol>,
 }
@@ -113,12 +152,67 @@ pub struct StdApiSymbol {
     pub module: String,
     pub kind: String,
     pub signature: String,
+    /// The modes of the parameters that can hold a unique value. For an impl,
+    /// the names are `method.parameter`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modes: BTreeMap<String, ApiMode>,
+}
+
+impl StdApiSymbol {
+    fn new(module: &str, kind: &str, signature: String) -> Self {
+        StdApiSymbol {
+            module: module.to_string(),
+            kind: kind.to_string(),
+            signature,
+            modes: BTreeMap::new(),
+        }
+    }
+
+    /// The symbol without its modes, which are compared on their own.
+    fn declaration(&self) -> Self {
+        Self::new(&self.module, &self.kind, self.signature.clone())
+    }
+}
+
+/// A parameter whose mode is not the one of the baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeChange {
+    pub module: String,
+    pub signature: String,
+    pub parameter: String,
+    /// `None` when the parameter could not hold a unique value.
+    pub baseline: Option<ApiMode>,
+    pub current: Option<ApiMode>,
+}
+
+impl fmt::Display for ModeChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mode = |mode: Option<ApiMode>| mode.map_or("not unique", ApiMode::describe);
+        write!(
+            f,
+            "mode of '{}' changed from \"{}\" to \"{}\": {} {}",
+            self.parameter,
+            mode(self.baseline),
+            mode(self.current),
+            self.module,
+            self.signature
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompatReport {
     pub breaking: Vec<StdApiSymbol>,
     pub additions: Vec<StdApiSymbol>,
+    /// Parameters that take more than before: callers can stop compiling.
+    pub breaking_modes: Vec<ModeChange>,
+    pub compatible_modes: Vec<ModeChange>,
+}
+
+impl CompatReport {
+    pub fn is_compatible(&self) -> bool {
+        self.breaking.is_empty() && self.breaking_modes.is_empty()
+    }
 }
 
 pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapshot> {
@@ -126,7 +220,8 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     collect_std_files(std_root, &mut files)?;
     files.sort();
 
-    let mut symbols = Vec::new();
+    let mut symbols: BTreeMap<StdApiSymbol, BTreeMap<String, ApiMode>> = BTreeMap::new();
+    let mut index = ModeIndex::default();
     for file in files {
         let source = fs::read_to_string(&file)?;
         let (program, diags) = parser::parse(&source, &file.to_string_lossy());
@@ -147,49 +242,79 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
             .map(|m| m.path.join("."))
             .unwrap_or_else(|| file.to_string_lossy().to_string());
 
-        for item in program.items {
+        for item in &program.items {
+            let (kind, signature) = match item {
+                ast::Item::Function(func) => ("fn", render_function_signature(func)),
+                ast::Item::Struct(strukt) => ("struct", render_struct_signature(strukt)),
+                ast::Item::Enum(enm) => ("enum", render_enum_signature(enm)),
+                ast::Item::Trait(trait_def) => ("trait", render_trait_signature(trait_def)),
+                ast::Item::Impl(impl_def) => ("impl", render_impl_signature(impl_def)),
+            };
+            let modes = symbols
+                .entry(StdApiSymbol::new(&module, kind, signature))
+                .or_default();
             match item {
-                ast::Item::Function(func) => symbols.push(StdApiSymbol {
-                    module: module.clone(),
-                    kind: "fn".to_string(),
-                    signature: render_function_signature(&func),
-                }),
-                ast::Item::Struct(strukt) => symbols.push(StdApiSymbol {
-                    module: module.clone(),
-                    kind: "struct".to_string(),
-                    signature: render_struct_signature(&strukt),
-                }),
-                ast::Item::Enum(enm) => symbols.push(StdApiSymbol {
-                    module: module.clone(),
-                    kind: "enum".to_string(),
-                    signature: render_enum_signature(&enm),
-                }),
-                ast::Item::Trait(trait_def) => symbols.push(StdApiSymbol {
-                    module: module.clone(),
-                    kind: "trait".to_string(),
-                    signature: render_trait_signature(&trait_def),
-                }),
-                ast::Item::Impl(impl_def) => symbols.push(StdApiSymbol {
-                    module: module.clone(),
-                    kind: "impl".to_string(),
-                    signature: render_impl_signature(&impl_def),
-                }),
+                ast::Item::Function(func) => {
+                    for (param, mode) in api_modes(&mut index, &file, func)? {
+                        modes.insert(param, mode);
+                    }
+                }
+                ast::Item::Impl(impl_def) => {
+                    for method in &impl_def.methods {
+                        for (param, mode) in api_modes(&mut index, &file, method)? {
+                            let name = method.name.rsplit("::").next().unwrap_or(&method.name);
+                            modes.insert(format!("{name}.{param}"), mode);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
 
-    symbols.sort();
-    symbols.dedup();
-
     Ok(StdApiSnapshot {
-        schema_version: 1,
-        symbols,
+        schema_version: MODES_SCHEMA_VERSION,
+        symbols: symbols
+            .into_iter()
+            .map(|(symbol, modes)| StdApiSymbol { modes, ..symbol })
+            .collect(),
     })
 }
 
+/// The modes of the parameters that can hold a unique value.
+fn api_modes(
+    index: &mut ModeIndex,
+    file: &Path,
+    func: &ast::Function,
+) -> anyhow::Result<Vec<(String, ApiMode)>> {
+    if has_only_plain_parameters(func) {
+        return Ok(Vec::new());
+    }
+    let path = machine_paths::canonical_machine_path(file);
+    let place = (path.as_str(), func.span.start, func.name.as_str());
+    index.complete(std::iter::once(place));
+    let Some(modes) = index.get(place.0, place.1, place.2) else {
+        anyhow::bail!(
+            "the parameter modes of `{}` are not known: {} does not compile; run `aic check` on it",
+            func.name,
+            file.display()
+        );
+    };
+    let unique = modes.iter().filter(|param| param.can_be_unique());
+    Ok(unique
+        .map(|param| (param.name.clone(), ApiMode::of(param)))
+        .collect())
+}
+
 pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> CompatReport {
-    let current_set = current.symbols.iter().cloned().collect::<BTreeSet<_>>();
-    let baseline_set = baseline.symbols.iter().cloned().collect::<BTreeSet<_>>();
+    let declarations = |snapshot: &StdApiSnapshot| {
+        let symbols = snapshot.symbols.iter();
+        symbols
+            .map(StdApiSymbol::declaration)
+            .collect::<BTreeSet<_>>()
+    };
+    let current_set = declarations(current);
+    let baseline_set = declarations(baseline);
 
     let breaking = baseline_set
         .difference(&current_set)
@@ -200,10 +325,53 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
         .cloned()
         .collect::<Vec<_>>();
 
+    let (breaking_modes, compatible_modes) =
+        mode_changes(current, baseline)
+            .into_iter()
+            .partition(|change| {
+                change.current.unwrap_or(ApiMode::Borrows)
+                    > change.baseline.unwrap_or(ApiMode::Borrows)
+            });
+
     CompatReport {
         breaking,
         additions,
+        breaking_modes,
+        compatible_modes,
     }
+}
+
+/// The changed modes of the symbols that both snapshots have. A snapshot of
+/// version 1 does not know its modes, so there is nothing to compare.
+fn mode_changes(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> Vec<ModeChange> {
+    if current.schema_version.min(baseline.schema_version) < MODES_SCHEMA_VERSION {
+        return Vec::new();
+    }
+    let modes_of: BTreeMap<_, _> = current
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.declaration(), &symbol.modes))
+        .collect();
+    let mut changes = Vec::new();
+    for symbol in &baseline.symbols {
+        let Some(modes) = modes_of.get(&symbol.declaration()) else {
+            continue;
+        };
+        let names: BTreeSet<_> = symbol.modes.keys().chain(modes.keys()).collect();
+        for name in names {
+            let (before, now) = (symbol.modes.get(name), modes.get(name));
+            if before != now {
+                changes.push(ModeChange {
+                    module: symbol.module.clone(),
+                    signature: symbol.signature.clone(),
+                    parameter: name.clone(),
+                    baseline: before.copied(),
+                    current: now.copied(),
+                });
+            }
+        }
+    }
+    changes
 }
 
 pub fn default_std_root() -> PathBuf {
@@ -340,7 +508,7 @@ mod tests {
 
     use super::{
         collect_std_api_snapshot, compare_snapshots, find_deprecated_api, StdApiSnapshot,
-        StdApiSymbol,
+        StdApiSymbol, MODES_SCHEMA_VERSION,
     };
 
     #[test]
@@ -375,19 +543,19 @@ mod tests {
     fn compare_snapshots_reports_breaking_and_additions() {
         let baseline = StdApiSnapshot {
             schema_version: 1,
-            symbols: vec![StdApiSymbol {
-                module: "std.time".to_string(),
-                kind: "fn".to_string(),
-                signature: "now() -> Int effects { time }".to_string(),
-            }],
+            symbols: vec![StdApiSymbol::new(
+                "std.time",
+                "fn",
+                "now() -> Int effects { time }".to_string(),
+            )],
         };
         let current = StdApiSnapshot {
             schema_version: 1,
-            symbols: vec![StdApiSymbol {
-                module: "std.time".to_string(),
-                kind: "fn".to_string(),
-                signature: "now_ms() -> Int effects { time }".to_string(),
-            }],
+            symbols: vec![StdApiSymbol::new(
+                "std.time",
+                "fn",
+                "now_ms() -> Int effects { time }".to_string(),
+            )],
         };
         let report = compare_snapshots(&current, &baseline);
         assert_eq!(report.breaking.len(), 1);
@@ -406,7 +574,7 @@ fn now_ms() -> Int effects { time } { 0 }
         .expect("write std file");
 
         let snapshot = collect_std_api_snapshot(dir.path()).expect("snapshot");
-        assert_eq!(snapshot.schema_version, 1);
+        assert_eq!(snapshot.schema_version, MODES_SCHEMA_VERSION);
         assert_eq!(snapshot.symbols.len(), 1);
     }
 }

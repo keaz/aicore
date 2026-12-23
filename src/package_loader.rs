@@ -607,7 +607,9 @@ impl Loader {
     }
 }
 
-fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
+/// The file that a program starts with: `input` itself, or the main file of
+/// the project in that folder.
+pub(crate) fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
     if input.is_dir() {
         if let Some(manifest) = crate::package_workflow::read_manifest(input)? {
             return Ok(input.join(manifest.main));

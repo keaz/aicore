@@ -10197,3 +10197,230 @@ fn daemon_tracks_project_files_for_a_relative_entry_path() {
     assert_eq!(changed["has_errors"], true, "{changed:#}");
     daemon.shutdown();
 }
+
+/// The parameter modes in a JSON record, as `name mode value`.
+fn mode_list(record: &Value) -> Vec<String> {
+    record["parameters"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no parameter modes: {record:#}"))
+        .iter()
+        .map(|param| {
+            let text = |key: &str| param[key].as_str().unwrap_or("?").to_string();
+            format!("{} {} {}", text("name"), text("mode"), text("value"))
+        })
+        .collect()
+}
+
+#[test]
+fn tools_show_which_parameters_a_function_takes() {
+    let project = tempdir().expect("tempdir");
+    fs::create_dir_all(project.path().join("src")).expect("mkdir src");
+    fs::write(
+        project.path().join("aic.toml"),
+        "[package]\nname = \"modes_fixture\"\nmain = \"src/main.aic\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        project.path().join("src/main.aic"),
+        r#"module demo.modes;
+import std.map;
+import std.string;
+
+struct User { name: String }
+
+fn finish(m: Map[String, Int], n: Int) -> Int { map.close_map(m); n }
+fn count(m: Map[String, Int]) -> Int { map.size(m) }
+fn make(name: String) -> User { User { name: name } }
+fn main() -> Int {
+    let m: Map[String, Int] = map.new_map();
+    count(m) + finish(m, 0) + string.len(make("").name)
+}
+"#,
+    )
+    .expect("write source");
+    let std_root = repo_root().join("std").to_string_lossy().to_string();
+    let run = |args: &[&str]| {
+        let output = run_aic_in_dir_with_env(project.path(), args, &[("AIC_STD_ROOT", &std_root)]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    let json = |args: &[&str]| -> Value { serde_json::from_str(&run(args)).expect("json") };
+
+    let close = json(&["context", "--for", "function", "map.close_map", "--json"]);
+    assert_eq!(close["target"]["module"], "std.map");
+    assert_eq!(mode_list(&close["target"]), ["m takes unique"]);
+    let size = json(&["context", "--for", "function", "map.size", "--json"]);
+    assert_eq!(mode_list(&size["target"]), ["m borrows unique"]);
+    let text = run(&["context", "--for", "function", "map.close_map"]);
+    assert!(
+        text.contains("  m takes: the caller loses the value"),
+        "{text}"
+    );
+    let insert = json(&["context", "--for", "function", "map.insert", "--json"]);
+    assert_eq!(insert["target"]["parameters"][0]["mode"], "takes");
+    assert_eq!(
+        insert["target"]["parameters"][0]["only_if_result_kept"],
+        true
+    );
+
+    let expected = [
+        ("finish", vec!["m takes unique"]),
+        ("count", vec!["m borrows unique"]),
+        ("make", vec!["name takes data"]),
+        ("main", vec![]),
+    ];
+    run(&["doc", "src/main.aic", "--output", "docs"]);
+    let api: Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join("docs/api.json")).expect("read api.json"),
+    )
+    .expect("api json");
+    let symbols = json(&["symbols", "--json"]);
+    let modules = api["modules"].as_array().expect("modules");
+    let documented = modules
+        .iter()
+        .find(|module| module["module"] == "demo.modes")
+        .expect("demo.modes")["items"]
+        .as_array()
+        .expect("items");
+    for (name, modes) in expected {
+        let query = json(&["query", "--kind", "function", "--name", name, "--json"]);
+        assert_eq!(mode_list(&query["symbols"][0]), modes, "query {name}");
+        let symbol = symbols["symbols"]
+            .as_array()
+            .expect("symbols")
+            .iter()
+            .find(|symbol| symbol["name"] == name)
+            .expect("symbol");
+        assert_eq!(mode_list(symbol), modes, "symbols {name}");
+        let item = documented
+            .iter()
+            .find(|item| item["name"] == name)
+            .expect("documented item");
+        if modes.is_empty() {
+            assert!(item["parameters"].is_null(), "doc {name}");
+        } else {
+            assert_eq!(mode_list(item), modes, "doc {name}");
+        }
+    }
+    let markdown = fs::read_to_string(project.path().join("docs/index.md")).expect("index.md");
+    assert!(
+        markdown.contains("- Parameter `m` takes: the caller loses the value"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
+    let project = tempdir().expect("tempdir");
+    let source = project.path().join("main.aic");
+    fs::write(
+        &source,
+        "import std.map;\nfn main() -> Int { let m: Map[String, Int] = map.new_map(); map.close_map(m); map.size(m) }\n",
+    )
+    .expect("write source");
+    let source = source.to_string_lossy().to_string();
+    let std_root = repo_root().join("std");
+    let env = std_root.to_string_lossy().to_string();
+    let env = [("AIC_STD_ROOT", env.as_str())];
+
+    let json = run_aic_with_env(&["check", &source, "--json"], &env);
+    assert_eq!(json.status.code(), Some(1));
+    let found: Value = serde_json::from_slice(&json.stdout).expect("diagnostics");
+    assert_eq!(found[0]["code"], "E1277");
+    let span = &found[0]["spans"][2];
+    assert_eq!(
+        span["label"],
+        "'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over"
+    );
+    let file = span["file"].as_str().expect("file");
+    assert_eq!(
+        canonical_slash(std::path::Path::new(file)),
+        canonical_slash(&std_root.join("map.aic"))
+    );
+    let map = fs::read_to_string(std_root.join("map.aic")).expect("map.aic");
+    let start = span["start"].as_u64().expect("start") as usize;
+    let end = span["end"].as_u64().expect("end") as usize;
+    assert_eq!(&map[start..end], "m");
+    let line = map[..start].lines().count();
+
+    let text = run_aic_with_env(&["check", &source], &env);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&text.stdout),
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert!(text.contains(&format!("map.aic:{line}:")), "{text}");
+    assert!(text.contains("'close_map' passes 'm' to"), "{text}");
+}
+
+#[test]
+fn std_compat_reports_a_parameter_that_is_taken_now() {
+    let dir = tempdir().expect("tempdir");
+    let std_root = dir.path().join("std");
+    fs::create_dir_all(&std_root).expect("mkdir std");
+    let module = |number: &str| {
+        let text = format!(
+            "module std.lease;\ntrait Drop[T] {{ fn drop(self: T) -> (); }}\nstruct Lease {{ id: Int }}\nimpl Drop[Lease] {{ fn drop(self: Lease) -> () {{ () }} }}\nfn number(lease: Lease) -> Int {{ {number} }}\n"
+        );
+        fs::write(std_root.join("lease.aic"), text).expect("write std module");
+    };
+    const READS: &str = "lease.id";
+    const TAKES: &str = "let read = || -> Int { lease.id }; read()";
+    let root = std_root.to_string_lossy().to_string();
+    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let baseline = |name: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, run(&["std-compat"]).stdout).expect("write baseline");
+        path.to_string_lossy().to_string()
+    };
+    let check = |baseline: &str| {
+        let output = run(&["std-compat", "--check", "--baseline", baseline]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.code(), text)
+    };
+
+    module(READS);
+    let reads = baseline("reads.json");
+    assert_eq!(check(&reads).0, Some(0));
+    module(TAKES);
+    let takes = baseline("takes.json");
+
+    let (code, text) = check(&reads);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("E6002"), "{text}");
+    assert!(
+        text.contains("mode of 'lease' changed from \"borrows\" to \"takes\": std.lease number"),
+        "{text}"
+    );
+
+    module(READS);
+    let (code, text) = check(&takes);
+    assert_eq!(
+        code,
+        Some(0),
+        "a function may take less than before: {text}"
+    );
+
+    // A baseline of the first schema version has no modes.
+    let mut old: Value =
+        serde_json::from_str(&fs::read_to_string(&reads).expect("read baseline")).expect("json");
+    assert_eq!(old["schema_version"], 2);
+    old["schema_version"] = 1.into();
+    for symbol in old["symbols"].as_array_mut().expect("symbols") {
+        symbol.as_object_mut().expect("symbol").remove("modes");
+    }
+    fs::write(&reads, old.to_string()).expect("write old baseline");
+    module(TAKES);
+    let (code, text) = check(&reads);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("no parameter modes"), "{text}");
+}

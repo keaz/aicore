@@ -13,6 +13,8 @@ aic std-compat --check --baseline docs/std-api-baseline.json
 
 CI runs this check and fails when baseline symbols are removed or changed.
 
+The snapshot also records what each function does with the parameters that can hold a value with one owner, such as a `Map` or a value of a generic type: `borrows`, `takes_if_result_kept` or `takes` (see [Memory](reference/memory.md#how-to-see-the-mode-of-a-parameter)). A change to the right in this list breaks callers, who get `E1277`, so the check fails. A change to the left is compatible. Parameters that can only hold data are not recorded: such a change costs a copy at most.
+
 ## Deprecation
 
 Deprecated std APIs are declared in `src/std_policy.rs`.
@@ -33,7 +35,7 @@ Rule:
 
 Policy lint failure:
 
-- `E6002`: compatibility check detected removed/changed std API symbols.
+- `E6002`: compatibility check detected removed/changed std API symbols, or a function that takes a parameter it only borrowed before.
 
 To intentionally break compatibility, update:
 

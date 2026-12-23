@@ -45,6 +45,13 @@ pub struct FrontendOutput {
 }
 
 impl FrontendOutput {
+    /// What each function does with its parameters, or `None` when the program
+    /// has errors.
+    pub fn parameter_modes(&self) -> Option<BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>> {
+        (!has_errors(&self.diagnostics))
+            .then(|| ownership::parameter_modes(&self.ir, &self.typecheck))
+    }
+
     /// Finds the values of data types that get a second owner (`aic check
     /// --report-shares`). The program must have no errors: the analysis relies
     /// on resolved calls and checked types.
@@ -298,6 +305,17 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
         Some(&item_modules),
         Some(&load.module_files),
     ));
+
+    // The analysis of data relies on a program without errors.
+    if !has_errors(&diagnostics) {
+        diagnostics.extend(ownership::check_no_share(
+            &mut ir,
+            &typecheck,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
+    }
 
     let verify_started = Instant::now();
     diagnostics.extend(verify_static_with_context(

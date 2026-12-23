@@ -1,0 +1,42 @@
+// `#[no_share]` (ADR 0002): the compiler refuses a function that needs a
+// second owner of a value. Use it where a hidden copy would cost too much.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Batch {
+    title: String,
+    lines: Vec[String],
+}
+
+// Every turn hands `lines` over to `vec.push` and gets it back, so the vector
+// grows in place. `title` is kept where it is used for the last time.
+#[no_share]
+fn collect(title: String, count: Int) -> Batch {
+    let mut lines: Vec[String] = vec.new_vec();
+    let mut i = 0;
+    while i < count {
+        lines = vec.push(lines, f"{title} {i}");
+        i = i + 1;
+    };
+    Batch {title: title, lines: lines}
+}
+
+// Only reads `batch`, so no owner is needed.
+#[no_share]
+fn total_length(batch: Batch) -> Int {
+    let mut total = string.len(batch.title);
+    for line in batch.lines {
+        total = total + string.len(line);
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let batch = collect("row", 7);
+    println_int(vec.vec_len(batch.lines));
+    // 3 for the title and 7 times 5 for the lines.
+    print_int(total_length(batch) + 4);
+    0
+}

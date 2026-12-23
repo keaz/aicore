@@ -70,6 +70,7 @@ use aicore::semantic_diff;
 use aicore::session;
 use aicore::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
+    MODES_SCHEMA_VERSION,
 };
 use aicore::symbol_query;
 use aicore::synthesize;
@@ -1428,6 +1429,9 @@ fn print_symbol_list(symbols: &[symbol_query::SymbolRecord]) {
         if !symbol.capabilities.is_empty() {
             println!("  capabilities: {}", symbol.capabilities.join(", "));
         }
+        for param in symbol.parameters.iter().flatten() {
+            println!("  parameter {} {}", param.name, param.describe());
+        }
         if let Some(requires) = &symbol.requires {
             println!("  requires: {requires}");
         }
@@ -2705,12 +2709,20 @@ fn run_cli() -> anyhow::Result<i32> {
                 let baseline_text = std::fs::read_to_string(&baseline)?;
                 let baseline_snapshot = serde_json::from_str::<StdApiSnapshot>(&baseline_text)?;
                 let report = compare_snapshots(&current, &baseline_snapshot);
-                if !report.breaking.is_empty() {
+                if !report.is_compatible() {
                     eprintln!("error[E6002]: std compatibility check failed");
                     for item in &report.breaking {
                         eprintln!(
                             "  removed or changed: {} {} {}",
                             item.module, item.kind, item.signature
+                        );
+                    }
+                    for change in &report.breaking_modes {
+                        eprintln!("  {change}");
+                    }
+                    if !report.breaking_modes.is_empty() {
+                        eprintln!(
+                            "  help: a caller loses a unique value that the function takes; only read the parameter, or add a new function"
                         );
                     }
                     eprintln!("  help: keep APIs compatible or deprecate first before removal");
@@ -2720,6 +2732,12 @@ fn run_cli() -> anyhow::Result<i32> {
                         "std compatibility check: ok ({} additions)",
                         report.additions.len()
                     );
+                    if baseline_snapshot.schema_version < MODES_SCHEMA_VERSION {
+                        println!("  the baseline has no parameter modes, so they are not compared");
+                    }
+                    for change in &report.compatible_modes {
+                        println!("  compatible: {change}");
+                    }
                     EXIT_OK
                 }
             } else {

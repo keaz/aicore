@@ -28,12 +28,18 @@ Top-level shape:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "symbols": [
     {
       "module": "std.fs",
       "kind": "fn",
       "signature": "read_file(path: String) -> Result[String, FsError] effects { fs }"
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
+      "signature": "close_map[K, V](m: Map[K, V]) -> ()",
+      "modes": { "m": "takes" }
     }
   ]
 }
@@ -41,11 +47,15 @@ Top-level shape:
 
 Field contract:
 
-- `schema_version` (`u32`): currently `1`.
+- `schema_version` (`u32`): currently `2`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown.
 - `symbols` (`array`): sorted and deduplicated list of exported std API symbols.
 - `symbols[].module` (`string`): declared module path (for example `std.fs`).
 - `symbols[].kind` (`string`): one of `fn`, `struct`, `enum`, `trait`, `impl`.
 - `symbols[].signature` (`string`): normalized textual signature emitted by the snapshot renderer.
+- `symbols[].modes` (`object`, optional): the mode of each parameter that can hold a value with one owner, by parameter name. In an `impl` the name is `method.parameter`.
+  - `borrows`: the caller keeps the value.
+  - `takes_if_result_kept`: the result contains the value, so the caller loses it when it keeps the result.
+  - `takes`: the caller loses the value.
 
 ## Determinism guarantees
 
@@ -63,18 +73,19 @@ This enables stable CI comparisons and reproducible baseline updates.
 
 - `baseline.symbols - current.symbols` => breaking changes
 - `current.symbols - baseline.symbols` => additive changes
+- the modes of symbols that are in both => breaking when a caller can lose a value that it kept before (`borrows` < `takes_if_result_kept` < `takes`), compatible in the other direction; not compared when one of the two has schema version `1`
 
 Behavior:
 
-- if breaking set is non-empty, command exits with diagnostic error and reports `E6002`.
-- if breaking set is empty, check passes and reports additive count.
+- if breaking set is non-empty or a mode change is breaking, command exits with diagnostic error and reports `E6002`.
+- otherwise, check passes and reports additive count.
 
 ## Consumer contract for automation
 
 Recommended CI assertions:
 
 1. baseline JSON parses into `StdApiSnapshot` shape.
-2. `schema_version == 1`.
+2. `schema_version == 2`.
 3. symbol tuples `(module, kind, signature)` are unique.
 4. compatibility check reports no breaking symbols.
 
@@ -92,6 +103,8 @@ When making intentional std API additions or planned compatibility changes:
 2. regenerate baseline JSON,
 3. update docs and migration notes,
 4. rerun compatibility check to ensure resulting baseline is internally consistent.
+
+The modes come from the function bodies, so every `std` file has to compile when a snapshot is made.
 
 ## Notes on errors and examples
 

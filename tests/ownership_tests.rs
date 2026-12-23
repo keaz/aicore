@@ -43,8 +43,16 @@ fn errors(source: &str) -> Vec<String> {
         .iter()
         .filter(|diagnostic| matches!(diagnostic.severity, Severity::Error))
         .map(|diagnostic| {
-            let notes: Vec<_> = diagnostic
-                .spans
+            // After the move come the places in the called functions;
+            // `a_lost_value_shows_where_the_called_function_keeps_it` tests
+            // them.
+            let moved = diagnostic.spans.iter().position(|span| {
+                span.label
+                    .as_ref()
+                    .is_some_and(|label| label.starts_with("value moved here"))
+            });
+            let own = moved.map_or(diagnostic.spans.len(), |at| at + 1);
+            let notes: Vec<_> = diagnostic.spans[..own]
                 .iter()
                 .filter_map(|span| {
                     Some(format!(
@@ -837,4 +845,163 @@ fn generic_functions_and_contracts_count_their_reads() {
             &["grow: 'v' by vec.push: takes"],
         ),
     ]);
+}
+
+/// Writes a program of several files and returns, for each error, its code
+/// and what every label after the first span says: `file: source text: label`.
+fn labels_of(files: &[(&str, &str)]) -> Vec<Vec<String>> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, source) in files {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(&path, source).expect("write source");
+    }
+    let main = dir.path().join(files[0].0);
+    let front = run_on_compiler_stack("ownership", move || run_frontend(&main))
+        .expect("compiler thread")
+        .expect("frontend");
+    front
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| matches!(diagnostic.severity, Severity::Error))
+        .map(|diagnostic| {
+            let mut found = vec![diagnostic.code.clone()];
+            for span in &diagnostic.spans {
+                let Some(label) = &span.label else { continue };
+                let text = fs::read_to_string(&span.file).expect("file of the span");
+                let name = std::path::Path::new(&span.file)
+                    .file_name()
+                    .expect("file name")
+                    .to_string_lossy()
+                    .into_owned();
+                found.push(format!("{name}: {}: {label}", &text[span.start..span.end]));
+            }
+            found
+        })
+        .collect()
+}
+
+#[test]
+fn a_lost_value_shows_where_the_called_function_keeps_it() {
+    const STORE: &str = r#"module app.store;
+import std.map;
+
+// The text before a function moves its positions away from those in `main`.
+pub struct Cache { entries: Map[String, Int] }
+pub fn keep(m: Map[String, Int]) -> Cache { Cache { entries: m } }
+pub fn finish(m: Map[String, Int]) -> Int { map.close_map(m); 1 }
+pub fn first[T](x: T, y: Int) -> T { x }
+pub fn ping(m: Map[String, Int], n: Int) -> Int { if n > 0 { pong(m, n - 1) } else { 0 } }
+fn pong(m: Map[String, Int], n: Int) -> Int { if n > 0 { ping(m, n - 1) } else { finish(m) } }
+"#;
+    let close =
+        "map.aic: m: 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "in the called function itself, in the same file",
+            "fn count(m: Map[String, Int]) -> Int { let f = || -> Int { map.size(m) }; f() }\nfn main() -> Int { let a = open(); let n = count(a); n + map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'count'",
+                "main.aic: || -> Int { map.size(m) }: 'count' moves 'm' into a closure here",
+            ],
+        ),
+        (
+            "in another module",
+            "fn main() -> Int { let a = open(); let k = store.keep(a); map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'keep'",
+                "store.aic: Cache { entries: m }: 'keep' returns 'm' here",
+            ],
+        ),
+        (
+            "through a second function",
+            "fn end(m: Map[String, Int]) -> Int { store.finish(m) }\nfn main() -> Int { let a = open(); let n = end(a); n + map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'end'",
+                "main.aic: m: 'end' passes 'm' to 'finish' here, and the last function of these calls, 'close_map', takes it over",
+                close,
+            ],
+        ),
+        (
+            "in a generic function",
+            "fn main() -> Int { let a = open(); let k = store.first(a, 1); map.size(a) + map.size(k) }",
+            &[
+                "main.aic: a: value moved here, into 'first'",
+                "store.aic: x: 'first' returns 'x' here",
+            ],
+        ),
+        (
+            "in functions that call each other",
+            "fn main() -> Int { let a = open(); let n = store.ping(a, 3); n + map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'ping'",
+                "store.aic: m: 'ping' passes 'm' to 'pong' here, and the last function of these calls, 'close_map', takes it over",
+                close,
+            ],
+        ),
+        (
+            "a runtime function has no such place",
+            "fn main() -> Int { let a = open(); let f = |m: Map[String, Int]| -> Int { map.size(m) }; let n = f(a); n + map.size(a) }",
+            &["main.aic: a: value moved here, into 'f'"],
+        ),
+    ];
+    for (name, body, expected) in cases {
+        let main = format!(
+            "module app.main;\nimport std.map;\nimport app.store;\nfn open() -> Map[String, Int] {{ map.new_map() }}\n{body}\n"
+        );
+        let found = labels_of(&[
+            ("src/main.aic", main.as_str()),
+            ("src/app/store.aic", STORE),
+        ]);
+        let mut wanted = vec!["E1277".to_string()];
+        wanted.extend(expected.iter().map(|label| label.to_string()));
+        assert_eq!(found, vec![wanted], "{name}");
+    }
+}
+
+#[test]
+fn no_share_refuses_every_second_owner() {
+    const USER: &str = "struct User { name: String, label: String }\nfn both(name: String) -> User { User { name: name, label: name } }\n";
+    let cases: &[(&str, &str, &[&[&str]])] = &[
+        (
+            "a function that needs none",
+            "#[no_share]\nfn make(name: String) -> User { User { name: name, label: \"x\" } }\nfn main() -> Int { len(make(\"a\").name) }",
+            &[],
+        ),
+        (
+            "a kept value that is read again",
+            "#[no_share]\nfn make(name: String) -> User { User { name: name, label: name } }\nfn main() -> Int { len(make(\"a\").name) }",
+            &[&[
+                "E1372",
+                "main.aic: name: the field 'User.name' keeps it",
+                "main.aic: name: it is read again here",
+            ]],
+        ),
+        (
+            "a called function is not a part of the check",
+            "#[no_share]\nfn make(name: String) -> User { both(name) }\nfn main() -> Int { len(make(\"a\").name) }",
+            &[],
+        ),
+        (
+            "without the attribute",
+            "fn main() -> Int { len(both(\"a\").name) }",
+            &[],
+        ),
+        (
+            "something that is not a function",
+            "#[no_share]\nstruct Other { n: Int }\nfn main() -> Int { 0 }",
+            &[&["E1373"]],
+        ),
+    ];
+    for (name, body, expected) in cases {
+        let main = format!("import std.string;\n{USER}{body}\n");
+        assert_eq!(
+            labels_of(&[("main.aic", main.as_str())]),
+            expected
+                .iter()
+                .map(|error| error.iter().map(|text| text.to_string()).collect())
+                .collect::<Vec<Vec<String>>>(),
+            "{name}"
+        );
+    }
 }

@@ -484,3 +484,79 @@ fn lsp_diagnostics_codes_match_cli_check() {
     let status = child.wait().expect("wait lsp");
     assert!(status.success(), "status={status:?}");
 }
+
+#[test]
+fn lsp_hover_shows_which_parameters_a_function_takes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    let text = "import std.map;\nfn finish(m: Map[String, Int]) -> Int { map.close_map(m); 0 }\nfn count(m: Map[String, Int]) -> Int { map.size(m) }\nfn main() -> Int { 0 }\n";
+    fs::write(&file, text).expect("write source");
+    let uri = file_uri(&file);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .env("AIC_STD_ROOT", repo_root().join("std"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    send_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"rootUri": file_uri(dir.path()), "capabilities": {}}
+        }),
+    );
+    let _ = read_message(&mut stdout);
+    send_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {"uri": uri, "languageId": "aic", "version": 1, "text": text}
+            }
+        }),
+    );
+    let _ = read_message(&mut stdout);
+
+    for (id, line, expected) in [(2, 1, "`m` takes:"), (3, 2, "`m` borrows:")] {
+        send_message(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": line, "character": 4}
+                }
+            }),
+        );
+        let hover = read_message(&mut stdout);
+        assert_eq!(hover["id"], id);
+        let value = hover["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(value.contains(expected), "hover={hover:#}");
+    }
+
+    send_message(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "id": 9, "method": "shutdown", "params": null}),
+    );
+    let _ = read_message(&mut stdout);
+    send_message(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    );
+    drop(stdin);
+    assert!(child.wait().expect("lsp exit").success());
+}

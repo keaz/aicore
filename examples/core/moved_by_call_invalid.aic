@@ -1,0 +1,22 @@
+// A call that takes a value over (E1277). The error shows the use, the call,
+// and the line in the called function that keeps the value: here `archive`
+// passes it on to `finish`, which closes it.
+
+import std.map;
+
+fn finish(scores: Map[String, Int]) -> Int {
+    let count = map.size(scores);
+    map.close_map(scores);
+    count
+}
+
+fn archive(scores: Map[String, Int]) -> Int {
+    finish(scores) * 10
+}
+
+fn main() -> Int {
+    let scores: Map[String, Int] = map.new_map();
+    map.insert(scores, "ada", 4);
+    let archived = archive(scores);
+    archived + map.size(scores)
+}

@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use crate::ast;
 use crate::driver::run_frontend;
 use crate::formatter::format_source;
+use crate::machine_paths;
+use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
@@ -247,6 +249,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         snippet: "should_panic]",
         detail: "attribute test expected-panic marker",
         documentation: "Marks a `#[test]` function as expected to fail. Use `#[test]` with `#[should_panic]`.",
+    },
+    AttributeCompletion {
+        name: "no_share",
+        snippet: "no_share]",
+        detail: "attribute that forbids second owners in a function",
+        documentation: "Reports `E1372` for each value in the body that gets a second owner. Calls are not followed. Use `#[no_share]` before a function or method with a body.",
     },
 ];
 
@@ -661,6 +669,13 @@ impl LspServer {
         };
         let first = pick_hover_decl_for_path(decls, &path);
         let mut markdown = format!("```aic\n{}\n```", first.signature);
+        let has_parameters = first
+            .signature
+            .split_once('(')
+            .is_some_and(|(_, rest)| !rest.starts_with(')'));
+        if first.kind == "function" && has_parameters {
+            markdown.push_str(&parameter_modes_markdown(&path, first));
+        }
         if let Some(doc) = &first.doc_markdown {
             markdown.push_str("\n\n---\n\n");
             markdown.push_str(doc);
@@ -4711,6 +4726,28 @@ fn pick_hover_decl_for_path<'a>(decls: &'a [SymbolDecl], active_path: &Path) -> 
         }
     }
     &decls[0]
+}
+
+/// What a function does with each parameter that is not plain. Empty when the
+/// program around it has errors.
+fn parameter_modes_markdown(active_path: &Path, decl: &SymbolDecl) -> String {
+    let file = machine_paths::canonical_machine_path(&decl.file);
+    let mut index = ModeIndex::default();
+    index.add_program(active_path);
+    index.complete(std::iter::once((
+        file.as_str(),
+        decl.span.start,
+        decl.name.as_str(),
+    )));
+    let modes = index.get(&file, decl.span.start, &decl.name);
+    let mut text = String::new();
+    for param in modes.into_iter().flatten() {
+        text.push_str(&format!("\n- `{}` {}", param.name, param.describe()));
+    }
+    if text.is_empty() {
+        return text;
+    }
+    format!("\n\n**Parameters:**\n{text}")
 }
 
 fn symbol_kind(kind: &str) -> i32 {

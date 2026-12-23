@@ -137,6 +137,8 @@ Stable `symbols` flags include:
 - `--format <format>` (`text|json`)
 - `--json` (machine-readable symbols response envelope; equivalent to `--format json`)
 
+In both payloads a function has `parameters[]`: `name`, `mode` (`borrows|takes`), `value` (`unique|data|generic`), optional `only_if_result_kept` and `implementations`, for each parameter that is not plain. The field is missing when the modes are unknown, because the file has errors or no type implements the trait method. See "How to see the mode of a parameter" in `docs/reference/memory.md`.
+
 Symbol indexing skips testgen-owned modules under `generated.testgen.*` so generated attribute-test fixtures do not shadow user-authored source symbols in `aic query`, `aic symbols`, `aic context`, or `aic testgen` target selection.
 
 Stable `scaffold` flags include:
@@ -495,11 +497,13 @@ JSON payload:
 - `depth`
 - optional `limit`
 - `signature` (top-level target signature mirror for agent convenience)
-- `target` (`name`, `kind`, `signature`, optional `module`)
-- `dependencies[]` (`name`, `kind`, `signature`, optional `module`, `relation`, `distance`, optional contracts/effects/capabilities)
+- `target` (`name`, `kind`, `signature`, optional `module`, optional `parameters[]` as in `aic query`)
+- `dependencies[]` (`name`, `kind`, `signature`, optional `module`, `relation`, `distance`, optional contracts/effects/capabilities/`parameters[]`)
 - `callers[]` (`name`, `signature`, optional `module`, `distance`)
 - `contracts` (`requires`, `ensures`, `invariant`)
 - `related_tests[]`
+
+When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
 
 ## `aic synthesize` output modes
 
@@ -885,6 +889,7 @@ Agent cookbook references:
 - `docs/agent-recipes/bugfix-loop.md`
 - `docs/agent-recipes/refactor-loop.md`
 - `docs/agent-recipes/diagnostics-loop.md`
+- `docs/agent-recipes/memory-ownership.md`
 
 Agent tooling references:
 

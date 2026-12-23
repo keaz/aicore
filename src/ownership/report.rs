@@ -63,7 +63,7 @@ pub fn share_report(program: &ir::Program) -> Vec<ShareEntry> {
     entries
 }
 
-fn share_entry(kept: &KeptValue) -> Option<ShareEntry> {
+pub(super) fn share_entry(kept: &KeptValue) -> Option<ShareEntry> {
     let share = kept.share?;
     let span = |span: Span| DiagnosticSpan {
         file: kept.file.clone(),
@@ -126,7 +126,7 @@ fn line_column(span: &DiagnosticSpan) -> String {
     }
 }
 
-fn keeper_text(keeper: &KeptBy) -> String {
+pub(super) fn keeper_text(keeper: &KeptBy) -> String {
     let name = keeper.name.as_deref().unwrap_or_default();
     match keeper.kind {
         "field" => format!("the field '{name}' keeps it"),
@@ -143,7 +143,7 @@ fn keeper_text(keeper: &KeptBy) -> String {
     }
 }
 
-fn reason_text(entry: &ShareEntry) -> String {
+pub(super) fn reason_text(entry: &ShareEntry) -> String {
     if let Some(later) = &entry.later_use {
         let at = line_column(later);
         return if later.start <= entry.span.start {

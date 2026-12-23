@@ -5,6 +5,7 @@ use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::lexer::{
     lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
 };
+use crate::ownership::NO_SHARE;
 use crate::span::Span;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
@@ -480,10 +481,12 @@ impl<'a> Parser<'a> {
         let total = self.parse_total_modifier("function");
         if self.at_kind(|k| matches!(k, TokenKind::KwExtern)) {
             self.validate_attributes(&attrs, AttributeTarget::Function);
+            self.refuse_no_share(&attrs, "an `extern` function");
             self.parse_extern_function(attrs, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwIntrinsic)) {
             self.validate_attributes(&attrs, AttributeTarget::Function);
+            self.refuse_no_share(&attrs, "an `intrinsic` function");
             self.parse_intrinsic_function(attrs, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
@@ -675,7 +678,43 @@ impl<'a> Parser<'a> {
         Visibility::Crate
     }
 
+    /// `#[no_share]` is a promise about a body, so nothing else can have it.
+    fn refuse_no_share(&mut self, attrs: &[Attribute], target: &str) {
+        for attr in attrs.iter().filter(|attr| attr.name == NO_SHARE) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1373",
+                    format!("`#[no_share]` is not supported on {target}"),
+                    self.file,
+                    attr.span,
+                )
+                .with_help("write `#[no_share]` before a function or method with a body"),
+            );
+        }
+    }
+
+    fn validate_no_share(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        if target != AttributeTarget::Function {
+            self.refuse_no_share(attrs, self.attribute_target_label(target));
+            return;
+        }
+        for attr in attrs {
+            if attr.name == NO_SHARE && !attr.args.is_empty() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1373",
+                        "`#[no_share]` takes no arguments",
+                        self.file,
+                        attr.span,
+                    )
+                    .with_help("write `#[no_share]`"),
+                );
+            }
+        }
+    }
+
     fn validate_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        self.validate_no_share(attrs, target);
         for (index, attr) in attrs.iter().enumerate() {
             if !self.is_known_web_attribute(&attr.name) {
                 continue;
@@ -1725,6 +1764,7 @@ impl<'a> Parser<'a> {
             let method_start = self.current_span().start;
             let method_attrs = self.parse_attributes();
             self.validate_attributes(&method_attrs, AttributeTarget::Function);
+            self.refuse_no_share(&method_attrs, "a trait method signature");
             let method_visibility = self.parse_visibility_modifier();
             if self.at_container_terminator() {
                 break;

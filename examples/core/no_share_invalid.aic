@@ -1,0 +1,27 @@
+// `#[no_share]` functions that need a second owner (E1372). `no_share.aic` has
+// the same work without one.
+
+import std.string;
+import std.vec;
+
+struct User {
+    name: String,
+    label: String,
+}
+
+// Two fields keep `name`.
+#[no_share]
+fn new_user(name: String) -> User {
+    User {name: name, label: name}
+}
+
+// `vec.push` keeps `lines`, and the last line reads it again.
+#[no_share]
+fn append(lines: Vec[String], line: String) -> Int {
+    let more = vec.push(lines, line);
+    vec.vec_len(more) - vec.vec_len(lines)
+}
+
+fn main() -> Int {
+    append([], new_user("Ada").label)
+}

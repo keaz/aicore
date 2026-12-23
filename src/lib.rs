@@ -38,6 +38,7 @@ pub mod ownership;
 pub mod package_loader;
 pub mod package_registry;
 pub mod package_workflow;
+pub mod parameter_modes;
 pub mod parser;
 pub mod patch_protocol;
 pub mod perf_gate;

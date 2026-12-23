@@ -276,6 +276,7 @@ Executable cookbook workflows:
 - `docs/agent-recipes/bugfix-loop.md`
 - `docs/agent-recipes/refactor-loop.md`
 - `docs/agent-recipes/diagnostics-loop.md`
+- `docs/agent-recipes/memory-ownership.md`
 
 These recipes are validated as docs-as-tests.
 

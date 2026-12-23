@@ -65,7 +65,13 @@
     "symbol_index_warning": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["file", "error_count", "code_count", "codes", "summary"],
+      "required": [
+        "file",
+        "error_count",
+        "code_count",
+        "codes",
+        "summary"
+      ],
       "properties": {
         "file": {
           "type": "string"
@@ -92,7 +98,11 @@
     "query_error": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "message", "details"],
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
       "properties": {
         "code": {
           "type": "string"
@@ -167,6 +177,45 @@
         }
       }
     },
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
     "symbol_record": {
       "type": "object",
       "additionalProperties": false,
@@ -221,6 +270,13 @@
         },
         "container": {
           "type": "string"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
         }
       }
     }
