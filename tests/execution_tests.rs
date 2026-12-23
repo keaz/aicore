@@ -4590,11 +4590,12 @@ fn exec_fs_async_cancel_and_invalid_input_are_stable() {
 import std.io;
 import std.fs;
 import std.concurrent;
-import std.time;
 
 fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, concurrency, time  } {
+    // The task waits until the program has cancelled it.
+    let Ok(gate) = concurrent.try_buffered_channel::[Int](1) else { return 1; };
     let delayed = concurrent.spawn_named("fs.read_text", || -> Result[String, FsError] {
-        sleep_ms(40);
+        let _opened = concurrent.recv(gate.1);
         Ok("beta")
     });
     let handle = delayed.handle;
@@ -4603,6 +4604,7 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
         Ok(done) => if done { 1 } else { 0 },
         Err(_) => 0,
     };
+    let _sent = concurrent.send(gate.0, 1);
     let wait_ok = match async_wait_text(AsyncFsTextOp { handle: handle }, 2000) {
         Err(err) => match err {
             Cancelled => 1,
@@ -7791,7 +7793,7 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let to_cancel = unwrap_task(spawn_task(9, 80));
+    let to_cancel = unwrap_task(spawn_task(9, 60000));
     let cancelled = match cancel_task(to_cancel) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
@@ -9357,7 +9359,9 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     let mut tasks: Vec[Task[Int]] = vec.new_vec();
     let mut i = 0;
     while i < 10 {
-        tasks = match spawn_task(i + 1, 40 + i) {
+        // The first three run until they are cancelled.
+        let delay_ms = if i < 3 { 60000 } else { 40 + i };
+        tasks = match spawn_task(i + 1, delay_ms) {
             Ok(task) => vec.push(tasks, task),
             Err(_) => tasks,
         };
@@ -11259,7 +11263,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Ok(handle) => handle,
         Err(_) => 0,
     };
-    let op = match async_accept_submit(listener, 2000) {
+    let op = match async_accept_submit(listener, 60000) {
         Ok(value) => value,
         Err(_) => AsyncIntOp { handle: 0 },
     };
@@ -11548,7 +11552,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => "",
     };
 
-    let cancel_op = match async_accept_submit(listener, 2000) {
+    let cancel_op = match async_accept_submit(listener, 60000) {
         Ok(op) => op,
         Err(_) => AsyncIntOp { handle: 0 },
     };
@@ -11682,8 +11686,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let listener3 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
     let addr3 = match tcp_local_addr(listener3) { Ok(v) => v, Err(_) => "" };
 
-    let op_int1 = match async_accept_submit(listener1, 2000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
-    let op_int2 = match async_accept_submit(listener2, 2000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
+    let op_int1 = match async_accept_submit(listener1, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
+    let op_int2 = match async_accept_submit(listener2, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
     let op_int3 = match async_accept_submit(listener3, 2000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
     let client_int = match tcp_connect(addr3, 1000) { Ok(h) => h, Err(_) => 0 };
 
@@ -11722,7 +11726,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let ignored_timeout_wait = async_wait_int(op_timeout_int, 50);
 
     let listener_cancel = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
-    let op_cancel_int = match async_accept_submit(listener_cancel, 2000) {
+    let op_cancel_int = match async_accept_submit(listener_cancel, 60000) {
         Ok(op) => op,
         Err(_) => AsyncIntOp { handle: 0 },
     };
@@ -11749,11 +11753,11 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let recv_client3 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => 0 };
     let recv_server3 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => 0 };
 
-    let recv_op1 = match async_tcp_recv_submit(recv_server1, 64, 2000) {
+    let recv_op1 = match async_tcp_recv_submit(recv_server1, 64, 60000) {
         Ok(op) => op,
         Err(_) => AsyncStringOp { handle: 0 },
     };
-    let recv_op2 = match async_tcp_recv_submit(recv_server2, 64, 2000) {
+    let recv_op2 = match async_tcp_recv_submit(recv_server2, 64, 60000) {
         Ok(op) => op,
         Err(_) => AsyncStringOp { handle: 0 },
     };
@@ -11782,7 +11786,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let ignored_wait_string_1 = async_wait_string(recv_op1, 50);
     let ignored_wait_string_2 = async_wait_string(recv_op2, 50);
 
-    let timeout_string_op = match async_tcp_recv_submit(recv_server1, 64, 2000) {
+    let timeout_string_op = match async_tcp_recv_submit(recv_server1, 64, 60000) {
         Ok(op) => op,
         Err(_) => AsyncStringOp { handle: 0 },
     };
@@ -11793,7 +11797,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let ignored_timeout_string_cancel = async_cancel_string(timeout_string_op);
     let ignored_timeout_string_wait = async_wait_string(timeout_string_op, 50);
 
-    let cancel_string_op = match async_tcp_recv_submit(recv_server2, 64, 2000) {
+    let cancel_string_op = match async_tcp_recv_submit(recv_server2, 64, 60000) {
         Ok(op) => op,
         Err(_) => AsyncStringOp { handle: 0 },
     };
@@ -19613,7 +19617,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
             let ignored_timeout_cancel = tls_async_cancel_string(timeout_op);
             let ignored_timeout_wait = tls_async_wait_string(timeout_op, 500);
 
-            let op = match tls_async_recv_submit(stream, 64, 2000) {
+            let op = match tls_async_recv_submit(stream, 64, 60000) {
                 Ok(value) => value,
                 Err(_) => AsyncStringOp { handle: 0 },
             };
@@ -19745,6 +19749,31 @@ fn string_selection_ok(selection: TlsAsyncStringSelection) -> Int {
 }
 
 fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, net, env, concurrency, time } {
+    // The server says nothing before it has a request, so this read still waits
+    // when it is cancelled. It has a connection of its own: a cancelled read can
+    // take data from the stream.
+    let cancel_score = match connect_tls() {
+        Err(_) => 0,
+        Ok(stream) => if true {
+            let recv_cancel = match tls_async_recv_submit(stream, 2048, 60000) {
+                Ok(value) => value,
+                Err(_) => AsyncStringOp { handle: 0 },
+            };
+            let cancel_ok = match tls_async_cancel_string(AsyncStringOp { handle: recv_cancel.handle }) {
+                Ok(value) => bool_to_int(value),
+                Err(_) => 0,
+            };
+            let cancel_wait_ok = match tls_async_wait_string(AsyncStringOp { handle: recv_cancel.handle }, 10000) {
+                Ok(_) => 0,
+                Err(err) => if tls_code(err) == 9 { 1 } else { 0 },
+            };
+            let _closed = tls_close(stream);
+            cancel_ok * 100 + cancel_wait_ok * 10
+        } else {
+            0
+        },
+    };
+
     let request = bytes.from_string("GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
     let result = match connect_tls() {
         Err(_) => 0,
@@ -19775,19 +19804,6 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
                 Err(_) => 0,
             };
 
-            let recv_cancel = match tls_async_recv_submit(stream, 2048, 10000) {
-                Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
-            };
-            let cancel_ok = match tls_async_cancel_string(AsyncStringOp { handle: recv_cancel.handle }) {
-                Ok(value) => bool_to_int(value),
-                Err(_) => 0,
-            };
-            let cancel_wait_ok = match tls_async_wait_string(AsyncStringOp { handle: recv_cancel.handle }, 10000) {
-                Ok(_) => 0,
-                Err(err) => if tls_code(err) == 9 { 1 } else { 0 },
-            };
-
             let shutdown_ok = match tls_async_shutdown() {
                 Ok(value) => bool_to_int(value),
                 Err(_) => 0,
@@ -19800,8 +19816,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
             let score = poll_none_ok * 100000
                 + send_many_ok * 10000
                 + wait_many_ok * 1000
-                + cancel_ok * 100
-                + cancel_wait_ok * 10
+                + cancel_score
                 + shutdown_ok;
             if score == 111111 && close_ok == 1 {
                 42
@@ -19926,7 +19941,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
                 Err(_) => 0,
             };
 
-            let op = match tls_async_recv_submit(stream, 64, 200) {
+            let op = match tls_async_recv_submit(stream, 64, 60000) {
                 Ok(value) => value,
                 Err(_) => AsyncStringOp { handle: 0 },
             };
@@ -20673,7 +20688,7 @@ fn cycle_once() -> Int effects { net, concurrency } capabilities { net, concurre
             Err(_) => 0,
         };
 
-        let cancel_ok = match async_accept_submit(listener, 1000) {
+        let cancel_ok = match async_accept_submit(listener, 60000) {
             Ok(op) => if true {
                 let cancelled = match async_cancel_int(op) {
                     Ok(value) => bool_to_int(value),
@@ -21006,7 +21021,7 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
         let cycle_ok = match tls_connect_addr(addr, cfg, 5000) {
             Err(_) => 0,
             Ok(stream) => if true {
-                let op = match tls_async_recv_submit(stream, 64, 2000) {
+                let op = match tls_async_recv_submit(stream, 64, 60000) {
                     Ok(value) => value,
                     Err(_) => AsyncStringOp { handle: 0 },
                 };

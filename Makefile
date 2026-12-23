@@ -13,9 +13,6 @@ MEMORY_FUZZ_COUNT ?= 100000
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
 	exec_fs_task exec_http exec_let_underscore exec_net exec_place_assignment_in_async \
 	exec_pool exec_prod_t1 exec_router exec_runtime exec_stale exec_tasks exec_tls
-# This one cancels a read that can be finished already, and more often so when
-# the program is slow.
-THREAD_TESTS_SKIPPED := exec_tls_async_wait_selection_and_poll_paths_are_stable
 
 .DEFAULT_GOAL := help
 
@@ -175,7 +172,7 @@ test-e8-nightly-fuzz:
 test-tsan: export AIC_TSAN := 1
 test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66:report_thread_leaks=0
 test-tsan:
-	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS) --skip $(THREAD_TESTS_SKIPPED)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e9:
