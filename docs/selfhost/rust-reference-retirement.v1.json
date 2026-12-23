@@ -109,6 +109,7 @@
         "src/mangle.rs",
         "src/match_usefulness.rs",
         "src/ownership.rs",
+        "src/ownership/calls.rs",
         "src/ownership/data.rs",
         "src/ownership/intrinsics.rs",
         "src/ownership/report.rs",

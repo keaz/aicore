@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Number, Value};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
 use crate::project_root::find_manifest_root;
 use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
@@ -254,7 +253,7 @@ fn compile_property_case(file: &Path, transformed: &str) -> anyhow::Result<Prope
         anyhow::bail!("property test typecheck failed: {:#?}", front.diagnostics);
     }
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

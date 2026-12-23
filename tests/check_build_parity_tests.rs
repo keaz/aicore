@@ -14,7 +14,6 @@ use std::sync::mpsc;
 use std::thread;
 
 use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
-use aicore::contracts::lower_runtime_asserts;
 use aicore::diagnostics::Severity;
 use aicore::driver::{has_errors, run_frontend};
 
@@ -57,7 +56,7 @@ fn codegen_codes_after_clean_check(path: &Path) -> Option<Vec<String>> {
     if has_errors(&front.diagnostics) {
         return None;
     }
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let file = path.to_string_lossy().to_string();
     match emit_llvm_with_resolution_and_options(
         &lowered,
@@ -173,7 +172,7 @@ fn error_codes(front: &aicore::driver::FrontendOutput) -> Vec<String> {
 }
 
 fn codegen_error_codes(front: &aicore::driver::FrontendOutput, path: &Path) -> Vec<String> {
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     match emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -595,7 +594,7 @@ fn void_value_uses(llvm_ir: &str) -> Vec<String> {
 }
 
 fn llvm_ir_for(front: &aicore::driver::FrontendOutput, path: &Path) -> String {
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

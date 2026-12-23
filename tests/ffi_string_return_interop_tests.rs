@@ -4,7 +4,6 @@ use std::process::{Command, Stdio};
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm, ArtifactKind, CompileOptions, LinkOptions,
 };
-use aicore::contracts::lower_runtime_asserts;
 use aicore::driver::{has_errors, run_frontend};
 use tempfile::tempdir;
 
@@ -26,7 +25,7 @@ fn compile_and_run_with_c_stub(source: &str, c_stub: &str) -> (i32, String, Stri
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm(&lowered, &src.to_string_lossy()).expect("emit llvm");
 
     let c_path = dir.path().join("ffi_string_return.c");

@@ -2,7 +2,6 @@ use std::fs;
 use std::process::{Command, Stdio};
 
 use aicore::codegen::{compile_with_clang, emit_llvm};
-use aicore::contracts::lower_runtime_asserts;
 use aicore::driver::{has_errors, run_frontend};
 use tempfile::tempdir;
 
@@ -18,7 +17,7 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm(&lowered, &src.to_string_lossy()).expect("emit llvm");
 
     let exe = dir.path().join("app");

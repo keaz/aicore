@@ -131,7 +131,7 @@ fn main() -> Int effects { io } capabilities { io } {
 "#,
         "close a; failed; take 1; close b; look a 0; close a; ok 1; \
          close p1; no part; take 1; close p2; close p1; close c1; \
-         look generic 0; close generic; look f2 0; close f2; close f1; \
+         look generic 0; close generic; look f2 0; close f1; close f2; \
          take 1; close g2; close g1; end; close recursive; close c2",
     );
 }

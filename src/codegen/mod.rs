@@ -13,6 +13,7 @@ use crate::ast::{
 };
 use crate::diagnostics::Diagnostic;
 use crate::ir;
+use crate::ownership::ParamMode;
 use crate::telemetry;
 
 mod runtime;
@@ -3881,6 +3882,8 @@ struct Generator<'a> {
     fn_llvm_names: BTreeMap<ir::SymbolId, String>,
     /// Declared name (`helper`, `Meter::read`) of every function and impl
     /// method, by symbol.
+    /// The function behind each LLVM name, except for generic instances.
+    fn_symbols: BTreeMap<String, ir::SymbolId>,
     fn_names_by_symbol: BTreeMap<ir::SymbolId, String>,
     extern_decls: BTreeSet<String>,
     type_map: BTreeMap<ir::TypeId, String>,

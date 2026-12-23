@@ -137,15 +137,7 @@ pub fn analyze_data(
     module_files: Option<&BTreeMap<String, String>>,
 ) {
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
-    let mut data = DataAnalysis {
-        order: analysis.call_order(),
-        plain_types: checked.plain_expr_types.iter().copied().collect(),
-        analysis: &analysis,
-        handles: &program.ownership.functions,
-        params: BTreeMap::new(),
-        params_read: RefCell::default(),
-        known_categories: RefCell::default(),
-    };
+    let mut data = DataAnalysis::new(&analysis, program, checked, None);
     data.solve();
     let kept = data.kept_values();
     let params = data.params;
@@ -158,7 +150,7 @@ const ELEMENT: &str = "[]";
 /// The step from a value to one that it only leads to, as an `Arc` does.
 const SHARED_VALUE: &str = "[shared]";
 
-struct DataAnalysis<'a> {
+pub(super) struct DataAnalysis<'a> {
     analysis: &'a Analysis<'a>,
     /// What the functions do with handles.
     handles: &'a BTreeMap<ir::SymbolId, FnOwnership>,
@@ -167,6 +159,9 @@ struct DataAnalysis<'a> {
     /// out.
     plain_types: HashMap<ir::NodeId, &'static str>,
     params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
+    /// Set when the modes are for generated code, see `calls.rs`: the functions
+    /// that own all their parameters.
+    owning: Option<BTreeSet<ir::SymbolId>>,
     /// The functions whose modes were read, see `solve`.
     params_read: RefCell<BTreeSet<ir::SymbolId>>,
     known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
@@ -181,7 +176,31 @@ enum ResultView {
     Shared,
 }
 
-impl DataAnalysis<'_> {
+impl<'a> DataAnalysis<'a> {
+    pub(super) fn new(
+        analysis: &'a Analysis<'a>,
+        program: &'a ir::Program,
+        checked: &TypecheckOutput,
+        owning: Option<BTreeSet<ir::SymbolId>>,
+    ) -> Self {
+        DataAnalysis {
+            order: analysis.call_order(),
+            plain_types: checked.plain_expr_types.iter().copied().collect(),
+            analysis,
+            handles: &program.ownership.functions,
+            params: BTreeMap::new(),
+            owning,
+            params_read: RefCell::default(),
+            known_categories: RefCell::default(),
+        }
+    }
+
+    /// The modes for generated code.
+    pub(super) fn call_modes(mut self) -> CallModes {
+        self.solve();
+        self.params
+    }
+
     /// Computes the modes of all functions, callees first. They only change
     /// from "use" to "take", so this ends.
     fn solve(&mut self) {
@@ -200,6 +219,17 @@ impl DataAnalysis<'_> {
                 let keeps = keeps_all || known.as_ref().is_some_and(|known| known.takes(index));
                 if is_data[index] && keeps {
                     *mode = ParamMode::Take;
+                }
+            }
+            if let Some(owning) = &self.owning {
+                if func.is_async || info.drops || owning.contains(symbol) {
+                    params.fill(ParamMode::Take);
+                }
+                let summary = self.handles.get(symbol);
+                for (index, mode) in params.iter_mut().enumerate() {
+                    if summary.is_some_and(|summary| summary.takes_or_returns(index)) {
+                        *mode = ParamMode::Take;
+                    }
                 }
             }
             self.params.insert(*symbol, params);
@@ -226,8 +256,7 @@ impl DataAnalysis<'_> {
         }
     }
 
-    /// What the function does with the handles in its parameters. Returning a
-    /// parameter takes it over.
+    /// What the function does with the handles in its parameters.
     fn handle_modes(&self, symbol: ir::SymbolId, func: &ir::Function) -> Vec<ParamMode> {
         let generics = generics_of(func);
         let summary = self.handles.get(&symbol);
@@ -237,9 +266,7 @@ impl DataAnalysis<'_> {
             .map(|(index, param)| {
                 let ty = self.analysis.type_of_id(param.ty);
                 let is_unique = self.category(&ty, &generics) == ValueCategory::Unique;
-                let takes = summary.is_some_and(|summary| {
-                    summary.takes(index) || summary.returned.contains_key(&index)
-                });
+                let takes = summary.is_some_and(|summary| summary.takes_or_returns(index));
                 if is_unique && takes {
                     ParamMode::Take
                 } else {
@@ -1043,6 +1070,9 @@ impl<'l> Lowering<'l> {
     fn bind_iterator(&mut self, key: BindingKey, ty: &str, source: &ir::Expr, out: &mut Vec<Step>) {
         let source_ty = self.expr_type(source);
         let mut value = self.eval(source, &Need::Borrow, out);
+        if self.data.owning.is_some() {
+            self.take_params(&value);
+        }
         if self.owners.bindings.contains(&key) {
             self.keep(&value, Keeper::ForLoop, out);
             value = Value::owned();
@@ -1741,7 +1771,7 @@ impl<'l> Lowering<'l> {
         let values = self.eval_operands(operands, expr.span, out);
         if *need == Need::Keep(Keeper::Result) && self.closure_depth == 0 {
             if let (Some(_), [target]) = (symbol, targets.as_slice()) {
-                self.take_in_tail_call(*target, &callee_info, &values);
+                self.take_in_tail_call(*target, &callee_info, &exprs, &values);
             }
         }
         if is_never(&ty) {
@@ -1819,7 +1849,13 @@ impl<'l> Lowering<'l> {
     /// A tail call ends the current frame, so what the frame owns cannot wait
     /// for the callee to finish: a recursive callee takes it. `values` are the
     /// arguments.
-    fn take_in_tail_call(&mut self, target: ir::SymbolId, callee: &CalleeInfo, values: &[Value]) {
+    fn take_in_tail_call(
+        &mut self,
+        target: ir::SymbolId,
+        callee: &CalleeInfo,
+        args: &[&ir::Expr],
+        values: &[Value],
+    ) {
         let order = &self.data.order;
         let is_recursive = order.group_of(target) == order.group_of(self.symbol);
         let (caller, called) = (self.info.func, self.data.analysis.functions[&target].func);
@@ -1836,6 +1872,21 @@ impl<'l> Lowering<'l> {
         if !is_guaranteed {
             return;
         }
+        if self.data.owning.is_some() {
+            // The modes of the caller decide too.
+            self.data.params_read.borrow_mut().insert(self.symbol);
+            for (index, arg) in args.iter().enumerate() {
+                let ty = called.params.get(index).map(|param| param.ty);
+                let ty = ty.map(|ty| self.data.analysis.type_of_id(ty));
+                let is_plain = ty.is_some_and(|ty| {
+                    self.data.category(&ty, &generics_of(called)) == ValueCategory::Plain
+                });
+                if !is_plain && !callee.takes(index) && !self.outlives_frame(arg) {
+                    self.takes.insert((target, index));
+                }
+            }
+            return;
+        }
         for (index, value) in values.iter().enumerate() {
             let is_data = called
                 .params
@@ -1845,6 +1896,32 @@ impl<'l> Lowering<'l> {
                 self.takes.insert((target, index));
             }
         }
+    }
+
+    /// Whether the value of `expr` certainly stays valid when the function
+    /// ends. `Generator::outlives_frame` has the same rule.
+    fn outlives_frame(&self, expr: &ir::Expr) -> bool {
+        if matches!(expr.kind, ir::ExprKind::String(_)) {
+            return true;
+        }
+        let modes = &self.data.params[&self.symbol];
+        self.place_of(expr)
+            .is_some_and(|place| match self.locals[place.root].kind {
+                LocalKind::Param(index) => modes.get(index) == Some(&ParamMode::Use),
+                _ => false,
+            })
+    }
+
+    /// The function takes the parameters that `value` is in.
+    fn take_params(&mut self, value: &Value) {
+        let places = value.places.iter().flat_map(|place| self.bases(place));
+        let kinds = places.map(|place| self.locals[place.root].kind);
+        let params = kinds.filter_map(|kind| match kind {
+            LocalKind::Param(index) => Some((self.symbol, index)),
+            _ => None,
+        });
+        let params: Vec<_> = params.collect();
+        self.takes.extend(params);
     }
 
     /// Whether a value goes away with the current frame.

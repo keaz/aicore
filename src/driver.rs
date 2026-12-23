@@ -58,6 +58,37 @@ impl FrontendOutput {
         );
         ownership::share_report(&self.ir)
     }
+
+    /// The program for the code generator: contracts are assertions, and the
+    /// functions have their calling convention. The program must have no
+    /// errors.
+    pub fn lowered(&self) -> ir::Program {
+        self.lowered_for(ArtifactKind::Exe)
+    }
+
+    /// Like `lowered`. C code can call the functions of an object file or a
+    /// library, except those of `std`, and hands its arguments over.
+    pub fn lowered_for(&self, artifact: ArtifactKind) -> ir::Program {
+        let mut exported = BTreeSet::new();
+        if artifact != ArtifactKind::Exe {
+            for (index, item) in self.ir.items.iter().enumerate() {
+                let module = self.item_modules.get(index).and_then(Option::as_ref);
+                let is_std = module.is_some_and(|module| module[0] == "std");
+                match item {
+                    ir::Item::Function(func) if !is_std => {
+                        exported.insert(func.symbol);
+                    }
+                    ir::Item::Impl(def) if !is_std => {
+                        exported.extend(def.methods.iter().map(|method| method.symbol));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut lowered = lower_runtime_asserts(&self.ir);
+        lowered.ownership.calls = ownership::call_modes(&self.ir, &self.typecheck, &exported);
+        lowered
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1411,7 +1442,7 @@ pub fn build_with_artifact_options(
         anyhow::bail!("build failed due to diagnostics")
     }
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered_for(artifact.to_codegen());
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

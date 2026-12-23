@@ -100,7 +100,7 @@ pub(super) struct TempSlot {
 }
 
 /// Where a value was read from, and what moves out of there when something
-/// keeps the value. Known for unique values and for last uses.
+/// keeps the value.
 #[derive(Debug, Clone)]
 pub(super) struct ValuePlace {
     root: Local,
@@ -115,6 +115,32 @@ pub(super) struct ValuePlace {
     can_transfer: bool,
 }
 
+impl MemCtx {
+    /// Records that `repr` was read from the part `path` of `root`, from which
+    /// nobody takes it.
+    pub(super) fn track_place(&mut self, repr: &str, root: Local, path: Vec<usize>) {
+        let place = ValuePlace {
+            root,
+            path,
+            moved: MovedParts::new(),
+            last_use: None,
+            can_transfer: false,
+        };
+        self.places.insert(repr.to_string(), place);
+    }
+}
+
+impl ValuePlace {
+    /// Whether a change of one place can change the other. A binding that
+    /// stands for a part of a matched value can be anywhere.
+    fn overlaps(&self, other: &ValuePlace) -> bool {
+        if self.root.ptr != other.root.ptr {
+            return self.root.indirect || other.root.indirect;
+        }
+        self.path.starts_with(&other.path) || other.path.starts_with(&self.path)
+    }
+}
+
 /// Memory-management state of the function being generated.
 #[derive(Debug, Clone, Default)]
 pub(super) struct MemCtx {
@@ -126,6 +152,14 @@ pub(super) struct MemCtx {
     /// Pointers to the locals whose whole value certainly moved away here, so
     /// that no code is needed to release them.
     pub(super) empty_slots: BTreeSet<String>,
+    /// What the function does with its parameters.
+    pub(super) param_modes: Vec<ParamMode>,
+    /// The slots of the parameters that belong to the caller, and those of
+    /// the pattern bindings that stand for a part of one. Nothing is released
+    /// or taken through them.
+    borrowed_slots: BTreeSet<String>,
+    /// The registers of string literals, which nobody counts.
+    pub(super) literals: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1605,16 +1639,16 @@ impl<'a> Generator<'a> {
         let last_use = self.last_uses.of_expr(node);
         let starts_last_use = last_use.is_some() || self.last_uses.starts_at(node);
         let can_transfer = starts_last_use && Self::owns_slot(local, fctx);
-        let holds_handle = self.type_is_unique(&local.ty);
-        if !can_transfer && !holds_handle {
+        if !can_transfer && !self.type_has_shared(&local.ty) {
             return;
         }
+        let moved = self.moved_parts(node, local, fctx);
         fctx.mem.places.insert(
             repr.to_string(),
             ValuePlace {
                 root: local.clone(),
                 path: Vec::new(),
-                moved: self.moved_parts(node),
+                moved,
                 last_use: last_use.filter(|_| can_transfer),
                 can_transfer: can_transfer && drop_flag_index(&local.ty).is_none(),
             },
@@ -1630,7 +1664,8 @@ impl<'a> Generator<'a> {
         local: &Local,
         fctx: &mut FnCtx,
     ) -> Value {
-        let moves = self.moved_parts(node).contains(&vec![name.to_string()]);
+        let moved = self.moved_parts(node, local, fctx);
+        let moves = moved.contains(&vec![name.to_string()]);
         let takes = if self.type_is_unique(&local.ty) {
             moves
         } else {
@@ -1673,7 +1708,12 @@ impl<'a> Generator<'a> {
             })
     }
 
-    fn moved_parts(&self, node: ir::NodeId) -> MovedParts {
+    fn moved_parts(&self, node: ir::NodeId, root: &Local, fctx: &FnCtx) -> MovedParts {
+        // The caller owns what a borrowed slot holds. A move out of it only
+        // gives this function a reference of its own.
+        if fctx.mem.borrowed_slots.contains(&root.ptr) {
+            return MovedParts::new();
+        }
         self.program
             .ownership
             .moves
@@ -1727,7 +1767,7 @@ impl<'a> Generator<'a> {
             };
             part.path.push(index);
             if let Some(node) = node {
-                part.moved.extend(self.moved_parts(node));
+                part.moved.extend(self.moved_parts(node, &part.root, fctx));
             }
             fctx.mem.places.insert(repr.clone(), part);
         }
@@ -1970,6 +2010,9 @@ impl<'a> Generator<'a> {
         else {
             return;
         };
+        if fctx.mem.borrowed_slots.contains(&place.root.ptr) {
+            fctx.mem.borrowed_slots.insert(slot.to_string());
+        }
         let llvm_ty = llvm_slot_type(&value.ty);
         let ptr = self.place_ptr(&place, fctx);
         if fctx.async_poll_ctx.is_none() {
@@ -2152,10 +2195,103 @@ impl<'a> Generator<'a> {
         self.type_contains(ty, Content::PossiblyUnique, &mut BTreeSet::new())
     }
 
+    /// What the function with the LLVM name `llvm_name` does with its
+    /// parameters. A function without an entry takes all of them.
+    pub(super) fn modes_of(&self, llvm_name: &str) -> &[ParamMode] {
+        self.fn_symbols
+            .get(llvm_name)
+            .map_or(&[], |symbol| self.modes_of_symbol(*symbol))
+    }
+
+    pub(super) fn modes_of_symbol(&self, symbol: ir::SymbolId) -> &[ParamMode] {
+        let calls = &self.program.ownership.calls;
+        calls.get(&symbol).map_or(&[], Vec::as_slice)
+    }
+
+    /// The operands for a call of `callee`, whose arguments are all evaluated.
+    /// `modes` tells which ones the function takes over. The others stay
+    /// valid until the call returns: a temporary waits for the end of the
+    /// statement, and so does the value of a local that is used for the last
+    /// time here. `receiver` is the address of a `&mut self` receiver, which
+    /// is the first value.
+    pub(super) fn call_operands(
+        &mut self,
+        values: Vec<(Value, LType)>,
+        callee: Option<ir::SymbolId>,
+        modes: &[ParamMode],
+        receiver: Option<&str>,
+        fctx: &mut FnCtx,
+    ) -> Vec<String> {
+        let is_borrowed = |index: usize| modes.get(index) == Some(&ParamMode::Use);
+        // The places that change or become empty before the call returns.
+        let mut unstable = Vec::new();
+        let mut receiver_is_known = true;
+        for (index, (value, _)) in values.iter().enumerate() {
+            let is_receiver = index == 0 && receiver.is_some();
+            if is_receiver || (!is_borrowed(index) && self.leaves_place(value, fctx)) {
+                let place = known_place(value, fctx);
+                receiver_is_known &= !is_receiver || place.is_some();
+                unstable.extend(place.cloned());
+            }
+        }
+        let mut operands = Vec::with_capacity(values.len());
+        for (index, (value, param)) in values.into_iter().enumerate() {
+            if let (0, Some(receiver)) = (index, receiver) {
+                operands.push(format!("{}* {receiver}", llvm_slot_type(&param)));
+            } else if is_borrowed(index) {
+                let is_stable = receiver_is_known
+                    && known_place(&value, fctx)
+                        .is_some_and(|place| !unstable.iter().any(|other| place.overlaps(other)));
+                let value = self.borrowed_argument(value, is_stable, fctx);
+                operands.push(slot_operand(&value, &param));
+            } else {
+                operands.push(self.owned_argument(value, &param, callee, index, fctx));
+            }
+        }
+        operands
+    }
+
+    /// Whether whoever keeps `value` takes it, or a part of it, out of its
+    /// place once all operands are evaluated.
+    fn leaves_place(&mut self, value: &Value, fctx: &FnCtx) -> bool {
+        let Some(place) = known_place(value, fctx) else {
+            return false;
+        };
+        if self.type_is_unique(&value.ty) {
+            return !place.moved.is_empty();
+        }
+        place
+            .last_use
+            .is_some_and(|last_use| self.type_is_transferable(&value.ty, last_use.of_for_loop))
+    }
+
+    /// An argument that the callee only uses. It is passed as it is when its
+    /// owner certainly keeps it during the call (`is_stable`), and gets a
+    /// second owner here otherwise.
+    fn borrowed_argument(&mut self, value: Value, is_stable: bool, fctx: &mut FnCtx) -> Value {
+        let is_literal = |repr: &String| fctx.mem.literals.contains(repr);
+        if fctx.terminated
+            || !self.type_has_shared(&value.ty)
+            || innermost_temp(fctx, &value).is_some()
+            || value.repr.as_ref().is_none_or(is_literal)
+        {
+            return value;
+        }
+        if !is_stable {
+            let copy = self.emit_retain(&value, fctx);
+            return self.temp_value(copy, fctx);
+        }
+        if !self.type_is_unique(&value.ty) && self.leaves_place(&value, fctx) {
+            let value = self.own_operand(value, fctx);
+            return self.temp_value(value, fctx);
+        }
+        value
+    }
+
     /// The operand for the parameter `index` of the function `callee`, which
     /// owns it. When the result refers to the argument, a temporary stays
     /// here, so that it outlives the call.
-    pub(super) fn owned_argument(
+    fn owned_argument(
         &mut self,
         value: Value,
         param: &LType,
@@ -2246,6 +2382,39 @@ impl<'a> Generator<'a> {
             repr: Some(loaded),
         };
         self.temp_value(value, fctx);
+    }
+
+    /// Declares a parameter whose value stays with the caller.
+    pub(super) fn bind_borrowed_slot(
+        &mut self,
+        name: &str,
+        ty: LType,
+        ptr: String,
+        fctx: &mut FnCtx,
+    ) {
+        fctx.mem.borrowed_slots.insert(ptr.clone());
+        let local = Local {
+            ty,
+            ptr,
+            indirect: false,
+        };
+        let scope = fctx.vars.last_mut().expect("scope");
+        scope.insert(name.to_string(), local);
+    }
+
+    /// Whether the value of `expr` stays valid when the current function ends:
+    /// a literal, or a parameter that belongs to the caller, or a part of one.
+    /// `DataAnalysis::outlives_frame` in the ownership pass has the same rule.
+    pub(super) fn outlives_frame(expr: &ir::Expr, fctx: &FnCtx) -> bool {
+        match &expr.kind {
+            ir::ExprKind::String(_) => true,
+            ir::ExprKind::Var(name) => find_local(&fctx.vars, name)
+                .is_some_and(|local| fctx.mem.borrowed_slots.contains(&local.ptr)),
+            ir::ExprKind::FieldAccess { base, .. } => {
+                !matches!(base.kind, ir::ExprKind::String(_)) && Self::outlives_frame(base, fctx)
+            }
+            _ => false,
+        }
     }
 
     /// Declares a local that the innermost scope releases.
@@ -2536,6 +2705,10 @@ fn push_unless_null(ptr: &str, call: &str, lines: &mut Vec<String>) {
 /// For type lookups that cannot fail with a diagnostic of their own.
 fn no_span() -> crate::span::Span {
     crate::span::Span::new(0, 0)
+}
+
+fn known_place<'f>(value: &Value, fctx: &'f FnCtx) -> Option<&'f ValuePlace> {
+    fctx.mem.places.get(value.repr.as_ref()?)
 }
 
 /// Position of `value` among the temporaries of the innermost scope.

@@ -3580,6 +3580,7 @@ impl<'a> Generator<'a> {
             reg1,
             len
         ));
+        fctx.mem.literals.insert(reg2.clone());
         Value {
             ty,
             repr: Some(reg2),

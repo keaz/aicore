@@ -11,6 +11,11 @@ program finishes. A program without that record was not checked. It must then
 be listed in NOT_CHECKED or in `example-check-failures.txt`, so that no example
 drops out of the gate unseen.
 
+A program that passes runs once more without `--check-leaks`, and its output
+and exit code must be the same. The checked run fills a released block with a
+pattern, so this finds a plain read of such a block, which the runtime cannot
+see. Programs in NOT_COMPARED print something else in each run.
+
 Entries that no longer apply fail the gate too: remove them.
 """
 
@@ -18,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import itertools
 import json
 import os
 import re
@@ -56,6 +62,11 @@ NOT_CHECKED = {
 # Programs that would only run into the timeout.
 SKIPPED = {
     "examples/io/signal_shutdown.aic": "waits for a signal",
+}
+
+# Programs whose output differs between two runs, each with the reason.
+NOT_COMPARED = {
+    "examples/e6/std_docs_walkthrough.aic": "prints the current time",
 }
 
 MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)
@@ -102,27 +113,46 @@ def prepare_native_package(program: str, scratch: Path) -> Path | None:
     return copy
 
 
+def run_aic(aic: str, target: str, *options: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        [aic, "run", target, *options],
+        cwd=ROOT,
+        env=dict(os.environ, AIC_LEAK_STATS="1"),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=TIMEOUT_SECONDS,
+    )
+
+
+def first_difference(checked: bytes, normal: bytes) -> str:
+    """The first line that differs between the two outputs."""
+    pairs = itertools.zip_longest(checked.splitlines(), normal.splitlines())
+    for number, (left, right) in enumerate(pairs, 1):
+        if left != right:
+            return f"line {number} is {left!r:.120} with --check-leaks and {right!r:.120} without"
+    return "the line ends differ"
+
+
 def run_program(aic: str, program: str) -> tuple[str, str, str]:
     """Returns the program, its status and the line that explains it."""
-    env = dict(os.environ, AIC_LEAK_STATS="1")
     with tempfile.TemporaryDirectory(prefix="aic-leak-gate.") as scratch:
-        target = prepare_native_package(program, Path(scratch)) or program
+        target = str(prepare_native_package(program, Path(scratch)) or program)
         try:
-            result = subprocess.run(
-                [aic, "run", str(target), "--check-leaks"],
-                cwd=ROOT,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=TIMEOUT_SECONDS,
-            )
+            result = run_aic(aic, target, "--check-leaks")
+            stderr = result.stderr.decode("utf-8", "replace")
+            is_compared = USAGE in stderr and program not in NOT_COMPARED
+            normal = run_aic(aic, target) if is_compared else None
         except subprocess.TimeoutExpired:
             return program, "not checked", f"no result after {TIMEOUT_SECONDS} s"
-    stderr = result.stderr.decode("utf-8", "replace")
     if error := MEMORY_ERROR.search(stderr):
         return program, "memory error", error.group(0)
     if leak := LEAK.search(stderr):
         return program, "leak", leak.group(0)
+    if normal and normal.returncode != result.returncode:
+        codes = f"{result.returncode} with --check-leaks and {normal.returncode} without"
+        return program, "other output", f"the exit code is {codes}"
+    if normal and normal.stdout != result.stdout:
+        return program, "other output", first_difference(result.stdout, normal.stdout)
     if USAGE in stderr:
         return program, "clean", ""
     output = result.stdout.decode("utf-8", "replace") + stderr
@@ -162,7 +192,7 @@ def main() -> int:
     programs = options.programs or find_programs()
     missing = [
         name
-        for name in [*LEAK_ALLOWLIST, *SKIPPED, *NOT_CHECKED]
+        for name in [*LEAK_ALLOWLIST, *SKIPPED, *NOT_CHECKED, *NOT_COMPARED]
         if not (ROOT / name).is_file()
     ]
     failures = [f"{name}: listed in the leak gate, but the file is gone" for name in missing]

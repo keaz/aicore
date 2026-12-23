@@ -55,6 +55,7 @@ impl<'a> Generator<'a> {
             fn_sigs: BTreeMap::new(),
             fn_sigs_by_symbol: BTreeMap::new(),
             fn_llvm_names: BTreeMap::new(),
+            fn_symbols: BTreeMap::new(),
             fn_names_by_symbol: BTreeMap::new(),
             extern_decls: BTreeSet::new(),
             type_map,
@@ -973,6 +974,7 @@ impl<'a> Generator<'a> {
             format!("{}__s{}", mangle(&func.name), func.symbol.0)
         };
         *count += 1;
+        self.fn_symbols.insert(llvm_name.clone(), func.symbol);
         self.fn_llvm_names.insert(func.symbol, llvm_name);
         self.fn_names_by_symbol
             .insert(func.symbol, func.name.clone());
@@ -1356,6 +1358,7 @@ impl<'a> Generator<'a> {
             mem: Default::default(),
         };
         fctx.lines.push("entry:".to_string());
+        fctx.mem.param_modes = self.modes_of_symbol(func.symbol).to_vec();
 
         for (idx, param) in func.params.iter().enumerate() {
             let Some(ty) = sig.params.get(idx).cloned() else {
@@ -1384,7 +1387,11 @@ impl<'a> Generator<'a> {
                 llvm_slot_type(&ty),
                 ptr
             ));
-            self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            if fctx.mem.param_modes.get(idx) == Some(&ParamMode::Use) {
+                self.bind_borrowed_slot(&param.name, ty, ptr, &mut fctx);
+            } else {
+                self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            }
         }
 
         let expected_tail = async_inner_ret.as_ref().unwrap_or(&sig.ret);
@@ -4326,6 +4333,27 @@ impl<'a> Generator<'a> {
         if args.len() != callee_sig.params.len() {
             return false;
         }
+        let callee_llvm = if *callee_name == fctx.current_fn_name {
+            fctx.current_fn_llvm_name.clone()
+        } else {
+            mangle(callee_name)
+        };
+        let modes = if callee_llvm == fctx.current_fn_llvm_name {
+            fctx.mem.param_modes.clone()
+        } else {
+            self.modes_of(&callee_llvm).to_vec()
+        };
+        // Nothing can be released after the call, so an argument that the
+        // callee does not take has to belong to somebody else.
+        let mut borrowed = BTreeSet::new();
+        for (index, (arg, ty)) in args.iter().zip(&callee_sig.params).enumerate() {
+            if modes.get(index) == Some(&ParamMode::Use) && self.type_has_shared(ty) {
+                if !Self::outlives_frame(arg, fctx) {
+                    return false;
+                }
+                borrowed.insert(index);
+            }
+        }
         let Some(handovers) = self.tail_call_handovers(args, &callee_sig.params, fctx) else {
             return false;
         };
@@ -4340,7 +4368,12 @@ impl<'a> Generator<'a> {
         let mut call_args = vec![String::new(); args.len()];
         for index in evaluated.into_iter().chain(handed_over) {
             let (arg, expected_ty) = (&args[index], &callee_sig.params[index]);
-            let Some(value) = self.gen_expr_with_expected(arg, Some(expected_ty), fctx) else {
+            let hazard = fctx.mem.operand_hazard;
+            // No other argument can change a value that belongs to the caller.
+            fctx.mem.operand_hazard = hazard && !borrowed.contains(&index);
+            let value = self.gen_expr_with_expected(arg, Some(expected_ty), fctx);
+            fctx.mem.operand_hazard = hazard;
+            let Some(value) = value else {
                 self.emit_scope_drops_to_depth(0, fctx);
                 if callee_sig.ret == LType::Unit {
                     fctx.lines.push("  ret void".to_string());
@@ -4361,15 +4394,13 @@ impl<'a> Generator<'a> {
             if handovers.contains(&index) {
                 self.move_out(&value, fctx);
             }
-            let value = self.own_value(value, fctx);
+            let value = if borrowed.contains(&index) {
+                value
+            } else {
+                self.own_value(value, fctx)
+            };
             call_args[index] = slot_operand(&value, expected_ty);
         }
-
-        let callee_llvm = if *callee_name == fctx.current_fn_name {
-            fctx.current_fn_llvm_name.clone()
-        } else {
-            mangle(callee_name)
-        };
 
         self.emit_scope_drops_to_depth(0, fctx);
         if callee_sig.ret == LType::Unit {
@@ -6063,7 +6094,7 @@ impl<'a> Generator<'a> {
             self.resolve_generic_instance(name, call_symbol, &values, expected_ty, span)
         };
         if let Some(instance) = generic_instance {
-            let mut rendered_args = Vec::with_capacity(values.len());
+            let mut operands = Vec::with_capacity(values.len());
             for (idx, (value, expected)) in values.iter().zip(instance.params.iter()).enumerate() {
                 let Some(coerced) =
                     self.coerce_value_to_expected(value.clone(), expected, args[idx].span, fctx)
@@ -6084,14 +6115,11 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 }
-                rendered_args.push(self.owned_argument(
-                    coerced,
-                    expected,
-                    Some(instance.symbol),
-                    idx,
-                    fctx,
-                ));
+                operands.push((coerced, expected.clone()));
             }
+            let symbol = instance.symbol;
+            let modes = self.modes_of_symbol(symbol).to_vec();
+            let rendered_args = self.call_operands(operands, Some(symbol), &modes, None, fctx);
 
             let llvm_name = mangle(&instance.mangled);
             if instance.ret == LType::Unit {
@@ -6167,7 +6195,7 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let mut rendered_args = Vec::new();
+        let mut operands = Vec::with_capacity(values.len());
         for (idx, value) in values.iter().enumerate() {
             let expected = &sig.params[idx];
             let Some(coerced) =
@@ -6184,17 +6212,22 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            // C functions borrow their arguments.
-            rendered_args.push(if sig.is_extern {
-                slot_operand(&coerced, expected)
-            } else {
-                self.owned_argument(coerced, expected, call_symbol, idx, fctx)
-            });
+            operands.push((coerced, expected.clone()));
         }
 
         let llvm_name = call_symbol
             .and_then(|symbol| self.fn_llvm_names.get(&symbol).cloned())
             .unwrap_or_else(|| mangle(name));
+        let rendered_args = if sig.is_extern {
+            // C functions borrow their arguments.
+            let operands = operands.iter();
+            operands
+                .map(|(value, ty)| slot_operand(value, ty))
+                .collect()
+        } else {
+            let modes = self.modes_of(&llvm_name).to_vec();
+            self.call_operands(operands, call_symbol, &modes, None, fctx)
+        };
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -7436,10 +7469,9 @@ impl<'a> Generator<'a> {
     ) -> Option<Value> {
         let symbol = self.callee_symbol(name, symbol);
         let by_ref_receiver = self.has_mutable_receiver(name, symbol);
-        let mut temporary_receiver: Option<(String, LType)> = None;
         if let Some(instance) = self.resolve_generic_instance(name, symbol, &values, None, span) {
-            let mut rendered_args = Vec::with_capacity(values.len());
-            for (idx, (value, expected)) in values.iter().zip(instance.params.iter()).enumerate() {
+            let mut operands = Vec::with_capacity(values.len());
+            for (value, expected) in values.iter().zip(instance.params.iter()) {
                 let Some(coerced) =
                     self.coerce_value_to_expected(value.clone(), expected, span, fctx)
                 else {
@@ -7459,26 +7491,14 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 }
-                if idx == 0 && by_ref_receiver {
-                    let ptr = match receiver_ptr.clone() {
-                        Some(ptr) => ptr,
-                        None => {
-                            let ptr = self.temporary_receiver_storage(coerced, fctx);
-                            temporary_receiver = Some((ptr.clone(), expected.clone()));
-                            ptr
-                        }
-                    };
-                    rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
-                    continue;
-                }
-                rendered_args.push(self.owned_argument(
-                    coerced,
-                    expected,
-                    Some(instance.symbol),
-                    idx,
-                    fctx,
-                ));
+                operands.push((coerced, expected.clone()));
             }
+            let symbol = instance.symbol;
+            let modes = self.modes_of_symbol(symbol).to_vec();
+            let (receiver, temporary_receiver) =
+                self.receiver_storage(by_ref_receiver, receiver_ptr, &operands, fctx);
+            let rendered_args =
+                self.call_operands(operands, Some(symbol), &modes, receiver.as_deref(), fctx);
 
             let llvm_name = mangle(&instance.mangled);
             if instance.ret == LType::Unit {
@@ -7535,7 +7555,7 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let mut rendered_args = Vec::new();
+        let mut operands = Vec::with_capacity(values.len());
         for (idx, value) in values.iter().enumerate() {
             let expected = &sig.params[idx];
             let Some(coerced) = self.coerce_value_to_expected(value.clone(), expected, span, fctx)
@@ -7556,22 +7576,14 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            if idx == 0 && by_ref_receiver {
-                let ptr = match receiver_ptr.clone() {
-                    Some(ptr) => ptr,
-                    None => {
-                        let ptr = self.temporary_receiver_storage(coerced, fctx);
-                        temporary_receiver = Some((ptr.clone(), expected.clone()));
-                        ptr
-                    }
-                };
-                rendered_args.push(format!("{}* {}", llvm_slot_type(expected), ptr));
-                continue;
-            }
-            rendered_args.push(self.owned_argument(coerced, expected, symbol, idx, fctx));
+            operands.push((coerced, expected.clone()));
         }
 
         let mangled = self.callee_llvm_name(name, symbol);
+        let modes = self.modes_of(&mangled).to_vec();
+        let (receiver, temporary_receiver) =
+            self.receiver_storage(by_ref_receiver, receiver_ptr, &operands, fctx);
+        let rendered_args = self.call_operands(operands, symbol, &modes, receiver.as_deref(), fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -7599,6 +7611,26 @@ impl<'a> Generator<'a> {
             };
             Some(self.temp_value(result, fctx))
         }
+    }
+
+    /// The address that a `&mut self` method gets as its receiver, the first
+    /// of `operands`, and the slot to release after the call when the receiver
+    /// is a temporary.
+    fn receiver_storage(
+        &mut self,
+        by_ref_receiver: bool,
+        receiver_ptr: Option<String>,
+        operands: &[(Value, LType)],
+        fctx: &mut FnCtx,
+    ) -> (Option<String>, Option<(String, LType)>) {
+        let Some((value, ty)) = operands.first().filter(|_| by_ref_receiver) else {
+            return (None, None);
+        };
+        if receiver_ptr.is_some() {
+            return (receiver_ptr, None);
+        }
+        let ptr = self.temporary_receiver_storage(value.clone(), fctx);
+        (Some(ptr.clone()), Some((ptr, ty.clone())))
     }
 
     /// Finds or creates the instance of generic function `name` for

@@ -103,6 +103,7 @@ impl<'a> Generator<'a> {
             llvm_type(&ty),
             ptr
         ));
+        self.track_receiver(base, &loaded, fctx);
         let mut values = Vec::with_capacity(args.len() + 1);
         values.push(Value {
             ty,
@@ -152,6 +153,7 @@ impl<'a> Generator<'a> {
                     llvm_type(&ty),
                     ptr
                 ));
+                self.track_receiver(receiver_arg, &loaded, fctx);
                 values.push(Value {
                     ty,
                     repr: Some(loaded),
@@ -173,6 +175,37 @@ impl<'a> Generator<'a> {
             values.push(value);
         }
         Some(self.gen_named_function_call_with_receiver(name, symbol, values, storage, span, fctx))
+    }
+
+    /// Records that `repr` was read from the place `expr`, the receiver of a
+    /// `&mut self` method.
+    fn track_receiver(&mut self, expr: &ir::Expr, repr: &str, fctx: &mut FnCtx) {
+        let mut fields = Vec::new();
+        let mut base = expr;
+        while let ir::ExprKind::FieldAccess { base: inner, field } = &base.kind {
+            fields.push(field);
+            base = inner;
+        }
+        let ir::ExprKind::Var(name) = &base.kind else {
+            return;
+        };
+        let Some(local) = find_local(&fctx.vars, name) else {
+            return;
+        };
+        let mut path = Vec::with_capacity(fields.len());
+        let mut ty = &local.ty;
+        for field in fields.into_iter().rev() {
+            let LType::Struct(layout) = ty else {
+                return;
+            };
+            let position = layout.fields.iter().position(|info| info.name == *field);
+            let Some(index) = position else {
+                return;
+            };
+            path.push(index);
+            ty = &layout.fields[index].ty;
+        }
+        fctx.mem.track_place(repr, local.clone(), path);
     }
 
     /// Type of a place expression rooted in a local, computed without

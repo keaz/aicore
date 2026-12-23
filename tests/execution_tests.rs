@@ -8,7 +8,6 @@ use aicore::codegen::{
     compile_with_clang, compile_with_clang_artifact, compile_with_clang_artifact_with_options,
     ArtifactKind, CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use aicore::contracts::lower_runtime_asserts;
 use aicore::diagnostics::Diagnostic;
 use aicore::driver::{has_errors, run_on_compiler_stack, FrontendOutput};
 use aicore::{codegen, driver, ir, resolver};
@@ -76,7 +75,7 @@ where
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -146,7 +145,7 @@ where
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -220,7 +219,7 @@ fn compile_and_run_or_backend_diags(
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = match emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -266,7 +265,7 @@ fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32,
         "diagnostics: {:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -426,7 +425,7 @@ fn compile_to_llvm(path: &std::path::Path, source: &str) -> String {
         "diagnostics: {:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -14967,7 +14966,7 @@ fn main() -> Int effects { panic } {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_options(
         &lowered,
         &src.to_string_lossy(),
@@ -15028,7 +15027,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -15212,7 +15211,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -15361,7 +15360,7 @@ impl BuiltProgram {
             "diagnostics: {:#?}",
             front.diagnostics
         );
-        let lowered = lower_runtime_asserts(&front.ir);
+        let lowered = front.lowered();
         let llvm = emit_llvm_with_resolution_and_options(
             &lowered,
             Some(&front.resolution),
@@ -17287,7 +17286,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -17636,7 +17635,7 @@ fn main() -> Int effects { io, proc } capabilities { io, proc  } {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

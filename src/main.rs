@@ -22,7 +22,6 @@ use aicore::codegen::{
     LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
-use aicore::contracts::lower_runtime_asserts;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
@@ -2499,7 +2498,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 print!("{}", diagnostics_pretty(&front.diagnostics));
                                 return Ok(EXIT_DIAGNOSTIC_ERROR);
                             }
-                            let lowered = lower_runtime_asserts(&front.ir);
+                            let lowered = front.lowered_for(workspace_artifact.to_codegen());
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
                                 Some(&front.resolution),
@@ -2565,7 +2564,7 @@ fn run_cli() -> anyhow::Result<i32> {
                             print!("{}", diagnostics_pretty(&front.diagnostics));
                             EXIT_DIAGNOSTIC_ERROR
                         } else {
-                            let lowered = lower_runtime_asserts(&front.ir);
+                            let lowered = front.lowered_for(artifact.to_codegen());
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
                                 Some(&front.resolution),
@@ -2628,7 +2627,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     print!("{}", diagnostics_pretty(&front.diagnostics));
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
-                    let lowered = lower_runtime_asserts(&front.ir);
+                    let lowered = front.lowered_for(artifact.to_codegen());
                     let llvm = match emit_llvm_with_resolution_and_options(
                         &lowered,
                         Some(&front.resolution),
@@ -4959,7 +4958,7 @@ fn build_file(
         return Ok(EXIT_DIAGNOSTIC_ERROR);
     }
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = match emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

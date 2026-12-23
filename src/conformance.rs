@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
 use crate::parser;
 
@@ -164,7 +163,7 @@ fn run_codegen_case(path: &Path, expected_output: Option<&str>) -> anyhow::Resul
         anyhow::bail!("codegen frontend diagnostics: {:#?}", out.diagnostics);
     }
 
-    let lowered = lower_runtime_asserts(&out.ir);
+    let lowered = out.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&out.resolution),

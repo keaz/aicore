@@ -15,7 +15,6 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::contracts::lower_runtime_asserts;
 use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::machine_paths;
@@ -422,7 +421,7 @@ impl DaemonState {
             }));
         }
 
-        let lowered = lower_runtime_asserts(&front.ir);
+        let lowered = front.lowered_for(artifact.to_codegen());
         let llvm = match emit_llvm_with_resolution_and_options(
             &lowered,
             Some(&front.resolution),

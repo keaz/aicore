@@ -9,7 +9,6 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
-use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +151,7 @@ fn run_case(
         anyhow::bail!("frontend diagnostics: {:#?}", front.diagnostics);
     }
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let debug_info = matches!(mode, MatrixMode::Debug);
     let opt_level = match mode {
         MatrixMode::Debug => OptimizationLevel::O0,

@@ -35,10 +35,12 @@ use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
+mod calls;
 mod data;
 mod intrinsics;
 mod report;
 
+pub use calls::{call_modes, CallModes};
 pub use data::{analyze_data, DataOwnership, Keeper, KeptValue, Share, ShareReason};
 pub use intrinsics::known_summary;
 pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
@@ -120,6 +122,9 @@ pub struct Ownership {
     pub moves: BTreeMap<ir::NodeId, MovedParts>,
     /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
+    /// The modes that generated code uses; empty until the caller of the code
+    /// generator adds the result of [`call_modes`].
+    pub calls: CallModes,
 }
 
 /// What a call does with one argument.
@@ -154,6 +159,11 @@ pub struct FnOwnership {
 impl FnOwnership {
     pub fn takes(&self, index: usize) -> bool {
         self.params.get(index) == Some(&ParamMode::Take)
+    }
+
+    /// Returning a parameter takes it over.
+    fn takes_or_returns(&self, index: usize) -> bool {
+        self.takes(index) || self.returned.contains_key(&index)
     }
 
     fn take(&mut self, index: usize) {
@@ -228,6 +238,7 @@ pub fn check(
         functions: analysis.summaries,
         moves,
         data: DataOwnership::default(),
+        calls: CallModes::new(),
     };
     diagnostics
 }

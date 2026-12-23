@@ -198,7 +198,7 @@ fn main() -> Int {
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     assert!(output.llvm_ir.contains("define i64 @aic_main()"));
 }
@@ -491,7 +491,7 @@ if c { a + b } else { 0 }
         front.diagnostics
     );
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let out1 = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let out2 = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
@@ -536,7 +536,7 @@ if a == 42 { 1 } else { 0 }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let expected = emit_llvm(&lowered, &file.to_string_lossy())
         .expect("llvm")
         .llvm_ir;
@@ -631,7 +631,7 @@ if true { 0 } else { 1 }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let main_block = function_block(&output.llvm_ir, "aic_main");
     let locals = slots_of_type(main_block, "{ i8*, i64, i64 }");
@@ -706,7 +706,7 @@ fn llvm_of(src: &str) -> String {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     emit_llvm(&lowered, &file.to_string_lossy())
         .expect("llvm")
         .llvm_ir
@@ -968,7 +968,7 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let probe = "{ i64, i64 }";
 
@@ -1073,7 +1073,7 @@ match helper() {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     let helper_block = output
@@ -1128,7 +1128,7 @@ value
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     assert!(
@@ -1207,7 +1207,7 @@ let _server = match accepted {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     assert!(
@@ -1284,7 +1284,7 @@ let _recv_score = match recv {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     assert!(
@@ -1370,7 +1370,7 @@ let _payload_score = match payload {
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     assert!(
@@ -1423,7 +1423,7 @@ let _shutdown = async_shutdown();
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let main_block = find_define_block(&output.llvm_ir, "@aic_main(");
 
@@ -1478,7 +1478,7 @@ if value.items.handle == 7 { 0 } else { 1 }
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     let build_block = output
@@ -1567,7 +1567,7 @@ let _udp = udp_bind("127.0.0.1:4200");
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     assert!(output
@@ -1639,7 +1639,7 @@ let _udp = udp_recv_from_u32(8, 64, 10);
         "diagnostics={:#?}",
         front.diagnostics
     );
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
 
     let recv_u32_block = find_define_block(&output.llvm_ir, "@aic_tcp_stream_recv_u32(");

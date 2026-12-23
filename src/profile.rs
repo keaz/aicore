@@ -9,7 +9,6 @@ use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
-use aicore::contracts::lower_runtime_asserts;
 use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions};
 use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
@@ -83,7 +82,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
     ];
 
     let lower_started = Instant::now();
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     samples.push(phase_timing(
         "contracts.lower_runtime_asserts",
         duration_ms(lower_started.elapsed()),

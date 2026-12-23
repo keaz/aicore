@@ -7,7 +7,6 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::contracts::lower_runtime_asserts;
 use crate::driver::{has_errors, run_frontend};
 use crate::formatter::format_program;
 use crate::ir_builder;
@@ -219,7 +218,7 @@ fn run_pass_case(path: &Path) -> anyhow::Result<String> {
         )
     }
 
-    let lowered = lower_runtime_asserts(&front.ir);
+    let lowered = front.lowered();
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

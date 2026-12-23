@@ -29,7 +29,6 @@ use std::sync::mpsc;
 use std::thread;
 
 use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
-use aicore::contracts::lower_runtime_asserts;
 use aicore::diagnostic_catalog::{
     parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
     RUNNABLE_MODES,
@@ -210,7 +209,7 @@ fn run_program(source: &str, mode: &str) -> Report {
         ));
     }
     if mode == "build" && !has_errors(&front.diagnostics) {
-        let lowered = lower_runtime_asserts(&front.ir);
+        let lowered = front.lowered();
         if let Err(codegen) = emit_llvm_with_resolution_and_options(
             &lowered,
             Some(&front.resolution),

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
@@ -10,6 +10,7 @@ use crate::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
 use crate::contracts::lower_runtime_asserts;
 use crate::driver::has_errors;
 use crate::ir_builder;
+use crate::ownership;
 use crate::parser;
 use crate::resolver;
 use crate::typecheck;
@@ -294,7 +295,8 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
             if has_errors(&typecheck_out.diagnostics) {
                 anyhow::bail!("benchmark typecheck failure in {}", path.display());
             }
-            let lowered = lower_runtime_asserts(&ir);
+            let mut lowered = lower_runtime_asserts(&ir);
+            lowered.ownership.calls = ownership::call_modes(&ir, &typecheck_out, &BTreeSet::new());
             let _ = emit_llvm_with_resolution_and_options(
                 &lowered,
                 Some(&resolution),
