@@ -1,27 +1,24 @@
+use super::generator_memory::HandOver;
 use super::*;
 
 /// The runtime functions of a table that keeps typed values for all threads.
 pub(super) struct ValueTable {
-    /// Stores a copy of plain bytes; used for `()`, which has none.
-    store_bytes: &'static str,
-    /// Stores a box and takes it over.
-    store_block: &'static str,
-    /// Hands out a box that the caller owns.
+    /// Takes over a value.
+    store: &'static str,
+    /// Hands out a value that the caller owns.
     load: &'static str,
 }
 
 /// Values in flight: channel messages and what a mutex or lock protects.
 const PAYLOAD_VALUES: ValueTable = ValueTable {
-    store_bytes: "aic_rt_conc_payload_store",
-    store_block: "aic_rt_conc_payload_store_block",
-    load: "aic_rt_conc_payload_take",
+    store: "aic_rt_conc_payload_store_value",
+    load: "aic_rt_conc_payload_take_value",
 };
 
 /// Values behind an `Arc` handle.
 const ARC_VALUES: ValueTable = ValueTable {
-    store_bytes: "aic_rt_conc_arc_new",
-    store_block: "aic_rt_conc_arc_new_block",
-    load: "aic_rt_conc_arc_get",
+    store: "aic_rt_conc_arc_new_value",
+    load: "aic_rt_conc_arc_get_value",
 };
 
 impl<'a> Generator<'a> {
@@ -728,18 +725,20 @@ impl<'a> Generator<'a> {
     }
 
     /// The entry point of a thread that runs the closure `fn_value`, and its
-    /// argument: a block that holds a deep copy of the closure, because counts
-    /// are not atomic and no block may be reachable from two threads. The
-    /// runtime owns the block. Returns both as `i64` operands.
+    /// argument: a block with the closure, which leaves this thread as `mode`
+    /// says. The runtime owns the block. Returns both as `i64` operands.
     fn gen_thread_entry(
         &mut self,
         helper_prefix: &str,
         fn_value: &Value,
         fn_layout: &FnLayoutType,
+        mode: HandOver,
         fctx: &mut FnCtx,
     ) -> (String, String) {
-        let copy = self.emit_deep_copy(fn_value, fctx);
-        let block = self.emit_box_alloc(&copy, fctx);
+        let block = self.emit_box_alloc(fn_value, fctx);
+        let mut lines = Vec::new();
+        self.push_hand_over(&fn_value.ty, &block, &(mode as i64).to_string(), &mut lines);
+        fctx.lines.extend(lines);
         let helper_name = format!("{helper_prefix}{}", self.closure_counter);
         self.closure_counter += 1;
         self.emit_concurrency_spawn_entry_helper(&helper_name, fn_layout);
@@ -840,8 +839,13 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let (entry_fn_raw, entry_env_raw) =
-            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
+        let (entry_fn_raw, entry_env_raw) = self.gen_thread_entry(
+            "__aic_spawn_entry_",
+            &fn_value,
+            &fn_layout,
+            HandOver::Send,
+            fctx,
+        );
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -909,8 +913,13 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let (entry_fn_raw, entry_env_raw) =
-            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
+        let (entry_fn_raw, entry_env_raw) = self.gen_thread_entry(
+            "__aic_spawn_entry_",
+            &fn_value,
+            &fn_layout,
+            HandOver::Send,
+            fctx,
+        );
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -1013,8 +1022,13 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let (entry_fn_raw, entry_env_raw) =
-            self.gen_thread_entry("__aic_spawn_entry_", &fn_value, &fn_layout, fctx);
+        let (entry_fn_raw, entry_env_raw) = self.gen_thread_entry(
+            "__aic_spawn_entry_",
+            &fn_value,
+            &fn_layout,
+            HandOver::Send,
+            fctx,
+        );
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
@@ -2728,8 +2742,8 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    /// Stores a deep copy of a value in a runtime table. The copy lives in a box
-    /// that the table owns.
+    /// Moves a value into a runtime table. The runtime also prepares its blocks
+    /// for the threads that get it.
     pub(super) fn gen_concurrency_store_value_call(
         &mut self,
         name: &str,
@@ -2748,36 +2762,21 @@ impl<'a> Generator<'a> {
             return None;
         }
         let payload = self.gen_expr(&args[0], fctx)?;
-        let payload_id_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", payload_id_slot));
+        let payload_id_slot = self.alloc_entry_slot(&LType::Int, fctx);
         fctx.lines
             .push(format!("  store i64 0, i64* {}", payload_id_slot));
-        let err = self.new_temp();
-        if payload.ty == LType::Unit {
-            let zero_byte = self.new_temp();
-            fctx.lines.push(format!("  {} = alloca i8", zero_byte));
-            fctx.lines.push(format!("  store i8 0, i8* {}", zero_byte));
-            fctx.lines.push(format!(
-                "  {} = call i64 @{}(i8* {}, i64 0, i64 0, i64* {})",
-                err, table.store_bytes, zero_byte, payload_id_slot
-            ));
+        let (value, size, ops) = if payload.ty == LType::Unit {
+            ("null".to_string(), "0".to_string(), "null".to_string())
         } else {
-            let copy = self.emit_deep_copy(&payload, fctx);
-            let block = self.emit_box_alloc(&copy, fctx);
-            self.extern_decls.insert(format!(
-                "declare i64 @{}(i8*, i64, i64*)",
-                table.store_block
-            ));
-            fctx.lines.push(format!(
-                "  {} = call i64 @{}(i8* {}, i64 {}, i64* {})",
-                err,
-                table.store_block,
-                block,
-                generator_memory::llvm_size_of(&llvm_type(&payload.ty)),
-                payload_id_slot
-            ));
-        }
+            self.emit_value_for_runtime(&payload, fctx)
+        };
+        self.extern_decls
+            .insert(format!("declare i64 @{}(i8*, i64, i8*, i64*)", table.store));
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {} = call i64 @{}(i8* {}, i64 {}, i8* {}, i64* {})",
+            err, table.store, value, size, ops, payload_id_slot
+        ));
         let payload_id = self.new_temp();
         fctx.lines.push(format!(
             "  {} = load i64, i64* {}",
@@ -2834,8 +2833,8 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, payload, &err, span, fctx)
     }
 
-    /// Loads a value that `gen_concurrency_store_value_call` stored. The runtime
-    /// hands over a box: the stored one, or a clone when the table keeps it.
+    /// Loads a value that `gen_concurrency_store_value_call` stored: the stored
+    /// one, or a second owner of it when the table keeps it.
     pub(super) fn gen_concurrency_load_value_call(
         &mut self,
         name: &str,
@@ -2897,160 +2896,44 @@ impl<'a> Generator<'a> {
             &format!("Result[{}, ConcurrencyError]", marker_args[0]),
             span,
         )?;
-        let out_ptr_slot = self.new_temp();
-        let out_len_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
-        fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @{}(i64 {}, i8** {}, i64* {})",
-            err,
-            table.load,
-            payload_id.repr.clone().unwrap_or_else(|| "0".to_string()),
-            out_ptr_slot,
-            out_len_slot
-        ));
-
         self.extern_decls
-            .insert("declare void @aic_rt_heap_free(i8*)".to_string());
-        let final_err_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", final_err_slot));
-        fctx.lines
-            .push(format!("  store i64 {}, i64* {}", err, final_err_slot));
-        let out_ptr = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i8*, i8** {}", out_ptr, out_ptr_slot));
-        let out_len = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", out_len, out_len_slot));
-
+            .insert(format!("declare i64 @{}(i64, i8*, i64)", table.load));
+        let err = self.new_temp();
+        let id = payload_id.repr.clone().unwrap_or_else(|| "0".to_string());
         let ok_payload = if ok_ty == LType::Unit {
-            let runtime_ok = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = icmp eq i64 {}, 0", runtime_ok, err));
-            let check_len_label = self.new_label("conc_payload_take_unit_len");
-            let done_label = self.new_label("conc_payload_take_unit_done");
             fctx.lines.push(format!(
-                "  br i1 {}, label %{}, label %{}",
-                runtime_ok, check_len_label, done_label
+                "  {} = call i64 @{}(i64 {}, i8* null, i64 0)",
+                err, table.load, id
             ));
-            fctx.lines.push(format!("{}:", check_len_label));
-            let size_ok = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = icmp eq i64 {}, 0", size_ok, out_len));
-            let unit_ok_label = self.new_label("conc_payload_take_unit_ok");
-            let unit_bad_label = self.new_label("conc_payload_take_unit_bad");
-            fctx.lines.push(format!(
-                "  br i1 {}, label %{}, label %{}",
-                size_ok, unit_ok_label, unit_bad_label
-            ));
-            fctx.lines.push(format!("{}:", unit_ok_label));
-            fctx.lines
-                .push(format!("  call void @aic_rt_heap_free(i8* {})", out_ptr));
-            fctx.lines.push(format!("  br label %{}", done_label));
-            fctx.lines.push(format!("{}:", unit_bad_label));
-            fctx.lines
-                .push(format!("  call void @aic_rt_heap_free(i8* {})", out_ptr));
-            fctx.lines
-                .push(format!("  store i64 4, i64* {}", final_err_slot));
-            fctx.lines.push(format!("  br label %{}", done_label));
-            fctx.lines.push(format!("{}:", done_label));
             Value {
                 ty: LType::Unit,
                 repr: None,
             }
         } else {
             let ok_llvm = llvm_type(&ok_ty);
-            let ok_stack = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = alloca {}", ok_stack, ok_llvm));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                ok_llvm,
-                default_value(&ok_ty),
-                ok_llvm,
-                ok_stack
-            ));
-            let expected_size_ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = getelementptr inbounds {}, {}* null, i32 1",
-                expected_size_ptr, ok_llvm, ok_llvm
-            ));
-            let expected_size = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = ptrtoint {}* {} to i64",
-                expected_size, ok_llvm, expected_size_ptr
-            ));
-
-            let runtime_ok = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = icmp eq i64 {}, 0", runtime_ok, err));
-            let check_len_label = self.new_label("conc_payload_take_value_len");
-            let done_label = self.new_label("conc_payload_take_value_done");
-            fctx.lines.push(format!(
-                "  br i1 {}, label %{}, label %{}",
-                runtime_ok, check_len_label, done_label
-            ));
-            fctx.lines.push(format!("{}:", check_len_label));
-            let size_ok = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = icmp eq i64 {}, {}",
-                size_ok, out_len, expected_size
-            ));
-            let decode_label = self.new_label("conc_payload_take_value_ok");
-            let mismatch_label = self.new_label("conc_payload_take_value_bad");
-            fctx.lines.push(format!(
-                "  br i1 {}, label %{}, label %{}",
-                size_ok, decode_label, mismatch_label
-            ));
-
-            fctx.lines.push(format!("{}:", decode_label));
-            let typed_ptr = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = bitcast i8* {} to {}*",
-                typed_ptr, out_ptr, ok_llvm
-            ));
+            // The value stays zero when the runtime has none.
+            let slot = self.alloc_entry_slot(&ok_ty, fctx);
+            let raw = self.new_temp();
             let loaded = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                loaded, ok_llvm, ok_llvm, typed_ptr
-            ));
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                ok_llvm, loaded, ok_llvm, ok_stack
-            ));
-            fctx.lines
-                .push(format!("  call void @aic_rt_heap_free(i8* {})", out_ptr));
-            fctx.lines.push(format!("  br label %{}", done_label));
-
-            fctx.lines.push(format!("{}:", mismatch_label));
-            self.extern_decls
-                .insert("declare void @aic_rt_box_release(i8*)".to_string());
-            fctx.lines
-                .push(format!("  call void @aic_rt_box_release(i8* {})", out_ptr));
-            fctx.lines
-                .push(format!("  store i64 4, i64* {}", final_err_slot));
-            fctx.lines.push(format!("  br label %{}", done_label));
-
-            fctx.lines.push(format!("{}:", done_label));
-            let final_ok = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                final_ok, ok_llvm, ok_llvm, ok_stack
-            ));
+            fctx.lines.extend([
+                format!(
+                    "  store {ok_llvm} {}, {ok_llvm}* {slot}",
+                    default_value(&ok_ty)
+                ),
+                format!("  {raw} = bitcast {ok_llvm}* {slot} to i8*"),
+                format!(
+                    "  {err} = call i64 @{}(i64 {id}, i8* {raw}, i64 {})",
+                    table.load,
+                    generator_memory::llvm_size_of(&ok_llvm)
+                ),
+                format!("  {loaded} = load {ok_llvm}, {ok_llvm}* {slot}"),
+            ]);
             Value {
                 ty: ok_ty,
-                repr: Some(final_ok),
+                repr: Some(loaded),
             }
         };
-
-        let final_err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            final_err, final_err_slot
-        ));
-        self.wrap_concurrency_result(&result_ty, ok_payload, &final_err, span, fctx)
+        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
     pub(super) fn gen_concurrency_payload_drop_call(
@@ -3854,8 +3737,13 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let (entry_fn_raw, entry_env_raw) =
-            self.gen_thread_entry("__aic_tl_init_entry_", &init_fn, &fn_layout, fctx);
+        let (entry_fn_raw, entry_env_raw) = self.gen_thread_entry(
+            "__aic_tl_init_entry_",
+            &init_fn,
+            &fn_layout,
+            HandOver::Share,
+            fctx,
+        );
         let init_ret_ty = fn_layout.ret.as_ref().clone();
         let init_ret_llvm = llvm_type(&init_ret_ty);
         let init_ret_size_ptr = self.new_temp();

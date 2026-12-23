@@ -110,7 +110,7 @@ A map owns its keys and values.
 - `insert` keeps the key and the value that it gets. If you need one of them later, the value gets a second owner, and `aic check --report-shares` shows the place. When the map has the key already, the new key is released.
 - `get`, `keys`, `values` and `entries` return values that share their heap blocks with the map. A change of such a value never changes the map: `vec.push(v, x)` on a `Vec` from a map makes a new vector. Put it back with `insert`.
 - A replaced, removed or cleared entry is released at once. The rest goes with the map, at the end of its owner or with `close_map`.
-- When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), keys and values are copied in full on their way in and out. This also happens after the program reads the field `handle` of a map.
+- When a second thread can reach the map (an `Arc[Map[K, V]]`, a map in a closure for `spawn`), the storage of its keys and values is marked as shared between threads, see [Values that cross threads](./memory.md#values-that-cross-threads). Nothing is copied. This also happens after the program reads the field `handle` of a map.
 
 ## Examples
 

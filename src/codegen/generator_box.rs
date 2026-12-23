@@ -328,7 +328,8 @@ impl<'a> Generator<'a> {
                 "read:",
                 "  %header = getelementptr inbounds i8, i8* %ptr, i64 -16",
                 "  %slot = bitcast i8* %header to i64*",
-                "  %count = load i64, i64* %slot",
+                // Another thread can change the count of a shared block.
+                "  %count = load atomic i64, i64* %slot unordered, align 8",
                 "  %is_one = icmp eq i64 %count, 1",
                 "  ret i1 %is_one",
                 "call:",

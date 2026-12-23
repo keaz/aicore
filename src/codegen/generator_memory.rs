@@ -60,8 +60,8 @@ const BY_REF_RECEIVER: &str = "%arg0";
 
 /// `AicRtElemOps` and `AicRtBoxOps` in the runtime.
 pub(super) const ELEM_OPS_TYPE: &str =
-    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)*, i64 }";
-const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, i64, i64 }";
+    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, void (i8*)*, i64 }";
+const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, void (i8*, i64)*, i64, i64 }";
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
 const FN_VALUE_ENV_INDEX: usize = 1;
 /// Field of `{ i8* data, i8* vtable }` that points to the boxed value.
@@ -224,7 +224,10 @@ pub(super) struct MemCtx {
 pub(super) enum GlueKind {
     Retain,
     Release,
-    Clone,
+    /// A copy that owns the handles together with the value.
+    Share,
+    /// Prepares a value in its place for another thread.
+    HandOver,
     /// Marks the `Vec` buffers that a heap block is about to refer to.
     Hold,
 }
@@ -241,12 +244,23 @@ enum BlockContents {
     Ordered,
 }
 
+/// How a value leaves its thread, as the runtime numbers it (`AIC_RT_SEND` and
+/// `AIC_RT_SHARE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HandOver {
+    /// One other thread gets the value.
+    Send = 0,
+    /// Several threads read it.
+    Share = 1,
+}
+
 impl GlueKind {
     fn name(self) -> &'static str {
         match self {
             GlueKind::Retain => "retain",
             GlueKind::Release => "release",
-            GlueKind::Clone => "clone",
+            GlueKind::Share => "share",
+            GlueKind::HandOver => "hand_over",
             GlueKind::Hold => "hold",
         }
     }
@@ -327,9 +341,10 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
     Some((index, resource_drop_runtime_fn(action)))
 }
 
-/// The function that closes a map. Another thread can only get a map after a
-/// call of `aic_rt_map_expose`.
-const MAP_CLOSE: &str = "aic_rt_map_close";
+/// Another thread can only get a map after a call of `aic_rt_map_expose`.
+fn is_map_handle(ty: &LType) -> bool {
+    handle_leaf(ty).is_some_and(|(_, close_fn)| close_fn == "aic_rt_map_close")
+}
 
 impl<'a> Generator<'a> {
     /// Whether a value of `ty` holds a drop flag, its own or that of a part it
@@ -695,13 +710,16 @@ impl<'a> Generator<'a> {
 
     /// Changes the count of the block at `%ptr` without a call, so that LLVM
     /// can remove a copy whose end it sees. The runtime does the rest: the end
-    /// of the last reference, and every change when it checks memory use.
+    /// of the last reference, the blocks that several threads can see, and
+    /// every change when it checks memory use.
     fn push_inline_count(&mut self, kind: GlueKind, call: &str, lines: &mut Vec<String>) {
         self.define_inline_counts();
         let (is_last, step) = match kind {
             GlueKind::Retain => ("false", 1),
             _ => ("%is_one", -1),
         };
+        // Another thread can change a shared count, so the load is atomic. The
+        // order `unordered` still lets LLVM remove pairs of changes.
         lines.extend(
             [
                 "  %is_null = icmp eq i8* %ptr, null",
@@ -712,17 +730,20 @@ impl<'a> Generator<'a> {
                 "read:",
                 "  %header = getelementptr inbounds i8, i8* %ptr, i64 -16",
                 "  %slot = bitcast i8* %header to i64*",
-                "  %count = load i64, i64* %slot",
+                "  %count = load atomic i64, i64* %slot unordered, align 8",
                 "  %is_one = icmp eq i64 %count, 1",
                 &format!("  br i1 {is_last}, label %call, label %other"),
-                // The count of static data is negative and never changes.
                 "other:",
-                "  %is_static = icmp slt i64 %count, 0",
-                "  br i1 %is_static, label %return, label %change",
+                "  %is_plain = icmp sgt i64 %count, 0",
+                "  br i1 %is_plain, label %change, label %special",
                 "change:",
                 &format!("  %next = add i64 %count, {step}"),
-                "  store i64 %next, i64* %slot",
+                "  store atomic i64 %next, i64* %slot unordered, align 8",
                 "  br label %return",
+                // The count of static data never changes.
+                "special:",
+                "  %is_static = icmp eq i64 %count, -1",
+                "  br i1 %is_static, label %return, label %call",
                 "call:",
                 &format!("  {call}"),
                 "  br label %return",
@@ -732,8 +753,8 @@ impl<'a> Generator<'a> {
         );
     }
 
-    /// The function that retains, releases or deep-copies a value of `ty`,
-    /// generated on first use.
+    /// The function that does `kind` for a value of `ty`, generated on first
+    /// use.
     pub(super) fn memory_glue(&mut self, kind: GlueKind, ty: &LType) -> String {
         let key = (kind, format!("{ty:?}"));
         if let Some(name) = self.memory_glue_fns.get(&key) {
@@ -744,7 +765,8 @@ impl<'a> Generator<'a> {
         let lines = match kind {
             GlueKind::Retain => self.retain_glue_body(ty, &name),
             GlueKind::Release => self.release_glue_body(ty, &name),
-            GlueKind::Clone => self.clone_glue_body(ty, &name),
+            GlueKind::Share => self.share_glue_body(ty, &name),
+            GlueKind::HandOver => self.hand_over_glue_body(ty, &name),
             GlueKind::Hold => self.hold_glue_body(ty, &name),
         };
         self.deferred_fn_defs.push(lines);
@@ -1247,10 +1269,9 @@ impl<'a> Generator<'a> {
         changed
     }
 
-    /// Prepares the value at `ptr` for a copy that goes to another thread: the
-    /// two then run each `drop` once between them. Only the flags that the value
-    /// stores directly change, because the parts behind a block are copied by
-    /// routines of their own. The flags of the variants that an enum does not
+    /// Prepares the value at `ptr` for a second owner: the two then run each
+    /// `drop` once between them. Only the flags that the value
+    /// stores directly change, because both have the same parts behind a block. The flags of the variants that an enum does not
     /// have at the moment are zero.
     fn push_share_drop_flags(&mut self, ty: &LType, ptr: &str, lines: &mut Vec<String>) {
         if !self.type_has_drop_flag(ty) {
@@ -1364,7 +1385,8 @@ impl<'a> Generator<'a> {
                 lines.push("}".to_string());
                 self.deferred_fn_defs.push(lines);
             }
-            self.define_slot_clone(&name, ty);
+            let share = self.share_op(&name, ty);
+            let hand_over = self.hand_over_op(ty);
             let hold = if self.type_has_self_holder(ty) {
                 let mut lines = vec![
                     format!("define internal void @{name}.hold(i8* %slot) {{"),
@@ -1381,38 +1403,11 @@ impl<'a> Generator<'a> {
             };
             let ordered = self.release_order_is_visible(ty);
             self.globals.push(format!(
-                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone, void (i8*)* {hold}, i64 {ordered} }}"
+                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, void (i8*)* {hold}, i64 {ordered} }}"
             ));
             name
         };
         format!("bitcast ({ELEM_OPS_TYPE}* @{name} to i8*)")
-    }
-
-    /// `define void @<name>.clone(i8* %dst, i8* %src)`: puts a deep copy of the
-    /// value of type `ty` in `%src` into `%dst`.
-    fn define_slot_clone(&mut self, name: &str, ty: &LType) {
-        let llvm_ty = llvm_slot_type(ty);
-        let mut lines = vec![
-            format!("define internal void @{name}.clone(i8* %dst, i8* %src) {{"),
-            "entry:".to_string(),
-            format!("  %from = bitcast i8* %src to {llvm_ty}*"),
-            format!("  %to = bitcast i8* %dst to {llvm_ty}*"),
-        ];
-        self.push_share_drop_flags(ty, "%from", &mut lines);
-        lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %from"));
-        let copy = if self.type_has_shared(ty) {
-            let clone = self.memory_glue(GlueKind::Clone, ty);
-            lines.push(format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"));
-            "%copy"
-        } else {
-            "%v"
-        };
-        lines.extend([
-            format!("  store {llvm_ty} {copy}, {llvm_ty}* %to"),
-            "  ret void".to_string(),
-            "}".to_string(),
-        ]);
-        self.deferred_fn_defs.push(lines);
     }
 
     /// Whether the program can see when a value of `ty` is released, as 0 or 1:
@@ -1448,10 +1443,15 @@ impl<'a> Generator<'a> {
             } else {
                 "null".to_string()
             };
-            self.define_slot_clone(&name, ty);
+            let share = if shared {
+                self.share_op(&name, ty)
+            } else {
+                "null".to_string()
+            };
+            let hand_over = self.hand_over_op(ty);
             let ordered = self.release_order_is_visible(ty);
             self.globals.push(format!(
-                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, void (i8*, i8*)* @{name}.clone, i64 {}, i64 {ordered} }}",
+                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, void (i8*, i8*)* {share}, void (i8*, i64)* {hand_over}, i64 {}, i64 {ordered} }}",
                 llvm_size_of(&llvm_ty)
             ));
             name
@@ -1459,47 +1459,386 @@ impl<'a> Generator<'a> {
         format!("bitcast ({BOX_OPS_TYPE}* @{name} to i8*)")
     }
 
-    /// An owned copy of `value` that shares no block with it, for another
-    /// thread.
-    pub(super) fn emit_deep_copy(&mut self, value: &Value, fctx: &mut FnCtx) -> Value {
-        if !self.type_has_shared(&value.ty) {
-            return value.clone();
-        }
-        let copy = if self.type_has_drop_flag(&value.ty) {
-            // Change the drop flags in the value itself, not in a copy of it.
-            let value = self.own_operand(value.clone(), fctx);
-            let llvm_ty = llvm_type(&value.ty);
-            let slot = self.alloc_entry_slot(&value.ty, fctx);
-            fctx.lines.push(format!(
-                "  store {llvm_ty} {}, {llvm_ty}* {slot}",
-                coerce_repr(&value, &value.ty)
-            ));
-            let mut lines = Vec::new();
-            self.push_share_drop_flags(&value.ty, &slot, &mut lines);
-            fctx.lines.extend(lines);
-            let source = self.take_slot(&slot, &value.ty, fctx);
-            let source = self.temp_value(source, fctx);
-            self.emit_owned_deep_copy(&source, fctx)
-        } else {
-            self.emit_owned_deep_copy(value, fctx)
-        };
-        self.temp_value(copy, fctx)
+    /// `void @<record>.share(i8* dst, i8* src)`: the second owner of a value.
+    fn share_op(&mut self, record: &str, ty: &LType) -> String {
+        let llvm_ty = llvm_slot_type(ty);
+        let mut lines = vec![
+            format!("define internal void @{record}.share(i8* %dst, i8* %src) {{"),
+            "entry:".to_string(),
+            format!("  %from = bitcast i8* %src to {llvm_ty}*"),
+            format!("  %to = bitcast i8* %dst to {llvm_ty}*"),
+        ];
+        self.push_share_drop_flags(ty, "%from", &mut lines);
+        lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %from"));
+        let copy = self.push_share(ty, "%v", &mut lines);
+        lines.extend([
+            format!("  store {llvm_ty} {copy}, {llvm_ty}* %to"),
+            "  ret void".to_string(),
+            "}".to_string(),
+        ]);
+        self.deferred_fn_defs.push(lines);
+        format!("@{record}.share")
     }
 
-    /// Like `emit_deep_copy` for a type with shared parts, but the caller owns
-    /// the copy.
-    pub(super) fn emit_owned_deep_copy(&mut self, value: &Value, fctx: &mut FnCtx) -> Value {
-        let glue = self.memory_glue(GlueKind::Clone, &value.ty);
-        let llvm_ty = llvm_type(&value.ty);
-        let copy = self.new_temp();
-        fctx.lines.push(format!(
-            "  {copy} = call {llvm_ty} @{glue}({llvm_ty} {})",
-            coerce_repr(value, &value.ty)
-        ));
-        Value {
-            ty: value.ty.clone(),
-            repr: Some(copy),
+    /// The function that hands over a value in its slot; `null` when there is
+    /// nothing to do for `ty`.
+    fn hand_over_op(&mut self, ty: &LType) -> String {
+        if !self.type_has_blocks(ty) {
+            return "null".to_string();
         }
+        if *ty == LType::String {
+            self.declare_runtime("declare void @aic_rt_string_hand_over(i8*, i64)");
+            return "@aic_rt_string_hand_over".to_string();
+        }
+        if is_box_type(ty) {
+            self.declare_runtime("declare void @aic_rt_box_hand_over(i8*, i64)");
+            return "@aic_rt_box_hand_over".to_string();
+        }
+        format!("@{}", self.memory_glue(GlueKind::HandOver, ty))
+    }
+
+    /// Whether a value of `ty` holds a counted block, a map or the frame of a
+    /// future. Other handles and drop flags go to another thread as they are.
+    fn type_has_blocks(&self, ty: &LType) -> bool {
+        match ty {
+            LType::String | LType::Fn(_) | LType::DynTrait(_) | LType::Async(_) => true,
+            LType::Struct(_) if is_vec_type(ty) || is_box_type(ty) => true,
+            LType::Struct(_) if handle_leaf(ty).is_some() => is_map_handle(ty),
+            LType::Struct(layout) => layout
+                .fields
+                .iter()
+                .any(|field| self.type_has_blocks(&field.ty)),
+            LType::Enum(layout) => layout
+                .variants
+                .iter()
+                .filter_map(|variant| variant.payload.as_ref())
+                .any(|payload| self.type_has_blocks(payload)),
+            _ => false,
+        }
+    }
+
+    /// `define void @hand_over(i8* %slot, i64 %mode)`.
+    fn hand_over_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
+        let llvm_ty = llvm_type(ty);
+        let mut lines = vec![
+            format!("define internal void @{name}(i8* %slot, i64 %mode) {{"),
+            "entry:".to_string(),
+        ];
+        match ty {
+            LType::Struct(layout) if !is_vec_type(ty) && handle_leaf(ty).is_none() => {
+                lines.push(format!("  %typed = bitcast i8* %slot to {llvm_ty}*"));
+                for (index, field) in layout.fields.iter().enumerate() {
+                    self.push_part_hand_over(&llvm_ty, &field.ty, index, &mut lines);
+                }
+            }
+            LType::Enum(layout) => {
+                let payloads: Vec<(usize, LType)> = self
+                    .shared_payloads(layout)
+                    .into_iter()
+                    .filter(|(_, payload)| self.type_has_blocks(payload))
+                    .collect();
+                lines.push(format!("  %typed = bitcast i8* %slot to {llvm_ty}*"));
+                lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"));
+                self.push_tag_switch(&llvm_ty, &payloads, &mut lines);
+                for (index, payload) in &payloads {
+                    lines.push(format!("variant_{index}:"));
+                    self.push_part_hand_over(&llvm_ty, payload, index + 1, &mut lines);
+                    lines.push("  br label %done".to_string());
+                }
+                lines.push("done:".to_string());
+            }
+            _ => self.push_hand_over(ty, "%slot", "%mode", &mut lines),
+        }
+        lines.push("  ret void".to_string());
+        lines.push("}".to_string());
+        lines
+    }
+
+    fn push_part_hand_over(
+        &mut self,
+        llvm_ty: &str,
+        part_ty: &LType,
+        index: usize,
+        lines: &mut Vec<String>,
+    ) {
+        if !self.type_has_blocks(part_ty) {
+            return;
+        }
+        let part = self.new_temp();
+        let raw = self.new_temp();
+        lines.push(format!(
+            "  {part} = getelementptr inbounds {llvm_ty}, {llvm_ty}* %typed, i32 0, i32 {index}"
+        ));
+        lines.push(format!(
+            "  {raw} = bitcast {}* {part} to i8*",
+            llvm_type(part_ty)
+        ));
+        self.push_hand_over(part_ty, &raw, "%mode", lines);
+    }
+
+    /// Hands over the value of `ty` in the slot at `slot` (an `i8*`).
+    pub(super) fn push_hand_over(
+        &mut self,
+        ty: &LType,
+        slot: &str,
+        mode: &str,
+        lines: &mut Vec<String>,
+    ) {
+        if !self.type_has_blocks(ty) {
+            return;
+        }
+        match ty {
+            LType::String => {
+                self.declare_runtime("declare void @aic_rt_string_hand_over(i8*, i64)");
+                lines.push(format!(
+                    "  call void @aic_rt_string_hand_over(i8* {slot}, i64 {mode})"
+                ));
+            }
+            LType::Struct(_) if is_box_type(ty) => {
+                self.declare_runtime("declare void @aic_rt_box_hand_over(i8*, i64)");
+                lines.push(format!(
+                    "  call void @aic_rt_box_hand_over(i8* {slot}, i64 {mode})"
+                ));
+            }
+            LType::Fn(_) | LType::DynTrait(_) => {
+                self.declare_runtime("declare void @aic_rt_box_hand_over(i8*, i64)");
+                let index = if matches!(ty, LType::Fn(_)) {
+                    FN_VALUE_ENV_INDEX
+                } else {
+                    DYN_VALUE_DATA_INDEX
+                };
+                let block = self.push_pointer_field(slot, index, lines);
+                lines.push(format!(
+                    "  call void @aic_rt_box_hand_over(i8* {block}, i64 {mode})"
+                ));
+            }
+            LType::Async(_) => {
+                self.declare_runtime("declare void @aic_rt_async_hand_over(i8*)");
+                let at = self.push_pointer_field(slot, 0, lines);
+                let typed = self.new_temp();
+                let frame = self.new_temp();
+                lines.push(format!("  {typed} = bitcast i8* {at} to i8**"));
+                lines.push(format!("  {frame} = load i8*, i8** {typed}"));
+                lines.push(format!("  call void @aic_rt_async_hand_over(i8* {frame})"));
+            }
+            LType::Struct(layout) if is_vec_type(ty) => {
+                self.declare_runtime("declare void @aic_rt_vec_hand_over(i8*, i64, i8*, i64)");
+                let (size, ops) = self.vec_elem_size_and_ops(&layout.repr);
+                lines.push(format!(
+                    "  call void @aic_rt_vec_hand_over(i8* {slot}, i64 {size}, i8* {ops}, i64 {mode})"
+                ));
+            }
+            LType::Struct(_) if is_map_handle(ty) => {
+                let llvm_ty = llvm_type(ty);
+                let (index, _) = handle_leaf(ty).expect("a handle type");
+                let [typed, field, handle] = [(); 3].map(|()| self.new_temp());
+                lines.extend([
+                    format!("  {typed} = bitcast i8* {slot} to {llvm_ty}*"),
+                    format!(
+                        "  {field} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {typed}, i32 0, i32 {index}"
+                    ),
+                    format!("  {handle} = load i64, i64* {field}"),
+                ]);
+                let id = self.push_handle_id(&handle, lines);
+                lines.push(format!("  call void @aic_rt_map_expose(i64 {id})"));
+            }
+            _ => {
+                let glue = self.memory_glue(GlueKind::HandOver, ty);
+                lines.push(format!("  call void @{glue}(i8* {slot}, i64 {mode})"));
+            }
+        }
+    }
+
+    /// The address of the pointer at `index` in a value that is made of
+    /// pointers, as an `i8*`.
+    fn push_pointer_field(&mut self, slot: &str, index: usize, lines: &mut Vec<String>) -> String {
+        let pointers = self.new_temp();
+        let field = self.new_temp();
+        let raw = self.new_temp();
+        lines.push(format!("  {pointers} = bitcast i8* {slot} to i8**"));
+        lines.push(format!(
+            "  {field} = getelementptr inbounds i8*, i8** {pointers}, i64 {index}"
+        ));
+        lines.push(format!("  {raw} = bitcast i8** {field} to i8*"));
+        raw
+    }
+
+    /// The record of the routines for the frame of an `async` function: the
+    /// frame hands over what it holds when its future leaves the thread. `null`
+    /// for a frame without blocks. Its end is up to the drop function, and
+    /// there is never a second frame.
+    pub(super) fn async_frame_ops(
+        &mut self,
+        suffix: usize,
+        sig: &FnSig,
+        plan: &AsyncFramePlan,
+        poll: &AsyncPollCtx,
+    ) -> String {
+        let frame_llvm = &plan.frame_llvm;
+        let params = sig.params.iter().zip(&plan.param_indices);
+        let locals = plan.local_indices.iter().filter_map(|(symbol, index)| {
+            let ty = plan.local_types.get(symbol)?;
+            Some((ty, index))
+        });
+        // A name that borrows points to a block of another slot.
+        let spills = poll
+            .spill_types
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !poll.borrowed_spills.contains(index));
+        let mut parts: Vec<(LType, String)> = params
+            .chain(locals)
+            .map(|(ty, index)| (ty.clone(), format!("i32 0, i32 {index}")))
+            .collect();
+        parts.extend(spills.map(|(index, ty)| {
+            let path = format!("i32 0, i32 {}, i32 {index}", plan.spill_index);
+            (ty.clone(), path)
+        }));
+        parts.retain(|(ty, _)| self.type_has_blocks(ty));
+
+        let future = LType::Async(Box::new(LType::Unit));
+        let mut lines = Vec::new();
+        let awaited: Vec<i32> = poll
+            .pending_states
+            .iter()
+            .filter(|state| state.kind == AsyncPendingKind::Future)
+            .map(|state| state.state_id)
+            .collect();
+        if !awaited.is_empty() {
+            let state = self.new_temp();
+            let state_ptr = self.new_temp();
+            lines.push(format!(
+                "  {state_ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {}",
+                plan.state_index
+            ));
+            lines.push(format!("  {state} = load i32, i32* {state_ptr}"));
+            lines.push(format!("  switch i32 {state}, label %own ["));
+            for id in awaited {
+                lines.push(format!("    i32 {id}, label %awaits"));
+            }
+            lines.push("  ]".to_string());
+            lines.push("awaits:".to_string());
+            let path = format!("i32 0, i32 {}", plan.await_storage_index);
+            let storage = llvm_type(&self.async_await_storage_ty());
+            self.push_frame_part_hand_over(frame_llvm, &path, &future, &storage, &mut lines);
+            lines.push("  br label %own".to_string());
+            lines.push("own:".to_string());
+        }
+        for (ty, path) in parts {
+            self.push_frame_part_hand_over(frame_llvm, &path, &ty, &llvm_type(&ty), &mut lines);
+        }
+        self.frame_ops_record(&format!("__aic_async_ops_{suffix}"), frame_llvm, lines)
+    }
+
+    /// Like `async_frame_ops` for the frame `{ i1 consumed, T }` of a future
+    /// that is ready from the start.
+    pub(super) fn async_ready_frame_ops(
+        &mut self,
+        suffix: usize,
+        inner_ty: &LType,
+        frame_llvm: &str,
+    ) -> String {
+        let mut lines = Vec::new();
+        if self.type_has_blocks(inner_ty) {
+            lines.extend([
+                format!(
+                    "  %consumed_ptr = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 0"
+                ),
+                "  %consumed = load i1, i1* %consumed_ptr".to_string(),
+                "  br i1 %consumed, label %done, label %own".to_string(),
+                "own:".to_string(),
+            ]);
+            let inner_llvm = llvm_type(inner_ty);
+            self.push_frame_part_hand_over(
+                frame_llvm,
+                "i32 0, i32 1",
+                inner_ty,
+                &inner_llvm,
+                &mut lines,
+            );
+            lines.push("  br label %done".to_string());
+            lines.push("done:".to_string());
+        }
+        self.frame_ops_record(
+            &format!("__aic_async_ready_ops_{suffix}"),
+            frame_llvm,
+            lines,
+        )
+    }
+
+    /// Hands over the value of `ty` that the frame stores at `path`, where its
+    /// slot has the LLVM type `slot_llvm`.
+    fn push_frame_part_hand_over(
+        &mut self,
+        frame_llvm: &str,
+        path: &str,
+        ty: &LType,
+        slot_llvm: &str,
+        lines: &mut Vec<String>,
+    ) {
+        let part = self.new_temp();
+        let raw = self.new_temp();
+        lines.push(format!(
+            "  {part} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, {path}"
+        ));
+        lines.push(format!("  {raw} = bitcast {slot_llvm}* {part} to i8*"));
+        self.push_hand_over(ty, &raw, "%mode", lines);
+    }
+
+    /// The `AicRtBoxOps` record of a frame, with `body` as its `hand_over`.
+    fn frame_ops_record(&mut self, name: &str, frame_llvm: &str, body: Vec<String>) -> String {
+        if body.is_empty() {
+            return "null".to_string();
+        }
+        let mut lines = vec![
+            format!("define internal void @{name}.hand_over(i8* %raw, i64 %mode) {{"),
+            "entry:".to_string(),
+            format!("  %frame = bitcast i8* %raw to {frame_llvm}*"),
+        ];
+        lines.extend(body);
+        lines.extend(["  ret void".to_string(), "}".to_string()]);
+        self.deferred_fn_defs.push(lines);
+        self.globals.push(format!(
+            "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* null, void (i8*, i8*)* null, void (i8*, i64)* @{name}.hand_over, i64 0, i64 0 }}"
+        ));
+        format!("bitcast ({BOX_OPS_TYPE}* @{name} to i8*)")
+    }
+
+    /// A second owner of `repr`: it has references of its own to the blocks, and
+    /// owns the handles together with the value. The last one to go closes them.
+    /// Drop flags are copied as they are, see `push_share_drop_flags`.
+    fn push_share(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
+        if !self.type_has_alias(ty) {
+            return self.push_retain(ty, repr, lines);
+        }
+        let glue = self.memory_glue(GlueKind::Share, ty);
+        let llvm_ty = llvm_type(ty);
+        let copy = self.new_temp();
+        lines.push(format!(
+            "  {copy} = call {llvm_ty} @{glue}({llvm_ty} {repr})"
+        ));
+        copy
+    }
+
+    /// Moves `value` into a slot, for a runtime function that takes it over.
+    /// Returns the slot, the size of the value and the record of its routines.
+    pub(super) fn emit_value_for_runtime(
+        &mut self,
+        value: &Value,
+        fctx: &mut FnCtx,
+    ) -> (String, String, String) {
+        let value = self.own_operand(value.clone(), fctx);
+        let ops = self.box_ops_operand(&value.ty);
+        let llvm_ty = llvm_slot_type(&value.ty);
+        let slot = self.alloc_entry_slot(&value.ty, fctx);
+        let raw = self.new_temp();
+        fctx.lines.push(format!(
+            "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+            slot_repr(&value, &value.ty)
+        ));
+        fctx.lines
+            .push(format!("  {raw} = bitcast {llvm_ty}* {slot} to i8*"));
+        (raw, llvm_size_of(&llvm_ty), ops)
     }
 
     /// Allocates a counted block that owns `value` and returns its `i8*`.
@@ -1537,11 +1876,9 @@ impl<'a> Generator<'a> {
         raw
     }
 
-    /// `define T @clone(T %v)`: a copy of the value that shares no storage
-    /// with it, for a value that moves to another thread. The copy and the
-    /// value own its handles together: the last one to go closes them. Drop
-    /// flags are copied as they are, see `push_share_drop_flags`.
-    fn clone_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
+    /// `define T @share(T %v)`, for a type whose copies would have aliases of
+    /// its handles (see `type_has_alias`). See `push_share`.
+    fn share_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
         let llvm_ty = llvm_type(ty);
         let mut lines = vec![
             format!("define internal {llvm_ty} @{name}({llvm_ty} %v) {{"),
@@ -1549,58 +1886,6 @@ impl<'a> Generator<'a> {
         ];
         let mut current = "%v".to_string();
         match ty {
-            LType::String => {
-                self.declare_runtime("declare i8* @aic_rt_string_clone(i8*, i64)");
-                let ptr = self.new_temp();
-                let len = self.new_temp();
-                let copy = self.new_temp();
-                let with_ptr = self.new_temp();
-                let with_cap = self.new_temp();
-                lines.push(format!("  {ptr} = extractvalue {llvm_ty} %v, 0"));
-                lines.push(format!("  {len} = extractvalue {llvm_ty} %v, 1"));
-                lines.push(format!(
-                    "  {copy} = call i8* @aic_rt_string_clone(i8* {ptr}, i64 {len})"
-                ));
-                lines.push(format!(
-                    "  {with_ptr} = insertvalue {llvm_ty} %v, i8* {copy}, 0"
-                ));
-                lines.push(format!(
-                    "  {with_cap} = insertvalue {llvm_ty} {with_ptr}, i64 {len}, 2"
-                ));
-                current = with_cap;
-            }
-            LType::Fn(_) | LType::DynTrait(_) => {
-                self.declare_runtime("declare i8* @aic_rt_box_clone(i8*)");
-                let index = if matches!(ty, LType::Fn(_)) {
-                    FN_VALUE_ENV_INDEX
-                } else {
-                    DYN_VALUE_DATA_INDEX
-                };
-                let ptr = self.new_temp();
-                let copy = self.new_temp();
-                let next = self.new_temp();
-                lines.push(format!("  {ptr} = extractvalue {llvm_ty} %v, {index}"));
-                lines.push(format!("  {copy} = call i8* @aic_rt_box_clone(i8* {ptr})"));
-                lines.push(format!(
-                    "  {next} = insertvalue {llvm_ty} %v, i8* {copy}, {index}"
-                ));
-                current = next;
-            }
-            LType::Struct(_) if is_box_type(ty) => {
-                self.declare_runtime("declare i8* @aic_rt_box_clone(i8*)");
-                let block = self.push_block_pointer(ty, "%v", &mut lines);
-                let ptr = block.expect("a box is a reference to a block");
-                let [copy, address, next] = [(); 3].map(|()| self.new_temp());
-                lines.extend([
-                    format!("  {copy} = call i8* @aic_rt_box_clone(i8* {ptr})"),
-                    format!("  {address} = ptrtoint i8* {copy} to i64"),
-                    format!("  {next} = insertvalue {llvm_ty} %v, i64 {address}, 0"),
-                ]);
-                current = next;
-            }
-            LType::Struct(layout) if is_vec_type(ty) => {
-                current = self.push_vec_clone(&layout.repr, &llvm_ty, &mut lines);
-            }
             LType::Async(_) => {
                 self.declare_runtime("declare void @aic_rt_async_share(i8*, i8*)");
                 let frame = self.new_temp();
@@ -1618,10 +1903,6 @@ impl<'a> Generator<'a> {
                 self.declare_runtime("declare void @aic_rt_handle_share(i64, i64 (i64)*)");
                 let handle = self.new_temp();
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
-                if close_fn == MAP_CLOSE {
-                    let id = self.push_handle_id(&handle, &mut lines);
-                    lines.push(format!("  call void @aic_rt_map_expose(i64 {id})"));
-                }
                 let share = format!(
                     "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
                 );
@@ -1629,10 +1910,8 @@ impl<'a> Generator<'a> {
             }
             LType::Struct(layout) => {
                 for (index, field) in layout.fields.iter().enumerate() {
-                    if self.type_has_shared(&field.ty) {
-                        current =
-                            self.push_part_clone(&llvm_ty, &field.ty, index, &current, &mut lines);
-                    }
+                    current =
+                        self.push_part_share(&llvm_ty, &field.ty, index, &current, &mut lines);
                 }
             }
             LType::Enum(layout) => {
@@ -1641,7 +1920,7 @@ impl<'a> Generator<'a> {
                 for (index, payload) in &shared {
                     lines.push(format!("variant_{index}:"));
                     let copied =
-                        self.push_part_clone(&llvm_ty, payload, index + 1, &current, &mut lines);
+                        self.push_part_share(&llvm_ty, payload, index + 1, &current, &mut lines);
                     lines.push(format!("  ret {llvm_ty} {copied}"));
                 }
                 lines.push("done:".to_string());
@@ -1653,7 +1932,7 @@ impl<'a> Generator<'a> {
         lines
     }
 
-    fn push_part_clone(
+    fn push_part_share(
         &mut self,
         llvm_ty: &str,
         part_ty: &LType,
@@ -1661,38 +1940,35 @@ impl<'a> Generator<'a> {
         current: &str,
         lines: &mut Vec<String>,
     ) -> String {
-        let glue = self.memory_glue(GlueKind::Clone, part_ty);
-        let part_llvm = llvm_type(part_ty);
+        if !self.type_has_shared(part_ty) {
+            return current.to_string();
+        }
         let part = self.new_temp();
-        let copy = self.new_temp();
-        let next = self.new_temp();
         lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
+        let copy = self.push_share(part_ty, &part, lines);
+        if copy == part {
+            return current.to_string();
+        }
+        let next = self.new_temp();
         lines.push(format!(
-            "  {copy} = call {part_llvm} @{glue}({part_llvm} {part})"
-        ));
-        lines.push(format!(
-            "  {next} = insertvalue {llvm_ty} {current}, {part_llvm} {copy}, {index}"
+            "  {next} = insertvalue {llvm_ty} {current}, {} {copy}, {index}",
+            llvm_type(part_ty)
         ));
         next
     }
 
-    fn push_vec_clone(&mut self, repr: &str, llvm_ty: &str, lines: &mut Vec<String>) -> String {
-        self.push_vec_clone_with(repr, llvm_ty, None, lines)
-    }
-
-    /// Clones the items with `ops` instead of making a deep copy of them.
+    /// A new `Vec` with the items of `%v`, each copied with `ops`.
     pub(super) fn push_vec_clone_with(
         &mut self,
         repr: &str,
         llvm_ty: &str,
-        ops: Option<String>,
+        ops: &str,
         lines: &mut Vec<String>,
     ) -> String {
         self.declare_runtime(
-            "declare void @aic_rt_vec_clone(i8*, i64, i64, i64, i8*, i8**, i64*, i64*)",
+            "declare void @aic_rt_vec_clone(i8*, i64, i64, i8*, i8**, i64*, i64*)",
         );
-        let (size, deep_ops) = self.vec_elem_size_and_ops(repr);
-        let ops = ops.unwrap_or(deep_ops);
+        let (size, _) = self.vec_elem_size_and_ops(repr);
         lines.extend(
             [
                 "  %ptr_slot = alloca i8*".to_string(),
@@ -1701,9 +1977,8 @@ impl<'a> Generator<'a> {
                 format!("  %raw = extractvalue {llvm_ty} %v, 0"),
                 "  %ptr = inttoptr i64 %raw to i8*".to_string(),
                 format!("  %len = extractvalue {llvm_ty} %v, 1"),
-                format!("  %cap = extractvalue {llvm_ty} %v, 2"),
                 format!(
-                    "  call void @aic_rt_vec_clone(i8* %ptr, i64 %len, i64 %cap, i64 {size}, i8* {ops}, i8** %ptr_slot, i64* %len_slot, i64* %cap_slot)"
+                    "  call void @aic_rt_vec_clone(i8* %ptr, i64 %len, i64 {size}, i8* {ops}, i8** %ptr_slot, i64* %len_slot, i64* %cap_slot)"
                 ),
                 "  %new_ptr = load i8*, i8** %ptr_slot".to_string(),
                 "  %new_raw = ptrtoint i8* %new_ptr to i64".to_string(),
@@ -2144,9 +2419,9 @@ impl<'a> Generator<'a> {
             llvm_type(&value.ty),
             coerce_repr(value, &value.ty)
         ));
-        if let Some((_, close_fn)) = handle_leaf(&value.ty).filter(|(field, _)| *field == index) {
+        if handle_leaf(&value.ty).is_some_and(|(handle, _)| handle == index) {
             repr = self.emit_handle_id(&repr, fctx);
-            if close_fn == MAP_CLOSE {
+            if is_map_handle(&value.ty) {
                 // The program can give the number to another thread.
                 fctx.lines
                     .push(format!("  call void @aic_rt_map_expose(i64 {repr})"));

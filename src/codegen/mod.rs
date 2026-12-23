@@ -365,7 +365,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     },
     IntrinsicBindingExpectation {
         intrinsic: "aic_conc_payload_store_value_intrinsic",
-        runtime_symbol: "aic_rt_conc_payload_store",
+        runtime_symbol: "aic_rt_conc_payload_store_value",
         signatures: &[IntrinsicSignatureShape {
             params: &["T"],
             ret: "Result[Int, ConcurrencyError]",
@@ -381,7 +381,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     },
     IntrinsicBindingExpectation {
         intrinsic: "aic_conc_payload_take_value_intrinsic",
-        runtime_symbol: "aic_rt_conc_payload_take",
+        runtime_symbol: "aic_rt_conc_payload_take_value",
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Option[T]"],
             ret: "Result[T, ConcurrencyError]",
@@ -421,7 +421,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     },
     IntrinsicBindingExpectation {
         intrinsic: "aic_conc_arc_new_value_intrinsic",
-        runtime_symbol: "aic_rt_conc_arc_new",
+        runtime_symbol: "aic_rt_conc_arc_new_value",
         signatures: &[IntrinsicSignatureShape {
             params: &["T"],
             ret: "Result[Int, ConcurrencyError]",
@@ -429,7 +429,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     },
     IntrinsicBindingExpectation {
         intrinsic: "aic_conc_arc_get_value_intrinsic",
-        runtime_symbol: "aic_rt_conc_arc_get",
+        runtime_symbol: "aic_rt_conc_arc_get_value",
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Option[T]"],
             ret: "Result[T, ConcurrencyError]",
@@ -3001,8 +3001,9 @@ finish:
 /// no other use of the runtime, with a weak definition of each. The block
 /// layout is the one of `AicRtBlock` in `runtime/part01.c`: a 16-byte header
 /// before the data, with the reference count first (negative for static data)
-/// and the routines of a type-erased block second.
-const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 16] = [
+/// and the routines of a type-erased block second. No block has a count for
+/// several threads here, because only the runtime starts threads.
+const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 17] = [
     (
         "void @aic_rt_retain(",
         r#"define weak void @aic_rt_retain(i8* %ptr) {
@@ -3248,13 +3249,19 @@ failed:
 "#,
     ),
     (
-        // Only a value for another thread is copied, and starting a thread
-        // takes the runtime.
-        "i8* @aic_rt_box_clone(",
-        r#"define weak i8* @aic_rt_box_clone(i8* %ptr) {
+        // Only the runtime starts threads, so nobody calls this.
+        "void @aic_rt_string_hand_over(",
+        r#"define weak void @aic_rt_string_hand_over(i8* %slot, i64 %mode) {
 entry:
-  call void @aic_rt_retain(i8* %ptr)
-  ret i8* %ptr
+  ret void
+}
+"#,
+    ),
+    (
+        "void @aic_rt_box_hand_over(",
+        r#"define weak void @aic_rt_box_hand_over(i8* %slot, i64 %mode) {
+entry:
+  ret void
 }
 "#,
     ),
@@ -3407,18 +3414,21 @@ const LIBRARY_EQ_STATE: &str =
 /// the AICore runtime. A linked runtime replaces them (see
 /// `add_library_panic_fallback`).
 fn add_library_memory_fallback(llvm_ir: &str) -> String {
-    let calls = |signature: &str| {
-        let call = format!("call {signature}");
-        llvm_ir.contains(&call)
+    let uses = |signature: &str| {
+        // The records of the routines of a type refer to these two.
+        let word = if signature.contains("_hand_over(") {
+            "declare"
+        } else {
+            "call"
+        };
+        llvm_ir.contains(&format!("{word} {signature}"))
     };
     let mut needed: Vec<bool> = LIBRARY_MEMORY_FALLBACKS
         .iter()
-        .map(|(signature, _)| calls(signature))
+        .map(|(signature, _)| uses(signature))
         .collect();
-    // A copy, a box and a comparison that waits allocate, and a second owner
-    // counts.
-    needed[2] |= needed[3] || needed[9] || needed[13];
-    needed[0] |= needed[10];
+    // A copy, a box and a comparison that waits allocate.
+    needed[2] |= needed[3] || needed[9] || needed[14];
     if !needed.contains(&true) {
         return llvm_ir.to_string();
     }
@@ -3446,7 +3456,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         (
             "free",
             "declare void @free(i8*)\n",
-            needed[1] || needed[4] || needed[13],
+            needed[1] || needed[4] || needed[14],
         ),
     ] {
         let declared = llvm_ir.lines().any(|line| {
@@ -3459,7 +3469,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
     if needed[4] || needed[6..9].contains(&true) {
         out.push_str(LIBRARY_RELEASE_STATE);
     }
-    if needed[13..].contains(&true) {
+    if needed[14..].contains(&true) {
         out.push_str(LIBRARY_EQ_STATE);
     }
     for ((_, definition), needed) in LIBRARY_MEMORY_FALLBACKS.iter().zip(&needed) {
@@ -4276,7 +4286,7 @@ struct Generator<'a> {
     /// Declarations of LLVM intrinsics used by the module (for example
     /// `llvm.fptosi.sat.i8.f64`), emitted once in the header.
     llvm_intrinsic_decls: BTreeSet<String>,
-    async_ready_helpers: BTreeMap<String, (String, String)>,
+    async_ready_helpers: BTreeMap<String, (String, String, String)>,
     fn_value_adapters: BTreeMap<String, String>,
     function_modules_by_symbol: BTreeMap<ir::SymbolId, String>,
     recursive_call_targets: BTreeMap<String, BTreeSet<String>>,

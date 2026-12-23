@@ -3711,20 +3711,29 @@ typedef struct {
     int64_t parent;
 } AicConcScopeSlot;
 
-/* `ptr` is a counted block. For a channel value it is a box (see
- * aic_rt_box_alloc) that owns a deep copy of the value; for the text of a mutex
- * or a byte channel it holds the bytes. aic_rt_box_release frees both. */
+/* A value of a program that a table owns. It lies in `bytes`, so that storing it
+ * allocates nothing, or in `box` when it is too large for that. `ops` is NULL
+ * for a value without counted blocks and handles, and for `()`, whose size is
+ * 0. */
+#define AIC_RT_CONC_VALUE_BYTES 64
+
+typedef struct {
+    const AicRtBoxOps* ops;
+    void* box;
+    int64_t size;
+    _Alignas(16) unsigned char bytes[AIC_RT_CONC_VALUE_BYTES];
+} AicConcValue;
+
+/* The message of a channel, or what a mutex or a reader-writer lock protects. */
 typedef struct {
     AicSlotHeader header;
-    char* ptr;
-    int64_t len;
+    AicConcValue value;
 } AicConcPayloadSlot;
 
 typedef struct {
     AicSlotHeader header;
     int64_t ref_count;
-    char* payload_ptr;
-    int64_t payload_len;
+    AicConcValue value;
 } AicConcArcSlot;
 
 typedef struct {
@@ -4150,47 +4159,109 @@ static int64_t aic_rt_conc_tl_set_current(
     return 0;
 }
 
-/* Every thread runs its own deep copy of the initializer, so that the counts
- * of what it captured are never shared between threads. */
+/* All threads run the same initializer: what it captured has shared counts. */
 static int64_t aic_rt_conc_tl_init_current(AicConcThreadLocalSlot* slot) {
     if (slot == NULL || slot->init_fn == NULL) {
         return 4;
     }
-    void* init_env = aic_rt_box_clone(slot->init_env);
-    if (init_env == NULL && slot->init_env != NULL) {
-        return 7;
-    }
-    void* value = (void*)(intptr_t)slot->init_fn(init_env);
-    aic_rt_box_release(init_env);
+    void* value = (void*)(intptr_t)slot->init_fn(slot->init_env);
     if (slot->value_size > 0 && value == NULL) {
         return 7;
     }
     return aic_rt_conc_tl_set_current(slot, value, slot->value_size);
 }
 
-/* A copy of a stored block that shares nothing with it: the clone of a box, or
- * the bytes of a block that holds text. */
-static void* aic_rt_conc_block_clone(const void* block, int64_t len) {
-    void* copy = aic_rt_box_clone(block);
-    return copy != NULL ? copy : (void*)aic_rt_string_clone((const char*)block, len);
+static void* aic_rt_conc_value_ptr(AicConcValue* value) {
+    return value->box != NULL ? value->box : value->bytes;
 }
 
-/* Takes over the counted block `block`, or releases it when the table is full. */
-int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_payload_id) {
-    if (out_payload_id != NULL) {
-        *out_payload_id = 0;
+/* Runs no code of the program, so a slot lock may be held. Returns 0, with
+ * nothing in `out`, when memory runs out. */
+static int aic_rt_conc_value_alloc(AicConcValue* out, int64_t size, const AicRtBoxOps* ops) {
+    out->ops = NULL;
+    out->box = NULL;
+    out->size = 0;
+    if (size > AIC_RT_CONC_VALUE_BYTES) {
+        out->box = aic_rt_box_alloc(size, ops);
+        if (out->box == NULL) {
+            return 0;
+        }
     }
-    if (block == NULL) {
-        return 7;
+    out->ops = ops;
+    out->size = size;
+    return 1;
+}
+
+/* This can run a `drop` method: no lock may be held. */
+static void aic_rt_conc_value_release(AicConcValue* value) {
+    if (value->box != NULL) {
+        aic_rt_box_release(value->box);
+    } else if (value->ops != NULL && value->ops->release != NULL) {
+        value->ops->release(value->bytes);
     }
+    value->ops = NULL;
+    value->box = NULL;
+    value->size = 0;
+}
+
+/* Takes over the value at `src`, and hands its blocks over. The value is
+ * released when there is no memory for it. */
+static int aic_rt_conc_value_take(
+    AicConcValue* out,
+    void* src,
+    int64_t size,
+    const AicRtBoxOps* ops,
+    int64_t mode
+) {
+    if (!aic_rt_conc_value_alloc(out, size, ops)) {
+        if (ops != NULL && ops->release != NULL) {
+            ops->release(src);
+        }
+        return 0;
+    }
+    if (size > 0) {
+        void* value = aic_rt_conc_value_ptr(out);
+        memcpy(value, src, (size_t)size);
+        aic_rt_contents_hand_over(value, ops, mode);
+    }
+    return 1;
+}
+
+/* Writes a second owner of the value to `out`. Its blocks are shared, so this
+ * takes the same time for a value of any size. The table keeps the value, and
+ * the caller has the lock of its slot. */
+static void aic_rt_conc_value_share(AicConcValue* value, void* out) {
+    if (value->ops != NULL && value->ops->share != NULL) {
+        value->ops->share(out, aic_rt_conc_value_ptr(value));
+    } else if (value->size > 0) {
+        memcpy(out, aic_rt_conc_value_ptr(value), (size_t)value->size);
+    }
+}
+
+/* Moves the value to `out`, which has room for `size` bytes. */
+static int64_t aic_rt_conc_value_move(AicConcValue* value, void* out, int64_t size) {
+    if (value->size != size) {
+        aic_rt_conc_value_release(value);
+        return 4;
+    }
+    if (size > 0) {
+        memcpy(out, aic_rt_conc_value_ptr(value), (size_t)size);
+    }
+    if (value->box != NULL) {
+        aic_rt_heap_free(value->box);
+    }
+    return 0;
+}
+
+/* Puts `value` into a slot of the table, or releases it when that is full. */
+static int64_t aic_rt_conc_payload_put(AicConcValue* value, int64_t* out_payload_id) {
     AicConcPayloadSlot* slot =
         (AicConcPayloadSlot*)aic_rt_slot_take(&aic_rt_conc_payloads, AIC_RT_CONC_PAYLOAD_CAP);
     if (slot == NULL) {
-        aic_rt_box_release(block);
+        aic_rt_conc_value_release(value);
         return 7;
     }
-    slot->ptr = (char*)block;
-    slot->len = len;
+    slot->value = *value;
     int64_t payload_id = aic_rt_id_of_handle(aic_rt_slot_open(slot));
     if (out_payload_id != NULL) {
         *out_payload_id = payload_id;
@@ -4198,7 +4269,28 @@ int64_t aic_rt_conc_payload_store_block(void* block, int64_t len, int64_t* out_p
     return 0;
 }
 
-static int64_t aic_rt_conc_payload_clone_internal(int64_t payload_id, int64_t* out_payload_id) {
+/* Takes over the value at `value`, whatever the result is. */
+int64_t aic_rt_conc_payload_store_value(
+    void* value,
+    int64_t size,
+    const AicRtBoxOps* ops,
+    int64_t* out_payload_id
+) {
+    if (out_payload_id != NULL) {
+        *out_payload_id = 0;
+    }
+    if (size < 0 || (size > 0 && value == NULL)) {
+        return 4;
+    }
+    AicConcValue stored;
+    if (!aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SEND)) {
+        return 7;
+    }
+    return aic_rt_conc_payload_put(&stored, out_payload_id);
+}
+
+/* A second owner of a stored value, under an id of its own. */
+static int64_t aic_rt_conc_payload_share_internal(int64_t payload_id, int64_t* out_payload_id) {
     if (out_payload_id != NULL) {
         *out_payload_id = 0;
     }
@@ -4208,10 +4300,18 @@ static int64_t aic_rt_conc_payload_clone_internal(int64_t payload_id, int64_t* o
     if (src == NULL) {
         return 1;
     }
-    int64_t len = src->len;
-    void* copy = aic_rt_conc_block_clone(src->ptr, len);
+    AicConcValue copy;
+    int has_memory = aic_rt_conc_value_alloc(&copy, src->value.size, src->value.ops);
+    if (has_memory) {
+        aic_rt_contents_hand_over(
+            aic_rt_conc_value_ptr(&src->value),
+            src->value.ops,
+            AIC_RT_SHARE
+        );
+        aic_rt_conc_value_share(&src->value, aic_rt_conc_value_ptr(&copy));
+    }
     aic_rt_slot_unlock(src);
-    return aic_rt_conc_payload_store_block(copy, len, out_payload_id);
+    return has_memory ? aic_rt_conc_payload_put(&copy, out_payload_id) : 7;
 }
 
 static void aic_rt_conc_task_set_name(
@@ -4646,6 +4746,13 @@ void aic_rt_async_drop(void* frame, void* drop_fn_raw) {
     AicRtReleaseFn drop_fn = (AicRtReleaseFn)(AicAsyncDropFn)drop_fn_raw;
     AicRtReleaseWork work = {AIC_RT_DROP_FRAME, frame, 0, drop_fn, NULL, 0};
     aic_rt_release_perform(&work, 1);
+}
+
+/* `frame` belongs to a future that leaves its thread. Values in the frame can
+ * point to blocks that another value of the frame owns, so no block may be
+ * replaced by a copy: all of them get a shared count, whatever the mode is. */
+void aic_rt_async_hand_over(void* frame) {
+    aic_rt_box_contents_hand_over(frame, AIC_RT_SHARE);
 }
 
 /* A second owner for the frame of a future, see aic_rt_handle_share. */

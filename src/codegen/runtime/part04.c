@@ -128,14 +128,14 @@ int64_t aic_rt_conc_rwlock_read(int64_t handle, int64_t timeout_ms, int64_t* out
     int64_t payload_id = slot->value;
     pthread_mutex_unlock(&slot->meta_mutex);
 
-    int64_t cloned_payload_id = 0;
-    int64_t clone_rc = aic_rt_conc_payload_clone_internal(payload_id, &cloned_payload_id);
+    int64_t reader_payload_id = 0;
+    int64_t share_rc = aic_rt_conc_payload_share_internal(payload_id, &reader_payload_id);
     pthread_rwlock_unlock(&slot->rwlock);
-    if (clone_rc != 0) {
-        return clone_rc;
+    if (share_rc != 0) {
+        return share_rc;
     }
     if (out_value != NULL) {
-        *out_value = cloned_payload_id;
+        *out_value = reader_payload_id;
     }
     return 0;
 }
@@ -269,6 +269,35 @@ void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
     }
 }
 
+/* Text in the tables is a value of type String. */
+static void aic_rt_conc_string_release(void* contents) {
+    aic_rt_release((void*)(uintptr_t)((AicString*)contents)->ptr, NULL);
+}
+
+static void aic_rt_conc_string_share(void* dst, void* src) {
+    *(AicString*)dst = *(const AicString*)src;
+    aic_rt_retain((void*)(uintptr_t)((AicString*)dst)->ptr);
+}
+
+static const AicRtBoxOps aic_rt_conc_string_ops = {
+    aic_rt_conc_string_release,
+    aic_rt_conc_string_share,
+    aic_rt_string_hand_over,
+    (int64_t)sizeof(AicString),
+    0
+};
+
+/* A copy of the text as a value. Returns 0 or an error status. */
+static int64_t aic_rt_conc_string_value(const char* ptr, int64_t len, AicString* out) {
+    if (ptr == NULL || len < 0 || (uint64_t)len > SIZE_MAX - 1UL) {
+        return 4;
+    }
+    out->ptr = aic_rt_string_clone(ptr, len);
+    out->len = len;
+    out->cap = len;
+    return out->ptr == NULL ? 7 : 0;
+}
+
 int64_t aic_rt_conc_payload_store(
     const char* payload_ptr,
     int64_t payload_len,
@@ -279,44 +308,53 @@ int64_t aic_rt_conc_payload_store(
     if (out_payload_id != NULL) {
         *out_payload_id = 0;
     }
-    if (payload_ptr == NULL || payload_len < 0) {
-        return 4;
+    AicString text;
+    int64_t rc = aic_rt_conc_string_value(payload_ptr, payload_len, &text);
+    if (rc != 0) {
+        return rc;
     }
-    if ((uint64_t)payload_len > SIZE_MAX - 1UL) {
-        return 4;
-    }
-    return aic_rt_conc_payload_store_block(
-        aic_rt_string_clone(payload_ptr, payload_len),
-        payload_len,
+    return aic_rt_conc_payload_store_value(
+        &text,
+        (int64_t)sizeof(text),
+        &aic_rt_conc_string_ops,
         out_payload_id
     );
 }
 
-int64_t aic_rt_conc_payload_take(int64_t payload_id, char** out_ptr, int64_t* out_len) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
+/* Takes the value out of the table. Returns 0 when there was none. */
+static int aic_rt_conc_payload_remove(int64_t payload_id, AicConcValue* out) {
     int64_t handle = aic_rt_handle_of_id(payload_id);
     AicConcPayloadSlot* slot =
         (AicConcPayloadSlot*)aic_rt_slot_lock(&aic_rt_conc_payloads, handle);
     if (slot == NULL) {
+        return 0;
+    }
+    *out = slot->value;
+    aic_rt_slot_close_locked(&aic_rt_conc_payloads, slot, handle);
+    return 1;
+}
+
+/* Moves the value to `out`, which has room for `size` bytes. */
+int64_t aic_rt_conc_payload_take_value(int64_t payload_id, void* out, int64_t size) {
+    AicConcValue value;
+    if (!aic_rt_conc_payload_remove(payload_id, &value)) {
         return 1;
     }
-    char* ptr = slot->ptr;
-    int64_t len = slot->len;
-    slot->ptr = NULL;
-    slot->len = 0;
-    aic_rt_slot_close_locked(&aic_rt_conc_payloads, slot, handle);
-    if (out_ptr != NULL) {
-        *out_ptr = ptr;
-    }
+    return aic_rt_conc_value_move(&value, out, size);
+}
+
+int64_t aic_rt_conc_payload_take(int64_t payload_id, char** out_ptr, int64_t* out_len) {
+    AicString text = {NULL, 0, 0};
+    int64_t rc = aic_rt_conc_payload_take_value(payload_id, &text, (int64_t)sizeof(text));
     if (out_len != NULL) {
-        *out_len = len;
+        *out_len = text.len;
     }
-    return 0;
+    if (out_ptr != NULL) {
+        *out_ptr = (char*)(uintptr_t)text.ptr;
+    } else {
+        aic_rt_conc_string_release(&text);
+    }
+    return rc;
 }
 
 int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {
@@ -326,15 +364,15 @@ int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped) {
     if (aic_rt_handle_of_id(payload_id) == 0) {
         return 1;
     }
-    char* dropped = NULL;
-    if (aic_rt_conc_payload_take(payload_id, &dropped, NULL) != 0) {
+    AicConcValue dropped;
+    if (!aic_rt_conc_payload_remove(payload_id, &dropped)) {
         /* It was taken or dropped before. */
         return 0;
     }
     if (out_dropped != NULL) {
         *out_dropped = 1;
     }
-    aic_rt_box_release(dropped);
+    aic_rt_conc_value_release(&dropped);
     return 0;
 }
 
@@ -342,24 +380,32 @@ static AicConcArcSlot* aic_rt_conc_arc_lock(int64_t id) {
     return (AicConcArcSlot*)aic_rt_slot_lock(&aic_rt_conc_arcs, aic_rt_handle_of_id(id));
 }
 
-/* Puts the counted block `block`, whose first `len` bytes are the value, under
- * a new shared handle. The handle owns it, or it is released here on failure. */
-int64_t aic_rt_conc_arc_new_block(void* block, int64_t len, int64_t* out_handle) {
+/* Takes over the value at `value`, whatever the result is. All threads can read
+ * its blocks from now on. */
+int64_t aic_rt_conc_arc_new_value(
+    void* value,
+    int64_t size,
+    const AicRtBoxOps* ops,
+    int64_t* out_handle
+) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    if (block == NULL) {
+    if (size < 0 || (size > 0 && value == NULL)) {
+        return 4;
+    }
+    AicConcValue stored;
+    if (!aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SHARE)) {
         return 7;
     }
     AicConcArcSlot* slot =
         (AicConcArcSlot*)aic_rt_slot_take(&aic_rt_conc_arcs, AIC_RT_CONC_ARC_CAP);
     if (slot == NULL) {
-        aic_rt_box_release(block);
+        aic_rt_conc_value_release(&stored);
         return 7;
     }
     slot->ref_count = 1;
-    slot->payload_ptr = (char*)block;
-    slot->payload_len = len;
+    slot->value = stored;
     int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
     if (out_handle != NULL) {
         *out_handle = handle;
@@ -377,15 +423,15 @@ int64_t aic_rt_conc_arc_new(
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    if (payload_ptr == NULL || payload_len < 0) {
-        return 4;
+    AicString text;
+    int64_t rc = aic_rt_conc_string_value(payload_ptr, payload_len, &text);
+    if (rc != 0) {
+        return rc;
     }
-    if ((uint64_t)payload_len > SIZE_MAX - 1UL) {
-        return 4;
-    }
-    return aic_rt_conc_arc_new_block(
-        aic_rt_string_clone(payload_ptr, payload_len),
-        payload_len,
+    return aic_rt_conc_arc_new_value(
+        &text,
+        (int64_t)sizeof(text),
+        &aic_rt_conc_string_ops,
         out_handle
     );
 }
@@ -406,25 +452,29 @@ int64_t aic_rt_conc_arc_clone(int64_t handle, int64_t* out_handle) {
     return 0;
 }
 
-int64_t aic_rt_conc_arc_get(int64_t handle, char** out_ptr, int64_t* out_len) {
-    if (out_ptr == NULL || out_len == NULL) {
-        return 4;
-    }
-    *out_ptr = NULL;
-    *out_len = 0;
+/* Writes a second owner of the value to `out`, which has room for `size` bytes. */
+int64_t aic_rt_conc_arc_get_value(int64_t handle, void* out, int64_t size) {
     AicConcArcSlot* slot = aic_rt_conc_arc_lock(handle);
     if (slot == NULL) {
         return 1;
     }
-    int64_t len = slot->payload_len;
-    char* copy = (char*)aic_rt_conc_block_clone(slot->payload_ptr, len);
-    aic_rt_slot_unlock(slot);
-    if (copy == NULL) {
-        return 7;
+    int64_t rc = slot->value.size == size ? 0 : 4;
+    if (rc == 0) {
+        aic_rt_conc_value_share(&slot->value, out);
     }
-    *out_ptr = copy;
-    *out_len = len;
-    return 0;
+    aic_rt_slot_unlock(slot);
+    return rc;
+}
+
+int64_t aic_rt_conc_arc_get(int64_t handle, char** out_ptr, int64_t* out_len) {
+    if (out_ptr == NULL || out_len == NULL) {
+        return 4;
+    }
+    AicString text = {NULL, 0, 0};
+    int64_t rc = aic_rt_conc_arc_get_value(handle, &text, (int64_t)sizeof(text));
+    *out_ptr = (char*)(uintptr_t)text.ptr;
+    *out_len = text.len;
+    return rc;
 }
 
 int64_t aic_rt_conc_arc_strong_count(int64_t handle, int64_t* out_count) {
@@ -453,12 +503,10 @@ int64_t aic_rt_conc_arc_release(int64_t handle) {
         aic_rt_slot_unlock(slot);
         return 0;
     }
-    char* payload = slot->payload_ptr;
-    slot->payload_ptr = NULL;
-    slot->payload_len = 0;
+    AicConcValue value = slot->value;
     aic_rt_slot_close_locked(&aic_rt_conc_arcs, slot, aic_rt_handle_of_id(handle));
     /* The value may hold other handles, so no lock is held here. */
-    aic_rt_box_release(payload);
+    aic_rt_conc_value_release(&value);
     return 0;
 }
 

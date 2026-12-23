@@ -2137,14 +2137,13 @@ static int aic_rt_map_key_compare_raw(
  * or `close`, is released after the slot is unlocked, because the release of a
  * closure can close another map.
  *
- * Counts of blocks are not atomic, but two threads can use one map. A map that
- * another thread may reach is therefore `shared`: no block of its entries has an
- * owner outside of the map. Deep copies go in and out, and they are made under
- * the lock of the map. The mark never goes away. It is set by the only thread
- * that has the map, before another one gets it, so a map without the mark can
- * share its blocks with the values of that thread. All maps that an entry of a
- * shared map can reach are shared too, so that no second lock is taken while an
- * entry is copied.
+ * Two threads can use one map. A map that another thread may reach is therefore
+ * `shared`: all blocks of its entries have a shared count, see "Values that leave
+ * their thread" in part01.c. So values go in and out without a copy. The mark
+ * never goes away. It is set by the only thread that has the map, before another
+ * one gets it, so the blocks of a map without the mark can have the plain counts
+ * of that thread. All maps that an entry of a shared map can reach are shared
+ * too, so that no second lock is taken while an entry gets another owner.
  *
  * `hash`, `eq` and `cmp` come from the types and can be code of the program.
  * `eq` and `cmp` run under the lock.
@@ -2207,27 +2206,24 @@ static void aic_rt_map_elem_release(const AicRtElemOps* ops, void* elem) {
     }
 }
 
-/* Replaces the value in the slot by a deep copy that nothing else refers to. */
-static void aic_rt_map_elem_isolate(const AicRtElemOps* ops, void* elem, int64_t size) {
-    if (ops == NULL || size <= 0) {
-        return;
+/* Several threads can read the value in the slot from now on. */
+static void aic_rt_map_elem_expose(const AicRtElemOps* ops, void* elem) {
+    if (ops != NULL && ops->hand_over != NULL) {
+        ops->hand_over(elem, AIC_RT_SHARE);
     }
-    unsigned char original[size] __attribute__((aligned(16)));
-    memcpy(original, elem, (size_t)size);
-    ops->clone(elem, original);
-    ops->release(original);
 }
 
-/* Writes a second owner of `elem`, or a deep copy for a shared map, to `out`. */
+/* Writes a second owner of `elem` to `out`. For a shared map it also owns the
+ * handles, because another thread can remove the entry at any time. */
 static AIC_RT_INLINE void aic_rt_map_elem_copy(
     const AicRtElemOps* ops,
     void* out,
-    const void* elem,
+    void* elem,
     int64_t size,
     int shared
 ) {
     if (ops != NULL && shared) {
-        ops->clone(out, elem);
+        ops->share(out, elem);
         return;
     }
     aic_rt_map_copy(out, elem, size);
@@ -2495,12 +2491,8 @@ static void aic_rt_map_expose_entries(int64_t handle) {
     }
     for (size_t i = 0; i < slot->used; ++i) {
         if (slot->hashes[i] != 0) {
-            aic_rt_map_elem_isolate(type->key_ops, aic_rt_map_key_at(slot, i), type->key_size);
-            aic_rt_map_elem_isolate(
-                type->value_ops,
-                aic_rt_map_value_at(slot, i),
-                type->value_size
-            );
+            aic_rt_map_elem_expose(type->key_ops, aic_rt_map_key_at(slot, i));
+            aic_rt_map_elem_expose(type->value_ops, aic_rt_map_value_at(slot, i));
         }
     }
 }
@@ -2526,11 +2518,9 @@ static int aic_rt_map_expose_later(int64_t handle) {
 /* Another thread can get the map from now on. Generated code calls this before
  * the handle, or its number, can leave the thread.
  *
- * A deep copy of a value with a map comes here while it runs. The copies for
- * the entries are separate from it: each is complete before its original goes
- * away, and no block of an entry becomes a part of the other copy. A map inside
- * of an entry waits until the outer one is done, so maps can hold each other to
- * any depth. Its handle stays open, because the entry owns it. */
+ * The walk through a value that leaves its thread comes here for each map in it.
+ * A map inside of an entry waits until the outer one is done, so maps can hold
+ * each other to any depth. Its handle stays open, because the entry owns it. */
 void aic_rt_map_expose(int64_t handle) {
     if (aic_rt_map_is_shared(handle)) {
         return;
@@ -2540,8 +2530,6 @@ void aic_rt_map_expose(int64_t handle) {
     }
     int is_outer = !aic_rt_exposed_maps.is_running;
     aic_rt_exposed_maps.is_running = 1;
-    AicRtClones clones = aic_rt_clones;
-    memset(&aic_rt_clones, 0, sizeof(aic_rt_clones));
     aic_rt_map_expose_entries(handle);
     if (is_outer) {
         while (aic_rt_exposed_maps.len > 0) {
@@ -2550,7 +2538,6 @@ void aic_rt_map_expose(int64_t handle) {
         aic_rt_sys_free(aic_rt_exposed_maps.handles);
         memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
     }
-    aic_rt_clones = clones;
 }
 
 static void aic_rt_map_swap(unsigned char* left, unsigned char* right, int64_t size) {
@@ -2617,8 +2604,8 @@ void aic_rt_map_insert(
     /* Only a thread that has the map alone sets the mark, so it cannot appear
      * between this look and the lock. */
     if ((type->key_ops != NULL || type->value_ops != NULL) && aic_rt_map_is_shared(handle)) {
-        aic_rt_map_elem_isolate(type->key_ops, key, type->key_size);
-        aic_rt_map_elem_isolate(type->value_ops, value, type->value_size);
+        aic_rt_map_elem_expose(type->key_ops, key);
+        aic_rt_map_elem_expose(type->value_ops, value);
     }
     if (!aic_rt_map_put(type, handle, aic_rt_map_hash_mark(hash), key, value)) {
         aic_rt_map_elem_release(type->key_ops, key);
@@ -2816,11 +2803,11 @@ void aic_rt_map_items(
     for (size_t at = 0; at < slot->len; ++at) {
         unsigned char* out = items + at * size;
         if (part != AIC_RT_MAP_VALUES) {
-            const void* key = aic_rt_map_key_at(slot, order[at]);
+            void* key = aic_rt_map_key_at(slot, order[at]);
             aic_rt_map_elem_copy(type->key_ops, out, key, type->key_size, shared);
         }
         if (part != AIC_RT_MAP_KEYS) {
-            const void* value = aic_rt_map_value_at(slot, order[at]);
+            void* value = aic_rt_map_value_at(slot, order[at]);
             unsigned char* place = out + (part == AIC_RT_MAP_VALUES ? 0 : type->value_offset);
             aic_rt_map_elem_copy(type->value_ops, place, value, type->value_size, shared);
             aic_rt_vec_elem_hold(type->value_ops, place);
@@ -2841,20 +2828,16 @@ static void aic_rt_map_text_release(void* slot) {
     aic_rt_release((void*)(uintptr_t)((AicString*)slot)->ptr, NULL);
 }
 
-static void aic_rt_map_text_clone(void* dst, const void* src) {
-    AicString text = *(const AicString*)src;
-    if (text.ptr != NULL && text.len >= 0) {
-        text.ptr = aic_rt_copy_bytes(text.ptr, (size_t)text.len);
-        text.len = text.ptr == NULL ? 0 : text.len;
-        text.cap = text.len;
-    }
-    *(AicString*)dst = text;
+static void aic_rt_map_text_share(void* dst, void* src) {
+    *(AicString*)dst = *(const AicString*)src;
+    aic_rt_map_text_retain(dst);
 }
 
 static const AicRtElemOps aic_rt_map_text_ops = {
     aic_rt_map_text_retain,
     aic_rt_map_text_release,
-    aic_rt_map_text_clone,
+    aic_rt_map_text_share,
+    aic_rt_string_hand_over,
     NULL,
     0,
 };

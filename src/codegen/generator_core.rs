@@ -1517,6 +1517,7 @@ impl<'a> Generator<'a> {
         let Some(poll) = self.emit_async_poll_helper(func, sig, &frame_plan, &poll_name) else {
             return;
         };
+        let frame_ops = self.async_frame_ops(suffix, sig, &frame_plan, &poll);
         self.emit_async_constructor_wrapper(
             sig,
             llvm_name,
@@ -1524,6 +1525,7 @@ impl<'a> Generator<'a> {
             &frame_plan,
             &poll_name,
             &drop_name,
+            &frame_ops,
         );
         self.emit_async_drop_helper(sig, &frame_plan, &drop_name, &poll);
     }
@@ -1537,9 +1539,10 @@ impl<'a> Generator<'a> {
         frame_plan: &AsyncFramePlan,
         poll_name: &str,
         drop_name: &str,
+        frame_ops: &str,
     ) {
         self.extern_decls
-            .insert("declare i8* @aic_rt_heap_alloc(i64)".to_string());
+            .insert("declare i8* @aic_rt_box_alloc(i64, i8*)".to_string());
 
         let llvm_ret = llvm_type(&sig.ret);
         let mut param_defs = Vec::new();
@@ -1575,8 +1578,8 @@ impl<'a> Generator<'a> {
         ));
         let frame_raw = self.new_temp();
         self.out.push(format!(
-            "  {} = call i8* @aic_rt_heap_alloc(i64 {})",
-            frame_raw, frame_size
+            "  {} = call i8* @aic_rt_box_alloc(i64 {}, i8* {})",
+            frame_raw, frame_size, frame_ops
         ));
         let frame_ptr = self.new_temp();
         self.out.push(format!(
@@ -2358,7 +2361,7 @@ impl<'a> Generator<'a> {
         self.out.push(String::new());
     }
 
-    fn async_await_storage_ty(&self) -> LType {
+    pub(super) fn async_await_storage_ty(&self) -> LType {
         LType::Struct(StructLayoutType {
             drop_flag: false,
             repr: "__AsyncAwaitStorage".to_string(),
@@ -3064,7 +3067,9 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(super) fn ensure_async_ready_helpers(&mut self, inner_ty: &LType) -> (String, String) {
+    /// The poll function, the drop function and the frame's routines of a future
+    /// that is ready from the start.
+    fn ensure_async_ready_helpers(&mut self, inner_ty: &LType) -> (String, String, String) {
         let key = render_type(inner_ty);
         if let Some(existing) = self.async_ready_helpers.get(&key) {
             return existing.clone();
@@ -3182,9 +3187,10 @@ impl<'a> Generator<'a> {
 
         self.deferred_fn_defs.push(poll_lines);
         self.deferred_fn_defs.push(drop_lines);
-        self.async_ready_helpers
-            .insert(key, (poll_name.clone(), drop_name.clone()));
-        (poll_name, drop_name)
+        let frame_ops = self.async_ready_frame_ops(suffix, inner_ty, &frame_ty);
+        let helpers = (poll_name, drop_name, frame_ops);
+        self.async_ready_helpers.insert(key, helpers.clone());
+        helpers
     }
 
     pub(super) fn build_ready_async_value(
@@ -3194,8 +3200,8 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Value {
         self.extern_decls
-            .insert("declare i8* @aic_rt_heap_alloc(i64)".to_string());
-        let (poll_name, drop_name) = self.ensure_async_ready_helpers(inner_ty);
+            .insert("declare i8* @aic_rt_box_alloc(i64, i8*)".to_string());
+        let (poll_name, drop_name, frame_ops) = self.ensure_async_ready_helpers(inner_ty);
         let async_ty = LType::Async(Box::new(inner_ty.clone()));
         let frame_ty = if *inner_ty == LType::Unit {
             "{ i1 }".to_string()
@@ -3214,8 +3220,8 @@ impl<'a> Generator<'a> {
         ));
         let frame_raw = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i8* @aic_rt_heap_alloc(i64 {})",
-            frame_raw, frame_size
+            "  {} = call i8* @aic_rt_box_alloc(i64 {}, i8* {})",
+            frame_raw, frame_size, frame_ops
         ));
         let frame_ptr = self.new_temp();
         fctx.lines.push(format!(

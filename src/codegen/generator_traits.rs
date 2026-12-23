@@ -1199,8 +1199,11 @@ impl<'a> Generator<'a> {
             current = self.push_new_box(ty, &contents, &copy, lines);
         } else if let (true, LType::Struct(layout)) = (generator_memory::is_vec_type(ty), ty) {
             let item = self.vec_element_type(&layout.repr, crate::span::Span::new(0, 0));
-            let ops = item.map(|item| self.clone_ops_operand(&item));
-            current = self.push_vec_clone_with(&layout.repr, &llvm_ty, ops, lines);
+            // Only a `Vec` whose items run code for a copy gets here.
+            if let Some(item) = item {
+                let ops = self.clone_ops_operand(&item);
+                current = self.push_vec_clone_with(&layout.repr, &llvm_ty, &ops, lines);
+            }
         } else if let LType::Struct(layout) = ty {
             for (index, part_ty) in field_parts(layout) {
                 current = clone_part(self, &part_ty, index, &current, lines);
@@ -1245,7 +1248,7 @@ impl<'a> Generator<'a> {
             ]);
             self.deferred_fn_defs.push(lines);
             self.globals.push(format!(
-                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* null, void (i8*, i8*)* @{name}.clone, void (i8*)* null, i64 0 }}"
+                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* null, void (i8*, i8*)* @{name}.clone, void (i8*, i64)* null, void (i8*)* null, i64 0 }}"
             ));
         }
         format!("bitcast ({ops_ty}* @{name} to i8*)")
