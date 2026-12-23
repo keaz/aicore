@@ -4317,6 +4317,9 @@ static int64_t aic_rt_tls_send_all(
 #endif
 }
 
+/* With an operation, the text goes to `op->out_string_ptr` and the operation is done
+ * together with the read. So a cancel comes before the read, and the data stays in
+ * the stream, or it comes too late. */
 static int64_t aic_rt_tls_recv_some(
     AicTlsAsyncOp* op,
     int64_t tls_handle,
@@ -4347,18 +4350,31 @@ static int64_t aic_rt_tls_recv_some(
          * socket into the SSL object. */
         int want_read = 1;
         int64_t err = 0;
-        int rc = aic_rt_tls_io(
-            slot,
-            0,
-            buffer,
-            max_bytes > INT_MAX ? INT_MAX : (int)max_bytes,
-            &want_read,
-            &err
-        );
+        int rc = 0;
+        if (op != NULL) {
+            pthread_mutex_lock(&op->mutex);
+            err = op->done ? op->err_code : 0;
+        }
+        if (err == 0) {
+            rc = aic_rt_tls_io(
+                slot,
+                0,
+                buffer,
+                max_bytes > INT_MAX ? INT_MAX : (int)max_bytes,
+                &want_read,
+                &err
+            );
+        }
         if (rc > 0) {
             buffer[(size_t)rc] = '\0';
             *out_ptr = buffer;
             *out_len = rc;
+        }
+        if (op != NULL) {
+            op->done |= rc > 0;
+            pthread_mutex_unlock(&op->mutex);
+        }
+        if (rc > 0) {
             return 0;
         }
         if (err == 0) {
@@ -4377,8 +4393,6 @@ static void* aic_rt_tls_async_worker_main(void* raw) {
     AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = (AicTlsAsyncOp*)raw;
     int64_t err = 0;
     int64_t sent = 0;
-    char* text = NULL;
-    int64_t text_len = 0;
     if (op->op_kind == AIC_RT_TLS_ASYNC_OP_SEND) {
         err = aic_rt_tls_send_all(
             op,
@@ -4394,23 +4408,19 @@ static void* aic_rt_tls_async_worker_main(void* raw) {
             op->tls_handle,
             op->max_bytes,
             op->timeout_ms,
-            &text,
-            &text_len
+            &op->out_string_ptr,
+            &op->out_string_len
         );
     }
     pthread_mutex_lock(&op->mutex);
     if (!op->done) {
         op->err_code = err;
         op->out_int = sent;
-        op->out_string_ptr = text;
-        op->out_string_len = text_len;
         op->done = 1;
-        text = NULL;
     }
     op->worker_running = 0;
     pthread_cond_broadcast(&op->cond);
     pthread_mutex_unlock(&op->mutex);
-    free(text);
     return NULL;
 }
 

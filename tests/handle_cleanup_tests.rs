@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 /// `look` and `rename` only use their argument. `take` keeps it in a vector,
 /// so it owns the argument and closes it when it returns.
@@ -1143,8 +1143,9 @@ fn main() -> Int effects { io, net, proc, env } capabilities { io, net, proc, en
     );
 }
 
-#[test]
-fn a_tls_stream_ends_waits_and_reports_a_closed_peer() {
+/// A folder with a key and a certificate for a TLS server, or `None` when OpenSSL
+/// is not installed.
+fn tls_dir() -> Option<TempDir> {
     let dir = tempdir().expect("tempdir");
     let created = Command::new("openssl")
         .current_dir(dir.path())
@@ -1158,9 +1159,13 @@ fn a_tls_stream_ends_waits_and_reports_a_closed_peer() {
         .status();
     if !created.is_ok_and(|made| made.status.success()) || !library.is_ok_and(|s| s.success()) {
         eprintln!("skipped: OpenSSL is not installed");
-        return;
+        return None;
     }
-    let source = r#"
+    Some(dir)
+}
+
+/// The two ends of a TLS connection.
+const TLS_PRELUDE: &str = r#"
 fn server_config() -> TlsConfig {
     TlsConfig {
         verify_server: false, ca_cert_path: None(), server_name: None(),
@@ -1184,6 +1189,12 @@ fn pair(l: TcpListener) -> (TlsStream, TlsStream) effects { net, concurrency } c
     };
     (client, server)
 }
+"#;
+
+#[test]
+fn a_tls_stream_ends_waits_and_reports_a_closed_peer() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
 fn reads(s: TlsStream) -> String effects { net } capabilities { net } {
     match tls_recv(s, 16, 20000) { Ok(text) => text, Err(err) => tls_error(err) }
 }
@@ -1233,8 +1244,42 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
         "closed; in time; closed; 150",
+    );
+}
+
+#[test]
+fn a_cancelled_tls_read_leaves_the_data_in_the_stream() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let l = listener();
+    let both = pair(l);
+    let client = both.0;
+    let server = both.1;
+    let mut good = 0;
+    for i in 0..1000 {
+        let id = match tls_async_recv_submit(client, 16, 10000) { Ok(op) => op.handle, Err(_) => 0 };
+        let _sent = tls_send(server, "ping");
+        // The cancel comes at another moment in each round.
+        let mut spin = 0;
+        while spin < (i % 40) * 40 { spin = spin + 1; };
+        let _cancelled = tls_async_cancel_string(AsyncStringOp { handle: id });
+        let got = match tls_async_wait_string(AsyncStringOp { handle: id }, 10000) {
+            Ok(data) => data.byte_len(),
+            Err(_) => match tls_recv_bytes(client, 16, 2000) { Ok(data) => data.byte_len(), Err(_) => 0 },
+        };
+        if got == 4 { good = good + 1; } else { break; };
+    };
+    print_int(good);
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "1000",
     );
 }
 
