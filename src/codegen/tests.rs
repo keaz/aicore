@@ -3248,6 +3248,35 @@ fn main() -> Int {
     assert!(!main.contains("alloca void"), "{main}");
 }
 
+/// Builds the program `harness` from `source`, which includes `runtime.c`.
+fn build_runtime_harness(dir: &std::path::Path, source: &str) {
+    fs::write(dir.join("runtime.c"), runtime_c_source()).expect("write runtime");
+    fs::write(dir.join("main.c"), source).expect("write harness");
+    let mut args = vec![
+        "-O1",
+        "-w",
+        "-DAIC_RT_TLS_OPENSSL=0",
+        "main.c",
+        "-o",
+        "harness",
+    ];
+    if cfg!(windows) {
+        args.extend(["-lws2_32", "-lbcrypt"]);
+    } else {
+        args.extend(["-lm", "-lpthread"]);
+    }
+    let output = std::process::Command::new("clang")
+        .current_dir(dir)
+        .args(&args)
+        .output()
+        .expect("run clang");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
     // One thread opens and closes objects in one slot. Three threads use its
@@ -3318,31 +3347,7 @@ int main(int argc, char** argv) {
 }
 "#;
     let dir = tempdir().expect("tempdir");
-    fs::write(dir.path().join("runtime.c"), runtime_c_source()).expect("write runtime");
-    fs::write(dir.path().join("main.c"), HARNESS).expect("write harness");
-    let mut args = vec![
-        "-O1",
-        "-w",
-        "-DAIC_RT_TLS_OPENSSL=0",
-        "main.c",
-        "-o",
-        "harness",
-    ];
-    if cfg!(windows) {
-        args.extend(["-lws2_32", "-lbcrypt"]);
-    } else {
-        args.extend(["-lm", "-lpthread"]);
-    }
-    let output = std::process::Command::new("clang")
-        .current_dir(dir.path())
-        .args(&args)
-        .output()
-        .expect("run clang");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    build_runtime_harness(dir.path(), HARNESS);
 
     for (index, name) in ["map", "buffer", "arc"].iter().enumerate() {
         let mut child = std::process::Command::new(dir.path().join("harness"))
@@ -3368,6 +3373,101 @@ int main(int argc, char** argv) {
             output.status
         );
     }
+}
+
+#[test]
+fn only_the_hashes_of_maps_have_the_seed_of_the_process() {
+    let hashes = |body: &str| {
+        let source = format!(
+            "import std.map;\nimport std.traits;\n\nfn main() -> Int {{\n    let key = (\"a\", 1);\n    {body}\n    0\n}}\n"
+        );
+        let dir = tempdir().expect("tempdir");
+        let file = dir.path().join("main.aic");
+        fs::write(&file, source).expect("write source");
+        let front = run_frontend(&file).expect("frontend");
+        assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+        let llvm = emit_llvm(&lower_runtime_asserts(&front.ir), "main.aic")
+            .expect("llvm")
+            .llvm_ir;
+        [
+            "load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_map_seeds",
+            "call i64 @aic_rt_map_text_hash(",
+            "call i64 @aic_rt_string_hash(",
+        ]
+        .map(|call| llvm.contains(call))
+    };
+    assert_eq!(hashes("let _hash = key.hash();"), [false, false, true]);
+    assert_eq!(
+        hashes("let _map = map.insert(map.new_map(), key, 1);"),
+        [true, true, false]
+    );
+}
+
+#[test]
+fn chosen_texts_cannot_make_a_map_slow() {
+    // The hash that a program can see is known, so somebody can choose texts of
+    // 16 bytes that all have the same one: for any first half, there is a second
+    // half that leads to the wanted hash. A seed that is mixed into the finished
+    // hash would not separate them, so maps have a hash with a seed of their own.
+    const HARNESS: &str = r#"#include "runtime.c"
+enum { COUNT = 4096 };
+
+static int is_printable(uint64_t word) {
+    for (int i = 0; i < 8; ++i) {
+        unsigned char byte = (unsigned char)(word >> (8 * i));
+        if (byte < 32 || byte > 126) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int main(void) {
+    int64_t map = 0;
+    aic_rt_map_new(&aic_rt_map_strings, &map);
+    uint64_t start = aic_rt_hash_mix(UINT64_C(0x243F6A8885A308D3), 16);
+    int64_t known = 0;
+    int count = 0;
+    for (uint64_t n = 0; count < COUNT; ++n) {
+        char text[17];
+        snprintf(text, sizeof(text), "%08llu", (unsigned long long)n);
+        uint64_t first = 0;
+        memcpy(&first, text, 8);
+        uint64_t second = aic_rt_hash_mix(start, first) ^ UINT64_C(0x6161616161616161);
+        if (!is_printable(second)) {
+            continue;
+        }
+        memcpy(text + 8, &second, 8);
+        int64_t hash = aic_rt_string_hash(text, 16);
+        known = count == 0 ? hash : known;
+        if (hash != known) {
+            printf("the texts have different hashes\n");
+            return 1;
+        }
+        aic_rt_map_insert_string(map, text, 16, 16, "x", 1, 1);
+        count += 1;
+    }
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, map);
+    size_t steps = 0;
+    for (size_t at = 0; at <= slot->index_mask; ++at) {
+        if (slot->index[at] != 0) {
+            steps += (at - aic_rt_map_home(slot, slot->hashes[slot->index[at] - 1])) & slot->index_mask;
+        }
+    }
+    printf("%zu entries, %zu steps\n", slot->len, steps);
+    return slot->len == COUNT && steps < 4 * COUNT ? 0 : 1;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness"))
+        .output()
+        .expect("run harness");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]

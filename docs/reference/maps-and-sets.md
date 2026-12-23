@@ -40,6 +40,20 @@ Equal keys must have equal hashes. If an `impl Eq` ignores a field, the `impl Ha
 
 `eq` and `cmp` of a key run while the map is locked. They must not use the map that they are called for. `hash` runs before.
 
+### Keys from outside
+
+A map that takes its keys from outside, such as the names of HTTP headers, is safe against keys that somebody chose to make it slow. Each process has a random seed for the hashes in its maps, so nobody can know which keys have the same hash.
+
+| Key type | Protected |
+| --- | --- |
+| `String`, `Bytes`, integers, `Char` and `Bool` | yes |
+| `Option`, `Result`, tuples, `Vec`, `Deque` and `Box` of these types | yes |
+| a type with an `impl Hash` of the program, also as a part of another key | no |
+
+An `impl Hash` returns the hash that `hash()` has everywhere in the program, and that one is known. For keys from outside, use a tuple of the fields as the key instead of the struct.
+
+The seed changes neither `hash()`, which gives the same value in every run, nor the order of a map.
+
 ## Values
 
 A value can be of any type that is data: numbers, texts, structs, enums, `Vec`, `Box`, recursive types, function values, `dyn` values and `()`.

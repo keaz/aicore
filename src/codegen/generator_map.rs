@@ -320,7 +320,7 @@ impl<'a> Generator<'a> {
     fn map_key_hash(&mut self, key: &Value, fctx: &mut FnCtx) -> String {
         let mut lines = Vec::new();
         let repr = slot_repr(key, &key.ty);
-        let hash = self.push_hash(&key.ty, &repr, &mut lines);
+        let hash = self.push_map_hash(&key.ty, &repr, &mut lines);
         fctx.lines.extend(lines);
         hash
     }

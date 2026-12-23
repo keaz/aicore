@@ -2153,7 +2153,78 @@ static int aic_rt_map_key_compare_raw(
 /* Shifts a hash of 64 bits down to a place in the index. */
 #define AIC_RT_MAP_SPREAD UINT64_C(0x9E3779B97F4A7C15)
 
-int64_t aic_rt_string_hash(const char* ptr, int64_t len);
+/*
+ * The hashes of keys. `hash()` of a program is the same in every process, so
+ * somebody who chooses keys can find many with one hash, and each operation of
+ * the map would look at all of them. So a map has hashes of its own, with a
+ * secret seed for each process. They stay inside of maps: the order of a map
+ * does not depend on them.
+ *
+ * The seed cannot be mixed into the finished hash of a text, because texts with
+ * the same hash would stay together. `aic_rt_map_text_hash` is SipHash-1-3 with
+ * the seed as its key. Generated code (`push_map_hash`) mixes the seed into the
+ * other keys, before and after it reads the value.
+ *
+ * An `impl Hash` of the program returns a hash without the seed.
+ */
+uint64_t aic_rt_map_seeds[2];
+
+static pthread_once_t aic_rt_map_seeds_once = PTHREAD_ONCE_INIT;
+
+static void aic_rt_map_seeds_init(void) {
+    if (aic_rt_os_random_fill((unsigned char*)aic_rt_map_seeds, sizeof(aic_rt_map_seeds))) {
+        return;
+    }
+    /* Without a random source: the time and an address, which is random too on
+     * most systems. */
+    struct timespec now = {0, 0};
+    (void)clock_gettime(CLOCK_REALTIME, &now);
+    aic_rt_map_seeds[0] = ((uint64_t)now.tv_nsec << 32) ^ (uint64_t)now.tv_sec;
+    aic_rt_map_seeds[1] = (uint64_t)(uintptr_t)&now * AIC_RT_MAP_SPREAD;
+}
+
+#define AIC_RT_ROTATE(x, by) (((x) << (by)) | ((x) >> (64 - (by))))
+
+#define AIC_RT_SIP_ROUND(a, b, c, d) \
+    do { \
+        (a) += (b); \
+        (c) += (d); \
+        (b) = AIC_RT_ROTATE(b, 13) ^ (a); \
+        (d) = AIC_RT_ROTATE(d, 16) ^ (c); \
+        (a) = AIC_RT_ROTATE(a, 32) + (d); \
+        (c) += (b); \
+        (b) = AIC_RT_ROTATE(b, 17) ^ (c); \
+        (d) = AIC_RT_ROTATE(d, 21) ^ (a); \
+        (c) = AIC_RT_ROTATE(c, 32); \
+    } while (0)
+
+int64_t aic_rt_map_text_hash(const char* ptr, int64_t len) {
+    size_t n = ptr != NULL && len > 0 ? (size_t)len : 0;
+    uint64_t a = aic_rt_map_seeds[0] ^ UINT64_C(0x736F6D6570736575);
+    uint64_t b = aic_rt_map_seeds[1] ^ UINT64_C(0x646F72616E646F6D);
+    uint64_t c = aic_rt_map_seeds[0] ^ UINT64_C(0x6C7967656E657261);
+    uint64_t d = aic_rt_map_seeds[1] ^ UINT64_C(0x7465646279746573);
+    uint64_t word;
+    size_t i = 0;
+    for (; n - i >= 8; i += 8) {
+        memcpy(&word, ptr + i, 8);
+        d ^= word;
+        AIC_RT_SIP_ROUND(a, b, c, d);
+        a ^= word;
+    }
+    word = (uint64_t)n << 56;
+    for (size_t k = 0; i + k < n; ++k) {
+        word |= (uint64_t)(unsigned char)ptr[i + k] << (8 * k);
+    }
+    d ^= word;
+    AIC_RT_SIP_ROUND(a, b, c, d);
+    a ^= word;
+    c ^= 0xFF;
+    AIC_RT_SIP_ROUND(a, b, c, d);
+    AIC_RT_SIP_ROUND(a, b, c, d);
+    AIC_RT_SIP_ROUND(a, b, c, d);
+    return (int64_t)(a ^ b ^ c ^ d);
+}
 
 static void aic_rt_map_out_of_memory(void) {
     const char* message = "map: out of memory";
@@ -2403,6 +2474,8 @@ static AIC_RT_NOINLINE int aic_rt_map_rebuild(AicMapSlot* slot) {
 
 int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle) {
     *out_handle = 0;
+    /* A thread has a key hashed only after it made a map or got one. */
+    (void)pthread_once(&aic_rt_map_seeds_once, aic_rt_map_seeds_init);
     AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_kept(&aic_rt_maps, &aic_rt_map_kept);
     if (slot == NULL) {
         return 1;
@@ -2882,7 +2955,7 @@ int64_t aic_rt_map_insert_string(
         free((void*)(uintptr_t)value.ptr);
         return 1;
     }
-    int64_t hash = aic_rt_string_hash(key.ptr, key.len);
+    int64_t hash = aic_rt_map_text_hash(key.ptr, key.len);
     aic_rt_map_insert(&aic_rt_map_strings, handle, hash, &key, &value);
     return 0;
 }
@@ -2897,7 +2970,7 @@ int64_t aic_rt_map_get_string(
 ) {
     AicString key = {key_ptr, key_len, key_cap};
     AicString value;
-    int64_t hash = aic_rt_string_hash(key_ptr, key_len);
+    int64_t hash = aic_rt_map_text_hash(key_ptr, key_len);
     int64_t found = aic_rt_map_get(&aic_rt_map_strings, handle, hash, &key, &value);
     *out_ptr = (char*)(uintptr_t)value.ptr;
     *out_len = value.len;

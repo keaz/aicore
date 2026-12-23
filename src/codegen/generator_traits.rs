@@ -26,8 +26,21 @@ use crate::core_traits::CoreTrait;
 
 /// The start value of every hash.
 const HASH_SEED: u64 = 0x243F_6A88_85A3_08D3;
+/// Two seeds of the process for the hashes in maps, `aic_rt_map_seeds` in the
+/// runtime.
+const MAP_SEEDS: &str = "[2 x i64]* @aic_rt_map_seeds";
 /// The text that `debug()` builds, `AicRtText` in the runtime.
 const TEXT_TYPE: &str = "{ i8*, i64, i64 }";
+
+/// Who asks for a hash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HashUse {
+    /// The program. The hash is the same in every process.
+    Program,
+    /// A map. The hash has the seed of the process, see "The hashes of keys" in
+    /// the runtime.
+    Map,
+}
 
 /// `aic_rt_hash_mix` in the runtime computes the same.
 const HASH_MIX: &str = "\
@@ -308,11 +321,20 @@ impl<'a> Generator<'a> {
 
     /// The name of the function of `core` for `ty`.
     fn core_fn(&mut self, core: CoreTrait, ty: &LType) -> String {
-        let key = (core, format!("{ty:?}"));
+        self.core_fn_for(core, ty, HashUse::Program)
+    }
+
+    /// `hash_use` counts for `Hash` only.
+    fn core_fn_for(&mut self, core: CoreTrait, ty: &LType, hash_use: HashUse) -> String {
+        let use_name = match hash_use {
+            HashUse::Program => "",
+            HashUse::Map => "map_",
+        };
+        let key = (core, format!("{use_name}{ty:?}"));
         if let Some(name) = self.core_fns.get(&key) {
             return name.clone();
         }
-        let name = format!("aic_{}_{}", core.method(), self.core_fns.len());
+        let name = format!("aic_{use_name}{}_{}", core.method(), self.core_fns.len());
         self.core_fns.insert(key, name.clone());
         let llvm_ty = llvm_slot_type(ty);
         let (ret, params) = match core {
@@ -330,7 +352,7 @@ impl<'a> Generator<'a> {
             CoreTrait::Eq if self.is_deep_step(ty) => self.push_deep_eq_body(ty, &name, &mut lines),
             CoreTrait::Eq => self.push_eq_body(ty, &mut lines),
             CoreTrait::Ord => self.push_cmp_body(ty, &mut lines),
-            CoreTrait::Hash => self.push_hash_body(ty, &mut lines),
+            CoreTrait::Hash => self.push_hash_body(ty, hash_use, &mut lines),
             CoreTrait::Debug => self.push_debug_body(ty, &mut lines),
             CoreTrait::Clone | CoreTrait::Display => self.push_clone_body(ty, &mut lines),
         }
@@ -810,19 +832,68 @@ impl<'a> Generator<'a> {
         mixed
     }
 
-    pub(super) fn push_hash(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
-        let seed = HASH_SEED.to_string();
+    /// The value of `hash()` in the program.
+    fn push_hash(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
+        self.push_hash_for(HashUse::Program, ty, repr, lines)
+    }
+
+    /// The hash of a key in a map. A map with `String` keys has the same one in
+    /// the runtime.
+    pub(super) fn push_map_hash(
+        &mut self,
+        ty: &LType,
+        repr: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
+        let hash = self.push_hash_for(HashUse::Map, ty, repr, lines);
+        if *ty == LType::String {
+            return hash;
+        }
+        let seed = self.push_map_seed(1, lines);
+        self.push_hash_mix(&hash, &seed, lines)
+    }
+
+    fn push_map_seed(&mut self, index: usize, lines: &mut Vec<String>) -> String {
+        self.extern_decls
+            .insert("@aic_rt_map_seeds = external global [2 x i64]".to_string());
+        let seed = self.new_temp();
+        lines.push(format!(
+            "  {seed} = load i64, i64* getelementptr inbounds ([2 x i64], {MAP_SEEDS}, i64 0, i64 {index})"
+        ));
+        seed
+    }
+
+    /// The start value of a hash.
+    fn push_hash_seed(&mut self, hash_use: HashUse, lines: &mut Vec<String>) -> String {
+        match hash_use {
+            HashUse::Program => HASH_SEED.to_string(),
+            HashUse::Map => self.push_map_seed(0, lines),
+        }
+    }
+
+    fn push_hash_for(
+        &mut self,
+        hash_use: HashUse,
+        ty: &LType,
+        repr: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
         if *ty == LType::Unit {
+            let seed = self.push_hash_seed(hash_use, lines);
             return self.push_hash_mix(&seed, "0", lines);
         }
         if *ty == LType::String {
+            let function = match hash_use {
+                HashUse::Program => "aic_rt_string_hash",
+                HashUse::Map => "aic_rt_map_text_hash",
+            };
             self.extern_decls
-                .insert("declare i64 @aic_rt_string_hash(i8*, i64)".to_string());
+                .insert(format!("declare i64 @{function}(i8*, i64)"));
             let ptr = self.push_part(ty, repr, 0, lines);
             let len = self.push_part(ty, repr, 1, lines);
             let hash = self.new_temp();
             lines.push(format!(
-                "  {hash} = call i64 @aic_rt_string_hash(i8* {ptr}, i64 {len})"
+                "  {hash} = call i64 @{function}(i8* {ptr}, i64 {len})"
             ));
             return hash;
         }
@@ -833,11 +904,12 @@ impl<'a> Generator<'a> {
         };
         let llvm_ty = llvm_type(ty);
         let Some(bits) = bits else {
-            let function = self.core_fn(CoreTrait::Hash, ty);
+            let function = self.core_fn_for(CoreTrait::Hash, ty, hash_use);
             let hash = self.new_temp();
             lines.push(format!("  {hash} = call i64 @{function}({llvm_ty} {repr})"));
             return hash;
         };
+        let seed = self.push_hash_seed(hash_use, lines);
         match bits {
             64 => self.push_hash_mix(&seed, repr, lines),
             128 => {
@@ -860,18 +932,18 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn push_hash_body(&mut self, ty: &LType, lines: &mut Vec<String>) {
+    fn push_hash_body(&mut self, ty: &LType, hash_use: HashUse, lines: &mut Vec<String>) {
         if let Some(hash) = self.push_core_method(CoreTrait::Hash, ty, &["%v"], "i64", lines) {
             lines.push(format!("  ret i64 {hash}"));
             return;
         }
         if let Some(contents) = self.box_contents(ty) {
             let value = self.push_contents(&contents, "%v", lines);
-            let hash = self.push_hash(&contents, &value, lines);
+            let hash = self.push_hash_for(hash_use, &contents, &value, lines);
             lines.push(format!("  ret i64 {hash}"));
             return;
         }
-        let seed = HASH_SEED.to_string();
+        let seed = self.push_hash_seed(hash_use, lines);
         if let Some(items) = self.push_items(ty, "%v", lines) {
             // The length keeps `([1], [])` and `([], [1])` apart.
             let start = self.push_hash_mix(&seed, &items.len, lines);
@@ -879,7 +951,7 @@ impl<'a> Generator<'a> {
             lines.push(format!("  store i64 {start}, i64* %hash_slot"));
             self.push_loop_start(&items.len, lines);
             let item = self.push_item(&items, lines);
-            let hash = self.push_hash(&items.ty, &item, lines);
+            let hash = self.push_hash_for(hash_use, &items.ty, &item, lines);
             let before = self.new_temp();
             lines.push(format!("  {before} = load i64, i64* %hash_slot"));
             let after = self.push_hash_mix(&before, &hash, lines);
@@ -892,7 +964,7 @@ impl<'a> Generator<'a> {
             let mut hash = seed;
             for (index, part_ty) in field_parts(layout) {
                 let part = self.push_part(ty, "%v", index, lines);
-                let part_hash = self.push_hash(&part_ty, &part, lines);
+                let part_hash = self.push_hash_for(hash_use, &part_ty, &part, lines);
                 hash = self.push_hash_mix(&hash, &part_hash, lines);
             }
             lines.push(format!("  ret i64 {hash}"));
@@ -906,7 +978,7 @@ impl<'a> Generator<'a> {
             for (index, payload_ty) in &payloads {
                 lines.push(format!("variant_{index}:"));
                 let part = self.push_part(ty, "%v", index + 1, lines);
-                let part_hash = self.push_hash(payload_ty, &part, lines);
+                let part_hash = self.push_hash_for(hash_use, payload_ty, &part, lines);
                 let hash = self.push_hash_mix(&hash, &part_hash, lines);
                 lines.push(format!("  ret i64 {hash}"));
             }
@@ -1389,7 +1461,7 @@ impl<'a> Generator<'a> {
         let item = self.push_item(&items, lines);
         let key = self.push_part(&items.ty, &item, 0, lines);
         let value = self.push_part(&items.ty, &item, 1, lines);
-        let hash = self.push_hash(&types.key, &key, lines);
+        let hash = self.push_map_hash(&types.key, &key, lines);
         lines.extend([
             format!("  store {key_llvm} {key}, {key_llvm}* %key_slot"),
             format!(
