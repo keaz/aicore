@@ -2081,6 +2081,178 @@ async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, co
     );
 }
 
+/// Instead of `clang`: `main` first makes its future again and again, polls it
+/// one time more in each round, and drops it where it waits.
+#[cfg(unix)]
+const DROPS_AT_EACH_STOP: &str = r#"#!/bin/sh
+for file in "$@"; do
+  case "$file" in
+    *.ll)
+      sed 's/= call i64 @aic_rt_async_drive(/= call i64 @drop_at_each_stop(/' "$file" > "$file.new"
+      grep -q '^declare i64 @aic_rt_async_poll_once' "$file" ||
+        echo 'declare i64 @aic_rt_async_poll_once(i8*, i8*, i8*)' >> "$file.new"
+      cat >> "$file.new" <<'LL'
+declare i32 @puts(i8*)
+@drop_at_each_stop.text = private constant [5 x i8] c"stop\00"
+define i64 @drop_at_each_stop(i8* %last, i8* %last_poll, i8* %out) {
+entry:
+  br label %round
+round:
+  %polls = phi i64 [ 0, %entry ], [ %more, %stop ]
+  %future = call { i8*, i8*, i8* } @aic_main()
+  %frame = extractvalue { i8*, i8*, i8* } %future, 0
+  %poll = extractvalue { i8*, i8*, i8* } %future, 1
+  %drop = extractvalue { i8*, i8*, i8* } %future, 2
+  br label %next
+next:
+  %count = phi i64 [ 0, %round ], [ %counted, %waits ]
+  %enough = icmp eq i64 %count, %polls
+  br i1 %enough, label %stop, label %go_on
+go_on:
+  %rc = call i64 @aic_rt_async_poll_once(i8* %frame, i8* %poll, i8* %out)
+  %pending = icmp eq i64 %rc, 1
+  br i1 %pending, label %waits, label %finished
+waits:
+  call void @aic_rt_time_sleep_ms(i64 2)
+  %counted = add i64 %count, 1
+  br label %next
+stop:
+  call void @aic_rt_async_drop(i8* %frame, i8* %drop)
+  %text = getelementptr inbounds [5 x i8], [5 x i8]* @drop_at_each_stop.text, i32 0, i32 0
+  %printed = call i32 @puts(i8* %text)
+  %more = add i64 %polls, 1
+  br label %round
+finished:
+  call void @aic_rt_async_drop(i8* %frame, i8* %drop)
+  ret i64 0
+}
+LL
+      mv "$file.new" "$file"
+      ;;
+  esac
+done
+exec "${AIC_REAL_CLANG:-clang}" "$@"
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_future_that_is_dropped_while_it_waits_releases_its_temporaries_once() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempdir().expect("tempdir");
+    let clang = dir.path().join("clang.sh");
+    std::fs::write(&clang, DROPS_AT_EACH_STOP).expect("write script");
+    std::fs::set_permissions(&clang, PermissionsExt::from_mode(0o755)).expect("chmod script");
+    let output = run_with_leak_check(
+        r#"
+import std.box;
+import std.fs;
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+trait Say { fn say(self: Self, k: Int) -> Int; }
+
+struct Lease { name: String }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(f"drop {self.name}"); }
+}
+impl Lease {
+    fn size(self, k: Int) -> Int { len(self.name) + k }
+    fn add(&mut self, k: Int) -> Int { len(self.name) + k }
+}
+struct Pair { first: Lease, second: Lease, tags: Vec[String] }
+struct Plain { name: String, tags: Vec[String] }
+impl Say[Plain] { fn say(self: Plain, k: Int) -> Int { len(self.name) + k } }
+
+fn lease(name: String) -> Lease effects { io } capabilities { io } {
+    println_str(f"make {name}");
+    Lease { name: f"{name}" }
+}
+fn text(p: String, n: Int) -> String { f"{p}{n}" }
+fn table(k: String) -> Map[String, Int] { map.insert(map.new_map(), k, 1) }
+fn both(a: Lease, b: Lease) -> Int { len(a.name) + len(b.name) }
+fn keep(a: Lease, b: Lease) -> Pair { Pair { first: a, second: b, tags: [text("t", 1)] } }
+fn sum(a: String, m: Map[String, Int], v: Vec[String], n: Int) -> Int { len(a) + map.size(m) + v.len + n }
+
+async fn late() -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+    match await async_read_text_submit("/dev/null") { Ok(t) => len(t), Err(_) => 100 }
+}
+async fn word(p: String) -> String effects { fs, concurrency } capabilities { fs, concurrency } {
+    text(p, await late())
+}
+async fn later(name: String) -> Lease effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let n = await late();
+    lease(name)
+}
+async fn tried(n: Int) -> Result[Lease, String] effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let got = await later("tried");
+    if n > 0 { Ok(got) } else { Err("none") }
+}
+
+async fn parts_of_a_value() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let p = Pair { first: lease("a"), second: await later("b"), tags: [text("x", 1), await word("y")] };
+    let list = [lease("c"), await later("d"), lease("e")];
+    let tuple = (lease("f"), text("s", 1), await word("w"));
+    both(p.first, lease("g")) + list.len + len(tuple.1)
+}
+async fn arguments() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let a = lease("h");
+    let mut p = keep(a, await later("i"));
+    p.first = await later("j");
+    p.tags = vec.push(p.tags, await word("t"));
+    let mut v = [lease("k")];
+    v = vec.push(v, await later("l"));
+    let n = sum(text("a", 1), table(text("m", 2)), [text("v", 1), await word("v")], await late());
+    let q = "q";
+    let line = f"{text(q, n)} {await word(text(q, 1))} {p.first.name}";
+    len(line) + v.len + lease("m").size(await late()) + lease("n").add(await late())
+}
+async fn borrowed_and_boxed() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let b = box.new_box(await later("o"));
+    let d: dyn Say = Plain { name: text("n", 1), tags: [await word("p")] };
+    let mut total = d.say(await late());
+    for l in [lease("p"), lease("q")] { total = total + len(l.name) + await late(); };
+    let base = lease("r");
+    let shift = |k: Int| -> Int { len(base.name) + k };
+    let some = match (lease("s"), await word("u")) { (l, w) => len(l.name) + len(w) };
+    total + some + shift(await late()) + len((*b).name)
+}
+async fn left_early(n: Int) -> Result[Int, String] effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let k = both(lease("v"), (await tried(1))?);
+    Ok(k + both(lease("w"), (await tried(n))?))
+}
+
+async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let n = await parts_of_a_value() + await arguments() + await borrowed_and_boxed();
+    match await left_early(0) { Ok(_) => n, Err(_) => 0 }
+}
+"#,
+        &[],
+        &[("AIC_CLANG", clang.to_str().expect("path"))],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
+
+    let rounds = stdout.split("stop\n").collect::<Vec<_>>();
+    // A read that is ready at once makes no stop.
+    assert!(rounds.len() > 10, "{} rounds: {stdout}", rounds.len());
+    for (stops, round) in rounds.iter().enumerate() {
+        let names = |what: &str| {
+            let mut names = round
+                .lines()
+                .filter_map(|line| line.strip_prefix(what))
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(names("make "), names("drop "), "after {stops} stops");
+    }
+}
+
 #[test]
 fn a_closure_that_is_stored_after_it_was_used_owns_its_captures() {
     assert_users_output(
