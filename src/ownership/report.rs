@@ -132,6 +132,7 @@ pub(super) fn keeper_text(keeper: &KeptBy) -> String {
         "field" => format!("the field '{name}' keeps it"),
         "element" => format!("an element of '{name}' keeps it"),
         "variable" => format!("the variable '{name}' keeps it"),
+        "list" => "the list keeps it".to_string(),
         "closure" => "the closure keeps it".to_string(),
         "result" => "the function returns it".to_string(),
         "dyn" => format!("the '{name}' value keeps it"),

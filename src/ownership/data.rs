@@ -80,6 +80,8 @@ pub enum ShareReason {
 pub enum Keeper {
     /// The function or method that is called.
     Call(String),
+    /// A list literal.
+    List,
     Field(String),
     /// An element that is assigned; the name is that of the `Vec`.
     Element(String),
@@ -103,6 +105,7 @@ impl Keeper {
     pub fn parts(&self) -> (&'static str, Option<&str>) {
         match self {
             Keeper::Call(name) => ("call", Some(name)),
+            Keeper::List => ("list", None),
             Keeper::Field(name) => ("field", Some(name)),
             Keeper::Element(name) => ("element", Some(name)),
             Keeper::Payload(name) => ("payload", Some(name)),
@@ -1967,6 +1970,7 @@ impl<'l> Lowering<'l> {
         exprs.extend(args);
         let shown_name = match name.as_str() {
             FOR_ITERATOR | FOR_NEXT => Keeper::ForLoop,
+            _ if is_list_literal(expr, callee, args) => Keeper::List,
             _ => Keeper::Call(if is_method { name } else { path_text(callee) }),
         };
         let operands = exprs

@@ -1264,6 +1264,7 @@ impl<'a> Checker<'a> {
                     }
                     self.type_params_in_scope = header_scope;
                     self.type_param_bounds_in_scope = header_bounds;
+                    let before = self.diagnostics.len();
                     for ty in &impl_def.trait_args {
                         let ty = self
                             .types
@@ -1283,6 +1284,9 @@ impl<'a> Checker<'a> {
                         }
                     } else {
                         self.report_crate_hidden_trait(&impl_def.trait_name, impl_def.span);
+                        if self.diagnostics.len() == before {
+                            self.check_drop_target(impl_def);
+                        }
                     }
                     for method in &impl_def.methods {
                         self.enter_type_params(&method.generics);
@@ -11928,6 +11932,77 @@ impl<'a> Checker<'a> {
         ))
     }
 
+    /// Reports `E1375` for an `impl Drop` of a type that is neither a struct or
+    /// enum of the program nor a handle. `drop` would never run for a `Vec`, a
+    /// tuple or an `Int`. For a type that `std` declares it would run in every
+    /// use, also inside `std`, whose functions expect values they can share;
+    /// only the module of `std` that declares the type can implement it. And
+    /// generated code cannot tell `W[Ref[Int]]` from `W[Int]`.
+    fn check_drop_target(&mut self, impl_def: &ir::ImplDef) {
+        let target_of = |def: &ir::ImplDef| {
+            let is_drop = !def.is_inherent && Self::unqualified_name(&def.trait_name) == "Drop";
+            let written = self
+                .types
+                .get(def.trait_args.first().filter(|_| is_drop)?)?;
+            Some((written.clone(), self.normalize_type(written)))
+        };
+        let Some((written, target)) = target_of(impl_def) else {
+            return;
+        };
+        // The resolver compares the types as they are written, so it does not
+        // see two impls when one of them uses an alias.
+        let is_repeated = (self.program.items.iter())
+            .filter_map(|item| match item {
+                ir::Item::Impl(def) => Some(def),
+                _ => None,
+            })
+            .take_while(|def| def.symbol != impl_def.symbol)
+            .filter_map(target_of)
+            .any(|(other, resolved)| resolved == target && other != written);
+        if is_repeated {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1105",
+                    format!("conflicting impl for trait 'Drop': '{written}' is '{target}', which has one already"),
+                    self.file,
+                    impl_def.span,
+                )
+                .with_help("remove duplicate impl or use a different concrete type"),
+            );
+            return;
+        }
+        let name = base_type_name(&target);
+        let structs = self.visible_struct_candidates(name);
+        let enums = self.visible_enum_candidates(name);
+        let modules =
+            (structs.iter().map(|info| &info.module)).chain(enums.iter().map(|info| &info.module));
+        let is_declared_here = modules
+            .clone()
+            .any(|module| !is_std_module_name(module) || self.module_matches_current(module));
+        let has_reference = contains_reference_type(&target);
+        if (is_declared_here || crate::ownership::handle_can_have_drop(name)) && !has_reference {
+            return;
+        }
+        let what = if has_reference {
+            "a type with a reference in it"
+        } else if modules.count() > 0 {
+            "a type of the standard library"
+        } else {
+            "not a struct or enum"
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1375",
+                format!("`Drop` cannot be implemented for '{target}', which is {what}"),
+                self.file,
+                impl_def.span,
+            )
+            .with_help(
+                "put the value into a struct of the program, `struct Owner { value: .. }`, and implement `Drop` for the struct",
+            ),
+        );
+    }
+
     /// Whether `name` with the signature `sig` is the `drop` method of an
     /// `impl Drop[..]`. A method with this name in another trait or in an
     /// inherent `impl` is not.
@@ -17559,6 +17634,13 @@ fn base_type_name(ty: &str) -> &str {
 
 fn method_name_key(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Whether the type is a `Ref` or `RefMut`, or has one as a type argument.
+fn contains_reference_type(ty: &str) -> bool {
+    matches!(base_type_name(ty), "Ref" | "RefMut")
+        || extract_generic_args(ty)
+            .is_some_and(|args| args.iter().any(|arg| contains_reference_type(arg)))
 }
 
 /// `Lease` of `Lease::drop`.

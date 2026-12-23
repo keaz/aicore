@@ -1,0 +1,48 @@
+module examples.core.drop_target_invalid;
+
+// `Drop` is for the structs and enums of a program, and for handles such as
+// `Map`. `aic check` reports E1375 for the other types: `drop` would never run
+// for a `Vec` or a `String`, and `Option` belongs to the standard library.
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+impl Drop[Vec[Int]] {
+    fn drop(self: Vec[Int]) -> () effects { io } { // E1375 for the `impl`
+        println_int(self.len);
+    }
+}
+
+impl Drop[String] {
+    fn drop(self: String) -> () effects { io } { // E1375 for the `impl`
+        println_str(self);
+    }
+}
+
+impl Drop[Option[Int]] {
+    fn drop(self: Option[Int]) -> () effects { io } { // E1375 for the `impl`
+        println_str("option");
+    }
+}
+
+// A struct of the program around the value can have a `drop` method, also
+// through an alias.
+struct Batch {
+    items: Vec[Int],
+}
+
+type Work = Batch;
+
+impl Drop[Work] {
+    fn drop(self: Work) -> () effects { io } {
+        println_int(self.items.len);
+    }
+}
+
+fn main() -> Int {
+    let batch = Batch {items: [1, 2, 3]};
+    batch.items.len
+}

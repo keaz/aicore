@@ -530,6 +530,33 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_drop_method_of_an_alias_runs_for_the_type() {
+    assert_output(
+        r#"
+struct Tag { id: Int }
+type Label = Tag;
+impl Drop[Label] {
+    fn drop(self: Label) -> () effects { io } { println_str(f"tag {self.id}"); }
+}
+struct Named[T] { value: T }
+type Number = Int;
+impl Drop[Named[Number]] {
+    fn drop(self: Named[Number]) -> () effects { io } { println_str(f"named {self.value}"); }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let a = Tag { id: 1 };
+    let b: Label = Tag { id: 2 };
+    let c = Named { value: 3 };
+    let other = Named { value: true };
+    println_str("end");
+    0
+}
+"#,
+        "end; named 3; tag 2; tag 1",
+    );
+}
+
+#[test]
 fn std_functions_leave_no_handle_behind() {
     // Only the open-handle report can tell here: these handles print nothing.
     assert_output(

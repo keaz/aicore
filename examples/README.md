@@ -13,6 +13,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
+- `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run
 - `core/moved_by_call_invalid.aic` - a value that is used after a call took it over, with the line in the called function that keeps it
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch

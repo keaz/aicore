@@ -695,6 +695,7 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn generate(&mut self) {
+        self.resolve_drop_impl_types();
         self.evaluate_all_consts();
         self.collect_fn_sigs();
         self.gen_extern_wrappers();
@@ -4297,6 +4298,16 @@ impl<'a> Generator<'a> {
             repr: Some(out_reg),
         };
         Some(self.temp_value(output, fctx))
+    }
+
+    /// `impl Drop[..]` can name its type through an alias, but values have the
+    /// type that the alias stands for.
+    fn resolve_drop_impl_types(&mut self) {
+        for (written, method) in std::mem::take(&mut self.drop_impl_methods) {
+            if let Some(ty) = self.parse_type_repr(&written, crate::span::Span::new(0, 0)) {
+                self.drop_impl_methods.insert(render_type(&ty), method);
+            }
+        }
     }
 
     pub(super) fn drop_impl_method_for_type(&self, ty: &LType) -> Option<String> {

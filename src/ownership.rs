@@ -64,6 +64,13 @@ pub const HANDLE_TYPES: &[&str] = &[
     "TlsStream",
 ];
 
+/// Whether a program can implement `Drop` for this handle type of `std`. Not
+/// for `Async`, because generated code runs no `drop` for a future, and not
+/// for `Set`, because its functions move the map inside out of it.
+pub fn handle_can_have_drop(name: &str) -> bool {
+    HANDLE_TYPES.contains(&name) && !matches!(name, "Async" | "Set")
+}
+
 /// What the compiler has to do for the owners of a value (ADR 0002). The
 /// variants are in the order in which a part decides about the whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -745,7 +752,16 @@ impl<'a> Analysis<'a> {
                 }
                 ir::Item::Function(func) => analysis.add_function(item_origin(index), func, false),
                 ir::Item::Impl(def) => {
-                    let is_drop = !def.is_inherent && last_segment(&def.trait_name) == "Drop";
+                    // A type that cannot have a `drop` method has an error of
+                    // its own; its values still have several owners.
+                    let is_drop = !def.is_inherent
+                        && last_segment(&def.trait_name) == "Drop"
+                        && !checked.diagnostics.iter().any(|found| {
+                            found.code == "E1375"
+                                && (found.spans.first()).is_some_and(|at| {
+                                    (at.start, at.end) == (def.span.start, def.span.end)
+                                })
+                        });
                     let target = def
                         .target
                         .or_else(|| def.trait_args.first().copied())

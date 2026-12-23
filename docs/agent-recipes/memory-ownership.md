@@ -128,6 +128,7 @@ Do not wrap the value in a `Vec` or a closure to get around the error: these kee
 - A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
 - A function that only reads its argument does not drop it. One that keeps it drops it, or hands it on.
 - For an earlier `drop`, put the local into a block of its own. `let _ = x;` does not end `x`, and there is no `drop(x)` function.
+- Implement `Drop` for a struct or enum of your program. For a `Vec`, a `String`, a tuple or a type of `std` it is `E1375`: put the value into a struct first.
 - You cannot call the method: `x.drop()` is `E1374`, because the owner runs `drop` too. To do the work at a chosen point, write a method with another name that `drop` can also call, and record that the work is done: see [Calling `drop`](../reference/memory.md#calling-drop).
 
 This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`, `drop first`:

@@ -567,6 +567,55 @@ fn only_the_owner_runs_drop() {
 }
 
 #[test]
+fn drop_is_only_for_types_that_run_it() {
+    // `drop` never ran for the first group. For the second it would change a
+    // type that `std` uses too.
+    let refused = [
+        "Int",
+        "String",
+        "Vec[Int]",
+        "(Int, Bool)",
+        "Fn(Int) -> Int",
+        "dyn Sized",
+        "Async[Int]",
+        "Named[Ref[Int]]",
+        "Option[Int]",
+        "Result[Int, String]",
+        "Set[Int]",
+        "Bytes",
+    ];
+    let accepted = [
+        "Lease",
+        "Named[Int]",
+        "Choice",
+        "Short",
+        "Named[Number]",
+        "Map[String, Int]",
+        "Arc[Int]",
+    ];
+    let source = |ty: &str| {
+        format!(
+            "trait Sized {{ fn size(self: Self) -> Int; }}\nstruct Lease {{ id: Int }}\nstruct Named[T] {{ value: T }}\nenum Choice {{ Yes, No }}\ntype Short = Lease;\ntype Number = Int;\nimpl Drop[{ty}] {{ fn drop(self: {ty}) -> () {{ () }} }}\nfn main() -> Int {{ 0 }}"
+        )
+    };
+    let cases: Vec<(&str, String, &[&str])> = refused
+        .iter()
+        .map(|ty| (*ty, source(ty), ["E1375"].as_slice()))
+        .chain(accepted.iter().map(|ty| (*ty, source(ty), [].as_slice())))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(ty, source, expected)| (*ty, source.as_str(), *expected))
+        .collect();
+    check_all(&cases);
+    check_all(&[(
+        "two impls for one type",
+        "struct Lease { id: Int }\ntype Short = Lease;\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nimpl Drop[Short] { fn drop(self: Short) -> () { () } }\nfn main() -> Int { 0 }",
+        &["E1105"],
+    )]);
+}
+
+#[test]
 fn shared_values_are_never_reported() {
     check_all(&[
         (
@@ -892,7 +941,7 @@ fn generic_functions_and_contracts_count_their_reads() {
         (
             "a value of a type parameter is data",
             "fn wrap[T](x: T) -> Option[T] { Some(x) }\nfn count[T](v: Vec[T]) -> Int { vec.vec_len(v) }\nfn twice[T](x: T) -> Vec[T] { [x, x] }\nfn main() -> Int { count(twice(\"a\")) + (match wrap(1) { Some(n) => n, None => 0 }) }",
-            &["wrap: take", "count: borrow", "twice: take", "twice: 'x' by vec.push: takes", "twice: 'x' by vec.vec_of: read_again x"],
+            &["wrap: take", "count: borrow", "twice: take", "twice: 'x' by list: takes", "twice: 'x' by list: read_again x"],
         ),
         (
             "ensures reads the parameter after the body",
