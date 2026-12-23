@@ -1,16 +1,26 @@
 module tests.selfhost.borrow_invalid;
 
-struct FileHandle {
-    handle: Int,
+trait Drop[T] {
+    fn drop(self: T) -> ();
 }
 
-struct OpenFile {
-    file: FileHandle,
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () {
+        ()
+    }
+}
+
+struct Desk {
+    lease: Lease,
     line: Int,
 }
 
 fn main() -> Int {
-    let b = OpenFile {file: FileHandle {handle: 1}, line: 1};
+    let b = Desk {lease: Lease {id: 1}, line: 1};
     let moved = b;
-    b.line + b.file.handle
+    b.line + b.lease.id
 }

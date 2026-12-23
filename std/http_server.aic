@@ -190,20 +190,6 @@ intrinsic fn aic_http_server_write_response_intrinsic(conn: Int, response: Respo
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_http_server_async_write_response_intrinsic(conn: Int, response: Response) -> Result[Int, ServerError] effects { net };
 
-/// `aic_http_server_close_intrinsic` in `std.http_server`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.http_server` and call `aic_http_server_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_http_server_close_intrinsic(handle: Int) -> Result[Bool, ServerError] effects { net };
-
 /// `aic_http_server_text_response_intrinsic` in `std.http_server`.
 ///
 /// ## Example
@@ -258,8 +244,11 @@ intrinsic fn aic_http_server_header_intrinsic(resp: Response, name: String) -> O
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn listen(addr: String) -> Result[Int, ServerError] effects { net } {
-    aic_http_server_listen_intrinsic(addr)
+fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net } {
+    match aic_http_server_listen_intrinsic(addr) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `accept` in `std.http_server`.
@@ -274,8 +263,11 @@ fn listen(addr: String) -> Result[Int, ServerError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn accept(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net } {
-    aic_http_server_accept_intrinsic(listener, timeout_ms)
+fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net } {
+    match aic_http_server_accept_intrinsic(listener.handle, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `read_request` in `std.http_server`.
@@ -290,8 +282,8 @@ fn accept(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {
-    aic_http_server_read_request_intrinsic(conn, max_bytes, timeout_ms)
+fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {
+    aic_http_server_read_request_intrinsic(conn.handle, max_bytes, timeout_ms)
 }
 
 /// `write_response` in `std.http_server`.
@@ -306,8 +298,8 @@ fn read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, S
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net } {
-    aic_http_server_write_response_intrinsic(conn, http_server_response_to_raw(response))
+fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net } {
+    aic_http_server_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))
 }
 
 /// `close` in `std.http_server`.
@@ -322,8 +314,11 @@ fn write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError]
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn close(handle: Int) -> Result[Bool, ServerError] effects { net } {
-    aic_http_server_close_intrinsic(handle)
+fn close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net } {
+    match net.tcp_close(socket) {
+        Ok(closed) => Ok(closed),
+        Err(_) => Err(Net()),
+    }
 }
 
 /// `read_request_stream` in `std.http_server`.
@@ -339,7 +334,7 @@ fn close(handle: Int) -> Result[Bool, ServerError] effects { net } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn read_request_stream(
-    conn: Int,
+    conn: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
     chunk_bytes: Int,
@@ -448,7 +443,7 @@ fn request_stream_read_next(reader: RequestBodyReader) -> Result[RequestBodyStep
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn begin_streaming_response(
-    conn: Int,
+    conn: TcpStream,
     status: UInt16,
     headers: Map[String, String],
     content_length: Int,
@@ -460,7 +455,7 @@ fn begin_streaming_response(
         let wire = http_server_streaming_response_wire_text(status, headers, content_length);
         match http_server_send_bytes(conn, bytes.from_string(wire), timeout_ms) {
             Ok(_) => Ok(ResponseBodyWriter {
-                conn: conn,
+                conn: conn.handle,
                 timeout_ms: timeout_ms,
                 expected_bytes: content_length,
                 sent_bytes: 0,
@@ -491,7 +486,7 @@ fn write_streaming_response_chunk(
     if chunk_len > remaining {
         Err(BodyTooLarge())
     } else {
-        match http_server_send_bytes(writer.conn, chunk, writer.timeout_ms) {
+        match http_server_send_bytes(TcpStream { handle: writer.conn }, chunk, writer.timeout_ms) {
             Ok(written) => if written != chunk_len {
                 Err(Internal())
             } else {
@@ -539,7 +534,7 @@ fn finish_streaming_response(writer: ResponseBodyWriter) -> Result[Int, ServerEr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
     net.async_accept_submit(listener, timeout_ms)
 }
 
@@ -555,8 +550,11 @@ fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, Net
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
-    net.async_wait_int(op, timeout_ms)
+fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    match net.async_wait_int(op, timeout_ms) {
+        Ok(handle) => Ok(net.tcp_stream(handle)),
+        Err(err) => Err(err),
+    }
 }
 
 /// `async_accept` in `std.http_server`.
@@ -571,7 +569,7 @@ fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     net.async_accept(listener, timeout_ms)
 }
 
@@ -587,8 +585,8 @@ fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {
-    aic_http_server_async_read_request_intrinsic(conn, max_bytes, timeout_ms)
+fn async_read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {
+    aic_http_server_async_read_request_intrinsic(conn.handle, max_bytes, timeout_ms)
 }
 
 /// `async_write_response` in `std.http_server`.
@@ -603,8 +601,8 @@ fn async_read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Requ
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net } {
-    aic_http_server_async_write_response_intrinsic(conn, http_server_response_to_raw(response))
+fn async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net } {
+    aic_http_server_async_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))
 }
 
 /// `async_serve` in `std.http_server`.
@@ -620,7 +618,7 @@ fn async_write_response(conn: Int, response: ResponseView) -> Result[Int, Server
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn async_serve(
-    listener: Int,
+    listener: TcpListener,
     max_bytes: Int,
     accept_timeout_ms: Int,
     io_timeout_ms: Int,
@@ -880,7 +878,7 @@ fn http_server_status_reason_text(status: UInt16) -> String {
 
 /// `http_server_send_bytes` sends raw response bytes and maps transport errors into `ServerError`.
 fn http_server_send_bytes(
-    conn: Int,
+    conn: TcpStream,
     payload: Bytes,
     timeout_ms: Int,
 ) -> Result[Int, ServerError] effects { net } {
@@ -951,7 +949,7 @@ fn http_server_status_to_int(status: UInt16) -> Int {
 
 /// `async_serve_connection` serves one async request/response exchange and always closes the accepted connection.
 fn async_serve_connection(
-    conn: Int,
+    conn: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
     handler: Fn(Request) -> ResponseView,

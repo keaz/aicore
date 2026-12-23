@@ -95,8 +95,8 @@ Windows coverage in this document is intentionally low-level: the supported subs
 `std/http_server.aic` now exposes:
 
 - `async_accept_submit(listener, timeout_ms) -> Result[AsyncIntOp, NetError]`
-- `async_accept_wait(op, timeout_ms) -> Result[Int, NetError]`
-- `async_accept(listener, timeout_ms) -> Result[Int, NetError]`
+- `async_accept_wait(op, timeout_ms) -> Result[TcpStream, NetError]`
+- `async_accept(listener, timeout_ms) -> Result[TcpStream, NetError]`
 - `async_read_request(conn, max_bytes, timeout_ms) -> Result[Request, ServerError]`
 - `async_write_response(conn, response) -> Result[Int, ServerError]`
 - `async_serve(listener, max_bytes, accept_timeout_ms, io_timeout_ms, handler) -> Result[Int, ServerError]`
@@ -138,6 +138,7 @@ Language-level bridge:
   - `async_accept(listener, timeout_ms)` = `async_accept_submit(listener, timeout_ms)` then `async_wait_int(op, timeout_ms)`
   - `async_tcp_send(handle, payload, timeout_ms)` = `async_tcp_send_submit(handle, payload)` then `async_wait_int(op, timeout_ms)`
   - `async_tcp_recv(handle, max_bytes, timeout_ms)` = `async_tcp_recv_submit(handle, max_bytes, timeout_ms)` then `async_wait_string(op, timeout_ms)`
+  - When the wait times out, the wrapper cancels the operation, because the caller has no handle for it. A result that came at the last moment still counts. After a send that timed out, the peer can have a part of the data. `tls_async_send` and `tls_async_recv` do the same.
 - `std.http_server.async_accept_*` delegates directly to `std.net` async accept handles and preserves `NetError`.
 - `std.http_server.async_read_request` and `std.http_server.async_write_response` use dedicated async runtime intrinsics over the async net layer rather than falling back to the synchronous HTTP server helpers.
 - `std.http_server.async_serve(...)` composes async accept + native async read + handler dispatch + native async write, then closes the accepted connection before returning.
@@ -170,13 +171,12 @@ Example:
 ```aic
 import std.net;
 
-async fn accept_socket(listener: Int) -> Int effects { net, concurrency } capabilities { net, concurrency } {
-    let accepted = await async_accept_submit(listener, 2000);
-    let socket = match accepted {
-        Ok(h) => h,
-        Err(err) => 0,
-    };
-    socket
+// The result of the operation is an id. `tcp_stream` makes its owner.
+async fn accept_socket(listener: TcpListener) -> Result[TcpStream, NetError] effects { net, concurrency } capabilities { net, concurrency } {
+    match await async_accept_submit(listener, 2000) {
+        Ok(id) => Ok(tcp_stream(id)),
+        Err(err) => Err(err),
+    }
 }
 ```
 
@@ -204,7 +204,7 @@ async fn accept_socket(listener: Int) -> Int effects { net, concurrency } capabi
 
 - Queue-full submission returns `NetError::Timeout`.
 - Wait calls are single-consumer per operation handle.
-- Timeout while waiting does not destroy the in-flight operation; later wait can retry.
+- Timeout while waiting does not destroy the in-flight operation; later wait can retry. The wrappers that submit and wait in one call cancel it.
 - Fs async submission is bounded by `AIC_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
 - `async_runtime_pressure` snapshots expose `active_ops`, `queue_depth`, `op_limit`, and `queue_limit`.
 - Net async pressure remains process-wide over the worker pool:

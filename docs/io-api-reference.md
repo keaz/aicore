@@ -253,11 +253,11 @@ These modules are part of the current IO-adjacent surface and are used by server
 
 ```aic fragment
 // std.http_server
-fn listen(addr: String) -> Result[Int, ServerError] effects { net }
-fn accept(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net }
-fn read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
-fn write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }
-fn close(handle: Int) -> Result[Bool, ServerError] effects { net }
+fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net }
+fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }
+fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
+fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }
+fn close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net }
 fn response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView
 fn text_response(status: UInt16, body: String) -> ResponseView
 fn json_response(status: UInt16, body: String) -> ResponseView
@@ -266,6 +266,7 @@ fn header(resp: ResponseView, name: String) -> Option[String]
 // std.router
 fn new_router() -> Result[Router, RouterError]
 fn add(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError]
+fn add_route(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError]
 fn match_route(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]
 
 // std.config
@@ -278,7 +279,7 @@ fn require(config: Map[String, String], key: String) -> Result[String, ConfigErr
 Notes:
 
 - `std.http_server` stays synchronous; it is the transport-side companion to `std.http`.
-- `std.router` provides deterministic route registration and matching for request dispatch.
+- `std.router` provides deterministic route registration and matching for request dispatch. `add` takes the router over and returns it; when it fails, the router is gone. `add_route` leaves the router with its owner, so a program can go on after a refused route. The number of routers and routes has no fixed limit.
 - `std.config` composes `std.fs`, `std.json`, and `std.env` for startup config loading without pretending to be a network API.
 - `std.map` takes every key type with `Hash` and `Eq` and every value type that is data. See [Maps and Sets](reference/maps-and-sets.md).
 
@@ -357,7 +358,7 @@ enum ProcError {
     UnknownProcess,
 }
 
-type ProcHandle = UInt32
+struct ProcHandle { handle: Int }
 type ProcExitStatus = Int32
 
 struct ProcResult {
@@ -380,7 +381,7 @@ fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env }
 fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env }
 fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env }
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
-fn current_pid() -> Result[ProcHandle, ProcError] effects { proc }
+fn current_pid() -> Result[UInt32, ProcError] effects { proc }
 fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env }
 fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env }
 ```
@@ -388,8 +389,9 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
 Notes:
 
 - `run`/`pipe` success is about launch/execution plumbing; check `ProcResult.status` for command exit status.
-- Public wrappers validate runtime `Int` values at boundary conversion points (`UInt32` handles and `Int32` exit status).
-- Spawned-handle table capacity is bounded (`64` runtime slots).
+- Public wrappers validate runtime `Int` values at boundary conversion points (`UInt32` process numbers and `Int32` exit status).
+- `spawn` returns the owner of the process. `wait` and `kill` take it over. When it goes away without them, the process runs on.
+- The number of running processes has no fixed limit of the runtime.
 - Windows caveats:
   - Process APIs are available on Windows, but `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can still surface `ProcError::Io` for backend/runtime failures.
   - `wait`, `kill`, and `is_running` can surface `ProcError::UnknownProcess` when the handle is not valid on the current host.
@@ -443,9 +445,19 @@ struct UdpPacket {
     payload: Bytes,
 }
 
+struct TcpListener {
+    handle: Int,
+}
+
 struct TcpStream {
     handle: Int,
 }
+
+struct UdpSocket {
+    handle: Int,
+}
+
+trait TcpSocket[T]; // TcpListener and TcpStream
 
 struct AsyncIntOp {
     handle: Int,
@@ -479,43 +491,43 @@ struct AsyncRuntimePressureU32 {
     queue_limit: RuntimeLimitU32,
 }
 
-fn tcp_listen(addr: String) -> Result[Int, NetError] effects { net }
-fn tcp_local_addr(handle: Int) -> Result[String, NetError] effects { net }
-fn tcp_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net }
-fn tcp_connect(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net }
-fn tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net }
-fn tcp_send_timeout(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
-fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
-fn tcp_close(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }
-fn tcp_get_nodelay(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_keepalive(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }
-fn tcp_get_keepalive(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_keepalive_idle_secs(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_keepalive_idle_secs_u32(handle: Int, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }
-fn tcp_get_keepalive_idle_secs(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_keepalive_idle_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }
-fn tcp_set_keepalive_interval_secs(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_keepalive_interval_secs_u32(handle: Int, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }
-fn tcp_get_keepalive_interval_secs(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_keepalive_interval_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }
-fn tcp_set_keepalive_count(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_keepalive_count_u32(handle: Int, probe_count: UInt32) -> Result[Bool, NetError] effects { net }
-fn tcp_get_keepalive_count(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_keepalive_count_u32(handle: Int) -> Result[UInt32, NetError] effects { net }
-fn tcp_peer_addr(handle: Int) -> Result[String, NetError] effects { net }
-fn tcp_shutdown(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_shutdown_read(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_shutdown_write(handle: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_send_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_send_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
-fn tcp_get_send_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }
-fn tcp_set_recv_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }
-fn tcp_set_recv_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
-fn tcp_get_recv_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }
-fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }
+fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
+fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
+fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
+fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
+fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
+fn tcp_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
+fn tcp_close[S: TcpSocket](socket: S) -> Result[Bool, NetError] effects { net }
+fn tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }
+fn tcp_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }
+fn tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }
+fn tcp_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }
+fn tcp_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net }
+fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }
+fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }
+fn tcp_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net }
+fn tcp_set_keepalive_interval_secs_u32(stream: TcpStream, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }
+fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }
+fn tcp_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net }
+fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }
+fn tcp_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net }
+fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }
+fn tcp_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net }
+fn tcp_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net }
+fn tcp_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net }
+fn tcp_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net }
+fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
+fn tcp_set_send_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
+fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
+fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
+fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
+fn tcp_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
+fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
+fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
 fn tcp_stream(handle: Int) -> TcpStream
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
@@ -559,10 +571,10 @@ fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result
 fn tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
-fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
-fn async_tcp_send_submit(handle: Int, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
-fn async_tcp_recv_submit(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
-fn async_tcp_recv_submit_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
+fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
+fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
+fn async_tcp_recv_submit_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
 fn async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
 fn async_cancel_int(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency }
@@ -580,16 +592,16 @@ fn async_wait_any_string_u32(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms:
 fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }
 fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }
 fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency }
-fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
-fn async_tcp_send(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
-fn async_tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
-fn async_tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
-fn udp_bind(addr: String) -> Result[Int, NetError] effects { net }
-fn udp_local_addr(handle: Int) -> Result[String, NetError] effects { net }
-fn udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }
-fn udp_recv_from(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
-fn udp_recv_from_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
-fn udp_close(handle: Int) -> Result[Bool, NetError] effects { net }
+fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
+fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
+fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
+fn async_tcp_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }
+fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net }
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }
+fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
+fn udp_recv_from_u32(socket: UdpSocket, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
+fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net }
 fn dns_lookup(host: String) -> Result[String, NetError] effects { net }
 fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }
 fn dns_reverse(addr: String) -> Result[String, NetError] effects { net }
@@ -599,23 +611,23 @@ fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError]
 fn net_u16_to_int(value: NetPortU16) -> Int
 fn net_format_host_port(host: String, port: NetPortU16) -> String
 fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetError]
-fn tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[Int, NetError] effects { net }
-fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }
-fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }
-fn tcp_local_endpoint(handle: Int) -> Result[(String, NetPortU16), NetError] effects { net }
+fn tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
+fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net }
+fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net }
+fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net }
 ```
 
 Notes:
 
-- Network-handle table capacity is bounded (`128` runtime slots).
+- `TcpListener`, `TcpStream` and `UdpSocket` have one owner, which closes them. See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
+- `tcp_stream(handle)` makes the owner of a connection from the plain id that an async accept returns. Call it once for each id.
+- The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
-  - `AIC_RT_LIMIT_FS_FILES` (default/max: `1024`)
-  - `AIC_RT_LIMIT_PROC_HANDLES` (default/max: `64`)
-  - `AIC_RT_LIMIT_NET_HANDLES` (default/max: `128`)
+  - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
+  - `AIC_RT_LIMIT_ROUTER_ROUTES`: routes of one router (default: no fixed limit)
   - `AIC_RT_LIMIT_NET_ASYNC_OPS` (default/max: `512`)
   - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default/max: `64`)
   - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default: `1`, max: `32`, clamped to the async op limit)
-  - `AIC_RT_LIMIT_TLS_HANDLES` (default/max: `128`)
   - `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default/max: `256`)
   - `AIC_RT_LIMIT_CONC_TASKS` (default/max: `128`)
   - `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
@@ -722,12 +734,12 @@ type TlsVersionCode = UInt8;
 
 fn default_tls_config() -> TlsConfig
 fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig
-fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
-fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
-fn tls_upgrade(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
-fn tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
-fn tls_accept(listener_handle: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
 fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }
 fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net }

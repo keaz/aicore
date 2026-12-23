@@ -55,7 +55,21 @@ struct UdpPacket {
     payload: Bytes,
 }
 
-/// `TcpStream` is a `struct` in `std.net`.
+/// `TcpListener` is a socket that waits for connections. It has one owner, and it
+/// closes when the owner goes away. `TcpListener { handle: listener.handle }` is a
+/// second name for the socket, for example for another task. It never closes it.
+///
+/// ## Example
+/// ```aic
+/// // Use `TcpListener` through `std.net` APIs.
+/// ```
+struct TcpListener {
+    handle: Int,
+}
+
+/// `TcpStream` is one connection. It has one owner, and it closes when the owner
+/// goes away. `TcpStream { handle: stream.handle }` is a second name for the
+/// connection, for example for another task. It never closes it.
 ///
 /// ## Example
 /// ```aic
@@ -63,6 +77,51 @@ struct UdpPacket {
 /// ```
 struct TcpStream {
     handle: Int,
+}
+
+/// `UdpSocket` is a socket for single packets. It has one owner, and it closes
+/// when the owner goes away. `UdpSocket { handle: socket.handle }` is a second
+/// name for the socket, for example for another task. It never closes it.
+///
+/// ## Example
+/// ```aic
+/// // Use `UdpSocket` through `std.net` APIs.
+/// ```
+struct UdpSocket {
+    handle: Int,
+}
+
+/// `TcpSocket` is what `TcpListener` and `TcpStream` have in common, for functions
+/// that take both, such as `tcp_close`.
+trait TcpSocket[T] {
+    /// Closes the socket.
+    fn close_socket(self: T) -> Result[Bool, NetError] effects { net };
+    /// The address of this end of the socket.
+    fn socket_addr(self: T) -> Result[String, NetError] effects { net };
+}
+
+impl TcpSocket[TcpListener] {
+    /// Closes the listener.
+    fn close_socket(self: TcpListener) -> Result[Bool, NetError] effects { net } {
+        aic_net_tcp_close_intrinsic(self.handle)
+    }
+
+    /// The address that the listener listens at.
+    fn socket_addr(self: TcpListener) -> Result[String, NetError] effects { net } {
+        aic_net_tcp_local_addr_intrinsic(self.handle)
+    }
+}
+
+impl TcpSocket[TcpStream] {
+    /// Closes the stream.
+    fn close_socket(self: TcpStream) -> Result[Bool, NetError] effects { net } {
+        aic_net_tcp_close_intrinsic(self.handle)
+    }
+
+    /// The address of this end of the stream.
+    fn socket_addr(self: TcpStream) -> Result[String, NetError] effects { net } {
+        aic_net_tcp_local_addr_intrinsic(self.handle)
+    }
 }
 
 /// `AsyncIntOp` is a `struct` in `std.net`.
@@ -699,6 +758,22 @@ intrinsic fn aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effect
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency };
+/// `aic_net_own_handle_intrinsic` in `std.net`.
+///
+/// Returns `handle` as the owner of its socket. A struct literal around an id,
+/// such as `TcpStream { handle: id }`, is only a second name and closes nothing.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.net` and call `aic_net_own_handle_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
 
 /// `tcp_listen` in `std.net`.
 ///
@@ -712,12 +787,15 @@ intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_listen(addr: String) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_listen_intrinsic(addr)
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } {
+    match aic_net_tcp_listen_intrinsic(addr) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `tcp_listen_host_port` in `std.net`.
-fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net } {
+fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_listen(endpoint)
 }
@@ -734,13 +812,13 @@ fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[Int, NetError]
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_local_addr(handle: Int) -> Result[String, NetError] effects { net } {
-    aic_net_tcp_local_addr_intrinsic(handle)
+fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net } {
+    socket.socket_addr()
 }
 
 /// `tcp_local_endpoint` in `std.net`.
-fn tcp_local_endpoint(handle: Int) -> Result[(String, NetPortU16), NetError] effects { net } {
-    match tcp_local_addr(handle) {
+fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net } {
+    match socket.socket_addr() {
         Err(err) => Err(err),
         Ok(endpoint) => net_parse_host_port(endpoint),
     }
@@ -758,8 +836,11 @@ fn tcp_local_endpoint(handle: Int) -> Result[(String, NetPortU16), NetError] eff
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_accept_intrinsic(listener, timeout_ms)
+fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } {
+    match aic_net_tcp_accept_intrinsic(listener.handle, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `tcp_connect` in `std.net`.
@@ -774,8 +855,11 @@ fn tcp_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_connect(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_connect_intrinsic(addr, timeout_ms)
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } {
+    match aic_net_tcp_connect_intrinsic(addr, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `tcp_connect_host_port` in `std.net`.
@@ -783,12 +867,15 @@ fn tcp_connect_host_port(
     host: String,
     port: NetPortU16,
     timeout_ms: Int,
-) -> Result[Int, NetError] effects { net } {
+) -> Result[TcpStream, NetError] effects { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_connect(endpoint, timeout_ms)
 }
 
 /// `tcp_stream` in `std.net`.
+///
+/// Returns the owner of the connection with the id `handle`, for example the
+/// result of `async_wait_int` for an accept. Call it once for each id.
 ///
 /// ## Example
 /// ```aic
@@ -801,7 +888,7 @@ fn tcp_connect_host_port(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream(handle: Int) -> TcpStream {
-    TcpStream { handle: handle }
+    aic_net_own_handle_intrinsic(TcpStream { handle: handle })
 }
 
 /// `tcp_stream_send` in `std.net`.
@@ -817,7 +904,7 @@ fn tcp_stream(handle: Int) -> TcpStream {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
-    tcp_send(stream.handle, payload)
+    tcp_send(stream, payload)
 }
 
 /// `tcp_stream_send_timeout` in `std.net`.
@@ -833,7 +920,7 @@ fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] e
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
-    tcp_send_timeout(stream.handle, payload, timeout_ms)
+    tcp_send_timeout(stream, payload, timeout_ms)
 }
 
 /// `tcp_stream_recv` in `std.net`.
@@ -849,7 +936,7 @@ fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
-    tcp_recv(stream.handle, max_bytes, timeout_ms)
+    tcp_recv(stream, max_bytes, timeout_ms)
 }
 
 /// `tcp_stream_recv_u32` in `std.net`.
@@ -859,7 +946,7 @@ fn tcp_stream_recv_u32(
     timeout_ms: Int,
 ) -> Result[Bytes, NetError] effects { net } {
     match net_u32_to_int(max_bytes) {
-        Ok(max_bytes_int) => tcp_recv(stream.handle, max_bytes_int, timeout_ms),
+        Ok(max_bytes_int) => tcp_recv(stream, max_bytes_int, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -1284,7 +1371,7 @@ fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: I
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_close(stream.handle)
+    tcp_close(stream)
 }
 
 /// `tcp_stream_set_nodelay` in `std.net`.
@@ -1300,7 +1387,7 @@ fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
-    tcp_set_nodelay(stream.handle, enabled)
+    tcp_set_nodelay(stream, enabled)
 }
 
 /// `tcp_stream_get_nodelay` in `std.net`.
@@ -1316,7 +1403,7 @@ fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetE
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_get_nodelay(stream.handle)
+    tcp_get_nodelay(stream)
 }
 
 /// `tcp_stream_set_keepalive` in `std.net`.
@@ -1332,7 +1419,7 @@ fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive(stream.handle, enabled)
+    tcp_set_keepalive(stream, enabled)
 }
 
 /// `tcp_stream_get_keepalive` in `std.net`.
@@ -1348,12 +1435,12 @@ fn tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, Ne
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_get_keepalive(stream.handle)
+    tcp_get_keepalive(stream)
 }
 
 /// `tcp_stream_set_keepalive_idle_secs` in `std.net`.
 fn tcp_stream_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_idle_secs(stream.handle, idle_secs)
+    tcp_set_keepalive_idle_secs(stream, idle_secs)
 }
 
 /// `tcp_stream_set_keepalive_idle_secs_u32` in `std.net`.
@@ -1361,22 +1448,22 @@ fn tcp_stream_set_keepalive_idle_secs_u32(
     stream: TcpStream,
     idle_secs: UInt32,
 ) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_idle_secs_u32(stream.handle, idle_secs)
+    tcp_set_keepalive_idle_secs_u32(stream, idle_secs)
 }
 
 /// `tcp_stream_get_keepalive_idle_secs` in `std.net`.
 fn tcp_stream_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
-    tcp_get_keepalive_idle_secs(stream.handle)
+    tcp_get_keepalive_idle_secs(stream)
 }
 
 /// `tcp_stream_get_keepalive_idle_secs_u32` in `std.net`.
 fn tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
-    tcp_get_keepalive_idle_secs_u32(stream.handle)
+    tcp_get_keepalive_idle_secs_u32(stream)
 }
 
 /// `tcp_stream_set_keepalive_interval_secs` in `std.net`.
 fn tcp_stream_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_interval_secs(stream.handle, interval_secs)
+    tcp_set_keepalive_interval_secs(stream, interval_secs)
 }
 
 /// `tcp_stream_set_keepalive_interval_secs_u32` in `std.net`.
@@ -1384,22 +1471,22 @@ fn tcp_stream_set_keepalive_interval_secs_u32(
     stream: TcpStream,
     interval_secs: UInt32,
 ) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_interval_secs_u32(stream.handle, interval_secs)
+    tcp_set_keepalive_interval_secs_u32(stream, interval_secs)
 }
 
 /// `tcp_stream_get_keepalive_interval_secs` in `std.net`.
 fn tcp_stream_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
-    tcp_get_keepalive_interval_secs(stream.handle)
+    tcp_get_keepalive_interval_secs(stream)
 }
 
 /// `tcp_stream_get_keepalive_interval_secs_u32` in `std.net`.
 fn tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
-    tcp_get_keepalive_interval_secs_u32(stream.handle)
+    tcp_get_keepalive_interval_secs_u32(stream)
 }
 
 /// `tcp_stream_set_keepalive_count` in `std.net`.
 fn tcp_stream_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_count(stream.handle, probe_count)
+    tcp_set_keepalive_count(stream, probe_count)
 }
 
 /// `tcp_stream_set_keepalive_count_u32` in `std.net`.
@@ -1407,37 +1494,37 @@ fn tcp_stream_set_keepalive_count_u32(
     stream: TcpStream,
     probe_count: UInt32,
 ) -> Result[Bool, NetError] effects { net } {
-    tcp_set_keepalive_count_u32(stream.handle, probe_count)
+    tcp_set_keepalive_count_u32(stream, probe_count)
 }
 
 /// `tcp_stream_get_keepalive_count` in `std.net`.
 fn tcp_stream_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
-    tcp_get_keepalive_count(stream.handle)
+    tcp_get_keepalive_count(stream)
 }
 
 /// `tcp_stream_get_keepalive_count_u32` in `std.net`.
 fn tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
-    tcp_get_keepalive_count_u32(stream.handle)
+    tcp_get_keepalive_count_u32(stream)
 }
 
 /// `tcp_stream_peer_addr` in `std.net`.
 fn tcp_stream_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
-    tcp_peer_addr(stream.handle)
+    tcp_peer_addr(stream)
 }
 
 /// `tcp_stream_shutdown` in `std.net`.
 fn tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_shutdown(stream.handle)
+    tcp_shutdown(stream)
 }
 
 /// `tcp_stream_shutdown_read` in `std.net`.
 fn tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_shutdown_read(stream.handle)
+    tcp_shutdown_read(stream)
 }
 
 /// `tcp_stream_shutdown_write` in `std.net`.
 fn tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
-    tcp_shutdown_write(stream.handle)
+    tcp_shutdown_write(stream)
 }
 
 /// `tcp_stream_set_send_buffer_size` in `std.net`.
@@ -1453,7 +1540,7 @@ fn tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effect
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
-    tcp_set_send_buffer_size(stream.handle, size_bytes)
+    tcp_set_send_buffer_size(stream, size_bytes)
 }
 
 /// `tcp_stream_set_send_buffer_size_u32` in `std.net`.
@@ -1461,7 +1548,7 @@ fn tcp_stream_set_send_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
 ) -> Result[Bool, NetError] effects { net } {
-    tcp_set_send_buffer_size_u32(stream.handle, size_bytes)
+    tcp_set_send_buffer_size_u32(stream, size_bytes)
 }
 
 /// `tcp_stream_get_send_buffer_size` in `std.net`.
@@ -1477,12 +1564,12 @@ fn tcp_stream_set_send_buffer_size_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
-    tcp_get_send_buffer_size(stream.handle)
+    tcp_get_send_buffer_size(stream)
 }
 
 /// `tcp_stream_get_send_buffer_size_u32` in `std.net`.
 fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
-    tcp_get_send_buffer_size_u32(stream.handle)
+    tcp_get_send_buffer_size_u32(stream)
 }
 
 /// `tcp_stream_set_recv_buffer_size` in `std.net`.
@@ -1498,7 +1585,7 @@ fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
-    tcp_set_recv_buffer_size(stream.handle, size_bytes)
+    tcp_set_recv_buffer_size(stream, size_bytes)
 }
 
 /// `tcp_stream_set_recv_buffer_size_u32` in `std.net`.
@@ -1506,7 +1593,7 @@ fn tcp_stream_set_recv_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
 ) -> Result[Bool, NetError] effects { net } {
-    tcp_set_recv_buffer_size_u32(stream.handle, size_bytes)
+    tcp_set_recv_buffer_size_u32(stream, size_bytes)
 }
 
 /// `tcp_stream_get_recv_buffer_size` in `std.net`.
@@ -1522,12 +1609,12 @@ fn tcp_stream_set_recv_buffer_size_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
-    tcp_get_recv_buffer_size(stream.handle)
+    tcp_get_recv_buffer_size(stream)
 }
 
 /// `tcp_stream_get_recv_buffer_size_u32` in `std.net`.
 fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
-    tcp_get_recv_buffer_size_u32(stream.handle)
+    tcp_get_recv_buffer_size_u32(stream)
 }
 
 /// `tcp_send` in `std.net`.
@@ -1542,8 +1629,8 @@ fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_send_intrinsic(handle, payload.data)
+fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_send_intrinsic(stream.handle, payload.data)
 }
 
 /// `tcp_send_timeout` in `std.net`.
@@ -1558,8 +1645,8 @@ fn tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_send_timeout(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_send_timeout_intrinsic(handle, payload.data, timeout_ms)
+fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_send_timeout_intrinsic(stream.handle, payload.data, timeout_ms)
 }
 
 /// `tcp_recv` in `std.net`.
@@ -1574,8 +1661,8 @@ fn tcp_send_timeout(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int,
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
-    let raw = aic_net_tcp_recv_intrinsic(handle, max_bytes, timeout_ms);
+fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
+    let raw = aic_net_tcp_recv_intrinsic(stream.handle, max_bytes, timeout_ms);
     match raw {
         Ok(data) => Ok(Bytes { data: data }),
         Err(err) => Err(err),
@@ -1584,12 +1671,12 @@ fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetEr
 
 /// `tcp_recv_u32` in `std.net`.
 fn tcp_recv_u32(
-    handle: Int,
+    stream: TcpStream,
     max_bytes: ByteCountU32,
     timeout_ms: Int,
 ) -> Result[Bytes, NetError] effects { net } {
     match net_u32_to_int(max_bytes) {
-        Ok(max_bytes_int) => tcp_recv(handle, max_bytes_int, timeout_ms),
+        Ok(max_bytes_int) => tcp_recv(stream, max_bytes_int, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -1606,8 +1693,8 @@ fn tcp_recv_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_close(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_close_intrinsic(handle)
+fn tcp_close[S: TcpSocket](socket: S) -> Result[Bool, NetError] effects { net } {
+    socket.close_socket()
 }
 
 /// `tcp_set_nodelay` in `std.net`.
@@ -1622,8 +1709,8 @@ fn tcp_close(handle: Int) -> Result[Bool, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_nodelay_intrinsic(handle, enabled)
+fn tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_nodelay_intrinsic(stream.handle, enabled)
 }
 
 /// `tcp_get_nodelay` in `std.net`.
@@ -1638,8 +1725,8 @@ fn tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_get_nodelay(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_get_nodelay_intrinsic(handle)
+fn tcp_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_get_nodelay_intrinsic(stream.handle)
 }
 
 /// `tcp_set_keepalive` in `std.net`.
@@ -1654,8 +1741,8 @@ fn tcp_get_nodelay(handle: Int) -> Result[Bool, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_set_keepalive(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_keepalive_intrinsic(handle, enabled)
+fn tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_intrinsic(stream.handle, enabled)
 }
 
 /// `tcp_get_keepalive` in `std.net`.
@@ -1670,109 +1757,109 @@ fn tcp_set_keepalive(handle: Int, enabled: Bool) -> Result[Bool, NetError] effec
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_get_keepalive(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_get_keepalive_intrinsic(handle)
+fn tcp_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_intrinsic(stream.handle)
 }
 
 /// `tcp_set_keepalive_idle_secs` in `std.net`.
-fn tcp_set_keepalive_idle_secs(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_keepalive_idle_secs_intrinsic(handle, idle_secs)
+fn tcp_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_idle_secs_intrinsic(stream.handle, idle_secs)
 }
 
 /// `tcp_set_keepalive_idle_secs_u32` in `std.net`.
-fn tcp_set_keepalive_idle_secs_u32(handle: Int, idle_secs: UInt32) -> Result[Bool, NetError] effects { net } {
+fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(idle_secs) {
-        Ok(idle_secs_int) => tcp_set_keepalive_idle_secs(handle, idle_secs_int),
+        Ok(idle_secs_int) => tcp_set_keepalive_idle_secs(stream, idle_secs_int),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_get_keepalive_idle_secs` in `std.net`.
-fn tcp_get_keepalive_idle_secs(handle: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_get_keepalive_idle_secs_intrinsic(handle)
+fn tcp_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_idle_secs_intrinsic(stream.handle)
 }
 
 /// `tcp_get_keepalive_idle_secs_u32` in `std.net`.
-fn tcp_get_keepalive_idle_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net } {
-    match tcp_get_keepalive_idle_secs(handle) {
+fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_idle_secs(stream) {
         Ok(idle_secs) => net_int_to_u32(idle_secs),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_set_keepalive_interval_secs` in `std.net`.
-fn tcp_set_keepalive_interval_secs(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_keepalive_interval_secs_intrinsic(handle, interval_secs)
+fn tcp_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_interval_secs_intrinsic(stream.handle, interval_secs)
 }
 
 /// `tcp_set_keepalive_interval_secs_u32` in `std.net`.
 fn tcp_set_keepalive_interval_secs_u32(
-    handle: Int,
+    stream: TcpStream,
     interval_secs: UInt32,
 ) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(interval_secs) {
-        Ok(interval_secs_int) => tcp_set_keepalive_interval_secs(handle, interval_secs_int),
+        Ok(interval_secs_int) => tcp_set_keepalive_interval_secs(stream, interval_secs_int),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_get_keepalive_interval_secs` in `std.net`.
-fn tcp_get_keepalive_interval_secs(handle: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_get_keepalive_interval_secs_intrinsic(handle)
+fn tcp_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_interval_secs_intrinsic(stream.handle)
 }
 
 /// `tcp_get_keepalive_interval_secs_u32` in `std.net`.
-fn tcp_get_keepalive_interval_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net } {
-    match tcp_get_keepalive_interval_secs(handle) {
+fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_interval_secs(stream) {
         Ok(interval_secs) => net_int_to_u32(interval_secs),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_set_keepalive_count` in `std.net`.
-fn tcp_set_keepalive_count(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_keepalive_count_intrinsic(handle, probe_count)
+fn tcp_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_keepalive_count_intrinsic(stream.handle, probe_count)
 }
 
 /// `tcp_set_keepalive_count_u32` in `std.net`.
-fn tcp_set_keepalive_count_u32(handle: Int, probe_count: UInt32) -> Result[Bool, NetError] effects { net } {
+fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(probe_count) {
-        Ok(probe_count_int) => tcp_set_keepalive_count(handle, probe_count_int),
+        Ok(probe_count_int) => tcp_set_keepalive_count(stream, probe_count_int),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_get_keepalive_count` in `std.net`.
-fn tcp_get_keepalive_count(handle: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_get_keepalive_count_intrinsic(handle)
+fn tcp_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_keepalive_count_intrinsic(stream.handle)
 }
 
 /// `tcp_get_keepalive_count_u32` in `std.net`.
-fn tcp_get_keepalive_count_u32(handle: Int) -> Result[UInt32, NetError] effects { net } {
-    match tcp_get_keepalive_count(handle) {
+fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
+    match tcp_get_keepalive_count(stream) {
         Ok(probe_count) => net_int_to_u32(probe_count),
         Err(err) => Err(err),
     }
 }
 
 /// `tcp_peer_addr` in `std.net`.
-fn tcp_peer_addr(handle: Int) -> Result[String, NetError] effects { net } {
-    aic_net_tcp_peer_addr_intrinsic(handle)
+fn tcp_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
+    aic_net_tcp_peer_addr_intrinsic(stream.handle)
 }
 
 /// `tcp_shutdown` in `std.net`.
-fn tcp_shutdown(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_shutdown_intrinsic(handle)
+fn tcp_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_intrinsic(stream.handle)
 }
 
 /// `tcp_shutdown_read` in `std.net`.
-fn tcp_shutdown_read(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_shutdown_read_intrinsic(handle)
+fn tcp_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_read_intrinsic(stream.handle)
 }
 
 /// `tcp_shutdown_write` in `std.net`.
-fn tcp_shutdown_write(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_shutdown_write_intrinsic(handle)
+fn tcp_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_shutdown_write_intrinsic(stream.handle)
 }
 
 /// `tcp_set_send_buffer_size` in `std.net`.
@@ -1787,17 +1874,17 @@ fn tcp_shutdown_write(handle: Int) -> Result[Bool, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_set_send_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_send_buffer_size_intrinsic(handle, size_bytes)
+fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_send_buffer_size_intrinsic(stream.handle, size_bytes)
 }
 
 /// `tcp_set_send_buffer_size_u32` in `std.net`.
 fn tcp_set_send_buffer_size_u32(
-    handle: Int,
+    stream: TcpStream,
     size_bytes: ByteCountU32,
 ) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(size_bytes) {
-        Ok(size_bytes_int) => aic_net_tcp_set_send_buffer_size_intrinsic(handle, size_bytes_int),
+        Ok(size_bytes_int) => aic_net_tcp_set_send_buffer_size_intrinsic(stream.handle, size_bytes_int),
         Err(err) => Err(err),
     }
 }
@@ -1814,13 +1901,13 @@ fn tcp_set_send_buffer_size_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_get_send_buffer_size(handle: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_get_send_buffer_size_intrinsic(handle)
+fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_send_buffer_size_intrinsic(stream.handle)
 }
 
 /// `tcp_get_send_buffer_size_u32` in `std.net`.
-fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net } {
-    match tcp_get_send_buffer_size(handle) {
+fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    match tcp_get_send_buffer_size(stream) {
         Ok(size_bytes) => net_int_to_u32(size_bytes),
         Err(err) => Err(err),
     }
@@ -1838,17 +1925,17 @@ fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_set_recv_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_tcp_set_recv_buffer_size_intrinsic(handle, size_bytes)
+fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
+    aic_net_tcp_set_recv_buffer_size_intrinsic(stream.handle, size_bytes)
 }
 
 /// `tcp_set_recv_buffer_size_u32` in `std.net`.
 fn tcp_set_recv_buffer_size_u32(
-    handle: Int,
+    stream: TcpStream,
     size_bytes: ByteCountU32,
 ) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(size_bytes) {
-        Ok(size_bytes_int) => aic_net_tcp_set_recv_buffer_size_intrinsic(handle, size_bytes_int),
+        Ok(size_bytes_int) => aic_net_tcp_set_recv_buffer_size_intrinsic(stream.handle, size_bytes_int),
         Err(err) => Err(err),
     }
 }
@@ -1865,13 +1952,13 @@ fn tcp_set_recv_buffer_size_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_get_recv_buffer_size(handle: Int) -> Result[Int, NetError] effects { net } {
-    aic_net_tcp_get_recv_buffer_size_intrinsic(handle)
+fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
+    aic_net_tcp_get_recv_buffer_size_intrinsic(stream.handle)
 }
 
 /// `tcp_get_recv_buffer_size_u32` in `std.net`.
-fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net } {
-    match tcp_get_recv_buffer_size(handle) {
+fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
+    match tcp_get_recv_buffer_size(stream) {
         Ok(size_bytes) => net_int_to_u32(size_bytes),
         Err(err) => Err(err),
     }
@@ -1889,12 +1976,15 @@ fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_bind(addr: String) -> Result[Int, NetError] effects { net } {
-    aic_net_udp_bind_intrinsic(addr)
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } {
+    match aic_net_udp_bind_intrinsic(addr) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(UdpSocket { handle: handle })),
+        Err(err) => Err(err),
+    }
 }
 
 /// `udp_bind_host_port` in `std.net`.
-fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net } {
+fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } {
     let endpoint = net_format_host_port(host, port);
     udp_bind(endpoint)
 }
@@ -1911,8 +2001,8 @@ fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_local_addr(handle: Int) -> Result[String, NetError] effects { net } {
-    aic_net_udp_local_addr_intrinsic(handle)
+fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net } {
+    aic_net_udp_local_addr_intrinsic(socket.handle)
 }
 
 /// `udp_send_to` in `std.net`.
@@ -1927,8 +2017,8 @@ fn udp_local_addr(handle: Int) -> Result[String, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } {
-    aic_net_udp_send_to_intrinsic(handle, addr, payload.data)
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } {
+    aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)
 }
 
 /// `udp_recv_from` in `std.net`.
@@ -1943,18 +2033,18 @@ fn udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetErro
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_recv_from(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net } {
-    aic_net_udp_recv_from_intrinsic(handle, max_bytes, timeout_ms)
+fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net } {
+    aic_net_udp_recv_from_intrinsic(socket.handle, max_bytes, timeout_ms)
 }
 
 /// `udp_recv_from_u32` in `std.net`.
 fn udp_recv_from_u32(
-    handle: Int,
+    socket: UdpSocket,
     max_bytes: ByteCountU32,
     timeout_ms: Int,
 ) -> Result[UdpPacket, NetError] effects { net } {
     match net_u32_to_int(max_bytes) {
-        Ok(max_bytes_int) => aic_net_udp_recv_from_intrinsic(handle, max_bytes_int, timeout_ms),
+        Ok(max_bytes_int) => aic_net_udp_recv_from_intrinsic(socket.handle, max_bytes_int, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -1971,8 +2061,8 @@ fn udp_recv_from_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_close(handle: Int) -> Result[Bool, NetError] effects { net } {
-    aic_net_udp_close_intrinsic(handle)
+fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net } {
+    aic_net_udp_close_intrinsic(socket.handle)
 }
 
 /// `dns_lookup` in `std.net`.
@@ -2025,6 +2115,9 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } {
 
 /// `async_accept_submit` in `std.net`.
 ///
+/// The wait for the operation gives the id of the new connection. `tcp_stream`
+/// makes its owner from it. `async_accept` does both.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.net` and call `async_accept_submit` with module-specific arguments.
@@ -2035,8 +2128,8 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
-    aic_net_async_accept_submit_intrinsic(listener, timeout_ms)
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+    aic_net_async_accept_submit_intrinsic(listener.handle, timeout_ms)
 }
 
 /// `async_tcp_send_submit` in `std.net`.
@@ -2051,8 +2144,8 @@ fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, Net
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_tcp_send_submit(handle: Int, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
-    aic_net_async_send_submit_intrinsic(handle, payload.data)
+fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+    aic_net_async_send_submit_intrinsic(stream.handle, payload.data)
 }
 
 /// `async_tcp_recv_submit` in `std.net`.
@@ -2067,18 +2160,18 @@ fn async_tcp_send_submit(handle: Int, payload: Bytes) -> Result[AsyncIntOp, NetE
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_tcp_recv_submit(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
-    aic_net_async_recv_submit_intrinsic(handle, max_bytes, timeout_ms)
+fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
+    aic_net_async_recv_submit_intrinsic(stream.handle, max_bytes, timeout_ms)
 }
 
 /// `async_tcp_recv_submit_u32` in `std.net`.
 fn async_tcp_recv_submit_u32(
-    handle: Int,
+    stream: TcpStream,
     max_bytes: ByteCountU32,
     timeout_ms: Int,
 ) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
     match net_u32_to_int(max_bytes) {
-        Ok(max_bytes_int) => aic_net_async_recv_submit_intrinsic(handle, max_bytes_int, timeout_ms),
+        Ok(max_bytes_int) => aic_net_async_recv_submit_intrinsic(stream.handle, max_bytes_int, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -2504,11 +2597,50 @@ fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] eff
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     let submitted = async_accept_submit(listener, timeout_ms);
     match submitted {
-        Ok(op) => async_wait_int(op, timeout_ms),
+        Ok(op) => match async_finish_int(op, timeout_ms) {
+            Ok(handle) => Ok(tcp_stream(handle)),
+            Err(err) => Err(err),
+        },
         Err(err) => Err(err),
+    }
+}
+
+/// `async_finish_int` waits for an operation that only the caller knows. When
+/// the time is up it cancels the operation, which frees its place. A result that
+/// came at the last moment still counts.
+fn async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    match async_wait_int(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match async_cancel_int(op) {
+                Ok(_) => match async_wait_int(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
+    }
+}
+
+/// `async_finish_string` is `async_finish_int` for received data.
+fn async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
+    match async_wait_string(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match async_cancel_string(op) {
+                Ok(_) => match async_wait_string(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
     }
 }
 
@@ -2524,10 +2656,10 @@ fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_tcp_send(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
-    let submitted = async_tcp_send_submit(handle, payload);
+fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    let submitted = async_tcp_send_submit(stream, payload);
     match submitted {
-        Ok(op) => async_wait_int(op, timeout_ms),
+        Ok(op) => async_finish_int(op, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -2544,23 +2676,23 @@ fn async_tcp_send(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, N
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
-    let submitted = async_tcp_recv_submit(handle, max_bytes, timeout_ms);
+fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
+    let submitted = async_tcp_recv_submit(stream, max_bytes, timeout_ms);
     match submitted {
-        Ok(op) => async_wait_string(op, timeout_ms),
+        Ok(op) => async_finish_string(op, timeout_ms),
         Err(err) => Err(err),
     }
 }
 
 /// `async_tcp_recv_u32` in `std.net`.
 fn async_tcp_recv_u32(
-    handle: Int,
+    stream: TcpStream,
     max_bytes: ByteCountU32,
     timeout_ms: Int,
 ) -> Result[Bytes, NetError] effects { net, concurrency } {
-    let submitted = async_tcp_recv_submit_u32(handle, max_bytes, timeout_ms);
+    let submitted = async_tcp_recv_submit_u32(stream, max_bytes, timeout_ms);
     match submitted {
-        Ok(op) => async_wait_string(op, timeout_ms),
+        Ok(op) => async_finish_string(op, timeout_ms),
         Err(err) => Err(err),
     }
 }

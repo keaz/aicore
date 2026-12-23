@@ -22,11 +22,11 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
     let listener1 = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listener2 = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr2 = match tcp_local_addr(listener2) {
         Ok(v) => v,
@@ -66,12 +66,12 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
     let any_client = match tcp_connect(addr2, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let any_ok = match async_wait_any_int(any_op1, any_op2, 1000) {
         Ok(sel) => if true {
-            let accepted = sel.value;
+            let accepted = tcp_stream(sel.value);
             let idx_ok = if sel.index == 1 { 1 } else { 0 };
             let close_accepted = match tcp_close(accepted) {
                 Ok(v) => bool_to_int(v),
@@ -97,7 +97,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
     let listener3 = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr3 = match tcp_local_addr(listener3) {
         Ok(v) => v,
@@ -105,11 +105,11 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     };
     let recv_client = match tcp_connect(addr3, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let recv_server = match tcp_accept(listener3, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let recv_op = match async_tcp_recv_submit(recv_server, 64, 2000) {

@@ -527,13 +527,13 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
-static void aic_rt_router_release_all(void);
-
 /* Releases what the runtime keeps for the whole run of the program, before the
- * leak report: routers and the values of thread-locals have no owner that could
- * close them. */
+ * leak report: the values of thread-locals have no owner that could close
+ * them. */
 static void aic_rt_release_process_values(void) {
-    aic_rt_router_release_all();
+#ifndef _WIN32
+    aic_rt_proc_forget_left();
+#endif
     free(aic_rt_mock_stdin_data);
     aic_rt_mock_stdin_data = NULL;
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_tls); ++i) {
@@ -733,7 +733,6 @@ static int64_t aic_rt_net_map_gai_error(int err) {
     }
 }
 
-#define AIC_RT_NET_TABLE_CAP 128
 #define AIC_RT_NET_KIND_TCP_LISTENER 1
 #define AIC_RT_NET_KIND_TCP_STREAM 2
 #define AIC_RT_NET_KIND_UDP 3
@@ -742,7 +741,6 @@ typedef struct {
     AicSlotHeader header;
     aic_rt_socket_t fd;
     int kind;
-    atomic_int owned; /* a `TcpReader` closes it; other sockets are plain numbers */
     /* Calls that need the socket in non-blocking mode; see
      * aic_rt_net_nonblocking_begin. Guarded by aic_rt_net_nonblocking_mutex. */
     int nonblocking_users;
@@ -750,16 +748,16 @@ typedef struct {
 } AicNetSlot;
 
 static AicSlotTable aic_rt_net_sockets = AIC_RT_SLOT_TABLE_INIT(AicNetSlot);
-static int64_t aic_rt_net_table_limit = AIC_RT_NET_TABLE_CAP;
+static int64_t aic_rt_net_table_limit = AIC_RT_SLOT_MAX;
 static pthread_mutex_t aic_rt_net_nonblocking_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t aic_rt_net_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_net_limits_init(void) {
     aic_rt_net_table_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_NET_HANDLES",
-        AIC_RT_NET_TABLE_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_NET_TABLE_CAP
+        AIC_RT_SLOT_MAX
     );
 }
 
@@ -887,6 +885,18 @@ static void aic_rt_net_socket_exit(AicNetSlot** slot) {
     AicNetSlot* slot AIC_RT_ON_EXIT(aic_rt_net_socket_exit) = \
         (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle)
 
+/* A thread that writes to a closed connection gets an error, not a signal.
+ * Systems without this option need a flag for each call, MSG_NOSIGNAL, and
+ * AIC_RT_TLS_NO_SIGPIPE. */
+static void aic_rt_net_no_sigpipe(aic_rt_socket_t fd) {
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#else
+    (void)fd;
+#endif
+}
+
 static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
@@ -898,9 +908,9 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
         aic_rt_net_close_fd(fd);
         return 7;
     }
+    aic_rt_net_no_sigpipe(fd);
     slot->fd = fd;
     slot->kind = kind;
-    atomic_store_explicit(&slot->owned, 0, memory_order_relaxed);
     slot->nonblocking_users = 0;
     slot->nonblocking_before = 0;
     int64_t handle = aic_rt_slot_open(slot);
@@ -914,11 +924,6 @@ static int64_t aic_rt_net_alloc_handle(aic_rt_socket_t fd, int kind, int64_t* ou
  * does not wake on every platform; its waits are short, see
  * aic_rt_net_wait_open. */
 static void aic_rt_net_wake_users(aic_rt_socket_t fd) {
-#ifdef SO_NOSIGPIPE
-    /* A thread that sends at this moment gets an error, not a signal. */
-    int on = 1;
-    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
-#endif
 #ifdef SHUT_RDWR
     (void)shutdown(fd, SHUT_RDWR);
 #else
@@ -1026,30 +1031,21 @@ static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t tim
         return 7;
     }
 
-    fd_set read_set;
-    fd_set write_set;
-    FD_ZERO(&read_set);
-    FD_ZERO(&write_set);
-    if (want_read) {
-        FD_SET(fd, &read_set);
-    } else {
-        FD_SET(fd, &write_set);
-    }
-
+#ifdef _WIN32
+    fd_set wanted;
+    FD_ZERO(&wanted);
+    FD_SET(fd, &wanted);
     struct timeval tv;
     tv.tv_sec = (time_t)(timeout_ms / 1000);
     tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
-
-#ifdef _WIN32
-    int rc = select(0, want_read ? &read_set : NULL, want_read ? NULL : &write_set, NULL, &tv);
+    int rc = select(0, want_read ? &wanted : NULL, want_read ? NULL : &wanted, NULL, &tv);
 #else
-    int rc = select(
-        (int)fd + 1,
-        want_read ? &read_set : NULL,
-        want_read ? NULL : &write_set,
-        NULL,
-        &tv
-    );
+    /* Not `select`: a program can have more than FD_SETSIZE descriptors. */
+    struct pollfd poller = {fd, want_read ? POLLIN : POLLOUT, 0};
+    int rc = poll(&poller, 1, timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms);
+    if (rc > 0 && (poller.revents & POLLNVAL) != 0) {
+        return aic_rt_net_map_errno(EBADF);
+    }
 #endif
     if (rc == 0) {
         return 4;
@@ -1263,7 +1259,8 @@ int64_t aic_rt_tls_recv(
 
 #define AIC_RT_NET_ASYNC_OP_CAP 512
 #define AIC_RT_NET_ASYNC_QUEUE_CAP 64
-#define AIC_RT_NET_ASYNC_WATCHER_CAP AIC_RT_NET_TABLE_CAP
+/* A worker watches at most one socket for each of its operations. */
+#define AIC_RT_NET_ASYNC_WATCHER_CAP AIC_RT_NET_ASYNC_OP_CAP
 #define AIC_RT_NET_ASYNC_WORKER_CAP 32
 #define AIC_RT_NET_ASYNC_OP_ACCEPT 1
 #define AIC_RT_NET_ASYNC_OP_SEND 2
@@ -1320,7 +1317,6 @@ static int64_t aic_rt_net_async_worker_count = 0;
 static int aic_rt_net_async_shutdown_requested = 0;
 static int64_t aic_rt_net_async_op_limit = AIC_RT_NET_ASYNC_OP_CAP;
 static int64_t aic_rt_net_async_queue_limit = AIC_RT_NET_ASYNC_QUEUE_CAP;
-static int64_t aic_rt_net_async_watcher_limit = AIC_RT_NET_TABLE_CAP;
 static int64_t aic_rt_net_async_worker_limit = 1;
 static pthread_once_t aic_rt_net_async_limits_once = PTHREAD_ONCE_INIT;
 
@@ -1347,7 +1343,6 @@ static void aic_rt_net_async_limits_init(void) {
     if (aic_rt_net_async_worker_limit > aic_rt_net_async_op_limit) {
         aic_rt_net_async_worker_limit = aic_rt_net_async_op_limit;
     }
-    aic_rt_net_async_watcher_limit = aic_rt_net_table_limit;
 }
 
 static void aic_rt_net_async_limits_ensure(void) {
@@ -1527,9 +1522,6 @@ static void aic_rt_net_async_build_watchers(
             watchers[found].events |= events;
             continue;
         }
-        if (*watcher_len >= aic_rt_net_async_watcher_limit) {
-            continue;
-        }
         watchers[*watcher_len].fd = fd;
         watchers[*watcher_len].events = events;
         watchers[*watcher_len].ready = 0;
@@ -1580,7 +1572,7 @@ static int aic_rt_net_async_reactor_wait(
             if (setup_ok) {
                 struct epoll_event ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP];
                 int ready_n =
-                    epoll_wait(epfd, ready_events, (int)aic_rt_net_async_watcher_limit, (int)timeout_ms);
+                    epoll_wait(epfd, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP, (int)timeout_ms);
                 if (ready_n < 0) {
                     if (errno == EINTR) {
                         ready_n = 0;
@@ -1659,7 +1651,7 @@ static int aic_rt_net_async_reactor_wait(
                 changes,
                 change_n,
                 ready_events,
-                (int)(aic_rt_net_async_watcher_limit * 2),
+                AIC_RT_NET_ASYNC_WATCHER_CAP * 2,
                 timeout_ptr
             );
             if (ready_n < 0) {
@@ -2980,14 +2972,6 @@ int64_t aic_rt_net_tcp_recv(
     return 0;
 }
 
-/* A `TcpReader` owns the socket from now on. */
-void aic_rt_net_tcp_own(int64_t handle) {
-    AIC_RT_USE_SOCKET(slot, handle);
-    if (slot != NULL) {
-        atomic_store_explicit(&slot->owned, 1, memory_order_relaxed);
-    }
-}
-
 int64_t aic_rt_net_tcp_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_NET("tcp_close", 2);
     return aic_rt_net_socket_close(
@@ -3906,7 +3890,6 @@ int64_t aic_rt_net_dns_reverse(
     return 0;
 }
 
-#define AIC_RT_TLS_TABLE_CAP 128
 #define AIC_RT_TLS_ASYNC_OP_CAP 256
 #define AIC_RT_TLS_ASYNC_OP_SEND 1
 #define AIC_RT_TLS_ASYNC_OP_RECV 2
@@ -3948,7 +3931,7 @@ typedef struct {
 
 static AicSlotTable aic_rt_tls_streams = AIC_RT_SLOT_TABLE_INIT(AicTlsSlot);
 static AicSlotTable aic_rt_tls_async_ops = AIC_RT_SLOT_TABLE_INIT(AicTlsAsyncOp);
-static int64_t aic_rt_tls_table_limit = AIC_RT_TLS_TABLE_CAP;
+static int64_t aic_rt_tls_table_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
 static pthread_once_t aic_rt_tls_limits_once = PTHREAD_ONCE_INIT;
 #if AIC_RT_TLS_OPENSSL
@@ -3960,9 +3943,9 @@ static atomic_int aic_rt_tls_warned_insecure = 0;
 static void aic_rt_tls_limits_init(void) {
     aic_rt_tls_table_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_TLS_HANDLES",
-        AIC_RT_TLS_TABLE_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_TLS_TABLE_CAP
+        AIC_RT_SLOT_MAX
     );
     aic_rt_tls_async_op_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_TLS_ASYNC_OPS",
@@ -4119,6 +4102,58 @@ static void aic_rt_tls_async_cancel_locked(AicTlsAsyncOp* op) {
 }
 
 #if AIC_RT_TLS_OPENSSL
+/* OpenSSL writes to the socket itself. On a connection that the peer closed this
+ * raises SIGPIPE, which ends the program. The socket prevents it on systems with
+ * SO_NOSIGPIPE. On the others AIC_RT_TLS_NO_SIGPIPE keeps the signal from the
+ * thread until the end of the scope, and drops it when a write raised it. */
+#if defined(SO_NOSIGPIPE) || defined(_WIN32)
+#define AIC_RT_TLS_NO_SIGPIPE() ((void)0)
+#else
+typedef struct {
+    int is_held;
+    sigset_t before;
+} AicTlsSignalHold;
+
+static AicTlsSignalHold aic_rt_tls_signal_hold(void) {
+    AicTlsSignalHold hold;
+    sigset_t broken_pipe;
+    sigemptyset(&broken_pipe);
+    sigaddset(&broken_pipe, SIGPIPE);
+    /* The program can hold the signal back itself. Then nothing is to do. */
+    hold.is_held = pthread_sigmask(SIG_BLOCK, &broken_pipe, &hold.before) == 0 &&
+        sigismember(&hold.before, SIGPIPE) == 0;
+    return hold;
+}
+
+static void aic_rt_tls_signal_drop(AicTlsSignalHold* hold) {
+    if (!hold->is_held) {
+        return;
+    }
+    int system_error = errno;
+    sigset_t broken_pipe;
+    sigemptyset(&broken_pipe);
+    sigaddset(&broken_pipe, SIGPIPE);
+#ifdef __linux__
+    struct timespec no_time = {0, 0};
+    while (sigtimedwait(&broken_pipe, NULL, &no_time) < 0 && errno == EINTR) {
+    }
+#else
+    sigset_t pending;
+    int number = 0;
+    if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) == 1) {
+        (void)sigwait(&broken_pipe, &number);
+    }
+#endif
+    (void)pthread_sigmask(SIG_SETMASK, &hold->before, NULL);
+    errno = system_error;
+}
+
+#define AIC_RT_TLS_NO_SIGPIPE() \
+    AicTlsSignalHold signal_hold AIC_RT_ON_EXIT(aic_rt_tls_signal_drop) = \
+        aic_rt_tls_signal_hold(); \
+    (void)signal_hold
+#endif
+
 /* How long a wait can miss that another thread cancelled the operation or
  * closed the stream. */
 #define AIC_RT_TLS_WAIT_SLICE_MS 25
@@ -4139,6 +4174,7 @@ static int aic_rt_tls_io(
     if (pthread_mutex_lock(&slot->mutex) != 0) {
         return -1;
     }
+    AIC_RT_TLS_NO_SIGPIPE();
     errno = 0;
     int rc = is_write ? SSL_write(slot->ssl, buffer, len) : SSL_read(slot->ssl, buffer, len);
     if (rc <= 0) {
@@ -4752,8 +4788,7 @@ static int64_t aic_rt_tls_connect_core(
     int64_t server_name_len,
     int64_t server_name_cap,
     int64_t has_server_name,
-    int64_t* out_tls_handle,
-    int close_net_on_fail
+    int64_t* out_tls_handle
 ) {
     (void)ca_cert_cap;
     (void)client_cert_cap;
@@ -4838,6 +4873,7 @@ static int64_t aic_rt_tls_connect_core(
 
     int64_t result = 5;
 #if AIC_RT_TLS_OPENSSL
+    AIC_RT_TLS_NO_SIGPIPE();
     if (!aic_rt_tls_ensure_initialized()) {
         result = 7;
         goto cleanup;
@@ -4967,9 +5003,6 @@ static int64_t aic_rt_tls_connect_core(
 #endif
 
 cleanup:
-    if (result != 0 && close_net_on_fail && tcp_handle > 0) {
-        (void)aic_rt_net_tcp_close(tcp_handle);
-    }
     free(ca_cert);
     free(client_cert);
     free(client_key);
@@ -4992,8 +5025,7 @@ static int64_t aic_rt_tls_accept_core(
     int64_t client_key_len,
     int64_t client_key_cap,
     int64_t has_client_key,
-    int64_t* out_tls_handle,
-    int close_net_on_fail
+    int64_t* out_tls_handle
 ) {
     (void)ca_cert_cap;
     (void)client_cert_cap;
@@ -5062,6 +5094,7 @@ static int64_t aic_rt_tls_accept_core(
 
     int64_t result = 5;
 #if AIC_RT_TLS_OPENSSL
+    AIC_RT_TLS_NO_SIGPIPE();
     if (!aic_rt_tls_ensure_initialized()) {
         result = 7;
         goto cleanup;
@@ -5147,9 +5180,6 @@ static int64_t aic_rt_tls_accept_core(
 #endif
 
 cleanup:
-    if (result != 0 && close_net_on_fail && tcp_handle > 0) {
-        (void)aic_rt_net_tcp_close(tcp_handle);
-    }
     free(ca_cert);
     free(client_cert);
     free(client_key);
@@ -5178,7 +5208,7 @@ int64_t aic_rt_tls_connect(
     int64_t* out_tls_handle
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_connect", 2);
-    return aic_rt_tls_connect_core(
+    int64_t tls_rc = aic_rt_tls_connect_core(
         tcp_handle,
         verify_server,
         ca_cert_ptr,
@@ -5197,9 +5227,12 @@ int64_t aic_rt_tls_connect(
         server_name_len,
         server_name_cap,
         has_server_name,
-        out_tls_handle,
-        0
+        out_tls_handle
     );
+    if (tls_rc != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
+    return tls_rc;
 }
 
 int64_t aic_rt_tls_connect_addr(
@@ -5251,9 +5284,11 @@ int64_t aic_rt_tls_connect_addr(
         server_name_len,
         server_name_cap,
         has_server_name,
-        out_tls_handle,
-        1
+        out_tls_handle
     );
+    if (tls_rc != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
     return tls_rc;
 }
 
@@ -5296,9 +5331,11 @@ int64_t aic_rt_tls_accept(
         client_key_len,
         client_key_cap,
         has_client_key,
-        out_tls_handle,
-        1
+        out_tls_handle
     );
+    if (tls_rc != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
     return tls_rc;
 }
 
@@ -5394,6 +5431,7 @@ int64_t aic_rt_tls_close(int64_t tls_handle) {
     }
 #if AIC_RT_TLS_OPENSSL
     if (pthread_mutex_lock(&slot->mutex) == 0) {
+        AIC_RT_TLS_NO_SIGPIPE();
         (void)SSL_shutdown(slot->ssl);
         pthread_mutex_unlock(&slot->mutex);
     }

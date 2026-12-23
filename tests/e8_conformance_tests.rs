@@ -171,12 +171,12 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let router1 = match add(router0, "POST", "/v1/users/:id", 200) {
         Ok(value) => value,
-        Err(_) => router0,
+        Err(_) => Router { handle: 0 },
     };
 
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -184,11 +184,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let request_wire = "POST /v1/users/42 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 15\r\n\r\n{\"op\":\"lookup\"}";
@@ -265,7 +265,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -273,11 +273,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
@@ -353,19 +353,19 @@ fn main() -> Int effects { io } capabilities { io } {
     };
     let router1 = match add(router0, "GET", "/users/me", 10) {
         Ok(value) => value,
-        Err(_) => router0,
+        Err(_) => Router { handle: 0 },
     };
     let router2 = match add(router1, "GET", "/users/:id", 20) {
         Ok(value) => value,
-        Err(_) => router1,
+        Err(_) => Router { handle: 0 },
     };
     let router3 = match add(router2, "GET", "/users/*", 30) {
         Ok(value) => value,
-        Err(_) => router2,
+        Err(_) => Router { handle: 0 },
     };
     let router4 = match add(router3, "*", "/users/*", 40) {
         Ok(value) => value,
-        Err(_) => router3,
+        Err(_) => Router { handle: 0 },
     };
 
     let static_router: Router = Router { handle: router4.handle };
@@ -426,7 +426,7 @@ fn json_err_code(err: JsonError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -434,11 +434,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("POST /json HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n{\"x\":"));
@@ -490,7 +490,7 @@ fn net_code(err: NetError) -> Int {
 async fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let accepted = await async_accept_submit(listener, 250);
@@ -573,7 +573,7 @@ fn net_err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -581,11 +581,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("BREW /typed HTTP/1.1\nHost: localhost\n\n"));

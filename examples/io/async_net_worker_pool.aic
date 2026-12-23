@@ -10,7 +10,7 @@ fn bool_to_int(value: Bool) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -27,22 +27,22 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         i = i + 1;
     };
 
-    let mut clients: Vec[Int] = vec.new_vec();
+    let mut clients: Vec[TcpStream] = vec.new_vec();
     i = 0;
     while i < 4 {
         clients = match tcp_connect(addr, 1000) {
-            Ok(handle) => vec.push(clients, handle),
+            Ok(client) => vec.push(clients, client),
             Err(_) => clients,
         };
         i = i + 1;
     };
 
-    let mut servers: Vec[Int] = vec.new_vec();
+    let mut servers: Vec[TcpStream] = vec.new_vec();
     i = 0;
     while i < 4 {
         servers = match vec.get(accept_ops, i) {
             Some(op) => match async_wait_int(op, 2000) {
-                Ok(handle) => vec.push(servers, handle),
+                Ok(id) => vec.push(servers, tcp_stream(id)),
                 Err(_) => servers,
             },
             None => servers,
@@ -54,7 +54,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 4 {
         recv_ops = match vec.get(servers, i) {
-            Some(handle) => match async_tcp_recv_submit(handle, 64, 2000) {
+            Some(server) => match async_tcp_recv_submit(server, 64, 2000) {
                 Ok(op) => vec.push(recv_ops, op),
                 Err(_) => recv_ops,
             },
@@ -67,7 +67,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 4 {
         sent_total = sent_total + match vec.get(clients, i) {
-            Some(handle) => match tcp_send(handle, bytes.from_string("ping")) {
+            Some(client) => match tcp_send(client, bytes.from_string("ping")) {
                 Ok(written) => written,
                 Err(_) => 0,
             },
@@ -93,7 +93,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 4 {
         send_ops = match vec.get(servers, i) {
-            Some(handle) => match async_tcp_send_submit(handle, bytes.from_string("pong")) {
+            Some(server) => match async_tcp_send_submit(server, bytes.from_string("pong")) {
                 Ok(op) => vec.push(send_ops, op),
                 Err(_) => send_ops,
             },
@@ -119,7 +119,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 4 {
         echo_total = echo_total + match vec.get(clients, i) {
-            Some(handle) => match tcp_recv(handle, 16, 2000) {
+            Some(client) => match tcp_recv(client, 16, 2000) {
                 Ok(payload) => bytes.byte_len(payload),
                 Err(_) => 0,
             },
@@ -133,30 +133,19 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => 0,
     };
 
+    let server_count = vec.vec_len(servers);
     let mut close_count = match tcp_close(listener) {
         Ok(value) => bool_to_int(value),
         Err(_) => 0,
     };
-    i = 0;
-    while i < 4 {
-        close_count = close_count + match vec.get(clients, i) {
-            Some(handle) => match tcp_close(handle) {
-                Ok(value) => bool_to_int(value),
-                Err(_) => 0,
-            },
-            None => 0,
+    for stream in vec.append(clients, servers) {
+        close_count = close_count + match tcp_close(stream) {
+            Ok(value) => bool_to_int(value),
+            Err(_) => 0,
         };
-        close_count = close_count + match vec.get(servers, i) {
-            Some(handle) => match tcp_close(handle) {
-                Ok(value) => bool_to_int(value),
-                Err(_) => 0,
-            },
-            None => 0,
-        };
-        i = i + 1;
     };
 
-    if vec.vec_len(servers) == 4 &&
+    if server_count == 4 &&
         sent_total == 16 &&
         recv_total == 16 &&
         ack_total == 16 &&

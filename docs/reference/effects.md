@@ -46,7 +46,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - `IntMutex`: `lock_int`, `unlock_int`, terminal `close_mutex`
   - `Task`: terminal `join_task` or `cancel_task`
   - `FileHandle`: `file_read_line`, `file_write_str`, terminal `file_close`
-  - TCP/UDP/process `Int` handles: terminal lifecycle via `tcp_close`, `udp_close`, `wait`, `kill`
+  - TCP/UDP/process handles (`TcpStream`, `UdpSocket`, `ProcHandle`): terminal lifecycle via `tcp_close`, `udp_close`, `wait`, `kill`
   - async net operation handles: terminal wait via `async_wait_int` / `async_wait_string`
 - Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, and `E2012`..`E2015` for [total functions](#total-functions).
 

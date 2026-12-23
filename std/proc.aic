@@ -40,8 +40,14 @@ struct ProcOutput {
     stderr: String,
 }
 
-/// `ProcHandle` is the bounded public process handle type.
-type ProcHandle = UInt32;
+/// `ProcHandle` stands for a process that `spawn` started. It has one owner.
+/// `wait` and `kill` take it over. When the owner goes away without one of these
+/// calls, the process runs on, and nobody can ask for its status any more.
+/// `ProcHandle { handle: process.handle }` is a second name for the process, for
+/// example for another task.
+struct ProcHandle {
+    handle: Int,
+}
 
 /// `ProcExitStatus` is the bounded public process exit-code type.
 type ProcExitStatus = Int32;
@@ -196,6 +202,22 @@ intrinsic fn aic_proc_run_timeout_intrinsic(command: String, timeout_ms: Int) ->
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_proc_pipe_chain_intrinsic(stages: Vec[String]) -> Result[ProcOutput, ProcError] effects { proc, env };
+/// `aic_proc_own_handle_intrinsic` in `std.proc`.
+///
+/// Returns `handle` as the owner of its process. A struct literal around an id,
+/// `ProcHandle { handle: id }`, is only a second name.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.proc` and call `aic_proc_own_handle_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+intrinsic fn aic_proc_own_handle_intrinsic[T](handle: T) -> T;
 
 /// `spawn` in `std.proc`.
 ///
@@ -210,9 +232,8 @@ intrinsic fn aic_proc_pipe_chain_intrinsic(stages: Vec[String]) -> Result[ProcOu
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } {
-    let raw = aic_proc_spawn_intrinsic(command);
-    match raw {
-        Ok(value) => proc_handle_from_int(value),
+    match aic_proc_spawn_intrinsic(command) {
+        Ok(handle) => Ok(aic_proc_own_handle_intrinsic(ProcHandle { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -230,7 +251,7 @@ fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc } {
-    let raw = aic_proc_wait_intrinsic(proc_handle_to_int(handle));
+    let raw = aic_proc_wait_intrinsic(handle.handle);
     match raw {
         Ok(value) => proc_exit_status_from_int(value),
         Err(err) => Err(err),
@@ -250,7 +271,7 @@ fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc 
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
-    aic_proc_kill_intrinsic(proc_handle_to_int(handle))
+    aic_proc_kill_intrinsic(handle.handle)
 }
 
 /// `run` in `std.proc`.
@@ -326,7 +347,7 @@ fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcErro
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
-    aic_proc_is_running_intrinsic(proc_handle_to_int(handle))
+    aic_proc_is_running_intrinsic(handle.handle)
 }
 
 /// `current_pid` in `std.proc`.
@@ -341,10 +362,10 @@ fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn current_pid() -> Result[ProcHandle, ProcError] effects { proc } {
+fn current_pid() -> Result[UInt32, ProcError] effects { proc } {
     let raw = aic_proc_current_pid_intrinsic();
     match raw {
-        Ok(value) => proc_handle_from_int(value),
+        Ok(value) => proc_pid_from_int(value),
         Err(err) => Err(err),
     }
 }
@@ -389,8 +410,8 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
     }
 }
 
-/// `proc_handle_from_int` validates runtime process handles and converts them to `UInt32`.
-fn proc_handle_from_int(value: Int) -> Result[ProcHandle, ProcError] {
+/// `proc_pid_from_int` validates the process number of the runtime and converts it to `UInt32`.
+fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError] {
     match value.checked_to_u32() {
         Some(out) => Ok(out),
         None => Err(InvalidInput()),
@@ -398,18 +419,13 @@ fn proc_handle_from_int(value: Int) -> Result[ProcHandle, ProcError] {
 }
 
 /// `proc_zero_u32` in `std.proc`.
-fn proc_zero_u32() -> ProcHandle {
+fn proc_zero_u32() -> UInt32 {
     0u32
 }
 
 /// `proc_one_u32` in `std.proc`.
-fn proc_one_u32() -> ProcHandle {
+fn proc_one_u32() -> UInt32 {
     1u32
-}
-
-/// `proc_handle_to_int` converts bounded public handles back to runtime `Int`.
-fn proc_handle_to_int(value: ProcHandle) -> Int {
-    value as Int
 }
 
 /// `proc_nonnegative_int_to_i32` converts a non-negative bounded `Int` into `Int32`.

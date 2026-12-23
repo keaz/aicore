@@ -8914,21 +8914,20 @@ static int aic_rt_fs_invalid_input_path(const char* path) {
     return path == NULL || path[0] == '\0';
 }
 
-#define AIC_RT_FS_FILE_TABLE_CAP 1024
 typedef struct {
     AicSlotHeader header;
     FILE* file; /* locked by the C library, see aic_rt_fs_file_leave */
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
-static int64_t aic_rt_fs_file_table_limit = AIC_RT_FS_FILE_TABLE_CAP;
+static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
 static pthread_once_t aic_rt_fs_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_fs_limits_init(void) {
     aic_rt_fs_file_table_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_FS_FILES",
-        AIC_RT_FS_FILE_TABLE_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_FS_FILE_TABLE_CAP
+        AIC_RT_SLOT_MAX
     );
 }
 

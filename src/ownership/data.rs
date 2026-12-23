@@ -230,7 +230,7 @@ pub(super) struct DataAnalysis<'a> {
     params_read: RefCell<BTreeSet<ir::SymbolId>>,
     /// Where each function borrows, for generated code.
     borrows: BTreeMap<ir::SymbolId, Borrows>,
-    known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
+    known_categories: RefCell<Vec<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>>,
 }
 
 /// What the result of a call refers to, when it is not a new value.
@@ -286,6 +286,7 @@ impl<'a> DataAnalysis<'a> {
         let mut pending = BTreeSet::new();
         for (symbol, info) in &self.analysis.functions {
             let func = info.func;
+            let _names = self.analysis.in_module_of(*symbol);
             let mut params = self.handle_modes(*symbol, func);
             let is_data: Vec<bool> = func
                 .params
@@ -384,6 +385,7 @@ impl<'a> DataAnalysis<'a> {
     /// closure has to own its value.
     fn analyze(&self, symbol: ir::SymbolId) -> Analyzed {
         let info = &self.analysis.functions[&symbol];
+        let _names = self.analysis.in_module_of(symbol);
         let mut owners = Owners::default();
         loop {
             let mut lowering = Lowering::new(self, symbol, info, owners.clone());
@@ -409,8 +411,10 @@ impl<'a> DataAnalysis<'a> {
     }
 
     pub(super) fn category(&self, ty: &str, generics: &BTreeSet<String>) -> ValueCategory {
+        let here = self.analysis.names_here.get();
         let known = self.known_categories.borrow();
-        if let Some(category) = known.get(generics).and_then(|types| types.get(ty)) {
+        let types = known.get(here).and_then(|known| known.get(generics));
+        if let Some(category) = types.and_then(|types| types.get(ty)) {
             return *category;
         }
         drop(known);
@@ -421,7 +425,8 @@ impl<'a> DataAnalysis<'a> {
             Holds::No => ValueCategory::Data,
         };
         let mut known = self.known_categories.borrow_mut();
-        let types = known.entry(generics.clone()).or_default();
+        known.resize_with(self.analysis.own_names.len(), HashMap::new);
+        let types = known[here].entry(generics.clone()).or_default();
         types.insert(ty.to_string(), category);
         category
     }
@@ -432,17 +437,16 @@ impl<'a> DataAnalysis<'a> {
     fn can_hide_handle(&self, ty: &str, open: &mut Vec<String>) -> bool {
         let ty = ty.trim();
         let short = short_name(ty);
-        if short == "Fn" || ty.starts_with("dyn ") || COUNTED_TYPES.contains(&short) {
+        let category = self.analysis.category_of_name(short);
+        let is_counted = COUNTED_TYPES.contains(&short) && category.is_some();
+        if short == "Fn" || ty.starts_with("dyn ") || is_counted {
             return true;
         }
         let args = type_args(ty);
         if matches!(short, "Tuple" | "Option" | "Result" | "Vec") {
             return args.iter().any(|arg| self.can_hide_handle(arg, open));
         }
-        if self.analysis.category_of_name(short).is_some()
-            || open.iter().any(|seen| seen == ty)
-            || open.len() > 24
-        {
+        if category.is_some() || open.iter().any(|seen| seen == ty) || open.len() > 24 {
             return false;
         }
         open.push(ty.to_string());
@@ -2134,6 +2138,7 @@ impl<'l> Lowering<'l> {
         if self.data.owning.is_some() {
             // The modes of the caller decide too.
             self.data.params_read.borrow_mut().insert(self.symbol);
+            let _names = self.data.analysis.in_module_of(target);
             for (index, arg) in args.iter().enumerate() {
                 let ty = called.params.get(index).map(|param| param.ty);
                 let ty = ty.map(|ty| self.data.analysis.type_of_id(ty));

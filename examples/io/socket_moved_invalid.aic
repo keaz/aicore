@@ -1,0 +1,28 @@
+// A socket has one owner, which closes it. Using it after it moved is E1277: in
+// `accept_one`, where `finish` closed the stream, and in `main`, where the task
+// owns the listener. When both sides need a socket, read `listener.handle`
+// before the closure and use `TcpListener { handle: id }` in the task. This
+// second name never closes the socket.
+
+import std.bytes;
+import std.concurrent;
+import std.net;
+
+fn finish(stream: TcpStream) -> Result[Bool, NetError] effects { net } capabilities { net } {
+    let _sent = tcp_send(stream, bytes.from_string("bye"))?;
+    tcp_close(stream)
+}
+
+fn accept_one(listener: TcpListener) -> Result[String, NetError] effects { net } capabilities { net } {
+    let stream = tcp_accept(listener, 1000)?;
+    let _done = finish(stream)?;
+    tcp_peer_addr(stream) // E1277: 'finish' closed the stream
+}
+
+fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else { return 1; };
+    let task = try_spawn(|| -> Int {
+        match accept_one(listener) { Ok(_) => 1, Err(_) => 0 }
+    });
+    match tcp_local_addr(listener) { Ok(_) => 0, Err(_) => 1 } // E1277: the task owns the listener
+}

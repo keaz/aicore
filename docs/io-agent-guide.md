@@ -72,11 +72,11 @@ Treat error enums as control-flow boundaries, not exceptions.
 ## 5. Resource Lifecycle Rules
 
 - Close every `FileHandle` with `file_close`.
-- Close every net handle (`tcp_close`/`udp_close`) on success and error paths.
-- Close every `TlsStream` with `tls_close` on success and error paths.
+- Sockets, listeners, TLS streams and routers close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
+- Give a task its own stream by moving it into the closure. For a listener that several tasks use, keep the owner and give each task a second name: `TcpListener { handle: id }`.
 - Use `default_tls_config()` unless a ticket explicitly requires unsafe override mode.
 - Unsafe override mode must be explicit via `unsafe_insecure_tls_config(...)` and is auditable via `AIC_TLS_POLICY_UNSAFE` warning output.
-- For spawned processes, pair with `wait` or `kill` + `wait` where supported.
+- A `ProcHandle` that goes away lets the process run on. Call `wait` for the exit status or `kill` to stop it. Both take the handle over, so call only one of them.
 - Keep temp files/dirs cleaned up in examples and tests.
 
 ## 6. Deterministic Validation

@@ -1,6 +1,7 @@
 import std.io;
 import std.fs;
 import std.map;
+import std.net;
 import std.set;
 import std.string;
 
@@ -63,8 +64,8 @@ fn append_with_handle(file: FileHandle, line: String) -> Int effects { fs } capa
 fn map_set_reader_raii_marker() -> Int {
     let map: Map[Int, Int] = Map { handle: 11 };
     let set: Set[Int] = Set { items: Map { handle: 22 } };
-    let reader = TcpReader { handle: 33, max_bytes: 64, timeout_ms: 10 };
-    if map.handle + set.items.handle + reader.handle == 66 {
+    let reader = TcpReader { stream: TcpStream { handle: 33 }, max_bytes: 64, timeout_ms: 10 };
+    if map.handle + set.items.handle + reader.stream.handle == 66 {
         1
     } else {
         0

@@ -4,12 +4,12 @@ import std.bytes;
 import std.net;
 import std.proc;
 
-fn main() -> Int effects { net, proc } capabilities { net, proc } {
-    let tcp = 10;
+fn main() -> Int effects { net, proc, env } capabilities { net, proc, env } {
+    let tcp = TcpStream { handle: 10 };
 
     let _tcp_closed = net.tcp_close(tcp);
     let _sent = net.tcp_send(tcp, Bytes { data: "ping" });
-    let _proc_checks = match proc.current_pid() {
+    let _proc_checks = match proc.spawn("exit 0") {
         Ok(child) => if true {
             let _waited = proc.wait(child);
             let _alive = proc.is_running(child);

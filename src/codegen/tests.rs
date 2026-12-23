@@ -1066,20 +1066,32 @@ fn collection_and_stream_handles_are_closed_in_reverse_order() {
 import std.map;
 import std.set;
 import std.io;
+import std.net;
+import std.proc;
+import std.router;
 import std.tls;
 
 fn main() -> Int {
 let map: Map[Int, Int] = Map { handle: 11 };
 let set: Set[Int] = Set { items: Map { handle: 22 } };
-let reader = TcpReader { handle: 33, max_bytes: 64, timeout_ms: 10 };
+let reader = TcpReader { stream: TcpStream { handle: 33 }, max_bytes: 64, timeout_ms: 10 };
 let tls = TlsStream { handle: 44 };
-if map.handle + set.items.handle + reader.handle + tls.handle == 110 { 0 } else { 1 }
+let listener = TcpListener { handle: 55 };
+let socket = UdpSocket { handle: 66 };
+let process = ProcHandle { handle: 77 };
+let router = Router { handle: 88 };
+if map.handle + set.items.handle + reader.stream.handle + tls.handle == 110 &&
+    listener.handle + socket.handle + process.handle + router.handle == 286 { 0 } else { 1 }
 }
 "#,
     );
     assert_eq!(
         closed_handles(&llvm, function_body(&llvm, "aic_main")),
         [
+            "aic_rt_router_close",
+            "aic_rt_proc_close",
+            "aic_rt_net_udp_close",
+            "aic_rt_net_tcp_close",
             "aic_rt_tls_close",
             "aic_rt_net_tcp_close",
             "aic_rt_map_close",
@@ -1387,8 +1399,8 @@ fn await_submit_bridge_lowers_to_reactor_poll_runtime_calls() {
 import std.net;
 
 async fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } {
-let accepted = await async_accept_submit(0, 25);
-let _recv = await async_tcp_recv_submit(0, 8, 25);
+let accepted = await async_accept_submit(TcpListener { handle: 0 }, 25);
+let _recv = await async_tcp_recv_submit(TcpStream { handle: 0 }, 8, 25);
 let _server = match accepted {
     Ok(v) => v,
     Err(_) => 0,
@@ -1824,8 +1836,8 @@ import std.net;
 fn main() -> Int effects { net } capabilities { net } {
 let stream = TcpStream { handle: 7 };
 let _recv = tcp_stream_recv_u32(stream, 32, 10);
-let _keepalive = tcp_set_keepalive_interval_secs_u32(7, 15);
-let _udp = udp_recv_from_u32(8, 64, 10);
+let _keepalive = tcp_set_keepalive_interval_secs_u32(stream, 15);
+let _udp = udp_recv_from_u32(UdpSocket { handle: 8 }, 64, 10);
 0
 }
 "#,
@@ -1865,8 +1877,15 @@ let _udp = udp_recv_from_u32(8, 64, 10);
         output.llvm_ir
     );
     assert!(
-        keepalive_block.contains("@aic_rt_net_tcp_set_keepalive_interval_secs(i64"),
-        "tcp_set_keepalive_interval_secs_u32 must keep an explicit i64 runtime boundary after conversion\nllvm={}",
+        keepalive_block.contains("@aic_tcp_set_keepalive_interval_secs("),
+        "tcp_set_keepalive_interval_secs_u32 must delegate to the Int function after conversion\nllvm={}",
+        output.llvm_ir
+    );
+    let keepalive_int_block =
+        find_define_block(&output.llvm_ir, "@aic_tcp_set_keepalive_interval_secs(");
+    assert!(
+        keepalive_int_block.contains("@aic_rt_net_tcp_set_keepalive_interval_secs(i64"),
+        "tcp_set_keepalive_interval_secs must keep an explicit i64 runtime boundary\nllvm={}",
         output.llvm_ir
     );
     assert!(

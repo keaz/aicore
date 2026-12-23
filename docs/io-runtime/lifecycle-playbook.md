@@ -12,19 +12,21 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 
 ### Processes
 
-- `spawn` must be paired with `wait` (or `kill` then `wait`) to avoid leaked process state.
+- `spawn` returns the owner of the process. `wait` returns the exit status and `kill` stops the process; both take the handle over.
+- A `ProcHandle` that goes away without them lets the process run on, and the runtime collects its exit status later.
 - Prefer `run`/`pipe` for short-lived commands with captured output.
 
 ### Networking
 
-- Close all handles (`tcp_close`/`udp_close`) in reverse acquisition order.
+- Sockets and listeners close with their owner, in reverse order. Use `tcp_close`/`udp_close` to close one early.
+- To stop a task that waits in `tcp_accept` or `tcp_recv`, close the socket: the task gets `ConnectionClosed`.
 - Use explicit receive/send timeout values to prevent unbounded blocking.
 
 ### Concurrency
 
 - Join or cancel+join every spawned task.
-- Close channels/mutexes during shutdown paths.
-- Treat handle tables as bounded runtime resources, not unbounded queues.
+- Channels and locks close with their last copy.
+- The tables of files, sockets, processes, channels and locks grow as needed. The limits of the system still count, for example the number of open files.
 - Use `send_int` for backpressure-aware writes (blocks until capacity or timeout).
 - Use `try_send_int` / `try_recv_int` when the caller must stay non-blocking.
 - `select_recv_int` currently selects across two `IntChannel` handles; use it instead of ad-hoc busy loops.
@@ -56,7 +58,7 @@ fn run_or_fallback() -> ProcResult effects { proc, env } capabilities { proc, en
 import std.bytes;
 import std.net;
 
-fn recv_or_empty(conn: Int) -> Bytes effects { net } capabilities { net } {
+fn recv_or_empty(conn: TcpStream) -> Bytes effects { net } capabilities { net } {
     match tcp_recv(conn, 4096, 1000) {
         Ok(payload) => payload,
         Err(err) => match err {

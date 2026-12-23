@@ -42,7 +42,7 @@ Compiler enforces stateful protocol rules for selected handles:
 - `IntMutex`: valid while open for `lock_int` / `unlock_int`, terminal close via `close_mutex`.
 - `Task`: terminal completion via `join_task` or `cancel_task`.
 - `FileHandle`: valid while open for `file_read_line` / `file_write_str`, terminal close via `file_close`.
-- TCP handle (`Int`): valid while open for `tcp_send` / `tcp_recv`, terminal close via `tcp_close`.
+- TCP handle (`TcpStream`): valid while open for `tcp_send` / `tcp_recv`, terminal close via `tcp_close`.
 - UDP handle (`Int`): valid while open for `udp_send_to` / `udp_recv_from`, terminal close via `udp_close`.
 - Process handle (`Int`): valid while open for `is_running`, terminal transitions via `wait` or `kill`.
 - Async net ops (`AsyncIntOp`/`AsyncStringOp`): terminal consumption via `async_wait_int` / `async_wait_string`.

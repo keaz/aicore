@@ -23,7 +23,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -31,11 +31,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let tcp_sent = match tcp_send(client, bytes.from_string("ping")) {
@@ -59,7 +59,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 
     let udp_receiver = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => UdpSocket { handle: 0 },
     };
     let udp_addr = match udp_local_addr(udp_receiver) {
         Ok(addr) => addr,
@@ -67,7 +67,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let udp_sender = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => UdpSocket { handle: 0 },
     };
 
     let udp_sent = match udp_send_to(udp_sender, udp_addr, bytes.from_string("pong")) {

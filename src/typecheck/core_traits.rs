@@ -242,13 +242,13 @@ impl Checker<'_> {
     }
 
     /// The declaration of a struct, also when the current module cannot name it.
-    fn core_struct(&self, ty: &str) -> Option<&StructInfo> {
+    pub(super) fn core_struct(&self, ty: &str) -> Option<&StructInfo> {
         let short = Self::unqualified_name(base_type_name(ty));
         self.find_struct(ty)
             .or_else(|| self.resolution.structs.get(short))
     }
 
-    fn core_enum(&self, ty: &str) -> Option<&EnumInfo> {
+    pub(super) fn core_enum(&self, ty: &str) -> Option<&EnumInfo> {
         let short = Self::unqualified_name(base_type_name(ty));
         self.find_enum(ty)
             .or_else(|| self.resolution.enums.get(short))

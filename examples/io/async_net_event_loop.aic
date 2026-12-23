@@ -6,7 +6,7 @@ import std.bytes;
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -14,15 +14,16 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let accept_op = match async_accept_submit(listener, 1000) {
         Ok(op) => op,
         Err(_) => AsyncIntOp { handle: 0 },
     };
+    // The operation gives the id of the connection. `tcp_stream` makes its owner.
     let server = match async_wait_int(accept_op, 2000) {
-        Ok(h) => h,
-        Err(_) => 0,
+        Ok(id) => tcp_stream(id),
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let recv_op = match async_tcp_recv_submit(server, 32, 2000) {

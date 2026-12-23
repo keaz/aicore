@@ -3105,29 +3105,28 @@ static int64_t aic_rt_proc_run_shell(
     return 0;
 }
 
-#define AIC_RT_PROC_TABLE_CAP 64
-
 /* A child process. Threads that wait for it hold no lock. The process is reaped
  * by the last thread that leaves the closed slot, so its id cannot belong to
  * another process while a thread uses it. */
 typedef struct {
     AicSlotHeader header;
+    atomic_int waited; /* 1 after a `wait` got the exit status */
 #ifdef _WIN32
     HANDLE process;
 #else
     pid_t pid;
 #endif
 } AicProcSlot;
-static AicSlotTable aic_rt_procs = AIC_RT_ID_TABLE_INIT(AicProcSlot);
-static int64_t aic_rt_proc_table_limit = AIC_RT_PROC_TABLE_CAP;
+static AicSlotTable aic_rt_procs = AIC_RT_SLOT_TABLE_INIT(AicProcSlot);
+static int64_t aic_rt_proc_table_limit = AIC_RT_SLOT_MAX;
 static pthread_once_t aic_rt_proc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_proc_limits_init(void) {
     aic_rt_proc_table_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_PROC_HANDLES",
-        AIC_RT_PROC_TABLE_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_PROC_TABLE_CAP
+        AIC_RT_SLOT_MAX
     );
 }
 
@@ -3135,24 +3134,99 @@ static void aic_rt_proc_limits_ensure(void) {
     (void)pthread_once(&aic_rt_proc_limits_once, aic_rt_proc_limits_init);
 }
 
-static AicProcSlot* aic_rt_proc_enter(int64_t id) {
-    return (AicProcSlot*)aic_rt_slot_enter(&aic_rt_procs, aic_rt_handle_of_id(id));
+static AicProcSlot* aic_rt_proc_enter(int64_t handle) {
+    return (AicProcSlot*)aic_rt_slot_enter(&aic_rt_procs, handle);
 }
+
+#ifndef _WIN32
+/* The processes that run on after their handle was closed. Each spawn and each
+ * close reaps those that ended, so they do not pile up in the system. */
+static pthread_mutex_t aic_rt_proc_left_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pid_t* aic_rt_proc_left = NULL;
+static size_t aic_rt_proc_left_len = 0;
+static size_t aic_rt_proc_left_cap = 0;
+
+/* Returns 1 when the process does not run any more. */
+static int aic_rt_proc_reap(pid_t pid) {
+    pid_t rc = 0;
+    do {
+        rc = waitpid(pid, NULL, WNOHANG);
+    } while (rc < 0 && errno == EINTR);
+    return rc != 0;
+}
+
+static void aic_rt_proc_reap_left(void) {
+    (void)pthread_mutex_lock(&aic_rt_proc_left_mutex);
+    size_t kept = 0;
+    for (size_t i = 0; i < aic_rt_proc_left_len; ++i) {
+        if (!aic_rt_proc_reap(aic_rt_proc_left[i])) {
+            aic_rt_proc_left[kept] = aic_rt_proc_left[i];
+            kept += 1;
+        }
+    }
+    aic_rt_proc_left_len = kept;
+    if (kept == 0) {
+        free(aic_rt_proc_left);
+        aic_rt_proc_left = NULL;
+        aic_rt_proc_left_cap = 0;
+    }
+    (void)pthread_mutex_unlock(&aic_rt_proc_left_mutex);
+}
+
+#ifdef AIC_RT_CHECK_LEAKS
+/* Before the leak report: a process can run longer than the program. */
+static void aic_rt_proc_forget_left(void) {
+    (void)pthread_mutex_lock(&aic_rt_proc_left_mutex);
+    free(aic_rt_proc_left);
+    aic_rt_proc_left = NULL;
+    aic_rt_proc_left_len = 0;
+    aic_rt_proc_left_cap = 0;
+    (void)pthread_mutex_unlock(&aic_rt_proc_left_mutex);
+}
+#endif
+
+static void aic_rt_proc_leave_running(pid_t pid) {
+    (void)pthread_mutex_lock(&aic_rt_proc_left_mutex);
+    if (aic_rt_proc_left_len == aic_rt_proc_left_cap) {
+        aic_rt_proc_left_cap = aic_rt_proc_left_cap == 0 ? 8 : aic_rt_proc_left_cap * 2;
+        aic_rt_proc_left =
+            (pid_t*)realloc(aic_rt_proc_left, aic_rt_proc_left_cap * sizeof(pid_t));
+    }
+    aic_rt_proc_left[aic_rt_proc_left_len] = pid;
+    aic_rt_proc_left_len += 1;
+    (void)pthread_mutex_unlock(&aic_rt_proc_left_mutex);
+}
+#endif
 
 static void aic_rt_proc_leave(AicProcSlot* slot) {
     if (!aic_rt_slot_leave(slot)) {
         return;
     }
-    /* The handle is closed only after the process ended, so this does not wait. */
 #ifdef _WIN32
     CloseHandle(slot->process);
     slot->process = NULL;
 #else
-    while (waitpid(slot->pid, NULL, 0) < 0 && errno == EINTR) {
+    if (!aic_rt_proc_reap(slot->pid)) {
+        aic_rt_proc_leave_running(slot->pid);
     }
     slot->pid = 0;
 #endif
     aic_rt_slot_put(&aic_rt_procs, slot);
+}
+
+/* The owner of the handle goes away. The process runs on, and nobody asks for its
+ * status. */
+int64_t aic_rt_proc_close(int64_t handle) {
+    AicProcSlot* slot = aic_rt_proc_enter(handle);
+    if (slot == NULL) {
+        return 5;
+    }
+    (void)aic_rt_slot_end(slot);
+    aic_rt_proc_leave(slot);
+#ifndef _WIN32
+    aic_rt_proc_reap_left();
+#endif
+    return 0;
 }
 
 #ifndef _WIN32
@@ -3181,6 +3255,9 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
         return 3;
     }
     aic_rt_proc_limits_ensure();
+#ifndef _WIN32
+    aic_rt_proc_reap_left();
+#endif
     AicProcSlot* slot =
         (AicProcSlot*)aic_rt_slot_take(&aic_rt_procs, aic_rt_proc_table_limit);
     if (slot == NULL) {
@@ -3239,7 +3316,8 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
     }
     slot->pid = pid;
 #endif
-    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    atomic_store(&slot->waited, 0);
+    int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
     }
@@ -3276,7 +3354,9 @@ int64_t aic_rt_proc_wait(int64_t handle, int64_t* out_status) {
     }
 #endif
     if (result == 0) {
-        if (!aic_rt_slot_end(slot)) {
+        /* The handle can be closed already: the owner went away during the wait. */
+        (void)aic_rt_slot_end(slot);
+        if (atomic_exchange(&slot->waited, 1) != 0) {
             /* Another thread waited for the process too and was first. */
             result = 5;
         } else if (out_status != NULL) {

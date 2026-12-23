@@ -53,7 +53,7 @@ fn zero_pressure() -> AsyncRuntimePressure {
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let mut submitted = 0;

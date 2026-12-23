@@ -18,8 +18,8 @@ fn fs_accepts_bytes(path: String, payload: Bytes) -> Result[Bool, FsError] effec
     write_bytes(path, payload)
 }
 
-fn net_accepts_bytes(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
-    tcp_send(handle, payload)
+fn net_accepts_bytes(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
+    tcp_send(stream, payload)
 }
 
 fn main() -> Int effects { io } capabilities { io } {

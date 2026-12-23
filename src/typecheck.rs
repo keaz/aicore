@@ -91,6 +91,9 @@ pub struct TypecheckOutput {
     /// `let_binding_types` is that type, and the driver writes it into the
     /// binding so code generation lowers the initializer as that type.
     pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
+    /// For each module outside of `std`: the names of handle types of `std` that
+    /// stand for a type of the program there.
+    pub own_handle_names: BTreeMap<String, BTreeSet<String>>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -674,10 +677,10 @@ impl ResourceKind {
             Self::IntMutex => "IntMutex",
             Self::IntRwLock => "IntRwLock",
             Self::FileHandle => "FileHandle",
-            Self::TcpHandle => "TcpHandle",
-            Self::UdpHandle => "UdpHandle",
+            Self::TcpHandle => "TcpStream",
+            Self::UdpHandle => "UdpSocket",
             Self::TlsStream => "TlsStream",
-            Self::ProcessHandle => "ProcessHandle",
+            Self::ProcessHandle => "ProcHandle",
             Self::AsyncIntOp => "AsyncIntOp",
             Self::AsyncStringOp => "AsyncStringOp",
         }
@@ -2647,11 +2650,49 @@ impl<'a> Checker<'a> {
         loaded
     }
 
+    /// See [`TypecheckOutput::own_handle_names`]. A type of the module itself
+    /// comes before the ones of its imports, as in the code generator.
+    fn own_handle_names(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let resolution = self.resolution;
+        let declares = |module: &String, name: &str| {
+            let key = (module.clone(), name.to_string());
+            resolution.module_struct_infos.contains_key(&key)
+                || resolution.module_enum_infos.contains_key(&key)
+        };
+        let entry = resolution.entry_module.clone();
+        let entry = entry.unwrap_or_else(|| ROOT_MODULE.to_string());
+        let mut modules = resolution.module_imports.clone();
+        (modules.entry(entry)).or_insert_with(|| resolution.imports.clone());
+        let mut own = BTreeMap::new();
+        for (module, imports) in &modules {
+            if is_std_module_name(module) {
+                continue;
+            }
+            let names = crate::ownership::HANDLE_TYPES
+                .iter()
+                .chain(crate::ownership::COUNTED_TYPES)
+                .filter(|name| {
+                    let places = std::iter::once(module).chain(imports);
+                    let mut declared = places.filter(|place| declares(place, name));
+                    declared
+                        .next()
+                        .is_some_and(|place| !is_std_module_name(place))
+                })
+                .map(|name| name.to_string())
+                .collect::<BTreeSet<_>>();
+            if !names.is_empty() {
+                own.insert(module.clone(), names);
+            }
+        }
+        own
+    }
+
     fn finish(mut self) -> TypecheckOutput {
         self.flush_deferred_holes();
         self.check_generic_core_bindings();
         self.check_generic_map_bindings();
         self.check_generic_json_bindings();
+        let own_handle_names = self.own_handle_names();
         let generic_instantiations = self
             .instantiation_seen
             .into_values()
@@ -2706,6 +2747,7 @@ impl<'a> Checker<'a> {
                 .collect(),
         };
         TypecheckOutput {
+            own_handle_names,
             diagnostics: self.diagnostics,
             function_effect_usage: self.effect_usage,
             function_effect_reasons: self.effect_reasons,
@@ -3757,7 +3799,7 @@ impl<'a> Checker<'a> {
         self.current_module
             .clone()
             .or_else(|| self.resolution.entry_module.clone())
-            .unwrap_or_else(|| "<root>".to_string())
+            .unwrap_or_else(|| ROOT_MODULE.to_string())
     }
 
     fn imports_for_current_module(&self) -> &BTreeSet<String> {
@@ -16628,21 +16670,22 @@ fn resource_protocol_op(name: &str) -> Option<ResourceProtocolOp> {
             kind: ResourceKind::TcpHandle,
             terminal: false,
             api: "tcp_send",
-            first_param_base_type: "Int",
+            first_param_base_type: "TcpStream",
             required_effect: "net",
         }),
         "tcp_recv" => Some(ResourceProtocolOp {
             kind: ResourceKind::TcpHandle,
             terminal: false,
             api: "tcp_recv",
-            first_param_base_type: "Int",
+            first_param_base_type: "TcpStream",
             required_effect: "net",
         }),
         "tcp_close" => Some(ResourceProtocolOp {
             kind: ResourceKind::TcpHandle,
             terminal: true,
             api: "tcp_close",
-            first_param_base_type: "Int",
+            // `tcp_close[S: TcpSocket](socket: S)` closes listeners and streams.
+            first_param_base_type: "S",
             required_effect: "net",
         }),
         "tls_send" => Some(ResourceProtocolOp {
@@ -16859,21 +16902,21 @@ fn resource_protocol_op(name: &str) -> Option<ResourceProtocolOp> {
             kind: ResourceKind::UdpHandle,
             terminal: false,
             api: "udp_send_to",
-            first_param_base_type: "Int",
+            first_param_base_type: "UdpSocket",
             required_effect: "net",
         }),
         "udp_recv_from" => Some(ResourceProtocolOp {
             kind: ResourceKind::UdpHandle,
             terminal: false,
             api: "udp_recv_from",
-            first_param_base_type: "Int",
+            first_param_base_type: "UdpSocket",
             required_effect: "net",
         }),
         "udp_close" => Some(ResourceProtocolOp {
             kind: ResourceKind::UdpHandle,
             terminal: true,
             api: "udp_close",
-            first_param_base_type: "Int",
+            first_param_base_type: "UdpSocket",
             required_effect: "net",
         }),
         "async_wait_int" => Some(ResourceProtocolOp {
@@ -16894,21 +16937,21 @@ fn resource_protocol_op(name: &str) -> Option<ResourceProtocolOp> {
             kind: ResourceKind::ProcessHandle,
             terminal: false,
             api: "is_running",
-            first_param_base_type: "Int",
+            first_param_base_type: "ProcHandle",
             required_effect: "proc",
         }),
         "wait" => Some(ResourceProtocolOp {
             kind: ResourceKind::ProcessHandle,
             terminal: true,
             api: "wait",
-            first_param_base_type: "Int",
+            first_param_base_type: "ProcHandle",
             required_effect: "proc",
         }),
         "kill" => Some(ResourceProtocolOp {
             kind: ResourceKind::ProcessHandle,
             terminal: true,
             api: "kill",
-            first_param_base_type: "Int",
+            first_param_base_type: "ProcHandle",
             required_effect: "proc",
         }),
         _ => None,
@@ -17818,6 +17861,9 @@ fn collect_pattern_bindings(pattern: &ir::Pattern, out: &mut BTreeSet<String>) {
         | ir::PatternKind::Unit => {}
     }
 }
+
+/// The name of the entry module of a program without `module`.
+pub(crate) const ROOT_MODULE: &str = "<root>";
 
 fn is_std_module_name(module: &str) -> bool {
     module == "std" || module.starts_with("std.")
@@ -20494,23 +20540,25 @@ fn main() -> Int effects { fs } capabilities { fs } {
 enum NetError { Closed }
 enum TlsError { Closed }
 enum ProcError { Done }
+struct TcpStream { handle: Int }
 struct TlsStream { handle: Int }
-fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } { Ok(0) }
-fn tcp_close(handle: Int) -> Result[Bool, NetError] effects { net } capabilities { net } { Ok(true) }
+struct ProcHandle { handle: Int }
+fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } { Ok(0) }
+fn tcp_close[S](socket: S) -> Result[Bool, NetError] effects { net } capabilities { net } { Ok(true) }
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net } capabilities { net } { Ok(0) }
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net } capabilities { net } { Ok(true) }
-fn wait(handle: Int) -> Result[Int, ProcError] effects { proc } capabilities { proc } { Ok(0) }
-fn is_running(handle: Int) -> Result[Bool, ProcError] effects { proc } capabilities { proc } { Ok(true) }
+fn wait(handle: ProcHandle) -> Result[Int, ProcError] effects { proc } capabilities { proc } { Ok(0) }
+fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } capabilities { proc } { Ok(true) }
 
 fn main() -> Int effects { net, proc } capabilities { net, proc } {
-    let sock = 7;
+    let sock = TcpStream { handle: 7 };
     let _closed = tcp_close(sock);
     let _recv = tcp_recv(sock, 1, 1);
     let tls = TlsStream { handle: 5 };
     let _tls_closed = tls_close(tls);
     let _tls_send = tls_send(tls, "x");
 
-    let child = 9;
+    let child = ProcHandle { handle: 9 };
     let _waited = wait(child);
     let _alive = is_running(child);
     0
@@ -21701,7 +21749,7 @@ fn main() -> Int {
             // A borrowed root cannot be assigned through.
             ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let r = &p; p.x = 2; 0 }", "E1265"),
             // A moved root has no value to update.
-            ("struct FileHandle { handle: Int } struct P { x: String, f: FileHandle } fn main() -> Int { let mut p = P { x: \"a\", f: FileHandle { handle: 0 } }; let q = p; p.x = \"b\"; 0 }", "E1277"),
+            ("module std.fs; struct FileHandle { handle: Int } struct P { x: String, f: FileHandle } fn main() -> Int { let mut p = P { x: \"a\", f: FileHandle { handle: 0 } }; let q = p; p.x = \"b\"; 0 }", "E1277"),
             // Closures cannot update captured variables.
             ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let f = || -> Int { p.x = 2; 0 }; 0 }", "E1289"),
         ];
@@ -22222,7 +22270,7 @@ fn main() -> Int {
             // The root must be mutable.
             ("fn main() -> Int { let n = 1; n += 1; n }", "E1266"),
             // ... and still hold a value.
-            ("struct FileHandle { handle: Int } struct P { x: Int, f: FileHandle } fn main() -> Int { let mut p = P { x: 1, f: FileHandle { handle: 0 } }; let q = p; p.x += 1; 0 }", "E1277"),
+            ("module std.fs; struct FileHandle { handle: Int } struct P { x: Int, f: FileHandle } fn main() -> Int { let mut p = P { x: 1, f: FileHandle { handle: 0 } }; let q = p; p.x += 1; 0 }", "E1277"),
         ];
         for (src, code) in cases {
             let codes = error_codes(src);

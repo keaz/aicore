@@ -1918,9 +1918,9 @@ import std.http_server;
 import std.io;
 import std.net;
 
-fn attempt(listener: Int, addr: String, text: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let server = match http_server.async_accept(listener, 1000) { Ok(h) => h, Err(_) => 0 };
+fn attempt(listener: TcpListener, addr: String, text: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let server = match http_server.async_accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
     let _sent = tcp_send(client, bytes.from_string(text));
     let refused = match http_server.async_read_request(server, 4096, 1000) { Ok(_) => 0, Err(_) => 1 };
     let _client = tcp_close(client);
@@ -1929,7 +1929,7 @@ fn attempt(listener: Int, addr: String, text: String) -> Int effects { net, conc
 }
 
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
-    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
     let method = attempt(listener, addr, "BREW /pot HTTP/1.1\r\nHost: a\r\n\r\n");
     let length = attempt(listener, addr, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: x\r\n\r\n");

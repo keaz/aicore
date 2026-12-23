@@ -497,6 +497,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_proc_spawn(i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_proc_wait(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_proc_kill(i64)\n");
+        text.push_str("declare i64 @aic_rt_proc_close(i64)\n");
         text.push_str(
             "declare i64 @aic_rt_proc_run(i8*, i64, i64, i64*, i8**, i64*, i8**, i64*)\n",
         );
@@ -613,10 +614,10 @@ impl<'a> Generator<'a> {
             "declare i64 @aic_rt_http_server_write_response(i64, i64, i64, i8*, i64, i64, i64*)\n",
         );
         text.push_str(
-            "declare i64 @aic_rt_http_server_async_write_response(i64, i64, i64, i8*, i64, i64, i64*)\n",
+            "declare i64 @aic_rt_http_server_async_write_response(i64, i64, i64, i8*, i64, i64, i64*)\n\n",
         );
-        text.push_str("declare i64 @aic_rt_http_server_close(i64)\n\n");
         text.push_str("declare i64 @aic_rt_router_new(i64*)\n");
+        text.push_str("declare i64 @aic_rt_router_close(i64)\n");
         text.push_str("declare i64 @aic_rt_router_add(i64, i8*, i64, i64, i8*, i64, i64, i64)\n");
         text.push_str(
             "declare i64 @aic_rt_router_match(i64, i8*, i64, i64, i8*, i64, i64, i64*, i64*, i64*)\n\n",

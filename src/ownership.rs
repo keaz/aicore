@@ -25,7 +25,7 @@
 //! The pass runs on the final IR, after the driver applied what the type
 //! checker resolved, and uses the checker's type of every expression.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -59,9 +59,13 @@ pub const HANDLE_TYPES: &[&str] = &[
     "IntMutex",
     "IntRwLock",
     "Map",
+    "ProcHandle",
+    "Router",
     "Set",
-    "TcpReader",
+    "TcpListener",
+    "TcpStream",
     "TlsStream",
+    "UdpSocket",
 ];
 
 /// The std types whose values share one object of the runtime. The object
@@ -109,6 +113,8 @@ pub fn category_of_name(name: &str) -> Option<ValueCategory> {
 /// The type of the field `guard_kind` of a `MutexGuard`. This field stands for
 /// the right to give the lock back, so it has one owner, and the guard with it.
 const LOCK_RIGHT: &str = "GuardKind";
+
+static NO_NAMES: BTreeSet<String> = BTreeSet::new();
 
 /// The name of tuples in patterns.
 const TUPLE_PATTERN: &str = "Tuple";
@@ -694,8 +700,26 @@ struct Analysis<'a> {
     tracked: Vec<ir::SymbolId>,
     /// The functions whose summaries were read, see `solve_summaries`.
     summaries_read: RefCell<BTreeSet<ir::SymbolId>>,
-    /// Answers of `holds`, by the type parameters in scope and the type.
-    known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
+    /// Answers of `holds`, by the type parameters in scope and the type, for each
+    /// entry of `own_names`.
+    known_holds: RefCell<Vec<HashMap<BTreeSet<String>, HashMap<String, Holds>>>>,
+    /// The names of handle types that stand for a type of the program, for each
+    /// module that has some. The first entry is for all other modules.
+    own_names: Vec<(&'a str, &'a BTreeSet<String>)>,
+    /// The entry of `own_names` for the module whose types are looked at.
+    names_here: Cell<usize>,
+}
+
+/// Goes back to the module from before, see [`Analysis::in_module_of`].
+struct ModuleNames<'n> {
+    here: &'n Cell<usize>,
+    before: usize,
+}
+
+impl Drop for ModuleNames<'_> {
+    fn drop(&mut self) {
+        self.here.set(self.before);
+    }
 }
 
 /// The functions of a program in call order: a function comes after the ones
@@ -752,6 +776,12 @@ impl<'a> Analysis<'a> {
             tracked: Vec::new(),
             summaries_read: RefCell::default(),
             known_holds: RefCell::default(),
+            own_names: std::iter::once(("", &NO_NAMES))
+                .chain(
+                    (checked.own_handle_names.iter()).map(|(module, own)| (module.as_str(), own)),
+                )
+                .collect(),
+            names_here: Cell::new(0),
         };
         let mut implementations: BTreeMap<(String, String), Vec<ir::SymbolId>> = BTreeMap::new();
         for (index, item) in program.items.iter().enumerate() {
@@ -865,6 +895,19 @@ impl<'a> Analysis<'a> {
             .entry(func.name.clone())
             .or_default()
             .push(func.symbol);
+    }
+
+    /// Until the result goes away, the names of types mean what they mean in the
+    /// module of this function.
+    fn in_module_of(&self, symbol: ir::SymbolId) -> ModuleNames<'_> {
+        let info = self.functions.get(&symbol);
+        let module = info.and_then(|info| info.module.as_deref());
+        let module = module.unwrap_or(crate::typecheck::ROOT_MODULE);
+        let index = (self.own_names.iter()).position(|(name, _)| *name == module);
+        ModuleNames {
+            here: &self.names_here,
+            before: self.names_here.replace(index.unwrap_or(0)),
+        }
     }
 
     /// The functions that the calls in each body can reach, as far as names
@@ -1013,6 +1056,7 @@ impl<'a> Analysis<'a> {
     /// Whether any value in the function can hold a handle. Most functions
     /// have none and need no analysis.
     fn touches_handles(&self, func: &ir::Function) -> bool {
+        let _names = self.in_module_of(func.symbol);
         let generics: BTreeSet<_> = func.generics.iter().map(|g| g.name.clone()).collect();
         let holds = |ty: &str| self.holds(ty, &generics).any();
         if func
@@ -1034,14 +1078,17 @@ impl<'a> Analysis<'a> {
     }
 
     fn holds(&self, ty: &str, generics: &BTreeSet<String>) -> Holds {
+        let here = self.names_here.get();
         let known = self.known_holds.borrow();
-        if let Some(holds) = known.get(generics).and_then(|types| types.get(ty)) {
+        let types = known.get(here).and_then(|known| known.get(generics));
+        if let Some(holds) = types.and_then(|types| types.get(ty)) {
             return holds.clone();
         }
         drop(known);
         let holds = self.holds_at(ty, generics, &mut Vec::new());
         let mut known = self.known_holds.borrow_mut();
-        let types = known.entry(generics.clone()).or_default();
+        known.resize_with(self.own_names.len(), HashMap::new);
+        let types = known[here].entry(generics.clone()).or_default();
         types.insert(ty.to_string(), holds.clone());
         holds
     }
@@ -1104,32 +1151,21 @@ impl<'a> Analysis<'a> {
             .any(|(name, _)| name == "RwLockWriteGuardKind")
     }
 
-    /// Whether every type with the name `short` has the shape of the one in
-    /// `std.concurrent`.
-    fn is_counted_declared(&self, short: &str) -> bool {
-        self.structs.get(short).is_some_and(|defs| {
-            defs.iter().all(|def| {
-                def.generics.len() == 1
-                    && matches!(def.fields.as_slice(), [(name, ty)] if name == "handle" && ty == "Int")
-            })
-        })
-    }
-
     /// [`category_of_name`], unless the program declares a type with the name
-    /// of a primitive one: then the parts of that type decide.
+    /// of a primitive one or, in this module, of a handle: then the parts of that
+    /// type decide.
     fn category_of_name(&self, short: &str) -> Option<ValueCategory> {
         if short == LOCK_RIGHT && self.is_lock_right_declared() {
             return Some(ValueCategory::Unique);
         }
-        if COUNTED_TYPES.contains(&short) {
-            return self
-                .is_counted_declared(short)
-                .then_some(ValueCategory::Data);
+        if self.own_names[self.names_here.get()].1.contains(short) {
+            return None;
         }
         let category = category_of_name(short)?;
         let is_declared = self.structs.contains_key(short) || self.enums.contains_key(short);
-        let is_primitive =
-            category != ValueCategory::Unique && !matches!(short, "Fn" | "Ref" | "RefMut");
+        let is_primitive = category != ValueCategory::Unique
+            && !COUNTED_TYPES.contains(&short)
+            && !matches!(short, "Fn" | "Ref" | "RefMut");
         (!(is_declared && is_primitive)).then_some(category)
     }
 
@@ -1453,6 +1489,7 @@ impl<'a> Analysis<'a> {
             let Some(info) = self.functions.get(&method.symbol) else {
                 continue;
             };
+            let _names = self.in_module_of(method.symbol);
             let summary = &self.summaries[&method.symbol];
             let taken = info.func.params.iter().enumerate().find(|(index, param)| {
                 let holds = self.holds(&self.type_of_id(param.ty), &BTreeSet::new());
@@ -1581,6 +1618,7 @@ struct Walker<'w, 'a> {
 
 impl<'w, 'a> Walker<'w, 'a> {
     fn analyze(analysis: &'w Analysis<'a>, info: &'w FnInfo<'a>, report: bool) -> Self {
+        let _names = analysis.in_module_of(info.func.symbol);
         let mut kept_arguments = BTreeMap::new();
         loop {
             let mut walker = Walker::new(analysis, info, report);
@@ -2004,9 +2042,21 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::Call(Taker { name, .. }) => format!(
                 "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
             ),
-            MovedHow::Closure => format!(
-                "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"
-            ),
+            MovedHow::Closure => {
+                let help = format!(
+                    "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"
+                );
+                // Tasks often share one socket or process.
+                let shared = matches!(
+                    ty.as_str(),
+                    "ProcHandle" | "TcpListener" | "TcpStream" | "TlsStream" | "UdpSocket"
+                );
+                if shared && self.analysis.category_of_name(&ty) == Some(ValueCategory::Unique) {
+                    format!("{help}. For a use on both sides, read `{moved_name}.handle` before the closure and use the second name `{ty} {{ handle: id }}` inside, which never closes the value")
+                } else {
+                    help
+                }
+            }
             MovedHow::Loop => format!(
                 "a `for` loop uses up {unique}; use '{moved_name}' before the loop, or assign a new value to it"
             ),

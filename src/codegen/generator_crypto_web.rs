@@ -702,7 +702,6 @@ impl<'a> Generator<'a> {
             "aic_http_server_async_read_request_intrinsic" => "async_read_request",
             "write_response" | "aic_http_server_write_response_intrinsic" => "write_response",
             "aic_http_server_async_write_response_intrinsic" => "async_write_response",
-            "close" | "aic_http_server_close_intrinsic" => "close",
             "text_response" | "aic_http_server_text_response_intrinsic" => "text_response",
             "json_response" | "aic_http_server_json_response_intrinsic" => "json_response",
             "header" | "aic_http_server_header_intrinsic" => "header",
@@ -777,9 +776,6 @@ impl<'a> Generator<'a> {
                     span,
                     fctx,
                 ))
-            }
-            "close" if self.sig_matches_shape(name, &["Int"], "Result[Bool, ServerError]") => {
-                Some(self.gen_http_server_close_call(name, args, span, fctx))
             }
             "text_response" if self.sig_matches_shape(name, &["Int", "String"], "Response") => {
                 Some(self.gen_http_server_text_response_call(
@@ -1161,54 +1157,6 @@ impl<'a> Generator<'a> {
         self.wrap_http_server_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_http_server_close_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "close expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let handle = self.gen_expr(&args[0], fctx)?;
-        if handle.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "close expects Int",
-                self.file,
-                args[0].span,
-            ));
-            return None;
-        }
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_http_server_close(i64 {})",
-            err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
-        let ok_payload = Value {
-            ty: LType::Bool,
-            repr: Some("1".to_string()),
-        };
-        let Some(result_ty) = self.fn_sig(name).map(|sig| sig.ret.clone()) else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5012",
-                format!("unknown function '{name}' in codegen"),
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        self.wrap_http_server_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
     pub(super) fn gen_http_server_text_response_call(
         &mut self,
         name: &str,
@@ -1365,11 +1313,11 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_router_new_call(name, args, span, fctx))
             }
-            "add" | "aic_router_add_intrinsic"
+            "aic_router_add_intrinsic"
                 if self.sig_matches_shape(
                     name,
                     &["Router", "String", "String", "Int"],
-                    "Result[Router, RouterError]",
+                    "Result[Bool, RouterError]",
                 ) =>
             {
                 Some(self.gen_router_add_call(name, args, span, fctx))
@@ -1484,8 +1432,10 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let ok_payload =
-            self.build_concurrency_ok_handle_payload(&result_ty, "Router", &handle, span, fctx)?;
+        let ok_payload = Value {
+            ty: LType::Bool,
+            repr: Some("1".to_string()),
+        };
         self.wrap_router_result(&result_ty, ok_payload, &err, span, fctx)
     }
 

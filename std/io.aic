@@ -49,7 +49,7 @@ struct IoErrorContext {
 /// // Use `TcpReader` through `std.io` APIs.
 /// ```
 struct TcpReader {
-    handle: Int,
+    stream: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
 }
@@ -83,7 +83,7 @@ enum Writer {
     /// `WriteFile` enum variant.
     WriteFile(FileHandle),
     /// `WriteTcp` enum variant.
-    WriteTcp(Int),
+    WriteTcp(TcpStream),
 }
 
 /// `MockReader` is a `struct` in `std.io`.
@@ -737,24 +737,6 @@ intrinsic fn aic_io_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: 
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_io_tcp_close_intrinsic(handle: Int) -> Result[Bool, IoError] effects { io };
 
-/// `aic_io_own_handle_intrinsic` in `std.io`.
-///
-/// Returns `handle` as the owner of the resource it names: the value closes the
-/// resource when it goes out of scope. A handle built with a struct literal is
-/// only a second reference, which closes nothing.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_own_handle_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// This function does not fail.
-intrinsic fn aic_io_own_handle_intrinsic[T](handle: T) -> T;
-
 /// `aic_io_mock_reader_install_intrinsic` in `std.io`.
 ///
 /// ## Example
@@ -1235,12 +1217,12 @@ fn stderr_writer() -> Writer {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_reader(handle: Int, max_bytes: Int, timeout_ms: Int) -> Reader {
-    ReadTcp(aic_io_own_handle_intrinsic(TcpReader {
-        handle: handle,
+fn tcp_reader(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Reader {
+    ReadTcp(TcpReader {
+        stream: stream,
         max_bytes: max_bytes,
         timeout_ms: timeout_ms,
-    }))
+    })
 }
 
 /// `tcp_writer` in `std.io`.
@@ -1255,8 +1237,8 @@ fn tcp_reader(handle: Int, max_bytes: Int, timeout_ms: Int) -> Reader {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_writer(handle: Int) -> Writer {
-    WriteTcp(handle)
+fn tcp_writer(stream: TcpStream) -> Writer {
+    WriteTcp(stream)
 }
 
 /// `file_reader` in `std.io`.
@@ -1330,7 +1312,7 @@ fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } {
 /// Returns module-defined error variants when the operation fails.
 fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } {
     match tcp_connect(addr, timeout_ms) {
-        Ok(handle) => Ok(tcp_reader(handle, max_bytes, timeout_ms)),
+        Ok(stream) => Ok(tcp_reader(stream, max_bytes, timeout_ms)),
         Err(err) => Err(from_net_error(err)),
     }
 }
@@ -1349,7 +1331,7 @@ fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[R
 /// Returns module-defined error variants when the operation fails.
 fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net } {
     match tcp_connect(addr, timeout_ms) {
-        Ok(handle) => Ok(WriteTcp(handle)),
+        Ok(stream) => Ok(WriteTcp(stream)),
         Err(err) => Err(from_net_error(err)),
     }
 }
@@ -1376,7 +1358,7 @@ fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } {
             },
             Err(err) => Err(err),
         },
-        ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.handle, state.max_bytes, state.timeout_ms),
+        ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.stream.handle, state.max_bytes, state.timeout_ms),
     }
 }
 
@@ -1463,8 +1445,8 @@ fn write_file_stream(file: FileHandle, content: String) -> Result[Int, IoError] 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_tcp_stream(handle: Int, content: String) -> Result[Int, IoError] effects { io } {
-    aic_io_tcp_send_intrinsic(handle, content)
+fn write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] effects { io } {
+    aic_io_tcp_send_intrinsic(stream.handle, content)
 }
 
 /// `write_stream` in `std.io`.
@@ -1484,7 +1466,7 @@ fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects
         WriteStdout => write_stdout_stream(content),
         WriteStderr => write_stderr_stream(content),
         WriteFile(file) => write_file_stream(file, content),
-        WriteTcp(handle) => write_tcp_stream(handle, content),
+        WriteTcp(stream) => write_tcp_stream(stream, content),
     }
 }
 
@@ -1558,7 +1540,7 @@ fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } {
     match reader {
         ReadStdin => io_ok_bool_true(),
         ReadFile(file) => aic_io_file_close_intrinsic(file),
-        ReadTcp(state) => aic_io_tcp_close_intrinsic(state.handle),
+        ReadTcp(state) => aic_io_tcp_close_intrinsic(state.stream.handle),
     }
 }
 
@@ -1613,7 +1595,7 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } {
         WriteStdout => close_stdout_writer(),
         WriteStderr => close_stderr_writer(),
         WriteFile(file) => aic_io_file_close_intrinsic(file),
-        WriteTcp(handle) => aic_io_tcp_close_intrinsic(handle),
+        WriteTcp(stream) => aic_io_tcp_close_intrinsic(stream.handle),
     }
 }
 

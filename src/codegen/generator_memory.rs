@@ -341,11 +341,12 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
         return None;
     };
     let action = resource_drop_action_for_type(ty)?;
-    let index = layout
-        .fields
-        .iter()
-        .position(|field| field.name == "handle" && field.ty == LType::Int)?;
-    Some((index, resource_drop_runtime_fn(action)))
+    // A struct of the program can have the name of a std handle.
+    let [field] = layout.fields.as_slice() else {
+        return None;
+    };
+    (field.name == "handle" && field.ty == LType::Int)
+        .then(|| (0, resource_drop_runtime_fn(action)))
 }
 
 /// The field with a handle that can have the alias bit.
@@ -2636,7 +2637,8 @@ impl<'a> Generator<'a> {
     ) -> Option<Option<Value>> {
         let detach = match name {
             "aic_conc_own_handle_intrinsic"
-            | "aic_io_own_handle_intrinsic"
+            | "aic_net_own_handle_intrinsic"
+            | "aic_proc_own_handle_intrinsic"
             | "aic_tls_own_handle_intrinsic" => false,
             "aic_conc_detach_intrinsic" => true,
             _ => return None,
@@ -2673,15 +2675,8 @@ impl<'a> Generator<'a> {
         };
         if !detach {
             let value = self.own_value(value, fctx);
-            if close_fn == "aic_rt_net_tcp_close" {
-                self.declare_runtime("declare void @aic_rt_net_tcp_own(i64)");
-            }
             let owner = self.map_handle(value, fctx, |generator, handle, lines| {
-                let id = generator.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, lines);
-                if close_fn == "aic_rt_net_tcp_close" {
-                    lines.push(format!("  call void @aic_rt_net_tcp_own(i64 {id})"));
-                }
-                id
+                generator.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, lines)
             });
             return Some(Some(owner));
         }

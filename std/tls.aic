@@ -71,7 +71,8 @@ struct TlsConfig {
     server_name: Option[String],
 }
 
-/// `TlsStream` is a `struct` in `std.tls`.
+/// `TlsStream` is one encrypted connection. It has one owner, and it closes when
+/// the owner goes away.
 ///
 /// ## Example
 /// ```aic
@@ -536,6 +537,8 @@ fn option_present(value: Option[String]) -> Bool {
 
 /// `tls_connect_with_config` in `std.tls`.
 ///
+/// Takes the connection over. When the handshake fails, the connection closes.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.tls` and call `tls_connect_with_config` with module-specific arguments.
@@ -546,9 +549,9 @@ fn option_present(value: Option[String]) -> Bool {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
+fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_connect_intrinsic(
-        tcp_fd,
+        stream.handle,
         config.verify_server,
         option_text(config.ca_cert_path),
         option_present(config.ca_cert_path),
@@ -577,7 +580,7 @@ fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
+fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let applied = TlsConfig {
         verify_server: config.verify_server,
         ca_cert_path: config.ca_cert_path,
@@ -585,7 +588,7 @@ fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsSt
         client_key_path: config.client_key_path,
         server_name: Some(hostname),
     };
-    tls_connect_with_config(tcp_fd, applied)
+    tls_connect_with_config(stream, applied)
 }
 
 /// `tls_upgrade` in `std.tls`.
@@ -600,8 +603,8 @@ fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsSt
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_upgrade(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
-    tls_connect(tcp_fd, hostname, config)
+fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
+    tls_connect(stream, hostname, config)
 }
 
 /// `tls_connect_addr` in `std.tls`.
@@ -648,9 +651,9 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
+fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_accept_intrinsic(
-        listener_handle,
+        listener.handle,
         config.verify_server,
         option_text(config.ca_cert_path),
         option_present(config.ca_cert_path),
@@ -678,8 +681,8 @@ fn tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_accept(listener_handle: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
-    tls_accept_timeout(listener_handle, config, 30000)
+fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
+    tls_accept_timeout(listener, config, 30000)
 }
 
 /// `tls_send` in `std.tls`.
@@ -1222,7 +1225,7 @@ fn tls_async_wait_any_string_u32(
 fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency } {
     let submitted = tls_async_send_submit(stream, data, timeout_ms);
     match submitted {
-        Ok(op) => tls_async_wait_int(op, timeout_ms),
+        Ok(op) => tls_async_finish_int(op, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -1242,7 +1245,7 @@ fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int
 fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency } {
     let submitted = tls_async_recv_submit(stream, max_bytes, timeout_ms);
     match submitted {
-        Ok(op) => tls_async_wait_string(op, timeout_ms),
+        Ok(op) => tls_async_finish_string(op, timeout_ms),
         Err(err) => Err(err),
     }
 }
@@ -1255,8 +1258,43 @@ fn tls_async_recv_u32(
 ) -> Result[Bytes, TlsError] effects { net, concurrency } {
     let submitted = tls_async_recv_submit_u32(stream, max_bytes, timeout_ms);
     match submitted {
-        Ok(op) => tls_async_wait_string(op, timeout_ms),
+        Ok(op) => tls_async_finish_string(op, timeout_ms),
         Err(err) => Err(err),
+    }
+}
+
+/// `tls_async_finish_int` waits for an operation that only the caller knows, as
+/// `net.async_finish_int` does.
+fn tls_async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency } {
+    match tls_async_wait_int(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match tls_async_cancel_int(op) {
+                Ok(_) => match tls_async_wait_int(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
+    }
+}
+
+/// `tls_async_finish_string` is `tls_async_finish_int` for received data.
+fn tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency } {
+    match tls_async_wait_string(op, timeout_ms) {
+        Ok(value) => Ok(value),
+        Err(err) => match err {
+            Timeout => match tls_async_cancel_string(op) {
+                Ok(_) => match tls_async_wait_string(op, 1000) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
     }
 }
 
@@ -1726,8 +1764,8 @@ fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn byte_stream_from_tcp(handle: Int) -> ByteStream {
-    Tcp(tcp_stream(handle))
+fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream {
+    Tcp(stream)
 }
 
 /// `byte_stream_from_tcp_stream` in `std.tls`.

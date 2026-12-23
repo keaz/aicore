@@ -521,7 +521,7 @@ Notes:
   - *Speed* (`--release`, best user time in turns, before / now, load average about 40): a list of 1,000 strings through a channel, 20,000 times, 0.777 / 0.059 s; eight threads that read it from an `Arc` 2,000 times each 0.913 / 0.005 s; 20,000 lines appended to a list in a mutex 7.566 / 0.521 s; 200,000 records through a channel 0.079 / 0.059 s, and as JSON text 1.49 s; 5,000,000 integers through a channel 0.625 / 0.591 s. Programs of 3.8 and 3.9 with one thread: `for` over a vector 0.034 / 0.036 s, 60,000,000 `vec.push` 0.338 / 0.331 s, structs 0.575 / 0.548 s, strings 0.041 / 0.041 s, closures 0.071 / 0.074 s (one instruction more for each closure), arguments 0.077 / 0.068 s.
   - *Limits:* `unlock_guard` and `send` still visit every element of the value, so a long list in a mutex costs time for each unlock. *Left for 3.15:* owners for channels, locks and tasks, and tables without a fixed size.
   - No new diagnostic codes. Examples `examples/io/shared_values.aic` (prints `130 52188 400`) and `examples/io/lock_guard_invalid.aic` (`E1277`).
-- **3.15**, first part: channels and locks. Tasks, sockets, processes and routers follow. Done:
+- **3.15**, first part: channels and locks. Done:
   - *Owners.* `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` count their copies, also in other threads, and the last one closes the object and releases what it holds. A receiver whose senders are gone gets the rest of the queue and then `Closed`. Rules: [Channels and Locks Close Themselves](../io-concurrency-runtime.md#channels-and-locks-close-themselves).
   - *Guards.* A guard that goes away gives the value back and opens the lock, on every way out of a scope. When its value moved out, the lock closes.
   - *No fixed limits* for channels, mutexes, reader-writer locks, `Arc` values and payloads. The variables `AIC_RT_LIMIT_CONC_CHANNELS`, `_MUTEXES` and `_ARCS` still set one. A reader-writer lock no longer waits in a loop with a pause.
@@ -530,6 +530,16 @@ Notes:
   - *Memory:* 100,000 channels and mutexes one after the other use one slot each. 5,000 channels, mutexes and reader-writer locks are open at the same time in a test.
   - *Speed* (`--release`, best processor time of five runs in turns, before / now, load average about 60): 3,000,000 integers through a channel 0.364 / 0.374 s; 3,000,000 times lock and unlock 0.256 / 0.292 s; 1,000,000 strings to another thread 0.471 / 0.453 s. 300,000 channels and mutexes, created, used and closed: 0.153 s, before the program stopped after 128 mutexes.
   - No new diagnostic codes. Example `examples/io/channels_close_themselves.aic` (prints `200 1 6000`).
+- **3.15**, second part: sockets, listeners, TLS streams, processes and routers. Tasks and scopes follow. Done:
+  - *Owners.* `TcpListener`, `TcpStream`, `UdpSocket`, `ProcHandle` and `Router` have one owner, which closes them, and a use after a move is `E1277`. `std.net`, `std.http_server`, `std.tls` and `std.io` use the types instead of `Int`. `std.proc` had `UInt32`. The [migration guide](../io-migration.md#9-sockets-processes-and-routers-have-one-owner) lists each change. The API baseline is updated for this decision of 2026-12-23.
+  - *Names.* The compiler treats a type as a handle only when `std` declares it. Before, a type of the program with the name `FileHandle` or `Map` got the error `E1277` for its copies.
+  - *Close during a wait.* When the owner goes away, a thread that waits in accept, read, write or a TLS read gets `ConnectionClosed`, and a thread that waits for a process gets its exit status. See [Second names](../reference/memory.md#what-is-freed-and-when).
+  - *SIGPIPE.* A write to a TLS peer that has closed the connection returns `ConnectionClosed`. Before, the program ended with exit code 141.
+  - *No fixed limits* for files, sockets, TLS streams, processes, routers and routes. The runtime waits with `poll` instead of `select`, which cannot use more than 1,024 descriptors.
+  - *Also fixed:* an async accept, send or receive in one call that times out cancels its operation. Before, 512 of them stopped all later ones. `router.add` gave the router back only on success, so `router.add_route` is new for programs that go on after a refused route.
+  - *Different from the plan:* a process whose handle goes away runs on, as before, and the runtime collects its exit status. `ResponseBodyWriter.conn` stays an id, because the writer does not own the connection.
+  - *Counts:* 10,500 listeners, UDP sockets, routers, TCP connections and processes one after the other, 1,000 of each at the same time, 10,000 TLS streams one after the other and 2,000 at the same time. The tests use smaller numbers for connections, TLS and processes.
+  - No new diagnostic codes. Examples `examples/io/sockets_close_themselves.aic` (prints `200 404 6 closed`) and `examples/io/socket_moved_invalid.aic` (`E1277`).
 
 4.1, 4.2, 4.3, 4.4 and 4.8 do not depend on Wave 3. They all touch trait resolution in `src/typecheck.rs`, so run at most two at a time.
 

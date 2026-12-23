@@ -59,7 +59,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let listener = match tcp_listen(bind_addr) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let local_addr = match tcp_local_addr(listener) {
         Ok(value) => value,

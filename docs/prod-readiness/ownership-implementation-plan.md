@@ -54,8 +54,8 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | No gate finds a data race, and `--check-leaks` does not see a plain read of a released block | No sanitizer runs in CI. 3.8 compares outputs, which finds only reads that change the output | 3.13 |
 | A failed allocation can lose data without a message | Seen: `vec.reserve` for 10^12 elements returns normally with the old capacity. Read in the code: generated code ignores the error result of `aic_rt_vec_push_counted`, so a `push` that gets no memory drops the item, and async frames are written without a test for null | 3.14 |
 | Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
-| Tasks, sockets and processes are never closed automatically. `Mutex[T]`, `RwLock[T]` and channels are, since the first part of 3.15 | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
-| Fixed limits: 128 tasks and sockets, 64 processes and routers, 1,024 files. Channels and locks have none since the first part of 3.15 | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
+| Tasks and scopes are never closed automatically. Channels, locks, sockets, processes and routers are, since the first two parts of 3.15 | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
+| Fixed limits: 128 tasks. Channels, locks, sockets, processes, routers and files have none since the first two parts of 3.15 | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
 | A panic runs no `drop` and closes nothing, and one bad request ends a server | [#474] | 3.5 |
 | A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |
 | No recursive data types | Seen: `struct Node { kids: Vec[Node] }` is `E1294` | 3.3 |
@@ -433,7 +433,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Codes.** `E1277` covers it. **Size.** L.
 
-**Status.** The first part is done: counted channels and locks, guards that give their lock back, tables without a fixed size for them, and the exception for cycles. Open: the unique types, tasks and the other tables, and writing to a closed TLS peer. Details: 3.15 in the [execution plan](execution-plan.md).
+**Status.** Two parts are done. The first: counted channels and locks, guards that give their lock back, tables without a fixed size for them, and the exception for cycles. The second: sockets, listeners, TLS streams, processes and routers with one owner, their tables, and writing to a closed TLS peer. Open: tasks, scopes, atomics and thread-locals. Details: 3.15 in the [execution plan](execution-plan.md).
 
 - *Different from the plan:* a guard is part of this step, because a lock can only end after its guard. A guard whose value moved out closes its lock.
 - *Pools:* `Pool.handle` stays an `Int`, so the manager task owns the channel of the pool, and a pool still needs `close_pool`.

@@ -99,6 +99,11 @@ fn assert_delegate_call(
         .tail
         .as_ref()
         .unwrap_or_else(|| panic!("`{function_name}` should have a tail expression"));
+    // A wrapper that makes the owner of a handle matches on the delegated call.
+    let tail = match &tail.kind {
+        aicore::ast::ExprKind::Match { expr, .. } => expr,
+        _ => tail,
+    };
 
     match &tail.kind {
         aicore::ast::ExprKind::Call { callee, args, .. } => {
@@ -2350,7 +2355,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_use_after_move_reports_e1277() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2368,7 +2375,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_use_after_move_across_if_join_reports_e1277() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2391,7 +2400,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_use_after_move_across_match_join_reports_e1277() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2417,7 +2428,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_move_while_borrowed_reports_e1278() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2436,7 +2449,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_call_that_only_uses_a_handle_does_not_move_it() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2462,7 +2477,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_call_that_only_uses_a_borrowed_handle_is_allowed() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2488,7 +2505,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_reinitialize_after_by_value_call_is_allowed() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -2519,6 +2538,7 @@ fn main() -> Int {
 #[test]
 fn unit_resource_protocol_handle_calls_do_not_count_as_moves() {
     let src = r#"
+module std.tls;
 struct TlsStream { handle: Int }
 enum TlsError { Io }
 
@@ -2585,7 +2605,9 @@ fn main() -> Int {
 
 #[test]
 fn unit_reinitialize_after_move_is_allowed() {
+    // Only the `FileHandle` of the std module is a handle.
     let src = r#"
+module std.fs;
 struct FileHandle { handle: Int }
 struct Opened { file: FileHandle, value: Int }
 
@@ -3888,8 +3910,8 @@ fn unit_std_proc_public_apis_delegate_to_runtime_intrinsics() {
     let proc_source = fs::read_to_string("std/proc.aic").expect("read std/proc.aic");
 
     assert!(
-        proc_source.contains("type ProcHandle = UInt32;"),
-        "std/proc.aic must expose bounded ProcHandle type"
+        proc_source.contains("struct ProcHandle {"),
+        "std/proc.aic must expose the owner of a process"
     );
     assert!(
         proc_source.contains("type ProcExitStatus = Int32;"),
@@ -3901,19 +3923,18 @@ fn unit_std_proc_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         proc_source.contains("fn spawn(command: String) -> Result[ProcHandle, ProcError]"),
-        "std/proc.aic spawn API must return bounded process handles"
+        "std/proc.aic spawn API must return the owner of the process"
     );
     assert!(
         proc_source.contains("fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError]"),
         "std/proc.aic wait API must return bounded Int32 exit statuses"
     );
     assert!(
-        proc_source.contains("fn current_pid() -> Result[ProcHandle, ProcError] effects { proc }"),
-        "std/proc.aic current_pid API must return bounded process handles"
+        proc_source.contains("fn current_pid() -> Result[UInt32, ProcError] effects { proc }"),
+        "std/proc.aic current_pid API must return a bounded process number"
     );
     assert!(
-        proc_source
-            .contains("fn proc_handle_from_int(value: Int) -> Result[ProcHandle, ProcError]"),
+        proc_source.contains("fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError]"),
         "std/proc.aic must validate Int->UInt32 runtime boundary conversions"
     );
     assert!(
@@ -3961,8 +3982,15 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         &net_source,
         "std/net.aic",
         "tcp_local_addr",
-        "aic_net_tcp_local_addr_intrinsic",
-        1,
+        "socket.socket_addr",
+        0,
+    );
+    assert_eq!(
+        net_source
+            .matches("        aic_net_tcp_local_addr_intrinsic(self.handle)\n")
+            .count(),
+        2,
+        "listeners and streams must close and name their socket through the runtime"
     );
     assert_delegate_call(
         &net_source,
@@ -3989,8 +4017,15 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
         &net_source,
         "std/net.aic",
         "tcp_close",
-        "aic_net_tcp_close_intrinsic",
-        1,
+        "socket.close_socket",
+        0,
+    );
+    assert_eq!(
+        net_source
+            .matches("        aic_net_tcp_close_intrinsic(self.handle)\n")
+            .count(),
+        2,
+        "listeners and streams must close and name their socket through the runtime"
     );
     assert_delegate_call(
         &net_source,
@@ -4022,7 +4057,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_set_keepalive_idle_secs_u32(handle: Int, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"
+            "fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive idle setter wrapper"
     );
@@ -4032,7 +4067,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_get_keepalive_idle_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+            "fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive idle getter wrapper"
     );
@@ -4042,7 +4077,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_set_keepalive_interval_secs_u32(\n    handle: Int,\n    interval_secs: UInt32,\n) -> Result[Bool, NetError] effects { net }"
+            "fn tcp_set_keepalive_interval_secs_u32(\n    stream: TcpStream,\n    interval_secs: UInt32,\n) -> Result[Bool, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive interval setter wrapper"
     );
@@ -4052,7 +4087,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_get_keepalive_interval_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+            "fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive interval getter wrapper"
     );
@@ -4062,7 +4097,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_set_keepalive_count_u32(handle: Int, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"
+            "fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive probe-count setter wrapper"
     );
@@ -4072,7 +4107,7 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_get_keepalive_count_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+            "fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width keepalive probe-count getter wrapper"
     );
@@ -4132,12 +4167,12 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"
+            "fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width send-buffer getter wrapper"
     );
     assert!(
-        net_source.contains("match tcp_get_send_buffer_size(handle) {"),
+        net_source.contains("match tcp_get_send_buffer_size(stream) {"),
         "std/net.aic fixed-width send-buffer getter must delegate through Int getter for deterministic conversion"
     );
     assert!(
@@ -4162,12 +4197,12 @@ fn unit_std_net_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         net_source.contains(
-            "fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"
+            "fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
         ),
         "std/net.aic must expose fixed-width recv-buffer getter wrapper"
     );
     assert!(
-        net_source.contains("match tcp_get_recv_buffer_size(handle) {"),
+        net_source.contains("match tcp_get_recv_buffer_size(stream) {"),
         "std/net.aic fixed-width recv-buffer getter must delegate through Int getter for deterministic conversion"
     );
     assert!(
@@ -4349,10 +4384,10 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     );
 
     for signature in [
-        "fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }",
-        "fn tcp_connect_host_port(\n    host: String,\n    port: NetPortU16,\n    timeout_ms: Int,\n) -> Result[Int, NetError] effects { net }",
-        "fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }",
-        "fn tcp_local_endpoint(handle: Int) -> Result[(String, NetPortU16), NetError] effects { net }",
+        "fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net }",
+        "fn tcp_connect_host_port(\n    host: String,\n    port: NetPortU16,\n    timeout_ms: Int,\n) -> Result[TcpStream, NetError] effects { net }",
+        "fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net }",
+        "fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net }",
     ] {
         assert!(
             net_source.contains(signature),
@@ -4401,10 +4436,10 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
     );
 
     for legacy_signature in [
-        "fn tcp_listen(addr: String) -> Result[Int, NetError] effects { net }",
-        "fn tcp_connect(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net }",
-        "fn udp_bind(addr: String) -> Result[Int, NetError] effects { net }",
-        "fn tcp_local_addr(handle: Int) -> Result[String, NetError] effects { net }",
+        "fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }",
+        "fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }",
+        "fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }",
+        "fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }",
     ] {
         assert!(
             net_source.contains(legacy_signature),
@@ -4416,7 +4451,7 @@ fn unit_std_net_typed_endpoint_port_wrappers_and_boundaries_are_declared() {
         "aic_net_tcp_listen_intrinsic(addr)",
         "aic_net_tcp_connect_intrinsic(addr, timeout_ms)",
         "aic_net_udp_bind_intrinsic(addr)",
-        "aic_net_tcp_local_addr_intrinsic(handle)",
+        "aic_net_tcp_local_addr_intrinsic(self.handle)",
     ] {
         assert!(
             net_source.contains(legacy_delegate),
@@ -4555,79 +4590,79 @@ fn unit_std_net_tcp_stream_adapter_delegates_to_tcp_byte_apis() {
         "std/net.aic must expose tcp_stream_get_recv_buffer_size_u32 adapter API"
     );
     assert!(
-        net_source.contains("tcp_send(stream.handle, payload)"),
+        net_source.contains("tcp_send(stream, payload)"),
         "std/net.aic tcp_stream_send must delegate to tcp_send"
     );
     assert!(
-        net_source.contains("tcp_recv(stream.handle, max_bytes, timeout_ms)"),
+        net_source.contains("tcp_recv(stream, max_bytes, timeout_ms)"),
         "std/net.aic tcp_stream_recv must delegate to tcp_recv"
     );
     assert!(
-        net_source.contains("tcp_close(stream.handle)"),
+        net_source.contains("tcp_close(stream)"),
         "std/net.aic tcp_stream_close must delegate to tcp_close"
     );
     assert!(
-        net_source.contains("tcp_set_nodelay(stream.handle, enabled)"),
+        net_source.contains("tcp_set_nodelay(stream, enabled)"),
         "std/net.aic tcp_stream_set_nodelay must delegate to tcp_set_nodelay"
     );
     assert!(
-        net_source.contains("tcp_get_nodelay(stream.handle)"),
+        net_source.contains("tcp_get_nodelay(stream)"),
         "std/net.aic tcp_stream_get_nodelay must delegate to tcp_get_nodelay"
     );
     assert!(
-        net_source.contains("tcp_set_keepalive(stream.handle, enabled)"),
+        net_source.contains("tcp_set_keepalive(stream, enabled)"),
         "std/net.aic tcp_stream_set_keepalive must delegate to tcp_set_keepalive"
     );
     assert!(
-        net_source.contains("tcp_get_keepalive(stream.handle)"),
+        net_source.contains("tcp_get_keepalive(stream)"),
         "std/net.aic tcp_stream_get_keepalive must delegate to tcp_get_keepalive"
     );
     assert!(
-        net_source.contains("tcp_set_keepalive_idle_secs_u32(stream.handle, idle_secs)"),
+        net_source.contains("tcp_set_keepalive_idle_secs_u32(stream, idle_secs)"),
         "std/net.aic tcp_stream_set_keepalive_idle_secs_u32 must delegate to tcp_set_keepalive_idle_secs_u32"
     );
     assert!(
-        net_source.contains("tcp_get_keepalive_idle_secs_u32(stream.handle)"),
+        net_source.contains("tcp_get_keepalive_idle_secs_u32(stream)"),
         "std/net.aic tcp_stream_get_keepalive_idle_secs_u32 must delegate to tcp_get_keepalive_idle_secs_u32"
     );
     assert!(
-        net_source.contains("tcp_set_keepalive_interval_secs_u32(stream.handle, interval_secs)"),
+        net_source.contains("tcp_set_keepalive_interval_secs_u32(stream, interval_secs)"),
         "std/net.aic tcp_stream_set_keepalive_interval_secs_u32 must delegate to tcp_set_keepalive_interval_secs_u32"
     );
     assert!(
-        net_source.contains("tcp_get_keepalive_interval_secs_u32(stream.handle)"),
+        net_source.contains("tcp_get_keepalive_interval_secs_u32(stream)"),
         "std/net.aic tcp_stream_get_keepalive_interval_secs_u32 must delegate to tcp_get_keepalive_interval_secs_u32"
     );
     assert!(
-        net_source.contains("tcp_set_keepalive_count_u32(stream.handle, probe_count)"),
+        net_source.contains("tcp_set_keepalive_count_u32(stream, probe_count)"),
         "std/net.aic tcp_stream_set_keepalive_count_u32 must delegate to tcp_set_keepalive_count_u32"
     );
     assert!(
-        net_source.contains("tcp_get_keepalive_count_u32(stream.handle)"),
+        net_source.contains("tcp_get_keepalive_count_u32(stream)"),
         "std/net.aic tcp_stream_get_keepalive_count_u32 must delegate to tcp_get_keepalive_count_u32"
     );
     assert!(
-        net_source.contains("tcp_set_send_buffer_size(stream.handle, size_bytes)"),
+        net_source.contains("tcp_set_send_buffer_size(stream, size_bytes)"),
         "std/net.aic tcp_stream_set_send_buffer_size must delegate to tcp_set_send_buffer_size"
     );
     assert!(
-        net_source.contains("tcp_get_send_buffer_size(stream.handle)"),
+        net_source.contains("tcp_get_send_buffer_size(stream)"),
         "std/net.aic tcp_stream_get_send_buffer_size must delegate to tcp_get_send_buffer_size"
     );
     assert!(
-        net_source.contains("tcp_get_send_buffer_size_u32(stream.handle)"),
+        net_source.contains("tcp_get_send_buffer_size_u32(stream)"),
         "std/net.aic tcp_stream_get_send_buffer_size_u32 must delegate to tcp_get_send_buffer_size_u32"
     );
     assert!(
-        net_source.contains("tcp_set_recv_buffer_size(stream.handle, size_bytes)"),
+        net_source.contains("tcp_set_recv_buffer_size(stream, size_bytes)"),
         "std/net.aic tcp_stream_set_recv_buffer_size must delegate to tcp_set_recv_buffer_size"
     );
     assert!(
-        net_source.contains("tcp_get_recv_buffer_size(stream.handle)"),
+        net_source.contains("tcp_get_recv_buffer_size(stream)"),
         "std/net.aic tcp_stream_get_recv_buffer_size must delegate to tcp_get_recv_buffer_size"
     );
     assert!(
-        net_source.contains("tcp_get_recv_buffer_size_u32(stream.handle)"),
+        net_source.contains("tcp_get_recv_buffer_size_u32(stream)"),
         "std/net.aic tcp_stream_get_recv_buffer_size_u32 must delegate to tcp_get_recv_buffer_size_u32"
     );
 }
@@ -4875,15 +4910,15 @@ fn unit_std_tls_public_apis_delegate_to_runtime_intrinsics() {
     let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
 
     assert!(
-        source.contains("fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig)"),
+        source.contains("fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig)"),
         "std/tls.aic must expose hostname-aware tls_connect wrapper"
     );
     assert!(
-        source.contains("fn tls_upgrade(tcp_fd: Int, hostname: String, config: TlsConfig)"),
+        source.contains("fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig)"),
         "std/tls.aic must expose explicit tls_upgrade helper"
     );
     assert!(
-        source.contains("fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig)"),
+        source.contains("fn tls_connect_with_config(stream: TcpStream, config: TlsConfig)"),
         "std/tls.aic must preserve direct config-based TLS wrap helper"
     );
     assert!(
@@ -5090,12 +5125,16 @@ fn unit_std_tls_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
         "std/tls.aic tls_async_runtime_pressure must delegate to intrinsic"
     );
     assert!(
-        source.contains("Ok(op) => tls_async_wait_int(op, timeout_ms)"),
-        "std/tls.aic tls_async_send must compose submit + wait_int"
+        source.contains("Ok(op) => tls_async_finish_int(op, timeout_ms)")
+            && source.contains("match tls_async_wait_int(op, timeout_ms)")
+            && source.contains("Timeout => match tls_async_cancel_int(op)"),
+        "std/tls.aic tls_async_send must compose submit + wait_int, and cancel after a timeout"
     );
     assert!(
-        source.contains("Ok(op) => tls_async_wait_string(op, timeout_ms)"),
-        "std/tls.aic tls_async_recv must compose submit + wait_string"
+        source.contains("Ok(op) => tls_async_finish_string(op, timeout_ms)")
+            && source.contains("match tls_async_wait_string(op, timeout_ms)")
+            && source.contains("Timeout => match tls_async_cancel_string(op)"),
+        "std/tls.aic tls_async_recv must compose submit + wait_string, and cancel after a timeout"
     );
     assert!(
         source.contains(
@@ -5212,12 +5251,10 @@ fn unit_std_tls_byte_stream_adapter_bridges_tcp_and_tls_byte_paths() {
         "std/tls.aic ByteStreamError must preserve TlsError variants"
     );
     assert!(
-        source.contains("fn byte_stream_from_tcp(handle: Int) -> ByteStream"),
-        "std/tls.aic must expose TCP-handle adapter constructor"
-    );
-    assert!(
-        source.contains("Tcp(tcp_stream(handle))"),
-        "std/tls.aic byte_stream_from_tcp must wrap handle via TcpStream adapter"
+        source.contains(
+            "fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream {\n    Tcp(stream)\n}"
+        ),
+        "std/tls.aic must expose the TCP adapter constructor"
     );
     assert!(
         source.contains("fn byte_stream_from_tls(stream: TlsStream) -> ByteStream"),
@@ -5542,16 +5579,16 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         );
         assert!(
             doc.contains(
-                "fn tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net }"
+                "fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }"
             ),
             "{name} must document bytes-first tcp_send signature"
         );
         assert!(
-            doc.contains("fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"),
+            doc.contains("fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"),
             "{name} must document bytes-first tcp_recv signature"
         );
         assert!(
-            doc.contains("fn udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }"),
+            doc.contains("fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }"),
             "{name} must document bytes-first udp_send_to signature"
         );
         assert!(
@@ -5561,20 +5598,20 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
             "{name} must document dns_lookup_all signature"
         );
         assert!(
-            doc.contains("fn tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }"),
+            doc.contains("fn tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"),
             "{name} must document tcp_set_nodelay signature"
         );
         assert!(
-            doc.contains("fn tcp_set_keepalive(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }"),
+            doc.contains("fn tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"),
             "{name} must document tcp_set_keepalive signature"
         );
         assert!(
-            doc.contains("fn tcp_set_send_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }"),
+            doc.contains("fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }"),
             "{name} must document tcp_set_send_buffer_size signature"
         );
         assert!(
             doc.contains(
-                "fn tcp_get_send_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }"
+                "fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }"
             ),
             "{name} must document tcp_get_send_buffer_size signature"
         );
@@ -5613,15 +5650,15 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
             "{name} must document fixed-width async pressure wrapper"
         );
         assert!(
-            !doc.contains("fn tcp_send(handle: Int, payload: String) -> Result[Int, NetError] effects { net }"),
+            !doc.contains("fn tcp_send(stream: TcpStream, payload: String) -> Result[Int, NetError] effects { net }"),
             "{name} still documents stale string tcp_send signature"
         );
         assert!(
-            !doc.contains("fn tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"),
+            !doc.contains("fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"),
             "{name} still documents stale string tcp_recv signature"
         );
         assert!(
-            !doc.contains("fn udp_send_to(handle: Int, addr: String, payload: String) -> Result[Int, NetError] effects { net }"),
+            !doc.contains("fn udp_send_to(socket: UdpSocket, addr: String, payload: String) -> Result[Int, NetError] effects { net }"),
             "{name} still documents stale string udp_send_to signature"
         );
     }
@@ -5666,35 +5703,35 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
         "async runtime docs still document stale string async_wait_string signature"
     );
     assert!(
-        io_api.contains("fn tcp_set_keepalive_idle_secs_u32(handle: Int, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"),
+        io_api.contains("fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive idle setter"
     );
     assert!(
-        io_api.contains("fn tcp_get_keepalive_idle_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive idle getter"
     );
     assert!(
-        io_api.contains("fn tcp_set_keepalive_interval_secs_u32(handle: Int, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }"),
+        io_api.contains("fn tcp_set_keepalive_interval_secs_u32(stream: TcpStream, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive interval setter"
     );
     assert!(
-        io_api.contains("fn tcp_get_keepalive_interval_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive interval getter"
     );
     assert!(
-        io_api.contains("fn tcp_set_keepalive_count_u32(handle: Int, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"),
+        io_api.contains("fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive count setter"
     );
     assert!(
-        io_api.contains("fn tcp_get_keepalive_count_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"),
         "io-api-reference must document fixed-width keepalive count getter"
     );
     assert!(
-        io_api.contains("fn tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width send-buffer getter"
     );
     assert!(
-        io_api.contains("fn tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"),
+        io_api.contains("fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"),
         "io-api-reference must document fixed-width recv-buffer getter"
     );
     assert!(
@@ -6889,13 +6926,7 @@ fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
         "aic_http_server_write_response_intrinsic",
         2,
     );
-    assert_delegate_call(
-        &source,
-        "std/http_server.aic",
-        "close",
-        "aic_http_server_close_intrinsic",
-        1,
-    );
+    assert_delegate_call(&source, "std/http_server.aic", "close", "net.tcp_close", 1);
     assert!(
         source.contains("struct ResponseView {"),
         "std/http_server.aic must define bounded public response model"
@@ -6978,43 +7009,37 @@ fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         source.contains(
-            "intrinsic fn aic_http_server_close_intrinsic(handle: Int) -> Result[Bool, ServerError] effects { net };"
-        ),
-        "std/http_server.aic close runtime binding must be declared as an intrinsic"
-    );
-    assert!(
-        source.contains(
-            "fn async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {\n    net.async_accept_submit(listener, timeout_ms)"
+            "fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {\n    net.async_accept_submit(listener, timeout_ms)"
         ),
         "std/http_server.aic must expose async_accept_submit over the runtime-backed net async accept API"
     );
     assert!(
         source.contains(
-            "fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {\n    net.async_wait_int(op, timeout_ms)"
+            "fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {\n    match net.async_wait_int(op, timeout_ms) {\n        Ok(handle) => Ok(net.tcp_stream(handle)),"
         ),
         "std/http_server.aic must expose async_accept_wait over the runtime-backed net async wait API"
     );
     assert!(
         source.contains(
-            "fn async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+            "fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }"
         ),
         "std/http_server.aic must expose async_accept convenience wrapper"
     );
     assert!(
         source.contains(
-            "fn async_read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {\n    aic_http_server_async_read_request_intrinsic(conn, max_bytes, timeout_ms)"
+            "fn async_read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {\n    aic_http_server_async_read_request_intrinsic(conn.handle, max_bytes, timeout_ms)"
         ),
         "std/http_server.aic must expose async_read_request over a dedicated native async runtime binding"
     );
     assert!(
         source.contains(
-            "fn async_write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net } {\n    aic_http_server_async_write_response_intrinsic(conn, http_server_response_to_raw(response))"
+            "fn async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net } {\n    aic_http_server_async_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))"
         ),
         "std/http_server.aic must expose async_write_response over a dedicated native async runtime binding"
     );
     assert!(
         source.contains(
-            "fn async_serve(\n    listener: Int,\n    max_bytes: Int,\n    accept_timeout_ms: Int,\n    io_timeout_ms: Int,\n    handler: Fn(Request) -> ResponseView,\n) -> Result[Int, ServerError] effects { net, concurrency } {\n    match net.async_accept(listener, accept_timeout_ms) {\n        Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),\n        Err(err) => Err(http_server_net_error_to_server_error(err)),\n    }"
+            "fn async_serve(\n    listener: TcpListener,\n    max_bytes: Int,\n    accept_timeout_ms: Int,\n    io_timeout_ms: Int,\n    handler: Fn(Request) -> ResponseView,\n) -> Result[Int, ServerError] effects { net, concurrency } {\n    match net.async_accept(listener, accept_timeout_ms) {\n        Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),\n        Err(err) => Err(http_server_net_error_to_server_error(err)),\n    }"
         ),
         "std/http_server.aic must expose async_serve over the async accept path and map net failures into ServerError"
     );
@@ -8131,40 +8156,40 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _ext = extension(_path_join);
     let _abs = is_abs(_path_join);
     let _spawn = proc.spawn("echo smoke");
-    let _wait = wait(1);
-    let _kill = kill(1);
+    let _wait = wait(ProcHandle { handle: 1 });
+    let _kill = kill(ProcHandle { handle: 1 });
     let _run = run("echo smoke");
     let _pipe = pipe("echo smoke", "cat");
     let _listen = tcp_listen("127.0.0.1:0");
-    let _local = tcp_local_addr(1);
-    let _accept = tcp_accept(1, 1);
+    let _local = tcp_local_addr(TcpStream { handle: 1 });
+    let _accept = tcp_accept(TcpListener { handle: 1 }, 1);
     let _connect = tcp_connect("127.0.0.1:80", 1);
-    let _send = tcp_send(1, bytes.from_string("ping"));
-    let _recv = tcp_recv(1, 16, 1);
-    let _close = tcp_close(1);
+    let _send = tcp_send(TcpStream { handle: 1 }, bytes.from_string("ping"));
+    let _recv = tcp_recv(TcpStream { handle: 1 }, 16, 1);
+    let _close = tcp_close(TcpStream { handle: 1 });
     let _udp = udp_bind("127.0.0.1:0");
-    let _udp_local = udp_local_addr(1);
-    let _udp_send = udp_send_to(1, "127.0.0.1:9", bytes.from_string("ping"));
-    let _udp_recv = udp_recv_from(1, 16, 1);
-    let _udp_close = udp_close(1);
+    let _udp_local = udp_local_addr(UdpSocket { handle: 1 });
+    let _udp_send = udp_send_to(UdpSocket { handle: 1 }, "127.0.0.1:9", bytes.from_string("ping"));
+    let _udp_recv = udp_recv_from(UdpSocket { handle: 1 }, 16, 1);
+    let _udp_close = udp_close(UdpSocket { handle: 1 });
     let _dns = dns_lookup("localhost");
     let _dns_all = dns_lookup_all("localhost");
     let _dns_rev = dns_reverse("127.0.0.1");
     let _srv_listen = http_server.listen("127.0.0.1:0");
-    let _srv_accept = http_server.accept(1, 1);
-    let _srv_read = http_server.read_request(1, 1024, 1);
+    let _srv_accept = http_server.accept(TcpListener { handle: 1 }, 1);
+    let _srv_read = http_server.read_request(TcpStream { handle: 1 }, 1024, 1);
     let _srv_resp = http_server.text_response(200, "ok");
-    let _srv_write = http_server.write_response(1, _srv_resp);
-    let _srv_close = http_server.close(1);
+    let _srv_write = http_server.write_response(TcpStream { handle: 1 }, _srv_resp);
+    let _srv_close = http_server.close(TcpStream { handle: 1 });
     let _srv_json = http_server.json_response(200, "{\"ok\":true}");
     let _srv_err = http_server.error_response(500, "boom");
     let _srv_hdr = http_server.header(_srv_json, "content-type");
-    let _srv_async_accept_submit = http_server.async_accept_submit(1, 1);
+    let _srv_async_accept_submit = http_server.async_accept_submit(TcpListener { handle: 1 }, 1);
     let _srv_async_accept_wait = http_server.async_accept_wait(AsyncIntOp { handle: 1 }, 1);
-    let _srv_async_accept = http_server.async_accept(1, 1);
-    let _srv_async_read = http_server.async_read_request(1, 1024, 1);
-    let _srv_async_write = http_server.async_write_response(1, http_server.text_response(204, ""));
-    let _srv_async_serve = http_server.async_serve(1, 1024, 1, 1, |req| -> ResponseView {
+    let _srv_async_accept = http_server.async_accept(TcpListener { handle: 1 }, 1);
+    let _srv_async_read = http_server.async_read_request(TcpStream { handle: 1 }, 1024, 1);
+    let _srv_async_write = http_server.async_write_response(TcpStream { handle: 1 }, http_server.text_response(204, ""));
+    let _srv_async_serve = http_server.async_serve(TcpListener { handle: 1 }, 1024, 1, 1, |req| -> ResponseView {
         http_server.text_response(200, req.path)
     });
     let _router_new = router.new_router();
@@ -11632,19 +11657,21 @@ fn unit_std_net_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
     );
 
     assert!(
-        net_source.contains("aic_net_tcp_send_intrinsic(handle, payload.data)"),
+        net_source.contains("aic_net_tcp_send_intrinsic(stream.handle, payload.data)"),
         "std/net.aic tcp_send must pass Bytes.data"
     );
     assert!(
-        net_source.contains("aic_net_udp_send_to_intrinsic(handle, addr, payload.data)"),
+        net_source.contains("aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)"),
         "std/net.aic udp_send_to must pass Bytes.data"
     );
     assert!(
-        net_source.contains("aic_net_async_send_submit_intrinsic(handle, payload.data)"),
+        net_source.contains("aic_net_async_send_submit_intrinsic(stream.handle, payload.data)"),
         "std/net.aic async_tcp_send_submit must pass Bytes.data"
     );
     assert!(
-        net_source.contains("let raw = aic_net_tcp_recv_intrinsic(handle, max_bytes, timeout_ms);"),
+        net_source.contains(
+            "let raw = aic_net_tcp_recv_intrinsic(stream.handle, max_bytes, timeout_ms);"
+        ),
         "std/net.aic tcp_recv must bridge runtime String to Bytes"
     );
     assert!(

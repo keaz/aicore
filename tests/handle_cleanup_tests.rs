@@ -7,7 +7,9 @@
 //!
 //! The compile-time side, which moves are errors, is in `ownership_tests.rs`.
 
+use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
 
@@ -53,12 +55,82 @@ fn say(result: Result[Int, String]) -> () effects { io } capabilities { io } {
 
 fn assert_output(source: &str, expected: &str) {
     let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
-    std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
-        .arg("run")
+    assert_program(dir.path(), &format!("{PRELUDE}{source}"), expected);
+}
+
+/// Functions for sockets, processes and routers. A handle `0` is none.
+const NET_PRELUDE: &str = r#"
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.option;
+import std.proc;
+import std.router;
+import std.string;
+import std.time;
+import std.tls;
+import std.vec;
+
+fn listener() -> TcpListener effects { net } capabilities { net } {
+    match tcp_listen("127.0.0.1:0") { Ok(l) => l, Err(_) => TcpListener { handle: 0 } }
+}
+fn udp() -> UdpSocket effects { net } capabilities { net } {
+    match udp_bind("127.0.0.1:0") { Ok(s) => s, Err(_) => UdpSocket { handle: 0 } }
+}
+fn address(l: TcpListener) -> String effects { net } capabilities { net } {
+    match tcp_local_addr(l) { Ok(a) => a, Err(_) => "" }
+}
+fn stream(addr: String) -> TcpStream effects { net } capabilities { net } {
+    match tcp_connect(addr, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+}
+fn accepted(l: TcpListener) -> TcpStream effects { net } capabilities { net } {
+    match tcp_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+}
+fn child(command: String) -> ProcHandle effects { proc, env } capabilities { proc, env } {
+    match proc.spawn(command) { Ok(p) => p, Err(_) => ProcHandle { handle: 0 } }
+}
+fn routes() -> Router {
+    let made = match new_router() { Ok(r) => r, Err(_) => Router { handle: 0 } };
+    match add(made, "GET", "/a/:id", 7) { Ok(r) => r, Err(_) => Router { handle: 0 } }
+}
+fn finds(r: Router) -> Int {
+    match match_route(r, "GET", "/a/1") {
+        Ok(found) => match found { Some(m) => m.route_id, None => 0 },
+        Err(_) => 0,
+    }
+}
+fn net_error(err: NetError) -> String {
+    match err {
+        ConnectionClosed => "closed", InvalidInput => "invalid input", Timeout => "timeout",
+        Refused => "refused", _ => "other",
+    }
+}
+fn one(ok: Bool) -> Int { if ok { 1 } else { 0 } }
+fn joined(started: Result[Task[String], ConcurrencyError]) -> String effects { concurrency } capabilities { concurrency } {
+    match started {
+        Ok(task) => match join_value(task) { Ok(text) => text, Err(_) => "no result" },
+        Err(_) => "no task",
+    }
+}
+"#;
+
+fn assert_net_output(source: &str, expected: &str) {
+    let dir = tempdir().expect("tempdir");
+    assert_program(dir.path(), &format!("{NET_PRELUDE}{source}"), expected);
+}
+
+/// Runs `source` in `dir` and compares the lines that it prints.
+fn assert_program(dir: &Path, source: &str, expected: &str) {
+    let file = dir.join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    // Some programs hold more files at the same time than the usual limit.
+    let raise = "ulimit -n 8192 2>/dev/null || ulimit -n \"$(ulimit -Hn)\"; exec \"$@\"";
+    let output = Command::new("sh")
+        .args(["-c", raise, "sh", env!("CARGO_BIN_EXE_aic"), "run"])
         .arg(&file)
         .arg("--check-leaks")
+        .current_dir(dir)
         .env("AIC_LEAK_TRACE", "1")
         .output()
         .expect("run aic");
@@ -746,9 +818,9 @@ fn a_served_connection_closes_its_maps() {
     assert_output(
         r#"
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
-    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
     let sent = tcp_send(client, bytes.from_string("GET /hi?x=1 HTTP/1.1\r\nHost: a\r\n\r\n"));
     let served = http_server.async_serve(listener, 4096, 1000, 1000, |request: Request| -> ResponseView {
         http_server.text_response(200, request.path)
@@ -760,6 +832,409 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 }
 "#,
         "served true",
+    );
+}
+
+#[test]
+fn sockets_processes_and_routers_close_with_their_owner() {
+    // The system tells what is closed: a connection to a closed listener is
+    // refused, and the peer of a closed stream reads the end of the data.
+    assert_net_output(
+        r#"
+struct Server { listener: TcpListener, routes: Router, hits: Int }
+fn listens(addr: String) -> String effects { net } capabilities { net } {
+    match tcp_connect(addr, 1000) { Ok(_) => "listens", Err(err) => net_error(err) }
+}
+fn next(s: TcpStream) -> String effects { net } capabilities { net } {
+    match tcp_recv(s, 16, 1000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
+}
+fn greet(s: TcpStream) -> Int effects { net } capabilities { net } {
+    match tcp_send(s, bytes.from_string("hello")) { Ok(n) => n, Err(_) => 0 }
+}
+fn keep(s: TcpStream) -> Int { let held = vec.vec_of(s); held.len }
+fn served() -> Result[Int, NetError] effects { net } capabilities { net } {
+    let l = listener();
+    let client = tcp_connect(address(l), 1000)?;
+    let server = accepted(l);
+    let sent = greet(server);
+    let none = tcp_recv(server, 16, 1)?;
+    Ok(sent)
+}
+
+fn main() -> Int effects { io, net, proc, env, concurrency } capabilities { io, net, proc, env, concurrency } {
+    let mut addr = "";
+    {
+        let server = Server { listener: listener(), routes: routes(), hits: 0 };
+        addr = address(server.listener);
+        println_str(f"{listens(addr)} {finds(server.routes)}");
+    };
+    println_str(listens(addr));
+
+    let l = listener();
+    let client = stream(address(l));
+    { let server = accepted(l); println_str(f"sent {greet(server)}"); };
+    println_str(next(client));
+    println_str(f"end [{next(client)}]");
+
+    let other = stream(address(l));
+    println_str(f"kept {keep(accepted(l))}");
+    println_str(f"end [{next(other)}]");
+    println_str(match served() { Ok(_) => "served", Err(err) => net_error(err) });
+
+    // An explicit close is the end too. The second one is not an error of the
+    // program, because `again` is only a second name.
+    let mut last = listener();
+    let again = last.handle;
+    last = listener();
+    println_str(match tcp_close(TcpListener { handle: again }) { Ok(_) => "open", Err(err) => net_error(err) });
+    let _closed = tcp_close(last);
+    let a = udp();
+    let _udp = udp_close(a);
+    let p = child("exit 3");
+    println_str(match wait(p) { Ok(code) => f"exit {code}", Err(_) => "no exit" });
+    let q = child("sleep 30");
+    println_str(match kill(q) { Ok(_) => "killed", Err(_) => "not killed" });
+    0
+}
+"#,
+        "listens 7; refused; sent 5; hello; end [closed]; kept 1; end [closed]; timeout; \
+         invalid input; exit 3; killed",
+    );
+}
+
+#[test]
+fn a_process_runs_on_without_its_owner() {
+    let dir = tempdir().expect("tempdir");
+    let source = format!(
+        "{NET_PRELUDE}{}",
+        r#"
+fn start() -> Int effects { proc, env } capabilities { proc, env } {
+    let p = child("sleep 0.3; echo done > done.txt");
+    one(p.handle > 0)
+}
+fn main() -> Int effects { io, proc, env, time } capabilities { io, proc, env, time } {
+    print_int(start());
+    0
+}
+"#
+    );
+    assert_program(dir.path(), &source, "1");
+    let written = dir.path().join("done.txt");
+    let started = Instant::now();
+    while std::fs::read_to_string(&written).unwrap_or_default() != "done\n" {
+        assert!(started.elapsed() < Duration::from_secs(20), "not written");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_waiting_operation_ends_when_the_owner_of_its_socket_goes_away() {
+    // Each task has a second name of the socket and waits for 20 seconds.
+    assert_net_output(
+        r#"
+fn accepts(l: TcpListener) -> String effects { net } capabilities { net } {
+    match tcp_accept(l, 20000) { Ok(_) => "accepted", Err(err) => net_error(err) }
+}
+fn reads(s: TcpStream) -> String effects { net } capabilities { net } {
+    match tcp_recv(s, 16, 20000) { Ok(_) => "read", Err(err) => net_error(err) }
+}
+fn receives(s: UdpSocket) -> String effects { net } capabilities { net } {
+    match udp_recv_from(s, 16, 20000) { Ok(_) => "received", Err(err) => net_error(err) }
+}
+fn accept_waits() -> Result[Task[String], ConcurrencyError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let l = listener();
+    let id = l.handle;
+    let task = try_spawn(|| -> String { accepts(TcpListener { handle: id }) });
+    sleep_ms(200);
+    task
+}
+fn read_waits() -> Result[Task[String], ConcurrencyError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let id = client.handle;
+    let task = try_spawn(|| -> String { reads(TcpStream { handle: id }) });
+    sleep_ms(200);
+    // The peer stays open until the read has ended.
+    let _closed = tcp_close(client);
+    sleep_ms(200);
+    let _peer = tcp_peer_addr(server);
+    task
+}
+fn receive_waits() -> Result[Task[String], ConcurrencyError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let s = udp();
+    let id = s.handle;
+    let task = try_spawn(|| -> String { receives(UdpSocket { handle: id }) });
+    sleep_ms(200);
+    task
+}
+fn sends(s: TcpStream) -> String effects { net } capabilities { net } {
+    match tcp_send(s, bytes.from_string(string.repeat("0123456789", 5000000))) { Ok(_) => "sent", Err(err) => net_error(err) }
+}
+fn send_waits() -> Result[Task[String], ConcurrencyError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let id = client.handle;
+    // Nobody reads, so the send waits when the buffers are full.
+    let task = try_spawn(|| -> String { sends(TcpStream { handle: id }) });
+    sleep_ms(500);
+    let _closed = tcp_close(client);
+    sleep_ms(200);
+    let _peer = tcp_peer_addr(server);
+    task
+}
+// The end of the owner does not stop the process, so the wait gets its result.
+fn exits(p: ProcHandle) -> String effects { proc } capabilities { proc } {
+    match wait(p) { Ok(code) => f"exit {code}", Err(_) => "unknown" }
+}
+fn process_waits() -> Result[Task[String], ConcurrencyError] effects { proc, env, concurrency, time } capabilities { proc, env, concurrency, time } {
+    let p = child("sleep 0.6; exit 4");
+    let id = p.handle;
+    let task = try_spawn(|| -> String { exits(ProcHandle { handle: id }) });
+    sleep_ms(200);
+    task
+}
+fn main() -> Int effects { io, net, proc, env, concurrency, time } capabilities { io, net, proc, env, concurrency, time } {
+    let start = monotonic_ms();
+    println_str(joined(accept_waits()));
+    println_str(joined(read_waits()));
+    println_str(joined(receive_waits()));
+    println_str(joined(send_waits()));
+    println_str(joined(process_waits()));
+    println_str(if monotonic_ms() - start < 15000 { "in time" } else { "late" });
+    let l = listener();
+    let id = l.handle;
+    let _closed = tcp_close(l);
+    println_str(accepts(TcpListener { handle: id }));
+    0
+}
+"#,
+        "closed; closed; closed; closed; exit 4; in time; invalid input",
+    );
+}
+
+#[test]
+fn a_call_that_times_out_leaves_no_operation_behind() {
+    // There is room for 512 operations at the same time.
+    assert_net_output(
+        r#"
+fn timed_out(err: NetError) -> Int { match err { Timeout => 1, _ => 0 } }
+fn active() -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match async_runtime_pressure() { Ok(p) => p.active_ops, Err(_) => -1 }
+}
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let l = listener();
+    let mut timeouts = 0;
+    let mut n = 0;
+    while n < 600 {
+        timeouts = timeouts + match async_accept(l, 1) { Ok(_) => 0, Err(err) => timed_out(err) };
+        n = n + 1;
+    };
+    print_int(timeouts);
+    print_int(active());
+    let client = stream(address(l));
+    let server = match async_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } };
+    print_int(one(server.handle > 0));
+    timeouts = 0;
+    n = 0;
+    while n < 600 {
+        timeouts = timeouts + match async_tcp_recv(client, 10, 1) { Ok(_) => 0, Err(err) => timed_out(err) };
+        n = n + 1;
+    };
+    print_int(timeouts);
+    // The peer reads nothing, so its buffers are full after some calls.
+    let block = bytes.from_string(string.repeat("x", 200000));
+    timeouts = 0;
+    n = 0;
+    while n < 600 {
+        timeouts = timeouts + match async_tcp_send(client, block, 1) { Ok(_) => 0, Err(err) => timed_out(err) };
+        n = n + 1;
+    };
+    print_int(one(timeouts > 550));
+    print_int(active());
+    let _end = async_shutdown();
+    0
+}
+"#,
+        "600; 0; 1; 600; 1; 0",
+    );
+}
+
+#[test]
+fn there_is_no_fixed_number_of_sockets_processes_and_routers() {
+    assert_net_output(
+        r#"
+fn after_each_other(sockets: Int, connections: Int, children: Int) -> () effects { io, net, proc, env } capabilities { io, net, proc, env } {
+    let mut good = 0;
+    let mut n = 0;
+    while n < sockets {
+        let l = listener();
+        let u = udp();
+        let r = routes();
+        good = good + one(l.handle > 0 && u.handle > 0 && finds(r) == 7);
+        n = n + 1;
+    };
+    print_int(good);
+    let l = listener();
+    let addr = address(l);
+    good = 0;
+    n = 0;
+    while n < connections {
+        let client = stream(addr);
+        let server = accepted(l);
+        good = good + one(client.handle > 0 && server.handle > 0);
+        n = n + 1;
+    };
+    print_int(good);
+    good = 0;
+    n = 0;
+    while n < children { let p = child("exit 0"); good = good + one(p.handle > 0); n = n + 1; };
+    print_int(good);
+}
+fn at_the_same_time(sockets: Int, connections: Int, children: Int) -> () effects { io, net, proc, env } capabilities { io, net, proc, env } {
+    let mut listeners: Vec[TcpListener] = vec.new_vec();
+    let mut udps: Vec[UdpSocket] = vec.new_vec();
+    let mut routers: Vec[Router] = vec.new_vec();
+    let mut good = 0;
+    let mut n = 0;
+    while n < sockets {
+        let l = listener();
+        let u = udp();
+        let r = routes();
+        good = good + one(l.handle > 0 && u.handle > 0 && finds(r) == 7);
+        listeners = vec.push(listeners, l);
+        udps = vec.push(udps, u);
+        routers = vec.push(routers, r);
+        n = n + 1;
+    };
+    print_int(good);
+    let l = listener();
+    let addr = address(l);
+    let mut streams: Vec[TcpStream] = vec.new_vec();
+    good = 0;
+    n = 0;
+    while n < connections {
+        let client = stream(addr);
+        let server = accepted(l);
+        good = good + one(client.handle > 0 && server.handle > 0);
+        streams = vec.push(vec.push(streams, client), server);
+        n = n + 1;
+    };
+    print_int(good);
+    let mut processes: Vec[ProcHandle] = vec.new_vec();
+    good = 0;
+    n = 0;
+    while n < children {
+        let p = child("exit 0");
+        good = good + one(p.handle > 0);
+        processes = vec.push(processes, p);
+        n = n + 1;
+    };
+    print_int(good);
+}
+fn main() -> Int effects { io, net, proc, env } capabilities { io, net, proc, env } {
+    after_each_other(10500, 1500, 300);
+    at_the_same_time(1000, 300, 100);
+    0
+}
+"#,
+        "10500; 1500; 300; 1000; 300; 100",
+    );
+}
+
+#[test]
+fn a_tls_stream_ends_waits_and_reports_a_closed_peer() {
+    let dir = tempdir().expect("tempdir");
+    let created = Command::new("openssl")
+        .current_dir(dir.path())
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes"])
+        .args(["-days", "8", "-subj", "/CN=localhost"])
+        .args(["-addext", "subjectAltName=DNS:localhost"])
+        .args(["-keyout", "key.pem", "-out", "cert.pem"])
+        .output();
+    let library = Command::new("pkg-config")
+        .args(["--exists", "openssl"])
+        .status();
+    if !created.is_ok_and(|made| made.status.success()) || !library.is_ok_and(|s| s.success()) {
+        eprintln!("skipped: OpenSSL is not installed");
+        return;
+    }
+    let source = r#"
+fn server_config() -> TlsConfig {
+    TlsConfig {
+        verify_server: false, ca_cert_path: None(), server_name: None(),
+        client_cert_path: Some("cert.pem"), client_key_path: Some("key.pem"),
+    }
+}
+fn tls_error(err: TlsError) -> String {
+    match err { ConnectionClosed => "closed", Timeout => "timeout", Io => "io", _ => "other" }
+}
+fn accept_tls(l: TcpListener) -> TlsStream effects { net } capabilities { net } {
+    match tls_accept_timeout(l, server_config(), 10000) { Ok(s) => s, Err(_) => TlsStream { handle: 0 } }
+}
+fn pair(l: TcpListener) -> (TlsStream, TlsStream) effects { net, concurrency } capabilities { net, concurrency } {
+    let id = l.handle;
+    let accepting = try_spawn(|| -> TlsStream { accept_tls(TcpListener { handle: id }) });
+    let config = unsafe_insecure_tls_config(Some("localhost"));
+    let client = match tls_connect_with_config(stream(address(l)), config) { Ok(s) => s, Err(_) => TlsStream { handle: 0 } };
+    let server = match accepting {
+        Ok(task) => match join_value(task) { Ok(s) => s, Err(_) => TlsStream { handle: 0 } },
+        Err(_) => TlsStream { handle: 0 },
+    };
+    (client, server)
+}
+fn reads(s: TlsStream) -> String effects { net } capabilities { net } {
+    match tls_recv(s, 16, 20000) { Ok(text) => text, Err(err) => tls_error(err) }
+}
+// The first writes can succeed: the system learns later that the peer is gone.
+fn writes(s: TlsStream) -> String effects { net, time } capabilities { net, time } {
+    let mut last = "open";
+    let mut n = 0;
+    while n < 200 && last == "open" {
+        last = match tls_send(s, "ping") { Ok(_) => "open", Err(err) => tls_error(err) };
+        sleep_ms(10);
+        n = n + 1;
+    };
+    last
+}
+fn read_waits(l: TcpListener) -> (Result[Task[String], ConcurrencyError], TlsStream) effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let both = pair(l);
+    let client = both.0;
+    let server = both.1;
+    let id = server.handle;
+    let task = try_spawn(|| -> String { reads(TlsStream { handle: id }) });
+    sleep_ms(200);
+    (task, client)
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let start = monotonic_ms();
+    let waited = read_waits(l);
+    println_str(joined(waited.0));
+    println_str(if monotonic_ms() - start < 15000 { "in time" } else { "late" });
+    println_str(writes(waited.1));
+
+    // More streams than the old table had places, all open at the same time.
+    let mut streams: Vec[TlsStream] = vec.new_vec();
+    let mut good = 0;
+    let mut n = 0;
+    while n < 150 {
+        let both = pair(l);
+        let client = both.0;
+        let server = both.1;
+        good = good + one(client.handle > 0 && server.handle > 0);
+        streams = vec.push(vec.push(streams, client), server);
+        n = n + 1;
+    };
+    print_int(good);
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{source}"),
+        "closed; in time; closed; 150",
     );
 }
 

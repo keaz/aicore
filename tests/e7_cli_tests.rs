@@ -8540,14 +8540,14 @@ fn doc_command_std_net_json_includes_all_declared_functions() {
     );
 
     let source_text = fs::read_to_string(&source).expect("read std/net.aic");
+    // Methods of traits and impls are indented.
     let mut declared_functions = source_text
         .lines()
         .filter_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed
+            let rest = line
                 .strip_prefix("fn ")
-                .or_else(|| trimmed.strip_prefix("intrinsic fn "))?;
-            let (name, _) = rest.split_once('(')?;
+                .or_else(|| line.strip_prefix("intrinsic fn "))?;
+            let (name, _) = rest.split_once(['(', '['])?;
             Some(name.trim().to_string())
         })
         .collect::<Vec<_>>();

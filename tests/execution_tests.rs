@@ -1124,7 +1124,7 @@ fn err_code(err: NetError) -> Int {
 async fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let accepted = await async_accept_submit(listener, 2000);
@@ -1166,7 +1166,7 @@ import std.vec;
 fn main() -> Int effects { io, net, concurrency, env } capabilities { io, net, concurrency, env } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let mut pending: Vec[AsyncIntOp] = vec.new_vec();
@@ -9423,13 +9423,13 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     };
     let spawned = match spawn("exit 5") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => ProcHandle { handle: 0 },
     };
     let waited = match wait(spawned) {
         Ok(code) => code,
         Err(_) => -1,
     };
-    let kill_missing = match kill(999999) {
+    let kill_missing = match kill(ProcHandle { handle: 999999 }) {
         Ok(_) => 0,
         Err(err) => match err {
             UnknownProcess => 1,
@@ -9473,13 +9473,13 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     };
     let spawned = match spawn("exit /B 5") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => ProcHandle { handle: 0 },
     };
     let waited = match wait(spawned) {
         Ok(code) => code,
         Err(_) => -1,
     };
-    let kill_missing = match kill(999999) {
+    let kill_missing = match kill(ProcHandle { handle: 999999 }) {
         Ok(_) => 0,
         Err(err) => match err {
             UnknownProcess => 1,
@@ -9682,17 +9682,18 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
 
     let handle = match spawn("sleep 1") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => ProcHandle { handle: 0 },
     };
     let running_now = match is_running(handle) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
+    let second_name = ProcHandle { handle: handle.handle };
     let waited = match wait(handle) {
         Ok(code) => if code == 0 { 1 } else { 0 },
         Err(_) => 0,
     };
-    let running_after_wait = match is_running(handle) {
+    let running_after_wait = match is_running(second_name) {
         Ok(_) => 0,
         Err(err) => match err {
             UnknownProcess => 1,
@@ -9751,17 +9752,18 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
 
     let handle = match spawn("ping -n 6 127.0.0.1 >NUL") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => ProcHandle { handle: 0 },
     };
     let running_now = match is_running(handle) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
+    let second_name = ProcHandle { handle: handle.handle };
     let waited = match wait(handle) {
         Ok(code) => if code == 0 { 1 } else { 0 },
         Err(_) => 0,
     };
-    let running_after_wait = match is_running(handle) {
+    let running_after_wait = match is_running(second_name) {
         Ok(_) => 0,
         Err(err) => match err {
             UnknownProcess => 1,
@@ -9796,7 +9798,7 @@ import std.bytes;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -9804,11 +9806,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let sent = match tcp_send(client, bytes.from_string("ping")) {
         Ok(n) => n,
@@ -9867,7 +9869,7 @@ fn is_invalid_input(err: NetError) -> Bool {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen_host_port("127.0.0.1", 0u16) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let typed_local: (String, NetPortU16) = match tcp_local_endpoint(listener) {
@@ -9880,11 +9882,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let typed_client = match tcp_connect_host_port(typed_host, typed_port, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let typed_server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let typed_send_ok = match tcp_send(typed_client, bytes.from_string("hp")) {
         Ok(sent) => bool_to_int(sent == 2),
@@ -9907,11 +9909,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     let legacy_addr = net_format_host_port("127.0.0.1", typed_port);
     let compat_client = match tcp_connect(legacy_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let compat_server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let compat_send_ok = match tcp_send(compat_client, bytes.from_string("lg")) {
         Ok(sent) => bool_to_int(sent == 2),
@@ -9950,7 +9952,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let udp = match udp_bind_host_port("127.0.0.1", 0u16) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => UdpSocket { handle: 0 },
     };
     let udp_close_ok = match udp_close(udp) {
         Ok(_) => 1,
@@ -10078,7 +10080,7 @@ fn option_addr_score(result: Result[String, NetError]) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10086,19 +10088,16 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
-    let client_stream = tcp_stream(client);
-    let server_stream = tcp_stream(server);
-
     let nodelay_ok = option_bool_score(
-        tcp_stream_set_nodelay(client_stream, true),
-        tcp_stream_get_nodelay(client_stream),
+        tcp_stream_set_nodelay(client, true),
+        tcp_stream_get_nodelay(client),
         true,
     );
     let keepalive_ok = option_bool_score(
@@ -10115,12 +10114,12 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         tcp_get_keepalive_idle_secs_u32(server),
     );
     let keepalive_interval_ok = option_int_score(
-        tcp_stream_set_keepalive_interval_secs(client_stream, 10),
-        tcp_stream_get_keepalive_interval_secs(client_stream),
+        tcp_stream_set_keepalive_interval_secs(client, 10),
+        tcp_stream_get_keepalive_interval_secs(client),
     );
     let keepalive_interval_u32_ok = option_u32_score(
-        tcp_stream_set_keepalive_interval_secs_u32(client_stream, 10u32),
-        tcp_stream_get_keepalive_interval_secs_u32(client_stream),
+        tcp_stream_set_keepalive_interval_secs_u32(client, 10u32),
+        tcp_stream_get_keepalive_interval_secs_u32(client),
     );
     let keepalive_count_ok = option_int_score(
         tcp_set_keepalive_count(client, 5),
@@ -10139,20 +10138,20 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         tcp_get_send_buffer_size_u32(client),
     );
     let recv_buffer_ok = option_int_score(
-        tcp_stream_set_recv_buffer_size(server_stream, 8192),
-        tcp_stream_get_recv_buffer_size(server_stream),
+        tcp_stream_set_recv_buffer_size(server, 8192),
+        tcp_stream_get_recv_buffer_size(server),
     );
     let recv_buffer_u32_ok = option_u32_score(
-        tcp_stream_set_recv_buffer_size_u32(server_stream, 8192u32),
-        tcp_stream_get_recv_buffer_size_u32(server_stream),
+        tcp_stream_set_recv_buffer_size_u32(server, 8192u32),
+        tcp_stream_get_recv_buffer_size_u32(server),
     );
-    let peer_addr_ok = option_addr_score(tcp_stream_peer_addr(client_stream));
+    let peer_addr_ok = option_addr_score(tcp_stream_peer_addr(client));
 
-    let shutdown_write_ok = match tcp_stream_shutdown_write(client_stream) {
+    let shutdown_write_ok = match tcp_stream_shutdown_write(client) {
         Ok(done) => bool_to_int(done),
         Err(err) => bool_to_int(is_io_or_invalid(err)),
     };
-    let shutdown_read_ok = match tcp_stream_shutdown_read(server_stream) {
+    let shutdown_read_ok = match tcp_stream_shutdown_read(server) {
         Ok(done) => bool_to_int(done),
         Err(err) => bool_to_int(is_io_or_invalid(err)),
     };
@@ -10177,15 +10176,15 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(err) => bool_to_int(is_invalid_input(err)),
         _ => 0,
     };
-    let wrong_handle_ok = match tcp_set_nodelay(listener, true) {
+    let wrong_handle_ok = match tcp_set_nodelay(TcpStream { handle: listener.handle }, true) {
         Err(err) => bool_to_int(is_invalid_input(err)),
         _ => 0,
     };
-    let wrong_peer_ok = match tcp_peer_addr(listener) {
+    let wrong_peer_ok = match tcp_peer_addr(TcpStream { handle: listener.handle }) {
         Err(err) => bool_to_int(is_invalid_input(err)),
         _ => 0,
     };
-    let wrong_shutdown_ok = match tcp_shutdown(listener) {
+    let wrong_shutdown_ok = match tcp_shutdown(TcpStream { handle: listener.handle }) {
         Err(err) => bool_to_int(is_invalid_input(err)),
         _ => 0,
     };
@@ -10276,23 +10275,23 @@ fn frame_header_u32(len: UInt32) -> Bytes {
 }
 
 struct TestTcpStream {
-    handle: Int,
+    stream: TcpStream,
 }
 
-fn test_tcp_stream(handle: Int) -> TestTcpStream {
-    TestTcpStream { handle: handle }
+fn test_tcp_stream(stream: TcpStream) -> TestTcpStream {
+    TestTcpStream { stream: stream }
 }
 
 fn test_tcp_stream_send(stream: TestTcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
-    tcp_send(stream.handle, payload)
+    tcp_send(stream.stream, payload)
 }
 
 fn test_tcp_stream_close(stream: TestTcpStream) -> Result[Bool, NetError] effects { net } capabilities { net } {
-    tcp_close(stream.handle)
+    tcp_close(stream.stream)
 }
 
 fn test_tcp_stream_recv(stream: TestTcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } capabilities { net } {
-    tcp_recv(stream.handle, max_bytes, timeout_ms)
+    tcp_recv(stream.stream, max_bytes, timeout_ms)
 }
 
 fn test_net_io_error() -> NetError {
@@ -10399,7 +10398,7 @@ fn test_tcp_stream_recv_framed(stream: TestTcpStream, max_frame_bytes: Int, time
 fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10407,11 +10406,11 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let client_stream = test_tcp_stream(client);
@@ -10852,7 +10851,7 @@ fn digest_matches_hex(digest_hex: String, expected_hex: String) -> Bool {
 fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, net, concurrency, env, proc  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10860,11 +10859,11 @@ fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, 
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let send_ok = match tcp_send(client, bytes.from_string("ok")) {
         Ok(n) => bool_to_int(n == 2),
@@ -10926,7 +10925,7 @@ import std.vec;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let receiver = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => UdpSocket { handle: 0 },
     };
     let receiver_addr = match udp_local_addr(receiver) {
         Ok(addr) => addr,
@@ -10934,7 +10933,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let sender = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => UdpSocket { handle: 0 },
     };
     let sent = match udp_send_to(sender, receiver_addr, bytes.from_string("pong")) {
         Ok(n) => n,
@@ -11015,7 +11014,7 @@ import std.bytes;
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -11024,11 +11023,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let c1 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let c2 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let accept1 = match async_accept_submit(listener, 1000) {
@@ -11040,12 +11039,12 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => AsyncIntOp { handle: 0 },
     };
     let s1 = match async_wait_int(accept1, 2000) {
-        Ok(h) => h,
-        Err(_) => 0,
+        Ok(id) => tcp_stream(id),
+        Err(_) => TcpStream { handle: 0 },
     };
     let s2 = match async_wait_int(accept2, 2000) {
-        Ok(h) => h,
-        Err(_) => 0,
+        Ok(id) => tcp_stream(id),
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let recv1 = match async_tcp_recv_submit(s1, 32, 2000) {
@@ -11141,7 +11140,7 @@ import std.net;
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
 
     let mut i = 0;
@@ -11246,7 +11245,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let op = match async_accept_submit(listener, 60000) {
         Ok(value) => value,
@@ -11346,7 +11345,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let timeout = match tcp_accept(listener, 0) {
         Ok(_) => 0,
@@ -11390,7 +11389,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11399,11 +11398,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let timeout_code = match tcp_recv(server, 16, 20) {
@@ -11463,7 +11462,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11530,7 +11529,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11562,11 +11561,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match async_wait_int(accept_op, 2000) {
-        Ok(h) => h,
-        Err(_) => 0,
+        Ok(id) => tcp_stream(id),
+        Err(_) => TcpStream { handle: 0 },
     };
     let accept_rewait = match async_wait_int(accept_op, 2000) {
         Ok(_) => 0,
@@ -11666,15 +11665,15 @@ fn bool_to_int(v: Bool) -> Int {
 }
 
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
-    let listener1 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
-    let listener2 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
-    let listener3 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener1 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener2 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener3 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr3 = match tcp_local_addr(listener3) { Ok(v) => v, Err(_) => "" };
 
     let op_int1 = match async_accept_submit(listener1, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
     let op_int2 = match async_accept_submit(listener2, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
     let op_int3 = match async_accept_submit(listener3, 2000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
-    let client_int = match tcp_connect(addr3, 1000) { Ok(h) => h, Err(_) => 0 };
+    let client_int = match tcp_connect(addr3, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
 
     let mut int_ops: Vec[AsyncIntOp] = vec.new_vec();
     int_ops = vec.push(int_ops, op_int1);
@@ -11683,7 +11682,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
     let int_select_ok = match async_wait_many_int(int_ops, 1000) {
         Ok(sel) => if sel.index == 2 && sel.value > 0 {
-            match tcp_close(sel.value) {
+            match tcp_close(tcp_stream(sel.value)) {
                 Ok(closed) => bool_to_int(closed),
                 Err(_) => 0,
             }
@@ -11698,7 +11697,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let ignored_wait_int_1 = async_wait_int(op_int1, 50);
     let ignored_wait_int_2 = async_wait_int(op_int2, 50);
 
-    let listener_timeout = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener_timeout = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let op_timeout_int = match async_accept_submit(listener_timeout, 2000) {
         Ok(op) => op,
         Err(_) => AsyncIntOp { handle: 0 },
@@ -11710,7 +11709,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let ignored_timeout_cancel = async_cancel_int(op_timeout_int);
     let ignored_timeout_wait = async_wait_int(op_timeout_int, 50);
 
-    let listener_cancel = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener_cancel = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let op_cancel_int = match async_accept_submit(listener_cancel, 60000) {
         Ok(op) => op,
         Err(_) => AsyncIntOp { handle: 0 },
@@ -11729,14 +11728,14 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(err) => err_code(err),
     };
 
-    let recv_listener = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let recv_listener = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let recv_addr = match tcp_local_addr(recv_listener) { Ok(v) => v, Err(_) => "" };
-    let recv_client1 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let recv_server1 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => 0 };
-    let recv_client2 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let recv_server2 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => 0 };
-    let recv_client3 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let recv_server3 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => 0 };
+    let recv_client1 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_server1 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_client2 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_server2 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_client3 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_server3 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
 
     let recv_op1 = match async_tcp_recv_submit(recv_server1, 64, 60000) {
         Ok(op) => op,
@@ -11901,7 +11900,7 @@ fn request_matches(req: Request) -> Int effects { env } capabilities { env  } {
 fn main() -> Int effects { io, net, env } capabilities { io, net, env  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -11909,11 +11908,11 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let raw_req = "GET /hello?name=Kasun&lang=ai HTTP/1.1\nHost: localhost\nX-Trace: abc\nContent-Length: 5\n\nhello";
@@ -11997,7 +11996,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12005,11 +12004,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
@@ -12067,7 +12066,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_frag_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12083,7 +12082,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     };
     let server = match accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let parsed_ok = match read_request(server, 4096, 15000) {
@@ -12203,7 +12202,7 @@ fn main() -> Int effects { io, net, env, fs, concurrency } capabilities { io, ne
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_async_frag_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12219,7 +12218,7 @@ fn main() -> Int effects { io, net, env, fs, concurrency } capabilities { io, ne
     };
     let server = match http_server.async_accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let parsed_ok = match async_read_request(server, 4096, 15000) {
@@ -12369,7 +12368,7 @@ fn wire_ok(payload: Bytes, expected: String) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12378,20 +12377,20 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let client1 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let client2 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let server1 = match http_server.async_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server2 = match http_server.async_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let sent1 = match tcp_send(
@@ -12487,7 +12486,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12495,11 +12494,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("POST /bad HTTP/1.1\nHost: localhost\nContent-Length: nope\n\n"));
@@ -12560,7 +12559,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12568,11 +12567,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("POST /short HTTP/1.1\nHost: localhost\nContent-Length: 5\n\nhe"));
@@ -12621,7 +12620,7 @@ import std.bytes;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12629,11 +12628,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let raw_req = "POST /chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
@@ -12709,7 +12708,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12717,11 +12716,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("POST /bad-chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n"));
@@ -12782,7 +12781,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12790,11 +12789,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("POST /conflict HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
@@ -12855,7 +12854,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12863,11 +12862,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     tcp_send(client, bytes.from_string("GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: localhost\r\n\r\n"));
@@ -12920,10 +12919,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => 0 };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
 
     tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-Long: 12345678901234567890\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
@@ -12975,10 +12974,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => 0 };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
 
     tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-A: 1\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
@@ -13030,10 +13029,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => 0 };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => 0 };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => 0 };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
 
     tcp_send(client, bytes.from_string("POST /b HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello"));
     let code = match read_request(server, 4096, 1000) {
@@ -13096,7 +13095,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_guard_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -13108,7 +13107,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     };
     let server = match accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let code = match read_request(server, 4096, 15000) {
@@ -13275,19 +13274,19 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     };
     let router1 = match add(router0, "GET", "/users/me", 10) {
         Ok(value) => value,
-        Err(_) => router0,
+        Err(_) => Router { handle: 0 },
     };
     let router2 = match add(router1, "GET", "/users/:id", 20) {
         Ok(value) => value,
-        Err(_) => router1,
+        Err(_) => Router { handle: 0 },
     };
     let router3 = match add(router2, "GET", "/users/*", 30) {
         Ok(value) => value,
-        Err(_) => router2,
+        Err(_) => Router { handle: 0 },
     };
     let router4 = match add(router3, "*", "/users/*", 40) {
         Ok(value) => value,
-        Err(_) => router3,
+        Err(_) => Router { handle: 0 },
     };
 
     let static_ok = if route_id(router4, "GET", "/users/me") == 10 { 1 } else { 0 };
@@ -13344,13 +13343,13 @@ fn main() -> Int effects { io } capabilities { io } {
     };
     let router1 = match add(router0, "GET", "/users/:id", 1) {
         Ok(value) => value,
-        Err(_) => router0,
+        Err(_) => Router { handle: 0 },
     };
-    let first_conflict = match add(router1, "GET", "/users/:name", 2) {
+    let first_conflict = match add_route(router1, "GET", "/users/:name", 2) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
-    let second_conflict = match add(router1, "GET", "/users/:id", 3) {
+    let second_conflict = match add_route(router1, "GET", "/users/:id", 3) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
@@ -13422,7 +13421,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     };
     let router1 = match add(router0, "GET", "/users/*", 10) {
         Ok(value) => value,
-        Err(_) => router0,
+        Err(_) => Router { handle: 0 },
     };
     let path_conflict = match add(router1, "GET", "/users/:id", 20) {
         Ok(_) => 0,
@@ -13435,9 +13434,9 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     };
     let router3 = match add(router2, "*", "/teams/:id", 30) {
         Ok(value) => value,
-        Err(_) => router2,
+        Err(_) => Router { handle: 0 },
     };
-    let method_conflict = match add(router3, "GET", "/teams/:id", 40) {
+    let method_conflict = match add_route(router3, "GET", "/teams/:id", 40) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
@@ -14507,7 +14506,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let listener = match tcp_listen(bind_addr) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let local_addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -14686,16 +14685,16 @@ fn http_server_internal(err: ServerError) -> Int {
     }
 }
 
-fn proc_handle_ok(v: Result[ProcHandle, ProcError], expected: ProcHandle) -> Int {
+fn proc_handle_ok(v: Result[UInt32, ProcError], expected: UInt32) -> Int {
     match v {
         Ok(value) => if value == expected { 1 } else { 0 },
         Err(_) => 0,
     }
 }
 
-fn proc_handle_roundtrip(v: Result[ProcHandle, ProcError], expected: Int) -> Int {
+fn proc_handle_roundtrip(v: Result[UInt32, ProcError], expected: Int) -> Int {
     match v {
-        Ok(value) => if proc_handle_to_int(value) == expected { 1 } else { 0 },
+        Ok(value) => if value as Int == expected { 1 } else { 0 },
         Err(_) => 0,
     }
 }
@@ -14733,16 +14732,16 @@ fn main() -> Int effects { io } capabilities { io  } {
     let one_i32 = proc_nonnegative_int_to_i32(1);
     let max_i32 = proc_nonnegative_int_to_i32(2147483647);
     let min_i32 = (zero_i32 - max_i32) - one_i32;
-    let max_handle: ProcHandle = 4294967295u32;
+    let max_pid: UInt32 = 4294967295u32;
 
-    let proc_handle_zero = proc_handle_ok(proc_handle_from_int(0), 0u32);
-    let proc_handle_mid = proc_handle_roundtrip(proc_handle_from_int(65535), 65535);
-    let proc_handle_max = proc_handle_ok(proc_handle_from_int(4294967295), max_handle);
-    let proc_handle_negative = match proc_handle_from_int(-1) {
+    let proc_handle_zero = proc_handle_ok(proc_pid_from_int(0), 0u32);
+    let proc_handle_mid = proc_handle_roundtrip(proc_pid_from_int(65535), 65535);
+    let proc_handle_max = proc_handle_ok(proc_pid_from_int(4294967295), max_pid);
+    let proc_handle_negative = match proc_pid_from_int(-1) {
         Ok(_) => 0,
         Err(err) => proc_invalid_input(err),
     };
-    let proc_handle_overflow = match proc_handle_from_int(4294967296) {
+    let proc_handle_overflow = match proc_pid_from_int(4294967296) {
         Ok(_) => 0,
         Err(err) => proc_invalid_input(err),
     };
@@ -15085,7 +15084,7 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
 
     let listener = match net.tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let local_addr = match net.tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -15093,11 +15092,11 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
     };
     let client = match net.tcp_connect(local_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match net.tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let writer_stream = tcp_writer(client);
@@ -18296,7 +18295,7 @@ fn decode_ok(v: Result[String, BytesError], expected: String) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -18305,11 +18304,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
     let outbound = bytes.concat(bytes.from_string("wire"), bytes.from_string("-bytes"));
@@ -20145,7 +20144,7 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     let version_ok = is_protocol_version(tls_version(bad));
     let version_code_ok = is_protocol_version_code(tls_version_code(bad));
     let close_ok = is_protocol_bool(tls_close(bad));
-    let accept_ok = match tls_accept(9999, default_tls_config()) {
+    let accept_ok = match tls_accept(TcpListener { handle: 9999 }, default_tls_config()) {
         Err(err) => match err {
             ProtocolError => true,
             _ => false,
@@ -20455,7 +20454,7 @@ fn net_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let first = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let second_code = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => if true {
@@ -20466,12 +20465,13 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         },
         Err(err) => net_code(err),
     };
+    let first_ok = first.handle > 0;
     let close_first = match tcp_close(first) {
         Ok(value) => bool_to_int(value),
         Err(_) => 0,
     };
 
-    if first > 0 && second_code == 7 && close_first == 1 {
+    if first_ok && second_code == 7 && close_first == 1 {
         print_int(42);
     } else {
         print_int(second_code * 10 + close_first);
@@ -20677,9 +20677,9 @@ fn net_code(err: NetError) -> Int {
 fn cycle_once() -> Int effects { net, concurrency } capabilities { net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
-    if listener == 0 {
+    if listener.handle == 0 {
         0
     } else {
         let timeout_ok = match async_accept_submit(listener, 10) {
@@ -20774,7 +20774,7 @@ fn zero_pressure() -> AsyncRuntimePressure {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -20791,7 +20791,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         i = i + 1;
     };
 
-    let mut clients: Vec[Int] = vec.new_vec();
+    let mut clients: Vec[TcpStream] = vec.new_vec();
     i = 0;
     while i < 16 {
         clients = match tcp_connect(addr, 1000) {
@@ -20801,12 +20801,12 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         i = i + 1;
     };
 
-    let mut servers: Vec[Int] = vec.new_vec();
+    let mut servers: Vec[TcpStream] = vec.new_vec();
     i = 0;
     while i < 16 {
         servers = match vec.get(accept_ops, i) {
             Some(op) => match async_wait_int(op, 2000) {
-                Ok(handle) => vec.push(servers, handle),
+                Ok(id) => vec.push(servers, tcp_stream(id)),
                 Err(_) => servers,
             },
             None => servers,
@@ -20917,23 +20917,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Ok(value) => bool_to_int(value),
         Err(_) => 0,
     };
-    i = 0;
-    while i < 16 {
-        close_count = close_count + match vec.get(clients, i) {
-            Some(handle) => match tcp_close(handle) {
-                Ok(value) => bool_to_int(value),
-                Err(_) => 0,
-            },
-            None => 0,
+    for stream in vec.append(clients, servers) {
+        close_count = close_count + match tcp_close(stream) {
+            Ok(value) => bool_to_int(value),
+            Err(_) => 0,
         };
-        close_count = close_count + match vec.get(servers, i) {
-            Some(handle) => match tcp_close(handle) {
-                Ok(value) => bool_to_int(value),
-                Err(_) => 0,
-            },
-            None => 0,
-        };
-        i = i + 1;
     };
 
     let score = accepted_ok +

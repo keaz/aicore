@@ -142,6 +142,37 @@ A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the
 
 `std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them. `Pool.handle` is an id without other numbers in it.
 
+### 9. Sockets, processes and routers have one owner
+
+`TcpListener`, `TcpStream`, `UdpSocket`, `ProcHandle` and `Router` are types now, and each value has one owner, which closes it. Before, `std.net` used `Int` for all sockets and `std.proc` used `UInt32`, and a forgotten close stayed open. See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
+
+| Before | Now |
+|---|---|
+| `fn serve(listener: Int)`, `fn talk(stream: Int)` | `fn serve(listener: TcpListener)`, `fn talk(stream: TcpStream)`; UDP uses `UdpSocket` |
+| `Err(_) => 0` as the handle after a failure | `?`, `let Ok(l) = tcp_listen(addr) else { ... };`, or `Err(_) => TcpListener { handle: 0 }` |
+| `if listener > 0` | `if listener.handle > 0`, or handle the `Err` |
+| `let b = a;`, then both names are used | use one name. `E1277` shows the place where the value moved |
+| a socket captured by the closure of a task and used outside too | read `let id = listener.handle;` before the closure and use `TcpListener { handle: id }` in it |
+| `for s in streams { tcp_close(s); }` | still correct: the loop takes the streams. Without it, the `Vec` closes them |
+| `async_wait_int(op, ms)` returns the accepted connection | it still returns an `Int`. Use `tcp_stream(id)` once to make the owner, or `http_server.async_accept_wait(op, ms)`, which returns a `TcpStream` |
+| `TcpReader { handle: h, ... }`, `reader.handle`, `WriteTcp(h)` | `TcpReader { stream: s, ... }`, `reader.stream`, `WriteTcp(s)`. The reader or writer owns the stream |
+| `byte_stream_from_tcp(h)` for every call | call it once and keep the `ByteStream`, which owns the stream |
+| `tls_connect(h, host, cfg)`, `tls_upgrade(h, host, cfg)` | the same with a `TcpStream`. The call takes it over, also when the handshake fails |
+| `let h: UInt32 = spawn(cmd)?` | `let p = spawn(cmd)?`, a `ProcHandle` |
+| `kill(h)`, then `wait(h)` | only `kill(p)`: it takes the handle over |
+| `current_pid()` returns a `ProcHandle` | it returns a `UInt32` |
+| `proc_handle_from_int`, `proc_handle_to_int` | `proc_pid_from_int` for process numbers; `p.handle` for the id of a handle |
+| `add(router, ...)` in a loop that goes on after an error | `add_route(router, ...)`, which leaves the router with its owner. `add` takes it over and returns it only on success |
+| `ResponseBodyWriter { conn: server, ... }` | `ResponseBodyWriter { conn: server.handle, ... }`. The writer does not own the connection |
+
+Behavior that changes without an error:
+
+- **A handle that nobody closes is closed at the end of its owner.** A program that kept a connection open by forgetting its handle has to keep the `TcpStream`.
+- **A process runs on when its `ProcHandle` goes away,** as before.
+- **A write to a TLS peer that has closed the connection** returns `ConnectionClosed`. Before, it could end the program with the signal `SIGPIPE`.
+- **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
+- **Files, sockets, TLS streams, processes, routers and routes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one, and `AIC_RT_LIMIT_ROUTER_ROUTES` sets one for the routes of a router.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |

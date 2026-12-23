@@ -3935,7 +3935,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "accept(listener: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net }"
+      "signature": "accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -3954,11 +3957,6 @@
       "modes": {
         "response": "borrows"
       }
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "aic_http_server_close_intrinsic(handle: Int) -> Result[Bool, ServerError] effects { net }"
     },
     {
       "module": "std.http_server",
@@ -3999,53 +3997,73 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_serve(listener: Int, max_bytes: Int, accept_timeout_ms: Int, io_timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net, concurrency }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_serve_connection(conn: Int, max_bytes: Int, timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net }"
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
-      "signature": "async_write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }",
+      "signature": "async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }",
       "modes": {
+        "listener": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }",
+      "modes": {
+        "listener": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_serve(listener: TcpListener, max_bytes: Int, accept_timeout_ms: Int, io_timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net, concurrency }",
+      "modes": {
+        "listener": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_serve_connection(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "conn": "takes"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows",
         "response": "borrows"
       }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "begin_streaming_response(conn: Int, status: UInt16, headers: Map[String, String], content_length: Int, timeout_ms: Int) -> Result[ResponseBodyWriter, ServerError] effects { net }",
+      "signature": "begin_streaming_response(conn: TcpStream, status: UInt16, headers: Map[String, String], content_length: Int, timeout_ms: Int) -> Result[ResponseBodyWriter, ServerError] effects { net }",
       "modes": {
+        "conn": "borrows",
         "headers": "borrows"
       }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "close(handle: Int) -> Result[Bool, ServerError] effects { net }"
+      "signature": "close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net }",
+      "modes": {
+        "socket": "takes"
+      }
     },
     {
       "module": "std.http_server",
@@ -4131,7 +4149,10 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_send_bytes(conn: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, ServerError] effects { net }"
+      "signature": "http_server_send_bytes(conn: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -4169,17 +4190,23 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "listen(addr: String) -> Result[Int, ServerError] effects { net }"
+      "signature": "listen(addr: String) -> Result[TcpListener, ServerError] effects { net }"
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "read_request(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }"
+      "signature": "read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows"
+      }
     },
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "read_request_stream(conn: Int, max_bytes: Int, timeout_ms: Int, chunk_bytes: Int) -> Result[RequestBodyReader, ServerError] effects { net }"
+      "signature": "read_request_stream(conn: TcpStream, max_bytes: Int, timeout_ms: Int, chunk_bytes: Int) -> Result[RequestBodyReader, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows"
+      }
     },
     {
       "module": "std.http_server",
@@ -4221,8 +4248,9 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "write_response(conn: Int, response: ResponseView) -> Result[Int, ServerError] effects { net }",
+      "signature": "write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }",
       "modes": {
+        "conn": "borrows",
         "response": "borrows"
       }
     },
@@ -4284,7 +4312,7 @@
     {
       "module": "std.io",
       "kind": "enum",
-      "signature": "Writer { WriteStdout, WriteStderr, WriteFile(FileHandle), WriteTcp(Int) }"
+      "signature": "Writer { WriteStdout, WriteStderr, WriteFile(FileHandle), WriteTcp(TcpStream) }"
     },
     {
       "module": "std.io",
@@ -4344,14 +4372,6 @@
       "module": "std.io",
       "kind": "fn",
       "signature": "aic_io_mock_writer_take_stdout_intrinsic() -> Result[String, IoError] effects { io }"
-    },
-    {
-      "module": "std.io",
-      "kind": "fn",
-      "signature": "aic_io_own_handle_intrinsic[T](handle: T) -> T",
-      "modes": {
-        "handle": "takes"
-      }
     },
     {
       "module": "std.io",
@@ -4830,12 +4850,18 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "tcp_reader(handle: Int, max_bytes: Int, timeout_ms: Int) -> Reader"
+      "signature": "tcp_reader(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Reader",
+      "modes": {
+        "stream": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "tcp_writer(handle: Int) -> Writer"
+      "signature": "tcp_writer(stream: TcpStream) -> Writer",
+      "modes": {
+        "stream": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.io",
@@ -4871,7 +4897,10 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_tcp_stream(handle: Int, content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] effects { io }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.io",
@@ -4886,7 +4915,7 @@
     {
       "module": "std.io",
       "kind": "struct",
-      "signature": "TcpReader { handle: Int, max_bytes: Int, timeout_ms: Int }"
+      "signature": "TcpReader { stream: TcpStream, max_bytes: Int, timeout_ms: Int }"
     },
     {
       "module": "std.iterator",
@@ -5842,6 +5871,14 @@
     {
       "module": "std.net",
       "kind": "fn",
+      "signature": "aic_net_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
       "signature": "aic_net_tcp_accept_intrinsic(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
     },
     {
@@ -5997,12 +6034,18 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+      "signature": "async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_accept_submit(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }"
+      "signature": "async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.net",
@@ -6013,6 +6056,16 @@
       "module": "std.net",
       "kind": "fn",
       "signature": "async_cancel_string(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }"
     },
     {
       "module": "std.net",
@@ -6042,32 +6095,50 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_recv_submit(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_recv_submit_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_recv_submit_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_send(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_tcp_send_submit(handle: Int, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }"
+      "signature": "async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
@@ -6222,202 +6293,310 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_accept(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_close(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_close[S: TcpSocket](socket: S) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "socket": "takes"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_connect(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_count(handle: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_count_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_idle_secs(handle: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_idle_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_interval_secs(handle: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_keepalive_interval_secs_u32(handle: Int) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_nodelay(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_recv_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_recv_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"
+      "signature": "tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_send_buffer_size(handle: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_get_send_buffer_size_u32(handle: Int) -> Result[ByteCountU32, NetError] effects { net }"
+      "signature": "tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_listen(addr: String) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_listen_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_local_addr(handle: Int) -> Result[String, NetError] effects { net }"
+      "signature": "tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_local_endpoint(handle: Int) -> Result[Tuple[String, NetPortU16], NetError] effects { net }"
+      "signature": "tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[Tuple[String, NetPortU16], NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_peer_addr(handle: Int) -> Result[String, NetError] effects { net }"
+      "signature": "tcp_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_recv(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"
+      "signature": "tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_recv_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"
+      "signature": "tcp_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_send(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_send_timeout(handle: Int, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_count(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_count_u32(handle: Int, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_idle_secs(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_idle_secs_u32(handle: Int, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_interval_secs(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_keepalive_interval_secs_u32(handle: Int, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_keepalive_interval_secs_u32(stream: TcpStream, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_nodelay(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_recv_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_recv_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_send_buffer_size(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_set_send_buffer_size_u32(handle: Int, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_set_send_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_shutdown(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_shutdown_read(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_shutdown_write(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
@@ -6427,7 +6606,10 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.net",
@@ -6452,247 +6634,406 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }"
+      "signature": "tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
+      "signature": "tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }"
+      "signature": "tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net }"
+      "signature": "tcp_stream_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"
+      "signature": "tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_exact_deadline_u32(stream: TcpStream, expected_bytes: ByteCountU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_exact_deadline_u32(stream: TcpStream, expected_bytes: ByteCountU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed_deadline_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed_deadline_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed_payload_u32(stream: TcpStream, frame_header: Bytes, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed_payload_u32(stream: TcpStream, frame_header: Bytes, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_framed_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
+      "signature": "tcp_stream_recv_framed_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }"
+      "signature": "tcp_stream_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }"
+      "signature": "tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_keepalive_interval_secs_u32(stream: TcpStream, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_keepalive_interval_secs_u32(stream: TcpStream, interval_secs: UInt32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_set_send_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_set_send_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net }"
+      "signature": "tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "stream": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_bind(addr: String) -> Result[Int, NetError] effects { net }"
+      "signature": "udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_bind_host_port(host: String, port: NetPortU16) -> Result[Int, NetError] effects { net }"
+      "signature": "udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_close(handle: Int) -> Result[Bool, NetError] effects { net }"
+      "signature": "udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net }",
+      "modes": {
+        "socket": "takes"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_local_addr(handle: Int) -> Result[String, NetError] effects { net }"
+      "signature": "udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_recv_from(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }"
+      "signature": "udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_recv_from_u32(handle: Int, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }"
+      "signature": "udp_recv_from_u32(socket: UdpSocket, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_send_to(handle: Int, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }"
+      "signature": "udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }",
+      "modes": {
+        "socket": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "impl",
+      "signature": "TcpSocket[TcpListener];",
+      "modes": {
+        "close_socket.self": "takes",
+        "socket_addr.self": "borrows"
+      }
+    },
+    {
+      "module": "std.net",
+      "kind": "impl",
+      "signature": "TcpSocket[TcpStream];",
+      "modes": {
+        "close_socket.self": "takes",
+        "socket_addr.self": "borrows"
+      }
     },
     {
       "module": "std.net",
@@ -6737,12 +7078,27 @@
     {
       "module": "std.net",
       "kind": "struct",
+      "signature": "TcpListener { handle: Int }"
+    },
+    {
+      "module": "std.net",
+      "kind": "struct",
       "signature": "TcpStream { handle: Int }"
     },
     {
       "module": "std.net",
       "kind": "struct",
       "signature": "UdpPacket { from: String, payload: Bytes }"
+    },
+    {
+      "module": "std.net",
+      "kind": "struct",
+      "signature": "UdpSocket { handle: Int }"
+    },
+    {
+      "module": "std.net",
+      "kind": "trait",
+      "signature": "TcpSocket[T];"
     },
     {
       "module": "std.numeric",
@@ -7369,11 +7725,6 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "__aic_type_alias__ProcHandle() -> UInt32"
-    },
-    {
-      "module": "std.proc",
-      "kind": "fn",
       "signature": "aic_proc_current_pid_intrinsic() -> Result[Int, ProcError] effects { proc }"
     },
     {
@@ -7385,6 +7736,14 @@
       "module": "std.proc",
       "kind": "fn",
       "signature": "aic_proc_kill_intrinsic(handle: Int) -> Result[Bool, ProcError] effects { proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "aic_proc_own_handle_intrinsic[T](handle: T) -> T",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.proc",
@@ -7424,17 +7783,23 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "current_pid() -> Result[ProcHandle, ProcError] effects { proc }"
+      "signature": "current_pid() -> Result[UInt32, ProcError] effects { proc }"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }"
+      "signature": "is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }",
+      "modes": {
+        "handle": "borrows"
+      }
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }"
+      "signature": "kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }",
+      "modes": {
+        "handle": "takes"
+      }
     },
     {
       "module": "std.proc",
@@ -7454,22 +7819,17 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "proc_handle_from_int(value: Int) -> Result[ProcHandle, ProcError]"
-    },
-    {
-      "module": "std.proc",
-      "kind": "fn",
-      "signature": "proc_handle_to_int(value: ProcHandle) -> Int"
-    },
-    {
-      "module": "std.proc",
-      "kind": "fn",
       "signature": "proc_nonnegative_int_to_i32(value: Int) -> ProcExitStatus"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "proc_one_u32() -> ProcHandle"
+      "signature": "proc_one_u32() -> UInt32"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "proc_pid_from_int(value: Int) -> Result[UInt32, ProcError]"
     },
     {
       "module": "std.proc",
@@ -7479,7 +7839,7 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "proc_zero_u32() -> ProcHandle"
+      "signature": "proc_zero_u32() -> UInt32"
     },
     {
       "module": "std.proc",
@@ -7504,7 +7864,15 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc }"
+      "signature": "wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc }",
+      "modes": {
+        "handle": "takes"
+      }
+    },
+    {
+      "module": "std.proc",
+      "kind": "struct",
+      "signature": "ProcHandle { handle: Int }"
     },
     {
       "module": "std.proc",
@@ -7869,17 +8237,34 @@
     {
       "module": "std.router",
       "kind": "fn",
-      "signature": "add(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError]"
+      "signature": "add(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError]",
+      "modes": {
+        "router": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.router",
       "kind": "fn",
-      "signature": "aic_router_add_intrinsic(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError]"
+      "signature": "add_route(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError]",
+      "modes": {
+        "router": "borrows"
+      }
     },
     {
       "module": "std.router",
       "kind": "fn",
-      "signature": "aic_router_match_intrinsic(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]"
+      "signature": "aic_router_add_intrinsic(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError]",
+      "modes": {
+        "router": "borrows"
+      }
+    },
+    {
+      "module": "std.router",
+      "kind": "fn",
+      "signature": "aic_router_match_intrinsic(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]",
+      "modes": {
+        "router": "borrows"
+      }
     },
     {
       "module": "std.router",
@@ -7889,7 +8274,10 @@
     {
       "module": "std.router",
       "kind": "fn",
-      "signature": "match_route(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]"
+      "signature": "match_route(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]",
+      "modes": {
+        "router": "borrows"
+      }
     },
     {
       "module": "std.router",
@@ -8921,12 +9309,18 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_from_tcp(handle: Int) -> ByteStream"
+      "signature": "byte_stream_from_tcp(stream: TcpStream) -> ByteStream",
+      "modes": {
+        "stream": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "byte_stream_from_tcp_stream(stream: TcpStream) -> ByteStream"
+      "signature": "byte_stream_from_tcp_stream(stream: TcpStream) -> ByteStream",
+      "modes": {
+        "stream": "takes_if_result_kept"
+      }
     },
     {
       "module": "std.tls",
@@ -9066,12 +9460,18 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_accept(listener_handle: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "listener": "borrows"
+      }
     },
     {
       "module": "std.tls",
@@ -9082,6 +9482,16 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "tls_async_cancel_string(op: AsyncStringOp) -> Result[Bool, TlsError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }"
     },
     {
       "module": "std.tls",
@@ -9217,7 +9627,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",
@@ -9227,7 +9640,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",
@@ -9496,7 +9912,10 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_upgrade(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",

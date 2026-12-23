@@ -78,13 +78,13 @@ enum ByteStreamError {
 fn default_tls_config() -> TlsConfig
 fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig
 
-fn tls_connect_with_config(tcp_fd: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
-fn tls_connect(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
-fn tls_upgrade(tcp_fd: Int, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 
-fn tls_accept_timeout(listener_handle: Int, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
-fn tls_accept(listener_handle: Int, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
 fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net }
@@ -128,7 +128,7 @@ fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> 
 fn tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net }
 
-fn byte_stream_from_tcp(handle: Int) -> ByteStream
+fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream
 fn byte_stream_from_tcp_stream(stream: TcpStream) -> ByteStream
 fn byte_stream_from_tls(stream: TlsStream) -> ByteStream
 fn byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStreamError] effects { net }
@@ -192,7 +192,7 @@ import std.bytes;
 fn main() -> Int effects { net } capabilities { net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -200,18 +200,18 @@ fn main() -> Int effects { net } capabilities { net } {
     };
     let client = match tcp_connect(addr, 3000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
     let server = match tcp_accept(listener, 3000) {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpStream { handle: 0 },
     };
 
-    let _sent = byte_stream_send(byte_stream_from_tcp(client), bytes.from_string("ping"));
-    let _recv = byte_stream_recv(byte_stream_from_tcp_stream(tcp_stream(server)), 256, 3000);
-    let _client_close = byte_stream_close(byte_stream_from_tcp(client));
-    let _server_close = byte_stream_close(byte_stream_from_tcp(server));
-    let _listener_close = tcp_close(listener);
+    // Each byte stream owns its socket and closes it at the end of `main`.
+    let near = byte_stream_from_tcp(client);
+    let far = byte_stream_from_tcp(server);
+    let _sent = byte_stream_send(near, bytes.from_string("ping"));
+    let _recv = byte_stream_recv(far, 256, 3000);
     0
 }
 ```
@@ -252,7 +252,7 @@ fn none_string() -> Option[String] { None() }
 fn main() -> Int effects { net } capabilities { net } {
     let listener = match tcp_listen("127.0.0.1:9443") {
         Ok(h) => h,
-        Err(_) => 0,
+        Err(_) => TcpListener { handle: 0 },
     };
     let cfg = TlsConfig {
         verify_server: false,

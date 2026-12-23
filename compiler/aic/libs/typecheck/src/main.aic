@@ -4549,21 +4549,21 @@ fn resource_protocol_op_for_name(raw_name: String) -> Option[ResourceProtocolOp]
     } else if name == "file_read_line" || name == "file_write_str" {
         Some(resource_protocol_op("FileHandle", false, name, "FileHandle"))
     } else if name == "tcp_close" {
-        Some(resource_protocol_op("TcpHandle", true, name, "Int"))
+        Some(resource_protocol_op("TcpStream", true, name, "TcpStream"))
     } else if name == "tcp_send" || name == "tcp_recv" {
-        Some(resource_protocol_op("TcpHandle", false, name, "Int"))
+        Some(resource_protocol_op("TcpStream", false, name, "TcpStream"))
     } else if name == "udp_close" {
-        Some(resource_protocol_op("UdpHandle", true, name, "Int"))
+        Some(resource_protocol_op("UdpSocket", true, name, "UdpSocket"))
     } else if name == "udp_send_to" || name == "udp_recv_from" {
-        Some(resource_protocol_op("UdpHandle", false, name, "Int"))
+        Some(resource_protocol_op("UdpSocket", false, name, "UdpSocket"))
     } else if name == "tls_close" {
         Some(resource_protocol_op("TlsStream", true, name, "TlsStream"))
     } else if string.starts_with(name, "tls_send") || string.starts_with(name, "tls_recv") || name == "tls_version" || name == "tls_version_code" || name == "tls_peer_subject" || name == "tls_peer_issuer" || name == "tls_peer_fingerprint_sha256" || name == "tls_peer_san_entries" || name == "tls_peer_cn" {
         Some(resource_protocol_op("TlsStream", false, name, "TlsStream"))
     } else if name == "wait" || name == "kill" {
-        Some(resource_protocol_op("ProcessHandle", true, name, "Int"))
+        Some(resource_protocol_op("ProcHandle", true, name, "ProcHandle"))
     } else if name == "is_running" {
-        Some(resource_protocol_op("ProcessHandle", false, name, "Int"))
+        Some(resource_protocol_op("ProcHandle", false, name, "ProcHandle"))
     } else if name == "close_channel" {
         Some(resource_protocol_op("IntChannel", true, name, "IntChannel"))
     } else if name == "send_int" || name == "recv_int" {

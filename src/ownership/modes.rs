@@ -105,6 +105,7 @@ pub fn parameter_modes(
         .iter()
         .map(|(func, _)| {
             let generics: BTreeSet<_> = func.generics.iter().map(|g| g.name.clone()).collect();
+            let _names = analysis.in_module_of(func.symbol);
             let kind_of = |param: &ir::Param| {
                 let ty = analysis.type_of_id(param.ty);
                 match analysis.holds(&ty, &generics) {

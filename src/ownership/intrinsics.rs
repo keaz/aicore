@@ -252,7 +252,6 @@ const BORROWING: &[&str] = &[
     "aic_tls_async_wait_int_intrinsic",
     "aic_tls_async_wait_string_intrinsic",
     "aic_tls_connect_addr_intrinsic",
-    "aic_tls_connect_intrinsic",
     "aic_tls_send_intrinsic",
     "aic_tls_send_timeout_intrinsic",
     "aic_url_net_addr_intrinsic",
@@ -269,6 +268,12 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
     let mut summary = FnOwnership::default();
     let (takes, returned, viewed): (&[usize], &[usize], &[usize]) = match name {
         "aic_buffer_close_intrinsic"
+        | "aic_net_tcp_close_intrinsic"
+        | "aic_net_udp_close_intrinsic"
+        | "aic_proc_kill_intrinsic"
+        | "aic_proc_wait_intrinsic"
+        // The new stream owns the connection.
+        | "aic_tls_connect_intrinsic"
         | "aic_conc_close_channel_intrinsic"
         | "aic_conc_mutex_close_intrinsic"
         | "aic_conc_rwlock_close_intrinsic"
@@ -293,7 +298,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_vec_take_intrinsic"
         | "aic_vec_swap_remove_intrinsic"
         | "aic_conc_own_handle_intrinsic"
-        | "aic_io_own_handle_intrinsic"
+        | "aic_net_own_handle_intrinsic"
+        | "aic_proc_own_handle_intrinsic"
         | "aic_tls_own_handle_intrinsic"
         // The new thread owns its closure.
         | "aic_conc_spawn_fn_intrinsic"

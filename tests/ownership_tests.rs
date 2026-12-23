@@ -30,9 +30,12 @@ struct Two { a: Map[String, Int], b: Map[String, Int] }
 fn close_holder(h: Holder) -> Int { map.close_map(h.m); h.n }
 "#;
 
-/// The errors of a program, as `CODE message`.
+/// The errors of a program after `PRELUDE`, as `CODE message`.
 fn errors(source: &str) -> Vec<String> {
-    let source = format!("{PRELUDE}{source}");
+    program_errors(&format!("{PRELUDE}{source}"))
+}
+
+fn program_errors(source: &str) -> Vec<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.aic");
     fs::write(&path, &source).expect("write source");
@@ -74,6 +77,15 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 fn check_all(cases: &[(&str, &str, &[&str])]) {
+    check_with(errors, cases);
+}
+
+/// Like `check_all` for programs that bring their own imports.
+fn check_programs(cases: &[(&str, &str, &[&str])]) {
+    check_with(program_errors, cases);
+}
+
+fn check_with(errors: fn(&str) -> Vec<String>, cases: &[(&str, &str, &[&str])]) {
     let found: Vec<Vec<String>> = thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
@@ -1365,6 +1377,81 @@ fn main() -> Int {
         .expect("compiler thread")
         .expect("frontend");
     assert!(front.diagnostics.is_empty(), "{:#?}", front.diagnostics);
+}
+
+#[test]
+fn sockets_processes_and_routers_have_one_owner() {
+    const NET: &str = r#"
+import std.concurrent;
+import std.net;
+import std.proc;
+import std.router;
+import std.tls;
+import std.vec;
+fn talk(s: TcpStream) -> Int { s.handle }
+"#;
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "a second name after a move",
+            "fn f(l: TcpListener) -> Int effects { net } capabilities { net } { let other = l; match tcp_local_addr(l) { Ok(_) => 1, Err(_) => other.handle } }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 'l' [l: value moved here]"],
+        ),
+        (
+            "a close takes, everything else uses",
+            "fn f(s: TcpStream, u: UdpSocket) -> Int effects { net } capabilities { net } { tcp_set_nodelay(s, true); tcp_shutdown(s); tcp_local_addr(s); udp_local_addr(u); let n = talk(s) + talk(s); tcp_close(s); udp_close(u); n + s.handle + u.handle }\nfn main() -> Int { 0 }",
+            &[
+                "E1277 use of moved value 's.handle' [s: value moved here, into 'tcp_close']",
+                "E1277 use of moved value 'u.handle' [u: value moved here, into 'udp_close']",
+            ],
+        ),
+        (
+            "a TLS connection owns its TCP stream",
+            "fn f(s: TcpStream) -> Int effects { net } capabilities { net } { match tls_connect(s, \"a\", default_tls_config()) { Ok(_) => 0, Err(_) => s.handle } }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 's.handle' [s: value moved here, into 'tls_connect']"],
+        ),
+        (
+            "a process after `wait`, and a router after `add`",
+            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { is_running(p); proc.wait(p); add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); add_route(r, \"GET\", \"/b\", 3); p.handle }\nfn main() -> Int { 0 }",
+            &[
+                "E1277 use of moved value 'p.handle' [p: value moved here, into 'wait']",
+                "E1277 use of moved value 'r' [r: value moved here, into 'add']",
+            ],
+        ),
+        (
+            "a task owns the stream, and a second name does not",
+            "fn f(s: TcpStream, l: TcpListener) -> Int effects { concurrency } capabilities { concurrency } { let id = l.handle; let a = try_spawn(|| -> Int { TcpListener { handle: id }.handle }); let b = try_spawn(|| -> Int { talk(s) }); l.handle + talk(s) }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 's' [|| -> Int { talk(s) }: value moved here, into the closure]"],
+        ),
+        (
+            "a vector gives its streams to a loop",
+            "fn f(streams: Vec[TcpStream]) -> Int effects { net } capabilities { net } { for s in streams { tcp_close(s); }; streams.len }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 'streams"],
+        ),
+    ];
+    let sources: Vec<String> = (cases.iter())
+        .map(|(_, source, _)| format!("{NET}{source}"))
+        .collect();
+    let cases: Vec<_> = (cases.iter().zip(&sources))
+        .map(|((name, _, expected), source)| (*name, source.as_str(), *expected))
+        .collect();
+    check_programs(&cases);
+
+    // Types of the program with these names hold only data.
+    let own = r#"
+import std.net;
+import std.vec;
+struct TcpStream { name: String, parts: Vec[Int] }
+struct Router { routes: Vec[String] }
+fn count(s: TcpStream, r: Router) -> Int { s.parts.len + r.routes.len }
+fn main() -> Int {
+    let s = TcpStream { name: "a", parts: [1] };
+    let r = Router { routes: ["x"] };
+    let t = s;
+    let q = r;
+    count(s, r) + count(t, q)
+}
+"#;
+    check_programs(&[("types of the program", own, &[])]);
 }
 
 #[test]

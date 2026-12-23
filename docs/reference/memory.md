@@ -30,8 +30,11 @@ String literals and other constants are static data. They are not counted and ne
 - `FileHandle`: `aic_rt_fs_file_close`
 - `Map[K, V]`: `aic_rt_map_close`
 - `Set[T]`: the inner map, through `aic_rt_map_close`
-- `TcpReader`: `aic_rt_net_tcp_close`
+- `TcpListener`, `TcpStream`: `aic_rt_net_tcp_close`
+- `UdpSocket`: `aic_rt_net_udp_close`
 - `TlsStream`: `aic_rt_tls_close`
+- `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
+- `Router`: `aic_rt_router_close`
 - `ByteBuffer`: `aic_rt_buffer_close`
 - `IntChannel`: `aic_rt_conc_close_channel`
 - `IntMutex`: `aic_rt_conc_mutex_close`
@@ -44,9 +47,25 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **Cycles.** A channel or lock that holds a copy of itself is never closed: a `Mutex` in the struct that the same mutex protects, or a message in a channel that carries the receiver of this channel. This is a leak and not a memory error. `--check-leaks` reports it with its type. Break the cycle by hand with `close_lock`, `close_rwlock` or `close_receiver`, or by replacing the value in the lock. Other values cannot form a cycle. The usual message with its own reply channel is no cycle.
 
-**What you still close yourself.** Tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
+**What you still close yourself.** Tasks and scopes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Join or cancel them. A `Map`, `Set`, `FileHandle`, `TcpStream` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
 
-A handle literal such as `Map { handle: other.handle }` makes a second reference to a resource that something else owns. It is never closed automatically. Writing the field, `m.handle = id`, does the same as `m = Map { handle: id }`: the old value goes, and `m` is a second reference to `id`.
+**Second names.** A handle literal such as `TcpListener { handle: listener.handle }` makes a second name for a resource that something else owns. It never closes the resource, and it does not keep it open. Writing the field, `l.handle = id`, does the same as `l = TcpListener { handle: id }`: the old value goes, and `l` is a second name. Use one when a task works with a socket that stays with its owner:
+
+```aic fragment
+let id = listener.handle;
+let task = try_spawn(|| -> Int { serve(TcpListener { handle: id }) })?;
+```
+
+**When the owner goes away while another thread uses the handle,** the resource closes at once, and no operation waits for ever:
+
+| Operation that waits | It returns |
+|---|---|
+| `tcp_accept`, `tcp_recv`, `tcp_send`, `udp_recv_from` and their async forms | `ConnectionClosed`, within about 50 ms |
+| `tls_recv`, `tls_send` | `ConnectionClosed`, within about 25 ms |
+| `proc.wait` | the exit status: the process runs on, and the thread that waits gets the result |
+| a file operation | its result, then the file closes |
+
+Every later call through a second name fails with the error for an invalid handle (`InvalidInput` for sockets, `UnknownProcess` for processes), also when another resource has the place in the table by then. A second name can never reach a resource that was opened later.
 
 A panic stops the process at once: no `Drop` method runs and no handle is closed (drop on panic is MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
 
@@ -559,7 +578,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free` or `unknown_pointer`.
-- The runtime keeps some objects until the process ends: the routes of `std.router` and the values of thread-locals. They are released before the check and are not reported as leaks.
+- The runtime keeps the values of thread-locals until the process ends. They are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
   - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.
   - `AIC_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:

@@ -207,7 +207,7 @@ fn qualified_std_calls_run_converting_wrappers() {
     // `ProcExitStatus`; it must call the std wrapper, not lower straight to
     // the `Int`-based intrinsic.
     let (front, path, _dir) = frontend_for_source(
-        "import std.proc;\n\nfn check(handle: ProcHandle) -> Int effects { proc } capabilities { proc } {\n    let running = match proc.is_running(handle) {\n        Ok(flag) => if flag { 1 } else { 0 },\n        Err(_) => 0,\n    };\n    let waited = match proc.wait(handle) {\n        Ok(_) => 1,\n        Err(_) => 0,\n    };\n    running + waited\n}\n\nfn main() -> Int effects { proc } capabilities { proc } {\n    check(0u32)\n}\n",
+        "import std.proc;\n\nfn check(handle: ProcHandle) -> Int effects { proc } capabilities { proc } {\n    let running = match proc.is_running(handle) {\n        Ok(flag) => if flag { 1 } else { 0 },\n        Err(_) => 0,\n    };\n    let waited = match proc.wait(handle) {\n        Ok(_) => 1,\n        Err(_) => 0,\n    };\n    running + waited\n}\n\nfn main() -> Int effects { proc } capabilities { proc } {\n    check(ProcHandle { handle: 0 })\n}\n",
     );
     assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
     assert!(codegen_error_codes(&front, &path).is_empty());
@@ -1202,7 +1202,7 @@ fn underscore_discards_check_and_build_alike() {
         ("fn main() -> Int { let _ = None; 0 }\n", "E1204"),
         ("fn main() -> Int { let _ = missing(); 0 }\n", "E1218"),
         ("fn main() -> Int { for _ in 5 { }; 0 }\n", "E1228"),
-        ("struct FileHandle { handle: Int }\nfn main() -> Int { let p = FileHandle { handle: 0 }; let q = p; let _ = p; q.handle }\n", "E1277"),
+        ("import std.fs;\nfn main() -> Int { let p = FileHandle { handle: 0 }; let q = p; let _ = p; q.handle }\n", "E1277"),
     ];
     for (source, code) in invalid {
         let (front, _path, _dir) = frontend_for_source(source);

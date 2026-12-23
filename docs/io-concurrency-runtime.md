@@ -270,9 +270,9 @@ have this effect:
 | `Map`, `Set` | One call at a time. Only calls on the same map wait for each other. Several calls are not one step: another thread can come between `get` and `insert`. Use a `Mutex` for that. Once a second thread can reach a map, keys and values are copied in full on their way in and out. |
 | `ByteBuffer` | One call at a time. All threads share one position. |
 | `FileHandle` | Calls run one after the other, in any order. `file_close` ends the handle at once; a call that already runs finishes first. |
-| `ProcHandle` | One thread gets the result of `wait`; the others get `UnknownProcess`. `kill` and `is_running` work while another thread waits. |
-| TCP and UDP sockets, listeners | Calls run at the same time. A close wakes the threads that wait for the socket; they return `ConnectionClosed` within about 50 ms. |
-| `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close ends waiting calls with `ConnectionClosed`. |
+| `ProcHandle` | One thread gets the result of `wait`; the others get `UnknownProcess`. `kill` and `is_running` work while another thread waits. The end of the owner does not stop the process or a thread that waits for it. |
+| TCP and UDP sockets, listeners | Calls run at the same time. A close, also by the end of the owner, wakes the threads that wait for the socket; they return `ConnectionClosed` within about 50 ms. |
+| `TlsStream` | One thread can send while another one receives. Two messages are sent one after the other. A close, also by the end of the owner, ends waiting calls with `ConnectionClosed`. |
 | Async operations of `std.net` and `std.tls` | Any thread can wait, poll or cancel. One waiting thread gets the result. |
 | `Router` | `add_route` and `match_route` run one at a time for each router. |
 | `Task` | One `join` gets the result; the others get `NotFound`. |

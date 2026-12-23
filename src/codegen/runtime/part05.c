@@ -5291,15 +5291,6 @@ int64_t aic_rt_http_server_async_write_response(
     return 0;
 }
 
-int64_t aic_rt_http_server_close(int64_t handle) {
-    int64_t rc = aic_rt_net_tcp_close(handle);
-    return aic_rt_http_server_map_net_error(rc);
-}
-
-#define AIC_RT_ROUTER_TABLE_CAP 64
-#define AIC_RT_ROUTER_ROUTE_CAP_DEFAULT 128
-#define AIC_RT_ROUTER_ROUTE_CAP_MAX 4096
-
 typedef struct {
     int active;
     char* method_ptr;
@@ -5309,7 +5300,7 @@ typedef struct {
     int64_t route_id;
 } AicRtRouterRoute;
 
-/* A router has no close call. `lock` guards the routes. */
+/* `lock` guards the routes. */
 typedef struct {
     AicSlotHeader header;
     pthread_mutex_t lock;
@@ -5319,15 +5310,15 @@ typedef struct {
 } AicRtRouterSlot;
 
 static AicSlotTable aic_rt_routers = AIC_RT_SLOT_TABLE_INIT(AicRtRouterSlot);
-static int64_t aic_rt_router_route_limit = AIC_RT_ROUTER_ROUTE_CAP_DEFAULT;
+static int64_t aic_rt_router_route_limit = AIC_RT_SLOT_MAX;
 static pthread_once_t aic_rt_router_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_router_limits_init(void) {
     aic_rt_router_route_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_ROUTER_ROUTES",
-        AIC_RT_ROUTER_ROUTE_CAP_DEFAULT,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_ROUTER_ROUTE_CAP_MAX
+        AIC_RT_SLOT_MAX
     );
 }
 
@@ -5583,7 +5574,7 @@ static int64_t aic_rt_router_check_route_conflicts(
     const char* pattern_ptr,
     size_t pattern_len
 ) {
-    if (slot == NULL || slot->routes == NULL || method_ptr == NULL || pattern_ptr == NULL) {
+    if (slot == NULL || method_ptr == NULL || pattern_ptr == NULL) {
         return 4;
     }
 
@@ -5835,57 +5826,55 @@ static int64_t aic_rt_router_pattern_match(
     }
 }
 
+/* Leaves a router. The last thread that leaves a closed router frees it. */
+static void aic_rt_router_exit(AicRtRouterSlot** slot_ptr) {
+    AicRtRouterSlot* slot = *slot_ptr;
+    *slot_ptr = NULL;
+    if (slot == NULL || !aic_rt_slot_leave(slot)) {
+        return;
+    }
+    for (int64_t i = 0; i < slot->len; ++i) {
+        free(slot->routes[i].method_ptr);
+        free(slot->routes[i].pattern_ptr);
+    }
+    free(slot->routes);
+    slot->routes = NULL;
+    pthread_mutex_destroy(&slot->lock);
+    aic_rt_slot_put(&aic_rt_routers, slot);
+}
+
+#define AIC_RT_USE_ROUTER(slot, handle) \
+    AicRtRouterSlot* slot AIC_RT_ON_EXIT(aic_rt_router_exit) = \
+        (AicRtRouterSlot*)aic_rt_slot_enter(&aic_rt_routers, handle)
+
+int64_t aic_rt_router_close(int64_t handle) {
+    AIC_RT_USE_ROUTER(slot, handle);
+    return slot != NULL && aic_rt_slot_end(slot) ? 0 : 4;
+}
+
 int64_t aic_rt_router_new(int64_t* out_handle) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
     aic_rt_router_limits_ensure();
     AicRtRouterSlot* slot =
-        (AicRtRouterSlot*)aic_rt_slot_take(&aic_rt_routers, AIC_RT_ROUTER_TABLE_CAP);
+        (AicRtRouterSlot*)aic_rt_slot_take(&aic_rt_routers, AIC_RT_SLOT_MAX);
     if (slot == NULL) {
         return 3;
     }
-    slot->routes = (AicRtRouterRoute*)calloc(
-        (size_t)aic_rt_router_route_limit,
-        sizeof(AicRtRouterRoute)
-    );
-    if (slot->routes == NULL || pthread_mutex_init(&slot->lock, NULL) != 0) {
-        free(slot->routes);
-        slot->routes = NULL;
+    if (pthread_mutex_init(&slot->lock, NULL) != 0) {
         aic_rt_slot_put(&aic_rt_routers, slot);
         return 4;
     }
+    slot->routes = NULL;
     slot->len = 0;
-    slot->cap = aic_rt_router_route_limit;
+    slot->cap = 0;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
     }
     return 0;
 }
-
-#ifdef AIC_RT_CHECK_LEAKS
-/* A router lives as long as the program. */
-static void aic_rt_router_release_all(void) {
-    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_routers); ++i) {
-        AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(
-            &aic_rt_routers,
-            aic_rt_slot_handle_at(&aic_rt_routers, i)
-        );
-        if (slot == NULL || pthread_mutex_lock(&slot->lock) != 0) {
-            continue;
-        }
-        for (int64_t r = 0; slot->routes != NULL && r < slot->len; ++r) {
-            free(slot->routes[r].method_ptr);
-            free(slot->routes[r].pattern_ptr);
-        }
-        free(slot->routes);
-        slot->routes = NULL;
-        slot->len = 0;
-        pthread_mutex_unlock(&slot->lock);
-    }
-}
-#endif
 
 static int64_t aic_rt_router_add_locked(
     AicRtRouterSlot* slot,
@@ -5895,11 +5884,8 @@ static int64_t aic_rt_router_add_locked(
     int64_t pattern_len,
     int64_t route_id
 ) {
-    if (slot->len >= slot->cap) {
+    if (slot->len >= aic_rt_router_route_limit) {
         return 3;
-    }
-    if (slot->routes == NULL) {
-        return 4;
     }
     int64_t conflict_rc = aic_rt_router_check_route_conflicts(
         slot,
@@ -5925,6 +5911,13 @@ static int64_t aic_rt_router_add_locked(
         return 4;
     }
 
+    if (slot->len == slot->cap) {
+        slot->cap = slot->cap == 0 ? 8 : slot->cap * 2;
+        slot->routes = (AicRtRouterRoute*)realloc(
+            slot->routes,
+            (size_t)slot->cap * sizeof(AicRtRouterRoute)
+        );
+    }
     AicRtRouterRoute* route = &slot->routes[slot->len];
     route->active = 1;
     route->method_ptr = method_owned;
@@ -5951,7 +5944,7 @@ int64_t aic_rt_router_add(
     if (method_len <= 0 || pattern_len <= 0) {
         return 1;
     }
-    AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(&aic_rt_routers, handle);
+    AIC_RT_USE_ROUTER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -5980,10 +5973,6 @@ static int64_t aic_rt_router_match_locked(
     int64_t* out_params_handle,
     int64_t* out_found
 ) {
-    if (slot->routes == NULL) {
-        return 4;
-    }
-
     for (int64_t i = 0; i < slot->len; ++i) {
         AicRtRouterRoute* route = &slot->routes[i];
         if (!route->active) {
@@ -6075,7 +6064,7 @@ int64_t aic_rt_router_match(
         return 1;
     }
 
-    AicRtRouterSlot* slot = (AicRtRouterSlot*)aic_rt_slot_get(&aic_rt_routers, handle);
+    AIC_RT_USE_ROUTER(slot, handle);
     if (slot == NULL) {
         return 4;
     }
@@ -6170,10 +6159,10 @@ static void aic_rt_count_open_locks(AicSlotTable* table, size_t* counted, size_t
 }
 #endif
 
-/* Reports the resources whose owner never closed them. A socket of a plain
- * `Int` has no owner, so it does not count. A channel or a lock that an owner of
- * its own keeps open, for example a `Mutex` inside of the value that it
- * protects, is in the report too. */
+/* Reports the resources that nothing closed: the owner is a leak itself, or a
+ * program made an id without an owner, such as the result of an asynchronous
+ * accept. A channel or a lock that an owner of its own keeps open, for example a
+ * `Mutex` inside of the value that it protects, is in the report too. */
 static int aic_rt_report_open_handles(void) {
     struct {
         const char* kind;
@@ -6182,8 +6171,12 @@ static int aic_rt_report_open_handles(void) {
         {"Map", 0},
         {"ByteBuffer", 0},
         {"FileHandle", 0},
-        {"TcpReader", 0},
+        {"TcpListener", 0},
+        {"TcpStream", 0},
+        {"UdpSocket", 0},
         {"TlsStream", 0},
+        {"ProcHandle", 0},
+        {"Router", 0},
         {"Channel", 0},
         {"IntChannel", 0},
         {"Mutex", 0},
@@ -6199,9 +6192,14 @@ static int aic_rt_report_open_handles(void) {
 #if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_net_sockets); ++i) {
         AIC_RT_USE_SOCKET(slot, aic_rt_slot_handle_at(&aic_rt_net_sockets, i));
-        open[3].count += slot != NULL && atomic_load(&slot->owned);
+        if (slot != NULL) {
+            /* AIC_RT_NET_KIND_TCP_LISTENER is 1, and the others follow. */
+            open[2 + slot->kind].count += 1;
+        }
     }
-    open[4].count = aic_rt_slot_open_count(&aic_rt_tls_streams);
+    open[6].count = aic_rt_slot_open_count(&aic_rt_tls_streams);
+    open[7].count = aic_rt_slot_open_count(&aic_rt_procs);
+    open[8].count = aic_rt_slot_open_count(&aic_rt_routers);
     for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_channels); ++i) {
         int64_t status = 0;
         AicConcChannelSlot* slot = aic_rt_conc_channel_enter(
@@ -6209,14 +6207,14 @@ static int aic_rt_report_open_handles(void) {
             &status
         );
         if (slot != NULL) {
-            open[5].count += slot->counted;
-            open[6].count += !slot->counted && !slot->closed;
+            open[9].count += slot->counted;
+            open[10].count += !slot->counted && !slot->closed;
             aic_rt_conc_channel_leave(slot);
         }
     }
-    aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[7].count, &open[8].count);
-    aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[9].count, &open[10].count);
-    open[11].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
+    aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[11].count, &open[12].count);
+    aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[13].count, &open[14].count);
+    open[15].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

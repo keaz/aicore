@@ -2,12 +2,12 @@ import std.io;
 import std.bytes;
 import std.net;
 
-fn send_stage(handle: Int, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
-    tcp_send(handle, payload)
+fn send_stage(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
+    tcp_send(stream, payload)
 }
 
-fn recv_stage(handle: Int) -> Result[Bytes, NetError] effects { net } capabilities { net } {
-    tcp_recv(handle, 256, 1000)
+fn recv_stage(stream: TcpStream) -> Result[Bytes, NetError] effects { net } capabilities { net } {
+    tcp_recv(stream, 256, 1000)
 }
 
 fn decode_ok(v: Result[String, BytesError], expected: String) -> Int {

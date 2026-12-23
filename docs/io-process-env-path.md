@@ -30,7 +30,7 @@ enum ProcError {
     UnknownProcess,
 }
 
-type ProcHandle = UInt32
+struct ProcHandle { handle: Int }
 type ProcExitStatus = Int32
 
 struct ProcResult {
@@ -52,7 +52,7 @@ fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
 fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env }
 fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env }
 fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env }
-fn current_pid() -> Result[ProcHandle, ProcError] effects { proc }
+fn current_pid() -> Result[UInt32, ProcError] effects { proc }
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
 fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env }
 fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env }
@@ -61,7 +61,9 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
 Notes:
 - `run` and `pipe` always return `Ok(ProcResult)` for successful launch, even when process exit status is non-zero.
 - `ProcResult.status` carries bounded `Int32` process exit codes.
-- Public wrappers validate runtime `Int` values before exposing `ProcHandle`/`ProcExitStatus`.
+- A `ProcHandle` has one owner. `wait` and `kill` take it over, and using it afterwards is an error (`E2006` or `E1277`). When it goes away without them, the process runs on and the runtime collects its exit status later.
+- `current_pid` returns the process number of this program, not a handle.
+- Public wrappers validate runtime `Int` values before exposing `ProcExitStatus`.
 - `stderr` is captured independently from `stdout`.
 - `run_with` is the explicit cwd/env/stdin control path; `run_timeout` and `pipe_chain` are the convenience wrappers used in current examples.
 

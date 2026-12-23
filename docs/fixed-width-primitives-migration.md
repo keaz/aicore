@@ -116,7 +116,7 @@ Before (legacy string endpoint API):
 ```aic
 import std.net;
 
-fn connect_legacy(timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } {
+fn connect_legacy(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     net.tcp_connect("127.0.0.1:8080", timeout_ms)
 }
 ```
@@ -126,11 +126,11 @@ After (typed host/port wrapper API with compatibility bridge retained):
 ```aic
 import std.net;
 
-fn connect_typed(timeout_ms: Int) -> Result[Int, NetError] effects { net } capabilities { net } {
+fn connect_typed(timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     net.tcp_connect_host_port("127.0.0.1", 8080u16, timeout_ms)
 }
 
-fn listen_typed() -> Result[Int, NetError] effects { net } capabilities { net } {
+fn listen_typed() -> Result[TcpListener, NetError] effects { net } capabilities { net } {
     net.tcp_listen_host_port("0.0.0.0", 8080u16)
 }
 ```

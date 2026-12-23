@@ -6,7 +6,7 @@
 /// ```
 ///
 /// Runtime route registration capacity is deterministic and configurable via
-/// `AIC_RT_LIMIT_ROUTER_ROUTES` (default: `128`, max: `4096`).
+/// `AIC_RT_LIMIT_ROUTER_ROUTES` (default: no limit).
 /// Registering beyond the configured cap returns `RouterError::Capacity`.
 ///
 /// Route conformance contract:
@@ -39,7 +39,8 @@ enum RouterError {
     Internal,
 }
 
-/// `Router` is a `struct` in `std.router`.
+/// `Router` is a table of routes. It has one owner, and its routes go away with
+/// the owner. `add` moves the router into its result.
 ///
 /// ## Example
 /// ```aic
@@ -86,7 +87,7 @@ intrinsic fn aic_router_new_intrinsic() -> Result[Router, RouterError];
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_router_add_intrinsic(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError];
+intrinsic fn aic_router_add_intrinsic(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError];
 
 /// `aic_router_match_intrinsic` in `std.router`.
 ///
@@ -120,6 +121,9 @@ fn new_router() -> Result[Router, RouterError] {
 
 /// `add` in `std.router`.
 ///
+/// Takes the router over and returns it with the new route. After an error the
+/// router is gone. `add_route` leaves the router with its owner.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.router` and call `add` with module-specific arguments.
@@ -131,6 +135,28 @@ fn new_router() -> Result[Router, RouterError] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn add(router: Router, method: String, pattern: String, route_id: Int) -> Result[Router, RouterError] {
+    match aic_router_add_intrinsic(router, method, pattern, route_id) {
+        Ok(_) => Ok(router),
+        Err(err) => Err(err),
+    }
+}
+
+/// `add_route` in `std.router`.
+///
+/// Adds a route and leaves the router with its owner. After an error the router
+/// has the routes that it had before.
+///
+/// ## Example
+/// ```aic
+/// // let _added = add_route(router, "GET", "/health", 1)?;
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+fn add_route(router: Router, method: String, pattern: String, route_id: Int) -> Result[Bool, RouterError] {
     aic_router_add_intrinsic(router, method, pattern, route_id)
 }
 
