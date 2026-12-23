@@ -56,6 +56,9 @@ R = TypeVar("R")
 # The compiled runtime, for all programs that this gate builds.
 runtime_cache = tempfile.TemporaryDirectory(prefix="aic-runtime.")
 
+# The compiler that this gate runs, see `compiler`.
+compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
+
 # The process groups that run now.
 running: set[int] = set()
 running_lock = threading.Lock()
@@ -100,7 +103,14 @@ def add_common_options(parser: argparse.ArgumentParser) -> None:
 
 
 def compiler(options: argparse.Namespace) -> str:
-    return str(Path(options.aic).resolve()) if options.aic else build_compiler()
+    """The path of the compiler for this gate. It is a copy when the gate builds
+    the compiler: every `cargo` command that runs at the same time, as in
+    `make -j ci`, puts a new file in the place of `target/debug/aic`, and a
+    program that starts in that moment fails with exit code 126.
+    """
+    if options.aic:
+        return str(Path(options.aic).resolve())
+    return shutil.copy2(build_compiler(), compiler_copy.name)
 
 
 def prepare_native_package(program: str, scratch: Path) -> Path | None:
