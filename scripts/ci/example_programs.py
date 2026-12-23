@@ -1,0 +1,215 @@
+"""What the gates share that run every example program: the list of programs,
+the build of the compiler, and a way to run a program that never outlives the
+gate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TypeVar
+
+ROOT = Path(__file__).resolve().parents[2]
+TIMEOUT_SECONDS = 60
+
+# Examples that do not pass `aic check`, on purpose.
+CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
+
+STOPS = "stops with a panic, on purpose"
+
+# Other programs that do not run to their end.
+NOT_FINISHING = {
+    "examples/contracts_abs_fail.aic": STOPS,
+    "examples/core/integer_division_by_zero.aic": STOPS,
+    "examples/core/integer_overflow_trap.aic": STOPS,
+    "examples/core/repeated_contract_clause_violation.aic": STOPS,
+    "examples/e4/contracts_all_returns.aic": STOPS,
+    "examples/e4/non_empty_string_ctor.aic": STOPS,
+    "examples/e5/panic_line_map.aic": STOPS,
+    "examples/verify/method_contract_violation.aic": STOPS,
+    "examples/pkg/ffi_zlib.aic": "needs zlib on the linker command line",
+}
+
+# Programs that would only run into the timeout.
+SKIPPED = {
+    "examples/io/signal_shutdown.aic": "waits for a signal",
+}
+
+MAIN = re.compile(r"^\s*(pub\s+)?(async\s+)?fn\s+main\b", re.MULTILINE)
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+# The compiled runtime, for all programs that this gate builds.
+runtime_cache = tempfile.TemporaryDirectory(prefix="aic-runtime.")
+
+# The process groups that run now.
+running: set[int] = set()
+running_lock = threading.Lock()
+is_stopping = False
+
+
+def find_programs() -> list[str]:
+    files = sorted((ROOT / "examples").rglob("*.aic"))
+    return [
+        file.relative_to(ROOT).as_posix()
+        for file in files
+        if MAIN.search(file.read_text(encoding="utf-8"))
+    ]
+
+
+def read_check_failures() -> set[str]:
+    lines = CHECK_FAILURES.read_text(encoding="utf-8").splitlines()
+    return {line.split()[0] for line in lines if line.strip() and not line.startswith("#")}
+
+
+def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:
+    """A failure for each listed program that does not exist any more."""
+    names = [name for names in lists for name in names if not (ROOT / name).is_file()]
+    return [f"{name}: listed in the {gate} gate, but the file is gone" for name in names]
+
+
+def build_compiler() -> str:
+    command = ["cargo", "build", "--locked", "--bin", "aic", "--message-format=json"]
+    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        raise SystemExit("cargo build failed")
+    for line in result.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") == "compiler-artifact" and message.get("executable"):
+            return message["executable"]
+    raise SystemExit("cargo did not report the path of `aic`")
+
+
+def add_common_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--aic", help="use this compiler instead of building one")
+    parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
+
+
+def compiler(options: argparse.Namespace) -> str:
+    return str(Path(options.aic).resolve()) if options.aic else build_compiler()
+
+
+def prepare_native_package(program: str, scratch: Path) -> Path | None:
+    """Copies a package with C sources and compiles them next to the copy."""
+    package = (ROOT / program).parent.parent
+    sources = sorted((package / "native").glob("*.c"))
+    if not (package / "aic.toml").is_file() or not sources:
+        return None
+    copy = scratch / package.name
+    shutil.copytree(package, copy)
+    for source in sources:
+        native = copy / "native" / source.name
+        subprocess.run(
+            ["clang", "-O0", "-c", str(native), "-o", str(native.with_suffix(".o"))],
+            check=True,
+        )
+    return copy
+
+
+@contextmanager
+def example(program: str) -> Iterator[tuple[str, Path]]:
+    """The argument of `aic run` for `program`, and a directory for its runs."""
+    with tempfile.TemporaryDirectory(prefix="aic-example.") as name:
+        scratch = Path(name)
+        yield str(prepare_native_package(program, scratch) or program), scratch
+
+
+def run_aic(
+    aic: str,
+    *arguments: str,
+    scratch: Path,
+    timeout: float = TIMEOUT_SECONDS,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Runs `aic` with its temporary files in `scratch`. Raises
+    `subprocess.TimeoutExpired` when it needs longer than `timeout` seconds.
+
+    `aic` and all programs that it starts are one process group, and the whole
+    group ends with the time limit or with the gate. If something kills the gate
+    itself, the limit on processor time still ends a program that never stops.
+    """
+    limit = f'ulimit -t {int(timeout) * 2}; exec "$@"'
+    process = subprocess.Popen(
+        ["/bin/sh", "-c", limit, "sh", aic, *arguments],
+        cwd=ROOT,
+        env=dict(
+            os.environ,
+            **(env or {}),
+            TMPDIR=str(scratch),
+            AIC_CLANG=str(ROOT / "scripts/ci/clang-with-cached-runtime.sh"),
+            AIC_REAL_CLANG=os.environ.get("AIC_CLANG") or "clang",
+            AIC_RUNTIME_CACHE=runtime_cache.name,
+        ),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    with running_lock:
+        running.add(process.pid)
+    try:
+        if is_stopping:
+            raise SystemExit(1)
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException:
+        stop_group(process.pid)
+        process.communicate()
+        raise
+    finally:
+        with running_lock:
+            running.discard(process.pid)
+    return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+
+def stop_group(group: int) -> None:
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def map_parallel(work: Callable[[T], R], items: Iterable[T], jobs: int) -> Iterator[R]:
+    """Yields the results in order. Stops all running programs when the gate
+    stops, also when a signal ends it."""
+    global is_stopping
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+    try:
+        yield from pool.map(work, items)
+    except BaseException:
+        is_stopping = True
+        pool.shutdown(wait=False, cancel_futures=True)
+        with running_lock:
+            for group in running:
+                stop_group(group)
+        raise
+    finally:
+        pool.shutdown()
+
+
+def report(
+    gate: str, counts: dict[str, int], started: float, failures: list[str], hint: str = ""
+) -> int:
+    """Prints the summary and returns the exit code of the gate."""
+    total = sum(counts.values())
+    summary = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+    print(f"{gate}: {total} programs in {time.monotonic() - started:.0f} s: {summary}")
+    for failure in failures:
+        print(f"{gate}: FAILED {failure}", file=sys.stderr)
+    if failures and hint:
+        print(f"{gate}: {hint}", file=sys.stderr)
+    return 1 if failures else 0

@@ -12,6 +12,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/borrowing_loops.aic` - loops, patterns, names and closures that only read a value, next to those that keep a part of it
 - `core/match_guard_assigns.aic` - guards that assign the matched variable, and what a guard may change in a value with a `drop` method
 - `core/take_from_vec.aic` - takes values with one owner out of a vector with `vec.take_at` and `vec.swap_remove`, and a queue that gives its room back
+- `core/names_keep_their_value.aic` - names whose source changes in a guard, a loop or an assignment while they are still used
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)

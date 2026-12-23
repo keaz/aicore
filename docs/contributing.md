@@ -59,6 +59,9 @@ make init
 - `make examples-check`
 - `make examples-run`
 - `make examples-leak-check`
+- `make examples-asan-check`
+- `make examples-tsan-check`
+- `make memory-fuzz`
 
 `make examples-check` runs `aic check` on every `*.aic` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the
@@ -71,11 +74,19 @@ other codes, or no longer exists fails the gate.
 has a `main` function with `aic run --check-leaks`. It fails when a program
 leaks, releases a block twice or uses a freed block. A new example must close
 the resource handles it opens. An example that stops with a panic on purpose
-needs an entry in `NOT_CHECKED`, with the reason. `LEAK_ALLOWLIST` is only for
+needs an entry in `NOT_FINISHING` (`scripts/ci/example_programs.py`), with the reason. `LEAK_ALLOWLIST` is only for
 leaks that a tracked issue covers.
-The gate also runs each program without `--check-leaks` and compares the
-output. A program that prints something else in every run, such as the time,
-needs an entry in `NOT_COMPARED`, with the reason.
+The gate also runs each program without `--check-leaks`, and in a build that
+counts every copy, and compares the output. A program that prints something
+else in every run, such as the time, needs an entry in `NOT_COMPARED`, with the
+reason.
+
+`make examples-asan-check` and `make examples-tsan-check`
+(`scripts/ci/sanitizer-gate.py`) run the examples with AddressSanitizer, and
+those that use threads with ThreadSanitizer. `make memory-fuzz` runs random
+programs that move, share, borrow and change values. See
+[Memory gates](verification-quality/memory-gates.md) for what each gate finds
+and how to work with a failure.
 
 These gates are safe to run at the same time from several checkouts or
 worktrees. `scripts/ci/examples.sh` and the Makefile targets keep every

@@ -1056,13 +1056,24 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 
 A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot. See [Runtime Tables and Threads](#runtime-tables-and-threads-mem-t13).
 
-**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and compares the output, which finds a plain read of a released block; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
+**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and once in the reference build (`--count-every-copy`), and compares the output, which finds a plain read of a released block and a wrong borrow; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
 **Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 
 **Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 
 Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_owner` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
+
+## Memory Gates (MEM-T14)
+
+What each gate finds, how to work with a failure, and the limits: [Memory gates](verification-quality/memory-gates.md).
+
+- **Reference build.** `aic run --count-every-copy` (hidden) calls `Ownership::count_every_copy` before code generation. It clears `calls` and `borrows`, and `LastUses::of_program` returns no last use. A new result of the analysis that saves a count has to be turned off there too, or no gate can find a mistake in it.
+- **Sanitizers.** `RuntimeInstrumentationOptions` has `check_leaks`, `asan` and `tsan`. `add_function_attribute` gives every generated function the attribute that clang needs to instrument it. Functions that the generator writes in another form than a line that starts with `define ` would not be checked.
+- **`aic run`** starts a small shell next to the program (`spawn_guard` in `src/sandbox.rs`). The shell waits for the end of a pipe that only `aic` holds, and stops the program then, so a killed `aic run` leaves no program behind.
+- **Gate scripts.** `scripts/ci/example_programs.py` has what all gates share: which examples run, one scratch folder and one process group for each run, time limits, and the compiled runtime. `leak-gate.py`, `sanitizer-gate.py` and `memory-fuzz.py` use it.
+
+Verification: `runtime_compile_flags_include_the_thread_sanitizer`, `sanitizers_check_every_function_that_the_program_defines` and `borrowed_arguments_are_not_counted` in `src/codegen/tests.rs`; `a_program_ends_with_the_aic_run_that_started_it` and `run_refuses_two_sanitizers_at_once` in `tests/e7_cli_tests.rs`; the gates. Example: `examples/core/names_keep_their_value.aic`.
 
 ## Runtime Tables and Threads (MEM-T13)
 

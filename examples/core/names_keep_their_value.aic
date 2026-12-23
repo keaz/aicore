@@ -1,0 +1,99 @@
+import std.io;
+import std.string;
+import std.vec;
+
+// A name keeps the value that it got, whatever happens to the place that the
+// value came from. The compiler makes no copy where it can prove that nothing
+// changes, so programs like this one test that proof. `make memory-fuzz` writes
+// such programs at random, and runs each one also in a build that counts every
+// copy:
+//
+//     aic run examples/core/names_keep_their_value.aic --asan
+
+struct User {
+    name: String,
+    tags: Vec[String],
+}
+
+enum Shape {
+    Empty,
+    Named(String),
+    Owned(User),
+}
+
+fn user(n: Int) -> User {
+    User { name: f"user-{n}", tags: vec.vec_of(f"tag-{n}") }
+}
+
+// The guard of the first arm replaces the value that `name` was read from.
+fn changed_by_a_guard(n: Int) -> String {
+    let mut shape = Named(f"first-{n}");
+    let found = match shape {
+        Named(name) if {
+            shape = Owned(user(n));
+            string.len(name) == 0
+        } => "empty",
+        Named(name) => name,
+        Owned(owner) => owner.name,
+        Empty => "nothing",
+    };
+    let now = match shape {
+        Owned(owner) => owner.name,
+        _ => "nothing",
+    };
+    f"{found} {now}"
+}
+
+// The field gets a new value while `old` still has the one from before.
+fn changed_field(n: Int) -> String {
+    let mut someone = user(n);
+    let old = someone.name;
+    someone.name = f"{old}-renamed";
+    f"{old} {someone.name}"
+}
+
+// The loop goes over the items that the list had when the loop began.
+fn changed_in_a_loop(n: Int) -> String {
+    let mut someone = user(n);
+    let mut seen = "";
+    for tag in someone.tags {
+        someone.tags = vec.push(someone.tags, f"{tag}-again");
+        someone.tags = vec.push(someone.tags, "last");
+        seen = f"{seen}{tag} ";
+    };
+    f"{seen}{vec.vec_len(someone.tags)}"
+}
+
+// An early exit ends the names of the loop, not the value that goes out.
+fn first_long(names: Vec[String]) -> Option[String] {
+    for name in names {
+        if string.len(name) > 5 {
+            return Some(name);
+        } else {
+            ()
+        };
+    };
+    None()
+}
+
+fn check(actual: String, expected: String) -> Int effects { io } capabilities { io } {
+    if actual == expected {
+        1
+    } else {
+        println_str(f"got '{actual}' instead of '{expected}'");
+        0
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let long = match first_long(vec.push(vec.vec_of("short"), f"longer-{4}")) {
+        Some(name) => name,
+        None => "nothing",
+    };
+    let right = check(changed_by_a_guard(1), "first-1 user-1")
+        + check(changed_field(2), "user-2 user-2-renamed")
+        + check(changed_in_a_loop(3), "tag-3 3")
+        + check(long, "longer-4");
+    if right == 4 { print_int(42) } else { print_int(right) };
+    0
+}

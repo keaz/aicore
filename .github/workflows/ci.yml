@@ -110,6 +110,20 @@ jobs:
       - name: Example leak check
         run: make examples-leak-check
 
+      # The sanitizers reserve fixed address ranges. With more random bits the
+      # system can put a library there, and the program stops before `main`.
+      - name: Limit address randomization for the sanitizers
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Example AddressSanitizer check
+        run: make examples-asan-check
+
+      - name: Example ThreadSanitizer check
+        run: make examples-tsan-check
+
+      - name: Memory fuzz
+        run: make memory-fuzz
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 

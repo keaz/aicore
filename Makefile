@@ -5,10 +5,21 @@ AIC ?= cargo run --quiet --bin aic --
 AIC_SELFHOST_BOOTSTRAP_TIMEOUT ?= 900
 # Empty runs execution tests with the libtest default (one thread per CPU).
 EXEC_TEST_THREADS ?=
+# The programs of `make memory-fuzz-nightly`.
+MEMORY_FUZZ_FIRST_SEED ?= 1
+MEMORY_FUZZ_COUNT ?= 100000
+
+# Names of the tests in `execution_tests` whose programs start threads.
+THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
+	exec_fs_task exec_http exec_let_underscore exec_net exec_place_assignment_in_async \
+	exec_pool exec_prod_t1 exec_router exec_runtime exec_stale exec_tasks exec_tls
+# This one cancels a read that can be finished already, and more often so when
+# the program is slow.
+THREAD_TESTS_SKIPPED := exec_tls_async_wait_selection_and_poll_paths_are_stable
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -50,6 +61,11 @@ help:
 	@echo "  make examples-check Validate example compile/check behavior"
 	@echo "  make examples-run  Run executable example validations"
 	@echo "  make examples-leak-check Run every example with leak and use-after-free detection"
+	@echo "  make examples-asan-check Run every example with AddressSanitizer"
+	@echo "  make examples-tsan-check Run every example that uses threads with ThreadSanitizer"
+	@echo "  make memory-fuzz   Run random memory programs with a fixed seed"
+	@echo "  make memory-fuzz-nightly Run MEMORY_FUZZ_COUNT (100000) random memory programs"
+	@echo "  make test-tsan     Run the thread tests with ThreadSanitizer (nightly)"
 	@echo "  make integration-harness-offline Run offline external protocol harness gate"
 	@echo "  make integration-harness-live Run live external protocol harness gate (opt-in)"
 	@echo "  make no-null-lint  Ensure .aic sources do not use null semantics"
@@ -77,7 +93,7 @@ ci: fmt-check lint check
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -133,6 +149,14 @@ test-e8-concurrency-stress:
 
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored
+
+# A task that is cancelled and never joined leaves its thread behind, which is
+# not a race.
+test-tsan: export AIC_TSAN := 1
+test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66:report_thread_leaks=0
+test-tsan:
+	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS) --skip $(THREAD_TESTS_SKIPPED)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e9:
 	$(CARGO) test --locked --test e9_release_ops_tests
@@ -307,6 +331,22 @@ examples-run:
 
 examples-leak-check:
 	python3 scripts/ci/leak-gate.py
+
+examples-asan-check:
+	python3 scripts/ci/sanitizer-gate.py address
+
+examples-tsan-check:
+	python3 scripts/ci/sanitizer-gate.py thread
+
+memory-fuzz:
+	python3 scripts/ci/memory-fuzz.py
+
+# The front end takes most of the time, so this uses a release build.
+memory-fuzz-nightly:
+	$(CARGO) build --locked --release --bin aic
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 \
+		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
+		--output target/e8/memory-fuzz
 
 integration-harness-offline:
 	python3 scripts/ci/integration-harness.py --mode offline

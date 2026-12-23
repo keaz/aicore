@@ -12,6 +12,7 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 | QV-T4 differential checks | detect parse->IR->format drift | `fuzz-differential-runbook.md` |
 | QV-T5 performance gates | enforce latency/throughput budgets and regression thresholds | `perf-sla-playbook.md` |
 | QV-T6 REST conformance harness | enforce parser->router->json->async scenario matrix outcomes | `rest-conformance-matrix.md` |
+| MEM-T14 memory gates | detect leaks, uses of released memory, wrong borrows and data races, in examples and in random programs | `memory-gates.md` |
 | AGX3-T3 concurrency stress/replay | detect deterministic concurrency regressions and emit replay artifacts | `concurrency-stress-replay.md` |
 
 ## CI + Nightly Mapping (Issue #105 / #63)
@@ -22,6 +23,9 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 | AGX3-T3 concurrency stress artifact capture | `.github/workflows/ci.yml` / `tests-linux-full` (`Upload E8 concurrency stress artifacts`) | `cargo test --locked --test e8_concurrency_stress_tests` (via `make test-e8`) | `target/e8/concurrency-stress-report.json`, `target/e8/concurrency-stress-schedule.json`, `target/e8/concurrency-stress-replay.txt` (uploaded as `e8-concurrency-stress-linux`) |
 | QV-T5 cross-host perf trend | `.github/workflows/ci.yml` / `execution-matrix` (`Run host perf gate suite`) | `cargo test --locked --test e8_perf_tests` | `target/e8/perf-report.json`, `target/e8/perf-report-*.json`, `target/e8/perf-trend-*.json` (uploaded as `e8-perf-${os}`) |
 | QV-T5 cross-host REST runtime soak | `.github/workflows/ci.yml` / `execution-matrix` (`Run host REST runtime perf/soak gate suite`) | `make test-e8-rest-runtime-soak` | `target/e8/rest-runtime-soak-report.json`, `target/e8/rest-runtime-soak-report-*.json` (uploaded in `e8-perf-${os}` artifact bundle) |
+| MEM-T14 memory gates | `.github/workflows/ci.yml` / `tests-linux-full` | `make examples-leak-check examples-asan-check examples-tsan-check memory-fuzz` | none |
+| MEM-T14 nightly memory fuzz | `.github/workflows/nightly-fuzz.yml` / `memory-fuzz` | `make memory-fuzz-nightly` | `target/e8/memory-fuzz` (uploaded as `memory-fuzz-${os}-${part}`) |
+| MEM-T14 nightly memory gates on Linux and macOS | `.github/workflows/nightly-fuzz.yml` / `sanitizers` | the three example gates and `make test-tsan` | none |
 | QV-T3 nightly fuzz stress | `.github/workflows/nightly-fuzz.yml` / `fuzz-nightly` | `make test-e8-nightly-fuzz` | `target/e8/nightly-fuzz-report.json`, `target/e8/fuzz-crashers` (uploaded as `nightly-fuzz-report`) |
 
 ## Release-Blocking Policy
@@ -37,6 +41,7 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 make test-e8
 make test-e8-concurrency-stress
 make test-e8-nightly-fuzz
+make memory-fuzz
 cargo test --locked --test e8_conformance_tests
 cargo test --locked --test e8_fuzz_tests
 cargo test --locked --test e8_differential_tests

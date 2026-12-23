@@ -1,0 +1,1050 @@
+"""Random AICore programs for `memory-fuzz.py`.
+
+A case is a few functions with their own seed. They move, share, borrow and
+change strings, vectors, tuples, structs, enums, closures, `dyn` values, maps
+and values with a `drop` method, with branches, loops, guards and early exits.
+The case prints every value that it looks at. A program has many cases, because
+most of the time goes into starting the compiler and building the runtime.
+
+A case always passes the type checker and always ends: strings stay short, and
+all loops of a function share one budget of turns.
+
+The code is a tree of `Node`s, so that `reductions` can make a failing case
+smaller without a parser.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+
+PRELUDE = '''module mem.fuzz;
+
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+
+trait Say { fn say(self: Self, z: String) -> String; }
+
+struct User { name: String, tags: Vec[String], best: Option[String] }
+
+struct Quiet { text: String }
+
+struct Noisy { name: String, tags: Vec[String] }
+
+struct Hidden { name: String }
+
+struct Crate { left: Noisy, right: Noisy, label: String }
+
+enum Shape { Nothing, One(String), Pair(String, Vec[String]), Whole(User), Maybe(Option[String]) }
+
+impl User { fn rename(&mut self, s: String) -> () { self.name = s; } fn tag(&mut self, s: String) -> () { self.tags = vec.push(self.tags, s); } fn title(self) -> String { self.name } }
+
+impl Say[Quiet] { fn say(self: Quiet, z: String) -> String { both(self.text, z) } }
+
+impl Say[User] { fn say(self: User, z: String) -> String { both(z, self.name) } }
+
+impl Say[Hidden] { fn say(self: Hidden, z: String) -> String { both(self.name, z) } }
+
+impl Drop[Noisy] { fn drop(self: Noisy) -> () effects { io } capabilities { io } { println_str(f"drop {self.name} {sv(self.tags)}"); } }
+
+impl Drop[Hidden] { fn drop(self: Hidden) -> () effects { io } capabilities { io } { println_str(f"~drop {self.name}"); } }
+
+fn sl(s: String) -> Int { string.len(s) }
+
+fn cut(s: String) -> String { let n = sl(s); if n > 40 { f"{n}:{string.substring(s, n - 30, n)}" } else { s } }
+
+fn both(a: String, b: String) -> String { cut(f"{a}/{b}") }
+
+fn keep(s: String) -> String { s }
+
+fn at(v: Vec[String], k: Int) -> String { match vec.get(v, k) { Some(s) => s, None => "none" } }
+
+fn no() -> Option[String] { None() }
+
+fn so(o: Option[String]) -> String { match o { Some(s) => s, None => "-" } }
+
+fn sv(v: Vec[String]) -> String { let mut r = f"{v.len}"; for s in v { r = both(r, s); }; r }
+
+fn su(u: User) -> String { both(both(u.name, sv(u.tags)), so(u.best)) }
+
+fn sw(v: Vec[User]) -> String { let mut r = f"{v.len}"; for u in v { r = both(r, su(u)); }; r }
+
+fn st(t: (String, Vec[String])) -> String { let (a, b) = t; both(a, sv(b)) }
+
+fn se(e: Shape) -> String { match e { Nothing => "nothing", One(s) => s, Pair(s, v) => both(s, sv(v)), Whole(u) => su(u), Maybe(o) => so(o) } }
+
+fn mk(k: Int) -> User { User { name: f"n{k}", tags: [f"t{k}", f"u{k}"], best: if k % 2 == 0 { Some(f"b{k}") } else { None() } } }
+
+fn swap(u: User, s: String) -> User { User { name: s, tags: vec.push(u.tags, u.name), best: Some(u.name) } }
+
+fn pick[T](a: T, b: T, first: Bool) -> T { if first { a } else { b } }
+
+fn first_or[T](v: Vec[T], other: T) -> T { match vec.first(v) { Some(x) => x, None => other } }
+
+fn call(f: Fn(String) -> String, s: String) -> String { f(s) }
+
+fn joiner(a: String, v: Vec[String]) -> Fn(String) -> String { |z: String| -> String { both(both(a, z), at(v, 0)) } }
+
+fn check(s: String) -> Result[String, String] { if sl(s) % 5 == 4 { Err(both("E", s)) } else { Ok(s) } }
+
+fn test(s: String, b: Bool, t: String) -> Bool { if b { sl(s) != sl(t) } else { sl(s) % 2 == 0 } }
+
+fn flag(k: Int) -> Bool { (k * 31 + 7) % 3 == 0 }
+
+fn noisy(s: String, v: Vec[String]) -> Noisy { Noisy { name: s, tags: v } }
+
+fn peek(d: Noisy) -> String { d.name }
+
+fn eat(d: Noisy) -> String effects { io } capabilities { io } { let kept = vec.vec_of(d); f"ate {kept.len}" }
+
+fn wrap(d: Noisy, k: Int) -> Option[Noisy] effects { io } capabilities { io } { if k % 2 == 0 { Some(d) } else { None() } }
+
+fn less(v: Vec[String], k: Int) -> Vec[String] { if v.len > 1 { vec.take_at(v, k).1 } else { v } }
+
+fn second(a: Noisy, b: Noisy) -> Noisy effects { io } capabilities { io } { let (taken, _) = vec.take_at([a, b], 1); match taken { Some(d) => d, None => noisy("none", ["none"]) } }
+
+fn look(m: Map[String, String], k: String) -> String { so(map.get(m, k)) }
+
+fn stash(m: Map[String, String]) -> String { let kept = vec.vec_of(m); f"kept {kept.len}" }
+
+fn show(r: Result[String, String]) -> () effects { io } capabilities { io } { match r { Ok(s) => println_str(both("ok", s)), Err(s) => println_str(both("err", s)) } }
+'''
+
+TYPES = {
+    "S": "String",
+    "V": "Vec[String]",
+    "O": "Option[String]",
+    "U": "User",
+    "E": "Shape",
+    "W": "Vec[User]",
+    "T": "(String, Vec[String])",
+    "F": "Fn(String) -> String",
+    "Y": "dyn Say",
+    "D": "Noisy",
+    "C": "Crate",
+    "M": "Map[String, String]",
+    "B": "Bool",
+}
+
+# The smallest expression of each type, for `reductions`.
+SMALLEST = {
+    "S": 'f"{1}"',
+    "V": '[f"{2}"]',
+    "O": 'Some(f"{3}")',
+    "U": "mk(1)",
+    "E": 'One(f"{4}")',
+    "W": "[mk(2)]",
+    "T": '(f"{5}", [f"{6}"])',
+    "Y": 'Quiet { text: f"{7}" }',
+    "D": 'noisy(f"{8}", [])',
+    "B": "true",
+}
+
+# The function that turns a value of a type into a string.
+SHOW = {"S": "", "V": "sv", "O": "so", "U": "su", "E": "se", "W": "sw", "T": "st"}
+
+# Values with one owner.
+UNIQUE = "DCM"
+
+# The turns that all loops of one function can take together.
+TURNS = 24
+
+
+class Node:
+    """A part of a program. `kind` is a key of TYPES for an expression, or
+    `block`, `stmt`, `function` or `code`. The parts of a block are its
+    statements, those of any other node its text."""
+
+    __slots__ = ("kind", "parts")
+
+    def __init__(self, kind: str, *parts: Node | str):
+        self.kind = kind
+        self.parts = list(parts)
+
+    def write(self, out: list[str]) -> None:
+        if self.kind == "block":
+            for part in self.parts:
+                out.append("\n")
+                part.write(out)
+            out.append("\n")
+            return
+        for part in self.parts:
+            if isinstance(part, str):
+                out.append(part)
+            else:
+                part.write(out)
+
+    def text(self) -> str:
+        out: list[str] = []
+        self.write(out)
+        return "".join(out)
+
+    def replace(self, index: int, *parts: Node | str) -> Node:
+        return Node(self.kind, *self.parts[:index], *parts, *self.parts[index + 1 :])
+
+
+@dataclass(frozen=True)
+class Var:
+    type: str
+    mutable: bool = False
+    # The loops around the declaration. A value with one owner cannot move out
+    # of a loop that is deeper.
+    loops: int = 0
+
+
+Env = dict[str, Var]
+Make = Callable[[], Node]
+
+
+class Generator:
+    """Makes one case."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self.random = random.Random(seed)
+        self.names = 0
+        # The variables, and fields, whose value has moved.
+        self.moved: set[str] = set()
+        # The variables that moved into the value that a `match` looks at. The
+        # compiler refuses a new value for them while a name of the arm is used
+        # (`E1277`).
+        self.matched: set[str] = set()
+        # The helper functions of this case: name, parameter types, result.
+        self.helpers: list[tuple[str, str, str]] = []
+        # Whether the current function can print.
+        self.prints = False
+        self.loops = 0
+
+    # Tools
+
+    def name(self, prefix: str) -> str:
+        self.names += 1
+        return f"{prefix}{self.names}"
+
+    def chance(self, share: float) -> bool:
+        return self.random.random() < share
+
+    def choose(self, options: list[tuple[float, Make]]) -> Node:
+        """Runs one of the makers. The numbers are weights."""
+        weights = [weight for weight, _ in options]
+        return self.random.choices([make for _, make in options], weights)[0]()
+
+    def branches(self, *makers: Make) -> list[Node]:
+        """The nodes of branches of which one runs. What moves in one of them has
+        moved after all of them."""
+        before, after, nodes = set(self.moved), set(self.moved), []
+        for make in makers:
+            self.moved = set(before)
+            nodes.append(make())
+            after |= self.moved
+        self.moved = after
+        return nodes
+
+    def variables(self, env: Env, types: str, mutable: bool = False) -> list[str]:
+        return [
+            name
+            for name, var in env.items()
+            if var.type in types
+            and (var.mutable or not mutable)
+            and not any(moved.split(".")[0] == name for moved in self.moved)
+        ]
+
+    def movable(self, env: Env, types: str) -> list[str]:
+        return [name for name in self.variables(env, types) if env[name].loops == self.loops]
+
+    def frozen(self, env: Env) -> Env:
+        """What a closure sees: no assignments, and nothing with one owner."""
+        return {name: Var(var.type) for name, var in env.items() if var.type not in UNIQUE}
+
+    # Expressions
+
+    def expr(self, kind: str, env: Env, depth: int = 0) -> Node:
+        makers = {
+            "S": self.string,
+            "V": self.vector,
+            "O": self.option,
+            "U": self.user,
+            "E": self.shape,
+            "W": self.users,
+            "T": self.pair,
+            "Y": self.speaker,
+        }
+        return makers[kind](env, depth)
+
+    def shared(self, kind: str, env: Env, depth: int) -> list[tuple[float, Make]]:
+        """The ways to make a value that exist for every type of data."""
+        options: list[tuple[float, Make]] = []
+        if names := self.variables(env, kind):
+            options.append((3, lambda: Node(kind, self.random.choice(names))))
+        if depth >= 2:
+            return options
+        deeper = depth + 1
+
+        def when() -> Node:
+            test = self.condition(env, 2)
+            left, right = self.branches(
+                lambda: self.expr(kind, env, deeper), lambda: self.expr(kind, env, deeper)
+            )
+            return Node(kind, "if ", test, " { ", left, " } else { ", right, " }")
+
+        def pick() -> Node:
+            left, right = self.expr(kind, env, deeper), self.expr(kind, env, deeper)
+            return Node(kind, "pick(", left, ", ", right, ", ", self.condition(env, 2), ")")
+
+        def after_change() -> Node:
+            change = self.change(env)
+            if not change:
+                return self.expr(kind, env, deeper)
+            value = self.expr(kind, env, deeper)
+            block = Node("block", change)
+            other = Node(kind, SMALLEST[kind])
+            return Node(kind, "if true {", block, value, " } else { ", other, " }")
+
+        options += [(0.5, when), (0.4, after_change)]
+        if kind != "Y":
+            options += [(0.4, pick), (0.5, lambda: self.match_value(kind, env, deeper))]
+        for name, params, result in self.helpers:
+            if result == kind:
+                options.append((0.8, lambda name=name, params=params: self.helper_call(
+                    kind, name, params, env, deeper)))
+        return options
+
+    def helper_call(self, kind: str, name: str, params: str, env: Env, depth: int) -> Node:
+        parts: list[Node | str] = [f"{name}("]
+        for index, param in enumerate(params):
+            parts += [", " if index else "", self.expr(param, env, depth)]
+        return Node(kind, *parts, ")")
+
+    def match_value(self, kind: str, env: Env, depth: int) -> Node:
+        """A `match` with a guard on its first arm, as a value."""
+        value = lambda inner: lambda: self.expr(kind, inner, 2)
+        x, y = self.name("x"), self.name("y")
+        one = {**env, x: Var("S")}
+        form = self.random.randrange(4)
+        if form == 0:
+            head = self.option(env, depth)
+            guard = self.condition(one, 1)
+            first, second, third = self.branches(
+                value(one), value({**env, y: Var("S")}), value(env)
+            )
+            return Node(
+                kind, "match ", head, f" {{ Some({x}) if ", guard, " => ", first,
+                f", Some({y}) => ", second, ", None => ", third, " }",
+            )
+        if form == 1:
+            two = {**one, y: Var("O")}
+            left, right = self.string(env, depth), self.option(env, depth)
+            guard = self.condition(two, 1)
+            first, second = self.branches(value(two), value(env))
+            return Node(
+                kind, "match (", left, ", ", right, f") {{ ({x}, {y}) if ", guard, " => ",
+                first, ", _ => ", second, " }",
+            )
+        if form == 2:
+            head = self.shape(env, depth)
+            two = {**one, y: Var("V")}
+            guard = self.condition(two, 1)
+            first, second, third = self.branches(value(two), value(one), value(env))
+            return Node(
+                kind, "match ", head, f" {{ Pair({x}, {y}) if ", guard, " => ", first,
+                f", One({x}) => ", second, ", _ => ", third, " }",
+            )
+        test, guard = self.condition(env, 1), self.condition(env, 1)
+        first, second = self.branches(value(env), value(env))
+        return Node(
+            kind, "match ", test, " { true if ", guard, " => ", first, ", _ => ", second, " }"
+        )
+
+    def string(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("S", env, depth)
+
+        def of(types: str, *forms: str) -> None:
+            if names := self.variables(env, types):
+                name = self.random.choice(names)
+                form = self.random.choice(forms)
+                options.append((1, lambda: Node("S", form.replace("@", name))))
+
+        index = self.random.randrange(3)
+        of("U", "@.name", "@.name", "so(@.best)", f"at(@.tags, {index})", "@.title()", "@.tags[0]")
+        of("V", f"at(@, {index})", 'first_or(@, "first")', "sv(@)")
+        of("O", "so(@)")
+        of("E", "se(@)")
+        of("W", "sw(@)", "first_or(@, mk(3)).name")
+        of("T", "@.0", "at(@.1, 0)", "st(@)")
+        of("D", "@.name", "peek(@)", f"at(@.tags, {index})")
+        of("C", "@.label", "@.left.name", "peek(@.right)")
+        for types, form in (("F", "@("), ("F", "call(@, "), ("Y", "@.say("), ("M", "look(@, ")):
+            if names := self.variables(env, types):
+                name = self.random.choice(names)
+                head = form.replace("@", name)
+                options.append((0.7, lambda head=head: Node(
+                    "S", head, self.string(env, depth + 1), ")")))
+        if depth < 2:
+            deeper = depth + 1
+            inner = lambda: self.string(env, deeper)
+            options += [
+                (1, lambda: Node("S", "both(", inner(), ", ", inner(), ")")),
+                (0.6, lambda: Node("S", "keep(", inner(), ")")),
+                (0.4, lambda: Node("S", "vec.vec_of(", inner(), ")[0]")),
+                (0.5, lambda: Node("S", "so(", self.option(env, deeper), ")")),
+                (0.3, lambda: Node("S", "swap(", self.user(env, deeper), ", ", self.literal(), ").name")),
+                (0.3, lambda: Node("S", "at(", self.vector(env, deeper), ", 0)")),
+                (0.3, lambda: Node("S", "se(", self.shape(env, deeper), ")")),
+            ]
+        options.append((0.6, lambda: Node("S", self.literal())))
+        return self.choose(options)
+
+    def literal(self) -> str:
+        k = self.random.randrange(9)
+        return f'f"c{{{k}}}"' if self.chance(0.7) else f'"lit{k}"'
+
+    def vector(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("V", env, depth)
+        for types, form in (("U", "@.tags"), ("T", "@.1"), ("D", "@.tags")):
+            for name in self.variables(env, types)[-2:]:
+                options.append((1, lambda text=form.replace("@", name): Node("V", text)))
+        if depth < 2:
+            deeper = depth + 1
+            options += [
+                (1.5, lambda: Node("V", "vec.push(", self.vector(env, deeper), ", ",
+                                   self.string(env, deeper), ")")),
+                (1, lambda: Node("V", "[", self.string(env, deeper), ", ",
+                                 self.string(env, deeper), "]")),
+                (0.3, lambda: Node("V", "swap(", self.user(env, deeper), ", ", self.literal(), ").tags")),
+                # Other forms read the first item, so no vector gets empty.
+                (0.4, lambda: Node("V", "less(", self.vector(env, deeper),
+                                   f", {self.random.randrange(3)})")),
+                (0.4, lambda: Node("V", self.removal(), "vec.push(", self.vector(env, deeper), ", ",
+                                   self.string(env, deeper), f"), {self.random.randrange(3)}).1")),
+            ]
+        options.append((0.3, lambda: Node("V", f"[{self.literal()}]")))
+        return self.choose(options)
+
+    def removal(self) -> str:
+        return self.random.choice(("vec.take_at(", "vec.swap_remove("))
+
+    def option(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("O", env, depth)
+        for name in self.variables(env, "U")[-2:]:
+            options.append((1, lambda name=name: Node("O", f"{name}.best")))
+        if depth < 2:
+            deeper = depth + 1
+            options += [
+                (1.5, lambda: Node("O", "Some(", self.string(env, deeper), ")")),
+                (0.6, lambda: Node("O", "vec.first(", self.vector(env, deeper), ")")),
+                (0.6, lambda: Node("O", "vec.last(", self.vector(env, deeper), ")")),
+                (0.4, lambda: Node("O", "vec.get(", self.vector(env, deeper), ", 1)")),
+                (0.6, lambda: Node("O", self.removal(), self.vector(env, deeper),
+                                   f", {self.random.randrange(3)}).0")),
+            ]
+            for name in self.variables(env, "M"):
+                options.append((1, lambda name=name: Node(
+                    "O", f"map.get({name}, ", self.string(env, deeper), ")")))
+        options.append((0.3, lambda: Node("O", "no()")))
+        return self.choose(options)
+
+    def user(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("U", env, depth)
+        if depth < 2:
+            deeper = depth + 1
+            options += [
+                (1, lambda: Node("U", "swap(", self.user(env, deeper), ", ",
+                                 self.string(env, deeper), ")")),
+                (1, lambda: Node("U", "User { name: ", self.string(env, deeper), ", tags: ",
+                                 self.vector(env, deeper), ", best: ",
+                                 self.option(env, deeper), " }")),
+                (0.5, lambda: Node("U", "first_or(", self.users(env, deeper), ", ",
+                                   self.user(env, deeper), ")")),
+            ]
+        options.append((0.6, lambda: Node("U", f"mk({self.random.randrange(9)})")))
+        return self.choose(options)
+
+    def shape(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("E", env, depth)
+        if depth < 2:
+            deeper = depth + 1
+            options += [
+                (1, lambda: Node("E", "One(", self.string(env, deeper), ")")),
+                (1, lambda: Node("E", "Pair(", self.string(env, deeper), ", ",
+                                 self.vector(env, deeper), ")")),
+                (0.7, lambda: Node("E", "Whole(", self.user(env, deeper), ")")),
+                (0.7, lambda: Node("E", "Maybe(", self.option(env, deeper), ")")),
+            ]
+        options.append((0.3, lambda: Node("E", "Shape::Nothing")))
+        return self.choose(options)
+
+    def users(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("W", env, depth)
+        if depth < 2:
+            deeper = depth + 1
+            options += [
+                (1, lambda: Node("W", "vec.push(", self.users(env, deeper), ", ",
+                                 self.user(env, deeper), ")")),
+                (1, lambda: Node("W", "[", self.user(env, deeper), ", ",
+                                 self.user(env, deeper), "]")),
+            ]
+        options.append((0.4, lambda: Node("W", "[mk(5)]")))
+        return self.choose(options)
+
+    def pair(self, env: Env, depth: int = 0) -> Node:
+        options = self.shared("T", env, depth)
+        deeper = depth + 1
+        options.append((1.5, lambda: Node(
+            "T", "(", self.string(env, deeper), ", ", self.vector(env, deeper), ")")))
+        return self.choose(options)
+
+    def speaker(self, env: Env, depth: int = 0) -> Node:
+        """A value that becomes a `dyn Say`. It needs a place with that type."""
+        deeper = depth + 1
+        options: list[tuple[float, Make]] = [
+            (1, lambda: Node("Y", "Quiet { text: ", self.string(env, deeper), " }")),
+            (1, lambda: Node("Y", "swap(", self.user(env, deeper), ", ",
+                             self.string(env, deeper), ")")),
+        ]
+        if names := self.variables(env, "Y"):
+            options.append((2, lambda: Node("Y", self.random.choice(names))))
+        if self.prints:
+            options.append(
+                (0.7, lambda: Node("Y", "Hidden { name: ", self.string(env, deeper), " }"))
+            )
+        return self.choose(options)
+
+    def noisy(self, env: Env) -> Node:
+        """A value with a `drop` method: a new one, or one that moves here."""
+        options: list[tuple[float, Make]] = [
+            (2, lambda: Node("D", "noisy(", self.string(env, 1), ", ", self.vector(env, 1), ")")),
+            (0.3, lambda: Node("D", "second(", self.noisy(env), ", ", self.noisy(env), ")")),
+        ]
+
+        def move(place: str) -> Node:
+            self.moved.add(place)
+            return Node("D", place)
+
+        def either(name: str) -> Node:
+            test = self.condition(env, 2)
+            left, right = self.branches(lambda: move(name), lambda: self.noisy(env))
+            return Node("D", "if ", test, " { ", left, " } else { ", right, " }")
+
+        for name in self.movable(env, "D"):
+            options += [(1, lambda name=name: move(name)), (0.5, lambda name=name: either(name))]
+        for name in self.movable(env, "C"):
+            side = self.random.choice(("left", "right"))
+            options.append((1, lambda place=f"{name}.{side}": move(place)))
+        return self.choose(options)
+
+    def condition(self, env: Env, depth: int = 0) -> Node:
+        """A condition or a guard, up to three levels deep."""
+
+        def plain() -> Node:
+            test = self.random.choice(
+                ["> 0"] * 3 + [f"% 3 == {self.random.randrange(3)}", f"> {self.random.randrange(9)}"]
+            )
+            if self.chance(0.2):
+                return Node("B", f"flag({self.random.randrange(9)})")
+            return Node("B", "sl(", self.string(env, 2), f") {test}")
+
+        if depth >= 3 or self.chance(0.4 + 0.15 * depth):
+            return plain()
+        deeper = depth + 1
+        x, y = self.name("x"), self.name("y")
+        one, two = {**env, x: Var("S")}, {**env, x: Var("S"), y: Var("O")}
+        again = lambda inner=env: self.condition(inner, deeper)
+        options: list[tuple[float, Make]] = [
+            (1, lambda: Node("B", "match ", self.option(env, 1), f" {{ Some({x}) if ", again(one),
+                             " => ", again(one), ", _ => ", again(), " }")),
+            (1, lambda: Node("B", "match ", self.option(env, 1), f" {{ Some({x}) if ", again(one),
+                             f" => true, Some({y}) => sl({y}) % 2 == 0, None => ", again(), " }")),
+            (1, lambda: Node("B", "match (", self.string(env, 1), ", ", self.option(env, 1),
+                             f") {{ ({x}, {y}) if ", again(two), " => ", again(two), ", _ => ",
+                             again(), " }")),
+            (0.6, lambda: Node("B", "match ", again(), " { true if ", again(), " => ", again(),
+                               ", true => false, false => ", again(), " }")),
+            (0.6, lambda: Node("B", "if ", again(), " { ", again(), " } else { ", again(), " }")),
+            (0.8, lambda: Node("B", "if ", again(), f" {{ let {x} = ", self.string(env, 1), "; ",
+                               again(one), " } else { false }")),
+            (0.8, lambda: Node("B", "test(", self.string(env, 1), ", ", again(), ", ",
+                               self.string(env, 1), ")")),
+        ]
+
+        def with_change() -> Node:
+            change = self.change(env)
+            if not change:
+                return plain()
+            block = Node("block", change)
+            return Node("B", "if ", again(), " {", block, again(), " } else { ", again(), " }")
+
+        options.append((1.5, with_change))
+        return self.choose(options)
+
+    # Statements
+
+    def change(self, env: Env) -> Node | None:
+        """An assignment to a local or to a part of one."""
+        names = self.variables(env, "SVOUEWT", mutable=True)
+        if not names:
+            return None
+        name = self.random.choice(names)
+        kind = env[name].type
+        deep = self.random.choice((0, 1, 1, 2))
+        options: list[tuple[float, Make]] = [
+            (1, lambda: Node("stmt", f"{name} = ", self.expr(kind, env, deep), ";"))
+        ]
+        if kind == "U":
+            options += self.user_changes(name, env, deep)
+        if kind == "V":
+            options.append((1, lambda: Node(
+                "stmt", f"if {name}.len > 0 {{ {name}[0] = ", self.string(env, deep),
+                "; } else { () };")))
+        if kind == "W":
+            parts = self.random.choice((("name", "S"), ("tags", "V"), ("best", "O")))
+            options.append((1.5, lambda: Node(
+                "stmt", f"if {name}.len > 0 {{ {name}[0].{parts[0]} = ",
+                self.expr(parts[1], env, deep), "; } else { () };")))
+        return self.choose(options)
+
+    def user_changes(self, name: str, env: Env, depth: int) -> list[tuple[float, Make]]:
+        return [
+            (1, lambda: Node("stmt", f"{name}.name = ", self.string(env, depth), ";")),
+            (1, lambda: Node("stmt", f"{name}.tags = ", self.vector(env, depth), ";")),
+            (1, lambda: Node("stmt", f"{name}.best = ", self.option(env, depth), ";")),
+            (1, lambda: Node("stmt", f"{name}.rename(", self.string(env, depth), ");")),
+            (1, lambda: Node("stmt", f"{name}.tag(", self.string(env, depth), ");")),
+        ]
+
+    def note(self, value: Node) -> Node:
+        """Looks at a string: prints it, or adds it to the log of a function that
+        cannot print."""
+        if self.prints:
+            return Node("stmt", "println_str(", value, ");")
+        return Node("stmt", "log = both(log, ", value, ");")
+
+    def look_at(self, env: Env) -> Node | None:
+        names = self.variables(env, "".join(SHOW))
+        if not names:
+            return None
+        name = self.random.choice(names)
+        kind = env[name].type
+        return self.note(Node("S", f"{SHOW[kind]}(", Node(kind, name), ")"))
+
+    def turn(self) -> list[Node]:
+        """The start of a loop body: ends the loop when the budget is used up."""
+        return [
+            Node("code", "turns += 1;"),
+            Node("code", f"if turns > {TURNS} {{ break; }} else {{ () }};"),
+        ]
+
+    def body(self, env: Env, depth: int, before: list[Node] | None = None) -> Node:
+        return Node("block", *(before or []), *self.block(env, depth).parts)
+
+    def loop_body(self, env: Env, depth: int, before: list[Node] | None = None) -> Node:
+        """A block that can run more than once, so nothing from outside moves in
+        it."""
+        self.loops += 1
+        moved = set(self.moved)
+        block = self.body(env, depth, self.turn() + (before or []))
+        self.moved = moved
+        self.loops -= 1
+        return block
+
+    def block(self, env: Env, depth: int) -> Node:
+        env = dict(env)
+        statements: list[Node] = []
+        for _ in range(self.random.randrange(*((5, 11) if depth == 0 else (2, 5)))):
+            statements += self.statement(env, depth)
+        for _ in range(2):
+            if last := self.look_at(env):
+                statements.append(last)
+        return Node("block", *statements)
+
+    def statement(self, env: Env, depth: int) -> list[Node]:
+        """One statement, or a few that belong together. Adds what it declares to
+        `env`."""
+        options: list[tuple[float, Callable[[], list[Node]]]] = [
+            (5, lambda: self.let(env)),
+            (4, lambda: [found] if (found := self.change(env)) else []),
+            (1.5, lambda: self.closure(env)),
+            (0.8, lambda: self.let_pattern(env)),
+            (0.3 if depth == 0 else 0.8, lambda: self.leave(env)),
+            (1, lambda: [self.note(self.string(env))]),
+        ]
+        if self.prints:
+            options += [
+                (2.5, lambda: self.one_owner(env, depth)),
+                (0.8, lambda: self.speak(env)),
+                (0.6, lambda: self.try_check(env)),
+            ]
+        if depth < 3:
+            options += [
+                (2.5, lambda: self.loop(env, depth)),
+                (1, lambda: self.when(env, depth)),
+                (2, lambda: self.match(env, depth)),
+                (2.5, lambda: self.match_and_change(env, depth)),
+            ]
+        makers = [make for _, make in options]
+        return self.random.choices(makers, [weight for weight, _ in options])[0]()
+
+    def let(self, env: Env) -> list[Node]:
+        kind = self.random.choice("SSSVVOUUEWT")
+        value = self.expr(kind, env)
+        name, mutable = self.name("v"), self.chance(0.5)
+        env[name] = Var(kind, mutable, self.loops)
+        return [Node("stmt", f"let {'mut ' * mutable}{name}: {TYPES[kind]} = ", value, ";")]
+
+    def let_pattern(self, env: Env) -> list[Node]:
+        a, b = self.name("a"), self.name("b")
+        form = self.random.randrange(3)
+        if form == 0:
+            value = self.pair(env)
+            env |= {a: Var("S"), b: Var("V")}
+            return [Node("stmt", f"let ({a}, {b}) = ", value, ";")]
+        if form == 1:
+            value = self.user(env)
+            env |= {a: Var("V"), b: Var("O")}
+            return [Node("stmt", f"let User {{ tags: {a}, best: {b}, .. }} = ", value, ";")]
+        value, other = self.option(env), self.result(env)
+        env[a] = Var("S")
+        return [Node("stmt", f"let Some({a}) = ", value, " else { return ", other, "; };")]
+
+    def closure(self, env: Env) -> list[Node]:
+        name = self.name("f")
+        if self.chance(0.2):
+            value = Node("F", "joiner(", self.string(env, 1), ", ", self.vector(env, 1), ")")
+        else:
+            inner = self.frozen(env)
+            inner["z"] = Var("S")
+            printing, self.prints = self.prints, False
+            body = self.string(inner)
+            self.prints = printing
+            value = Node("F", "|z: String| -> String { ", body, " }")
+        env[name] = Var("F")
+        statements = [Node("stmt", f"let {name} = ", value, ";")]
+        if self.chance(0.6):
+            form = self.random.choice((f"{name}(", f"call({name}, "))
+            statements.append(self.note(Node("S", form, self.string(env, 1), ")")))
+        return statements
+
+    def result(self, env: Env) -> Node:
+        """The value of an early return of this function."""
+        if self.prints:
+            return Node("code", self.random.choice(("Ok(", "Err(")), self.string(env, 1), ")")
+        return self.expr(self.result_kind, env, 1)
+
+    def leave(self, env: Env) -> list[Node]:
+        exits = ["return"] + ["break", "continue"] * (self.loops > 0)
+        kind = self.random.choice(exits)
+        parts: list[Node | str] = [kind]
+        test = self.condition(env, 2)
+        if kind == "return":
+            parts += [" ", self.result(env)]
+        return [Node("stmt", "if ", test, " { ", *parts, "; } else { () };")]
+
+    def try_check(self, env: Env) -> list[Node]:
+        value, name = self.string(env), self.name("t")
+        env[name] = Var("S")
+        return [Node("stmt", f"let {name} = check(", value, ")?;")]
+
+    def speak(self, env: Env) -> list[Node]:
+        name, mutable = self.name("d"), self.chance(0.5)
+        statements = [Node("stmt", f"let {'mut ' * mutable}{name}: dyn Say = ",
+                           self.speaker(env), ";")]
+        env[name] = Var("Y", mutable, self.loops)
+        statements.append(self.note(Node("S", f"{name}.say(", self.string(env, 1), ")")))
+        if mutable and self.chance(0.5):
+            statements.append(Node("stmt", f"{name} = ", self.speaker(env), ";"))
+        return statements
+
+    def one_owner(self, env: Env, depth: int) -> list[Node]:
+        """Something with a value that has one owner."""
+        form = self.random.randrange(9)
+        name = self.name("n")
+        if form <= 1:
+            mutable = self.chance(0.5)
+            value = self.noisy(env)
+            env[name] = Var("D", mutable, self.loops)
+            return [Node("stmt", f"let {'mut ' * mutable}{name} = ", value, ";")]
+        if form == 2:
+            left, right = self.noisy(env), self.noisy(env)
+            value = [f"let {name} = Crate {{ left: ", left, ", right: ", right, ", label: "]
+            statement = Node("stmt", *value, self.string(env, 1), " };")
+            env[name] = Var("C", False, self.loops)
+            return [statement]
+        if form == 3:
+            env[name] = Var("M", False, self.loops)
+            return [
+                Node("stmt", f"let {name}: Map[String, String] = map.new_map();"),
+                Node("stmt", f"map.insert({name}, ", self.string(env, 1), ", ",
+                     self.string(env, 1), ");"),
+            ]
+        if form == 4 and (names := self.movable(env, "M")):
+            moved = self.random.choice(names)
+            statement = self.note(Node("S", f"stash({moved})"))
+            self.moved.add(moved)
+            return [statement]
+        names = [n for n, v in env.items() if v.type == "D" and v.mutable]
+        names = [n for n in names if n not in self.matched]
+        if form == 5 and names:
+            # A new value, also for a variable whose old one moved.
+            target = self.random.choice(names)
+            value = Node("D", "noisy(", self.string(env, 1), ", ", self.vector(env, 1), ")")
+            if env[target].loops == self.loops:
+                self.moved.discard(target)
+            return [Node("stmt", f"{target} = ", value, ";")]
+        if form == 6 and (names := self.movable(env, "D")):
+            # The value moves into the closure.
+            moved = self.random.choice(names)
+            closure = Node("F", "|z: String| -> String { both(z, ", f"{moved}.name", ") }")
+            self.moved.add(moved)
+            env[name] = Var("F", False, self.loops)
+            return [
+                Node("stmt", f"let {name} = ", closure, ";"),
+                self.note(Node("S", f"{name}(", self.string(env, 1), ")")),
+            ]
+        if form == 7 and depth < 3:
+            before, matched = set(self.moved), self.matched
+            value = self.noisy(env)
+            self.matched = matched | {place.split(".")[0] for place in self.moved - before}
+            inner = {**env, name: Var("D", False, self.loops)}
+            some, none = self.branches(
+                lambda: self.block(inner, depth + 1), lambda: self.block(env, depth + 1)
+            )
+            self.matched = matched
+            return [
+                Node("stmt", "match wrap(", value, f", {self.random.randrange(4)}) {{ ",
+                     f"Some({name}) => {{", some, "}, None => {", none, "} };"),
+            ]
+        if form == 8 and depth < 3:
+            left, right = self.noisy(env), self.noisy(env)
+            inner = {**env, name: Var("D", False, self.loops + 1)}
+            block = self.loop_body(inner, depth + 1)
+            return [Node("stmt", f"for {name} in [", left, ", ", right, "] {", block, "};")]
+        return [self.note(Node("S", "eat(", self.noisy(env), ")"))]
+
+    def loop(self, env: Env, depth: int) -> list[Node]:
+        name = self.name("i")
+        form = self.random.randrange(8)
+        if form == 0:
+            block = self.loop_body(env, depth + 1)
+            return [Node("stmt", f"for {name} in 0..{self.random.randrange(1, 4)} {{", block, "};")]
+        if form == 1:
+            index = self.name("k")
+            source = self.variables(env, "V")
+            if source:
+                vector = self.random.choice(source)
+                step = [Node("code", f"{index} += 1;")]
+                block = self.loop_body({**env, name: Var("S")}, depth + 1, step)
+                return [
+                    Node("code", f"let mut {index} = 0;"),
+                    Node("stmt", f"while let Some({name}) = vec.get({vector}, {index}) {{",
+                         block, "};"),
+                ]
+        if form <= 3:
+            value = self.users(env)
+            block = self.loop_body({**env, name: Var("U")}, depth + 1)
+            return [Node("stmt", f"for {name} in ", value, " {", block, "};")]
+        value = self.vector(env)
+        block = self.loop_body({**env, name: Var("S")}, depth + 1)
+        return [Node("stmt", f"for {name} in ", value, " {", block, "};")]
+
+    def when(self, env: Env, depth: int) -> list[Node]:
+        test = self.condition(env)
+        left, right = self.branches(
+            lambda: self.block(env, depth + 1), lambda: self.block(env, depth + 1)
+        )
+        return [Node("stmt", "if ", test, " {", left, "} else {", right, "};")]
+
+    def match(self, env: Env, depth: int) -> list[Node]:
+        x, y = self.name("x"), self.name("y")
+        inner = lambda **names: {**env, **{n: Var(t) for n, t in names.items()}}
+        block = lambda env: lambda: self.block(env, depth + 1)
+        if self.chance(0.5):
+            head = self.option(env)
+            guard = self.condition(inner(**{x: "S"}))
+            first, second, third = self.branches(
+                block(inner(**{x: "S"})), block(inner(**{y: "S"})), block(env)
+            )
+            return [
+                Node("stmt", "match ", head, f" {{ Some({x}) if ", guard, " => {", first,
+                     f"}}, Some({y}) => {{", second, "}, None => {", third, "} };"),
+            ]
+        head = self.shape(env)
+        two = inner(**{x: "S", y: "V"})
+        guard = self.condition(two)
+        first, second, third, fourth = self.branches(
+            block(two), block(inner(**{x: "U"})), block(inner(**{x: "S"})), block(env)
+        )
+        return [
+            Node("stmt", "match ", head, f" {{ Pair({x}, {y}) if ", guard, " => {", first,
+                 f"}}, Whole({x}) => {{", second, f"}}, One({x}) => {{", third, "}, _ => {",
+                 fourth, "} };"),
+        ]
+
+    def match_and_change(self, env: Env, depth: int) -> list[Node]:
+        """A `match` whose guard and arms change the value that their names come
+        from."""
+        names = self.variables(env, "OU", mutable=True)
+        if not names:
+            return []
+        name = self.random.choice(names)
+        kind = env[name].type
+        place = name if kind == "O" else f"{name}.best"
+        x, y = self.name("x"), self.name("y")
+
+        def change() -> Node:
+            return self.choose([
+                (1, lambda: Node("stmt", f"{name} = ", self.expr(kind, env), ";")),
+                (1, lambda: Node("stmt", f"{place} = no();")),
+                (1, lambda: Node("stmt", f"{place} = ", self.option(env), ";")),
+            ])
+
+        statements = []
+        if self.chance(0.7):
+            statements.append(Node("stmt", f"{place} = Some(", self.string(env, 1), ");"))
+        head: list[Node | str] = [f"match {place} {{ Some({x}) if "]
+        inner = {**env, x: Var("S")}
+        is_pair = self.chance(0.3)
+        if is_pair:
+            head = ["match (", self.string(env, 1), f", {place}) {{ ({x}, {y}) if "]
+            inner[y] = Var("O")
+        guard = self.condition(inner)
+        if self.chance(0.4):
+            guard = Node("B", "if ", guard, " {", Node("block", change()),
+                         self.condition(inner, 1), " } else { ", self.condition(inner, 1), " }")
+
+        def first() -> Node:
+            look = [self.note(Node("S", x)), self.note(Node("S", x))]
+            return Node(
+                "block", change(), look[0], *self.block(inner, depth + 1).parts, look[1]
+            )
+
+        def second() -> Node:
+            if is_pair:
+                return Node("block", change())
+            return Node("block", change(), self.note(Node("S", y)))
+
+        some, other = self.branches(first, second)
+        tail: list[Node | str] = ["}, _ => {", other, "} };"]
+        if not is_pair:
+            nothing = Node("block", self.note(Node("S", '"none"')))
+            tail = [f"}}, Some({y}) => {{", other, "}, None => {", nothing, "} };"]
+        statements.append(Node("stmt", *head, guard, " => {", some, *tail))
+        return statements
+
+    # Functions
+
+    def helper(self, index: int) -> Node:
+        """A function that only computes a value."""
+        params = "".join(self.random.choices("SVOUEWT", k=self.random.randrange(1, 4)))
+        self.result_kind = self.random.choice("SSVOUE")
+        name = f"h{self.seed}_{index}"
+        env: Env = {f"p{number}": Var(kind) for number, kind in enumerate(params)}
+        listed = ", ".join(f"p{number}: {TYPES[kind]}" for number, kind in enumerate(params))
+        env["log"] = Var("S", True)
+        self.moved, self.prints = set(), False
+        block = self.block(env, 1 if self.chance(0.5) else 2)
+        value = self.expr(self.result_kind, env)
+        node = Node(
+            "function", f"fn {name}({listed}) -> {TYPES[self.result_kind]} {{\n",
+            'let mut log = "log";\nlet mut turns = 0;', block, value, "\n}\n",
+        )
+        self.helpers.append((name, params, self.result_kind))
+        return node
+
+    def case(self) -> list[Node]:
+        nodes = [self.helper(index) for index in range(self.random.randrange(1, 3))]
+        name = f"g{self.seed}"
+        env = {"p": Var("S"), "u": Var("U"), "w": Var("V"), "e": Var("E"), "log": Var("S", True)}
+        self.moved, self.prints = set(), True
+        block = self.block(env, 0)
+        nodes.append(Node(
+            "function",
+            f"fn {name}(p: String, u: User, w: Vec[String], e: Shape) -> Result[String, String]",
+            ' effects { io } capabilities { io } {\nlet mut log = "log";\nlet mut turns = 0;',
+            block, "Ok(log)\n}\n",
+        ))
+        nodes.append(Node(
+            "function", f"fn run{self.seed}() -> () effects {{ io }} capabilities {{ io }} {{\n",
+            f'let u = mk({self.seed % 7}); let w = [f"w{{1}}", f"xx{{2}}", "lit"]; let e = Pair(',
+            'f"p{3}", w);',
+            Node(
+                "block",
+                Node("stmt", f'show({name}(f"p{{4}}", u, w, e));'),
+                Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
+                Node("stmt", f'show({name}("q", mk(3), [f"z{{5}}"], One(f"o{{6}}")));'),
+            ),
+            "}\n",
+        ))
+        return nodes
+
+
+@dataclass
+class Case:
+    seed: int
+    functions: list[Node]
+
+    def text(self) -> str:
+        return "\n".join(node.text() for node in self.functions)
+
+
+def make_case(seed: int) -> Case:
+    return Case(seed, Generator(seed).case())
+
+
+# The line that a program prints before each case.
+MARKER = "=== case "
+
+
+def program(cases: list[Case], prelude: str = PRELUDE) -> str:
+    """The source of a program that runs `cases` one after the other."""
+    calls = "".join(f'println_str("{MARKER}{case.seed}"); run{case.seed}();\n' for case in cases)
+    main = f"fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{calls}0\n}}\n"
+    return "\n".join([prelude, *(case.text() for case in cases), main])
+
+
+def reductions(node: Node) -> Iterator[Node]:
+    """Smaller versions of `node`, the ones that remove most first. Some of them
+    are no valid programs."""
+    if node.kind == "block":
+        size = len(node.parts)
+        while size:
+            for start in range(0, len(node.parts), size):
+                yield Node("block", *node.parts[:start], *node.parts[start + size :])
+            size //= 2
+        for index, part in enumerate(node.parts):
+            # Puts the content of a statement in its place.
+            for inner in part.parts if isinstance(part, Node) else ():
+                if isinstance(inner, Node) and inner.kind == "block":
+                    yield node.replace(index, *inner.parts)
+    if smallest := SMALLEST.get(node.kind):
+        if node.parts != [smallest]:
+            yield Node(node.kind, smallest)
+        yield from inner_values(node, node.kind)
+    for index, part in enumerate(node.parts):
+        if isinstance(part, Node):
+            for smaller in reductions(part):
+                yield node.replace(index, smaller)
+
+
+def inner_values(node: Node, kind: str) -> Iterator[Node]:
+    """The expressions of type `kind` inside of `node`."""
+    for part in node.parts:
+        if isinstance(part, Node):
+            if part.kind == kind:
+                yield part
+            else:
+                yield from inner_values(part, kind)
+
+
+def indented(source: str) -> str:
+    """`source` with one indent for each open brace."""
+    lines, level = [], 0
+    for line in source.splitlines():
+        line = line.strip()
+        closing = len(line) - len(line.lstrip("}"))
+        lines.append("    " * max(level - closing, 0) + line if line else "")
+        level += line.count("{") - line.count("}")
+    return "\n".join(lines) + "\n"

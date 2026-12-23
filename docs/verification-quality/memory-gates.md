@@ -1,0 +1,76 @@
+# Memory Gates (MEM-T14)
+
+The compiler decides where a value is freed, which names only borrow it, and which use takes it over. A mistake there is a use after free in a program that is correct. These gates look for such mistakes, and for data races in the runtime.
+
+## What each gate finds
+
+| Gate | Programs | Finds | Does not find |
+|---|---|---|---|
+| `make examples-leak-check` | every example, three builds | leaks, open handles, double releases; output that differs between the builds | a wrong read that does not change the output |
+| `make examples-asan-check` | every example, `--asan` | each read and write of a released block, also when the output is right; accesses outside of a block | leaks; a wrong value in memory that is still valid |
+| `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
+| `make memory-fuzz` | 200 random programs with fixed seeds, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
+| `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
+| `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
+
+The first four are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
+
+**Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
+
+## The reference build
+
+`aic run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
+
+- `examples-leak-check` and `memory-fuzz` compare the output of a program with that of its reference build. The output has the order in which `drop` methods run.
+- This comparison is the most important check. A borrow that ends too late can read memory that is valid but has another value. Then `--check-leaks` and `--asan` report nothing.
+- Two differences are allowed. A `dyn` value can hide a type with a `drop` method. Its names can borrow or share it, so `drop` can run earlier or later. The random programs mark these lines with `~`, and the gate compares them without their order. The other one is the capacity of a vector: `vec.take_at` and `vec.pop` give room back only when the vector has one owner. A program that prints a capacity is in `SHOWS_COUNTS` in `scripts/ci/leak-gate.py`.
+- `Ownership::count_every_copy` (`src/ownership.rs`) is the switch. When you add a result of the analysis that saves a count, turn it off there too.
+
+## Random programs
+
+`scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
+
+A failure prints the seed, the command that repeats it, and a reduced program:
+
+```text
+memory-fuzz: FAILED output: --check-leaks prints '<null>' instead of 'c0/1/lit5'
+seed 3085; repeat it with:
+    python3 scripts/ci/memory-fuzz.py --first-seed 3085 --count 1
+reduced program (output):
+...
+```
+
+1. Run the printed command. Add `--reduce-seconds 600` for a smaller program.
+2. Save the reduced program and run it with `aic run FILE --check-leaks`, once with and once without `--count-every-copy`.
+3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
+4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
+
+Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--minutes`, `--output DIR` (save failing programs), `--aic PATH` (another compiler, for example an older one with `AIC_STD_ROOT` set to its `std`).
+
+**When the language gets a new form** that moves, shares or borrows a value, add it to `Generator` in `memory_programs.py`. Such a change gives every seed another program, so check the errors in the table below again and choose another `FIRST_SEED` when one is no longer found.
+
+**What the gate can prove.** These errors were put into the compiler on purpose, one at a time. The table says how many of the four programs of `make memory-fuzz` (50 cases each) failed then:
+
+| Error | Failed programs |
+|---|---|
+| A `match` reads the parts of its value from the place that a guard has changed | 3 |
+| A value on the stack keeps the borrow of an earlier value with the same register | 1 |
+| A name still borrows after its source changed, in both analysis passes | 3 |
+| A loop looks only once at what its next turn reads | 4 |
+| A name still borrows after its source changed, only in `src/ownership/data.rs` | 0, and no program is wrong: `src/last_use.rs` checks each borrow again |
+
+A mistake that needs a rare combination can pass the 200 cases. The first long run, with 26,500 cases, found nine programs with a wrong borrow and one for which the compiler never ended. All other tests had passed.
+
+## Sanitizers
+
+Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
+
+- For a report, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
+- On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.
+- `make test-tsan` ignores threads that nobody joined (`report_thread_leaks=0`): a task that is cancelled and then forgotten is not a race.
+
+## Cost
+
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The nightly workflow splits them into four parts.
+
+All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

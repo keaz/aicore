@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Memory fuzz gate: random programs that move, share, borrow and change values.
+
+Each program runs three times:
+
+- `--count-every-copy --check-leaks`: the reference. It borrows nothing and
+  hands nothing over at a last use, so no mistake of the analysis can reach it.
+- `--check-leaks`: the program as users get it. Its output, with the order of
+  the `drop` methods, must be the same.
+- `--asan`: the same program with AddressSanitizer, which sees each use of a
+  released block, also when the output is right.
+
+`memory_programs.py` makes the programs. Every case in them depends only on its
+seed. For a failure the gate prints the seed, the command that repeats it, and
+a reduced program that still fails.
+
+    memory-fuzz.py                               the cases of `make ci`
+    memory-fuzz.py --first-seed 7 --count 1      one case
+    memory-fuzz.py --count 100000 --batch 100    the nightly run
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import example_programs as examples
+from memory_programs import MARKER, PRELUDE, Case, indented, make_case, program, reductions
+
+TIMEOUT_SECONDS = 120
+
+# The cases of `make ci`. Among these are cases that find the two mistakes that
+# "Keep the values of a match apart from what its guards do" corrected.
+FIRST_SEED = 3000
+COUNT = 200
+
+# The failures for which the gate looks for the one case that fails.
+MOST_SEARCHES = 10
+
+REFERENCE = ("--check-leaks", "--count-every-copy")
+CHECKED = ("--check-leaks",)
+ADDRESS = ("--asan",)
+
+RECORD = re.compile(
+    r'^.*(?:"code":"(?:memory_error|memory_leak|open_handle)_detected"|ERROR: AddressSanitizer).*$',
+    re.MULTILINE,
+)
+
+# The name of an error in such a line, or in a message of the compiler.
+NAME = re.compile(r'error\[E\d+\]|"kind":"\w+"|"code":"\w+"|AICore panic|AddressSanitizer: [\w-]+')
+
+# The value of a `dyn` type can hide a `drop` method. A name for such a value
+# borrows it or shares it, so `drop` can run earlier or later. The programs
+# print these lines with a `~`, and only the set of them has to be the same.
+UNORDERED = "~"
+
+
+@dataclass(frozen=True)
+class Problem:
+    kind: str
+    detail: str
+    seed: int | None = None
+
+    def signature(self) -> tuple[str, str]:
+        """What stays the same when the program gets smaller."""
+        name = NAME.search(self.detail) if self.kind != "output" else None
+        return self.kind, name.group(0) if name else ""
+
+
+@dataclass
+class Run:
+    code: int
+    # The output of each case.
+    cases: dict[str, list[str]]
+    error: str = ""
+
+
+class Runner:
+    """Runs programs with one compiler."""
+
+    def __init__(self, aic: str, runs: list[tuple[str, ...]]):
+        self.aic = aic
+        self.runs = runs
+
+    def run(self, source: str, flags: tuple[str, ...]) -> Run:
+        with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz.") as name:
+            scratch = Path(name)
+            file = scratch / "case.aic"
+            file.write_text(source, encoding="utf-8")
+            env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}
+            try:
+                result = examples.run_aic(
+                    self.aic, "run", str(file), *flags,
+                    scratch=scratch, timeout=TIMEOUT_SECONDS, env=env,
+                )
+            except subprocess.TimeoutExpired:
+                return Run(-1, {}, f"no result after {TIMEOUT_SECONDS} s")
+        stdout = result.stdout.decode("utf-8", "replace")
+        stderr = result.stderr.decode("utf-8", "replace")
+        error = RECORD.search(stderr)
+        run = Run(result.returncode, cases_of(stdout), error.group(0) if error else "")
+        if run.code != 0 and not run.error:
+            lines = (stdout + stderr).splitlines()
+            errors = [line for line in lines if "error" in line or "panic" in line]
+            run.error = (errors or lines[-1:] or ["no output"])[0][:300]
+            run.error += f" (exit code {run.code})"
+        return run
+
+    def judge(self, cases: list[Case], prelude: str = PRELUDE) -> Problem | None:
+        """The first problem with a program of these cases."""
+        return next(self.problems(cases, prelude, ""), None)
+
+    def has(self, problem: Problem, cases: list[Case], prelude: str = PRELUDE) -> bool:
+        """Whether a program of these cases has the same kind of problem."""
+        found = self.problems(cases, prelude, problem.kind)
+        return any(other.signature() == problem.signature() for other in found)
+
+    def problems(self, cases: list[Case], prelude: str, kind: str) -> Iterator[Problem]:
+        """With a `kind`, leaves out the runs that cannot show such a problem."""
+        source = program(cases, prelude)
+        reference = None
+        if kind in ("", "reference", "output"):
+            reference = self.run(source, REFERENCE)
+            if reference.error:
+                yield Problem("reference", reference.error)
+                return
+        for flags in self.runs:
+            name = " ".join(flags)
+            if kind not in ("", "output", name):
+                continue
+            run = self.run(source, flags)
+            if run.error:
+                yield Problem(name, run.error)
+            elif reference and (problem := difference(reference, run, name)):
+                yield problem
+
+
+def cases_of(stdout: str) -> dict[str, list[str]]:
+    """The lines of each case, with the unordered ones at the end."""
+    found: dict[str, list[str]] = {}
+    for part in stdout.split(MARKER)[1:]:
+        seed, *lines = part.splitlines()
+        ordered = [line for line in lines if not line.startswith(UNORDERED)]
+        found[seed] = ordered + sorted(line for line in lines if line.startswith(UNORDERED))
+    return found
+
+
+def difference(reference: Run, run: Run, flags: str) -> Problem | None:
+    for seed, expected in reference.cases.items():
+        actual = run.cases.get(seed, [])
+        if expected == actual:
+            continue
+        lines = zip(expected + ["the end"], actual + ["the end"])
+        left, right = next((pair for pair in lines if pair[0] != pair[1]), ("the end", "more"))
+        return Problem("output", f"{flags} prints {right!r} instead of {left!r}", int(seed))
+    return None
+
+
+def find_case(runner: Runner, cases: list[Case], problem: Problem) -> Case | None:
+    """The case in a failing program that fails alone too."""
+    if problem.seed is not None:
+        case = next(case for case in cases if case.seed == problem.seed)
+        if runner.has(problem, [case]):
+            return case
+    while len(cases) > 1:
+        half = len(cases) // 2
+        parts = [cases[:half], cases[half:]]
+        cases = next((part for part in parts if runner.has(problem, part)), [])
+    return cases[0] if cases else None
+
+
+def reduce(
+    runner: Runner, case: Case, problem: Problem, jobs: int, seconds: float
+) -> tuple[Case, str]:
+    """Makes a failing case smaller while it still has the same kind of problem.
+    Returns the prelude that it needs too."""
+    end = time.monotonic() + seconds
+    tested: set[str] = set()
+
+    def fails(candidate: tuple[Case, str]) -> bool:
+        if time.monotonic() > end:
+            return False
+        return runner.has(problem, [candidate[0]], candidate[1])
+
+    def search(best: tuple[Case, str], smaller) -> tuple[Case, str]:
+        """Takes the first smaller version that fails, until there is none."""
+        position, is_first_round = 0, True
+        while time.monotonic() < end:
+            found = None
+            fresh = []
+            for index, candidate in enumerate(smaller(best)):
+                text = candidate[0].text() + candidate[1]
+                if index >= position and text not in tested:
+                    fresh.append((index, candidate, text))
+                if len(fresh) == jobs:
+                    found = first_failing(fresh)
+                    fresh = []
+                    if found or time.monotonic() > end:
+                        break
+            found = found or (first_failing(fresh) if fresh else None)
+            if found:
+                position, best = found
+                is_first_round = False
+            elif position == 0 or is_first_round:
+                break
+            else:
+                position, is_first_round = 0, True
+        return best
+
+    def first_failing(fresh) -> tuple[int, tuple[Case, str]] | None:
+        tested.update(text for _, _, text in fresh)
+        results = list(examples.map_parallel(fails, [item[1] for item in fresh], jobs))
+        return next((item[:2] for item, failed in zip(fresh, results) if failed), None)
+
+    def smaller_case(best: tuple[Case, str]) -> Iterator[tuple[Case, str]]:
+        functions = best[0].functions
+        for index, node in enumerate(functions):
+            yield Case(case.seed, functions[:index] + functions[index + 1 :]), best[1]
+            for smaller in reductions(node):
+                yield Case(case.seed, functions[:index] + [smaller] + functions[index + 1 :]), best[1]
+
+    def smaller_prelude(best: tuple[Case, str]) -> Iterator[tuple[Case, str]]:
+        items = best[1].split("\n\n")
+        size = len(items)
+        while size:
+            for start in range(1, len(items), size):
+                yield best[0], "\n\n".join(items[:start] + items[start + size :])
+            size //= 2
+
+    return search(search((case, PRELUDE), smaller_case), smaller_prelude)
+
+
+def explain(runner: Runner, cases: list[Case], problem: Problem, options, number: int) -> str:
+    """The report of a failure: seed, command, and the reduced program."""
+    # With many failures, look only into the first ones.
+    case = find_case(runner, cases, problem) if number < MOST_SEARCHES else None
+    seeds = [case.seed] if case else [cases[0].seed, len(cases)]
+    count = 1 if case else len(cases)
+    lines = [
+        f"FAILED {problem.kind}: {problem.detail}",
+        f"seed {seeds[0]}; repeat it with:",
+        f"    python3 scripts/ci/memory-fuzz.py --first-seed {seeds[0]} --count {count}"
+        + (f" --batch {count}" if count > 1 else ""),
+    ]
+    prelude = PRELUDE
+    if case and number < options.reduce:
+        case, prelude = reduce(runner, case, problem, options.jobs, options.reduce_seconds)
+        lines.append(f"reduced program ({problem.kind}):")
+        lines.append(indented(program([case], prelude)))
+    if options.output:
+        options.output.mkdir(parents=True, exist_ok=True)
+        file = options.output / f"seed-{seeds[0]}.aic"
+        file.write_text(indented(program([case] if case else cases, prelude)), encoding="utf-8")
+        lines.append(f"saved as {file}")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--first-seed", type=int, default=FIRST_SEED)
+    parser.add_argument("--count", type=int, default=COUNT, help="number of cases")
+    parser.add_argument("--batch", type=int, default=50, help="cases in one program")
+    parser.add_argument("--minutes", type=float, help="start no new program after this time")
+    parser.add_argument("--no-asan", action="store_true", help="leave the third run out")
+    parser.add_argument("--reduce", type=int, default=2, help="number of failures to reduce")
+    parser.add_argument("--reduce-seconds", type=float, default=180)
+    parser.add_argument("--output", type=Path, help="save the failing programs here")
+    examples.add_common_options(parser)
+    options = parser.parse_args()
+
+    runner = Runner(examples.compiler(options), [CHECKED] if options.no_asan else [CHECKED, ADDRESS])
+    started = time.monotonic()
+    end = started + options.minutes * 60 if options.minutes else float("inf")
+    last = options.first_seed + options.count
+    failures: list[tuple[list[Case], Problem]] = []
+    done = 0
+
+    def run_batch(first: int) -> tuple[int, list[Case], Problem | None]:
+        if time.monotonic() > end:
+            return 0, [], None
+        cases = [make_case(seed) for seed in range(first, min(first + options.batch, last))]
+        return len(cases), cases, runner.judge(cases)
+
+    firsts = range(options.first_seed, last, options.batch)
+    for count, cases, problem in examples.map_parallel(run_batch, firsts, options.jobs):
+        done += count
+        if problem:
+            failures.append((cases, problem))
+    seconds = time.monotonic() - started
+    print(
+        f"memory-fuzz: {done} cases from seed {options.first_seed} in {seconds:.0f} s: "
+        f"{len(failures)} of {-(-done // options.batch)} programs failed"
+    )
+    for number, (cases, problem) in enumerate(failures):
+        print(f"memory-fuzz: {explain(runner, cases, problem, options, number)}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
