@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use crate::ast::{
     decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DEREF_FIELD,
@@ -475,6 +476,8 @@ struct Checker<'a> {
     mangled_keys: BTreeMap<String, String>,
     enforce_import_visibility: bool,
     type_aliases: BTreeMap<String, AliasDef>,
+    /// Answers of `normalize_type`, which only depend on the aliases.
+    normalized_types: RefCell<HashMap<String, String>>,
     // Generic parameters of the declaration being checked (function, struct,
     // enum, trait, alias). Names in this set are valid type references.
     type_params_in_scope: BTreeSet<String>,
@@ -1301,6 +1304,7 @@ impl<'a> Checker<'a> {
             mangled_keys: BTreeMap::new(),
             enforce_import_visibility: false,
             type_aliases,
+            normalized_types: RefCell::default(),
             type_params_in_scope: BTreeSet::new(),
             type_param_bounds_in_scope: BTreeMap::new(),
             has_bounded_type_decls: resolution
@@ -16152,7 +16156,13 @@ impl<'a> Checker<'a> {
     }
 
     fn normalize_type(&self, ty: &str) -> String {
-        self.expand_aliases(ty, &mut BTreeSet::new())
+        if let Some(known) = self.normalized_types.borrow().get(ty) {
+            return known.clone();
+        }
+        let normalized = self.expand_aliases(ty, &mut BTreeSet::new());
+        let mut known = self.normalized_types.borrow_mut();
+        known.insert(ty.to_string(), normalized.clone());
+        normalized
     }
 
     fn expand_aliases(&self, ty: &str, visiting: &mut BTreeSet<String>) -> String {
