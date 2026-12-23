@@ -345,15 +345,21 @@ All items can run in parallel.
 
 ## Wave 3: Memory
 
-Design: ADR 0001 (hybrid reference counting with copy-on-write, last-use transfer, and single-owner resource handles).
+Design: [ADR 0002](../adr/0002-ownership-memory-model.md) (accepted 2026-12-23: one owner for each value, inferred borrowing, counted shares for ordinary data). It builds on 3.1 and 3.2, which follow ADR 0001 (hybrid reference counting with copy-on-write, last-use transfer, and single-owner resource handles).
 
 | # | Item | Issue | Size | Needs |
 |---|---|---|---|---|
 | 3.1 | Free String, Vec, closure, struct and enum memory; leak gate | [#470] | L | Wave 0 |
 | 3.2 | Moves, last-use transfer, moves of resource handles | [#471] | L | Wave 0 |
-| 3.3 | `Box[T]` and recursive types | [#473] | L | 3.1 |
-| 3.4 | Dereference, `RefMut` write-through, flow-sensitive borrows | [#472] | L | 3.2 |
-| 3.5 | Panic recovery boundary and drop on panic | [#474] | M | 3.1 |
+| 3.6 | Ownership summaries for all data, share report | MEM-T7, needs issue | M | 3.2 |
+| 3.7 | Types with `Drop` have one owner | MEM-T8, needs issue | M | 3.6 |
+| 3.8 | Borrowed parameters in generated code | MEM-T9, needs issue | L | 3.6, 3.7 |
+| 3.9 | Borrowing locals, patterns, loops and closures | MEM-T10, needs issue | L | 3.8 |
+| 3.3 | `Box[T]` and recursive types | [#473] | L | 3.8 |
+| 3.4 | Dereference, `RefMut` write-through, flow-sensitive borrows | [#472] | L | 3.8 |
+| 3.5 | Panic recovery boundary and drop on panic | [#474] | M | 3.7, 3.9 |
+| 3.10 | Show parameter modes, `#[no_share]` | MEM-T11, needs issue | S | 3.6 |
+| 3.11 | Optional: reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, needs issue | M | 3.9, 3.3 |
 
 Notes:
 
@@ -363,7 +369,7 @@ Notes:
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
-3.1 and 3.2 can run in parallel. After 3.2, [ADR 0002](../adr/0002-ownership-memory-model.md) (proposed) moves the memory model to one owner for each value with inferred borrowing. The [ownership implementation plan](ownership-implementation-plan.md) adds items 3.6 to 3.11, and gives the order for them and for 3.3, 3.4 and 3.5: do not start those three before it says so. Wave 4 items that do not need memory work can run alongside.
+Work through the table from top to bottom. The [ownership implementation plan](ownership-implementation-plan.md) has the scope, tests and acceptance criteria of 3.6 to 3.11, and what changes for 3.3, 3.4, 3.5 and 4.9. 3.10 can run in parallel with 3.8 or later. Wave 4 items that do not need memory work can run alongside.
 
 ### Wave 3 progress
 
@@ -371,7 +377,7 @@ Notes:
 |---|---|---|
 | 3.1 | [#470] | Done locally (not pushed); `99fccc2` and `cbe6af5` on branch `claude/mem-t2-heap-release-a93e2d`; see the note below. |
 | 3.2 | [#471] | Done locally (not pushed); `bd241e5` to `1531bce` on branch `claude/mem-t3-moves-last-use-6dd6bd`; see the note below. |
-| 3.6 | MEM-T7, no issue yet | Started before the ownership model is accepted, because it changes no program and no generated code. |
+| 3.6 | MEM-T7, no issue yet | Started. It changes no program and no generated code. |
 
 - **3.1** Heap memory is freed. `String`, `Bytes`, `Vec` buffers, closure environments, `dyn` boxes, and everything that contains them follow ADR 0001: a copy adds a reference, a change copies storage that another value still uses, and the last copy frees it. This covers locals, parameters, temporaries, expression statements, `let _`, overwritten bindings and fields, the parts that a destructuring `let` skips, `for` items, captures, collection elements, values stored in `Map`, `Set`, channels, mutexes, `RwLock`, `Arc` and thread-locals, async frames, and every early exit. A workload of 1,000,000 passes over strings and vectors peaks at the same heap size as one of 1,000 passes (about 1.5 KB). `Drop` of a type without handles runs once, for the last copy; types with handles keep the single-owner rule. `make examples-leak-check` (new, part of `make ci`, about 30 s) runs every example with leak, double-release and use-after-free detection.
   - *Defects fixed on the way:* `let k = { let z = f(); z };` dropped the value twice; an `async fn` dropped its locals twice and could close a map it still used; reassigning a `let mut` local or field did not drop the old value; `Mutex[Map[..]]` lost its map after `guard_set` and `unlock_guard`; `let` slots in a loop took new stack space on every pass; `let _ = g();` with a closure or `dyn` value `g` did not clean up its result; a refused HTTP request kept its header map.
@@ -400,7 +406,7 @@ Notes:
 | 4.6 | `#[derive(...)]` | [#482] | M | 4.1 |
 | 4.7 | Generic `Map`/`Set` keys and values | [#483] | M | 4.1 |
 | 4.8 | Explicit error conversion for `?` | [#485] | S | Wave 0 |
-| 4.9 | Native concurrency payloads | [#484] | M | 3.1 |
+| 4.9 | Native concurrency payloads | [#484] | M | 3.7, 3.9 |
 
 Notes:
 
@@ -408,7 +414,7 @@ Notes:
 - **4.2** Default bodies report `E1098` today.
 - **4.4** `impl[T] Wrapper[T]` is a parse error today.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
-- **4.9** Keeps the ADR concurrency rule. The JSON copy at thread boundaries is already gone (see the 3.1 note); the fallible constructors are left.
+- **4.9** Follows the thread rules of ADR 0002, which replace the concurrency rule of ADR 0001: blocks with one owner are handed over, and `Arc[T]` shares with atomic counts. The JSON copy at thread boundaries is already gone (see the 3.1 note); the fallible constructors are left.
 
 4.1, 4.2, 4.3, 4.4 and 4.8 do not depend on Wave 3. They all touch trait resolution in `src/typecheck.rs`, so run at most two at a time.
 

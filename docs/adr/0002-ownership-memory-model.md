@@ -1,6 +1,6 @@
 # ADR 0002: Ownership with inferred borrowing and reported sharing
 
-- Status: proposed
+- Status: accepted (2026-12-23), with the three [decisions](#decisions-for-the-user) as recommended. Not implemented yet; the plan gives the steps.
 - Date: 2026-12-22
 - Applies to: the Rust reference compiler (`src/`), the C runtime (`src/codegen/runtime/`), `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0001](0001-memory-model.md), MEM-T2 ([#470]), MEM-T3 ([#471])
@@ -219,7 +219,7 @@ What Rust does better: a signature shows the mode, every cost is visible in the 
 
 ## Worked examples
 
-The examples marked as today's behavior were run with a MEM-T3 build of `aic`. The others show the proposed result and are marked as proposed.
+The examples marked as today's behavior were run with a MEM-T3 build of `aic`. The others show the planned result and are marked as planned.
 
 ### Accepted: borrowed twice, then handed over
 
@@ -245,7 +245,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-It prints `Ada (1)`, `Ada (1)`, `Ada (2)`, today and in the proposed model.
+It prints `Ada (1)`, `Ada (1)`, `Ada (2)`, today and in the new model.
 
 - `label` only reads `u`, so it borrows. The first two calls do no counting. Under ADR 0001 the first adds and removes two references, one for each heap field.
 - `tagged` keeps both fields, so it takes `u`. The call is the last use of `user`, so nothing is counted, and `push` changes the vector in place if it has room.
@@ -266,7 +266,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-It prints `6`. The first `push` shares `base`, because the second one needs it. The second takes it. The report (proposed) says:
+It prints `6`. The first `push` shares `base`, because the second one needs it. The second takes it. The report (planned) says:
 
 ```text
 main.aic:6:22: 'base' gets a second owner here: 'vec.push' keeps it, and it is read again at 7:22
@@ -347,7 +347,7 @@ fn main() -> Int {
 }
 ```
 
-Proposed diagnostic:
+Planned diagnostic:
 
 ```text
 error[E1277]: use of moved value 'a'
@@ -363,7 +363,7 @@ struct View { target: Ref[Int] }
 fn keep(x: Int) -> Ref[Int] { &x }
 ```
 
-`aic check` accepts both today, although the second dangles. Proposed diagnostics, from the block of [#472]:
+`aic check` accepts both today, although the second dangles. Planned diagnostics, from the block of [#472]:
 
 ```text
 error[E1332]: a reference cannot be stored in field 'target'
@@ -374,7 +374,7 @@ error[E1332]: a reference cannot be returned from 'keep'
 
 ### Rejected on request: a function that must not share
 
-An author can ask for a guarantee in a hot function (proposed, `E1372`):
+An author can ask for a guarantee in a hot function (planned, `E1372`):
 
 ```text
 #[no_share]
@@ -442,7 +442,7 @@ So MEM-T3 is the base of this model and not a detour. Finish it as planned.
 
 ## What this record supersedes
 
-If this record is accepted, it replaces these parts of ADR 0001:
+This record replaces these parts of ADR 0001:
 
 - **Rule 4** (last use is a move): wider. Borrowing is the default, and transfer is one case.
 - **Rule 5** (resource handles): wider. The unique category includes every type with a `Drop` impl.
@@ -453,7 +453,7 @@ If this record is accepted, it replaces these parts of ADR 0001:
 
 Rules 1, 2, 3 and 7, capture by value, and the rules for foreign functions stay. Rule 3 becomes more precise in rule 11 above: data can be released before the end of a scope.
 
-ADR 0001 stays as it is, as the record of the earlier decision. When this record is accepted, its status line should point here.
+ADR 0001 stays as the record of the earlier decision. Only its header changed: it points here.
 
 ## Migration
 
@@ -476,11 +476,11 @@ ADR 0001 stays as it is, as the record of the earlier decision. When this record
 
 ## Decisions for the user
 
-Only these change what existing programs mean or whether they compile.
+Only these change what existing programs mean or whether they compile. The owner accepted all three recommendations on 2026-12-23.
 
-1. **A second owner of ordinary data: automatic share, warning or error?** Recommended: automatic, with a report on request and `#[no_share]` where it matters. An error would stop 54 reuse sites and 56 element copies in this repository, and the fix would never change a result.
-2. **Should a type with a `Drop` impl have one owner?** Recommended: yes. Copies of such a value become `E1277`, and `drop` runs at a place the source shows. It affects no example, no `std` module and no documentation example, only test programs that check the present rule. Keeping today's rule means a hidden heap block for each value and a `drop` whose time depends on the last of several copies.
-3. **Should references be second-class: never stored, returned or captured?** Recommended: yes. It removes lifetimes from the language for good. The price is that a struct cannot hold a `Ref`. It holds the value instead.
+1. **A second owner of ordinary data: automatic share, warning or error?** Decided: automatic, with a report on request and `#[no_share]` where it matters. An error would stop 54 reuse sites and 56 element copies in this repository, and the fix would never change a result.
+2. **Should a type with a `Drop` impl have one owner?** Decided: yes. Copies of such a value become `E1277`, and `drop` runs at a place the source shows. It affects no example, no `std` module and no documentation example, only test programs that check the present rule. Keeping today's rule means a hidden heap block for each value and a `drop` whose time depends on the last of several copies.
+3. **Should references be second-class: never stored, returned or captured?** Decided: yes. It removes lifetimes from the language for good. The price is that a struct cannot hold a `Ref`. It holds the value instead.
 
 ## References
 

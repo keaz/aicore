@@ -1,6 +1,6 @@
 # Ownership model: implementation plan
 
-- Status: proposed, together with [ADR 0002](../adr/0002-ownership-memory-model.md). Item 3.6 can start before that record is accepted, because it changes no program and no generated code. Start the other items when it is accepted.
+- Status: accepted on 2026-12-23, together with [ADR 0002](../adr/0002-ownership-memory-model.md). All items can start, in the order below.
 - Date: 2026-12-22
 - Fits into: Wave 3 of the [execution plan](execution-plan.md). Its rules for every item apply here too.
 
@@ -10,7 +10,7 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 
 | # | Item | Issue | Size | Needs | Changes programs? |
 |---|---|---|---|---|---|
-| 3.2 | Moves, last-use transfer, moves of handles | [#471], in progress | L | done first, as planned | no further change |
+| 3.2 | Moves, last-use transfer, moves of handles | [#471], done locally | L | done first, as planned | no further change |
 | 3.6 | Ownership summaries for all data, share report | MEM-T7, needs issue | M | 3.2 | no |
 | 3.7 | Types with `Drop` have one owner | MEM-T8, needs issue | M | 3.6 | yes: a copy of a `Drop` value is `E1277` |
 | 3.8 | Borrowed parameters in generated code | MEM-T9, needs issue | L | 3.6, 3.7 | no |
@@ -30,7 +30,7 @@ Why 3.7 comes before the speed work: today a `Drop` value is a counted block who
 
 | Issue | Order | Scope |
 |---|---|---|
-| [#471] | unchanged | unchanged. Finish it as planned. It does not need to use the free codes `E1329` to `E1331` |
+| [#471] | unchanged | unchanged, done as planned. The codes `E1329` to `E1331` stay free |
 | [#473] | after 3.8 instead of right after 3.1 | `Box[T]` is *data*: one owner, shared when needed, unique when `T` is unique. Added: releasing a long list must not overflow the stack at run time. Recursive functions over a tree then borrow it and do no counting |
 | [#472] | after 3.8 | The open question of its scope is answered: references are not stored in structs, returned, captured by escaping closures, held across `await` or sent to threads. Added: `RefMut` is exclusive for the time it is used |
 | [#474] | after 3.7 and 3.9 | The cleanup of a frame is the set of places it owns, which the analysis already has. Borrowed parameters need none |
@@ -272,17 +272,17 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Codes.** None. **Size.** M.
 
-## When ADR 0002 is accepted
+## After the acceptance of ADR 0002
 
-1. Set its status to accepted, and add a line to ADR 0001 that says which rules it replaces.
-2. In the execution plan, update the "Design" line of Wave 3, and add rows 3.6 to 3.11 in the order above.
-3. Create the issues MEM-T7 to MEM-T12 from this file, and add a comment to [#472], [#473], [#474] and [#484] with their section.
+1. Done: its status is accepted, and ADR 0001 says which rules it replaces.
+2. Done: the execution plan names the new design for Wave 3 and has the rows 3.6 to 3.11.
+3. Open: create the issues MEM-T7 to MEM-T12 from this file, and add a comment to [#472], [#473], [#474] and [#484] with their section.
 
 ## Decisions for the user
 
-The three decisions are in [ADR 0002](../adr/0002-ownership-memory-model.md#decisions-for-the-user). They affect these steps:
+The three decisions are in [ADR 0002](../adr/0002-ownership-memory-model.md#decisions-for-the-user). The owner accepted all three recommendations on 2026-12-23. The table says what a later change of a decision would cost:
 
-| Decision | If the answer differs from the recommendation |
+| Decision | If it changes later |
 |---|---|
 | 1. Automatic share for data | An error adds a `copy` operator to 3.6, and edits at 54 reuse sites and 56 element copies before 3.8. A warning adds a code from the range `E6008`+ and the same number of warnings |
 | 2. One owner for `Drop` types | 3.7 is dropped. 3.8 and 3.9 keep the exception for drop cells, and `drop` stays at the last copy |

@@ -1,6 +1,7 @@
 # ADR 0001: Memory model — hybrid reference counting
 
 - Status: accepted (MEM-T1, #469)
+- Replaced in part by: [ADR 0002](0002-ownership-memory-model.md) (accepted 2026-12-23), which replaces rules 4, 5 and 6, the category table, the concurrency section and the parameter rule of the implementation outline. The rules here describe the compiler until the steps of ADR 0002 land.
 - Date: 2026-10-12
 - Applies to: the Rust reference compiler (`src/`), the C runtime (`src/codegen/runtime/`), `std/`
 - Follow-up work: MEM-T2 (#470), MEM-T3 (#471), MEM-T4 (#472), MEM-T5 (#473), MEM-T6 (#474), TRAIT-T8 (#484)
