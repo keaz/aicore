@@ -582,6 +582,29 @@ fn a_guard_cannot_change_a_matched_value_with_one_owner() {
 }
 
 #[test]
+fn a_name_in_a_match_is_lost_when_its_owner_changes() {
+    const LOST: &str = "E1277 use of moved value 'm': its owner '";
+    let owner = |place: &str| format!("{LOST}{place}' no longer holds it");
+    let h = &owner("h");
+    let slot = &owner("h.slot");
+    let v = &owner("v");
+    let slots = "struct Slots { slot: Option[Map[String, Int]], n: Int }\nimpl Slots { fn clear(&mut self) -> () { self.slot = None(); } }\nfn new_slots() -> Slots { Slots { slot: Some(open()), n: 1 } }\n";
+    let matched = |change: &str| {
+        format!("{slots}fn main() -> Int {{ let mut h = new_slots(); match h.slot {{ Some(m) => {{ {change} size_of(m) }}, None => 0 }} }}")
+    };
+    let in_vector = |change: &str| {
+        format!("fn main() -> Int {{ let mut v = [open(), open()]; match vec.get(v, 0) {{ Some(m) => {{ {change} size_of(m) }}, None => 0 }} }}")
+    };
+    check_all(&[
+        ("assignment", &matched("h.slot = None();"), &[slot]),
+        ("`&mut self` method", &matched("h.clear();"), &[h]),
+        ("another field", &matched("h.n = 2;"), &[]),
+        ("element", &in_vector("v[0] = open();"), &[v]),
+        ("only reads", &in_vector("let n = vec.vec_len(v);"), &[]),
+    ]);
+}
+
+#[test]
 fn only_the_owner_runs_drop() {
     const LEASE: &str = "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Desk { lease: Lease }\nfn lease() -> Lease { Lease { id: 1 } }\n";
     let called =

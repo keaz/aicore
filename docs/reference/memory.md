@@ -153,6 +153,8 @@ error[E1277]: use of moved value 'scores'
 
 **Results that are the argument.** Some functions return the handle they got: `map.insert(m, k, v)` returns `m`, `fn pass(m) { m }` too. Dropping such a result leaves the argument where it was (`map.insert(m, k, v);` keeps `m`), and keeping it moves the argument (`let n = map.insert(m, k, v);`). A `match` on such a result does not keep it: in `match pass(m) { x => ... }`, `x` is a name for the value in `m`, as in `match m { x => ... }`. So `m` stays usable in the arm, and assigning `m` while `x` is used is `E1277`. Give the result a name first (`let n = pass(m);`) to make it independent of `m`. `set.union(a, b)` returns a new set, so `a` and `b` stay with their owners.
 
+**Names in a `match`.** `x` in `match m { Some(x) => ... }` is a name for the value where it is. When something can put another value there, the name is lost, and its next use is `E1277`: an assignment to `m`, to a part that holds the value or to an element of the vector around it, and a `&mut self` method on `m`. Use `x` before the change.
+
 **Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`).
 
 **Values that keep their parts.** Moving a handle out of these is `E1327`:

@@ -2366,6 +2366,31 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
+    /// `place` can have another value from now on: who refers to the old one
+    /// has lost it.
+    fn lose_names(&mut self, place: &Place, span: Span) {
+        let mut state = std::mem::take(&mut self.state);
+        self.lose_owner(place, &mut state, span, None);
+        // The names of a pattern on the old value.
+        let names = self.scopes.iter().flat_map(|scope| scope.values().copied());
+        let names = names.filter(|name| {
+            let mut origins = self.roots[*name].origins.keys();
+            *name != place.root && origins.any(|origin| origin.overlaps(place))
+        });
+        for name in names.collect::<Vec<RootId>>() {
+            let Some(only_if) = self.holds(&self.roots[name].ty).only_if() else {
+                continue;
+            };
+            state.moved.entry(Place::root(name)).or_insert(Moved {
+                span,
+                how: MovedHow::OwnerGone(self.describe(place), None),
+                only_if,
+            });
+            self.roots[name].origins.clear();
+        }
+        self.state = state;
+    }
+
     /// Takes the value: its places give it up. What is left belongs to the
     /// expression, except for the parts another owner keeps.
     fn take(&mut self, flow: Flow, span: Span, how: &MovedHow) -> Flow {
@@ -2585,6 +2610,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         if into_element {
             self.use_place(&place, span);
+            self.lose_names(&place, span);
             return;
         }
         if !place.path.is_empty() {
@@ -2600,33 +2626,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
         }
         self.replaced.push((place.clone(), span));
-        let mut state = std::mem::take(&mut self.state);
-        self.lose_owner(&place, &mut state, span, None);
-        // A pattern binding on the old value has lost it.
-        let bindings: Vec<RootId> = self
-            .scopes
-            .iter()
-            .flat_map(|scope| scope.values().copied())
-            .filter(|other| {
-                self.roots[*other]
-                    .origins
-                    .keys()
-                    .any(|origin| origin.overlaps(&place))
-            })
-            .collect();
-        for binding in bindings {
-            let Some(only_if) = self.holds(&self.roots[binding].ty).only_if() else {
-                continue;
-            };
-            state.moved.entry(Place::root(binding)).or_insert(Moved {
-                span,
-                how: MovedHow::OwnerGone(self.describe(&place), None),
-                only_if,
-            });
-            self.roots[binding].origins.clear();
-        }
-        state.moved.retain(|moved, _| !moved.is_within(&place));
-        self.state = state;
+        self.lose_names(&place, span);
+        self.state.moved.retain(|moved, _| !moved.is_within(&place));
         if path.is_empty() {
             self.state.views.remove(&root);
             self.state.carried.remove(&root);
@@ -3261,6 +3262,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             "change '{part}' in the body of the arm, or compute the condition before the `match`"
         );
         self.unique_error("E1265", message, at, help, &ty);
+        // That the names of the arm lost their value is the same mistake.
+        for name in self.scopes.last().into_iter().flat_map(BTreeMap::values) {
+            self.state.moved.remove(&Place::root(*name));
+        }
     }
 
     /// Gives a value that belongs to the expression a place of its own, so
@@ -3584,9 +3589,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.note_changed(&receiver, expr.span);
             }
             for place in flow.places.clone().into_keys() {
-                let mut state = std::mem::take(&mut self.state);
-                self.lose_owner(&place, &mut state, expr.span, None);
-                self.state = state;
+                self.lose_names(&place, expr.span);
                 self.replaced.push((place, expr.span));
             }
         }
