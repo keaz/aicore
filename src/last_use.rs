@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{BinOp, DISCARD_BINDING};
+use crate::ast::{copied_storage, BinOp, DISCARD_BINDING};
 use crate::ir;
 use crate::ownership::{Borrows, LoopMode, FOR_ITERATOR, FOR_NEXT};
 
@@ -147,6 +147,15 @@ impl Place {
 
     fn child(&self, step: impl Into<String>) -> Self {
         self.join(&[step.into()])
+    }
+
+    /// See [`copied_storage`].
+    fn copied_storage(&self) -> Option<Place> {
+        let path = copied_storage(&self.path)?.to_vec();
+        Some(Place {
+            var: self.var,
+            path,
+        })
     }
 }
 
@@ -552,12 +561,14 @@ impl Lowering<'_> {
                     .collect();
                 let is_whole_path = fields.len() == path.len();
                 let place = Place { var, path: fields };
+                let storage = place.copied_storage();
                 if is_whole_path && op.is_none() {
                     steps.push(Step::Assign(place));
                 } else {
                     steps.push(Step::Use(Place::whole(var), None));
                     steps.push(Step::Change(place));
                 }
+                steps.extend(storage.map(Step::Change));
             }
             ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
                 self.expr(expr, steps);
@@ -886,7 +897,9 @@ impl Lowering<'_> {
                 after.extend(needed.iter().map(|place| Step::Use(place.clone(), None)));
             }
             if updates {
-                after.extend(needed.into_iter().map(Step::Change));
+                let storage = needed.iter().filter_map(Place::copied_storage);
+                let storage: Vec<Place> = storage.collect();
+                after.extend(needed.into_iter().chain(storage).map(Step::Change));
             }
         }
         steps.extend(after);

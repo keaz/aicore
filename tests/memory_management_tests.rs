@@ -4106,6 +4106,68 @@ async fn main() -> Int effects { concurrency, io } capabilities { concurrency, i
 }
 
 #[test]
+fn a_change_in_a_shared_box_moves_no_name_away() {
+    // The change of `n` gives the box a content of its own. A name for another
+    // part must not stay with the old content, which ends with `z`.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.string;
+
+struct U { name: String, n: Int }
+fn unit(k: Int) -> Box[U] { box.new_box(U { name: f"unit {k}", n: k }) }
+
+fn named() -> String {
+    let mut b = unit(1);
+    let mut z = b;
+    let name = (*b).name;
+    (*b).n = 5;
+    z = unit(2);
+    let extra = unit(3);
+    f"{name} {(*b).n} {(*z).name} {(*extra).name}"
+}
+
+fn matched() -> String {
+    let mut b = unit(1);
+    let mut z = b;
+    match *b {
+        U { name, n } => {
+            (*b).n = n + 5;
+            z = unit(2);
+            let extra = unit(3);
+            f"{name} {(*b).n} {(*z).name} {(*extra).name}"
+        },
+    }
+}
+
+fn guarded(limit: Int) -> String {
+    let mut b = unit(1);
+    let mut z = b;
+    match *b {
+        U { name, n } if { (*b).n = n + 5; z = unit(2); n > limit } => f"{name} over",
+        U { name, n } => { let extra = unit(3); f"{name} {n} {(*b).n} {(*z).name} {(*extra).name}" },
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(named());
+    println_str(matched());
+    println_str(guarded(4));
+    println_str(guarded(0));
+    0
+}
+"#,
+        &[
+            "unit 1 5 unit 2 unit 3",
+            "unit 1 6 unit 2 unit 3",
+            "unit 1 1 6 unit 2 unit 3",
+            "unit 1 over",
+        ],
+    );
+}
+
+#[test]
 fn expressions_and_trees_through_boxes() {
     // An old owner of a tree keeps it when `insert` or `simplify` changes it.
     assert_clean_output(

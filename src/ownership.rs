@@ -29,7 +29,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::{render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD, DISCARD_BINDING};
+use crate::ast::{
+    copied_storage, render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD, DISCARD_BINDING,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
 use crate::span::Span;
@@ -430,6 +432,15 @@ impl Place {
 
     fn overlaps(&self, other: &Place) -> bool {
         self.is_within(other) || other.is_within(self)
+    }
+
+    /// See [`copied_storage`].
+    fn copied_storage(&self) -> Option<Place> {
+        let path = copied_storage(&self.path)?.to_vec();
+        Some(Place {
+            root: self.root,
+            path,
+        })
     }
 }
 

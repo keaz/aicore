@@ -1059,13 +1059,20 @@ impl<'l> Lowering<'l> {
     }
 
     fn write(&mut self, place: Place, out: &mut Vec<Step>) {
-        self.changes.extend(self.bases(&place));
+        self.changes.extend(self.changed_with(&place));
         out.push(Step::Write(place));
     }
 
     fn change(&mut self, place: Place, span: Span, out: &mut Vec<Step>) {
-        self.changes.extend(self.bases(&place));
+        self.changes.extend(self.changed_with(&place));
         out.push(Step::Change(place, span));
+    }
+
+    /// The places that a change of `place` concerns: a name for another part of
+    /// the same box can have an address in it.
+    fn changed_with(&self, place: &Place) -> Vec<Place> {
+        let storage = place.copied_storage();
+        self.bases(storage.as_ref().unwrap_or(place))
     }
 
     /// Evaluates an expression whose value something of type `to` keeps.
@@ -2466,15 +2473,13 @@ impl Liveness<'_, '_> {
                 Step::Read(place, span) => self.read(place, *span, &mut live),
                 Step::Keep(index) => self.keep(*index, &mut live),
                 Step::Write(place) => {
+                    self.lose_changed(place, &live);
                     for place in self.lowering.bases(place) {
-                        self.lose_borrows(&place, &live);
                         replace(&place, &mut live);
                     }
                 }
                 Step::Change(place, span) => {
-                    for place in self.lowering.bases(place) {
-                        self.lose_borrows(&place, &live);
-                    }
+                    self.lose_changed(place, &live);
                     self.read(place, *span, &mut live);
                 }
                 Step::Move(places) => {
@@ -2661,14 +2666,35 @@ impl Liveness<'_, '_> {
             .cloned()
     }
 
+    /// `place` changes, and with it the content of the box around it.
+    fn lose_changed(&mut self, place: &Place, live: &Live) {
+        for place in self.lowering.bases(place) {
+            self.lose_borrows(&place, live);
+        }
+        let Some(storage) = place.copied_storage() else {
+            return;
+        };
+        // A box with a value that has one owner is never copied.
+        let lowering = self.lowering;
+        let is_copied =
+            |root: RootId| lowering.category(&lowering.locals[root].ty) != ValueCategory::Unique;
+        for place in lowering.bases(&storage) {
+            self.lose_borrows_of(&place, live, is_copied);
+        }
+    }
+
     /// The value in `place` changes or moves away: bindings that still borrow
     /// it have to own theirs.
     fn lose_borrows(&mut self, place: &Place, live: &Live) {
+        self.lose_borrows_of(place, live, |_| true);
+    }
+
+    fn lose_borrows_of(&mut self, place: &Place, live: &Live, concerns: impl Fn(RootId) -> bool) {
         for ((read, through), later) in live {
             let Some(root) = through else {
                 continue;
             };
-            if !reads(read, later, place) {
+            if !reads(read, later, place) || !concerns(*root) {
                 continue;
             }
             let local = &self.lowering.locals[*root];

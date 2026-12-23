@@ -865,6 +865,15 @@ pub const LET_ELSE_TMP_PREFIX: &str = "_$let_else_value_";
 /// everything that follows field paths follows `*` as well.
 pub const DEREF_FIELD: &str = "*";
 
+/// The part of a place that is copied when any part of `path` changes: all that
+/// the first `Box` on the way holds. Several values can share the content of a
+/// box, and a change first gives the box a copy of its own. Whatever still has
+/// an address in there would then see the content of another value.
+pub fn copied_storage(path: &[String]) -> Option<&[String]> {
+    let step = path.iter().position(|step| step == DEREF_FIELD)?;
+    Some(&path[..=step])
+}
+
 /// The only field that the declaration of `Box` in `std.box` has: the address
 /// of the block with the value. It tells that `Box` from one of the program.
 pub const BOX_CELL_FIELD: &str = "aic_box_cell";
