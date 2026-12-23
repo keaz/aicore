@@ -66,6 +66,9 @@ jobs:
       - name: Execution tests
         run: make test-exec
 
+      - name: Std and command tests
+        run: make test-std-and-cli
+
       - name: E7 tests
         run: make test-e7
 

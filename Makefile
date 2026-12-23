@@ -33,6 +33,7 @@ help:
 	@echo "  make test-unit     Run unit tests"
 	@echo "  make test-golden   Run parser/formatter golden tests"
 	@echo "  make test-exec     Run LLVM execution tests"
+	@echo "  make test-std-and-cli Run the tests of std modules and of single commands"
 	@echo "  make test-e7       Run E7 CLI + LSP integration tests"
 	@echo "  make test-e8       Run E8 verification/fuzz/diff/matrix/perf tests"
 	@echo "  make test-e8-rest-runtime-soak Run deterministic REST runtime parse/router/json/async soak gate"
@@ -93,7 +94,7 @@ ci: fmt-check lint check
 
 ci-fast: fmt-check build test-unit test-golden
 
-check: build test-unit test-golden test-exec test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
+check: build test-unit test-golden test-exec test-std-and-cli test-e7 test-e8 test-e9 test-selfhost selfhost-frozen-check selfhost-retirement-audit intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz integration-harness-offline no-null-lint cli-smoke docs-check security-audit repro-check
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
@@ -125,6 +126,24 @@ test-exec:
 	$(CARGO) test --locked --test core_traits_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+
+# A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
+STD_AND_CLI_TESTS := \
+	e7_build_hermetic_tests \
+	ffi_string_return_interop_tests \
+	fixed_width_primitives_tests \
+	http_server_streaming_execution_tests \
+	http_server_streaming_unit_tests \
+	impact_tests \
+	map_backend_expansion_tests \
+	metrics_tests \
+	semantic_diff_cli_tests \
+	std_essentials_tests \
+	suggest_contracts_cli_tests \
+	work_dir_tests
+
+test-std-and-cli:
+	$(CARGO) test --locked $(addprefix --test ,$(STD_AND_CLI_TESTS))$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e7:
 	$(CARGO) test --locked --test e7_cli_tests
