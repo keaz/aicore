@@ -3,6 +3,8 @@
 A case is a few functions with their own seed. They move, share, borrow and
 change strings, vectors, tuples, structs, enums, closures, `dyn` values, maps
 and values with a `drop` method, with branches, loops, guards and early exits.
+The last function also lends its values to references (`Lender`), in every
+second case also values in boxes that share their content (`Boxer`).
 The case prints every value that it looks at. A program has many cases, because
 most of the time goes into starting the compiler and building the runtime.
 
@@ -21,6 +23,7 @@ from dataclasses import dataclass
 
 PRELUDE = '''module mem.fuzz;
 
+import std.box;
 import std.io;
 import std.map;
 import std.string;
@@ -31,6 +34,8 @@ trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 trait Say { fn say(self: Self, z: String) -> String; }
 
 struct User { name: String, tags: Vec[String], best: Option[String] }
+
+struct Home { one: Box[User], two: Box[User] }
 
 struct Quiet { text: String }
 
@@ -111,6 +116,20 @@ fn second(a: Noisy, b: Noisy) -> Noisy effects { io } capabilities { io } { let 
 fn look(m: Map[String, String], k: String) -> String { so(map.get(m, k)) }
 
 fn stash(m: Map[String, String]) -> String { let kept = vec.vec_of(m); f"kept {kept.len}" }
+
+fn grow(v: RefMut[Vec[String]], s: String) -> () { *v = vec.push(*v, s); v[0] = both(v[0], s); }
+
+fn dress(u: RefMut[User], v: Vec[String], s: String) -> () { let old = u.tags; u.tags = v; u.tag(s); u.name = at(old, 0); }
+
+fn trade[T](a: RefMut[T], b: RefMut[T]) -> () { let old = *a; *a = *b; *b = old; }
+
+fn put[T](a: RefMut[T], b: T) -> () { *a = b; }
+
+fn see(u: Ref[User]) -> String { both(u.name, sv(u.tags)) }
+
+fn mark(d: RefMut[Noisy], s: String) -> () { d.name = both(d.name, s); d.tags = vec.push(d.tags, s); }
+
+fn renew(d: RefMut[Noisy], new: Noisy) -> () effects { io } capabilities { io } { *d = new; }
 
 fn show(r: Result[String, String]) -> () effects { io } capabilities { io } { match r { Ok(s) => println_str(both("ok", s)), Err(s) => println_str(both("err", s)) } }
 '''
@@ -955,6 +974,7 @@ class Generator:
         return node
 
     def case(self) -> list[Node]:
+        lender = (Boxer if self.seed % 2 else Lender)(self.seed).function()
         nodes = [self.helper(index) for index in range(self.random.randrange(1, 3))]
         name = f"g{self.seed}"
         env = {"p": Var("S"), "u": Var("U"), "w": Var("V"), "e": Var("E"), "log": Var("S", True)}
@@ -975,10 +995,220 @@ class Generator:
                 Node("stmt", f'show({name}(f"p{{4}}", u, w, e));'),
                 Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
                 Node("stmt", f'show({name}("q", mk(3), [f"z{{5}}"], One(f"o{{6}}")));'),
+                Node("stmt", f"let mut s = u; let mut v = w; show(l{self.seed}(e, &u, &mut s, &mut v));"),
+                Node("stmt", "println_str(su(s)); println_str(sv(v));"),
+                Node("stmt", "println_str(su(u)); println_str(sv(w)); println_str(se(e));"),
             ),
             "}\n",
         ))
+        nodes.insert(-1, lender)
         return nodes
+
+
+class Lender(Generator):
+    """Makes the function of a case that lends its values to references. It has
+    its own random numbers, so the other functions do not depend on it.
+
+    The value behind the reference `r` is the variable `(*r)`. While a `RefMut`
+    is in use, the place that it refers to is not in the environment."""
+
+    def __init__(self, seed: int):
+        super().__init__(seed)
+        self.random = random.Random(f"references {seed}")
+        # The values behind a `RefMut`.
+        self.changeable = {"(*b)", "(*c)"}
+
+    def function(self) -> Node:
+        env = {
+            "e": Var("E"), "(*a)": Var("U"), "(*b)": Var("U", True), "(*c)": Var("V", True),
+            "log": Var("S", True),
+        }
+        self.prints = True
+        first = self.lend(env, 2) + self.call_with_reference(env, 2)
+        block = self.body(env, 1, first)
+        return Node(
+            "function",
+            f"fn l{self.seed}(e: Shape, a: Ref[User], b: RefMut[User], c: RefMut[Vec[String]])",
+            " -> Result[String, String] effects { io } capabilities { io } {\n",
+            'let mut log = "log";\nlet mut turns = 0;', block, "Ok(log)\n}\n",
+        )
+
+    def frozen(self, env: Env) -> Env:
+        # A closure with a `RefMut` keeps the place, also for the reference that
+        # it was copied from.
+        return super().frozen({n: var for n, var in env.items() if n not in self.changeable})
+
+    def statement(self, env: Env, depth: int) -> list[Node]:
+        if self.chance(0.3):
+            forms = [self.lend, self.lend, self.call_with_reference]
+            return self.random.choice(forms)(env, depth)
+        return super().statement(env, depth)
+
+    def lend(self, env: Env, depth: int) -> list[Node]:
+        """A few statements with a reference to a variable or to its parts."""
+        mutable = self.chance(0.7)
+        names = self.variables(env, "SVOUEWT", mutable)
+        if not names:
+            return []
+        name = self.random.choice(names)
+        kind = env[name].type
+        places = [("", kind)]
+        parts = {"U": [(".name", "S"), (".tags", "V"), (".best", "O")], "T": [(".0", "S"), (".1", "V")]}
+        if kind in parts and self.chance(0.5):
+            places = self.random.sample(parts[kind], self.random.randrange(1, 3))
+        inner = dict(env)
+        if mutable:
+            del inner[name]
+        else:
+            inner[name] = Var(kind)
+        statements = []
+        for part, part_kind in places:
+            reference = self.name("r")
+            inner[f"(*{reference})"] = Var(part_kind, mutable)
+            if mutable:
+                self.changeable.add(f"(*{reference})")
+            form = "&mut " if mutable else "&"
+            statements.append(Node("code", f"let {reference} = {form}{name}{part};"))
+        known = set(inner)
+        for _ in range(self.random.randrange(1, 4)):
+            statements += self.statement(inner, depth)
+        if last := self.look_at(inner):
+            statements.append(last)
+        # A closure can have the reference.
+        env |= {name: var for name, var in inner.items() if name not in known and var.type != "F"}
+        return statements
+
+    def call_with_reference(self, env: Env, _depth: int) -> list[Node]:
+        """A call that changes a variable of this function."""
+        owned = [n for n in self.movable(env, "D") if env[n].mutable and n not in self.matched]
+        if owned and self.chance(0.5):
+            name = self.random.choice(owned)
+            rest = {other: var for other, var in env.items() if other != name}
+            if self.chance(0.5):
+                return [Node("stmt", f"mark(&mut {name}, ", self.string(rest, 1), ");")]
+            return [Node("stmt", f"renew(&mut {name}, ", self.noisy(rest), ");")]
+        names = self.variables(env, "SVOUEWT", mutable=True)
+        if not names:
+            return []
+        name = self.random.choice(names)
+        kind = env[name].type
+        rest = {other: var for other, var in env.items() if other != name}
+        lent = f"&mut {name}"
+        options: list[tuple[float, Make]] = [
+            (1, lambda: Node("stmt", f"put({lent}, ", self.expr(kind, rest, 1), ");")),
+        ]
+        if others := self.variables(rest, kind, mutable=True):
+            other = self.random.choice(others)
+            options.append((1, lambda: Node("stmt", f"trade({lent}, &mut {other});")))
+        if kind == "V":
+            options += [
+                (1, lambda: Node("stmt", f"grow({lent}, ", self.string(rest, 1), ");")),
+                # The call reads the place before it changes it.
+                (0.5, lambda: Node("stmt", f"grow({lent}, keep(at({name}, 1)));")),
+            ]
+        if kind == "U":
+            options += [
+                (1, lambda: Node("stmt", f"dress({lent}, ", self.vector(rest, 1), ", ",
+                                 self.string(rest, 1), ");")),
+                (1, lambda: Node("stmt", f"grow({lent}.tags, ", self.string(rest, 1), ");")),
+                (0.5, lambda: self.note(Node("S", f"see(&{name})"))),
+            ]
+        return [self.choose(options)]
+
+
+class Boxer(Lender):
+    """Lends values in boxes. The value in the box `k` is the variable `(*k)`.
+    Several boxes share one content until one of them changes. Two boxes are
+    behind a `RefMut`, the others are variables."""
+
+    def __init__(self, seed: int):
+        super().__init__(seed)
+        self.changeable = {"(*h.one)", "(*h.two)"}
+
+    def function(self) -> Node:
+        env = {
+            "e": Var("E"), "(*a)": Var("U"), "(*h.one)": Var("U", True),
+            "(*h.two)": Var("U", True), "log": Var("S", True),
+        }
+        self.prints = True
+        first = self.new_name(env) + self.lend(env, 2)
+        block = self.body(env, 1, first)
+        header = "-> Result[String, String] effects { io } capabilities { io } {\n"
+        return Node(
+            "function",
+            f"fn x{self.seed}(e: Shape, a: Ref[User], h: RefMut[Home]) {header}",
+            'let mut log = "log";\nlet mut turns = 0;', block, "Ok(log)\n}\n\n",
+            f"fn l{self.seed}(e: Shape, a: Ref[User], b: RefMut[User], c: RefMut[Vec[String]]) {header}",
+            "let first = box.new_box(*a);\nlet mut h = Home { one: first, two: first };\n",
+            f"let result = x{self.seed}(e, a, &mut h);\n",
+            "*b = *h.one; *c = (*h.two).tags;\nresult\n}\n",
+        )
+
+    def statement(self, env: Env, depth: int) -> list[Node]:
+        if self.chance(0.3):
+            forms = [self.new_name, self.change_box, self.change_box, self.move_away]
+            return self.random.choice(forms)(env)
+        return super().statement(env, depth)
+
+    def boxes(self, env: Env, mutable: bool = False) -> list[str]:
+        """The boxes whose content no `RefMut` has."""
+        names = self.variables(env, "U", mutable)
+        return [name[2:-1] for name in names if name.startswith(("(*h.", "(*k"))]
+
+    def new_name(self, env: Env, _depth: int = 0) -> list[Node]:
+        """A second owner of a box, or a name that borrows from the first one."""
+        boxes = self.boxes(env)
+        if not boxes:
+            return []
+        name, mutable = self.name("k"), self.chance(0.6)
+        env[f"(*{name})"] = Var("U", mutable)
+        return [Node("stmt", f"let {'mut ' * mutable}{name} = {self.random.choice(boxes)};")]
+
+    def move_away(self, env: Env, _depth: int = 0) -> list[Node]:
+        """A name looks into a box, the box gets a content of its own, and the
+        other owners let the old content go."""
+        boxes = self.boxes(env, mutable=True)
+        if not boxes:
+            return []
+        box, name = self.random.choice(boxes), self.name("k")
+        part, kind = self.random.choice([(".name", "S"), (".tags", "V"), (".best", "O"), ("", "U")])
+        value = f"(*{box}){part}"
+        look = self.note(Node("S", f"{SHOW[kind]}({name})"))
+        if self.chance(0.3):
+            value, look = box, self.note(Node("S", f"su(*{name})"))
+        statements = [Node("stmt", f"{other} = {box};") for other in boxes if self.chance(0.3)
+                      and other != box]
+        statements.append(Node("stmt", f"let {name} = {value};"))
+        if self.chance(0.5):
+            statements.append(self.choose(self.user_changes(f"(*{box})", env, 1)))
+        else:
+            reference = self.name("r")
+            statements.append(Node("code", f"let {reference} = &mut (*{box}).name;"))
+            if self.chance(0.6):
+                statements.append(self.note(Node("S", f"keep(*{reference})")))
+        for other in boxes:
+            if other != box:
+                statements.append(Node("stmt", f"{other} = box.new_box(", self.user(env, 1), ");"))
+        return [*statements, look]
+
+    def change_box(self, env: Env, _depth: int = 0) -> list[Node]:
+        """Gives a box another content."""
+        boxes = self.boxes(env, mutable=True)
+        if not boxes:
+            return []
+        box = self.random.choice(boxes)
+        rest = {name: var for name, var in env.items() if name != f"(*{box})"}
+        options: list[tuple[float, Make]] = [
+            (2, lambda: Node("stmt", f"{box} = box.new_box(", self.user(env), ");")),
+            (1, lambda: Node("stmt", f"put(&mut {box}, box.new_box(", self.user(rest), "));")),
+        ]
+        if others := self.boxes(rest):
+            share = f"{box} = {self.random.choice(others)};"
+            options.append((2, lambda: Node("stmt", share)))
+        if others := self.boxes(rest, mutable=True):
+            trade = f"trade(&mut {box}, &mut {self.random.choice(others)});"
+            options.append((1, lambda: Node("stmt", trade)))
+        return [self.choose(options)]
 
 
 @dataclass

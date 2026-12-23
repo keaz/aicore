@@ -33,7 +33,7 @@ Values that hold a channel or a lock are the exception. The last copy closes the
 
 ## Random programs
 
-`scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
+`scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. One more function (`Lender`) has reference parameters, lends variables and their parts with `&` and `&mut`, and changes them behind the references. In every second case it does so with values in boxes that share their content (`Boxer`). It has random numbers of its own, so the other functions of a seed do not depend on it. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
 
 A failure prints the seed, the command that repeats it, and a reduced program:
 
@@ -64,6 +64,8 @@ Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--
 | A value on the stack keeps the borrow of an earlier value with the same register | 1 |
 | A name still borrows after its source changed, in both analysis passes | 3 |
 | A loop looks only once at what its next turn reads | 4 |
+| A name still borrows after its source changed through a `RefMut`, in both analysis passes | 4 |
+| A name still borrows from a box after another part of the box changed, in both analysis passes | 3 |
 | A name still borrows after its source changed, only in `src/ownership/data.rs` | 0, and no program is wrong: `src/last_use.rs` checks each borrow again |
 
 A mistake that needs a rare combination can pass the 200 cases. The first long run, with 26,500 cases, found nine programs with a wrong borrow and one for which the compiler never ended. All other tests had passed.
