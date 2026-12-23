@@ -102,7 +102,8 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(super) fn finish(self) -> String {
+    pub(super) fn finish(mut self) -> String {
+        super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
         let mut text = String::new();
         text.push_str("; AICore LLVM IR (deterministic)\n");
         if self.debug.is_some() {

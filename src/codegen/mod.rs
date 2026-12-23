@@ -41,6 +41,7 @@ mod generator_net_tls_buffer;
 mod generator_path_proc;
 mod generator_place;
 mod generator_string_math;
+mod generator_tail_call;
 mod generator_traits;
 
 #[cfg(test)]
@@ -2560,6 +2561,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 command
                     .args(options.optimization_flags())
                     .arg("-nostdlib")
+                    // Calls in tail position are `musttail` calls.
+                    .arg("-mtail-call")
                     .arg(&ll_path)
                     .arg("-Wl,--no-entry")
                     .arg("-Wl,--allow-undefined")

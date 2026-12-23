@@ -126,6 +126,33 @@ fn sha256_hex(path: &Path) -> String {
 }
 
 #[test]
+fn build_wasm_target_supports_tail_calls() {
+    let dir = tempdir().expect("temp dir");
+    let input = dir.path().join("tail_calls.aic");
+    fs::write(
+        &input,
+        concat!(
+            "fn count(n: Int, acc: Int) -> Int {\n",
+            "    match n {\n",
+            "        0 => acc,\n",
+            "        _ => count(n - 1, acc + 1),\n",
+            "    }\n",
+            "}\n",
+            "fn main() -> Int {\n",
+            "    count(3000000, 0) - 3000000\n",
+            "}\n",
+        ),
+    )
+    .expect("write source");
+    let input_arg = input.to_string_lossy().to_string();
+    let args = vec!["build", input_arg.as_str(), "--target", "wasm32"];
+    let run = run_aic_in_dir(dir.path(), &args);
+    if assert_wasm_build_succeeded_or_skip(&run) {
+        assert!(dir.path().join("tail_calls.wasm").exists());
+    }
+}
+
+#[test]
 fn build_wasm_target_emits_wasm_magic_and_manifest_target() {
     let dir = tempdir().expect("temp dir");
     let input = write_fixture_source(dir.path());

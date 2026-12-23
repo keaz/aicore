@@ -11,6 +11,8 @@ This runtime/compiler path enables automatic tail-call optimization (TCO) for el
 
 Current lowering strategy emits LLVM `musttail` when the caller/callee signatures match exactly.
 
+A function with a large result, such as an enum with several payload types, passes the address for its result through the tail calls, because LLVM has no `musttail` for a result in memory. For `wasm32`, tail calls need an engine with the WebAssembly tail call feature.
+
 ## What Is Not Optimized
 
 - Non-tail recursion (for example `1 + recurse(n - 1)`)
