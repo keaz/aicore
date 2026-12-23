@@ -348,6 +348,43 @@ fn main() -> Int { measure(f"text {1}") }
 }
 
 #[test]
+fn a_for_loop_that_only_reads_does_not_count() {
+    let src = r#"
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+
+fn total(users: Vec[User]) -> Int {
+    let mut sum = 0;
+    for user in users {
+        let name = user.name;
+        sum = sum + len(name);
+        for tag in user.tags { sum = sum + len(tag); };
+    };
+    sum
+}
+
+fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("loops.aic");
+    fs::write(&file, src).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics={:#?}",
+        front.diagnostics
+    );
+    let output = emit_llvm(&front.lowered(), "loops.aic").expect("llvm");
+    let total = find_define_block(&output.llvm_ir, "@aic_total(");
+    assert!(
+        !total.contains("retain") && !total.contains("release"),
+        "the loop counts references:\n{total}"
+    );
+}
+
+#[test]
 fn non_tail_recursion_does_not_emit_musttail() {
     let src = r#"
 fn countdown(n: Int) -> Int {

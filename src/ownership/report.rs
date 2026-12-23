@@ -163,6 +163,10 @@ fn reason_text(entry: &ShareEntry) -> String {
             ShareReason::Drop,
             "the value it is part of has a 'drop' method",
         ),
+        (
+            ShareReason::ScopeEnd,
+            "what a closure or 'dyn' value holds is dropped when the scope ends",
+        ),
     ];
     let found = owner
         .iter()

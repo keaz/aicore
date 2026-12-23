@@ -201,7 +201,7 @@ pub(super) struct MemCtx {
     /// the pattern bindings that stand for a part of one. Nothing is released
     /// or taken through them.
     borrowed_slots: BTreeSet<String>,
-    /// The registers of string literals, which nobody counts.
+    /// The registers of string literals and function names, which nobody counts.
     pub(super) literals: BTreeSet<String>,
     /// The names that borrow, by slot.
     pub(super) aliases: BTreeMap<String, Alias>,

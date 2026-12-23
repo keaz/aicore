@@ -8075,7 +8075,10 @@ impl<'a> Generator<'a> {
             .unwrap_or_else(|| mangle(name));
         let adapter = self.ensure_fn_value_adapter(name, &target, &sig);
         let layout = self.fn_layout_from_signature(&sig);
-        self.build_fn_value_from_symbol(&adapter, &layout, "null", fctx)
+        let value = self.build_fn_value_from_symbol(&adapter, &layout, "null", fctx)?;
+        // Without captures there is nothing to count.
+        fctx.mem.literals.extend(value.repr.clone());
+        Some(value)
     }
 
     /// Picks the function a bare name refers to when used as a value, with

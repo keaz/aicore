@@ -383,7 +383,8 @@
             "element",
             "closure",
             "caller",
-            "drop"
+            "drop",
+            "scope_end"
           ],
           "description": "Why the value cannot be handed over."
         },

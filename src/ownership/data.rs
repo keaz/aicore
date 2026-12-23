@@ -70,6 +70,9 @@ pub enum ShareReason {
     Caller,
     /// The value is a part of something whose `drop` method needs all of it.
     Drop,
+    /// The value has a closure or a `dyn` value in it. That can hold something
+    /// with a `drop` method, which runs when the scope ends.
+    ScopeEnd,
 }
 
 /// What keeps a value.
@@ -122,6 +125,7 @@ impl ShareReason {
             ShareReason::Closure => "closure",
             ShareReason::Caller => "caller",
             ShareReason::Drop => "drop",
+            ShareReason::ScopeEnd => "scope_end",
         }
     }
 }
@@ -147,6 +151,9 @@ pub fn analyze_data(
 /// The step from a `Vec` to an element that something reads out of it. It
 /// stands for the `Option` around the element too.
 const ELEMENT: &str = "[]";
+/// The step from the iterator of a loop to its current item. The number of the
+/// loop follows.
+const LOOP_ITEM: &str = "[item ";
 /// The step from a value to one that it only leads to, as an `Arc` does.
 const SHARED_VALUE: &str = "[shared]";
 
@@ -383,26 +390,59 @@ impl<'a> DataAnalysis<'a> {
             return false;
         }
         open.push(ty.to_string());
+        let parts = self.parts_of(short, &args);
+        let is_plain =
+            parts.is_some_and(|parts| parts.iter().all(|part| self.is_plain(part, open)));
+        open.pop();
+        is_plain
+    }
+
+    /// Whether the type has a closure or a `dyn` value in it, which can hold
+    /// anything.
+    fn can_hide_handle(&self, ty: &str, open: &mut Vec<String>) -> bool {
+        let ty = ty.trim();
+        let short = short_name(ty);
+        if short == "Fn" || ty.starts_with("dyn ") {
+            return true;
+        }
+        let args = type_args(ty);
+        if matches!(short, "Tuple" | "Option" | "Result" | "Vec") {
+            return args.iter().any(|arg| self.can_hide_handle(arg, open));
+        }
+        if self.analysis.category_of_name(short).is_some()
+            || open.iter().any(|seen| seen == ty)
+            || open.len() > 24
+        {
+            return false;
+        }
+        open.push(ty.to_string());
+        let parts = self.parts_of(short, &args).unwrap_or_default();
+        let found = parts.iter().any(|part| self.can_hide_handle(part, open));
+        open.pop();
+        found
+    }
+
+    /// The types of the fields and payloads of a named type, or the type that it is an
+    /// alias of. `None` if nothing explains the type.
+    fn parts_of(&self, short: &str, args: &[String]) -> Option<Vec<String>> {
         let mut parts = Vec::new();
         let mut is_known = false;
         if let Some((params, target)) = self.analysis.alias(short) {
             is_known = true;
-            parts.push(substitute(target, params, &args));
+            parts.push(substitute(target, params, args));
         } else {
             for def in self.analysis.structs.get(short).into_iter().flatten() {
                 is_known = true;
                 let fields = def.fields.iter();
-                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, &args)));
+                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, args)));
             }
             for def in self.analysis.enums.get(short).into_iter().flatten() {
                 is_known = true;
                 let payloads = def.variants.iter().filter_map(|(_, ty)| ty.as_ref());
-                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, &args)));
+                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, args)));
             }
         }
-        let is_plain = is_known && parts.iter().all(|part| self.is_plain(part, open));
-        open.pop();
-        is_plain
+        is_known.then_some(parts)
     }
 
     /// What the result of `symbol` refers to: the element reads of `std.vec`,
@@ -730,7 +770,13 @@ impl<'l> Lowering<'l> {
                 ty: keep.ty.clone(),
                 keeper: keep.keeper.clone(),
                 in_loop: keep.in_loop,
-                share,
+                share: share.or_else(|| {
+                    let stays = self.data.can_hide_handle(&keep.ty, &mut Vec::new());
+                    stays.then_some(Share {
+                        reason: ShareReason::ScopeEnd,
+                        later_use: None,
+                    })
+                }),
             })
             .collect();
         Analyzed {
@@ -856,9 +902,10 @@ impl<'l> Lowering<'l> {
         let mut found = None;
         for base in self.bases(place) {
             let local = &self.locals[base.root];
-            let reason = if base.path.iter().any(|step| step == ELEMENT)
-                || local.kind == LocalKind::Outside
-            {
+            // An item of a loop stays in its `Vec`, unless the loop moves the
+            // items out.
+            let is_element = |step: &String| step == ELEMENT || step.starts_with(LOOP_ITEM);
+            let reason = if base.path.iter().any(is_element) || local.kind == LocalKind::Outside {
                 Some(ShareReason::Element)
             } else if local.kind == LocalKind::Captured {
                 Some(ShareReason::Closure)
@@ -1233,7 +1280,7 @@ impl<'l> Lowering<'l> {
             return Value::owned();
         }
         // Each turn has an element of its own.
-        let element = iterator.child(format!("[item {}]", iterator.root));
+        let element = iterator.child(format!("{LOOP_ITEM}{}]", iterator.root));
         out.push(Step::Begin(element.clone()));
         Value {
             places: vec![element],
@@ -1821,6 +1868,7 @@ impl<'l> Lowering<'l> {
         }
         if !owns {
             value.closures.insert(expr.node);
+            self.borrows.closures.insert(expr.node);
         }
         let loops = std::mem::take(&mut self.loops);
         self.closure_depth += 1;
@@ -2447,7 +2495,8 @@ impl Liveness<'_, '_> {
                 later_use: later.span,
             });
         }
-        if self.record && share.is_none() {
+        // With several paths, each decides for its own value.
+        if self.record && (share.is_none() || keep.places.len() > 1) {
             self.owners.branches.extend(&keep.branches);
         }
         if self.record && keep.refused == Some(ShareReason::Element) {

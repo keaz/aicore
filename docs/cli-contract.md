@@ -838,7 +838,7 @@ Check mode behavior:
   shares: 1 place
   ```
 
-- `--json`: one object with the fields of the daemon's `check` result and `shares`. Each share has `span`, `function`, `value`, `type`, `kept_by` (`kind`, `name`), `reason` (`read_again`, `element`, `closure`, `caller`, `drop`), `later_use` (a span or `null`) and `in_loop`. `shares` is `null` for a program with errors.
+- `--json`: one object with the fields of the daemon's `check` result and `shares`. Each share has `span`, `function`, `value`, `type`, `kept_by` (`kind`, `name`), `reason` (`read_again`, `element`, `closure`, `caller`, `drop`, `scope_end`), `later_use` (a span or `null`) and `in_loop`. `shares` is `null` for a program with errors.
 - The report covers the modules of the program, not those of `std`, sorted by file and position. If the input is itself a module of `std`, the report covers that module.
 
 Diagnostic JSON versioning notes:

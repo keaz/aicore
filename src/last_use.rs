@@ -232,6 +232,8 @@ enum Step {
     Change(Place),
     /// Runs one of the branches.
     Choice(Vec<Vec<Step>>),
+    /// Never runs, so what it reads does not count.
+    Unreached(Vec<Step>),
     /// Repeats until a `Break`.
     Loop(usize, Vec<Step>),
     Break(usize),
@@ -667,13 +669,19 @@ impl Lowering<'_> {
             } => {
                 self.expr(cond, steps);
                 let mut value = Value::default();
-                let branches = [then_block, else_block].map(|block| {
+                let mut branches = Vec::new();
+                for block in [then_block, else_block] {
                     let mut branch = Vec::new();
                     let result = self.block(block, &mut branch);
                     self.join_value(expr.node, &mut value, result);
-                    branch
-                });
-                steps.push(Step::Choice(branches.into()));
+                    branches.push(branch);
+                }
+                // A `for` loop is made of such blocks.
+                let unreached = matches!(cond.kind, ir::ExprKind::Bool(true))
+                    .then(|| branches.pop())
+                    .flatten();
+                steps.push(Step::Choice(branches));
+                steps.extend(unreached.map(Step::Unreached));
                 return value;
             }
             ir::ExprKind::While { cond, body, label } => {
@@ -920,7 +928,7 @@ impl Lowering<'_> {
                         self.collect_vars(branch, vars);
                     }
                 }
-                Step::Loop(_, body) => self.collect_vars(body, vars),
+                Step::Loop(_, body) | Step::Unreached(body) => self.collect_vars(body, vars),
                 Step::Declare(_) | Step::Break(_) | Step::Continue(_) | Step::Return => {}
             }
         }
@@ -1149,6 +1157,9 @@ impl Walk<'_> {
                     }
                     live = before;
                 }
+                Step::Unreached(steps) => {
+                    self.steps(steps, live.clone());
+                }
                 Step::Loop(id, body) => {
                     let after = live;
                     let mut head = Live::new();
@@ -1241,7 +1252,16 @@ mod tests {
                 }
                 _ => {}
             }
-            if let ir::ExprKind::Match { arms, .. } = &expr.kind {
+            if let ir::ExprKind::Match {
+                expr: matched,
+                arms,
+            } = &expr.kind
+            {
+                let is_step = |base: &ir::Expr| matches!(&base.kind, ir::ExprKind::Var(name) if name.starts_with(FOR_LOOP_PREFIX));
+                if matches!(&matched.kind, ir::ExprKind::FieldAccess { base, .. } if is_step(base))
+                {
+                    return;
+                }
                 for arm in arms {
                     mark_bindings(&arm.pattern, &last_uses, &mut marks);
                 }

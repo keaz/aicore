@@ -1,0 +1,107 @@
+module examples.core.borrowing_loops;
+
+// Loops, patterns, names and closures that only read a value borrow it.
+//
+// `for` reads the items of a vector where they are. An item is shared only
+// when the body keeps it and the vector is still needed. A name for a part of
+// a value (`let name = user.name;`), a name in a pattern and a closure that is
+// only called work the same way.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct User {
+    name: String,
+    tags: Vec[String],
+}
+
+fn make_users(count: Int) -> Vec[User] {
+    let mut users: Vec[User] = vec.new_vec();
+    for i in 0..count {
+        users = vec.push(users, User {name: f"user {i}", tags: [f"tag {i}", "all"]});
+    };
+    users
+}
+
+// Reads every user and every tag. Nothing is counted or copied.
+fn total_length(users: Vec[User]) -> Int {
+    let mut total = 0;
+    for user in users {
+        let name = user.name;
+        total += len(name);
+        for tag in user.tags {
+            total += len(tag);
+        };
+    };
+    total
+}
+
+// The result keeps the names, and the caller still has its users.
+fn names_of(users: Vec[User]) -> Vec[String] {
+    let mut names: Vec[String] = vec.new_vec();
+    for user in users {
+        names = vec.push(names, user.name);
+    };
+    names
+}
+
+// Both fields move out of `user`, so `vec.push` changes the vector in place.
+fn add_tag(user: User, tag: String) -> User {
+    User {name: user.name, tags: vec.push(user.tags, tag)}
+}
+
+// The loop goes through the names that were there when it started.
+fn double_up(start: Vec[String]) -> Vec[String] {
+    let mut names = start;
+    for name in names {
+        names = vec.push(names, f"{name} again");
+    };
+    names
+}
+
+fn first_tag(user: User) -> String {
+    match vec.first(user.tags) {
+        Some(tag) => tag,
+        None => "no tag",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let users = make_users(100);
+
+    let mut total = 0;
+    for _round in 0..1000 {
+        total += total_length(users);
+    };
+    println_int(total);
+
+    let names = double_up(names_of(users));
+    println_str(f"{names.len} {names[0]}, {names[199]}");
+
+    let mut tagged = users[7];
+    for i in 0..3 {
+        tagged = add_tag(tagged, f"extra {i}");
+    };
+    println_str(f"{tagged.name}: {tagged.tags.len} tags, first {first_tag(tagged)}");
+
+    // The closure is only called, so it borrows `label`.
+    let label = f"total of {users.len}";
+    let describe = |value: Int| -> String {
+        f"{label}: {value}"
+    };
+    println_str(describe(total));
+
+    // `old` stands for the name before the change.
+    let mut current = users[1];
+    let old = current.name;
+    current.name = "renamed";
+    println_str(f"{old} is now {current.name}");
+
+    if total == 1580000 && names.len == 200 && tagged.tags.len == 5 && old == "user 1" {
+        print_int(42);
+    } else {
+        print_int(0);
+    };
+    0
+}

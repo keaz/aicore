@@ -1092,6 +1092,422 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     );
 }
 
+/// Types and helpers for the tests of names that borrow. Every string comes
+/// from the heap, so a value that is freed too early is found.
+const USERS: &str = r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+enum Entry { One(String), Two(String, String), Nothing }
+
+fn text(prefix: String, n: Int) -> String { f"{prefix}{n}" }
+fn user(n: Int) -> User { User { name: text("user", n), tags: [text("a", n), text("b", n)] } }
+fn keep(u: User) -> User { u }
+fn show(items: Vec[String]) -> () effects { io } capabilities { io } {
+    let mut line = "";
+    for item in items { line = f"{line}{item};"; };
+    println_str(line);
+}
+"#;
+
+fn assert_users_output(body: &str, expected: &[&str]) {
+    assert_clean_output(&format!("{USERS}{body}"), expected);
+}
+
+#[test]
+fn a_name_keeps_its_value_when_the_source_changes() {
+    assert_users_output(
+        r#"
+fn changed() -> String {
+    let mut u = user(1);
+    let name = u.name;
+    u.name = text("new", 1);
+    let tags = u.tags;
+    u.tags = vec.push(u.tags, text("c", 1));
+    f"{name} {u.name} {tags.len} {u.tags.len}"
+}
+
+fn moved() -> String {
+    let u = user(2);
+    let name = u.name;
+    let kept = keep(u);
+    f"{name} {kept.name}"
+}
+
+fn rebuilt() -> User {
+    let u = user(3);
+    let name = u.name;
+    User { name: name, tags: vec.push(u.tags, name) }
+}
+
+fn reassigned_in_a_loop() -> String {
+    let mut current = text("s", 0);
+    let mut line = "";
+    for i in 0..3 {
+        let before = current;
+        current = text(before, i);
+        line = f"{line}{before},";
+    };
+    f"{line}{current}"
+}
+
+fn ended_by_an_inner_scope(inner: Bool) -> String {
+    let outer = text("outer", 1);
+    let picked = if inner { let u = user(4); let name = u.name; name } else { outer };
+    f"{picked} {outer}"
+}
+
+fn returned_early(stop: Bool) -> String {
+    let u = user(5);
+    let name = u.name;
+    if stop { return name; };
+    let tags = u.tags;
+    tags[1]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(changed());
+    println_str(moved());
+    let u = rebuilt();
+    show(u.tags);
+    println_str(reassigned_in_a_loop());
+    println_str(ended_by_an_inner_scope(true));
+    println_str(ended_by_an_inner_scope(false));
+    println_str(returned_early(true));
+    println_str(returned_early(false));
+    0
+}
+"#,
+        &[
+            "user1 new1 2 3",
+            "user2 user2",
+            "a3;b3;user3;",
+            "s0,s00,s001,s0012",
+            "user4 outer1",
+            "outer1 outer1",
+            "user5",
+            "b5",
+        ],
+    );
+}
+
+#[test]
+fn a_name_in_a_pattern_keeps_its_value_when_the_source_changes() {
+    assert_users_output(
+        r#"
+fn changed() -> String {
+    let mut found = Some(text("x", 1));
+    match found {
+        Some(x) => {
+            found = None();
+            let is_empty = match found { Some(_) => false, None => true };
+            f"{x} {is_empty}"
+        },
+        None => "none",
+    }
+}
+
+fn moved(entry: Entry) -> Vec[String] {
+    let nothing: Vec[String] = [];
+    match entry {
+        One(a) if len(a) > 5 => vec.push(nothing, a),
+        One(a) => [a, a],
+        Two(a, b) => vec.push(vec.push(nothing, b), a),
+        Nothing => nothing,
+    }
+}
+
+fn either(result: Result[String, String]) -> Vec[String] {
+    match result { Ok(x) | Err(x) => [x] }
+}
+
+fn both(result: Result[String, String]) -> String {
+    let inner = match result { Ok(x) | Err(x) => x };
+    let again = match result { Ok(x) => x, Err(_) => "error" };
+    f"{inner} {again}"
+}
+
+fn reassigned_in_a_loop() -> String {
+    let mut next = Some(text("n", 0));
+    let mut line = "";
+    let mut i = 0;
+    while i < 3 {
+        match next {
+            Some(value) => {
+                i += 1;
+                next = if i < 2 { Some(text(value, i)) } else { None() };
+                line = f"{line}{value},";
+            },
+            None => { i += 1; },
+        };
+    };
+    line
+}
+
+fn ended_by_an_inner_scope() -> String {
+    let part = match user(6) { User { name: name, tags: _ } => name };
+    let element = match vec.first(user(7).tags) { Some(tag) => tag, None => "none" };
+    f"{part} {element}"
+}
+
+fn early(u: User) -> Option[String] {
+    let tag = vec.get(u.tags, 1)?;
+    Some(tag)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(changed());
+    show(moved(One(text("long text ", 1))));
+    show(moved(One(text("t", 1))));
+    show(moved(Two(text("t", 1), text("t", 2))));
+    show(moved(Nothing()));
+    show(either(Ok(text("ok", 1))));
+    show(either(Err(text("err", 1))));
+    println_str(both(Ok(text("ok", 2))));
+    println_str(both(Err(text("err", 2))));
+    println_str(reassigned_in_a_loop());
+    println_str(ended_by_an_inner_scope());
+    match early(user(8)) { Some(tag) => println_str(tag), None => println_str("none") };
+    0
+}
+"#,
+        &[
+            "x1 true",
+            "long text 1;",
+            "t1;t1;",
+            "t2;t1;",
+            "",
+            "ok1;",
+            "err1;",
+            "ok2 ok2",
+            "err2 error",
+            "n0,n01,",
+            "user6 a7",
+            "b8",
+        ],
+    );
+}
+
+#[test]
+fn a_for_loop_sees_the_items_that_were_there_when_it_started() {
+    assert_users_output(
+        r#"
+fn pushes() -> Int effects { io } capabilities { io } {
+    let mut items = [text("p", 1), text("p", 2)];
+    for item in items {
+        items = vec.push(items, f"{item}+");
+        println_str(item);
+    };
+    items.len
+}
+
+fn replaces() -> Int effects { io } capabilities { io } {
+    let mut items = [text("r", 1), text("r", 2)];
+    for item in items {
+        items = [];
+        println_str(item);
+        items = vec.push(items, item);
+    };
+    items.len
+}
+
+fn changes_a_field() -> Int effects { io } capabilities { io } {
+    let mut u = user(1);
+    for tag in u.tags {
+        u.tags = vec.push(u.tags, tag);
+        println_str(tag);
+    };
+    u = user(2);
+    for tag in u.tags { u = user(3); println_str(tag); };
+    u.tags.len
+}
+
+fn kept(users: Vec[User]) -> Vec[User] {
+    let mut out: Vec[User] = [];
+    for u in users { out = vec.push(out, u); };
+    out
+}
+
+fn find(users: Vec[User], name: String) -> Option[User] {
+    for u in users { if u.name == name { return Some(u); }; };
+    None()
+}
+
+fn last_before(users: Vec[User], stop: String) -> String {
+    let mut last = "none";
+    for u in users {
+        if u.name == stop { break; };
+        last = u.name;
+    };
+    last
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(pushes());
+    println_int(replaces());
+    println_int(changes_a_field());
+    let users = [user(1), user(2), user(3)];
+    let copies = kept(users);
+    let handed_over = kept([user(4), user(5)]);
+    println_int(copies.len + users.len + handed_over.len);
+    match find(users, "user2") { Some(u) => show(u.tags), None => println_str("none") };
+    println_str(last_before(users, "user3"));
+    println_str(last_before(users, "user1"));
+    0
+}
+"#,
+        &[
+            "p1", "p2", "4", "r1", "r2", "1", "a1", "b1", "a2", "b2", "2", "8", "a2;b2;", "user2",
+            "none",
+        ],
+    );
+}
+
+#[test]
+fn a_name_keeps_its_value_across_an_await() {
+    assert_users_output(
+        r#"
+async fn next(n: Int) -> Int { n + 1 }
+async fn quote(s: String) -> String { f"<{s}>" }
+
+async fn names(n: Int) -> String {
+    let mut u = user(n);
+    let name = u.name;
+    let one = await next(0);
+    u = user(n + one);
+    let quoted = await quote(name);
+    f"{name} {quoted} {u.name}"
+}
+
+async fn items(u: User) -> String {
+    let mut line = "";
+    for tag in u.tags {
+        let quoted = await quote(tag);
+        line = f"{line}{quoted}{tag}";
+    };
+    for tag in user(9).tags {
+        let one = await next(0);
+        line = f"{line},{tag}{one}";
+    };
+    line
+}
+
+async fn parts(found: Option[User]) -> Vec[String] {
+    match found {
+        Some(u) => {
+            let one = await next(0);
+            vec.push(u.tags, text("c", one))
+        },
+        None => [],
+    }
+}
+
+// The future is dropped while its names still borrow.
+fn never_awaited() -> Int { let waiting = names(7); 1 }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let line = await names(1);
+    println_str(line);
+    let loops = await items(user(3));
+    println_str(loops);
+    let tags = await parts(Some(user(4)));
+    show(tags);
+    println_int(never_awaited());
+    0
+}
+"#,
+        &[
+            "user1 <user1> user2",
+            "<a3>a3<b3>b3,a91,b91",
+            "a4;b4;c1;",
+            "1",
+        ],
+    );
+}
+
+#[test]
+fn a_closure_that_is_stored_after_it_was_used_owns_its_captures() {
+    assert_users_output(
+        r#"
+struct Holder { run: Fn(Int) -> String }
+
+fn apply(f: Fn(Int) -> String, n: Int) -> String { f(n) }
+
+fn stored() -> Holder effects { io } capabilities { io } {
+    let label = text("stored", 1);
+    let f = |n: Int| -> String { f"{label}/{n}" };
+    println_str(f(1));
+    Holder { run: f }
+}
+
+fn returned(early: Bool) -> Fn(Int) -> String effects { io } capabilities { io } {
+    let label = text("returned", 1);
+    let f = |n: Int| -> String { f"{label}/{n}" };
+    println_str(apply(f, 1));
+    if early { return f; };
+    |n: Int| -> String { f"[{f(n)}]" }
+}
+
+fn only_called() -> String {
+    let label = text("called", 1);
+    let f = |n: Int| -> String { f"{label}/{n}" };
+    f"{f(1)} {apply(f, 2)} {label}"
+}
+
+fn called_after_a_change() -> String {
+    let mut label = text("old", 1);
+    let f = |n: Int| -> String { f"{label}/{n}" };
+    label = text("new", 1);
+    f"{f(1)} {label}"
+}
+
+fn returns_its_capture() -> Vec[String] {
+    let label = text("capture", 1);
+    let f = || -> String { label };
+    [f(), f(), label]
+}
+
+fn collected() -> Vec[Fn(Int) -> String] {
+    let mut all: Vec[Fn(Int) -> String] = [];
+    for i in 0..3 {
+        let label = text("c", i);
+        let f = |n: Int| -> String { f"{label}/{n}" };
+        if len(f(i)) > 0 { all = vec.push(all, f); };
+    };
+    all
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let holder = stored();
+    println_str(apply(holder.run, 2));
+    println_str(apply(returned(true), 2));
+    println_str(apply(returned(false), 2));
+    println_str(only_called());
+    println_str(called_after_a_change());
+    show(returns_its_capture());
+    for f in collected() { println_str(f(7)); };
+    0
+}
+"#,
+        &[
+            "stored1/1",
+            "stored1/2",
+            "returned1/1",
+            "returned1/2",
+            "returned1/1",
+            "[returned1/2]",
+            "called1/1 called1/2 called1",
+            "old1/1 new1",
+            "capture1;capture1;capture1;",
+            "c0/7",
+            "c1/7",
+            "c2/7",
+        ],
+    );
+}
+
 #[test]
 fn long_loops_do_not_use_more_stack() {
     assert_clean_output(

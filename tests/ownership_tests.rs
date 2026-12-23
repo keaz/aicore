@@ -697,6 +697,11 @@ fn the_last_use_takes_and_an_earlier_one_shares() {
             &["main: 's' by vec.push: takes", "!read_again"],
         ),
         (
+            "a closure waits for the end of the scope",
+            "fn main() -> Int { let f = |n: Int| -> Int { n }; let all = vec.push([], f); vec.vec_len(all) }",
+            &["main: 'f' by vec.push: scope_end"],
+        ),
+        (
             "parts are separate",
             "fn main() -> Int { let u = User { name: \"a\", tags: [\"b\"] }; let v = vec.push(u.tags, \"c\"); len(u.name) + vec.vec_len(v) }",
             &["main: 'u.tags' by vec.push: takes"],

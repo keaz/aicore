@@ -138,6 +138,18 @@ To use a value in two places, pass it to functions that only read it, or read wh
 - **Take.** A function takes a parameter that its body keeps on some path: returns, stores, captures in a closure that leaves the scope, or passes to a function that takes it. The last use of a value hands it over, without a second owner.
 - **Share.** Something keeps a value that is still needed elsewhere. The value gets a second owner.
 
+A name that borrows costs nothing: no count changes when it gets the value or when its scope ends. The compiler decides it for each name, and falls back to an owner of its own when it is not sure:
+
+- **A name for a part of a value** (`let n = user.name;`, `match user { ... }`, `let (a, b) = pair;`) borrows while the value stays as it is. If the value is assigned, changed or handed over while the name is still in use, the name owns its part. So `n` always keeps the value it had at the start.
+- **Parts leave one by one.** `User { name: u.name, tags: vec.push(u.tags, t) }` takes both fields out of `u` when nothing reads them later, so `vec.push` changes the vector in place.
+- **A `match`** takes the payload out of a value that nothing reads later.
+- **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A body that changes the vector it goes through still sees the items that were there at the start.
+- **A closure** borrows what it captures when it is only called, or passed to a function that only calls it. A closure that is stored, returned or passed on owns its captures.
+
+None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
+
+[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds.
+
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
 A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
@@ -163,6 +175,7 @@ The second part of the line says why the value cannot be handed over:
 | `closure` | `the closure around it needs it for its next call` | A closure keeps a value that it captured. |
 | `caller` | `it still belongs to the caller` | The value is a part of `&mut self`, of a reference, or of a resource that the function only uses. |
 | `drop` | `the value it is part of has a 'drop' method` | `drop` needs the whole value. |
+| `scope_end` | `what a closure or 'dyn' value holds is dropped when the scope ends` | The value has a closure or a `dyn` value in it. That is never handed over, see [Rules for copies](#rules-for-copies). |
 
 A share is not a mistake. To avoid one, make the keeping use the last one, or build a new value instead of keeping the old one. The report never claims a borrow that is not certain: what the compiler cannot decide is listed as a share. The report has no effect on the program that is built.
 
@@ -196,7 +209,7 @@ fn value_semantics() -> Bool {
 - Copying a `Vec` (binding it to another name, passing it to a function, storing it in a struct) is O(1): copies share the underlying buffer and add a reference to it, and the runtime never writes buffer slots another value can read.
 - Cost model:
   - `push` and `append` on the most recent value of a buffer are amortized O(1) per element. The runtime tracks, per buffer, the largest length any value has claimed (its frontier); a value whose length equals the frontier writes the free slots after it in place. Appending to an older value copies the elements into a new buffer first.
-  - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`, which `for` loops over a `Vec` use) are O(1) views of the same buffer.
+  - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`) are O(1) views of the same buffer.
   - `v[i] = x`, `v[i].f = x` and `v[i] += x` change the element in place, O(1), when no other value shares the buffer, and copy the vector first otherwise.
   - `set`, `insert` (except at the end) and `remove_at` in the middle change the buffer in place when the argument is the last use of a vector that no other value shares, as in `v = vec.set(v, i, x);`: `set` is then O(1). Otherwise they copy the vector first, O(n), because the caller's vector stays as it was. `reverse` always copies.
   - `sort` is a stable O(n log n) merge sort that returns a new vector.
