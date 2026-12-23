@@ -261,6 +261,9 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_take_at(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
+        text.push_str(
+            "declare i64 @aic_rt_vec_swap_remove(i8**, i64*, i64*, i64, i64, i8*, i8*)\n",
+        );
         text.push_str("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_contains(i8*, i64, i64, i64, i64, i8*)\n");

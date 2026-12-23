@@ -1723,3 +1723,261 @@ fn main() -> Int effects { io } capabilities { io } {
         &["old1 new1", "old2 new2", "old3 item3 new3 none"],
     );
 }
+
+/// Maps and values with a `drop` method leave a vector from every place. The
+/// leak check fails for a map that stays open or closes twice.
+#[test]
+fn a_value_leaves_a_vector_and_ends_once() {
+    let body = r#"
+struct Pair { name: Noisy, m: Map[Int, Int] }
+
+fn four() -> Vec[Noisy] { [make("a"), make("b"), make("c"), make("d")] }
+fn pairs() -> Vec[Pair] {
+    let mut all: Vec[Pair] = [];
+    for i in 0..3 { all = vec.push(all, Pair { name: make(f"pair {i}"), m: map.insert(map.new_map(), i, i) }); };
+    all
+}
+fn maps() -> Vec[Map[Int, Int]] {
+    [map.insert(map.new_map(), 7, 0), map.insert(map.new_map(), 7, 1), map.insert(map.new_map(), 7, 2)]
+}
+fn names(v: Vec[Noisy]) -> String {
+    let mut line = "";
+    let mut i = 0;
+    while i < v.len { line = f"{line}{v[i].name}"; i = i + 1; };
+    line
+}
+fn name_of(item: Option[Noisy]) -> String { match item { Some(n) => n.name, None => "nothing" } }
+fn number_of(item: Option[Map[Int, Int]]) -> Int {
+    match item { Some(m) => match map.get(m, 7) { Some(n) => n, None => -1 }, None => -2 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut i = -1;
+    while i < 5 {
+        if true {
+            let (item, rest) = vec.take_at(four(), i);
+            println_str(f"take {i}: {name_of(item)}, {names(rest)}");
+        };
+        if true {
+            let (item, rest) = vec.swap_remove(four(), i);
+            println_str(f"swap {i}: {name_of(item)}, {names(rest)}");
+        };
+        let (a, left) = vec.take_at(maps(), i);
+        let (b, others) = vec.swap_remove(maps(), i);
+        println_str(f"maps {number_of(a)} {number_of(b)} {left.len} {others.len}");
+        i = i + 1;
+    };
+    if true { let (_, rest) = vec.take_at(four(), 1); println_str(names(rest)); };
+    if true { let (item, _) = vec.swap_remove(four(), 1); println_str(name_of(item)); };
+    vec.take_at(four(), 3);
+    println_str("pairs");
+    let (first, rest) = vec.swap_remove(pairs(), 0);
+    match first { Some(pair) => println_int(map.size(pair.m)), None => () };
+    println_int(rest.len);
+    0
+}
+"#;
+    let output = run_with_leak_check(&format!("{NOISY}{body}"), &[], &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let shown: Vec<&str> = (lines.iter().copied())
+        .filter(|line| !line.starts_with("drop "))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "take -1: nothing, abcd",
+            "swap -1: nothing, abcd",
+            "maps -2 -2 3 3",
+            "take 0: a, bcd",
+            "swap 0: a, dbc",
+            "maps 0 0 2 2",
+            "take 1: b, acd",
+            "swap 1: b, adc",
+            "maps 1 1 2 2",
+            "take 2: c, abd",
+            "swap 2: c, abd",
+            "maps 2 2 2 2",
+            "take 3: d, abc",
+            "swap 3: d, abc",
+            "maps -2 -2 3 3",
+            "take 4: nothing, abcd",
+            "swap 4: nothing, abcd",
+            "maps -2 -2 3 3",
+            "acd",
+            "b",
+            "pairs",
+            "1",
+            "2",
+        ],
+        "{stdout}"
+    );
+    // The two vectors of a turn, and the three that lose a part or both.
+    for name in ["a", "b", "c", "d"] {
+        let ends = lines.iter().filter(|line| **line == format!("drop {name}"));
+        assert_eq!(ends.count(), 6 * 2 + 3, "{name} in {stdout}");
+    }
+    for name in ["pair 0", "pair 1", "pair 2"] {
+        let ends = lines.iter().filter(|line| **line == format!("drop {name}"));
+        assert_eq!(ends.count(), 1, "{name} in {stdout}");
+    }
+}
+
+/// The second owner of a vector, a loop over it, a name for an element and an
+/// arm of a match see the values from before the removals.
+#[test]
+fn removals_do_not_change_what_others_read() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.vec;
+
+struct Bag { items: Vec[String] }
+
+fn texts(n: Int) -> Vec[String] {
+    let mut v: Vec[String] = [];
+    for i in 0..n { v = vec.push(v, f"text {i}"); };
+    v
+}
+fn text_of(item: Option[String]) -> String { match item { Some(s) => s, None => "nothing" } }
+
+fn second_owner() -> () effects { io } capabilities { io } {
+    let all = texts(300);
+    let (a, front) = vec.take_at(all, 0);
+    let (b, middle) = vec.take_at(all, 7);
+    let (c, swapped) = vec.swap_remove(all, 7);
+    println_str(f"{text_of(a)} {text_of(b)} {text_of(c)}, {front[0]} {middle[7]} {swapped[7]}, {all[0]} {all[7]} {all.len}");
+    let mut part = all;
+    while part.len > 2 { part = vec.remove_at(part, 0); };
+    println_str(f"{part[0]} {part[1]}, {all[0]} {all[299]}");
+}
+
+fn in_a_loop() -> () effects { io } capabilities { io } {
+    let mut v = texts(400);
+    let first = v[0];
+    let last = v[399];
+    let mut turns = 0;
+    let mut seen = "";
+    for s in v {
+        if v.len > 0 { v = vec.remove_at(v, 0); };
+        if v.len > 1 { v = vec.pop(v); };
+        turns = turns + 1;
+        seen = s;
+    };
+    println_str(f"{turns} {seen}, {first} {last}, {v.len}");
+
+    let mut bag = Bag { items: texts(400) };
+    let kept = bag.items[398];
+    turns = 0;
+    for s in bag.items {
+        let (item, rest) = vec.swap_remove(bag.items, 1);
+        bag.items = rest;
+        turns = turns + 1;
+        seen = s;
+    };
+    println_str(f"{turns} {seen}, {kept}, {bag.items[0]} {bag.items.len}");
+}
+
+fn in_an_arm() -> () effects { io } capabilities { io } {
+    let mut v = texts(300);
+    match vec.get(v, 5) {
+        Some(s) => {
+            while v.len > 1 { v = vec.pop(v); };
+            println_str(f"{s}, {v[0]}");
+        },
+        None => println_str("nothing"),
+    };
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    second_owner();
+    in_a_loop();
+    in_an_arm();
+    0
+}
+"#,
+        &[
+            "text 0 text 7 text 7, text 1 text 8 text 299, text 0 text 7 300",
+            "text 298 text 299, text 0 text 299",
+            "400 text 399, text 0 text 399, 0",
+            "400 text 399, text 398, text 0 1",
+            "text 5, text 0",
+        ],
+    );
+}
+
+#[test]
+fn a_vector_that_lost_most_items_gives_its_room_back() {
+    // From the limit review: vectors of one item that had 20,000.
+    let kept = r#"
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+fn last(n: Int) -> Vec[Int] {
+    let mut v: Vec[Int] = [];
+    for i in 0..n { v = vec.push(v, i); };
+    while v.len > 1 { v = vec.remove_at(v, 0); };
+    v
+}
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let count = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let mut keep: Vec[Vec[Int]] = [];
+    for i in 0..count { keep = vec.push(keep, last(20000)); };
+    let mut total = 0;
+    for v in keep { total = total + v[0]; };
+    print_int(total);
+    0
+}
+"#;
+    let (_, _, one_peak) = memory_usage(kept, "1");
+    let (total, _, peak) = memory_usage(kept, "51");
+    assert_eq!(total, (51 * 19_999).to_string());
+    assert!(
+        peak < one_peak + 100_000,
+        "50 vectors of one item hold {} bytes",
+        peak - one_peak
+    );
+
+    // At the length where the elements just moved, more removals and pushes do
+    // not move them again. The same for large elements, where one is enough
+    // for a large buffer.
+    let steady = r#"
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Block { a: (Int, Int, Int, Int, Int, Int, Int, Int), b: (Int, Int, Int, Int, Int, Int, Int, Int), c: (Int, Int, Int, Int, Int, Int, Int, Int), d: (Int, Int, Int, Int, Int, Int, Int, Int), e: Int }
+
+fn block(n: Int) -> Block {
+    let part = (n, n, n, n, n, n, n, n);
+    Block { a: part, b: part, c: part, d: part, e: n }
+}
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let turns = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let mut v: Vec[Int] = [];
+    for i in 0..1024 { v = vec.push(v, i); };
+    while v.len > 255 { v = vec.pop(v); };
+    let mut blocks: Vec[Block] = [];
+    for i in 0..turns {
+        v = vec.push(vec.push(v, i), i);
+        v = vec.pop(vec.pop(v));
+        blocks = vec.pop(vec.push(blocks, block(i)));
+    };
+    print_int(v.len + blocks.len + vec.vec_cap(v));
+    0
+}
+"#;
+    let (capacity, few, _) = memory_usage(steady, "10");
+    let (same, many, _) = memory_usage(steady, "10000");
+    assert_eq!((capacity.as_str(), same.as_str()), ("765", "765"));
+    assert!(many <= few + 10, "{few} and {many} allocations");
+}

@@ -99,7 +99,7 @@ These are the price of having no lifetimes and no garbage collector. They are do
 | `E1374` | 3.10 | a call of the `drop` method of a `Drop` impl, which only the owner runs |
 | `E1375` | 3.10 | `Drop` is implemented for a type that is neither a struct or enum of the program nor a handle |
 
-`E1332` and `E1333` are in the block of #472. The execution plan reserves `E1372` to `E1374` for MEM-T11. The other steps need no new code. Shares are not a diagnostic, because they are not a mistake.
+`E1332` and `E1333` are in the block of #472. The execution plan reserves `E1372` to `E1375` for MEM-T11. The other steps need no new code. Shares are not a diagnostic, because they are not a mistake.
 
 ## Checks for every step
 

@@ -3255,25 +3255,16 @@ static unsigned char* aic_rt_vec_copy_buffer(
     return out;
 }
 
-/* Turns the caller's reference to `value` into sole ownership of a buffer with
- * at least `min_cap` slots after `value->ptr`, holding the value's elements and
- * nothing after them. Returns 0, with nothing changed, when memory runs out. */
-static int aic_rt_vec_take(AicVecParts* value, size_t min_cap, const AicRtElemOps* ops) {
+/* Gives the value a new buffer with `cap` slots. The elements move there when
+ * the caller holds the only reference to the old buffer, and are copied when
+ * not. Returns 0, with the value as it was, when memory runs out. */
+static int aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
     int unique = value->base != NULL && aic_rt_is_unique(value->base);
     if (unique) {
         aic_rt_vec_trim_tail(value, ops);
-        if (min_cap <= value->cap) {
-            return 1;
-        }
     }
-    size_t next_cap = min_cap > value->cap ? min_cap : value->cap;
-    unsigned char* out = aic_rt_vec_copy_buffer(
-        value->ptr,
-        value->len,
-        next_cap,
-        value->elem,
-        unique ? NULL : ops
-    );
+    unsigned char* out =
+        aic_rt_vec_copy_buffer(value->ptr, value->len, cap, value->elem, unique ? NULL : ops);
     if (out == NULL) {
         return 0;
     }
@@ -3284,9 +3275,44 @@ static int aic_rt_vec_take(AicVecParts* value, size_t min_cap, const AicRtElemOp
     aic_rt_vec_drop_buffer(value->base, value->elem, ops);
     value->ptr = out;
     value->base = out;
-    value->cap = next_cap;
+    value->cap = cap;
     value->offset = 0;
     return 1;
+}
+
+/* Turns the caller's reference to `value` into sole ownership of a buffer with
+ * at least `min_cap` slots after `value->ptr`, holding the value's elements and
+ * nothing after them. Returns 0, with nothing changed, when memory runs out. */
+static int aic_rt_vec_take(AicVecParts* value, size_t min_cap, const AicRtElemOps* ops) {
+    if (min_cap <= value->cap && value->base != NULL && aic_rt_is_unique(value->base)) {
+        aic_rt_vec_trim_tail(value, ops);
+        return 1;
+    }
+    return aic_rt_vec_move_to(value, min_cap > value->cap ? min_cap : value->cap, ops);
+}
+
+/* A removal gives back the room of buffers of this many bytes and more. */
+#define AIC_RT_VEC_LARGE_BYTES 1024
+
+/* Stores a value that an element was removed from. When it uses less than a
+ * quarter of a large buffer that no other value reads, its elements move to a
+ * buffer with room for twice as many. They move again after as many pushes, or
+ * after half of them went, so a removal costs O(1) on average. Without memory
+ * for the new buffer the value keeps the old one. */
+static void aic_rt_vec_store_removed(
+    AicVecParts* value,
+    const AicRtElemOps* ops,
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap
+) {
+    size_t slots = value->offset + value->cap;
+    size_t cap = value->len < 2 ? 4 : value->len * 2;
+    if (value->len < slots / 4 && cap <= slots / 2 &&
+        slots * value->elem >= AIC_RT_VEC_LARGE_BYTES && aic_rt_is_unique(value->base)) {
+        (void)aic_rt_vec_move_to(value, cap, ops);
+    }
+    aic_rt_vec_store(value, io_ptr, io_len, io_cap);
 }
 
 /* Returns a buffer whose slots [len, need) after the value's elements the
@@ -3637,7 +3663,7 @@ int64_t aic_rt_vec_pop(
     if (aic_rt_is_unique(value.base)) {
         aic_rt_vec_trim_tail(&value, ops);
     }
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
     return 0;
 }
 
@@ -3752,7 +3778,7 @@ int64_t aic_rt_vec_remove_at(
         if (unique) {
             aic_rt_vec_trim_tail(&value, ops);
         }
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
         return 1;
     }
     if (idx == 0) {
@@ -3775,7 +3801,7 @@ int64_t aic_rt_vec_remove_at(
         value.offset += 1;
         value.len = remaining;
         value.cap -= 1;
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
         return 1;
     }
     if (!aic_rt_vec_take(&value, value.cap, ops)) {
@@ -3786,7 +3812,7 @@ int64_t aic_rt_vec_remove_at(
     memmove(slot, slot + value.elem, (remaining - idx) * value.elem);
     value.len = remaining;
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + remaining);
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
     return 1;
 }
 
@@ -3824,10 +3850,41 @@ int64_t aic_rt_vec_take_at(
         value.offset += 1;
         value.len -= 1;
         value.cap -= 1;
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
         return 1;
     }
     (void)aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
+    return 1;
+}
+
+/* Like aic_rt_vec_take_at, but the last element moves to the free place, so
+ * the others stay where they are. */
+int64_t aic_rt_vec_swap_remove(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t index,
+    int64_t elem_size,
+    unsigned char* out_value,
+    const AicRtElemOps* ops
+) {
+    AicVecParts value;
+    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return 0;
+    }
+    if (index < 0 || (size_t)index + 1 >= value.len) {
+        return aic_rt_vec_take_at(io_ptr, io_len, io_cap, index, elem_size, out_value, ops);
+    }
+    memset(out_value, 0, value.elem);
+    if (!aic_rt_vec_take(&value, value.cap, ops)) {
+        return 0;
+    }
+    unsigned char* slot = value.ptr + ((size_t)index * value.elem);
+    value.len -= 1;
+    memcpy(out_value, slot, value.elem);
+    memcpy(slot, value.ptr + (value.len * value.elem), value.elem);
+    aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + value.len);
+    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
     return 1;
 }
 
@@ -3881,29 +3938,9 @@ int64_t aic_rt_vec_shrink_to_fit(
         aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
         return 0;
     }
-    int unique = aic_rt_is_unique(value.base) != 0;
-    if (unique) {
-        aic_rt_vec_trim_tail(&value, ops);
-    }
-    unsigned char* out = aic_rt_vec_copy_buffer(
-        value.ptr,
-        value.len,
-        value.len,
-        value.elem,
-        unique ? NULL : ops
-    );
-    if (out == NULL) {
+    if (!aic_rt_vec_move_to(&value, value.len, ops)) {
         return 1;
     }
-    if (unique) {
-        /* The elements moved; only skipped ones are left in the old buffer. */
-        aic_rt_block_of(value.base)->meta.committed = (int64_t)value.offset;
-    }
-    aic_rt_vec_drop_buffer(value.base, value.elem, ops);
-    value.ptr = out;
-    value.base = out;
-    value.cap = value.len;
-    value.offset = 0;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return 0;
 }

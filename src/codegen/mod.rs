@@ -1985,6 +1985,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_vec_set_intrinsic",
     "aic_vec_shrink_to_fit_intrinsic",
     "aic_vec_slice_intrinsic",
+    "aic_vec_swap_remove_intrinsic",
     "aic_vec_take_intrinsic",
 ];
 

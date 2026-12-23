@@ -3767,6 +3767,20 @@ fn unit_std_vec_public_apis_delegate_to_runtime_intrinsics() {
     assert_delegate_call(
         &vec_source,
         "std/vec.aic",
+        "take_at",
+        "aic_vec_take_intrinsic",
+        2,
+    );
+    assert_delegate_call(
+        &vec_source,
+        "std/vec.aic",
+        "swap_remove",
+        "aic_vec_swap_remove_intrinsic",
+        2,
+    );
+    assert_delegate_call(
+        &vec_source,
+        "std/vec.aic",
         "contains",
         "aic_vec_contains_intrinsic",
         2,

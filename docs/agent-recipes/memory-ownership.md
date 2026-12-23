@@ -120,7 +120,25 @@ fn main() -> Int {
 }
 ```
 
-Do not wrap the value in a `Vec` or a closure to get around the error: these keep the value too, and taking it out of them is `E1327`.
+Do not wrap the value in a closure to get around the error: the closure keeps the value too, and taking it out is `E1327`.
+
+An element of a `Vec` also belongs to the `Vec`: `let m = maps[0];` only borrows it, and `map.close_map(m)` is then `E1327`. Take it out with a call that returns the element and the rest:
+
+```aic
+import std.map;
+import std.vec;
+
+fn close_first(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
+    let (first, rest) = vec.take_at(maps, 0);   // or vec.swap_remove: O(1) for every index, changes the order
+    match first { Some(m) => map.close_map(m), None => () };
+    rest
+}
+
+fn main() -> Int {
+    let scores: Map[String, Int] = map.new_map();
+    vec.vec_len(close_first([scores]))
+}
+```
 
 ## When `drop` Runs
 
@@ -228,4 +246,4 @@ fn append(lines: Vec[String], line: String) -> Int {
 fn main() -> Int { append([], "a") }
 ```
 
-Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).
+Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).

@@ -567,6 +567,36 @@ fn only_the_owner_runs_drop() {
 }
 
 #[test]
+fn the_help_for_an_element_names_the_functions_that_take_it() {
+    let cases = [
+        ("let v = [open()]; let m = v[0]; finish(m)", true),
+        (
+            "let v = [open()]; match vec.get(v, 0) { Some(m) => finish(m), None => 0 }",
+            true,
+        ),
+        (
+            "let m = open(); let f = || -> Int { finish(m) }; f()",
+            false,
+        ),
+    ];
+    for (body, takes_element) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        fs::write(&path, format!("{PRELUDE}fn main() -> Int {{ {body} }}")).expect("write source");
+        let front = run_on_compiler_stack("ownership", || run_frontend(&path))
+            .expect("compiler thread")
+            .expect("frontend");
+        let found = front.diagnostics.iter().find(|found| found.code == "E1327");
+        let help = &found.unwrap_or_else(|| panic!("no E1327 for {body}")).help;
+        assert_eq!(
+            help.iter().any(|help| help.contains("`vec.take_at`")),
+            takes_element,
+            "{help:?} for {body}"
+        );
+    }
+}
+
+#[test]
 fn drop_is_only_for_types_that_run_it() {
     // `drop` never ran for the first group. For the second it would change a
     // type that `std` uses too.

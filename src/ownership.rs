@@ -2054,7 +2054,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             return false;
         }
         if self.roots[alias.root].kind == RootKind::Captured {
-            let owner = "the closure".to_string();
+            let owner = Owner::Other("the closure".to_string());
             let ty = self.place_type(alias).unwrap_or_default();
             self.report_kept(&self.describe(place), &ty, &owner, span, only_if);
             return false;
@@ -2095,7 +2095,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     /// Reports that a value of type `ty` which `owner` keeps is moved out of it.
-    fn report_kept(&mut self, name: &str, ty: &str, owner: &str, span: Span, only_if: &OnlyIf) {
+    fn report_kept(&mut self, name: &str, ty: &str, owner: &Owner, span: Span, only_if: &OnlyIf) {
         if let Some(params) = only_if {
             self.copies_type_params(params, span);
             return;
@@ -2105,8 +2105,15 @@ impl<'w, 'a> Walker<'w, 'a> {
         } else {
             format!("'{name}'")
         };
+        let is_vec = matches!(owner, Owner::Place(place)
+            if self.place_type(place).is_some_and(|ty| short_name(&ty) == "Vec"));
+        let owner = self.describe_owner(owner);
         let message = format!("cannot move {what}: it belongs to {owner}, which keeps it");
-        let help = format!("use the value while {owner} holds it, or move {owner} as a whole");
+        let help = if is_vec {
+            format!("use the value while {owner} holds it, or take it out: `vec.take_at` and `vec.swap_remove` return the element and the `Vec` without it")
+        } else {
+            format!("use the value while {owner} holds it, or move {owner} as a whole")
+        };
         self.unique_error("E1327", message, span, help, ty);
     }
 
@@ -2252,8 +2259,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     ) {
         for (owner, only_if) in views {
             if refuse(owner) {
-                let owner = self.describe_owner(owner);
-                self.report_kept(name, ty, &owner, span, only_if);
+                self.report_kept(name, ty, owner, span, only_if);
             }
         }
     }
@@ -2476,10 +2482,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     self.summary.viewed.insert(param);
                 }
                 OuterOwner::Other => self.summary.borrowed_result = true,
-                OuterOwner::Inner => {
-                    let owner = self.describe_owner(owner);
-                    self.report_kept("", ty, &owner, span, only_if);
-                }
+                OuterOwner::Inner => self.report_kept("", ty, owner, span, only_if),
             }
         }
         self.check_function_exit();

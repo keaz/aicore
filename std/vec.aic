@@ -329,6 +329,22 @@ intrinsic fn aic_vec_clear_intrinsic[T](v: Vec[T]) -> Vec[T];
 /// Returns `None` and the whole Vec when `index` is out of bounds.
 intrinsic fn aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]);
 
+/// `aic_vec_swap_remove_intrinsic` in `std.vec`.
+///
+/// Like `aic_vec_take_intrinsic`, but the last element moves to the free place.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.vec` and call `aic_vec_swap_remove_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `None` and the whole Vec when `index` is out of bounds.
+intrinsic fn aic_vec_swap_remove_intrinsic[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]);
+
 /// `aic_vec_reserve_intrinsic` in `std.vec`.
 ///
 /// ## Example
@@ -531,6 +547,46 @@ fn insert[T](v: Vec[T], index: Int, value: T) -> Vec[T] {
 /// Returns module-defined error variants when the operation fails.
 fn remove_at[T](v: Vec[T], index: Int) -> Vec[T] {
     aic_vec_remove_at_intrinsic(v, index)
+}
+
+/// `take_at` in `std.vec`.
+///
+/// Takes the element at `index` out of `v` and returns it with the Vec without
+/// it. The order of the other elements stays. The element moves, so this works
+/// for resource handles and for types with a `drop` method. It is O(1) for the
+/// first and the last element, and moves the elements after `index` otherwise.
+///
+/// ## Example
+/// ```aic
+/// // let (first, rest) = vec.take_at(maps, 0);
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `None` and the whole Vec when `index` is out of bounds.
+fn take_at[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]) {
+    aic_vec_take_intrinsic(v, index)
+}
+
+/// `swap_remove` in `std.vec`.
+///
+/// Like `take_at`, but the last element moves to the free place, so it is O(1)
+/// for every `index` and the order of the elements changes.
+///
+/// ## Example
+/// ```aic
+/// // let (job, rest) = vec.swap_remove(jobs, 2);
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `None` and the whole Vec when `index` is out of bounds.
+fn swap_remove[T](v: Vec[T], index: Int) -> (Option[T], Vec[T]) {
+    aic_vec_swap_remove_intrinsic(v, index)
 }
 
 /// `contains` in `std.vec`.

@@ -9684,6 +9684,14 @@
     {
       "module": "std.vec",
       "kind": "fn",
+      "signature": "aic_vec_swap_remove_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
+      }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
       "signature": "aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
       "modes": {
         "v": "takes"
@@ -9926,6 +9934,22 @@
       "signature": "sort[T](v: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]",
       "modes": {
         "v": "takes_if_result_kept"
+      }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "swap_remove[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
+      }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "take_at[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
       }
     },
     {

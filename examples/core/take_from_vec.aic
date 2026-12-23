@@ -1,0 +1,95 @@
+module examples.core.take_from_vec;
+
+// Take values out of a vector.
+//
+// `vec.take_at` and `vec.swap_remove` return the element and the vector
+// without it. The element moves out, so this also works for values with one
+// owner: resource handles and types with a `drop` method.
+import std.io;
+import std.map;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Worker {
+    name: String,
+    done: Map[String, Int],
+}
+
+impl Drop[Worker] {
+    fn drop(self: Worker) -> () effects { io } {
+        println_str(f"{self.name} stops after {map.size(self.done)} jobs");
+    }
+}
+
+fn worker(name: String) -> Worker {
+    Worker {name: name, done: map.new_map()}
+}
+
+fn names(workers: Vec[Worker]) -> String {
+    let mut line = "";
+    let mut i = 0;
+    while i < vec.vec_len(workers) {
+        line = f"{line} {workers[i].name}";
+        i = i + 1;
+    };
+    line
+}
+
+fn workers_leave() -> () effects { io } capabilities { io } {
+    let workers = [worker("ada"), worker("bob"), worker("cid"), worker("dan")];
+
+    // The order of the others stays.
+    let (second, rest) = vec.take_at(workers, 1);
+    println_str(f"left:{names(rest)}");
+    work_alone(second);
+
+    // The last element moves to the free place, so no other element moves.
+    let (first, rest) = vec.swap_remove(rest, 0);
+    println_str(f"left:{names(rest)}");
+    work_alone(first);
+
+    // With an index out of range, nothing leaves the vector.
+    let (nobody, rest) = vec.take_at(rest, 7);
+    println_str(f"left:{names(rest)}");
+    work_alone(nobody);
+
+    // Each worker stops once: first the two in `rest`, then `first` and
+    // `second`.
+}
+
+fn work_alone(taken: Option[Worker]) -> () effects { io } capabilities { io } {
+    match taken {
+        Some(one) => {
+            map.insert(one.done, "paint", 1);
+            println_str(f"{one.name} works alone");
+        },
+        None => println_str("nobody"),
+    };
+}
+
+// The oldest item leaves first, and new items go to the end. The vector gives
+// back the room of the items that left.
+fn queue_shrinks() -> Bool {
+    let mut queue: Vec[Int] = [];
+    for i in 0..10000 {
+        queue = vec.push(queue, i);
+    };
+    while vec.vec_len(queue) > 2 {
+        let (_, others) = vec.take_at(queue, 0);
+        queue = others;
+    };
+    queue[0] == 9998 && vec.vec_cap(queue) < 200
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    workers_leave();
+    if queue_shrinks() {
+        println_int(42);
+    } else {
+        println_int(0);
+    };
+    0
+}

@@ -113,7 +113,7 @@ error[E1277]: use of moved value 'scores'
 
 - a type with a `drop` method, because `drop` needs the whole value
 - `self` in a `&mut self` method, unless the method assigns the part again before it returns
-- a `Vec` element read with `vec.get`, `first` or `last` (use it in place, or take elements out with a `for` loop)
+- a `Vec` element read with `vec.get`, `first` or `last` (use it in place, or take it out with [`vec.take_at` or `vec.swap_remove`](#taking-values-out-of-a-vec))
 - the value inside an `Arc` or thread-local
 - a variable that a closure captured, because the closure can run again
 
@@ -254,15 +254,41 @@ fn value_semantics() -> Bool {
 - Copying a `Vec` (binding it to another name, passing it to a function, storing it in a struct) is O(1): copies share the underlying buffer and add a reference to it, and the runtime never writes buffer slots another value can read.
 - Cost model:
   - `push` and `append` on the most recent value of a buffer are amortized O(1) per element. The runtime tracks, per buffer, the largest length any value has claimed (its frontier); a value whose length equals the frontier writes the free slots after it in place. Appending to an older value copies the elements into a new buffer first.
-  - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`) are O(1) views of the same buffer.
+  - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`, `take_at(v, 0)`) are O(1) views of the same buffer. `swap_remove` is O(1) for every index when no other value shares the vector.
   - `v[i] = x`, `v[i].f = x` and `v[i] += x` change the element in place, O(1), when no other value shares the buffer, and copy the vector first otherwise.
-  - `set`, `insert` (except at the end) and `remove_at` in the middle change the buffer in place when the argument is the last use of a vector that no other value shares, as in `v = vec.set(v, i, x);`: `set` is then O(1). Otherwise they copy the vector first, O(n), because the caller's vector stays as it was. `reverse` always copies.
+  - `set`, `insert` (except at the end), and `remove_at` and `take_at` in the middle change the buffer in place when the argument is the last use of a vector that no other value shares, as in `v = vec.set(v, i, x);`: `set` is then O(1). Otherwise they copy the vector first, O(n), because the caller's vector stays as it was. `reverse` always copies.
   - `sort` is a stable O(n log n) merge sort that returns a new vector.
 - A buffer is freed with the last `Vec` that uses it. A view that front removal made keeps the whole buffer alive.
-- An element that `pop`, `clear` or `remove_at` takes out stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`.
+- A removal (`pop`, `remove_at`, `take_at`, `swap_remove`) that leaves less than a quarter of a large buffer in use gives the rest back: the elements move to a buffer with room for twice as many. A buffer is large from 1,024 bytes on. The elements move again only after as many pushes as there are elements, or after half of them left, so each removal still costs O(1) on average, and a queue of steady length never moves for this reason. While another value shares the buffer, the vector keeps it. Room that `reserve` or `new_vec_with_capacity` made can go too, so reserve again after a removal. `clear` keeps the buffer.
+- An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`.
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
 - Handle types have reference semantics: `Map[K, V]`, `Set[T]`, `ByteBuffer`, file handles, sockets, and channels refer to a runtime object, so every copy of the handle observes changes made through any copy. `Map`/`Set` functions that return a map return the same handle.
+
+### Taking values out of a `Vec`
+
+`vec.take_at(v, i)` returns the element at `i` and the vector without it, and the order of the others stays. `vec.swap_remove(v, i)` does the same, but the last element moves to the free place. Both work for every element type, also for a handle or a type with a `drop` method, because the element moves out:
+
+```aic
+import std.map;
+import std.vec;
+
+fn close_second(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
+    let (second, rest) = vec.take_at(maps, 1);
+    match second {
+        Some(m) => map.close_map(m),
+        None => (),
+    };
+    rest
+}
+```
+
+- The element and the rest have an owner each. When the code ignores one of them (`let (_, rest) = ...`), it ends at that point.
+- When the index is out of range, the element is `None` and the vector is complete.
+- When another value shares the vector, that value stays as it was: the element is shared, and `take_at` in the middle and `swap_remove` copy the vector first. A vector of handles never has a second owner.
+- A `for` loop over the vector, and a name for one of its elements, still see the values from before.
+
+[`examples/core/take_from_vec.aic`](../../examples/core/take_from_vec.aic) shows both functions.
 
 ## Semantics and Rules
 
@@ -518,6 +544,7 @@ Runtime behavior contract:
 - `reserve` ensures capacity for `len(v) + additional` without changing length.
 - `shrink_to_fit` reduces capacity to current length (`cap == len`), preserving values.
 - Growth factor remains 2x when capacity must grow.
+- A removal can reduce the capacity of a large vector (see [Value semantics of collections](#value-semantics-of-collections)).
 
 AI-friendly pattern:
 

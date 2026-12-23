@@ -305,7 +305,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1324` | `impl Trait for Type`. | Write `impl Trait[Type] { .. }`. |
 | `E1325` | `var`, `elif` or `x++` from another language. | Use `let mut`, `else if`, `x += 1`. |
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
-| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. |
+| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |

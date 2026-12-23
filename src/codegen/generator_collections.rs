@@ -1350,7 +1350,8 @@ impl<'a> Generator<'a> {
             "aic_vec_clear_intrinsic" => "clear",
             "aic_vec_reserve_intrinsic" => "reserve",
             "aic_vec_shrink_to_fit_intrinsic" => "shrink_to_fit",
-            "aic_vec_take_intrinsic" => "take",
+            "aic_vec_take_intrinsic" => "take_at",
+            "aic_vec_swap_remove_intrinsic" => "swap_remove",
             _ => return None,
         };
         match canonical {
@@ -1375,7 +1376,7 @@ impl<'a> Generator<'a> {
             "clear" => Some(self.gen_vec_clear_call(args, span, fctx)),
             "reserve" => Some(self.gen_vec_reserve_call(args, span, fctx)),
             "shrink_to_fit" => Some(self.gen_vec_shrink_to_fit_call(args, span, fctx)),
-            "take" => Some(self.gen_vec_take_call(args, span, fctx)),
+            "take_at" | "swap_remove" => Some(self.gen_vec_take_call(canonical, args, span, fctx)),
             _ => None,
         }
     }
@@ -1893,10 +1894,12 @@ impl<'a> Generator<'a> {
         )
     }
 
-    /// `aic_vec_take_intrinsic(v, i)`: the element at `i`, which moves out of
-    /// the Vec, together with the Vec without it.
+    /// `aic_vec_take_intrinsic(v, i)` and `aic_vec_swap_remove_intrinsic(v, i)`:
+    /// the element at `i`, which moves out of the Vec, together with the Vec
+    /// without it. `name` is `take_at` or `swap_remove`.
     pub(super) fn gen_vec_take_call(
         &mut self,
+        name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -1904,7 +1907,7 @@ impl<'a> Generator<'a> {
         if args.len() != 2 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "take expects two arguments",
+                format!("{name} expects two arguments"),
                 self.file,
                 span,
             ));
@@ -1915,14 +1918,14 @@ impl<'a> Generator<'a> {
         if index_value.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "take expects Int index",
+                format!("{name} expects Int index"),
                 self.file,
                 args[1].span,
             ));
             return None;
         }
         let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "take", args[0].span)?;
+            self.vec_element_info(&vec_value.ty, name, args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{elem_repr}]"), span)?;
         let result_ty = self.parse_type_repr(
             &format!(
@@ -1944,12 +1947,13 @@ impl<'a> Generator<'a> {
         ));
         let index = index_value.repr.as_deref().unwrap_or("0");
         // A `for` loop takes the first element on every turn.
-        let after_call = (index == "0" && elem_ops == "null").then(|| {
+        let is_loop_step = name == "take_at" && index == "0";
+        let after_call = (is_loop_step && elem_ops == "null").then(|| {
             self.take_first_uncounted(&elem_llvm, &out_slot, &ptr_slot, &len_slot, &cap_slot, fctx)
         });
         let mut found = self.new_temp();
         fctx.lines.push(format!(
-            "  {found} = call i64 @aic_rt_vec_take_at(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {index}, i64 {elem_size}, i8* {out_ptr}, i8* {elem_ops})"
+            "  {found} = call i64 @aic_rt_vec_{name}(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {index}, i64 {elem_size}, i8* {out_ptr}, i8* {elem_ops})"
         ));
         if let Some((taken_label, done_label)) = after_call {
             let called = found;
