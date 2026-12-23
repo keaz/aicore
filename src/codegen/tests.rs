@@ -926,7 +926,7 @@ if map.handle + set.items.handle == 3 { 0 } else { 1 }
 }
 
 #[test]
-fn trait_drop_releases_are_lifo_and_drop_runs_for_the_last_copy() {
+fn trait_drop_releases_are_lifo_and_drop_runs_for_the_owner() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("trait_drop_lifo_and_moves.aic");
     fs::write(
@@ -970,37 +970,43 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
     );
     let lowered = lower_runtime_asserts(&front.ir);
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
-    let probe = "{ i64, i8* }";
+    let probe = "{ i64, i64 }";
 
-    // The returned value is a copy of the local: it takes a reference before
-    // the local gives its own back, so `drop` does not run here.
+    // The value moves out of the local, which is then empty: `make_probe` has
+    // nothing to release, and no copy to count.
     let make_probe = function_block(&output.llvm_ir, "aic_make_probe");
-    let retain = make_probe.find("call void @aic_mem_retain_");
-    let release = make_probe.find("call void @aic_mem_release_");
     assert!(
-        retain.is_some() && retain < release,
-        "expected a retain before the release in make_probe\nllvm={}",
+        make_probe.contains("store { i64, i64 } zeroinitializer")
+            && !make_probe.contains("call void @aic_mem_"),
+        "llvm={}",
+        output.llvm_ir
+    );
+    assert!(
+        !output.llvm_ir.contains("call i8* @aic_rt_heap_alloc("),
+        "llvm={}",
         output.llvm_ir
     );
 
     let main_block = function_block(&output.llvm_ir, "aic_main");
-    let locals = slots_of_type(main_block, probe);
-    assert_eq!(locals.len(), 3, "llvm={}", output.llvm_ir);
     let lines: Vec<&str> = main_block.lines().map(str::trim).collect();
     let released: Vec<&str> = lines
         .windows(2)
         .filter(|window| window[1].starts_with("call void @aic_mem_release_"))
-        .filter_map(|window| window[0].split_once(", { i64, i8* }* %"))
+        .filter_map(|window| window[0].split_once(", { i64, i64 }* %"))
         .map(|(_, slot)| slot)
         .collect();
-    let expected: Vec<&str> = locals.iter().rev().copied().collect();
+    // The other slots held a value before it moved into its local.
+    let mut expected = slots_of_type(main_block, probe);
+    expected.retain(|slot| released.contains(slot));
+    expected.reverse();
+    assert_eq!(released.len(), 3, "llvm={}", output.llvm_ir);
     assert_eq!(
         released, expected,
         "expected one release per Probe local, last local first\nllvm={}",
         output.llvm_ir
     );
 
-    // `drop` is called from one place, the release of the last copy.
+    // `drop` is called from one place, the release of the owner.
     assert_eq!(
         output
             .llvm_ir
@@ -1017,7 +1023,7 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
         .expect("release function of Probe");
     assert!(
         glue.starts_with("internal void @aic_mem_release_")
-            && glue.contains("call i64 @aic_rt_is_unique("),
+            && glue.contains("i64 0, label %fields"),
         "llvm={}",
         output.llvm_ir
     );
@@ -2999,7 +3005,7 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
     assert_eq!(slot_operand(&int, &LType::Int), "i64 %t1");
 
     let layout = LType::Struct(StructLayoutType {
-        drop_cell: false,
+        drop_flag: false,
         repr: "S".to_string(),
         fields: vec![
             StructFieldType {

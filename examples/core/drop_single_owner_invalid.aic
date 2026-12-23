@@ -1,0 +1,66 @@
+module examples.core.drop_single_owner_invalid;
+
+// Uses of a value with a `drop` method after it moved (MEM-T8). `aic check`
+// reports each marked line with E1277. The message says which part of the value
+// has the `drop` method.
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } {
+        println_str(f"drop {self.id}");
+    }
+}
+
+struct Desk {
+    number: Int,
+    lease: Lease,
+}
+
+fn archive(lease: Lease) -> Int {
+    let kept = vec.vec_of(lease);
+    kept.len
+}
+
+fn after_a_new_owner() -> Int {
+    let first = Lease {id: 1};
+    let second = first;
+    first.id + second.id // E1277: `second` owns the lease
+}
+
+fn after_a_branch(done: Bool) -> Int {
+    let lease = Lease {id: 2};
+    let archived = if done {
+        archive(lease)
+    } else {
+        0
+    };
+    archived + lease.id // E1277: `lease` moved on one of the branches
+}
+
+fn in_a_loop() -> Int {
+    let lease = Lease {id: 3};
+    let mut total = 0;
+    while total < 3 {
+        total = total + archive(lease); // E1277: the previous turn took it
+    };
+    total
+}
+
+fn because_of_a_part() -> Int {
+    let desk = Desk {number: 4, lease: Lease {id: 4}};
+    let moved = desk;
+    desk.number + moved.number // E1277: `lease` in `desk` has the `drop` method
+}
+
+fn main() -> Int {
+    after_a_new_owner() + after_a_branch(true) + in_a_loop() + because_of_a_part()
+}

@@ -1,7 +1,8 @@
 module examples.core.handle_ownership_invalid;
 
 // Uses of a resource handle after it moved (MEM-T3). `aic check` reports each
-// marked line. Values without a handle have no such errors.
+// marked line. Values without a handle and without a `drop` method have no such
+// errors; see `drop_single_owner_invalid.aic` for a `drop` method.
 import std.map;
 import std.vec;
 

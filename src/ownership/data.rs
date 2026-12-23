@@ -1,7 +1,7 @@
 //! Borrow, take and share for data (ADR 0002, rules 4 to 8).
 //!
-//! [`analyze_data`] answers two questions about values that are not resource
-//! handles. Which parameters does a function take over? And where does
+//! [`analyze_data`] answers two questions about values that can have more
+//! than one owner. Which parameters does a function take over? And where does
 //! something keep a value that is also needed elsewhere, so that the value gets
 //! a second owner (a *share*)?
 //!
@@ -127,7 +127,7 @@ impl ShareReason {
 }
 
 /// Finds the parameter modes of every function and the values that something
-/// keeps, for all types without a handle, and stores them in
+/// keeps, for all types that are not unique, and stores them in
 /// `program.ownership.data`. The program must have passed [`check`].
 pub fn analyze_data(
     program: &mut ir::Program,
@@ -345,9 +345,7 @@ impl DataAnalysis<'_> {
                 parts.extend(payloads.map(|ty| substitute(ty, &def.generics, &args)));
             }
         }
-        let is_plain = is_known
-            && !self.analysis.has_drop(ty)
-            && parts.iter().all(|part| self.is_plain(part, open));
+        let is_plain = is_known && parts.iter().all(|part| self.is_plain(part, open));
         open.pop();
         is_plain
     }
@@ -788,7 +786,7 @@ impl<'l> Lowering<'l> {
             if matches!(short_name(&ty), "Ref" | "RefMut") {
                 return Some(ShareReason::Caller);
             }
-            if self.data.analysis.has_drop(&ty) && !self.info.drops {
+            if self.data.analysis.has_drop(&ty, &self.generics) && !self.info.drops {
                 return Some(ShareReason::Drop);
             }
             ty = self.step_type(&ty, step)?;

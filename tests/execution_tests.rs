@@ -17409,7 +17409,8 @@ int main(void) {
 
 #[test]
 fn exec_object_artifact_with_shared_values_links_without_the_runtime() {
-    // #470: strings, closures and values with `Drop` need reference counting.
+    // #470: strings and closures need reference counting, and values with `Drop`
+    // a function that knows about their copies in other threads (MEM-T8).
     // The module brings weak definitions for a C program that links only it.
     let dir = tempdir().expect("tempdir");
     let src = dir.path().join("shared.aic");
@@ -17434,7 +17435,7 @@ fn answer(first: Bool) -> Int {
     let name = pick(first);
     let probe = keep(Probe { name: name, id: 20 });
     let copy = keep(probe);
-    if first { twice(probe.id) + 2 } else { copy.id }
+    if first { twice(copy.id) + 2 } else { copy.id }
 }
 "#,
     );
@@ -23388,8 +23389,7 @@ fn assert_discard_output(body: &str, expected: &[&str]) {
 fn exec_let_underscore_drops_a_new_value_at_the_end_of_the_statement() {
     // #519: a value nobody else owns is dropped at once; a value that
     // belongs to a local is left to that local's scope.
-    // #470: a dropped value releases its fields, and `drop` runs for the last
-    // copy: `inner` outlives the holder that had a copy of it.
+    // MEM-T8: `hold` takes `inner` over, so it goes away with the holder.
     assert_discard_output(
         r#"
 fn main() -> Int effects { io } capabilities { io } {
@@ -23419,6 +23419,7 @@ fn main() -> Int effects { io } capabilities { io } {
             "locals",
             "still named",
             "drop holder of inner",
+            "drop inner",
             "drop holder of literal",
             "drop literal",
             "nested",
@@ -23427,7 +23428,6 @@ fn main() -> Int effects { io } capabilities { io } {
             "drop second",
             "end",
             "drop unused",
-            "drop inner",
             "drop named",
         ],
     );
@@ -23435,6 +23435,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn exec_let_underscore_drops_once_on_every_branch() {
+    // `break 'outer kept` moves the value out of the loop.
     assert_discard_output(
         r#"
 fn branches(c: Bool) -> () effects { io } capabilities { io } {
@@ -23481,8 +23482,8 @@ fn main() -> Int effects { io } capabilities { io } {
             "--",
             "drop else",
             "drop local",
-            "end",
             "drop kept",
+            "end",
             "--",
             "drop ok",
             "after ?",
@@ -23495,9 +23496,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn exec_for_underscore_discards_each_item_before_the_body() {
-    // #519: items an iterator makes are dropped before the body, so leaving
-    // the body early changes nothing; items of a `Vec` stay in the vector,
-    // which drops them with its last copy (#470).
+    // #519: items are dropped before the body, so leaving the body early
+    // changes nothing. The loop takes them out of a `Vec` too (MEM-T8).
     assert_discard_output(
         r#"
 struct Source { next_id: Int, end: Int }
@@ -23528,8 +23528,9 @@ fn main() -> Int effects { io } capabilities { io } {
     for _ in 0..3 { n += 1; }
     for _ in 0..=3 { n += 10; }
     let items = [make("kept0"), make("kept1")];
+    println_str(items[1].name);
     for _ in items { n += 100; }
-    println_str(f"{n} {items[1].name}");
+    println_str(f"{n}");
     for _ in (Source { next_id: 0, end: 2 }) {
         println_str("body");
     }
@@ -23550,7 +23551,10 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#,
         &[
-            "243 kept1",
+            "kept1",
+            "drop kept0",
+            "drop kept1",
+            "243",
             "drop item0",
             "body",
             "drop item1",
@@ -23564,8 +23568,6 @@ fn main() -> Int effects { io } capabilities { io } {
             "drop again",
             "drop again",
             "end",
-            "drop kept0",
-            "drop kept1",
         ],
     );
 }

@@ -40,7 +40,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 - Cleanup also runs on early-exit control flow (`return`, `break`, `continue`, and `?` error propagation).
 - A value that holds such a resource moves to its new owner through `let`, assignment, calls that take it over, fields, containers, captures and `return`. The old owner no longer closes it, and using it is `E1277`. See [Ownership of resource handles](../reference/memory.md#ownership-of-resource-handles).
 - Sockets, listeners, processes, `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are plain ids: call their close function.
-- Concrete `Drop` trait implementations (`trait Drop[T] { fn drop(self: T) -> (); }`) run once, for the last copy of a shared value or for the owner of a value with a resource. The resources in its fields are closed after `drop` returns.
+- Concrete `Drop` trait implementations (`trait Drop[T] { fn drop(self: T) -> (); }`) run once, for the owner of the value; such a value moves like one with a resource. The resources in its fields are closed after `drop` returns.
 
 ## Platform Caveats
 

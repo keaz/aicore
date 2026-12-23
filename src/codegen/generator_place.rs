@@ -628,7 +628,7 @@ impl<'a> Generator<'a> {
         let checked =
             self.gen_named_function_call_with_values(&helper, None, fields, span, fctx)?;
         let checked = self.own_value(checked, fctx);
-        self.release_without_drop(&checked, fctx);
+        self.release_without_drop(checked, fctx);
         Some(())
     }
 }

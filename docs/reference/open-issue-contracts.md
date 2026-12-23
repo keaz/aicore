@@ -182,9 +182,9 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - `E1263`-`E1269` cover current alias/mutability failures.
-  - `E1277` reports the use of a value with a resource handle after it, or a part of it, moved.
+  - `E1277` reports the use of a value with a resource handle or a `drop` method after it, or a part of it, moved.
   - `E1278` reports moves attempted while an overlapping borrow is active.
-  - `E1327` reports a move out of something that keeps the value, and `E1328` a generic function that would copy a value with a handle.
+  - `E1327` reports a move out of something that keeps the value, and `E1328` a generic function that would copy such a value.
 - Target behavior:
   - Keep existing code meanings stable.
   - Add dedicated diagnostics (codes `E1332`-`E1336` are reserved for #472) for:

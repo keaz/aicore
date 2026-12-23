@@ -39,11 +39,11 @@
   - `E1270`: non-`Bool` guard expression
   - `E1271`: or-pattern binding name-set mismatch
   - `E1272`: or-pattern binding type mismatch
-- Move diagnostics, for values that contain a resource handle or a future (all other values are shared and never moved, see [Memory](reference/memory.md#ownership-of-resource-handles)):
+- Move diagnostics, for values that contain a resource handle, a future or a type with a `drop` method (all other values are shared and never moved, see [Memory](reference/memory.md#ownership-of-resource-handles)):
   - `E1277`: use of a value after it, or a part of it, moved: through `let`, assignment, calls, fields, payloads, containers, captures, `return`, and on any path into a join or loop
   - `E1278`: cannot move while borrowed
   - `E1327`: cannot move out of something that keeps the value
-  - `E1328`: a generic function that copies its argument cannot take a value with a handle
+  - `E1328`: a generic function that copies its argument cannot take such a value
 - `null` is forbidden; absence is modeled only via `Option[T]`.
 - Unknown symbols and type mismatches are reported with structured diagnostics.
 - `Float` is a compatibility alias to `Float64`.
@@ -237,10 +237,10 @@ Type-focused status:
   - Current: trait bounds are marker-only.
   - Target: trait method signatures + impl method conformance + bounded method resolution (static dispatch MVP).
 - `#137` borrow checker completeness
-  - Current: alias/mutability checks for lexical local borrows (`E1263`-`E1269`); flow-sensitive move checks for values with a resource handle, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`).
+  - Current: alias/mutability checks for lexical local borrows (`E1263`-`E1269`); flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`).
   - Target: cross-call borrow reasoning ([#472](https://github.com/keaz/aicore/issues/472)).
 - `#157` deterministic drop ordering
-  - Current: heap data is freed, and a `drop` method runs, with the last copy of a value; a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once by its owner, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A handle that moved on one path only is closed on the others.
+  - Current: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
   - Target: cleanup on panic ([#474](https://github.com/keaz/aicore/issues/474)).
 - `#138` generic constraints and `where`
   - Current: inline bounds (including `+`) only.

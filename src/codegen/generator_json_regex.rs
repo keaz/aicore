@@ -1,9 +1,9 @@
 use super::*;
 
-/// The value that a struct or enum builder fills slot by slot. A drop cell that
-/// no caller attaches must be null, so that nothing runs `drop`.
-fn unfilled_layout_repr(has_drop_cell: bool) -> &'static str {
-    if has_drop_cell {
+/// The value that a struct or enum builder fills slot by slot. A drop flag that
+/// no caller sets must be zero, so that nothing runs `drop`.
+fn unfilled_layout_repr(has_drop_flag: bool) -> &'static str {
+    if has_drop_flag {
         "zeroinitializer"
     } else {
         "undef"
@@ -295,7 +295,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -357,7 +357,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -420,7 +420,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -478,7 +478,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -525,7 +525,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -753,7 +753,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
                 })
@@ -1293,11 +1293,12 @@ impl<'a> Generator<'a> {
     }
 
     /// The owned form of a decoded value, whose parts belong to temporaries.
-    /// Values of `Drop` types get their drop cells here, and only when decoding
-    /// succeeded: `drop` never runs for a value the program did not receive.
+    /// The value of a `Drop` type is only handed out when decoding succeeded:
+    /// `drop` never runs for a value the program did not receive. The copy keeps
+    /// the drop flags that decoding set, which a reference would not get.
     fn own_decoded_value(&mut self, decoded: &ValueWithErr, fctx: &mut FnCtx) -> Value {
         let ty = decoded.value.ty.clone();
-        if !self.type_has_drop_cell(&ty) {
+        if !self.type_has_drop_flag(&ty) {
             return self.emit_retain(&decoded.value, fctx);
         }
         let llvm_ty = llvm_type(&ty);
@@ -1928,6 +1929,7 @@ impl<'a> Generator<'a> {
             })
             .collect::<Vec<_>>();
         let decoded_struct = self.build_struct_value(layout, &values, span, fctx)?;
+        let decoded_struct = self.set_drop_flag(decoded_struct, fctx);
         Some(ValueWithErr {
             value: decoded_struct,
             err_code,
@@ -2102,7 +2104,10 @@ impl<'a> Generator<'a> {
                     span,
                     fctx,
                 )?;
-                (enum_value, decoded_payload.err_code)
+                (
+                    self.set_drop_flag(enum_value, fctx),
+                    decoded_payload.err_code,
+                )
             } else {
                 let payload_kind = self.json_kind_tag_i32(&selected_payload_json, span, fctx)?;
                 let null_index =
@@ -2119,7 +2124,7 @@ impl<'a> Generator<'a> {
                     null_err, is_null
                 ));
                 let enum_value = self.build_enum_variant(layout, index, None, span, fctx)?;
-                (enum_value, null_err)
+                (self.set_drop_flag(enum_value, fctx), null_err)
             };
             let active_err = self.new_temp();
             fctx.lines.push(format!(
@@ -3839,7 +3844,7 @@ impl<'a> Generator<'a> {
             "  {} = insertvalue {} {}, i32 {}, 0",
             acc,
             llvm_type(&ty),
-            unfilled_layout_repr(layout.drop_cell),
+            unfilled_layout_repr(layout.drop_flag),
             variant_index
         ));
         for (idx, variant) in layout.variants.iter().enumerate() {
@@ -3942,7 +3947,7 @@ impl<'a> Generator<'a> {
             });
         }
 
-        let mut acc = unfilled_layout_repr(layout.drop_cell).to_string();
+        let mut acc = unfilled_layout_repr(layout.drop_flag).to_string();
         for (idx, (field, value)) in layout.fields.iter().zip(field_values.iter()).enumerate() {
             let rendered = if value.ty == field.ty {
                 slot_repr(value, &field.ty)

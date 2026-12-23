@@ -1,0 +1,98 @@
+module examples.core.drop_single_owner;
+
+// A value of a type with a `drop` method has one owner, and `drop` runs once,
+// at the end of the owner's scope (MEM-T8). Passing the value to a function
+// that only reads it is a borrow. Keeping it somewhere else moves it. See
+// `drop_single_owner_invalid.aic` for uses after a move.
+//
+// Prints:
+//   desk 1 is free        a borrow: the lease stays with `main`
+//   drop 2                a temporary, at the end of its statement
+//   archived 3            a move into a function, which drops the lease
+//   drop 3
+//   after the call
+//   renewed 4             a move out of a branch: the result has the lease
+//   drop 5                the branch did not move this one
+//   end of main           then the locals, last one first
+//   drop 6
+//   drop 4
+//   drop 1
+//   42                    printed by the `drop` of the first local
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } {
+        println_str(f"drop {self.id}");
+    }
+}
+
+// The last value to go: it adds up what the program saw.
+struct Total {
+    sum: Int,
+}
+
+impl Drop[Total] {
+    fn drop(self: Total) -> () effects { io } {
+        print_int(self.sum);
+    }
+}
+
+// Only reads the lease: the caller stays its owner.
+fn desk(lease: Lease) -> Int {
+    lease.id
+}
+
+// Keeps the lease in a vector, so it takes the lease over and drops it when it
+// returns.
+fn archive(lease: Lease) -> Int effects { io } capabilities { io } {
+    let id = lease.id;
+    let kept = vec.vec_of(lease);
+    println_str(f"archived {id}");
+    kept.len
+}
+
+// The lease moves out on one branch. On the other one it is dropped here.
+fn renew(id: Int, valid: Bool) -> Option[Lease] {
+    let lease = Lease {id: id};
+    if valid {
+        Some(lease)
+    } else {
+        None
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = Total {sum: 0};
+    let first = Lease {id: 1};
+    println_str(f"desk {desk(first)} is free");
+    Lease {id: 2};
+
+    let archived = archive(Lease {id: 3});
+    println_str("after the call");
+
+    let renewed = renew(4, true);
+    let renewed_id = match renewed {
+        Some(lease) => lease.id,
+        None => 0,
+    };
+    println_str(f"renewed {renewed_id}");
+    let expired = match renew(5, false) {
+        Some(lease) => lease.id,
+        None => 30,
+    };
+
+    let next = Lease {id: 6};
+    let owner = next; // moves: using `next` below is E1277
+    total.sum = first.id + archived + renewed_id + expired + owner.id;
+    println_str("end of main");
+    0
+}

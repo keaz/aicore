@@ -6,9 +6,10 @@
 //! so that the local has nothing left to release.
 //!
 //! The pass only looks at names and control flow. The code generator decides
-//! by type whether a value may be handed over: moves of resource handles
-//! follow the ownership pass (`ownership.rs`), and a value that may run a
-//! `drop` method stays with its local, so that `drop` runs when the
+//! by type whether a value may be handed over: moves of values with
+//! one owner (resource handles, types with a `drop` method) follow the
+//! ownership pass (`ownership.rs`), and a closure or `dyn` value, which may
+//! contain one, stays with its local, so that `drop` runs when the
 //! documentation says.
 //!
 //! Each function is first turned into a tree of [`Step`]s in evaluation order.

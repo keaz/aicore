@@ -214,7 +214,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(acc),
         };
-        Some(self.attach_drop_cell(value, fctx))
+        Some(self.set_drop_flag(value, fctx))
     }
 
     pub(super) fn gen_struct_init(
@@ -398,7 +398,7 @@ impl<'a> Generator<'a> {
             repr: Some(repr),
         };
         let value = self.literal_handle(value, fctx);
-        let value = self.attach_drop_cell(value, fctx);
+        let value = self.set_drop_flag(value, fctx);
         Some(self.temp_value(value, fctx))
     }
 
@@ -497,7 +497,7 @@ impl<'a> Generator<'a> {
                 })
                 .collect::<Vec<_>>();
             let layout = StructLayoutType {
-                drop_cell: false,
+                drop_flag: false,
                 repr: render_applied_type(TUPLE_INTERNAL_NAME, &items),
                 fields,
             };
@@ -557,7 +557,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(repr),
         };
-        let value = self.attach_drop_cell(value, fctx);
+        let value = self.set_drop_flag(value, fctx);
         Some(self.temp_value(value, fctx))
     }
 
@@ -868,7 +868,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(acc),
         };
-        let value = self.attach_drop_cell(value, fctx);
+        let value = self.set_drop_flag(value, fctx);
         Some(Some(self.temp_value(value, fctx)))
     }
 
@@ -1244,7 +1244,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(acc),
         };
-        self.attach_drop_cell(value, fctx).repr
+        self.set_drop_flag(value, fctx).repr
     }
 
     pub(super) fn gen_while(
@@ -3440,7 +3440,7 @@ impl<'a> Generator<'a> {
                 })
                 .collect::<Vec<_>>();
             return Some(LType::Struct(StructLayoutType {
-                drop_cell: false,
+                drop_flag: false,
                 repr: render_applied_type(base, &args),
                 fields,
             }));
@@ -3480,11 +3480,11 @@ impl<'a> Generator<'a> {
             }
 
             let layout = StructLayoutType {
-                drop_cell: false,
+                drop_flag: false,
                 repr: render_applied_type(base, &args),
                 fields,
             };
-            return Some(self.with_drop_cell(LType::Struct(layout)));
+            return Some(self.with_drop_flag(LType::Struct(layout)));
         }
 
         if let Some(template) = self.visible_enum_template(base).cloned() {
@@ -3528,11 +3528,11 @@ impl<'a> Generator<'a> {
             }
 
             let layout = EnumLayoutType {
-                drop_cell: false,
+                drop_flag: false,
                 repr: render_applied_type(base, &args),
                 variants,
             };
-            return Some(self.with_drop_cell(LType::Enum(layout)));
+            return Some(self.with_drop_flag(LType::Enum(layout)));
         }
 
         None

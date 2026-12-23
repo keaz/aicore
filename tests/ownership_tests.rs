@@ -1,6 +1,6 @@
 //! Ownership of resource handles in the checker (MEM-T3, #471): every way a
 //! handle can move, with its diagnostic, and proof that shared values are
-//! never reported. And ownership of data (MEM-T7): what each function borrows
+//! never reported. The same for values with a `drop` method (MEM-T8). And ownership of data (MEM-T7): what each function borrows
 //! and takes, and where a value gets a second owner.
 
 use std::fs;
@@ -442,16 +442,68 @@ fn generic_functions_state_what_they_copy() {
 }
 
 #[test]
+fn a_value_with_a_drop_method_has_one_owner() {
+    const LEASE: &str = "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Desk { leases: Vec[Lease], n: Int }\nstruct Named[T] { value: T }\nimpl Drop[Named[Int]] { fn drop(self: Named[Int]) -> () { () } }\nfn lease() -> Lease { Lease { id: 1 } }\nfn keep(l: Lease) -> Vec[Lease] { [l] }\nfn check(l: Lease) -> Result[Lease, String] { if l.id > 0 { Ok(l) } else { Err(\"no\") } }\nfn hold(l: Lease) -> Desk { Desk { leases: [l], n: 1 } }\n";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "used after a move",
+            "fn main() -> Int { let a = lease(); let b = a; a.id + b.id }",
+            &["E1277 use of moved value 'a.id' [a.id: 'Lease' has a `drop` method, so a value of it has one owner; a: value moved here]"],
+        ),
+        (
+            "in a part of the value",
+            "fn main() -> Int { let a = hold(lease()); let b = a; a.n + b.n }",
+            &["E1277 use of moved value 'a.n' [a.n: 'Desk' has one owner: its part 'leases' has elements of type 'Lease', which has a `drop` method; a: value moved here]"],
+        ),
+        (
+            "moved while borrowed",
+            "fn main() -> Int { let a = lease(); let r = &a; let b = a; b.id }",
+            &["E1278 cannot move 'a' while it is borrowed as 'a' [a: 'Lease' has a `drop` method, so a value of it has one owner; &a: active borrow starts here]"],
+        ),
+        (
+            "kept from a vector",
+            "fn main() -> Int { let v = [lease()]; match vec.get(v, 0) { Some(l) => vec.vec_len(keep(l)), None => 0 } }",
+            &["E1327 cannot move 'l': it belongs to 'v', which keeps it [l: 'Lease' has a `drop` method, so a value of it has one owner]"],
+        ),
+        (
+            "copied by a generic function",
+            "fn twice[T](x: T) -> Vec[T] { [x, x] }\nfn main() -> Int { vec.vec_len(twice(lease())) }",
+            &["E1328 'twice' copies values of its type parameter 'T', but a value of type 'Lease' has a single owner [twice(lease()): 'Lease' has a `drop` method, so a value of it has one owner; x: a value of type 'T' is copied here]"],
+        ),
+        (
+            "only used, and moved once",
+            "fn id(l: Lease) -> Int { l.id }\nfn main() -> Int { let a = lease(); let n = id(a) + id(a); let b = a; let v = keep(b); n + vec.vec_len(v) }",
+            &[],
+        ),
+        (
+            "moved into a result and out of it",
+            "fn run() -> Result[Int, String] { let a = lease(); let b = check(a)?; Ok(b.id) }\nfn main() -> Int { let c = lease(); let d = match check(c) { Ok(l) => keep(l), Err(_) => [] }; match run() { Ok(n) => n + vec.vec_len(d), Err(_) => 0 } }",
+            &[],
+        ),
+        (
+            "an instance of a generic type with a drop method, and one without",
+            "fn main() -> Int { let a = Named { value: true }; let b = a; let c = a; let n = Named { value: 1 }; let m = n; let k = n; if b.value && c.value { m.value + k.value } else { 0 } }",
+            &["E1277 use of moved value 'n' [n: 'Named[Int]' has a `drop` method, so a value of it has one owner; n: value moved here]"],
+        ),
+    ];
+    let sources: Vec<String> = cases
+        .iter()
+        .map(|(_, source, _)| format!("{LEASE}{source}"))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .zip(&sources)
+        .map(|((name, _, expected), source)| (*name, source.as_str(), *expected))
+        .collect();
+    check_all(&cases);
+}
+
+#[test]
 fn shared_values_are_never_reported() {
     check_all(&[
         (
             "struct from a call",
             "struct H { v: Int }\nfn make() -> H { H { v: 1 } }\nfn main() -> Int { let h: H = make(); let g = h; let k = h; g.v + k.v + h.v }",
-            &[],
-        ),
-        (
-            "type with drop and no handle",
-            "struct P { a: Int }\nimpl Drop[P] { fn drop(self: P) -> () { () } }\nfn main() -> Int { let mut p = P { a: 1 }; let q = p; p.a = 2; q.a + p.a }",
             &[],
         ),
         (

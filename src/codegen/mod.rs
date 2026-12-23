@@ -2055,10 +2055,9 @@ struct FnLayoutType {
 struct StructLayoutType {
     repr: String,
     fields: Vec<StructFieldType>,
-    /// The type has a `Drop` impl and holds no resource handle: a hidden last
-    /// field points to a counted block shared by the copies of a value, which
-    /// tells the last copy apart (see `generator_memory`).
-    drop_cell: bool,
+    /// The type has a `Drop` impl: a hidden last field says whether a value
+    /// still has to run `drop` (see `generator_memory`).
+    drop_flag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2072,7 +2071,7 @@ struct EnumLayoutType {
     repr: String,
     variants: Vec<EnumVariantType>,
     /// As in `StructLayoutType`.
-    drop_cell: bool,
+    drop_flag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2974,24 +2973,6 @@ done:
 "#,
     ),
     (
-        "i64 @aic_rt_is_unique(",
-        r#"define weak i64 @aic_rt_is_unique(i8* %ptr) {
-entry:
-  %none = icmp eq i8* %ptr, null
-  br i1 %none, label %shared, label %block
-block:
-  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
-  %slot = bitcast i8* %header to i64*
-  %count = load i64, i64* %slot
-  %one = icmp eq i64 %count, 1
-  %unique = zext i1 %one to i64
-  ret i64 %unique
-shared:
-  ret i64 0
-}
-"#,
-    ),
-    (
         "i8* @aic_rt_heap_alloc(",
         r#"define weak i8* @aic_rt_heap_alloc(i64 %size) {
 entry:
@@ -3067,6 +3048,15 @@ done:
 }
 "#,
     ),
+    (
+        // Nothing here gives a value to another thread, so it has no copies.
+        "i64 @aic_rt_drop_flag_ends(",
+        r#"define weak i64 @aic_rt_drop_flag_ends(i64 %flag) {
+entry:
+  ret i64 1
+}
+"#,
+    ),
 ];
 
 /// Gives an `obj` or `lib` artifact weak definitions of the reference
@@ -3084,8 +3074,8 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         .map(|(signature, _)| calls(signature))
         .collect();
     // A copy allocates, and a box is released through the plain release.
-    needed[3] |= needed[4];
-    needed[1] |= needed[5];
+    needed[2] |= needed[3];
+    needed[1] |= needed[4];
     if !needed.contains(&true) {
         return llvm_ir.to_string();
     }
@@ -3109,7 +3099,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
     );
     // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
     for (symbol, declaration, used) in [
-        ("malloc", "declare i8* @malloc(i64)\n", needed[3]),
+        ("malloc", "declare i8* @malloc(i64)\n", needed[2]),
         ("free", "declare void @free(i8*)\n", needed[1]),
     ] {
         let declared = llvm_ir.lines().any(|line| {
@@ -4901,8 +4891,8 @@ fn llvm_type(ty: &LType) -> String {
                 .iter()
                 .map(|field| llvm_slot_type(&field.ty))
                 .collect::<Vec<_>>();
-            if layout.drop_cell {
-                fields.push("i8*".to_string());
+            if layout.drop_flag {
+                fields.push(generator_memory::DROP_FLAG_TYPE.to_string());
             }
             if fields.is_empty() {
                 "{}".to_string()
@@ -4919,8 +4909,8 @@ fn llvm_type(ty: &LType) -> String {
                     None => "i8".to_string(),
                 });
             }
-            if layout.drop_cell {
-                parts.push("i8*".to_string());
+            if layout.drop_flag {
+                parts.push(generator_memory::DROP_FLAG_TYPE.to_string());
             }
             format!("{{ {} }}", parts.join(", "))
         }
@@ -5000,8 +4990,8 @@ fn default_value(ty: &LType) -> String {
                     )
                 })
                 .collect::<Vec<_>>();
-            if layout.drop_cell {
-                fields.push("i8* null".to_string());
+            if layout.drop_flag {
+                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
             }
             if fields.is_empty() {
                 "{}".to_string()
@@ -5027,8 +5017,8 @@ fn default_value(ty: &LType) -> String {
                     None => fields.push("i8 0".to_string()),
                 }
             }
-            if layout.drop_cell {
-                fields.push("i8* null".to_string());
+            if layout.drop_flag {
+                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
             }
             format!("{{ {} }}", fields.join(", "))
         }

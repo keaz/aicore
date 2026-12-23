@@ -36,7 +36,7 @@ String literals and other constants are static data. They are not counted and ne
 - `IntRwLock`: `aic_rt_conc_rwlock_close`
 - `Arc[T]`: `aic_rt_conc_arc_release`
 
-An `Async[T]` value has one owner too. A future that is never awaited is dropped with its owner, which releases and closes what it captured.
+An `Async[T]` value has one owner too. A future that is never awaited is dropped with its owner, which releases and closes what it captured. So has a value of a type with a `drop` method: its owner runs `drop` exactly once, at the same moments.
 
 **What you still close yourself.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
 
@@ -51,13 +51,13 @@ A panic stops the process at once: no `Drop` method runs and no handle is closed
 - A copy is an independent value. No program can observe that two copies share storage, except through speed and memory use.
 - A change is made in place when the value has the only reference to its storage, and on a new copy otherwise.
 - The reference counts are not atomic. A value that crosses to another thread (a value sent on a channel, stored in a mutex or `Arc`, or captured by a task closure) is a deep copy, so two threads never share a block.
-- **Last use.** When a value is used for the last time and something keeps it there (a call, a new binding, a field, a container, a closure or a result), the compiler hands the reference over instead of adding one. The only effects are speed and memory use: the value then has a single reference, so the next change is made in place. A value whose release you can see is not handed over: one with a `drop` method, or a closure, `dyn` value or future, which can contain such a value. Its `drop` runs at the end of the scope, as described in [Semantics and Rules](#semantics-and-rules).
+- **Last use.** When a value is used for the last time and something keeps it there (a call, a new binding, a field, a container, a closure or a result), the compiler hands the reference over instead of adding one. The only effects are speed and memory use: the value then has a single reference, so the next change is made in place. A closure or `dyn` value is not handed over, because it can contain a value with a `drop` method. That `drop` runs at the end of the scope, as described in [Semantics and Rules](#semantics-and-rules).
 - The rules of the language allow no reference cycle, so nothing needs a cycle collector.
 - A C function called through `extern "C"` borrows its arguments: it must not free them or keep the pointer after it returns. A `String` that a C function returns is copied; the C side keeps its own storage.
 
 ## Ownership of resource handles
 
-A value that contains a resource handle or a future, directly or in any part, has a single owner. Such a value *moves* where a shared value would be copied, and using it after the move is `E1277`. Values without a handle are shared: they are never moved, and no use of them is an error.
+A value that contains a resource handle, a future or a value of a type with a `drop` method, directly or in any part, has a single owner. Such a value *moves* where a shared value would be copied, and using it after the move is `E1277`. All other values are shared: they are never moved, and no use of them is an error. This section says "handle" for all three; the rules are the same.
 
 ```aic
 import std.io;
@@ -107,11 +107,31 @@ fn main() -> Int effects { io } capabilities { io } {
 
 **Generic functions.** A generic function that copies a value of its type parameter (`fn twice[T](x: T) -> Vec[T] { [x, x] }`) cannot be called with a type that holds a handle: `E1328`.
 
+**Types with a `drop` method.** The message of each of these errors says which type has the method and which part of the value has that type:
+
+```aic error=E1277
+trait Drop[T] { fn drop(self: T) -> (); }
+
+struct Lease { id: Int }
+
+impl Drop[Lease] { fn drop(self: Lease) -> () { () } }
+
+struct Desk { number: Int, lease: Lease }
+
+fn main() -> Int {
+    let first = Desk { number: 1, lease: Lease { id: 7 } };
+    let second = first;
+    first.number + second.number // E1277: 'Desk' has one owner: its part 'lease' has type 'Lease', which has a `drop` method
+}
+```
+
+To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `Drop` is implemented for one concrete type at a time: with `impl Drop[Named[Int]]`, a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
+
 `Map` and `Set` cannot store a handle (`E1292`): keep the handles in a `Vec` and store their indexes.
 
 ## Ownership of data
 
-*Data* is every value that lives in heap blocks and has no handle: `String`, `Bytes`, `Vec`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
+*Data* is every value that lives in heap blocks and has no handle and no `drop` method in any part: `String`, `Bytes`, `Vec`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
 
 - **Borrow.** A function borrows a parameter that its body only reads. The caller stays the owner. A local name for a part of a value (`let n = user.name;`, a pattern binding, the item of a `for` loop) and a closure that does not leave its scope borrow too, as long as the value they come from stays the same.
 - **Take.** A function takes a parameter that its body keeps on some path: returns, stores, captures in a closure that leaves the scope, or passes to a function that takes it. The last use of a value hands it over, without a second owner.
@@ -202,15 +222,17 @@ fn value_semantics() -> Bool {
   - loop bodies are checked under loop-local borrow state snapshots
 - Assignment remains type-checked in addition to mutability/borrow checks.
 - Current model focuses on alias/mutability safety for local bindings; explicit lifetime syntax is not part of the surface language.
-- Moves apply only to values with a resource handle or a future: see [Ownership of resource handles](#ownership-of-resource-handles).
+- Moves apply only to values with a resource handle, a future or a `drop` method: see [Ownership of resource handles](#ownership-of-resource-handles).
 - Scope-exit cleanup:
   - locals are cleaned up in reverse lexical order at every scope exit, including early exits (`return`, `break`, `continue`, and the error return of `?`)
   - the fields of a struct, the elements of a tuple and the elements of a `Vec` are cleaned up in order, first to last, after the value's own `drop` method ran
   - a handle that moved is closed by its new owner and not in the scope it leaves; one that moved on some paths only is closed on the others
 - Language-level `Drop` methods:
   - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
-  - when the type holds no resource handle, copies share one `drop`: it runs once, when the last copy goes away. This holds wherever the copies are (locals, fields, containers, closures, async frames), and the memory of the value is freed right after it
-  - when the type holds a resource handle, the value has one owner: `drop` runs once, when that owner goes away, wherever the value lives. The handles in the fields of `self` are closed after `drop` returns, unless `drop` closed them
+  - a value of the type has one owner: `drop` runs once, when that owner goes away, wherever the value lives (a local, field, container, closure or async frame). A value that moved runs `drop` in the scope of its new owner, and one that moved on some paths only runs it at the end of its scope on the others
+  - after `drop` returns, the memory of the value is freed and the handles in the fields of `self` are closed, unless `drop` closed them
+  - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
+  - a value that crosses to another thread is a deep copy, as for every type; `drop` runs once for all of these copies, when the last one goes away
   - a `Drop` impl for a handle type itself (`impl Drop[Map[String, Int]]`) works the same way: `drop` runs for the owner, and the handle is closed after it when it is still open
 - Resource handle pattern:
 
@@ -230,7 +252,7 @@ fn append_once(path: String, text: String) -> Result[Int, FsError] effects { fs 
 }
 ```
 
-- `Drop` runs for the last copy. `aic run` prints `replaced`, `drop first`, `end of scope`, then `drop second`:
+- `Drop` runs for the owner. `aic run` prints `replaced`, `drop first`, `end of scope`, then `drop second`:
 
 ```aic
 import std.io;
@@ -250,9 +272,9 @@ impl Drop[Job] {
 fn main() -> Int effects { io } capabilities { io } {
     let mut current = Some(Job { name: "first" });
     if true {
-        let copy = current;
+        let taken = current; // moves the first job out of `current`
         current = Some(Job { name: "second" });
-        println_str("replaced"); // `copy` still has the first job
+        println_str("replaced"); // `taken` still has the first job
     };
     println_str("end of scope");
     0
@@ -297,10 +319,10 @@ fn main() -> Int effects { io } capabilities { io } {
 | `let _ = take(x);` | `x` moves when `take` takes it over, as in every other call; the result is cleaned up at the end of the statement |
 | `let _ = pass(x);`, `let _ = map.insert(m, k, v);` | nothing, when the result is the argument itself: the local keeps it |
 | `let _ = Holder { m: m };`, `let _ = Some(open());` | the new value is cleaned up at the end of the statement with everything in it, so `m` moves into it |
-| `let _ = if c { x } else { f() };` | decided by the branch that ran: `x` stays with its scope, the result of `f()` is cleaned up. `match`, blocks and `break value` work the same way |
+| `let _ = if c { x } else { f() };` | decided by the branch that ran: `x` stays with its scope, the result of `f()` is cleaned up. `match` and blocks work the same way. `break x` moves `x` out of the loop, so the value is cleaned up at the end of the statement |
 
 - Every value in the table is cleaned up once. `?` and `return` inside `expr` leave as usual: the locals in scope are cleaned up and nothing is discarded.
-- `for _ in items` closes an item with a resource handle before the body runs (see [Iterators](./iterators.md)).
+- `for _ in items` cleans up an item with a resource handle or a `drop` method before the body runs (see [Iterators](./iterators.md)).
 - The result of a call through a closure or `dyn` value (`let _ = make_one();` with `let make_one = || -> Noisy { ... };`) belongs to the caller and is cleaned up at the end of the statement.
 
 `aic run` prints `drop temporary`, `still named`, then `drop named`:
@@ -429,7 +451,7 @@ fn demo() -> Int {
 - `E1267`: mutable borrow of immutable binding
 - `E1268`: borrow target is not a local binding or a field path of one
 - `E1269`: assignment type mismatch
-- `E1277`: use of a value with a resource handle after it, or a part of it, moved
-- `E1278`: move of a value with a resource handle while an overlapping borrow is active
-- `E1327`: move of a handle out of something that keeps it
-- `E1328`: a generic function that copies its argument is called with a value that holds a handle
+- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
+- `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active
+- `E1327`: move of such a value out of something that keeps it
+- `E1328`: a generic function that copies its argument is called with such a value

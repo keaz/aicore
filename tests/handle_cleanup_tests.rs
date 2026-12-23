@@ -654,8 +654,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn drop_runs_at_the_end_of_the_scope_after_a_last_use() {
-    // `Tag` holds no handle, so its copies share one value. The last copy
-    // drops it, and a last use must not make that happen earlier.
+    // A last use that only looks at a value must not drop it earlier. The loop
+    // takes the elements out of `v`, and the closure takes `a` over.
     assert_output(
         r#"
 struct Tag { name: String }
@@ -669,11 +669,11 @@ fn main() -> Int effects { io } capabilities { io } {
     use_tag(b.tag);
     let v = vec.vec_of(Tag { name: "v" });
     for t in v { use_tag(t); };
-    let f = || -> () { let held = a; () };
+    let f = || -> () { let held = a.name; () };
     println_str("end");
     0
 }
 "#,
-        "use a; use b; use v; end; drop v; drop b; drop a",
+        "use a; use b; use v; drop v; end; drop a; drop b",
     );
 }

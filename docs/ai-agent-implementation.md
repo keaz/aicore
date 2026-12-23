@@ -1026,8 +1026,8 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 
 **Two layers.** They are independent, and a value can need both.
 
-- *Counted layer*: `String`, `Bytes`, `Vec`, closure environments, `dyn` boxes, and drop cells. `type_has_shared` is true for every type that holds one. A *drop cell* is a hidden last field of a type that has a user `Drop` impl and holds no handle: a counted block without data, so that the release glue of the last copy knows to call `drop`.
-- *Resource layer*: handles, futures, and user `Drop` types that hold a handle. They have one owner and are not counted. See [Handle Ownership and Last Use](#handle-ownership-and-last-use-mem-t3-471).
+- *Counted layer*: `String`, `Bytes`, `Vec`, closure environments and `dyn` boxes. `type_has_shared` is true for every type that holds one, and for every type of the resource layer.
+- *Resource layer*: handles, futures, and user types with a `Drop` impl. They have one owner and are not counted. See [Handle Ownership and Last Use](#handle-ownership-and-last-use-mem-t3-471).
 
 **Ownership of values in generated code.**
 
@@ -1061,44 +1061,47 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 
 **Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 
-Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_last_copy` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
+Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_of_counted_blocks`, `lexical_drop_releases_strings_in_reverse_lexical_order` and `trait_drop_releases_are_lifo_and_drop_runs_for_the_owner` in `src/codegen/tests.rs`; `exec_object_artifact_with_shared_values_links_without_the_runtime` in `tests/execution_tests.rs`; `run_check_leaks_*` in `tests/e7_cli_tests.rs`; `make examples-leak-check`. Example: `examples/core/constant_memory.aic`.
 
 ## Handle Ownership and Last Use (MEM-T3, #471)
 
 User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`. Two passes over the IR decide, and the code generator only follows them.
 
-**Ownership pass (`src/ownership.rs`).** Runs in the driver after type checking, on the final IR and with the checker's resolved type of every expression, so a binding needs no written type. Values without a handle are skipped.
+**Ownership pass (`src/ownership.rs`).** Runs in the driver after type checking, on the final IR and with the checker's resolved type of every expression, so a binding needs no written type. Values that are not unique (no handle, future or `Drop` type in any part, `Analysis::holds`) are skipped.
 
-- State per local: the parts that moved, as field paths, with the span and the callee of the move. Branches are joined by union; loop bodies run until the state at the loop head is stable. Diagnostics: `E1277`, `E1278`, `E1327`, `E1328`.
+- State per local: the parts that moved, as field paths, with the span and the callee of the move. Branches are joined by union; loop bodies run until the state at the loop head is stable. Diagnostics: `E1277`, `E1278`, `E1327`, `E1328`. When the value is unique because of a `drop` method, `unique_error` puts the reason in the label of the first span (`drop_reason`: the type, or the path to the part that has it).
+- `Analysis::has_drop` compares type arguments, because an impl exists for one concrete type (`impl Drop[Named[Int]]`). A type parameter in the arguments matches everything.
+- The result of a call can have an argument inside, as in `check(x)?`. `part_of` applies the steps of a path only where the type of the place has them.
 - Every function gets a summary (`FnOwnership`), computed to a fixpoint over the call graph: `params` (`Use` or `Take`), `returned` (the result is, or contains, a part of a parameter), `viewed` (the result refers to a value that the parameter keeps, like `vec.get`), and the type parameters it copies. `known_summary` lists the intrinsics. **Add an entry there for every intrinsic with a parameter that is not plain** (see [Ownership of Data](#ownership-of-data-mem-t7)); without one, handles count as only used and data as taken, and a test fails.
 - Results for the code generator, in `ir::Program::ownership`: the summaries by function symbol, and `moves`, which maps an expression that names a place to the parts that move out of it (for a closure, the variables that move in). An expression without an entry leaves its value in place. `contracts::lower_runtime_asserts` adds the entries of the expressions it creates.
 
-**Moves in generated code (`src/codegen/generator_memory.rs`).** There are no drop flags.
+**Moves in generated code (`src/codegen/generator_memory.rs`).** A handle needs no drop flag, because a zero id owns nothing. A type with a `Drop` impl has one in the value, see below.
 
 - `ValuePlace` remembers, per register, the local and the field path a value was read from. `own_value` uses it: when the pass recorded a move there, it loads the handle from the place and stores zero in it. Releasing a zeroed value does nothing, so a value that moved on one branch is closed on the others without extra code.
-- Every other copy of a value with a handle is an *alias*: bit 62 of the id (`HANDLE_ALIAS_BIT`) is set, a future loses its drop function and a user `Drop` value its drop cell. Releasing an alias does nothing. `emit_handle_id` removes the bit before an id goes to the runtime or to user code.
+- Every other copy of a value with a handle is an *alias*: bit 62 of the id (`HANDLE_ALIAS_BIT`) is set, a future loses its drop function and a user `Drop` value its drop flag. Releasing an alias closes nothing and runs no `drop`; it only gives back the references to shared fields. `emit_handle_id` removes the bit before an id goes to the runtime or to user code.
 - So a handle is closed at most once even if the analysis is imprecise; a missing move entry shows up as an open handle or a use after close, not as a double close.
-- A user `Drop` type with a handle has a drop cell that points to a static block; null means moved. Release runs `drop` with that cell cleared, then releases the fields.
+- **Drop flag.** A user type with a `Drop` impl has a hidden last field of type `i64` (`layout.drop_flag`, `drop_flag_index`). `set_drop_flag` sets it to 1 when a value is built, also by the JSON decoder; everything that builds such a value has to call it. It is 0 in a moved value, in an alias, and in the value that `drop` receives. The release glue (`push_owner_drop`) calls `drop` when the flag is set, and `drop` then owns the fields; with a flag of 0 it only releases the fields. A handle type with a `Drop` impl needs no flag, because its id says who owns it.
+- A deep copy for another thread shares the duty to run `drop`: `push_share_drop_flags` calls `aic_rt_drop_flag_share` on the flags of the source before the copy, which gives both the same number above 1. The release glue asks `aic_rt_drop_flag_ends` for such a number, and the last one runs `drop`.
 - `aic_vec_take_intrinsic(v, i)` moves an element out of a `Vec`; iterators and deques use it. `aic_conc_own_handle_intrinsic`, `aic_io_own_handle_intrinsic` and `aic_tls_own_handle_intrinsic` turn a literal around a raw id (`Arc { handle: id }`, an alias) into the owner. `aic_conc_detach_intrinsic` does the opposite for the plain ids in `Sender`, `Receiver`, `Mutex` and `RwLock`.
 - A deep copy for another thread registers a second owner in the runtime (`aic_rt_handle_share`), and the last owner closes the resource.
 
 **Last use (`src/last_use.rs`).** The pass runs when the generator starts, after contracts became assertions. It turns each function into a tree of steps in evaluation order and walks it backward with the places that are still read later. It knows names and control flow only, no types.
 
 - `own_value` hands over a value at its last use by the same `take_place` that moves a handle. The slot is then empty, and `note_moved` skips its release where every path took the value.
-- `type_is_transferable` leaves out what has a visible release: a drop cell, a handle, a future, a closure and a `dyn` value. This keeps the documented `drop` order. The hidden locals of a `for` loop may hand over closures, because the loop releases them at the same point either way.
+- `type_is_transferable` leaves out what has a visible release: a unique value, which moves only where the ownership pass says so, a closure and a `dyn` value. This keeps the documented `drop` order. The hidden locals of a `for` loop may hand over closures, because the loop releases them at the same point either way.
 - `LastUse::after_operands` marks a use such as the first `v` in `append(v, v)`: only `own_operand` may take it.
 - A `match` on a last use gives its parts to the bindings only when no arm has a guard or a nested pattern (`binds_after_tests`): otherwise an arm that fails could have taken a part already.
 - When you add an expression kind to the IR, add it to `Lowering::expr` in evaluation order. An operand that is read later but missing there would be released too early; `--check-leaks` reports that as `use_after_free`.
 
 Counts of empty values are skipped in generated code (`push_unless_null`), so that the optimizer can drop the release of a value that was handed over. `take_first_uncounted` does the work of `aic_rt_vec_take_at` inline for the first element of a `Vec` whose elements are not counted, which is every turn of `for x in v`.
 
-Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, and shared values that are never reported), `tests/handle_cleanup_tests.rs` (what is closed, how often and in which order, under `--check-leaks`), the tests in `src/last_use.rs` (sources with their last uses marked), and `make examples-leak-check`. Examples: `examples/core/handle_ownership.aic`, `examples/core/handle_ownership_invalid.aic`.
+Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, for handles and for types with a `drop` method, and shared values that are never reported), `tests/handle_cleanup_tests.rs` (what is closed, how often and in which order, under `--check-leaks`), the tests in `src/last_use.rs` (sources with their last uses marked), and `make examples-leak-check`. Examples: `examples/core/handle_ownership.aic`, `examples/core/drop_single_owner.aic`, and the `_invalid` file next to each.
 
 ## Ownership of Data (MEM-T7)
 
 User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md). The analysis changes no program: only `aic check --report-shares` runs it, through `FrontendOutput::share_report`. Without the flag it costs nothing, except that the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
 
-- **Type categories (`ownership::category_of_name`).** Plain, data or unique, by the name of a type that no declaration explains. This is the only list: the handle pass (`Analysis::holds`), the data analysis (`DataAnalysis::category`) and the code generator (`leaf_category` in `src/codegen/generator_memory.rs`) all use it. Types with a `drop` method count as data until they get one owner.
+- **Type categories (`ownership::category_of_name`).** Plain, data or unique, by the name of a type that no declaration explains. This is the only list: the handle pass (`Analysis::holds`), the data analysis (`DataAnalysis::category`) and the code generator (`leaf_category` in `src/codegen/generator_memory.rs`) all use it. Types with a `drop` method are unique; `Analysis::has_drop` decides that before the names do.
 - **Data analysis (`src/ownership/data.rs`).** `analyze_data` turns a function into `Step`s in evaluation order (`Lowering`), then walks them backward with the places that are read later (`Liveness`). A value that something keeps is taken when no later step reads it; otherwise it is a share. A binding or closure starts as a borrow of the place it comes from. When that place changes or moves while the binding is in use, the binding goes into `Owners` and the function is turned into steps again.
 - **Modes.** `solve` computes the `ParamMode`s, callees first, by call group (`Analysis::call_order`, the strongly connected components of the call graph). A mode only changes from `Use` to `Take`, and then the callers that read it are analyzed again.
 - **Unknown means share or take.** A callee that cannot be found takes everything, and an unknown type is data. Keep it this way: later steps free memory by these answers, so a wrong borrow is a use after free.

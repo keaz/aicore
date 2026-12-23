@@ -19,23 +19,27 @@
 //! - A function owns its parameters and releases them when it exits. C
 //!   functions and runtime builtins borrow their arguments.
 //!
-//! A resource handle (a `Map`, a future, ...) is not counted: it has one owner,
-//! and releasing the owner closes it. The same rules apply, with two changes:
+//! A resource handle (a `Map`, a future, ...) and a value of a type with a
+//! `Drop` impl are not counted: they are *unique*. They have one owner, and
+//! releasing the owner closes the handle or runs `drop`. The same rules apply,
+//! with two changes:
 //!
 //! - A copy is an *alias*. Its handle carries [`HANDLE_ALIAS_BIT`] (a future
-//!   has no drop function, a `Drop` value no drop cell), and releasing it does
-//!   nothing. So a handle is closed exactly once, whoever holds copies of it.
+//!   has no drop function, a `Drop` value a drop flag of zero), and releasing
+//!   it closes nothing and runs no `drop`. So both happen exactly once, whoever
+//!   holds copies of the value.
 //! - Keeping a value takes it out of the place it was read from, when the
 //!   ownership pass recorded that it moves there (`ir::Program::ownership`):
 //!   the place is zeroed, and releasing a zeroed value does nothing. Where the
 //!   pass recorded no move, the keeper gets an alias. The generator knows the
-//!   place of every value that holds a handle (see [`ValuePlace`]).
+//!   place of every unique value (see [`ValuePlace`]).
 //!
 //! The last use of a shared value takes it out of its place in the same way
 //! (ADR 0001, rule 4): the keeper gets the reference of the local instead of a
-//! new one. `last_use.rs` finds the last uses. A value that may run a `drop`
-//! method when it is released is left out, because `drop` has to run at the end
-//! of the local's scope (see [`Generator::type_is_transferable`]).
+//! new one. `last_use.rs` finds the last uses. A closure or `dyn` value that may
+//! run a `drop` method when it is released is left out, because `drop` has to
+//! run at the end of the local's scope (see
+//! [`Generator::type_is_transferable`]).
 //!
 //! In an `async` function temporaries live in the frame, because a register
 //! does not survive a suspension. A frame slot is zero unless it owns a value,
@@ -77,6 +81,14 @@ pub(super) const VEC_MAX_OFFSET: i64 = (1 << 22) - 1;
 /// generated code removes it before it passes an id on.
 const HANDLE_ALIAS_BIT: i64 = 1 << 62;
 
+/// The LLVM type of the hidden last field of a type with a `Drop` impl, the
+/// *drop flag*. It is zero when the value does not have to run `drop`: it moved
+/// away, it is an alias, or `drop` runs now. It is [`DROP_FLAG_SET`] in a new
+/// value. A copy for another thread shares the duty with the original: both get
+/// the same larger number from the runtime, and the last one to go runs `drop`.
+pub(super) const DROP_FLAG_TYPE: &str = "i64";
+const DROP_FLAG_SET: i64 = 1;
+
 /// An owned temporary of a [`DropScope`].
 #[derive(Debug, Clone)]
 pub(super) struct TempSlot {
@@ -88,14 +100,14 @@ pub(super) struct TempSlot {
 }
 
 /// Where a value was read from, and what moves out of there when something
-/// keeps the value. Known for values that hold a handle and for last uses.
+/// keeps the value. Known for unique values and for last uses.
 #[derive(Debug, Clone)]
 pub(super) struct ValuePlace {
     root: Local,
     /// LLVM field indices from the root to the value.
     path: Vec<usize>,
-    /// The parts of the value that move, for a value that holds a handle; the
-    /// empty path is the whole value.
+    /// The parts of the value that move, for a unique value; the empty path is
+    /// the whole value.
     moved: MovedParts,
     /// Set when this is the last use of the value.
     last_use: Option<LastUse>,
@@ -141,26 +153,19 @@ pub(super) fn llvm_size_of(llvm_ty: &str) -> String {
 /// What [`Generator::type_contains`] looks for in a type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Content {
-    /// A resource handle or a future.
-    Handle,
-    /// A handle, or a closure or `dyn` value that may hold one.
-    PossibleHandle,
-    /// Something whose release can be noticed.
-    VisibleRelease,
-    /// The same for a value that a `for` loop steps through.
-    VisibleReleaseInFor,
+    /// A resource handle, a future or a value with a drop flag.
+    Unique,
+    /// One of these, or a closure or `dyn` value that may hold one.
+    PossiblyUnique,
 }
 
 impl Content {
     fn is_directly(self, ty: &LType) -> bool {
-        let handle = leaf_category(ty) == Some(ValueCategory::Unique);
-        let opaque = matches!(ty, LType::Fn(_) | LType::DynTrait(_));
-        let dropped = drop_cell_index(ty).is_some();
+        let unique =
+            leaf_category(ty) == Some(ValueCategory::Unique) || drop_flag_index(ty).is_some();
         match self {
-            Content::Handle => handle,
-            Content::PossibleHandle => handle || opaque,
-            Content::VisibleRelease => handle || opaque || dropped,
-            Content::VisibleReleaseInFor => handle || dropped,
+            Content::Unique => unique,
+            Content::PossiblyUnique => unique || matches!(ty, LType::Fn(_) | LType::DynTrait(_)),
         }
     }
 }
@@ -213,38 +218,38 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
 }
 
 impl<'a> Generator<'a> {
-    /// Whether a value of `ty` holds a drop cell, its own or that of a part it
+    /// Whether a value of `ty` holds a drop flag, its own or that of a part it
     /// stores directly.
-    pub(super) fn type_has_drop_cell(&self, ty: &LType) -> bool {
+    pub(super) fn type_has_drop_flag(&self, ty: &LType) -> bool {
         match ty {
             LType::Struct(layout) => {
-                layout.drop_cell
+                layout.drop_flag
                     || layout
                         .fields
                         .iter()
-                        .any(|field| self.type_has_drop_cell(&field.ty))
+                        .any(|field| self.type_has_drop_flag(&field.ty))
             }
             LType::Enum(layout) => {
-                layout.drop_cell
+                layout.drop_flag
                     || layout
                         .variants
                         .iter()
                         .filter_map(|variant| variant.payload.as_ref())
-                        .any(|payload| self.type_has_drop_cell(payload))
+                        .any(|payload| self.type_has_drop_flag(payload))
             }
             _ => false,
         }
     }
 
     /// Whether copies of `ty` are tracked: the value holds a counted heap
-    /// block or a resource handle, and has to be released.
+    /// block, a resource handle or a drop flag, and has to be released.
     pub(super) fn type_has_shared(&self, ty: &LType) -> bool {
         if leaf_category(ty).is_some_and(|category| category != ValueCategory::Plain) {
             return true;
         }
         match ty {
             LType::Struct(layout) => {
-                layout.drop_cell
+                layout.drop_flag
                     || is_vec_type(ty)
                     || layout
                         .fields
@@ -252,7 +257,7 @@ impl<'a> Generator<'a> {
                         .any(|field| self.type_has_shared(&field.ty))
             }
             LType::Enum(layout) => {
-                layout.drop_cell
+                layout.drop_flag
                     || layout
                         .variants
                         .iter()
@@ -263,10 +268,10 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Whether a value of `ty` holds a resource handle or a future, which has
-    /// a single owner (ADR 0001, rule 5).
-    pub(super) fn type_holds_handle(&mut self, ty: &LType) -> bool {
-        self.type_contains(ty, Content::Handle, &mut BTreeSet::new())
+    /// Whether a value of `ty` has a single owner (ADR 0002): it holds a
+    /// resource handle, a future or a value of a type with a `Drop` impl.
+    pub(super) fn type_is_unique(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::Unique, &mut BTreeSet::new())
     }
 
     /// Whether the last use of a value of `ty` may hand it over: releasing it
@@ -276,9 +281,9 @@ impl<'a> Generator<'a> {
     /// released when the loop ends either way.
     fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
         let visible = if of_for_loop {
-            Content::VisibleReleaseInFor
+            Content::Unique
         } else {
-            Content::VisibleRelease
+            Content::PossiblyUnique
         };
         !self.type_contains(ty, visible, &mut BTreeSet::new())
     }
@@ -325,21 +330,21 @@ impl<'a> Generator<'a> {
     }
 
     /// Whether a copy of a value of `ty` differs from the value itself: it
-    /// stores a handle directly, not only behind a counted block.
+    /// stores a handle or a drop flag directly, not only behind a counted block.
     fn type_has_alias(&mut self, ty: &LType) -> bool {
         match ty {
             LType::Async(_) => true,
             LType::Struct(_) if is_vec_type(ty) => false,
             LType::Struct(layout) => {
                 handle_leaf(ty).is_some()
-                    || (layout.drop_cell && self.type_holds_handle(ty))
+                    || layout.drop_flag
                     || layout
                         .fields
                         .iter()
                         .any(|field| self.type_has_alias(&field.ty))
             }
             LType::Enum(layout) => {
-                (layout.drop_cell && self.type_holds_handle(ty))
+                layout.drop_flag
                     || layout
                         .variants
                         .iter()
@@ -350,17 +355,15 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Gives the type a drop cell when it has a `Drop` impl: its `drop` runs
-    /// once, for the last copy of a shared value, or for the owner of a value
-    /// that holds a handle.
-    pub(super) fn with_drop_cell(&mut self, mut ty: LType) -> LType {
+    /// Gives the type a drop flag when it has a `Drop` impl.
+    pub(super) fn with_drop_flag(&mut self, mut ty: LType) -> LType {
         // The id of a handle already says whether a value owns it.
         if self.drop_impl_method_for_type(&ty).is_none() || handle_leaf(&ty).is_some() {
             return ty;
         }
         match &mut ty {
-            LType::Struct(layout) => layout.drop_cell = true,
-            LType::Enum(layout) => layout.drop_cell = true,
+            LType::Struct(layout) => layout.drop_flag = true,
+            LType::Enum(layout) => layout.drop_flag = true,
             _ => {}
         }
         ty
@@ -584,21 +587,9 @@ impl<'a> Generator<'a> {
             "entry:".to_string(),
         ];
         let mut current = "%v".to_string();
-        if let Some(cell_index) = drop_cell_index(ty) {
-            if self.type_holds_handle(ty) {
-                // Only the owner runs `drop`.
-                let next = self.new_temp();
-                lines.push(format!(
-                    "  {next} = insertvalue {llvm_ty} %v, i8* null, {cell_index}"
-                ));
-                current = next;
-            } else {
-                let cell = self.new_temp();
-                lines.push(format!(
-                    "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
-                ));
-                self.push_block_count_change(GlueKind::Retain, &cell, false, &mut lines);
-            }
+        if let Some(flag_index) = drop_flag_index(ty) {
+            // Only the owner runs `drop`.
+            current = self.push_drop_flag(&llvm_ty, "%v", 0, flag_index, &mut lines);
         }
         match ty {
             LType::Async(_) => {
@@ -685,12 +676,8 @@ impl<'a> Generator<'a> {
             format!("define internal void @{name}({llvm_ty} %v) {{"),
             "entry:".to_string(),
         ];
-        if let Some(cell_index) = drop_cell_index(ty) {
-            let cell = self.new_temp();
-            lines.push(format!(
-                "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
-            ));
-            self.push_last_copy_drop(ty, &llvm_ty, &cell, cell_index, &mut lines);
+        if let Some(flag_index) = drop_flag_index(ty) {
+            self.push_owner_drop(ty, &llvm_ty, flag_index, &mut lines);
         }
         match ty {
             LType::Async(_) => {
@@ -877,42 +864,34 @@ impl<'a> Generator<'a> {
         lines.push("  ]".to_string());
     }
 
-    /// Releases a reference to a `Drop` value. The last one calls the user's
-    /// `drop` with the value, which then owns the fields; `drop` receives it
-    /// without its drop cell, so it does not run again.
-    fn push_last_copy_drop(
+    /// Runs the user's `drop` when `%v` still has to. `drop` gets the value with
+    /// a drop flag of zero and owns the fields. The code after it, at `fields`,
+    /// is for a value that does not run `drop`.
+    fn push_owner_drop(
         &mut self,
         ty: &LType,
         llvm_ty: &str,
-        cell: &str,
-        cell_index: usize,
+        flag_index: usize,
         lines: &mut Vec<String>,
     ) {
+        self.declare_runtime("declare i64 @aic_rt_drop_flag_ends(i64)");
+        let flag = self.new_temp();
         let is_last = self.new_temp();
-        if self.type_holds_handle(ty) {
-            self.declare_runtime("declare i64 @aic_rt_drop_cell_release(i8*)");
-            lines.push(format!(
-                "  {is_last} = call i64 @aic_rt_drop_cell_release(i8* {cell})"
-            ));
-        } else {
-            self.declare_runtime("declare i64 @aic_rt_is_unique(i8*)");
-            self.declare_runtime("declare void @aic_rt_release(i8*, void (i8*)*)");
-            lines.push(format!(
-                "  {is_last} = call i64 @aic_rt_is_unique(i8* {cell})"
-            ));
-            lines.push(format!(
-                "  call void @aic_rt_release(i8* {cell}, void (i8*)* null)"
-            ));
-        }
         let last = self.new_temp();
-        lines.push(format!("  {last} = icmp ne i64 {is_last}, 0"));
-        lines.push(format!("  br i1 {last}, label %last_copy, label %fields"));
-        lines.push("last_copy:".to_string());
+        lines.extend([
+            format!("  {flag} = extractvalue {llvm_ty} %v, {flag_index}"),
+            format!("  switch {DROP_FLAG_TYPE} {flag}, label %shared ["),
+            format!("    {DROP_FLAG_TYPE} 0, label %fields"),
+            format!("    {DROP_FLAG_TYPE} {DROP_FLAG_SET}, label %owner"),
+            "  ]".to_string(),
+            "shared:".to_string(),
+            format!("  {is_last} = call i64 @aic_rt_drop_flag_ends(i64 {flag})"),
+            format!("  {last} = icmp ne i64 {is_last}, 0"),
+            format!("  br i1 {last}, label %owner, label %fields"),
+            "owner:".to_string(),
+        ]);
         if let Some(method) = self.drop_impl_method_for_type(ty) {
-            let owned = self.new_temp();
-            lines.push(format!(
-                "  {owned} = insertvalue {llvm_ty} %v, i8* null, {cell_index}"
-            ));
+            let owned = self.push_drop_flag(llvm_ty, "%v", 0, flag_index, lines);
             lines.push(format!(
                 "  call void @{}({llvm_ty} {owned})",
                 mangle(&method)
@@ -920,6 +899,67 @@ impl<'a> Generator<'a> {
         }
         lines.push("  ret void".to_string());
         lines.push("fields:".to_string());
+    }
+
+    /// The value `repr` with this drop flag.
+    fn push_drop_flag(
+        &mut self,
+        llvm_ty: &str,
+        repr: &str,
+        flag: i64,
+        flag_index: usize,
+        lines: &mut Vec<String>,
+    ) -> String {
+        let changed = self.new_temp();
+        lines.push(format!(
+            "  {changed} = insertvalue {llvm_ty} {repr}, {DROP_FLAG_TYPE} {flag}, {flag_index}"
+        ));
+        changed
+    }
+
+    /// Prepares the value at `ptr` for a copy that goes to another thread: the
+    /// two then run each `drop` once between them. Only the flags that the value
+    /// stores directly change, because the parts behind a block are copied by
+    /// routines of their own. The flags of the variants that an enum does not
+    /// have at the moment are zero.
+    fn push_share_drop_flags(&mut self, ty: &LType, ptr: &str, lines: &mut Vec<String>) {
+        if !self.type_has_drop_flag(ty) {
+            return;
+        }
+        let parts: Vec<(usize, LType)> = match ty {
+            LType::Struct(layout) => {
+                let fields = layout.fields.iter().enumerate();
+                fields
+                    .map(|(index, field)| (index, field.ty.clone()))
+                    .collect()
+            }
+            LType::Enum(layout) => {
+                let variants = layout.variants.iter().enumerate();
+                variants
+                    .filter_map(|(index, variant)| Some((index + 1, variant.payload.clone()?)))
+                    .collect()
+            }
+            _ => return,
+        };
+        let llvm_ty = llvm_type(ty);
+        let part_ptr = |generator: &mut Self, index: usize, lines: &mut Vec<String>| {
+            let part = generator.new_temp();
+            lines.push(format!(
+                "  {part} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"
+            ));
+            part
+        };
+        if let Some(flag_index) = drop_flag_index(ty) {
+            self.declare_runtime("declare void @aic_rt_drop_flag_share(i64*)");
+            let flag = part_ptr(self, flag_index, lines);
+            lines.push(format!("  call void @aic_rt_drop_flag_share(i64* {flag})"));
+        }
+        for (index, part_ty) in parts {
+            if self.type_has_drop_flag(&part_ty) {
+                let part = part_ptr(self, index, lines);
+                self.push_share_drop_flags(&part_ty, &part, lines);
+            }
+        }
     }
 
     fn push_vec_count_glue(&mut self, kind: GlueKind, ty: &LType, lines: &mut Vec<String>) {
@@ -994,17 +1034,21 @@ impl<'a> Generator<'a> {
                 self.deferred_fn_defs.push(lines);
             }
             let clone = self.memory_glue(GlueKind::Clone, ty);
-            self.deferred_fn_defs.push(vec![
+            let mut lines = vec![
                 format!("define internal void @{name}.clone(i8* %dst, i8* %src) {{"),
                 "entry:".to_string(),
                 format!("  %from = bitcast i8* %src to {llvm_ty}*"),
                 format!("  %to = bitcast i8* %dst to {llvm_ty}*"),
+            ];
+            self.push_share_drop_flags(ty, "%from", &mut lines);
+            lines.extend([
                 format!("  %v = load {llvm_ty}, {llvm_ty}* %from"),
                 format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"),
                 format!("  store {llvm_ty} %copy, {llvm_ty}* %to"),
                 "  ret void".to_string(),
                 "}".to_string(),
             ]);
+            self.deferred_fn_defs.push(lines);
             self.globals.push(format!(
                 "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone }}"
             ));
@@ -1044,8 +1088,9 @@ impl<'a> Generator<'a> {
                 format!("define internal i8* @{name}.clone(i8* %box) {{"),
                 "entry:".to_string(),
                 format!("  %typed = bitcast i8* %box to {llvm_ty}*"),
-                format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"),
             ];
+            self.push_share_drop_flags(ty, "%typed", &mut lines);
+            lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"));
             let copy = if shared {
                 let clone = self.memory_glue(GlueKind::Clone, ty);
                 lines.push(format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"));
@@ -1078,7 +1123,24 @@ impl<'a> Generator<'a> {
         if !self.type_has_shared(&value.ty) {
             return value.clone();
         }
-        let copy = self.emit_owned_deep_copy(value, fctx);
+        let copy = if self.type_has_drop_flag(&value.ty) {
+            // Change the drop flags in the value itself, not in a copy of it.
+            let value = self.own_operand(value.clone(), fctx);
+            let llvm_ty = llvm_type(&value.ty);
+            let slot = self.alloc_entry_slot(&value.ty, fctx);
+            fctx.lines.push(format!(
+                "  store {llvm_ty} {}, {llvm_ty}* {slot}",
+                coerce_repr(&value, &value.ty)
+            ));
+            let mut lines = Vec::new();
+            self.push_share_drop_flags(&value.ty, &slot, &mut lines);
+            fctx.lines.extend(lines);
+            let source = self.take_slot(&slot, &value.ty, fctx);
+            let source = self.temp_value(source, fctx);
+            self.emit_owned_deep_copy(&source, fctx)
+        } else {
+            self.emit_owned_deep_copy(value, fctx)
+        };
         self.temp_value(copy, fctx)
     }
 
@@ -1126,7 +1188,8 @@ impl<'a> Generator<'a> {
 
     /// `define T @clone(T %v)`: a copy of the value that shares no storage
     /// with it, for a value that moves to another thread. The copy and the
-    /// value own its handles together: the last one to go closes them.
+    /// value own its handles together: the last one to go closes them. Drop
+    /// flags are copied as they are, see `push_share_drop_flags`.
     fn clone_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
         let llvm_ty = llvm_type(ty);
         let mut lines = vec![
@@ -1134,24 +1197,6 @@ impl<'a> Generator<'a> {
             "entry:".to_string(),
         ];
         let mut current = "%v".to_string();
-        if let Some(cell_index) = drop_cell_index(ty) {
-            if self.type_holds_handle(ty) {
-                // Both own the handles, and the last one to go runs `drop`.
-                self.declare_runtime("declare void @aic_rt_drop_cell_share(i8*)");
-                let cell = self.new_temp();
-                lines.push(format!(
-                    "  {cell} = extractvalue {llvm_ty} %v, {cell_index}"
-                ));
-                lines.push(format!("  call void @aic_rt_drop_cell_share(i8* {cell})"));
-            } else {
-                let cell = self.push_new_drop_cell(&mut lines);
-                let next = self.new_temp();
-                lines.push(format!(
-                    "  {next} = insertvalue {llvm_ty} {current}, i8* {cell}, {cell_index}"
-                ));
-                current = next;
-            }
-        }
         match ty {
             LType::String => {
                 self.declare_runtime("declare i8* @aic_rt_string_clone(i8*, i64)");
@@ -1292,54 +1337,27 @@ impl<'a> Generator<'a> {
         "%with_cap".to_string()
     }
 
-    fn push_new_drop_cell(&mut self, lines: &mut Vec<String>) -> String {
-        self.declare_runtime("declare i8* @aic_rt_heap_alloc(i64)");
-        let cell = self.new_temp();
-        lines.push(format!("  {cell} = call i8* @aic_rt_heap_alloc(i64 1)"));
-        cell
+    /// Sets the drop flag of a newly built value of a `Drop` type, which then
+    /// has to run `drop`. Other types are returned as is.
+    pub(super) fn set_drop_flag(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
+        self.with_flag_value(value, DROP_FLAG_SET, fctx)
     }
 
-    /// Gives a newly built value of a `Drop` type its drop cell, the counted
-    /// block that tells the last copy apart. Other types are returned as is.
-    pub(super) fn attach_drop_cell(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
-        let (Some(index), Some(repr)) = (drop_cell_index(&value.ty), value.repr.clone()) else {
+    fn with_flag_value(&mut self, value: Value, flag: i64, fctx: &mut FnCtx) -> Value {
+        let (Some(index), Some(repr)) = (drop_flag_index(&value.ty), value.repr.clone()) else {
             return value;
         };
-        let mut lines = Vec::new();
-        let cell = self.push_new_drop_cell(&mut lines);
-        fctx.lines.extend(lines);
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {reg} = insertvalue {} {repr}, i8* {cell}, {index}",
-            llvm_type(&value.ty)
-        ));
+        let llvm_ty = llvm_type(&value.ty);
+        let changed = self.push_drop_flag(&llvm_ty, &repr, flag, index, &mut fctx.lines);
         Value {
             ty: value.ty,
-            repr: Some(reg),
+            repr: Some(changed),
         }
     }
 
     /// Releases an owned value of a `Drop` type without running its `drop`.
-    pub(super) fn release_without_drop(&mut self, value: &Value, fctx: &mut FnCtx) {
-        let (Some(index), Some(repr)) = (drop_cell_index(&value.ty), value.repr.clone()) else {
-            self.emit_release(value, fctx);
-            return;
-        };
-        let llvm_ty = llvm_type(&value.ty);
-        let cell = self.new_temp();
-        fctx.lines
-            .push(format!("  {cell} = extractvalue {llvm_ty} {repr}, {index}"));
-        let mut lines = Vec::new();
-        self.push_block_count_change(GlueKind::Release, &cell, false, &mut lines);
-        fctx.lines.extend(lines);
-        let fields = self.new_temp();
-        fctx.lines.push(format!(
-            "  {fields} = insertvalue {llvm_ty} {repr}, i8* null, {index}"
-        ));
-        let fields = Value {
-            ty: value.ty.clone(),
-            repr: Some(fields),
-        };
+    pub(super) fn release_without_drop(&mut self, value: Value, fctx: &mut FnCtx) {
+        let fields = self.with_flag_value(value, 0, fctx);
         self.emit_release(&fields, fctx);
     }
 
@@ -1355,7 +1373,7 @@ impl<'a> Generator<'a> {
         {
             return value;
         }
-        let holds_handle = self.type_holds_handle(&value.ty);
+        let holds_handle = self.type_is_unique(&value.ty);
         let slot = if holds_handle || fctx.async_poll_ctx.is_some() {
             let slot = self.alloc_binding_slot(&value.ty, fctx);
             let llvm_ty = llvm_type(&value.ty);
@@ -1449,7 +1467,7 @@ impl<'a> Generator<'a> {
         let Some(place) = fctx.mem.places.get(&repr).cloned() else {
             return self.emit_retain(&value, fctx);
         };
-        if self.type_holds_handle(&value.ty) {
+        if self.type_is_unique(&value.ty) {
             if place.moved.is_empty() {
                 return self.emit_retain(&value, fctx);
             }
@@ -1512,7 +1530,7 @@ impl<'a> Generator<'a> {
             let Some((indices, ty)) = part_at(&value.ty, path) else {
                 continue;
             };
-            if !self.type_holds_handle(&ty) {
+            if !self.type_is_unique(&ty) {
                 continue;
             }
             let mut part_place = place.clone();
@@ -1587,7 +1605,7 @@ impl<'a> Generator<'a> {
         let last_use = self.last_uses.of_expr(node);
         let starts_last_use = last_use.is_some() || self.last_uses.starts_at(node);
         let can_transfer = starts_last_use && Self::owns_slot(local, fctx);
-        let holds_handle = self.type_holds_handle(&local.ty);
+        let holds_handle = self.type_is_unique(&local.ty);
         if !can_transfer && !holds_handle {
             return;
         }
@@ -1598,7 +1616,7 @@ impl<'a> Generator<'a> {
                 path: Vec::new(),
                 moved: self.moved_parts(node),
                 last_use: last_use.filter(|_| can_transfer),
-                can_transfer: can_transfer && drop_cell_index(&local.ty).is_none(),
+                can_transfer: can_transfer && drop_flag_index(&local.ty).is_none(),
             },
         );
     }
@@ -1613,7 +1631,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Value {
         let moves = self.moved_parts(node).contains(&vec![name.to_string()]);
-        let takes = if self.type_holds_handle(&local.ty) {
+        let takes = if self.type_is_unique(&local.ty) {
             moves
         } else {
             self.last_uses.captures(node, name)
@@ -1695,7 +1713,7 @@ impl<'a> Generator<'a> {
                 path: place.path.clone(),
                 last_use: place.last_use.or(path_end).filter(|_| place.can_transfer),
                 // `drop` reads the whole value.
-                can_transfer: place.can_transfer && drop_cell_index(ty).is_none(),
+                can_transfer: place.can_transfer && drop_flag_index(ty).is_none(),
                 moved: place
                     .moved
                     .iter()
@@ -1914,7 +1932,7 @@ impl<'a> Generator<'a> {
     /// Whether a pattern binds a name of type `ty` to the matched value itself
     /// instead of a copy.
     pub(super) fn binds_in_place(&mut self, ty: &LType) -> bool {
-        self.type_holds_handle(ty)
+        self.type_is_unique(ty)
     }
 
     /// A slot for the address of a value of type `ty`, see `local_ptr`.
@@ -2107,19 +2125,15 @@ impl<'a> Generator<'a> {
         fctx: &FnCtx,
     ) -> Option<BTreeSet<usize>> {
         let mut handovers = BTreeSet::new();
-        if !params.iter().any(|ty| self.type_may_use_handle(ty)) {
+        if !params.iter().any(|ty| self.type_may_be_unique(ty)) {
             return Some(handovers);
         }
         for scope in &fctx.drop_scopes {
-            if scope
-                .temps
-                .iter()
-                .any(|temp| self.type_holds_handle(&temp.ty))
-            {
+            if scope.temps.iter().any(|temp| self.type_is_unique(&temp.ty)) {
                 return None;
             }
             for slot in scope.locals.values().chain(&scope.bindings) {
-                if fctx.mem.empty_slots.contains(&slot.ptr) || !self.type_holds_handle(&slot.ty) {
+                if fctx.mem.empty_slots.contains(&slot.ptr) || !self.type_is_unique(&slot.ty) {
                     continue;
                 }
                 handovers.insert(args.iter().position(|arg| {
@@ -2134,8 +2148,8 @@ impl<'a> Generator<'a> {
 
     /// Whether a value of `ty` can refer to a resource handle: it holds one,
     /// or a closure or `dyn` value that may hold one.
-    fn type_may_use_handle(&mut self, ty: &LType) -> bool {
-        self.type_contains(ty, Content::PossibleHandle, &mut BTreeSet::new())
+    fn type_may_be_unique(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::PossiblyUnique, &mut BTreeSet::new())
     }
 
     /// The operand for the parameter `index` of the function `callee`, which
@@ -2154,7 +2168,7 @@ impl<'a> Generator<'a> {
             .is_some_and(|summary| summary.viewed.contains(&index));
         let value = if is_viewed
             && innermost_temp(fctx, &value).is_some()
-            && self.type_holds_handle(&value.ty)
+            && self.type_is_unique(&value.ty)
         {
             self.emit_retain(&value, fctx)
         } else {
@@ -2546,12 +2560,12 @@ pub(super) fn hoist_allocas(lines: &mut Vec<String>) {
     lines.extend(rest);
 }
 
-/// Index of the drop cell in the LLVM struct of `ty`, for a user type with a
+/// Index of the drop flag in the LLVM struct of `ty`, for a user type with a
 /// `Drop` impl.
-pub(super) fn drop_cell_index(ty: &LType) -> Option<usize> {
+pub(super) fn drop_flag_index(ty: &LType) -> Option<usize> {
     match ty {
-        LType::Struct(layout) if layout.drop_cell => Some(layout.fields.len()),
-        LType::Enum(layout) if layout.drop_cell => Some(layout.variants.len() + 1),
+        LType::Struct(layout) if layout.drop_flag => Some(layout.fields.len()),
+        LType::Enum(layout) if layout.drop_flag => Some(layout.variants.len() + 1),
         _ => None,
     }
 }

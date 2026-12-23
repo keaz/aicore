@@ -133,8 +133,8 @@ Recent core-language additions:
 - `E1324`: `impl Trait for Type` (Rust). AICore writes `impl Trait[Type] { .. }`; the fix moves the type into the brackets.
 - `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`).
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
-- `E1327`: a value with a resource handle is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first.
-- `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle.
+- `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first.
+- `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
@@ -158,8 +158,8 @@ Recent core-language additions:
 - `E1274`: `break` expression type does not match enclosing loop break type (a `while` loop's break type is `()`).
 - `E1275`: `break` used outside loop context.
 - `E1276`: `continue` used outside loop context.
-- `E1277`: use of a value with a resource handle after it, or a part of it, was moved. Values without a handle are shared and never moved.
-- `E1278`: move of a value with a resource handle while an overlapping borrow is active.
+- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved.
+- `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active.
 - `E1280`: closure parameter type must be explicit.
 - `E1281`: closure body type does not match declared closure return type.
 - `E1282`: generic function value cannot be used without specialization.
@@ -301,7 +301,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1324` | `impl Trait for Type`. | Write `impl Trait[Type] { .. }`. |
 | `E1325` | `var`, `elif` or `x++` from another language. | Use `let mut`, `else if`, `x += 1`. |
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
-| `E1327` | Moving a handle out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. |
+| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |

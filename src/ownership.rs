@@ -1,11 +1,13 @@
-//! Ownership: resource handles have one owner (ADR 0001, rules 4 to 6), and
-//! data gets a second one only where the program needs it (ADR 0002).
+//! Ownership (ADR 0002): resource handles and values with a `drop` method have
+//! one owner, and data gets a second one only where the program needs it.
 //!
-//! A resource handle (`Map`, `FileHandle`, a future, ...) and every value that
-//! contains one has a single owner. This pass follows such values through each
-//! function: it reports a use after a move (`E1277`), a move of a borrowed
-//! value (`E1278`), a move out of something that keeps its value (`E1327`) and
-//! a generic call that would copy a handle (`E1328`). Values without a handle
+//! A resource handle (`Map`, `FileHandle`, a future, ...), a value of a type
+//! with a `drop` method and every value that contains one of them has a single
+//! owner. Such values are *unique*. The names in this file say "handle" for all
+//! of them. This pass follows them through each function: it reports a use
+//! after a move (`E1277`), a move of a borrowed value (`E1278`), a move out of
+//! something that keeps its value (`E1327`) and a generic call that would copy
+//! a unique value (`E1328`). Other values
 //! are never an error. [`analyze_data`] follows those: for each parameter it
 //! finds out whether the function borrows or takes it, and for each value that
 //! something keeps, whether the value can be handed over or needs a second
@@ -62,12 +64,10 @@ pub const HANDLE_TYPES: &[&str] = &[
 pub enum ValueCategory {
     /// Copied bit by bit; nothing to release.
     Plain,
-    /// Lives in heap blocks that several owners can share. Values of a type
-    /// with a `drop` method are among them: they can be copied, and `drop`
-    /// runs for the last copy.
+    /// Lives in heap blocks that several owners can share.
     Data,
-    /// A resource handle, a future, or something that contains one: it has
-    /// exactly one owner.
+    /// A resource handle, a future, a value of a type with a `drop` method, or
+    /// something that contains one of them: it has exactly one owner.
     Unique,
 }
 
@@ -118,7 +118,7 @@ pub struct Ownership {
     /// expression that names a place leaves the value there. For a closure,
     /// the paths are the names of the variables that move into it.
     pub moves: BTreeMap<ir::NodeId, MovedParts>,
-    /// The same for values without a handle; empty until [`analyze_data`] runs.
+    /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
 }
 
@@ -232,11 +232,11 @@ pub fn check(
     diagnostics
 }
 
-/// Whether a type holds a handle.
+/// Whether a type holds a handle or a part with a `drop` method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Holds {
     No,
-    /// Only when one of these type parameters is bound to a handle type.
+    /// Only when one of these type parameters is bound to a unique type.
     Generic(BTreeSet<String>),
     Yes,
 }
@@ -526,7 +526,9 @@ struct Analysis<'a> {
     types: BTreeMap<ir::TypeId, String>,
     structs: BTreeMap<String, Vec<StructFacts>>,
     enums: BTreeMap<String, Vec<EnumFacts>>,
-    drop_types: BTreeSet<String>,
+    /// The types with a `Drop` impl, by name, with the type arguments of each
+    /// impl: an impl is for one instance of a generic type.
+    drop_types: BTreeMap<String, Vec<Vec<String>>>,
     functions: BTreeMap<ir::SymbolId, FnInfo<'a>>,
     by_name: BTreeMap<String, Vec<ir::SymbolId>>,
     /// The implementations a call of a trait method can reach.
@@ -583,7 +585,7 @@ impl<'a> Analysis<'a> {
             types,
             structs: BTreeMap::new(),
             enums: BTreeMap::new(),
-            drop_types: BTreeSet::new(),
+            drop_types: BTreeMap::new(),
             functions: BTreeMap::new(),
             by_name: BTreeMap::new(),
             trait_methods: BTreeMap::new(),
@@ -634,9 +636,12 @@ impl<'a> Analysis<'a> {
                         .or_else(|| def.trait_args.first().copied())
                         .and_then(|ty| analysis.types.get(&ty).cloned());
                     if let (true, Some(target)) = (is_drop, &target) {
+                        let target = analysis.expand(target);
                         analysis
                             .drop_types
-                            .insert(last_segment(base_of(target)).to_string());
+                            .entry(last_segment(base_of(&target)).to_string())
+                            .or_default()
+                            .push(type_args(&target));
                     }
                     for method in &def.methods {
                         analysis.add_function(item_origin(index), method, is_drop);
@@ -863,6 +868,9 @@ impl<'a> Analysis<'a> {
             Some(_) => return Holds::No,
             None => {}
         }
+        if self.has_drop(ty, generics) {
+            return Holds::Yes;
+        }
         let args = type_args(ty);
         if matches!(short, "Vec" | "Tuple" | "Option" | "Result") {
             return args.iter().fold(Holds::No, |found, arg| {
@@ -1002,9 +1010,131 @@ impl<'a> Analysis<'a> {
                 .any(|def| def.variants.iter().any(|(name, _)| name == variant))
     }
 
-    fn has_drop(&self, ty: &str) -> bool {
-        self.drop_types
-            .contains(last_segment(base_of(&self.expand(ty))))
+    /// Whether values of `ty` run a `drop` method. In a generic function,
+    /// `Wrapper[T]` counts when any instance of `Wrapper` has one.
+    fn has_drop(&self, ty: &str, generics: &BTreeSet<String>) -> bool {
+        if self.drop_types.is_empty() {
+            return false;
+        }
+        let ty = self.expand(ty);
+        let name = last_segment(base_of(&ty));
+        // `drop` only runs for structs, enums and handles.
+        if matches!(name, "Vec" | "Tuple") {
+            return false;
+        }
+        self.drop_types.get(name).is_some_and(|impls| {
+            let args = type_args(&ty);
+            impls
+                .iter()
+                .any(|target| self.args_match(target, &args, generics))
+        })
+    }
+
+    fn args_match(&self, target: &[String], args: &[String], generics: &BTreeSet<String>) -> bool {
+        target.len() == args.len()
+            && target.iter().zip(args).all(|(target, arg)| {
+                let (target, arg) = (self.expand(target), self.expand(arg));
+                generics.contains(base_of(&arg))
+                    || (short_name(&target) == short_name(&arg)
+                        && self.args_match(&type_args(&target), &type_args(&arg), generics))
+            })
+    }
+
+    /// Why a value of `ty` has one owner, when the reason is a `drop` method
+    /// of the type or of a part, and not a resource handle that comes first.
+    fn drop_reason(&self, ty: &str, generics: &BTreeSet<String>) -> Option<String> {
+        let mut path = Vec::new();
+        let UniquePart::Drop(part_ty) = self.unique_part(ty, generics, &mut path)? else {
+            return None;
+        };
+        let elements = path.last().is_some_and(|step| step == ELEMENT_STEP);
+        if elements {
+            path.pop();
+        }
+        let mut place = String::new();
+        for step in &path {
+            if step == ELEMENT_STEP {
+                place.push_str(ELEMENT_STEP);
+                continue;
+            }
+            if !place.is_empty() {
+                place.push('.');
+            }
+            place.push_str(step.strip_suffix(".0").unwrap_or(step));
+        }
+        let part = match (elements, place.is_empty()) {
+            (false, true) => {
+                return Some(format!(
+                    "'{part_ty}' has a `drop` method, so a value of it has one owner"
+                ));
+            }
+            (false, false) => format!("part '{place}' has"),
+            (true, true) => "elements have".to_string(),
+            (true, false) => format!("part '{place}' has elements of"),
+        };
+        Some(format!(
+            "'{ty}' has one owner: its {part} type '{part_ty}', which has a `drop` method"
+        ))
+    }
+
+    /// The first part of `ty` that makes it unique. `path` gets the way there.
+    fn unique_part(
+        &self,
+        ty: &str,
+        generics: &BTreeSet<String>,
+        path: &mut Vec<String>,
+    ) -> Option<UniquePart> {
+        if self.holds(ty, generics) != Holds::Yes || path.len() > MAX_SUMMARY_PATH {
+            return None;
+        }
+        let ty = self.expand(ty);
+        if self.has_drop(&ty, generics) {
+            return Some(UniquePart::Drop(ty));
+        }
+        let short = short_name(&ty);
+        if self.category_of_name(short) == Some(ValueCategory::Unique) {
+            return Some(UniquePart::Handle);
+        }
+        let args = type_args(&ty);
+        let mut parts = Vec::new();
+        match short {
+            "Vec" => parts.extend(
+                args.first()
+                    .map(|arg| (ELEMENT_STEP.to_string(), arg.clone())),
+            ),
+            "Tuple" => {
+                let elements = args.iter().enumerate();
+                parts.extend(elements.map(|(index, arg)| (index.to_string(), arg.clone())));
+            }
+            "Option" => parts.extend(args.first().map(|arg| ("Some.0".to_string(), arg.clone()))),
+            "Result" => {
+                let payloads = ["Ok.0", "Err.0"].into_iter().zip(&args);
+                parts.extend(payloads.map(|(step, arg)| (step.to_string(), arg.clone())));
+            }
+            _ => {
+                for def in self.structs.get(short).into_iter().flatten() {
+                    let fields = def.fields.iter();
+                    parts.extend(fields.map(|(name, field)| {
+                        (name.clone(), substitute(field, &def.generics, &args))
+                    }));
+                }
+                for def in self.enums.get(short).into_iter().flatten() {
+                    parts.extend(def.variants.iter().filter_map(|(name, payload)| {
+                        let payload = substitute(payload.as_ref()?, &def.generics, &args);
+                        Some((format!("{name}.0"), payload))
+                    }));
+                }
+            }
+        }
+        for (step, part) in parts {
+            path.push(step);
+            let found = self.unique_part(&part, generics, path);
+            if found.is_some() {
+                return found;
+            }
+            path.pop();
+        }
+        None
     }
 
     /// The functions a call of `symbol` can reach. A trait method stands for
@@ -1029,6 +1159,17 @@ impl<'a> Analysis<'a> {
         joined
     }
 }
+
+/// What makes a type unique.
+enum UniquePart {
+    /// A resource handle or a future.
+    Handle,
+    /// A value of this type, which has a `drop` method.
+    Drop(String),
+}
+
+/// The step from a `Vec` to its elements, see `Analysis::unique_part`.
+const ELEMENT_STEP: &str = "[]";
 
 /// The parts a call site needs from its callee.
 struct Callee {
@@ -1162,6 +1303,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.analysis.holds(ty, &self.generics)
     }
 
+    fn has_drop(&self, ty: &str) -> bool {
+        self.analysis.has_drop(ty, &self.generics)
+    }
+
+    fn drop_reason(&self, ty: &str) -> Option<String> {
+        self.analysis.drop_reason(ty, &self.generics)
+    }
+
     fn expr_type(&self, expr: &ir::Expr) -> String {
         self.analysis.expr_type(expr, &|name| {
             let root = self.lookup(name)?;
@@ -1289,6 +1438,22 @@ impl<'w, 'a> Walker<'w, 'a> {
         Some(ty)
     }
 
+    /// The part of a value that is in `place` or that contains it: in
+    /// `check(x)?` the new value has `x` inside, in some part of it. A step
+    /// that the type of the place does not have leads there.
+    fn part_of(&self, place: &Place, path: &[String]) -> Place {
+        path.iter().fold(place.clone(), |place, step| {
+            let is_inside = self
+                .place_type(&place)
+                .is_some_and(|ty| self.step_type(&ty, step).is_none());
+            if is_inside {
+                place
+            } else {
+                place.child(step)
+            }
+        })
+    }
+
     fn step_type(&self, ty: &str, step: &str) -> Option<String> {
         match step.split_once('.') {
             Some((variant, _)) => self.analysis.payload_type(ty, variant),
@@ -1359,6 +1524,24 @@ impl<'w, 'a> Walker<'w, 'a> {
         let key = (span.start, code.to_string(), message.clone());
         let diagnostic = Diagnostic::error(code, message, &self.info.file, span).with_help(help);
         Some(self.diagnostics.entry(key).or_insert(diagnostic))
+    }
+
+    /// Like `error` for a value of type `ty`: a type with a `drop` method does
+    /// not look as if it had one owner, so the diagnostic says why.
+    fn unique_error(
+        &mut self,
+        code: &str,
+        message: String,
+        span: Span,
+        help: String,
+        ty: &str,
+    ) -> Option<&mut Diagnostic> {
+        let reason = self.drop_reason(ty);
+        let diagnostic = self.error(code, message, span, help)?;
+        if let (Some(reason), Some(primary)) = (reason, diagnostic.spans.first_mut()) {
+            primary.label = Some(reason);
+        }
+        Some(diagnostic)
     }
 
     fn note(diagnostic: Option<&mut Diagnostic>, file: &str, span: Span, label: String) {
@@ -1464,6 +1647,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             _ => format!("use of moved value '{name}'"),
         };
+        let ty = self.place_type(moved).unwrap_or_default();
+        let unique = match self.drop_reason(&ty) {
+            Some(_) => "a value with a `drop` method",
+            None => "a value with a resource handle",
+        };
         let help = match &why.how {
             MovedHow::Call(callee) => format!(
                 "'{callee}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
@@ -1472,13 +1660,13 @@ impl<'w, 'a> Walker<'w, 'a> {
                 "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"
             ),
             MovedHow::Loop => format!(
-                "a `for` loop uses up a value with a resource handle; use '{moved_name}' before the loop, or assign a new value to it"
+                "a `for` loop uses up {unique}; use '{moved_name}' before the loop, or assign a new value to it"
             ),
             MovedHow::OwnerGone(owner) => {
                 format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
             }
             MovedHow::Value => format!(
-                "a value with a resource handle has one owner: use the new owner, or assign a new value to '{moved_name}' before using it again"
+                "{unique} has one owner: use the new owner, or assign a new value to '{moved_name}' before using it again"
             ),
         };
         let mut label = match &why.how {
@@ -1492,7 +1680,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             label.push_str(", in the previous iteration of the loop");
         }
         let file = self.info.file.clone();
-        let diagnostic = self.error("E1277", message, span, help);
+        let diagnostic = self.unique_error("E1277", message, span, help, &ty);
         Self::note(diagnostic, &file, why.span, label);
     }
 
@@ -1575,11 +1763,13 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.describe(&borrowed)
             );
             let file = self.info.file.clone();
-            let diagnostic = self.error(
+            let ty = self.place_type(alias).unwrap_or_default();
+            let diagnostic = self.unique_error(
                 "E1278",
                 message,
                 span,
                 "end the borrow before moving this value".to_string(),
+                &ty,
             );
             let label = "active borrow starts here".to_string();
             Self::note(diagnostic, &file, borrowed_at, label);
@@ -1587,14 +1777,15 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         if self.roots[alias.root].kind == RootKind::Captured {
             let owner = "the closure".to_string();
-            self.report_kept(&self.describe(place), &owner, span, only_if);
+            let ty = self.place_type(alias).unwrap_or_default();
+            self.report_kept(&self.describe(place), &ty, &owner, span, only_if);
             return false;
         }
         // `drop` needs the whole value, so nothing may leave it before.
         if !self.info.drops {
             let mut ty = self.roots[alias.root].ty.clone();
             for (depth, step) in alias.path.iter().enumerate() {
-                if self.analysis.has_drop(&ty) {
+                if self.has_drop(&ty) {
                     let whole = Place {
                         root: alias.root,
                         path: alias.path[..depth].to_vec(),
@@ -1625,8 +1816,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         true
     }
 
-    /// Reports that a value which `owner` keeps is moved out of it.
-    fn report_kept(&mut self, name: &str, owner: &str, span: Span, only_if: &OnlyIf) {
+    /// Reports that a value of type `ty` which `owner` keeps is moved out of it.
+    fn report_kept(&mut self, name: &str, ty: &str, owner: &str, span: Span, only_if: &OnlyIf) {
         if let Some(params) = only_if {
             self.copies_type_params(params, span);
             return;
@@ -1638,7 +1829,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         };
         let message = format!("cannot move {what}: it belongs to {owner}, which keeps it");
         let help = format!("use the value while {owner} holds it, or move {owner} as a whole");
-        self.error("E1327", message, span, help);
+        self.unique_error("E1327", message, span, help, ty);
     }
 
     fn describe_owner(&self, owner: &Owner) -> String {
@@ -1696,9 +1887,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         taken
     }
 
-    /// Takes the value for something that keeps it: a call that takes it
-    /// over, a container, a closure. The value cannot belong to anyone else.
-    fn absorb(&mut self, flow: Flow, span: Span, how: &MovedHow) {
+    /// Takes the value, of type `ty`, for something that keeps it: a call that
+    /// takes it over, a container, a closure. The value cannot belong to anyone else.
+    fn absorb(&mut self, flow: Flow, ty: &str, span: Span, how: &MovedHow) {
         let name = match flow.places.keys().next() {
             Some(place) if flow.places.len() == 1 => self.describe(place),
             _ => String::new(),
@@ -1707,7 +1898,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if self.state.unreachable {
             return;
         }
-        self.refuse_views(&name, &taken.views, span, |_| true);
+        self.refuse_views(&name, ty, &taken.views, span, |_| true);
         for carried in taken.carried {
             self.summary.take(carried.param);
         }
@@ -1751,7 +1942,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     _ => (MovedHow::Value, expr.span),
                 };
                 let flow = self.keep(flow, &expr_ty, &binding_ty, from, &how);
-                self.refuse_lost_views(&flow, *span);
+                self.refuse_lost_views(&flow, &expr_ty, *span);
                 let root = self.bind((1, symbol.0), name, binding_ty, RootKind::Local);
                 self.store_flow(root, flow);
             }
@@ -1774,6 +1965,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn refuse_views(
         &mut self,
         name: &str,
+        ty: &str,
         views: &Views,
         span: Span,
         refuse: impl Fn(&Owner) -> bool,
@@ -1781,14 +1973,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         for (owner, only_if) in views {
             if refuse(owner) {
                 let owner = self.describe_owner(owner);
-                self.report_kept(name, &owner, span, only_if);
+                self.report_kept(name, ty, &owner, span, only_if);
             }
         }
     }
 
     /// A binding outlives the temporary values of its statement, so it cannot
     /// refer to one of them, nor to a value that was moved away since.
-    fn refuse_lost_views(&mut self, flow: &Flow, span: Span) {
+    fn refuse_lost_views(&mut self, flow: &Flow, ty: &str, span: Span) {
         let lost: BTreeSet<Owner> = flow
             .views
             .keys()
@@ -1800,7 +1992,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             })
             .cloned()
             .collect();
-        self.refuse_views("", &flow.views, span, |owner| lost.contains(owner));
+        self.refuse_views("", ty, &flow.views, span, |owner| lost.contains(owner));
     }
 
     fn is_moved(&self, place: &Place) -> bool {
@@ -1826,7 +2018,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// a `dyn` value boxes it, and the box keeps the handle.
     fn keep(&mut self, flow: Flow, from: &str, to: &str, span: Span, how: &MovedHow) -> Flow {
         if self.boxes_handle(from, to) {
-            self.absorb(flow, span, how);
+            self.absorb(flow, from, span, how);
             return Flow::default();
         }
         if !self.holds(to).any() && !self.holds(from).any() {
@@ -1883,12 +2075,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             RootKind::Local | RootKind::Temporary => false,
         };
         let taken = if into_element || caller_owns || self.boxes_handle(&expr_ty, &place_ty) {
-            self.absorb(flow, expr.span, &MovedHow::Value);
+            self.absorb(flow, &expr_ty, expr.span, &MovedHow::Value);
             Flow::owned()
         } else {
             self.take(flow, expr.span, &MovedHow::Value)
         };
-        self.refuse_lost_views(&taken, expr.span);
+        self.refuse_lost_views(&taken, &expr_ty, expr.span);
         if self.state.unreachable {
             return;
         }
@@ -1976,11 +2168,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         if self.closures > 0 {
             // The caller of a closure owns the result. What the closure
             // captured stays with it.
-            self.absorb(flow, span, &MovedHow::Value);
+            self.absorb(flow, ty, span, &MovedHow::Value);
             return;
         }
         if self.info.func.is_async || self.boxes_handle(ty, ret) {
-            self.absorb(flow, span, &MovedHow::Value);
+            self.absorb(flow, ty, span, &MovedHow::Value);
             self.check_function_exit();
             return;
         }
@@ -1993,7 +2185,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             let paths = self.summary.returned.entry(carried.param).or_default();
             paths.insert(carried.path.clone());
         }
-        self.refuse_lost_views(&taken, span);
+        self.refuse_lost_views(&taken, ty, span);
         for (owner, only_if) in &taken.views {
             if matches!(owner, Owner::Place(place) if self.is_moved(place)) {
                 continue;
@@ -2005,7 +2197,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 OuterOwner::Other => self.summary.borrowed_result = true,
                 OuterOwner::Inner => {
                     let owner = self.describe_owner(owner);
-                    self.report_kept("", &owner, span, only_if);
+                    self.report_kept("", ty, &owner, span, only_if);
                 }
             }
         }
@@ -2047,11 +2239,13 @@ impl<'w, 'a> Walker<'w, 'a> {
                 continue;
             }
             let name = self.describe(&place);
-            self.error(
+            let ty = self.place_type(&place).unwrap_or_default();
+            self.unique_error(
                 "E1327",
                 format!("cannot move '{name}' out of `&mut self`: the caller keeps the value"),
                 why.span,
                 format!("assign a new value to '{name}' before the method returns, or take `self` by value"),
+                &ty,
             );
         }
     }
@@ -2069,7 +2263,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         let ending = self.scope_roots.last().cloned().unwrap_or_default();
         if let Some(tail) = &block.tail {
             let is_inner = |owner: &Owner| matches!(owner, Owner::Place(place) if ending.contains(&place.root));
-            self.refuse_views("", &result.views, tail.span, is_inner);
+            let ty = self.expr_type(tail);
+            self.refuse_views("", &ty, &result.views, tail.span, is_inner);
             result.views.retain(|owner, _| !is_inner(owner));
         }
         self.here = Span::new(block.span.end.saturating_sub(1), block.span.end);
@@ -2217,7 +2412,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let flow = self.eval(inner, Want::Value);
                 let ty = self.expr_type(inner);
                 if self.holds(&ty).any() {
-                    self.absorb(flow, inner.span, &MovedHow::Call("await".to_string()));
+                    self.absorb(flow, &ty, inner.span, &MovedHow::Call("await".to_string()));
                 }
                 self.owned_if_handle(expr)
             }
@@ -2294,7 +2489,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             .into_iter()
             .map(|(place, mut sources)| {
                 sources.retain(|source| source.is_argument);
-                (place.child(step), sources)
+                (self.part_of(&place, &[step.to_string()]), sources)
             })
             .collect();
         // The part refers to another value only if it holds a handle itself.
@@ -2340,8 +2535,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(ty).any() {
             return Flow::default();
         }
-        if self.analysis.has_drop(ty) || self.analysis.has_drop(name) {
-            self.absorb(flow, span, &MovedHow::Value);
+        if self.has_drop(ty) || self.has_drop(name) {
+            // `ty` is the type of the new value, not of the part that moves.
+            self.absorb(flow, "", span, &MovedHow::Value);
             return Flow::owned();
         }
         Flow {
@@ -2371,7 +2567,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     places: Places::from([(place, BTreeSet::from([source]))]),
                     ..Flow::default()
                 };
-                self.absorb(flow, expr.span, &MovedHow::Closure);
+                self.absorb(flow, &ty, expr.span, &MovedHow::Closure);
             }
             captured.push((name, ty));
         }
@@ -2643,7 +2839,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     let flow = self.eval(arg, Want::Value);
                     let ty = self.expr_type(arg);
                     if self.holds(&ty).any() {
-                        self.absorb(flow, arg.span, &MovedHow::Call(name.clone()));
+                        self.absorb(flow, &ty, arg.span, &MovedHow::Call(name.clone()));
                     }
                 }
                 return self.owned_if_handle(expr);
@@ -2803,7 +2999,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             let flow = if !self.holds(&ty).any() {
                 Flow::default()
             } else if callee.summary.takes(index) || boxed {
-                self.absorb(flow, operand.span, &how);
+                self.absorb(flow, &ty, operand.span, &how);
                 Flow::owned()
             } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
                 moved[index] = true;
@@ -2873,7 +3069,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             format!("use of moved value '{name}': a later argument of the call replaces it");
         let help = format!("assign the new value to '{part}' before or after the call");
         let file = self.info.file.clone();
-        let diagnostic = self.error("E1277", message, span, help);
+        let diagnostic = self.unique_error("E1277", message, span, help, &ty);
         Self::note(
             diagnostic,
             &file,
@@ -2900,7 +3096,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 continue;
             }
             for path in kept {
-                let part = place.join(path);
+                let part = self.part_of(&place, path);
                 left.carried.extend(self.carried_by(&part));
                 let arguments = sources.iter().filter(|source| source.is_argument);
                 let mut moved: BTreeSet<Source> = arguments.cloned().collect();
@@ -2946,7 +3142,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     join_views(&mut result.views, owners);
                 } else {
                     for path in paths {
-                        let sources = result.places.entry(place.join(path)).or_default();
+                        let sources = result.places.entry(self.part_of(place, path)).or_default();
                         sources.extend(argument_sources.iter().cloned());
                         sources.insert(Source {
                             node: operands[*index].node,
@@ -3001,12 +3197,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                         "'{}' copies values of its type parameter '{param}', but a value of type '{bound}' has a single owner",
                         callee.name
                     );
-                    let diagnostic = self.error(
-                        "E1328",
-                        message,
-                        expr.span,
-                        "call a function that moves the value, or keep the handle outside and pass a value that can be shared".to_string(),
-                    );
+                    let what = match self.drop_reason(bound) {
+                        Some(_) => "value with the `drop` method",
+                        None => "handle",
+                    };
+                    let help = format!("call a function that moves the value, or keep the {what} outside and pass a value that can be shared");
+                    let diagnostic = self.unique_error("E1328", message, expr.span, help, bound);
                     Self::note(
                         diagnostic,
                         &reason.file,

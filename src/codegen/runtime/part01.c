@@ -1294,7 +1294,7 @@ typedef void (*AicRtOwnedFn)(void);
 
 typedef struct AicRtSharedOwner {
     struct AicRtSharedOwner* next;
-    int64_t key;     /* a handle, or the address of a frame or drop cell */
+    int64_t key;     /* a handle, the address of a frame, or a drop flag */
     AicRtOwnedFn fn; /* tells the tables apart that `key` can belong to */
     int64_t others;  /* the owners besides the one that is released last */
 } AicRtSharedOwner;
@@ -1402,25 +1402,37 @@ int64_t aic_rt_handle_close(int64_t handle, AicRtCloseFn close_fn) {
     return status;
 }
 
-/* A `Drop` value that holds a handle runs its `drop` once, for its last owner.
- * The drop cell stands for it: copies that own nothing have none. */
-static void aic_rt_drop_cell_owner(void) {
+/*
+ * Drop flags. A value whose type has a `drop` method carries a flag: 0 when it
+ * does not have to run `drop`, 1 when it is the only one that has to. A deep
+ * copy for another thread shares that duty. Both then have the same number
+ * above 1, which stands for the value in the table of owners, and the last one
+ * to go runs `drop`.
+ */
+#define AIC_RT_DROP_FLAG_SET 1
+
+static void aic_rt_drop_flag_owner(void) {
 }
 
-void aic_rt_drop_cell_share(void* cell) {
-    if (cell != NULL) {
-        aic_rt_shared_owner_add((int64_t)(intptr_t)cell, aic_rt_drop_cell_owner);
+/* Called for the flag of a value that is about to be copied. */
+void aic_rt_drop_flag_share(int64_t* flag) {
+    static int64_t last_number = AIC_RT_DROP_FLAG_SET;
+    aic_rt_shared_owner_lock_acquire();
+    if (*flag == AIC_RT_DROP_FLAG_SET) {
+        last_number += 1;
+        *flag = last_number;
+    }
+    int64_t number = *flag;
+    aic_rt_shared_owner_lock_release();
+    if (number != 0) {
+        aic_rt_shared_owner_add(number, aic_rt_drop_flag_owner);
     }
 }
 
-/* Returns 1 when the last owner goes, which has to run `drop`. */
-int64_t aic_rt_drop_cell_release(void* cell) {
-    if (cell == NULL ||
-        aic_rt_shared_owner_drop((int64_t)(intptr_t)cell, aic_rt_drop_cell_owner)) {
-        return 0;
-    }
-    aic_rt_heap_free(cell);
-    return 1;
+/* A value with a number above 1 goes. Returns 1 when it was the last one, which
+ * has to run `drop`. */
+int64_t aic_rt_drop_flag_ends(int64_t flag) {
+    return !aic_rt_shared_owner_drop(flag, aic_rt_drop_flag_owner);
 }
 
 /* A deep copy of string or byte data. */

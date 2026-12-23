@@ -2548,7 +2548,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "ByteBuffer".to_string(),
                     fields: vec![StructFieldType {
                         name: "handle".to_string(),
@@ -2654,7 +2654,7 @@ impl<'a> Generator<'a> {
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
                 LType::Struct(StructLayoutType {
-                    drop_cell: false,
+                    drop_flag: false,
                     repr: "ByteBuffer".to_string(),
                     fields: vec![StructFieldType {
                         name: "handle".to_string(),

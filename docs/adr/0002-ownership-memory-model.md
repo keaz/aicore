@@ -1,6 +1,6 @@
 # ADR 0002: Ownership with inferred borrowing and reported sharing
 
-- Status: accepted (2026-12-23), with the three [decisions](#decisions-for-the-user) as recommended. Not implemented yet; the plan gives the steps.
+- Status: accepted (2026-12-23), with the three [decisions](#decisions-for-the-user) as recommended. Implemented so far: the ownership summaries (plan 3.6) and one owner for types with a `drop` method (3.7).
 - Date: 2026-12-22
 - Applies to: the Rust reference compiler (`src/`), the C runtime (`src/codegen/runtime/`), `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0001](0001-memory-model.md), MEM-T2 ([#470]), MEM-T3 ([#471])
@@ -333,7 +333,7 @@ error[E1327]: cannot move 'first': it belongs to 'maps', which keeps it
       help: use the value while 'maps' holds it, or move 'maps' as a whole
 ```
 
-### Rejected in this model, accepted today: a copy of a `Drop` value
+### Rejected: a copy of a `Drop` value
 
 ```text
 trait Drop[T] { fn drop(self: T) -> (); }
@@ -347,13 +347,13 @@ fn main() -> Int {
 }
 ```
 
-Planned diagnostic:
+Diagnostic (positions left out):
 
 ```text
-error[E1277]: use of moved value 'a'
-      = value moved here, into 'b'
-      = 'Lease' has a 'drop' method, so a value of it has one owner
-      help: use 'b' from here on, or read what you need from 'a' before the move
+error[E1277]: use of moved value 'a.id'
+      = 'Lease' has a `drop` method, so a value of it has one owner
+      = value moved here
+      help: a value with a `drop` method has one owner: use the new owner, or assign a new value to 'a' before using it again
 ```
 
 ### Rejected in this model, accepted today: a reference that is stored or returned

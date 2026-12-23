@@ -2337,7 +2337,7 @@ impl<'a> Generator<'a> {
 
     fn async_await_storage_ty(&self) -> LType {
         LType::Struct(StructLayoutType {
-            drop_cell: false,
+            drop_flag: false,
             repr: "__AsyncAwaitStorage".to_string(),
             fields: vec![
                 StructFieldType {
@@ -2530,7 +2530,7 @@ impl<'a> Generator<'a> {
         }
 
         let frame_ty = LType::Struct(StructLayoutType {
-            drop_cell: false,
+            drop_flag: false,
             repr: frame_repr.to_string(),
             fields,
         });
@@ -8349,7 +8349,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn closure_env_layout(&self, captures: &[(String, Local)]) -> StructLayoutType {
         StructLayoutType {
-            drop_cell: false,
+            drop_flag: false,
             repr: "__ClosureEnv".to_string(),
             fields: captures
                 .iter()

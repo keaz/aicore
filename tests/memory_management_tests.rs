@@ -42,9 +42,11 @@ fn assert_clean_output(source: &str, expected: &[&str]) {
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
 }
 
-/// `Noisy` prints when its last copy goes away.
+/// `Noisy` prints when its owner goes away.
 const NOISY: &str = r#"
+import std.concurrent;
 import std.io;
+import std.json;
 import std.map;
 import std.string;
 import std.vec;
@@ -237,10 +239,10 @@ fn main() -> Int effects { io } capabilities { io } {
             "end",
             "drop kept",
             "drop inner",
+            "drop first",
             "drop left again",
             "drop right",
             "drop second again",
-            "drop first",
         ],
     );
 }
@@ -355,7 +357,10 @@ fn main() -> Int effects { io } capabilities { io } {
         &[
             "2 b",
             "dot",
+            "drop dot",
             "from",
+            "drop from",
+            "drop to",
             "empty",
             "maybe",
             "drop one",
@@ -364,14 +369,137 @@ fn main() -> Int effects { io } capabilities { io } {
             "drop two",
             "end",
             "drop maybe",
-            "drop dot",
-            "drop from",
-            "drop to",
             "drop a",
             "drop b",
             "drop c",
         ],
     );
+}
+
+#[test]
+fn a_moved_value_drops_once_in_the_scope_of_its_new_owner() {
+    assert_drop_order(
+        r#"
+struct Pair { left: Noisy, right: Noisy }
+struct Lease { id: Int }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } { println_str(f"end lease {self.id}"); }
+}
+
+fn finish(n: Noisy) -> () effects { io } capabilities { io } {
+    let own = [n];
+    println_str(f"finish {own[0].name}");
+}
+fn branch(moves: Bool) -> () effects { io } capabilities { io } {
+    let one = make(f"branch {moves}");
+    if moves { finish(one); }
+    println_str("after branch");
+}
+fn check(n: Noisy, fails: Bool) -> Result[Noisy, String] {
+    if fails { Err("failed") } else { Ok(n) }
+}
+fn passed(fails: Bool) -> Result[Int, String] effects { io } capabilities { io } {
+    let held = make(f"held {fails}");
+    let got = check(held, fails)?;
+    println_str(f"passed {got.name}");
+    Ok(1)
+}
+async fn frame(n: Noisy) -> Int effects { io } capabilities { io } {
+    let own = n;
+    println_str(f"frame {own.name}");
+    1
+}
+fn keeper(n: Noisy) -> Fn() -> Int { || -> Int { len(n.name) } }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    branch(true);
+    branch(false);
+    let mut kept: Vec[Noisy] = vec.new_vec();
+    for i in 0..2 {
+        let item = make(f"loop {i}");
+        kept = vec.push(kept, item);
+    }
+    kept = vec.new_vec();
+    let pair = Pair { left: make("left"), right: make("right") };
+    finish(pair.left);
+    println_str("field moved");
+    let _ = passed(true);
+    let _ = passed(false);
+    let sent = make("sent");
+    let _ = await frame(sent);
+    {
+        let captured = make("captured");
+        let size = keeper(captured);
+        println_str(f"size {size()}");
+    }
+    let lease = Lease { id: 1 };
+    let _ = Some(lease);
+    let text = match json.parse("{\"id\":2}") { Ok(v) => v, Err(_) => json.encode_null() };
+    let decoded: Result[Lease, JsonError] = json.decode_with(text, None);
+    println_str(match decoded { Ok(l) => f"decoded {l.id}", Err(_) => "bad json" });
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "finish branch true",
+            "drop branch true",
+            "after branch",
+            "after branch",
+            "drop branch false",
+            "drop loop 0",
+            "drop loop 1",
+            "finish left",
+            "drop left",
+            "field moved",
+            "drop held true",
+            "passed held false",
+            "drop held false",
+            "frame sent",
+            "drop sent",
+            "size 8",
+            "drop captured",
+            "end lease 1",
+            "decoded 2",
+            "end",
+            "end lease 2",
+            "drop right",
+        ],
+    );
+}
+
+#[test]
+fn a_loop_over_values_with_a_drop_method_allocates_nothing() {
+    let source = r#"
+import std.env;
+import std.io;
+import std.string;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Lease { id: Int }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } { if self.id < 0 { println_str("negative"); } }
+}
+
+fn check(lease: Lease) -> Int { lease.id % 3 }
+fn pass(lease: Lease) -> Lease { lease }
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let limit = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let mut total = 0;
+    for i in 0..limit {
+        let lease = pass(Lease { id: i });
+        total = total + check(lease);
+    }
+    print_int(total);
+    0
+}
+"#;
+    let (_, allocations_for_none, _) = memory_usage(source, "0");
+    let (total, allocations, _) = memory_usage(source, "1000000");
+    assert_eq!(total, "999999");
+    assert_eq!(allocations, allocations_for_none);
 }
 
 #[test]
@@ -441,6 +569,8 @@ impl Animal[Cat] {
 struct Wrapper[T] { value: T, history: Vec[T] }
 fn wrap[T](value: T) -> Wrapper[T] { Wrapper { value: value, history: [value, value] } }
 fn latest[T](w: Wrapper[T]) -> T { w.history[1] }
+fn hold[T](value: T) -> Wrapper[T] { Wrapper { value: value, history: [] } }
+fn open[T](w: Wrapper[T]) -> T { w.value }
 
 fn repeat(text: String, n: Int) -> String {
     if n == 0 { "" } else { f"{text}{repeat(text, n - 1)}" }
@@ -454,7 +584,7 @@ fn main() -> Int effects { io } capabilities { io } {
     for animal in again { println_str(f"{animal.name()} {animal.part().name}"); }
     let words = wrap(repeat("ab", 3));
     println_str(latest(words));
-    let noisy = latest(wrap(make("wrapped")));
+    let noisy = open(hold(make("wrapped")));
     println_str(noisy.name);
     0
 }
@@ -578,6 +708,41 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 }
 "#,
         &["350", "0 job0", "1 job1", "2 job2", "4 5 2"],
+    );
+}
+
+#[test]
+fn a_value_that_crosses_threads_drops_once() {
+    // Each thread and channel works with a copy. The last one runs `drop`.
+    assert_drop_order(
+        r#"
+struct Crate { item: Noisy, more: Vec[Noisy] }
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    {
+        let shared = Crate { item: make("item"), more: [make("more")] };
+        let task: Task[Int] = spawn_named("worker", || -> Int { len(shared.item.name) + shared.more.len });
+        println_str(match join_value(task) { Ok(n) => f"joined {n}", Err(_) => "failed" });
+    }
+    let (tx, rx): (Sender[Crate], Receiver[Crate]) = buffered_channel(2);
+    let sent = Crate { item: make("sent"), more: [] };
+    send(tx, sent);
+    println_str("sent");
+    match recv(rx) { Ok(got) => println_str(f"got {got.item.name}"), Err(_) => () };
+    let _closed = close_receiver(rx);
+    println_str("end");
+    0
+}
+"#,
+        &[
+            "drop item",
+            "drop more",
+            "joined 5",
+            "sent",
+            "got sent",
+            "drop sent",
+            "end",
+        ],
     );
 }
 
