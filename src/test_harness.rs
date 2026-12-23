@@ -11,6 +11,7 @@ use crate::driver::{has_errors, run_frontend};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::parser;
+use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -227,16 +228,9 @@ fn run_pass_case(path: &Path) -> anyhow::Result<String> {
     )
     .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
 
-    let tmp = std::env::temp_dir().join(format!(
-        "aicore-harness-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    fs::create_dir_all(&tmp)?;
-    let exe = tmp.join("run-pass-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, &tmp)?;
+    let work = WorkDir::new("harness")?;
+    let exe = work.path().join("run-pass-bin");
+    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
 
     let mut command = Command::new(&exe);
     command.env("AIC_TEST_MODE", "1");
@@ -247,7 +241,6 @@ fn run_pass_case(path: &Path) -> anyhow::Result<String> {
         command.env("AIC_TEST_TIME_MS", "1767225600000");
     }
     let output = command.output()?;
-    let _ = fs::remove_dir_all(&tmp);
     if !output.status.success() {
         anyhow::bail!(
             "program exited with status {:?}",

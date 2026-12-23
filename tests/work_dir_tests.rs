@@ -1,0 +1,242 @@
+//! A command removes its temporary folders, however it ends.
+//!
+//! Every test gives `aic` a temporary folder of its own and looks what is left.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use tempfile::{tempdir, TempDir};
+
+const GOOD: &str = "import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(42);
+    0
+}
+";
+const WRONG_TYPE: &str = "fn main() -> Int { \"text\" }\n";
+const PANICS: &str = "fn main() -> Int effects { panic } {
+    panic(\"on purpose\");
+    0
+}
+";
+
+struct Project {
+    root: TempDir,
+}
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let root = tempdir().expect("project");
+        fs::create_dir(root.path().join("tmp")).expect("temporary folder");
+        for (name, text) in files {
+            let file = root.path().join(name);
+            fs::create_dir_all(file.parent().expect("parent")).expect("create folder");
+            fs::write(file, text).expect("write file");
+        }
+        Self { root }
+    }
+
+    fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+        command
+            .args(args)
+            .current_dir(self.root.path())
+            .env("TMPDIR", self.root.path().join("tmp"))
+            .env("TMP", self.root.path().join("tmp"));
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run aic")
+    }
+
+    /// The folders of `aic` that are left. Other programs, such as `xcrun`,
+    /// keep files of their own there.
+    fn left(&self) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        collect(&self.root.path().join("tmp"), &mut found);
+        collect(&self.root.path().join(".aic-cache"), &mut found);
+        found
+    }
+
+    fn assert_ends(&self, args: &[&str], code: i32) {
+        let output = self.run(args);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:#?}");
+        assert_eq!(self.left(), Vec::<PathBuf>::new(), "after {args:?}");
+    }
+}
+
+/// Finds the folders with a number at the end, which only one command uses.
+fn collect(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).into_iter().flatten() {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("aicore-") && name.ends_with(|last: char| last.is_ascii_digit()) {
+            found.push(path);
+        } else if path.is_dir() {
+            collect(&path, found);
+        }
+    }
+}
+
+#[test]
+fn run_and_build_remove_their_folders() {
+    let project = Project::new(&[
+        ("good.aic", GOOD),
+        ("wrong.aic", WRONG_TYPE),
+        ("panics.aic", PANICS),
+    ]);
+    project.assert_ends(&["run", "good.aic"], 0);
+    project.assert_ends(&["run", "good.aic", "--check-leaks"], 0);
+    project.assert_ends(&["run", "good.aic", "--profile"], 0);
+    project.assert_ends(&["run", "wrong.aic"], 1);
+    project.assert_ends(&["run", "wrong.aic", "--profile"], 1);
+    project.assert_ends(&["run", "panics.aic"], 1);
+    for artifact in ["exe", "obj", "lib"] {
+        let output = format!("out/{artifact}");
+        project.assert_ends(
+            &["build", "good.aic", "--artifact", artifact, "-o", &output],
+            0,
+        );
+    }
+    project.assert_ends(&["build", "good.aic", "--debug-info", "-o", "out/debug"], 0);
+    project.assert_ends(&["build", "wrong.aic", "-o", "out/wrong"], 1);
+    // The linker cannot write to a folder.
+    fs::create_dir_all(project.root.path().join("out/folder/inner")).expect("folder");
+    project.assert_ends(&["build", "good.aic", "-o", "out/folder"], 3);
+}
+
+#[test]
+fn tests_remove_their_folders() {
+    let tests = "import std.io;
+
+#[test]
+fn passes() -> () { assert_eq(1, 1); }
+
+#[test]
+fn fails() -> () { assert_eq(1, 2); }
+
+#[property(iterations = 2)]
+fn holds(n: Int) -> () { assert_eq(n, n); }
+
+#[property(iterations = 2)]
+fn never_holds(n: Int) -> () { assert_eq(n, n + 1); }
+";
+    let not_typed = "#[test]\nfn wrong() -> () { let n: Int = \"text\"; }\n";
+    let harness = [
+        ("cases/run-pass/good.aic", "// expect: 42\n"),
+        ("cases/run-pass/other.aic", "// expect: 41\n"),
+    ]
+    .map(|(name, expected)| (name, format!("{expected}{GOOD}")));
+    let mut files = vec![("cases/suite.aic", tests), ("cases/wrong.aic", not_typed)];
+    files.extend(harness.iter().map(|(name, text)| (*name, text.as_str())));
+
+    let project = Project::new(&files);
+    project.assert_ends(&["test", "cases"], 1);
+    // In a package the folders are in its cache.
+    files.push((
+        "aic.toml",
+        "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
+    ));
+    files.push(("src/main.aic", GOOD));
+    let package = Project::new(&files);
+    package.assert_ends(&["test", "cases"], 1);
+    assert!(package.root.path().join(".aic-cache/harness").is_dir());
+}
+
+#[test]
+fn a_test_folder_stays_on_request() {
+    let project = Project::new(&[(
+        "cases/suite.aic",
+        "#[test]\nfn passes() -> () { assert_eq(1, 1); }\n",
+    )]);
+    let output = project
+        .command(&["test", "cases"])
+        .env("AIC_TEST_KEEP_HARNESS", "1")
+        .output()
+        .expect("run aic");
+    assert_eq!(output.status.code(), Some(0), "{output:#?}");
+    let left = project.left();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].join("test_case.aic").is_file());
+}
+
+/// Ctrl-C and a time limit reach `aic` and the programs that it started, but
+/// not the shell that removes the folder. Nobody can catch `KILL`.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_command_removes_its_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
+
+    fn wait_until(case: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(60), "{case}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let project = Project::new(&[
+        (
+            "waits.aic",
+            "import std.fs;
+import std.time;
+
+fn main() -> Int effects { fs, time } capabilities { fs, time } {
+    let _ = write_text(\"started\", \"\");
+    sleep_ms(120000);
+    0
+}
+",
+        ),
+        (
+            "slow-clang",
+            "#!/bin/sh
+case \"$*\" in
+  *main.ll*) : > started; exec sleep 120 ;;
+  *) exec clang \"$@\" ;;
+esac
+",
+        ),
+    ]);
+    let slow_clang = project.root.path().join("slow-clang");
+    fs::set_permissions(&slow_clang, fs::Permissions::from_mode(0o755)).expect("permissions");
+
+    for (signal, target, during_build) in [
+        ("INT", "group", false),
+        ("TERM", "aic", false),
+        ("KILL", "group", false),
+        ("INT", "group", true),
+        ("KILL", "group", true),
+    ] {
+        let case = format!("{signal} to {target}, during build: {during_build}");
+        let mut command = project.command(&["run", "waits.aic"]);
+        if during_build {
+            command.env("AIC_CLANG", &slow_clang);
+        }
+        let mut run = command.process_group(0).spawn().expect("run aic");
+        // The program, or the compiler in its place, writes this file.
+        let marker = project.root.path().join("started");
+        wait_until(&case, || marker.exists());
+        fs::remove_file(&marker).expect("remove marker");
+        assert_eq!(project.left().len(), 1, "{case}");
+
+        let id = match target {
+            "group" => format!("-{}", run.id()),
+            _ => run.id().to_string(),
+        };
+        let killed = Command::new("kill")
+            .args(["-s", signal, "--", &id])
+            .status()
+            .expect("run kill");
+        assert!(killed.success(), "{case}");
+        run.wait().expect("wait for aic");
+
+        wait_until(&case, || project.left().is_empty());
+    }
+}

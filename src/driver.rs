@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use serde_json::json;
@@ -29,6 +28,7 @@ use crate::resolver::{self, Resolution};
 use crate::telemetry;
 use crate::typecheck::{self, TypecheckOutput};
 use crate::web_annotations;
+use crate::work_dir::WorkDir;
 
 pub struct FrontendOutput {
     pub ast: ast::Program,
@@ -1473,11 +1473,11 @@ pub fn build_with_artifact_options(
     )
     .map_err(|_| anyhow::anyhow!("llvm codegen failed"))?;
 
-    let work_dir = fresh_work_dir("build");
+    let work = WorkDir::new("build")?;
     let output = compile_with_clang_artifact_with_options(
         &llvm.llvm_ir,
         output,
-        &work_dir,
+        work.path(),
         artifact.to_codegen(),
         CompileOptions {
             debug_info,
@@ -1491,7 +1491,8 @@ pub fn build_with_artifact_options(
 }
 
 pub fn run(path: &Path) -> anyhow::Result<i32> {
-    let exe = fresh_work_dir("run-bin").join("aicore_run_bin");
+    let work = WorkDir::new("run-bin")?;
+    let exe = work.path().join("aicore_run_bin");
     let output = build_with_artifact(path, &exe, BuildArtifact::Exe)?;
     let status = Command::new(output).status()?;
     Ok(status.code().unwrap_or(1))
@@ -1567,17 +1568,6 @@ fn native_to_link_options(project_root: &Path, native: &NativeLinkConfig) -> Lin
 
 fn elapsed_ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
-}
-
-fn fresh_work_dir(tag: &str) -> PathBuf {
-    static WORK_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let seq = WORK_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
 }
 
 fn resolve_native_path(project_root: &Path, value: &str) -> PathBuf {

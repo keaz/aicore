@@ -8,6 +8,10 @@ aic build <input.aic> --debug-info -o <output-binary>
 
 `--debug-info` enables LLVM debug metadata and compiles with `clang -g`.
 
+On macOS, clang writes the debug information of an executable to `<output-binary>.dSYM`
+next to it. Move both together. An object file or a library contains its own. The
+temporary folder of the build is not needed and is removed.
+
 ## 1. Build a debuggable binary
 
 Example:

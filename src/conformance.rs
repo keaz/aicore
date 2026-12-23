@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
 use crate::driver::{has_errors, run_frontend};
 use crate::parser;
+use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -172,14 +172,11 @@ fn run_codegen_case(path: &Path, expected_output: Option<&str>) -> anyhow::Resul
     )
     .map_err(|diags| anyhow::anyhow!("llvm generation failed: {diags:#?}"))?;
 
-    let tmp = unique_temp_dir("aicore-conformance");
-    fs::create_dir_all(&tmp)?;
-
-    let exe = tmp.join("conformance-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, &tmp)?;
+    let work = WorkDir::new("conformance")?;
+    let exe = work.path().join("conformance-bin");
+    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
 
     let output = Command::new(&exe).output()?;
-    let _ = fs::remove_dir_all(&tmp);
     if !output.status.success() {
         anyhow::bail!(
             "binary exited with status {:?}; stderr={}",
@@ -210,21 +207,6 @@ fn resolve_case_path(root: &Path, path: &str) -> PathBuf {
         return candidate.to_path_buf();
     }
     root.join(candidate)
-}
-
-fn unique_temp_dir(prefix: &str) -> PathBuf {
-    static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "{}-{}-{}-{}",
-        prefix,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0),
-        seq
-    ))
 }
 
 fn format_category(category: ConformanceCategory) -> &'static str {

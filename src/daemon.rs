@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -25,6 +24,7 @@ use crate::package_workflow::{
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::session;
+use crate::work_dir::WorkDir;
 
 pub const DAEMON_PROTOCOL_VERSION: &str = "1.0";
 
@@ -459,11 +459,11 @@ impl DaemonState {
 
         let project_root = find_project_root(&input);
         let link = resolve_native_link_options(&project_root)?;
-        let work = fresh_work_dir("daemon-build");
+        let work = WorkDir::new("daemon-build")?;
         compile_with_clang_artifact_with_options(
             &llvm.llvm_ir,
             &output,
-            &work,
+            work.path(),
             artifact.to_codegen(),
             CompileOptions {
                 debug_info,
@@ -770,17 +770,6 @@ fn default_build_output_name(input: &Path, artifact: BuildKind) -> PathBuf {
         BuildKind::Obj => PathBuf::from(format!("{stem}.o")),
         BuildKind::Lib => PathBuf::from(format!("lib{stem}.a")),
     }
-}
-
-fn fresh_work_dir(tag: &str) -> PathBuf {
-    static WORK_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let seq = WORK_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
 }
 
 fn canonical_or_self(path: PathBuf) -> PathBuf {

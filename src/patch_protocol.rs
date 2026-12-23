@@ -5,7 +5,6 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context};
 use serde::{Deserialize, Serialize};
@@ -17,6 +16,7 @@ use crate::package_workflow::read_manifest;
 use crate::parser;
 use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind};
+use crate::work_dir::WorkDir;
 
 const PATCH_PROTOCOL_VERSION: &str = "1.0";
 
@@ -147,22 +147,6 @@ struct FileState {
     current: String,
 }
 
-struct ValidationWorkspace {
-    path: PathBuf,
-}
-
-impl ValidationWorkspace {
-    fn root(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for ValidationWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
 #[derive(Debug, Clone)]
 struct OperationApply {
     edits: Vec<PatchEdit>,
@@ -280,7 +264,7 @@ fn apply_operation(
     operation: &PatchOperation,
     operation_index: usize,
     file_states: &mut BTreeMap<PathBuf, FileState>,
-    validation_workspace: &mut Option<ValidationWorkspace>,
+    validation_workspace: &mut Option<WorkDir>,
     seen_operation_targets: &mut BTreeMap<String, usize>,
 ) -> Result<OperationApply, PatchConflict> {
     let target_path = match resolve_target_file(project_root, operation) {
@@ -1559,10 +1543,10 @@ fn validate_semantics(
     previous_source: &str,
     updated_source: &str,
     file_states: &BTreeMap<PathBuf, FileState>,
-    validation_workspace: &mut Option<ValidationWorkspace>,
+    validation_workspace: &mut Option<WorkDir>,
 ) -> Result<(), String> {
     let workspace = prepare_validation_workspace(project_root, validation_workspace)?;
-    let temp_target = map_validation_path(workspace.root(), project_root, target_path);
+    let temp_target = map_validation_path(workspace.path(), project_root, target_path);
     if let Some(parent) = temp_target.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             format!(
@@ -1581,7 +1565,7 @@ fn validate_semantics(
 
     let result = run_validation_inputs(
         project_root,
-        workspace.root(),
+        workspace.path(),
         file_states.keys().collect::<Vec<_>>(),
     );
     if let Err(message) = result {
@@ -1594,15 +1578,14 @@ fn validate_semantics(
 
 fn prepare_validation_workspace<'a>(
     project_root: &Path,
-    validation_workspace: &'a mut Option<ValidationWorkspace>,
-) -> Result<&'a mut ValidationWorkspace, String> {
+    validation_workspace: &'a mut Option<WorkDir>,
+) -> Result<&'a mut WorkDir, String> {
     if validation_workspace.is_none() {
-        let path = fresh_temp_workspace("patch");
-        fs::create_dir_all(&path)
+        let workspace = WorkDir::create_in(&temp_root(), "aicore-patch")
             .map_err(|err| format!("failed to create temp validation workspace: {err}"))?;
-        copy_tree(project_root, &path)
+        copy_tree(project_root, workspace.path())
             .map_err(|err| format!("failed to copy validation workspace: {err}"))?;
-        *validation_workspace = Some(ValidationWorkspace { path });
+        *validation_workspace = Some(workspace);
     }
 
     validation_workspace
@@ -1748,6 +1731,14 @@ fn should_skip_validation_workspace_entry(name: &str) -> bool {
 
 static PATCH_WRITE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn temp_root() -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = TEST_TEMP_ROOT.with(|slot| slot.borrow().clone()) {
+        return root;
+    }
+    std::env::temp_dir()
+}
+
 #[cfg(not(test))]
 fn should_simulate_write_prepare_failure(_path: &Path) -> bool {
     false
@@ -1782,21 +1773,6 @@ fn run_before_commit_hook(changed_paths: &[PathBuf]) {
             (hook)(changed_paths);
         }
     });
-}
-
-fn fresh_temp_workspace(tag: &str) -> PathBuf {
-    static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
-    if let Some(root) = TEST_TEMP_ROOT.with(|slot| slot.borrow().clone()) {
-        return root.join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"));
-    }
-    std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
 }
 
 #[cfg(test)]

@@ -31,6 +31,7 @@ Core language-specific deep dive:
 ## Pipeline Touch Points
 
 - Frontend orchestration: `src/driver.rs`
+- Temporary folders: `src/work_dir.rs`. Never build a path from `std::env::temp_dir()` for a command; create a `WorkDir` and keep it as long as the files are used. Dropping it removes the folder. For the case that a signal ends `aic`, a small shell in a process group of its own waits for the end of a pipe that only `aic` holds, and removes the folder then (not on Windows). `tests/work_dir_tests.rs` counts the folders that are left after `run`, `build`, `test` and interrupted commands.
 - Package loading and imports: `src/package_loader.rs`
 - Project root search for every path argument: `src/project_root.rs`
 - Manifest/lock/checksum/cache: `src/package_workflow.rs`

@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +9,7 @@ use crate::codegen::{
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
 use crate::driver::{has_errors, run_frontend};
+use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -165,19 +165,18 @@ fn run_case(
     )
     .map_err(|diags| anyhow::anyhow!("llvm generation failed: {diags:#?}"))?;
 
-    let tmp = unique_temp_dir("aicore-matrix");
-    fs::create_dir_all(&tmp)?;
+    let work = WorkDir::new("matrix")?;
     let exe_name = if cfg!(windows) {
         "matrix-bin.exe"
     } else {
         "matrix-bin"
     };
-    let exe = tmp.join(exe_name);
+    let exe = work.path().join(exe_name);
 
     compile_with_clang_artifact_with_options(
         &llvm.llvm_ir,
         &exe,
-        &tmp,
+        work.path(),
         ArtifactKind::Exe,
         CompileOptions {
             debug_info,
@@ -187,7 +186,6 @@ fn run_case(
     )?;
 
     let output = Command::new(&exe).output()?;
-    let _ = fs::remove_dir_all(&tmp);
 
     if !output.status.success() {
         anyhow::bail!(
@@ -239,21 +237,6 @@ fn host_os_name() -> String {
         "windows" => "windows".to_string(),
         other => other.to_string(),
     }
-}
-
-fn unique_temp_dir(prefix: &str) -> PathBuf {
-    static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "{}-{}-{}-{}",
-        prefix,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0),
-        seq
-    ))
 }
 
 #[cfg(test)]

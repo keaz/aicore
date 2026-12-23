@@ -4,7 +4,6 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Number, Value};
@@ -13,12 +12,11 @@ use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, 
 use crate::driver::{has_errors, run_frontend};
 use crate::project_root::find_manifest_root;
 use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
+use crate::work_dir::WorkDir;
 
 const PROPERTY_CATEGORY: &str = "property-test";
 const DEFAULT_ITERATIONS: usize = 100;
 const MAX_SHRINK_PASSES: usize = 32;
-
-static PROPERTY_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn env_truthy(name: &str, default: bool) -> bool {
     let Some(raw) = std::env::var_os(name) else {
@@ -60,9 +58,10 @@ enum PropertyType {
     Option(Box<PropertyType>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct PropertyBinary {
-    temp_dir: PathBuf,
+    // The folder of `exe` goes away with this value.
+    _work: WorkDir,
     exe: PathBuf,
 }
 
@@ -221,7 +220,6 @@ fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
                 let shrunk = shrink_counterexample(&binary.exe, case, &args, iter_seed)?;
                 let counterexample = serde_json::to_string(&args)?;
                 let shrunk_value = serde_json::to_string(&shrunk)?;
-                let _ = fs::remove_dir_all(&binary.temp_dir);
                 anyhow::bail!(
                     "iteration={iteration} seed={iter_seed} counterexample={counterexample} shrunk={shrunk_value} failure={}",
                     format_failure(&first_failure)
@@ -230,7 +228,6 @@ fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
         }
     }
 
-    let _ = fs::remove_dir_all(&binary.temp_dir);
     Ok(format!(
         "passed iterations={} seed={}",
         case.iterations, case_seed
@@ -238,18 +235,13 @@ fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
 }
 
 fn compile_property_case(file: &Path, transformed: &str) -> anyhow::Result<PropertyBinary> {
-    let temp_dir = create_harness_temp_dir(
-        file,
-        "aicore-property-test",
-        PROPERTY_TEST_COUNTER.fetch_add(1, Ordering::Relaxed),
-    )?;
+    let work = create_harness_temp_dir(file, "aicore-property-test")?;
 
-    let test_file = temp_dir.join("property_case.aic");
+    let test_file = work.path().join("property_case.aic");
     fs::write(&test_file, transformed)?;
 
     let front = run_frontend(&test_file)?;
     if has_errors(&front.diagnostics) {
-        let _ = fs::remove_dir_all(&temp_dir);
         anyhow::bail!("property test typecheck failed: {:#?}", front.diagnostics);
     }
 
@@ -262,29 +254,16 @@ fn compile_property_case(file: &Path, transformed: &str) -> anyhow::Result<Prope
     )
     .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
 
-    let exe = temp_dir.join("property-test-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, &temp_dir)?;
+    let exe = work.path().join("property-test-bin");
+    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
 
-    Ok(PropertyBinary { temp_dir, exe })
+    Ok(PropertyBinary { _work: work, exe })
 }
 
-fn create_harness_temp_dir(
-    case_file: &Path,
-    prefix: &str,
-    counter: u64,
-) -> anyhow::Result<PathBuf> {
+fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<WorkDir> {
     let base = package_cache_root(case_file).unwrap_or_else(std::env::temp_dir);
     let parent = base.join("harness").join(prefix);
-    fs::create_dir_all(&parent)?;
-    let temp_dir = parent.join(format!(
-        "{prefix}-{}-{}-{counter}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos(),
-    ));
-    fs::create_dir_all(&temp_dir)?;
-    Ok(temp_dir)
+    Ok(WorkDir::create_in(&parent, prefix)?)
 }
 
 fn package_cache_root(file: &Path) -> Option<PathBuf> {

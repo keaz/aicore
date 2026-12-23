@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,6 +12,7 @@ use crate::machine_paths;
 use crate::package_workflow::read_manifest;
 use crate::patch_protocol::{self, PatchDocument, PatchOperation};
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
+use crate::work_dir::WorkDir;
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
@@ -205,11 +205,6 @@ struct StateLockGuard {
     path: PathBuf,
 }
 
-#[derive(Debug)]
-struct TempWorkspace {
-    path: PathBuf,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct StateLockMetadata {
     schema_version: u32,
@@ -242,12 +237,6 @@ impl StateLockMetadata {
 impl Drop for StateLockGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
@@ -533,7 +522,7 @@ pub fn validate_merge(
     }
 
     let temp = copy_project_to_temp(&project_root)?;
-    let temp_root = temp.path.as_path();
+    let temp_root = temp.path();
     let mut merged_files = BTreeSet::new();
     for operation in &plan.operations {
         let response = patch_protocol::apply_patch_document(
@@ -1513,17 +1502,6 @@ fn current_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn fresh_temp_workspace(tag: &str) -> PathBuf {
-    static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
-}
-
 fn default_session_schema_version() -> u32 {
     SESSION_SCHEMA_VERSION
 }
@@ -1557,13 +1535,9 @@ fn resolve_merge_entry(project_root: &Path) -> anyhow::Result<PathBuf> {
     }
 }
 
-fn copy_project_to_temp(project_root: &Path) -> anyhow::Result<TempWorkspace> {
-    let temp = TempWorkspace {
-        path: fresh_temp_workspace("session-merge"),
-    };
-    fs::create_dir_all(&temp.path)
-        .with_context(|| format!("failed to create {}", temp.path.display()))?;
-    copy_tree(project_root, &temp.path)?;
+fn copy_project_to_temp(project_root: &Path) -> anyhow::Result<WorkDir> {
+    let temp = WorkDir::new("session-merge").context("failed to create a temporary folder")?;
+    copy_tree(project_root, temp.path())?;
     Ok(temp)
 }
 

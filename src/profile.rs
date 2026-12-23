@@ -13,6 +13,7 @@ use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_with_options, 
 use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
 use aicore::telemetry;
+use aicore::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 
 pub const PROFILE_REPORT_SCHEMA_VERSION: &str = "1.0";
@@ -53,8 +54,8 @@ pub struct RunProfileOutcome {
 pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfileOutcome> {
     let project_root = find_project_root(options.input);
     let link = crate::resolve_native_link_options(&project_root)?;
-    let work = crate::fresh_work_dir("run-profile");
-    let executable = work.join("aicore_run_bin");
+    let work = WorkDir::new("run-profile")?;
+    let executable = work.path().join("aicore_run_bin");
 
     let front = run_frontend_with_options(
         options.input,
@@ -112,7 +113,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
     compile_with_clang_artifact_with_options(
         &llvm.llvm_ir,
         &executable,
-        &work,
+        work.path(),
         ArtifactKind::Exe,
         CompileOptions {
             debug_info: false,

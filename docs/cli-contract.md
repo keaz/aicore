@@ -224,11 +224,19 @@ Stable `run` flags include:
 `run --profile` accepts none of the two sanitizers. When `aic run` is stopped, by a
 signal or a time limit, the program that it started is stopped too (Linux and macOS).
 
+Temporary folders: `run`, `build`, `test`, `patch`, `session merge` and the daemon write
+their temporary files to a folder `aicore-<command>-...` in the system's temporary folder
+(`TMPDIR`). The test runners use `.aic-cache/harness/` when the tests belong to a package.
+The command removes its folder when it ends: after success, after an error, and when it is
+stopped by Ctrl-C, a signal or a time limit (Linux and macOS). Nothing needs the folder
+later. Debug information is in the output of `build` or next to it.
+
 Environment toggles:
 
 - `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
 - `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
 - `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths, and `AIC_TSAN=1` enables ThreadSanitizer there.
+- `AIC_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, with the generated program `test_case.aic`. They are in `.aic-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
 
 Stable `pkg` flags include:
 

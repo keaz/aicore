@@ -70,3 +70,4 @@ pub mod totality;
 pub mod typecheck;
 pub mod unused_analysis;
 pub mod web_annotations;
+pub mod work_dir;

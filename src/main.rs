@@ -4,7 +4,6 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 mod coverage;
@@ -78,6 +77,7 @@ use aicore::telemetry;
 use aicore::test_harness::{run_harness_with_golden_mode, GoldenMode, HarnessMode, ReplayMetadata};
 use aicore::testgen;
 use aicore::toolchain::install_std;
+use aicore::work_dir::WorkDir;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
@@ -2546,11 +2546,11 @@ fn run_cli() -> anyhow::Result<i32> {
                             if let Some(parent) = out.parent() {
                                 std::fs::create_dir_all(parent)?;
                             }
-                            let work = fresh_work_dir("workspace-build");
+                            let work = WorkDir::new("workspace-build")?;
                             compile_with_clang_artifact_with_options(
                                 &llvm.llvm_ir,
                                 &out,
-                                &work,
+                                work.path(),
                                 workspace_artifact.to_codegen(),
                                 CompileOptions {
                                     debug_info,
@@ -2591,11 +2591,11 @@ fn run_cli() -> anyhow::Result<i32> {
                             let out = output.unwrap_or_else(|| {
                                 default_build_output_name(&input, artifact, target)
                             });
-                            let work = fresh_work_dir("build");
+                            let work = WorkDir::new("build")?;
                             compile_with_clang_artifact_with_options(
                                 &llvm.llvm_ir,
                                 &out,
-                                &work,
+                                work.path(),
                                 artifact.to_codegen(),
                                 CompileOptions {
                                     debug_info,
@@ -2653,11 +2653,11 @@ fn run_cli() -> anyhow::Result<i32> {
 
                     let out = output
                         .unwrap_or_else(|| default_build_output_name(&input, artifact, target));
-                    let work = fresh_work_dir("build");
+                    let work = WorkDir::new("build")?;
                     compile_with_clang_artifact_with_options(
                         &llvm.llvm_ir,
                         &out,
-                        &work,
+                        work.path(),
                         artifact.to_codegen(),
                         CompileOptions {
                             debug_info,
@@ -3537,9 +3537,10 @@ fn run_cli() -> anyhow::Result<i32> {
                     asan: asan || (!tsan && env_flag_enabled("AIC_RUN_ASAN")),
                     tsan,
                 };
-                let run_work = fresh_work_dir("run-bin");
-                let out = run_work.join("aicore_run_bin");
-                let build_code = build_file(&input, &out, offline, count_every_copy, runtime)?;
+                let work = WorkDir::new("run")?;
+                let out = work.path().join("aicore_run_bin");
+                let build_code =
+                    build_file(&input, &out, &work, offline, count_every_copy, runtime)?;
                 if build_code != EXIT_OK {
                     build_code
                 } else {
@@ -4980,6 +4981,7 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
 fn build_file(
     input: &Path,
     output: &Path,
+    work: &WorkDir,
     offline: bool,
     count_every_copy: bool,
     runtime: RuntimeInstrumentationOptions,
@@ -5009,11 +5011,10 @@ fn build_file(
         }
     };
 
-    let work = fresh_work_dir("run");
     compile_with_clang_artifact_with_options_and_runtime(
         &llvm.llvm_ir,
         output,
-        &work,
+        work.path(),
         ArtifactKind::Exe,
         CompileOptions {
             debug_info: false,
@@ -5354,17 +5355,6 @@ fn workspace_output_path(
         .join("target/workspace")
         .join(package_name)
         .join(default_build_output_name(entry, artifact, target))
-}
-
-fn fresh_work_dir(tag: &str) -> PathBuf {
-    static WORK_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let seq = WORK_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("aicore-{tag}-{pid}-{nanos}-{seq}"))
 }
 
 fn resolve_build_compiler_mode(
