@@ -1160,7 +1160,7 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 
 **A new type with storage** needs a case in `type_has_blocks`, `push_hand_over` and `push_share`.
 
-Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
+Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads`, `a_waiting_future_can_share_storage_with_another_thread` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
 
 ## Handle Ownership and Last Use (MEM-T3, #471)
 
@@ -1353,7 +1353,7 @@ User-facing rules: `docs/reference/maps-and-sets.md`.
 - **Recursive values.** `==` of keys and values goes through `push_whole_eq`, because the entries go away after the comparison.
 - **Checker (`src/typecheck/map_elements.rs`).** `map_element_failure` returns `E1361` or `E1362`. `check_generic_map_bindings` starts at `aic_map_new_intrinsic` and checks the calls of all generic functions that lead to it.
 
-Verification: `tests/generic_map_tests.rs`. Examples: `examples/data/generic_map_keys.aic`, `examples/data/generic_map_keys_invalid.aic`.
+Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.aic` fails in the leak, address and thread gates when a map reaches a thread without `aic_rt_map_expose`. Examples: `examples/data/generic_map_keys.aic`, `examples/data/generic_map_keys_invalid.aic`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 

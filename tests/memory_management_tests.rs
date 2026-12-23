@@ -1235,6 +1235,67 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+/// Only an `async fn` can wait for a future, and a task is none, so no future
+/// changes its thread while it waits (`E1256`, `E1258`). But what it keeps over
+/// an `await` can be storage that another thread uses at the same time.
+#[test]
+fn a_waiting_future_can_share_storage_with_another_thread() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+async fn size_of(path: String) -> Int effects { concurrency, fs } capabilities { concurrency, fs } {
+    match await async_read_text_submit(path) { Ok(text) => len(text), Err(_) => 1000 }
+}
+
+async fn named(name: String) -> String effects { concurrency, fs } capabilities { concurrency, fs } {
+    let empty = "/dev/null";
+    f"{name}-{await size_of(empty)}"
+}
+
+fn total(words: Vec[String]) -> Int {
+    let mut sum = 0;
+    for word in words { sum = sum + len(word); };
+    sum
+}
+
+fn use_often(shared: Arc[Vec[String]]) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut sum = 0;
+    for i in 0..500 {
+        sum = sum + match arc_get(shared) { Ok(words) => total(vec.push(words, "x")), Err(_) => 0 };
+    };
+    sum
+}
+
+async fn count(words: Vec[String]) -> Int effects { concurrency, fs } capabilities { concurrency, fs } {
+    let name = words[0];
+    let longer = vec.push(words, f"{name}!");
+    let sum = total(vec.push(longer, name)) + await size_of("/dev/null") + len(f"{name}." + await named(name));
+    sum + total(longer) * 100
+}
+
+async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let Ok(shared) = try_arc_new([f"n{1}", f"w{2}"]) else { return 1; };
+    let Ok(other) = try_arc_clone(shared) else { return 1; };
+    let Ok(task) = try_spawn(|| -> Int { use_often(other) }) else { return 1; };
+    let mut here = 0;
+    for i in 0..20 {
+        let words = match arc_get(shared) { Ok(found) => found, Err(_) => ["none"] };
+        here = here + await count(words) + await count(vec.push(words, "own"));
+    };
+    println_str(f"{here}");
+    println_str(match join_value(task) { Ok(sum) => f"{sum}", Err(_) => "failed" });
+    0
+}
+"#,
+        &["34700", "2500"],
+    );
+}
+
 #[test]
 fn map_and_set_values_are_owned_by_the_handle() {
     assert_clean_output(

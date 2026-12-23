@@ -130,4 +130,5 @@ A map owns its keys and values.
 
 - [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
 - [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
+- [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values
 - [`examples/core/map_string_workload.aic`](../../examples/core/map_string_workload.aic): a loop that replaces a value, to measure

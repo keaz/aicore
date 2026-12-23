@@ -2593,7 +2593,13 @@ static int aic_rt_map_expose_later(int64_t handle) {
  *
  * The walk through a value that leaves its thread comes here for each map in it.
  * A map inside of an entry waits until the outer one is done, so maps can hold
- * each other to any depth. Its handle stays open, because the entry owns it. */
+ * each other to any depth. Its handle stays open, because the entry owns it.
+ *
+ * This can run inside of a walk, also of one with AIC_RT_SEND. The entries are
+ * then a part of that walk. AIC_RT_SHARE makes no copy, so it does not use the
+ * table of copies, and no reference ends under the lock of the map. A step that
+ * waits in the list of the walk runs after the map is unlocked. That is early
+ * enough: no other thread has the map before the outermost walk is complete. */
 void aic_rt_map_expose(int64_t handle) {
     if (aic_rt_map_is_shared(handle)) {
         return;

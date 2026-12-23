@@ -1,0 +1,120 @@
+import std.box;
+import std.concurrent;
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+// A map goes to another thread: alone, and inside of a struct, a list, a box, a
+// closure and another map. The sender keeps a list that it took out of the map,
+// so both threads use the storage of this list at the same time. Nothing is
+// copied for that, and no thread sees a change that the other one makes.
+
+struct Desk {
+    owner: String,
+    shelf: Map[String, Vec[String]],
+}
+
+fn new_shelf(name: String) -> Map[String, Vec[String]] {
+    let shelf: Map[String, Vec[String]] = map.new_map();
+    map.insert(shelf, "tools", [f"{name} saw", f"{name} file"])
+}
+
+fn tools(shelf: Map[String, Vec[String]]) -> Vec[String] {
+    match map.get(shelf, "tools") {
+        Some(list) => list,
+        None => [],
+    }
+}
+
+// Adds to copies of the list and puts new lists into the map. 2 for each round.
+fn work_on(shelf: Map[String, Vec[String]]) -> Int {
+    let mut sum = 0;
+    for i in 0..100 {
+        let mine = vec.push(tools(shelf), f"tool {i}");
+        map.insert(shelf, f"round {i % 3}", mine);
+        sum = sum + tools(shelf).len;
+    };
+    sum
+}
+
+// The same on the side of the sender, which has only the list. 3 for each round.
+fn extend(list: Vec[String]) -> Int {
+    let mut sum = 0;
+    for i in 0..100 {
+        sum = sum + vec.push(list, f"own {i}").len;
+    };
+    sum
+}
+
+fn result_of(started: Result[Task[Int], ConcurrencyError], here: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    match started {
+        Ok(task) => match join_value(task) {
+            Ok(there) => there + here,
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    }
+}
+
+// The map alone, through a channel.
+fn alone() -> Int effects { concurrency } capabilities { concurrency } {
+    let shelf = new_shelf("alone");
+    let list = tools(shelf);
+    let Ok(ends) = try_buffered_channel::[Map[String, Vec[String]]](1) else {
+        return 0;
+    };
+    let _sent = send(ends.0, shelf);
+    let started = try_spawn(|| -> Int {
+        match recv(ends.1) {
+            Ok(got) => work_on(got),
+            Err(_) => 0,
+        }
+    });
+    let sum = result_of(started, extend(list));
+    let _closed = close_receiver(ends.1);
+    sum
+}
+
+// In a struct that the closure of the task takes.
+fn in_struct() -> Int effects { concurrency } capabilities { concurrency } {
+    let desk = Desk {owner: "ann", shelf: new_shelf("desk")};
+    let list = tools(desk.shelf);
+    let started = try_spawn(|| -> Int {
+        work_on(desk.shelf) + len(desk.owner) - 3
+    });
+    result_of(started, extend(list))
+}
+
+fn in_list_and_box() -> Int effects { concurrency } capabilities { concurrency } {
+    let shelves = [new_shelf("first"), new_shelf("second")];
+    let boxed = box.new_box(new_shelf("boxed"));
+    let from_list = tools(shelves[1]);
+    let from_box = tools(*boxed);
+    let started = try_spawn(|| -> Int {
+        work_on(shelves[1]) + work_on(*boxed)
+    });
+    result_of(started, extend(from_list) + extend(from_box))
+}
+
+// A closure in a map, which has another map.
+fn in_map() -> Int effects { concurrency } capabilities { concurrency } {
+    let shelf = new_shelf("inner");
+    let list = tools(shelf);
+    let empty: Map[Int, Fn() -> Int] = map.new_map();
+    let jobs = map.insert(empty, 7, || -> Int {
+        work_on(shelf)
+    });
+    let started = try_spawn(|| -> Int {
+        match map.get(jobs, 7) {
+            Some(job) => job(),
+            None => 0,
+        }
+    });
+    result_of(started, extend(list))
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    println_str(f"{alone()} {in_struct()} {in_list_and_box()} {in_map()}");
+    0
+}
