@@ -507,6 +507,66 @@ fn a_value_with_a_drop_method_has_one_owner() {
 }
 
 #[test]
+fn only_the_owner_runs_drop() {
+    const LEASE: &str = "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Desk { lease: Lease }\nfn lease() -> Lease { Lease { id: 1 } }\n";
+    let called =
+        "E1374 the `drop` method of 'Lease' cannot be called: the owner of the value runs it";
+    let as_value = "E1374 the `drop` method of 'Lease' cannot be used as a function value: the owner of the value runs it";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "a local, a field, an element and a temporary",
+            "fn main() -> Int { let a = lease(); a.drop(); let d = Desk { lease: lease() }; d.lease.drop(); let v = [lease()]; v[0].drop(); lease().drop(); 0 }",
+            &[called, called, called, called],
+        ),
+        (
+            "a part of `self`, in a method and in `drop`",
+            "impl Desk { fn end(self: Desk) -> () { self.lease.drop() } }\nimpl Drop[Desk] { fn drop(self: Desk) -> () { self.lease.drop() } }\nfn main() -> Int { 0 }",
+            &[called, called],
+        ),
+        (
+            "by path, and in a closure",
+            "fn main() -> Int { let a = lease(); let f = || -> () { a.drop() }; f(); Lease::drop(lease()); 0 }",
+            &[called, called],
+        ),
+        (
+            "as a function value",
+            "fn run(f: Fn(Lease) -> (), l: Lease) -> () { f(l) }\nfn main() -> Int { let f = Lease::drop; f(lease()); run(Lease::drop, lease()); 0 }",
+            &[as_value, as_value],
+        ),
+        (
+            "a type parameter with the bound",
+            "trait Named[T] { fn name(self: T) -> Int; }\nfn end[T: Named + Drop](x: T) -> () { x.drop() }\nfn stop[T](x: T) -> () where T: Drop { x.drop() }\nfn main() -> Int { 0 }",
+            &[
+                "E1374 the `drop` method of 'T' cannot be called",
+                "E1374 the `drop` method of 'T' cannot be called",
+            ],
+        ),
+        (
+            "ordinary methods with this name",
+            "trait Bin[T] { fn drop(self: T, n: Int) -> Int; }\ntrait Slot { fn drop(self: Self) -> Int; }\nstruct Tap { n: Int }\nimpl Tap { fn drop(self: Tap) -> Int { self.n } }\nstruct Can { n: Int }\nimpl Bin[Can] { fn drop(self: Can, n: Int) -> Int { self.n + n } }\nstruct Cup { n: Int }\nimpl Slot[Cup] { fn drop(self: Cup) -> Int { self.n } }\nfn put[T: Bin](x: T) -> Int { x.drop(1) }\nfn take(x: dyn Slot) -> Int { x.drop() }\nfn main() -> Int { let t = Tap { n: 1 }; let f = Tap::drop; t.drop() + Tap::drop(t) + f(t) + put(Can { n: 2 }) + take(Cup { n: 3 }) }",
+            &[],
+        ),
+    ];
+    let sources: Vec<String> = cases
+        .iter()
+        .map(|(_, source, _)| format!("{LEASE}{source}"))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .zip(&sources)
+        .map(|((name, _, expected), source)| (*name, source.as_str(), *expected))
+        .collect();
+    check_all(&cases);
+
+    // A `dyn` value needs a trait without type parameters.
+    let found = labels_of(&[(
+        "src/main.aic",
+        "module app.main;\ntrait Drop { fn drop(self: Self) -> (); }\nfn end(x: dyn Drop) -> () { x.drop() }\nfn main() -> Int { 0 }\n",
+    )]);
+    assert_eq!(found, vec![vec!["E1374".to_string()]]);
+}
+
+#[test]
 fn shared_values_are_never_reported() {
     check_all(&[
         (
@@ -940,6 +1000,19 @@ fn pong(m: Map[String, Int], n: Int) -> Int { if n > 0 { ping(m, n - 1) } else {
             ],
         ),
         (
+            "into a list literal, which names no function",
+            "fn main() -> Int { let a = open(); let v = [open(), a]; map.size(a) }",
+            &["main.aic: a: value moved here, into the list"],
+        ),
+        (
+            "through a function that puts it into a list",
+            "fn keep(m: Map[String, Int]) -> Int { let v = [m]; 1 }\nfn main() -> Int { let a = open(); let n = keep(a); n + map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'keep'",
+                "main.aic: m: 'keep' puts 'm' into a list here",
+            ],
+        ),
+        (
             "a runtime function has no such place",
             "fn main() -> Int { let a = open(); let f = |m: Map[String, Int]| -> Int { map.size(m) }; let n = f(a); n + map.size(a) }",
             &["main.aic: a: value moved here, into 'f'"],
@@ -947,7 +1020,7 @@ fn pong(m: Map[String, Int], n: Int) -> Int { if n > 0 { ping(m, n - 1) } else {
     ];
     for (name, body, expected) in cases {
         let main = format!(
-            "module app.main;\nimport std.map;\nimport app.store;\nfn open() -> Map[String, Int] {{ map.new_map() }}\n{body}\n"
+            "module app.main;\nimport std.map;\nimport std.vec;\nimport app.store;\nfn open() -> Map[String, Int] {{ map.new_map() }}\n{body}\n"
         );
         let found = labels_of(&[
             ("src/main.aic", main.as_str()),

@@ -297,6 +297,7 @@ fn value_semantics() -> Bool {
   - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
   - a value that crosses to another thread is a deep copy, as for every type; `drop` runs once for all of these copies, when the last one goes away
   - a `Drop` impl for a handle type itself (`impl Drop[Map[String, Int]]`) works the same way: `drop` runs for the owner, and the handle is closed after it when it is still open
+  - only the owner runs `drop`: a call in the program is `E1374`, see [Calling `drop`](#calling-drop)
 - Resource handle pattern:
 
 ```aic
@@ -370,6 +371,52 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - Not implemented yet: cleanup on panic (MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
+
+## Calling `drop`
+
+Only the owner of a value runs its `drop` method. A call in the program would run it a second time, so it is `E1374` in every form: `x.drop()`, `Lease::drop(x)`, on a field, an element or `self`, on a `dyn` value, on a type parameter with a `Drop` bound, and `Lease::drop` as a function value. A method named `drop` that belongs to another trait or to an inherent `impl` is an ordinary method.
+
+- To end a value earlier, put its local into a block of its own: `{ let x = ..; .. }`. `let _ = x;` does not end it (see [Discarded values](#discarded-values)).
+- To do the work at a chosen point, write a method with another name that `drop` can also call. The owner still runs `drop` later, so record that the work is done. `aic run` prints `finish first`, `end of main`, then `finish second`:
+
+```aic
+import std.io;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Report { name: String, open: Bool }
+
+impl Report {
+    fn finish(self: Report) -> () effects { io } capabilities { io } {
+        println_str(f"finish {self.name}");
+    }
+
+    fn close(&mut self) -> () effects { io } capabilities { io } {
+        if self.open {
+            self.finish();
+            self.open = false;
+        };
+    }
+}
+
+impl Drop[Report] {
+    fn drop(self: Report) -> () effects { io } {
+        if self.open {
+            self.finish();
+        };
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut first = Report { name: "first", open: true };
+    let second = Report { name: "second", open: true };
+    first.close(); // `drop` finds `open` false and does nothing
+    println_str("end of main");
+    0
+}
+```
 
 ## Discarded values
 
@@ -520,3 +567,4 @@ fn demo() -> Int {
 - `E1328`: a generic function that copies its argument is called with such a value
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body
+- `E1374`: a call of the `drop` method of a `Drop` implementation

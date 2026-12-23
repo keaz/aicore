@@ -450,6 +450,8 @@ enum MovedHow {
     Closure,
     /// Used up by a `for` loop.
     Loop,
+    /// Put into a list literal.
+    List,
     /// The binding referred to a value of this owner, which is gone. When a
     /// call took the owner over, the second part tells which one.
     OwnerGone(String, Option<Taker>),
@@ -1337,6 +1339,7 @@ const ELEMENT_STEP: &str = "[]";
 /// The parts a call site needs from its callee.
 struct Callee {
     name: String,
+    is_list_literal: bool,
     /// The functions that the call can reach.
     targets: Vec<ir::SymbolId>,
     summary: FnOwnership,
@@ -1830,6 +1833,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::Loop => format!(
                 "a `for` loop uses up {unique}; use '{moved_name}' before the loop, or assign a new value to it"
             ),
+            MovedHow::List => format!(
+                "the list owns '{moved_name}' now; use the value before the list, use it in the list, or assign a new value to '{moved_name}' first"
+            ),
             MovedHow::OwnerGone(owner, _) => {
                 format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
             }
@@ -1841,6 +1847,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::Call(Taker { name, .. }) => format!("value moved here, into '{name}'"),
             MovedHow::Closure => "value moved here, into the closure".to_string(),
             MovedHow::Loop => "value moved here, into the `for` loop".to_string(),
+            MovedHow::List => "value moved here, into the list".to_string(),
             MovedHow::OwnerGone(owner, _) => format!("'{owner}' gives up the value here"),
             MovedHow::Value => "value moved here".to_string(),
         };
@@ -1900,6 +1907,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             KeptHow::Moved(MovedHow::Loop) => {
                 format!("'{function}' uses '{param}' up in a `for` loop here")
             }
+            KeptHow::Moved(MovedHow::List) => {
+                format!("'{function}' puts '{param}' into a list here")
+            }
             KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..)) => {
                 format!("'{function}' keeps '{param}' here")
             }
@@ -1922,6 +1932,9 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn moved_into(&self, callee: &Callee, index: usize, returned: bool) -> MovedHow {
         if callee.name == "for" {
             return MovedHow::Loop;
+        }
+        if callee.is_list_literal {
+            return MovedHow::List;
         }
         MovedHow::Call(Taker {
             name: callee.name.clone(),
@@ -3106,7 +3119,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                 return self.eval_variant(expr, &name, args);
             }
         }
-        let resolved = self.resolve_callee(callee, args, symbol, &name);
+        let mut resolved = self.resolve_callee(callee, args, symbol, &name);
+        resolved.is_list_literal = is_list_literal(expr, callee, args);
         let mut operands: Vec<&ir::Expr> = Vec::new();
         if resolved.has_receiver_base {
             if let ir::ExprKind::FieldAccess { base, .. } = &callee.kind {
@@ -3200,6 +3214,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         });
         Callee {
             name: display_name.to_string(),
+            is_list_literal: false,
             targets,
             has_receiver_base: is_method_syntax
                 && infos
@@ -3470,6 +3485,22 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
         }
     }
+}
+
+/// Whether the call is a step of a list literal. The type checker turns
+/// `[a, b]` into `vec.push(vec.vec_of(a), b)`, where each callee and each call
+/// has the span of the literal. In `list.push(b)`, which it also rewrites, the
+/// first argument is shorter than the call and starts with it.
+fn is_list_literal(expr: &ir::Expr, callee: &ir::Expr, args: &[ir::Expr]) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    callee.span == expr.span
+        && match callee_name(callee).as_str() {
+            "vec_of" => first.span.start > expr.span.start,
+            "push" => first.span == expr.span,
+            _ => false,
+        }
 }
 
 /// `x` in `x.handle`.

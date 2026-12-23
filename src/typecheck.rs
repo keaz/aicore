@@ -7415,6 +7415,10 @@ impl<'a> Checker<'a> {
                         }
                     }
 
+                    if self.is_drop_method(&sig, name) {
+                        self.refuse_direct_drop(type_of_method(name), false, expr.span);
+                        return render_fn_type(&sig.params, &sig.ret);
+                    }
                     if sig.mutable_receiver {
                         self.diagnostics.push(
                             Diagnostic::error(
@@ -8209,6 +8213,13 @@ impl<'a> Checker<'a> {
                                 return "<?>".to_string();
                             }
                         }
+                    }
+                    if self.is_drop_method(&sig, &resolved_name) {
+                        for arg in args {
+                            self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
+                        }
+                        self.refuse_direct_drop(type_of_method(&resolved_name), true, expr.span);
+                        return "<?>".to_string();
                     }
                     if let Some(symbol) = sig.symbol {
                         self.call_symbols.insert(expr.node, symbol);
@@ -10918,6 +10929,13 @@ impl<'a> Checker<'a> {
             trait_generics,
         }) = self.find_trait_bound_method(&receiver_ty, field)
         {
+            if is_drop_of_trait(&trait_name, field) {
+                for arg in args {
+                    self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
+                }
+                self.refuse_direct_drop(&receiver_ty, true, call_expr.span);
+                return "<?>".to_string();
+            }
             if method_sig.mutable_receiver {
                 self.mutable_receiver_calls.insert(
                     call_expr.node,
@@ -11452,6 +11470,14 @@ impl<'a> Checker<'a> {
             );
             return "<?>".to_string();
         };
+        if is_drop_of_trait(&resolved_trait_name, method_name) {
+            for arg in args {
+                self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
+            }
+            let receiver = format!("dyn {resolved_trait_name}");
+            self.refuse_direct_drop(&receiver, true, call_expr.span);
+            return "<?>".to_string();
+        }
 
         let method_params = method_sig
             .param_types
@@ -11900,6 +11926,33 @@ impl<'a> Checker<'a> {
             struct_name,
             vec!["<?>"; info.generics.len()].join(", ")
         ))
+    }
+
+    /// Whether `name` with the signature `sig` is the `drop` method of an
+    /// `impl Drop[..]`. A method with this name in another trait or in an
+    /// inherent `impl` is not.
+    fn is_drop_method(&self, sig: &FnSig, name: &str) -> bool {
+        sig.symbol
+            .and_then(|symbol| self.impl_method_traits.get(&symbol))
+            .is_some_and(|trait_name| is_drop_of_trait(trait_name, name))
+    }
+
+    /// Reports `E1374` for a written call of the `drop` method of `ty`, or a
+    /// use of it as a function value. The owner of a value runs `drop`, so
+    /// `drop` would run twice.
+    fn refuse_direct_drop(&mut self, ty: &str, is_call: bool, span: crate::span::Span) {
+        let message = if is_call {
+            format!("the `drop` method of '{ty}' cannot be called: the owner of the value runs it")
+        } else {
+            format!(
+                "the `drop` method of '{ty}' cannot be used as a function value: the owner of the value runs it"
+            )
+        };
+        self.diagnostics.push(
+            Diagnostic::error("E1374", message, self.file, span).with_help(
+                "to end the value earlier, put its local into a block of its own, `{ let x = ..; .. }`; to do the work at a chosen point, move it into a method with another name, such as `close`, that the program and `drop` can both call",
+            ),
+        );
     }
 
     /// Finds `method_name` on a trait that bounds the type parameter
@@ -17506,6 +17559,16 @@ fn base_type_name(ty: &str) -> &str {
 
 fn method_name_key(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+/// `Lease` of `Lease::drop`.
+fn type_of_method(name: &str) -> &str {
+    name.rsplit_once("::").map_or(name, |(ty, _)| ty)
+}
+
+/// Whether the method is `drop` of the trait `Drop`, which the compiler calls.
+fn is_drop_of_trait(trait_name: &str, method: &str) -> bool {
+    Checker::unqualified_name(trait_name) == "Drop" && method_name_key(method) == "drop"
 }
 
 fn parse_dyn_trait_name(ty: &str) -> Option<String> {

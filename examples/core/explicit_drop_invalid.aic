@@ -1,0 +1,55 @@
+module examples.core.explicit_drop_invalid;
+
+// The owner of a value runs its `drop` method, exactly once. A call in the
+// program would run it a second time, so `aic check` reports each marked line
+// with E1374.
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } {
+        println_str(f"drop {self.id}");
+    }
+}
+
+struct Desk {
+    lease: Lease,
+}
+
+// A method with another name can be called, also by `drop`.
+impl Lease {
+    fn report(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"lease {self.id}");
+    }
+}
+
+fn of_a_type_parameter[T: Drop](value: T) -> () effects { io } capabilities { io } {
+    value.drop(); // E1374
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let lease = Lease {id: 1};
+    lease.report();
+    lease.drop(); // E1374
+    Lease::drop(lease); // E1374
+
+    let desk = Desk {lease: Lease {id: 2}};
+    desk.lease.drop(); // E1374
+    let leases = [Lease {id: 3}];
+    leases[0].drop(); // E1374
+
+    // For an earlier end, give the value a block of its own.
+    {
+        let short = Lease {id: 4};
+        short.report();
+    };
+    0
+}

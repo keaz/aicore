@@ -127,7 +127,8 @@ Do not wrap the value in a `Vec` or a closure to get around the error: these kee
 - The owner runs `drop` once, at the end of its scope. Locals go in reverse order.
 - A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
 - A function that only reads its argument does not drop it. One that keeps it drops it, or hands it on.
-- For an earlier `drop`, put the local into a block of its own. There is no `drop(x)` function. Do not call the method yourself: `x.drop()` is a normal call, and the owner runs `drop` again at the end of the scope.
+- For an earlier `drop`, put the local into a block of its own. `let _ = x;` does not end `x`, and there is no `drop(x)` function.
+- You cannot call the method: `x.drop()` is `E1374`, because the owner runs `drop` too. To do the work at a chosen point, write a method with another name that `drop` can also call, and record that the work is done: see [Calling `drop`](../reference/memory.md#calling-drop).
 
 This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`, `drop first`:
 
@@ -166,7 +167,7 @@ fn main() -> Int effects { io } capabilities { io } {
 | `user.clone()`, `clone(user)` | Use `user` again. The methods and functions do not exist (`E1228`, `E1218`). |
 | Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1005`. |
 | `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1041`. A closure shares the data it captures and takes over unique values. |
-| `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`). |
+| `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`), and `value.drop()` is `E1374`. |
 | `fn push(list: &mut Vec<Int>, ..)` | Return the new value: `list = vec.push(list, 1);`. It changes the vector in place when `list` is its only owner. |
 | `Rc<T>` for a value with several users | Use the value several times; data is counted already. |
 
@@ -226,4 +227,4 @@ fn append(lines: Vec[String], line: String) -> Int {
 fn main() -> Int { append([], "a") }
 ```
 
-Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Errors: [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).
+Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).

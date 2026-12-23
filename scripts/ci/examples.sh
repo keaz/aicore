@@ -359,6 +359,7 @@ check_fail=(
   "examples/core/discard_bindings_invalid.aic"
   "examples/core/handle_ownership_invalid.aic"
   "examples/core/drop_single_owner_invalid.aic"
+  "examples/core/explicit_drop_invalid.aic"
   "examples/core/no_share_invalid.aic"
   "examples/core/moved_by_call_invalid.aic"
   "examples/core/receiver_missing_comma_invalid.aic"

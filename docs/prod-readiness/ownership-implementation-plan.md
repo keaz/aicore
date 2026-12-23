@@ -95,6 +95,8 @@ These are the price of having no lifetimes and no garbage collector. They are do
 | `E1332` | 3.4 | a reference is stored, returned, captured by an escaping closure, held across `await` or sent to a thread |
 | `E1333` | 3.4 | an argument overlaps with a `RefMut` argument of the same call, unless an existing borrow code already reports it |
 | `E1372` | 3.10 | a function marked `#[no_share]` needs a second owner |
+| `E1373` | 3.10 | `#[no_share]` on something that is not a function with a body |
+| `E1374` | 3.10 | a call of the `drop` method of a `Drop` impl, which only the owner runs |
 
 `E1332` and `E1333` are in the block of #472. The execution plan reserves `E1372` to `E1374` for MEM-T11. The other steps need no new code. Shares are not a diagnostic, because they are not a mistake.
 
