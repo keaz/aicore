@@ -46,7 +46,7 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **What you still close yourself.** Tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
 
-A handle literal such as `Map { handle: other.handle }` makes a second reference to a resource that something else owns. It is never closed automatically.
+A handle literal such as `Map { handle: other.handle }` makes a second reference to a resource that something else owns. It is never closed automatically. Writing the field, `m.handle = id`, does the same as `m = Map { handle: id }`: the old value goes, and `m` is a second reference to `id`.
 
 A panic stops the process at once: no `Drop` method runs and no handle is closed (drop on panic is MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
 

@@ -349,7 +349,7 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
 }
 
 /// The field with a handle that can have the alias bit.
-fn handle_index(ty: &LType) -> Option<usize> {
+pub(super) fn handle_index(ty: &LType) -> Option<usize> {
     match handle_leaf(ty) {
         Some((index, _)) => Some(index),
         None => counted_handle(ty).map(|_| 0),

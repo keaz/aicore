@@ -1258,7 +1258,9 @@ fn wait_backoff_tick() -> () effects { concurrency } {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Returns `ConnectionFailed` when the pool cannot start: no task is free, a limit of
+/// `AIC_RT_LIMIT_CONC_...` is reached, or more than 4,096 channels are open, because
+/// the id of a lease has room for the first 4,096 channels only.
 fn new_pool[T](
     config: PoolConfig,
     create: Fn() -> Result[T, PoolError],

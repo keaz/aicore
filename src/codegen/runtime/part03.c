@@ -4013,8 +4013,41 @@ static AicConcChannelSlot* aic_rt_conc_channel_enter(int64_t id, int64_t* out_st
     return slot;
 }
 
+int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
+
+/* The messages in a channel. The numbers in an `IntChannel` need no release. */
+typedef struct {
+    int64_t* values;
+    int64_t cap;
+    int64_t head;
+    int64_t len;
+} AicConcMessages;
+
+/* The caller has locked the slot, or no other thread can reach it. */
+static AicConcMessages aic_rt_conc_channel_empty(AicConcChannelSlot* slot) {
+    AicConcMessages messages = {
+        slot->values, slot->cap, slot->head, slot->counted ? slot->len : 0
+    };
+    slot->values = NULL;
+    slot->cap = 0;
+    slot->len = 0;
+    return messages;
+}
+
+/* This can run `drop` methods, which can use channels, so the caller holds no
+ * lock and has left the slot. */
+static void aic_rt_conc_messages_drop(AicConcMessages messages) {
+    for (int64_t i = 0; i < messages.len; ++i) {
+        int64_t payload_id = messages.values[(messages.head + i) % messages.cap];
+        (void)aic_rt_conc_payload_drop(payload_id, NULL);
+    }
+    free(messages.values);
+}
+
 /* Unlocks and leaves the slot, and ends the channel once it is closed and nobody
- * can use it: no value owns it, or an `IntChannel` has no number left. */
+ * can use it: no value owns it, or an `IntChannel` has no number left. The last
+ * sender can end it when the last receiver has counted down and has not entered
+ * the slot yet, so there can be messages left. */
 static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
     int is_over = slot->closed &&
         (slot->counted ? atomic_load(&slot->senders) == 0 && atomic_load(&slot->receivers) == 0
@@ -4024,9 +4057,9 @@ static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
         (void)aic_rt_slot_end(slot);
     }
     if (aic_rt_slot_leave(slot)) {
-        free(slot->values);
-        slot->values = NULL;
+        AicConcMessages messages = aic_rt_conc_channel_empty(slot);
         aic_rt_slot_put(&aic_rt_conc_channels, slot);
+        aic_rt_conc_messages_drop(messages);
     }
 }
 
@@ -5367,8 +5400,6 @@ int64_t aic_rt_conc_sender_end(int64_t handle) {
     return 0;
 }
 
-int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
-
 /* With the last receiver, the messages in the channel go too. */
 int64_t aic_rt_conc_receiver_end(int64_t handle) {
     AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
@@ -5380,20 +5411,10 @@ int64_t aic_rt_conc_receiver_end(int64_t handle) {
     if (slot == NULL) {
         return 0;
     }
-    int64_t* values = slot->values;
-    int64_t cap = slot->cap;
-    int64_t head = slot->head;
-    int64_t len = slot->len;
-    slot->values = NULL;
-    slot->cap = 0;
-    slot->len = 0;
+    AicConcMessages messages = aic_rt_conc_channel_empty(slot);
     aic_rt_conc_channel_set_closed(slot);
     aic_rt_conc_channel_leave(slot);
-    /* This can run `drop` methods, so the channel is not locked any more. */
-    for (int64_t i = 0; i < len; ++i) {
-        (void)aic_rt_conc_payload_drop(values[(head + i) % cap], NULL);
-    }
-    free(values);
+    aic_rt_conc_messages_drop(messages);
     return 0;
 }
 

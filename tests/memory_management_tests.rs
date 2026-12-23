@@ -1386,6 +1386,180 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     assert_eq!(handles, serde_json::json!({"Mutex": 1, "RwLock": 1}));
 }
 
+#[test]
+fn the_two_ends_of_a_channel_can_go_at_the_same_time() {
+    // Two threads end one channel in each round. Every message is dropped, also
+    // when the last receiver comes too late to do it.
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+
+// The end of a message sends to another channel, so a `drop` method uses a
+// channel at the moment when one ends.
+struct Note { log: Sender[Int] }
+trait Drop[T] { fn drop(self: T) -> () effects { concurrency }; }
+impl Drop[Note] {
+    fn drop(self: Note) -> () effects { concurrency } { let _sent = try_send(self.log, 1); }
+}
+fn end_each[T](ends: Receiver[T], mine: AtomicInt, other: AtomicInt, spread: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut n = 0;
+    loop {
+        match recv(ends) {
+            Ok(end) => {
+                n = n + 1;
+                atomic_store(mine, n);
+                while atomic_load(other) < n { (); };
+                let mut wait = n % spread;
+                while wait > 0 { wait = wait - 1; };
+            },
+            Err(_) => { break; },
+        };
+    };
+    n
+}
+fn start(rounds: Int, log: Sender[Int]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let tx_queue = try_buffered_channel::[Sender[Note]](rounds)?;
+    let rx_queue = try_buffered_channel::[Receiver[Note]](rounds)?;
+    let senders = tx_queue.1;
+    let receivers = rx_queue.1;
+    for _ in 0..rounds {
+        let ends = try_buffered_channel::[Note](1)?;
+        let _sent = try_send(ends.0, Note { log: log });
+        let _one = try_send(tx_queue.0, ends.0);
+        let _two = try_send(rx_queue.0, ends.1);
+    };
+    let _a = close_sender(tx_queue.0);
+    let _b = close_sender(rx_queue.0);
+    let a = atomic_int(0);
+    let b = atomic_int(0);
+    let one = try_spawn(|| -> Int { end_each(senders, a, b, 1) })?;
+    let two = try_spawn(|| -> Int { end_each(receivers, b, a, 61) })?;
+    Ok(join_value(one)? + join_value(two)?)
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let rounds = 5000;
+    let Ok(ends) = try_buffered_channel::[Int](rounds) else { return 1; };
+    let ended = ends.1;
+    print_int(match start(rounds, ends.0) { Ok(n) => n, Err(_) => -1 });
+    let _closed = close_sender(ends.0);
+    let mut n = 0;
+    loop { match recv_timeout(ended, 2000) { Ok(_) => { n = n + 1; }, Err(err) => { println_str(match err { Closed => "closed", _ => "still open" }); break; } }; };
+    print_int(n);
+    0
+}
+"#,
+        &["10000", "closed", "5000"],
+    );
+}
+
+/// Real channels and locks for a program that has its own types with these names.
+const REAL_HANDLES: &str = r#"
+module real;
+import std.concurrent;
+import std.vec;
+
+pub struct Real { tx: Sender[Int], rx: Receiver[Int], m: Mutex[Int] }
+
+pub fn make() -> Result[Real, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let ends = try_buffered_channel::[Int](4)?;
+    Ok(Real { tx: ends.0, rx: ends.1, m: try_new_mutex(7)? })
+}
+pub fn ids(r: Real) -> Vec[Int] { let a = r.tx.handle; let b = r.rx.handle; let c = r.m.handle; [a, b, c] }
+pub fn works(r: Real) -> Bool effects { concurrency } capabilities { concurrency } {
+    let sent = match send(r.tx, 5) { Ok(_) => true, Err(_) => false };
+    let got = match recv(r.rx) { Ok(n) => n, Err(_) => 0 };
+    sent && got == 5 && match lock(r.m) { Ok(g) => { let n = g.value; unlock_guard(g); n == 7 }, Err(_) => false }
+}
+"#;
+
+#[test]
+fn writing_a_handle_field_makes_a_second_name() {
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("real.aic"), REAL_HANDLES).expect("write module");
+    let file = dir.path().join("main.aic");
+    std::fs::write(
+        &file,
+        r#"
+module main;
+import real;
+import std.io;
+import std.vec;
+
+struct Sender[T] { handle: Int, }
+struct Receiver[T] { handle: Int, }
+struct Mutex[T] { handle: Int, }
+struct Desk { s: Sender[Int], r: Receiver[Int], m: Mutex[Int] }
+impl Desk { fn set(&mut self, id: Int) -> Int { self.m.handle = id; self.m.handle } }
+
+fn desk(id: Int) -> Desk { Desk { s: Sender { handle: id }, r: Receiver { handle: id }, m: Mutex { handle: id } } }
+fn whole(id: Int) -> Int { let d = desk(id); d.s.handle + d.r.handle + d.m.handle }
+fn field(id: Int) -> Int {
+    let mut s: Sender[Int] = Sender { handle: 0 };
+    s.handle = id;
+    let mut d = desk(0);
+    d.r.handle = id;
+    d.set(id) + d.r.handle + s.handle
+}
+fn element(id: Int) -> Int {
+    let mut desks = [desk(0), desk(9)];
+    desks[1].s.handle = id;
+    desks[1].r.handle = id;
+    desks[0].m.handle = id;
+    let copy = desks;
+    copy[1].s.handle + copy[1].r.handle + copy[0].m.handle
+}
+fn changed(id: Int) -> Int {
+    let mut d = desk(id * 3);
+    d.s.handle -= id * 2;
+    d.r.handle /= 3;
+    d.m.handle += id;
+    d.m.handle -= id * 3;
+    d.s.handle + d.r.handle + d.m.handle
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(r) = real.make() else { return 1; };
+    let mut good = 0;
+    for id in real.ids(r) {
+        for n in [whole(id), field(id), element(id), changed(id)] { good = good + if n == id * 3 { 1 } else { 0 }; };
+    };
+    print_int(good);
+    println_str(if real.works(r) { "works" } else { "closed" });
+    0
+}
+"#,
+    )
+    .expect("write program");
+    let output = run_file_with_leak_check(&file, &[], &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stdout, "12\nworks\n", "stderr={stderr}");
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+
+    // The value that was there before ends, as in `tx = Sender { handle: 0 }`.
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(ends) = try_buffered_channel::[Int](4) else { return 1; };
+    let rx = ends.1;
+    let mut tx = ends.0;
+    let more = tx;
+    tx.handle = 0;
+    print_int(match send(more, 6) { Ok(_) => 1, Err(_) => 0 });
+    let mut last = more;
+    last.handle = last.handle + 0;
+    print_int(match recv(rx) { Ok(n) => n, Err(_) => -1 });
+    println_str(match recv_timeout(rx, 2000) { Ok(_) => "value", Err(err) => match err { Closed => "closed", _ => "still open" } });
+    0
+}
+"#,
+        &["1", "6", "closed"],
+    );
+}
+
 /// The kinds and numbers in the report of open handles.
 fn open_handles(stderr: &str) -> serde_json::Value {
     let report = stderr

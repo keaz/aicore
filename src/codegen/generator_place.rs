@@ -15,7 +15,7 @@
 //! struct whose type declares an invariant is checked again through the
 //! struct's invariant helper, which panics with the contract metadata.
 
-use super::generator_memory::{ValuePlace, BOX_STEP};
+use super::generator_memory::{handle_index, ValuePlace, BOX_STEP};
 use super::*;
 
 /// The address that a `&mut self` method gets as its receiver.
@@ -426,6 +426,11 @@ impl<'a> Generator<'a> {
                             .unwrap_or_else(|| default_value(&current.ty)),
                         index
                     ));
+                    let field = if handle_index(&current.ty) == Some(index) {
+                        self.emit_handle_id(&field, fctx)
+                    } else {
+                        field
+                    };
                     Value {
                         ty: field_ty,
                         repr: Some(field),
@@ -569,6 +574,22 @@ impl<'a> Generator<'a> {
                     self.emit_hold(value, fctx);
                     let cell = self.own_cell(ptr, ty, &field_ty, fctx);
                     return self.assign_at(&cell, &field_ty, rest, value, span, fctx);
+                }
+                if rest.is_empty() && handle_index(ty) == Some(index) {
+                    // The same as `x = X { handle: id }`: the old value goes, and
+                    // the new one is only a second name for `id`.
+                    let whole = self.new_temp();
+                    fctx.lines.push(format!(
+                        "  {whole} = insertvalue {llvm_ty} undef, i64 {}, {index}",
+                        coerce_repr(value, &field_ty)
+                    ));
+                    let whole = Value {
+                        ty: ty.clone(),
+                        repr: Some(whole),
+                    };
+                    let whole = self.literal_handle(whole, fctx);
+                    self.emit_replace(ptr, &whole, ty, fctx);
+                    return Some(());
                 }
                 let field_ptr = self.new_temp();
                 fctx.lines.push(format!(
