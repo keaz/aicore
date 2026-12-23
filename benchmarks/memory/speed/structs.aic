@@ -1,0 +1,29 @@
+import std.io;
+import std.string;
+import std.vec;
+
+// Step 3.2: values with strings and vectors are created, passed and released.
+
+struct Row {
+    id: Int,
+    name: String,
+    tags: Vec[String],
+}
+
+fn make_row(i: Int) -> Row {
+    Row { id: i, name: f"row {i}", tags: [f"tag {i}", "static"] }
+}
+
+fn weight(row: Row) -> Int {
+    len(row.name) + row.tags.len + row.id % 3
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for i in 0..300000 {
+        let row = make_row(i);
+        total = total + weight(row);
+    };
+    print_int(total);
+    0
+}

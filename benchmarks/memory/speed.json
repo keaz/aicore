@@ -1,0 +1,44 @@
+{
+  "baselines": {
+    "Apple M4 Max": {
+      "targets": {
+        "change_element": 373000000,
+        "for_in": 1280200000,
+        "pass_string": 175100000,
+        "push": 369300000,
+        "structs": 237000000
+      },
+      "clang": "Homebrew clang version 23.1.7",
+      "programs": {
+        "change_element": {
+          "instructions": 1333802312,
+          "cycles": 196481590
+        },
+        "closure": {
+          "instructions": 686230506,
+          "cycles": 113659297
+        },
+        "for_in": {
+          "instructions": 828032264,
+          "cycles": 135279040
+        },
+        "pass_string": {
+          "instructions": 1046354010,
+          "cycles": 162689607
+        },
+        "push": {
+          "instructions": 1270674543,
+          "cycles": 247230070
+        },
+        "read_fields": {
+          "instructions": 854900826,
+          "cycles": 159982636
+        },
+        "structs": {
+          "instructions": 1311472773,
+          "cycles": 214107042
+        }
+      }
+    }
+  }
+}

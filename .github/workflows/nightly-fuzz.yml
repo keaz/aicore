@@ -134,3 +134,8 @@ jobs:
       - name: HTTP server with 1,000,000 requests
         if: always()
         run: make memory-soak-nightly
+
+      # Without a baseline for the processor this only prints the numbers.
+      - name: Speed of the memory programs
+        if: always()
+        run: make memory-speed

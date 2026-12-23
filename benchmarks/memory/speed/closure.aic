@@ -1,0 +1,19 @@
+import std.io;
+import std.string;
+
+// Step 3.9: a closure that nothing keeps borrows what it captures.
+
+fn work(text: String, n: Int) -> Int {
+    let longer = |k: Int| -> Int { len(text) + k };
+    longer(n) - longer(1)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = f"word {1}";
+    let mut total = 0;
+    for i in 0..10000000 {
+        total = total + work(text, i) % 7;
+    };
+    print_int(total);
+    0
+}

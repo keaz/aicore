@@ -11,11 +11,12 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
 | `make memory-fuzz` | 200 random programs with fixed seeds, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
+| `make memory-speed` (macOS) | seven programs with many calls, loops, closures and vectors, `--release` | more than 20% more instructions or cycles than the baseline | other programs; a loss that takes less than 20% |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first five are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
+The first six are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
@@ -88,6 +89,36 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 | The request that stops the server makes one lock that contains itself | `open_handle_detected` with one `Mutex` |
 | One of 40 requests adds one `Int` to such a vector (0.2 bytes for each request) | not found with 100,000 requests: +4.2% |
 
+## Speed gate
+
+`scripts/ci/memory-speed.py` builds the programs in `benchmarks/memory/speed/` with `--release` and compares their instructions and cycles with `benchmarks/memory/speed.json`. More than 20% above the baseline is a failure.
+
+| Program | Step | What it repeats | Allowed by the step, in million cycles | Now |
+|---|---|---|---|---|
+| `pass_string` | 3.8 | a call of a function that only reads a string | 175 (1.5 times the time before MEM-T2) | 163 |
+| `for_in` | 3.9 | `for item in items` that only reads | 1,280 (1.25 times the time before MEM-T2) | 135 |
+| `push` | 3.2 | `vec.push` on a vector with one owner | 369 (the time before 3.1) | 247 |
+| `change_element` | 3.2 | `items[i] = items[i] + 1` | 373 (the time after 3.1) | 196 |
+| `structs` | 3.2 | a struct with a string and a vector is made, passed and released | 237 (the time before 3.1) | 214 |
+| `read_fields` | 3.9 | names for fields, and a loop in a loop | no number in the plan; 3,230 before 3.8 and 3.9 | 160 |
+| `closure` | 3.9 | a closure that captures a string and is called | no number in the plan; 856 before 3.8 and 3.9 | 114 |
+
+The steps gave their limits in seconds on one day. The compiler of that day (`3bae8c6`, after 3.7) still exists, so its cycles give the same limits in cycles.
+
+**Why no time.** On the same Mac the same programs took 1.55 times as long later, when it was in low power mode. The time of a program divided by the time of a program in C still changed by 12 to 30% between two measurements. Instructions change by less than 0.5%, also with other work on the machine. The best number of cycles of 12 runs changes by 1 to 9%.
+
+**Load does not make it fail.** Other programs can only add cycles, so the best run counts, and a program that needs too many cycles gets up to 80 runs before the gate says so. The gate stops after 12 runs when all programs are fast enough, which takes about 30 seconds with the builds.
+
+| Loss, made by doing more of the same work | Runs of the gate | Load average (14 cores) | Reported |
+|---|---|---|---|
+| none | 11 | 24 to 91 | never |
+| 10% | 10 | 29 to 90 | never |
+| 25% | 3 | 23 to 33 | each time, for all seven programs |
+
+Two real losses were tried as well. With the compiler of 3.7, four programs fail, for example `pass_string` with 48% more instructions and 31% more cycles. With a runtime that reads each count with an atomic addition, `change_element` has 1.4% more instructions and 26% more cycles, and fails too.
+
+**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor, and on Linux, the gate says that it did not judge anything. Linux needs `perf` to count, which is not installed by default, and most virtual machines do not count at all.
+
 ## Sanitizers
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
@@ -97,6 +128,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

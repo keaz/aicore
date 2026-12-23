@@ -25,7 +25,7 @@ This documentation set is for agents that need to write verifier-friendly AIC co
 | QV-T5 cross-host REST runtime soak | `.github/workflows/ci.yml` / `execution-matrix` (`Run host REST runtime perf/soak gate suite`) | `make test-e8-rest-runtime-soak` | `target/e8/rest-runtime-soak-report.json`, `target/e8/rest-runtime-soak-report-*.json` (uploaded in `e8-perf-${os}` artifact bundle) |
 | MEM-T14 memory gates | `.github/workflows/ci.yml` / `tests-linux-full` | `make examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-soak` | none |
 | MEM-T14 nightly memory fuzz | `.github/workflows/nightly-fuzz.yml` / `memory-fuzz` | `make memory-fuzz-nightly` | `target/e8/memory-fuzz` (uploaded as `memory-fuzz-${os}-${part}`) |
-| MEM-T14 nightly memory gates on Linux and macOS | `.github/workflows/nightly-fuzz.yml` / `sanitizers` | the three example gates, `make test-tsan` and `make memory-soak-nightly` | none |
+| MEM-T14 nightly memory gates on Linux and macOS | `.github/workflows/nightly-fuzz.yml` / `sanitizers` | the three example gates, `make test-tsan`, `make memory-soak-nightly` and `make memory-speed` | none |
 | QV-T3 nightly fuzz stress | `.github/workflows/nightly-fuzz.yml` / `fuzz-nightly` | `make test-e8-nightly-fuzz` | `target/e8/nightly-fuzz-report.json`, `target/e8/fuzz-crashers` (uploaded as `nightly-fuzz-report`) |
 
 ## Release-Blocking Policy
@@ -43,6 +43,7 @@ make test-e8-concurrency-stress
 make test-e8-nightly-fuzz
 make memory-fuzz
 make memory-soak
+make memory-speed
 cargo test --locked --test e8_conformance_tests
 cargo test --locked --test e8_fuzz_tests
 cargo test --locked --test e8_differential_tests
