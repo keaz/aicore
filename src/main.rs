@@ -504,6 +504,12 @@ enum Command {
         check_leaks: bool,
         #[arg(long)]
         asan: bool,
+        #[arg(long, conflicts_with = "asan")]
+        tsan: bool,
+        /// Borrow nothing and hand nothing over, so that every copy of a value
+        /// is counted. The memory gates compare a program with this build of it.
+        #[arg(long, hide = true)]
+        count_every_copy: bool,
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -3482,6 +3488,8 @@ fn run_cli() -> anyhow::Result<i32> {
             profile_output,
             check_leaks,
             asan,
+            tsan,
+            count_every_copy,
             args,
         } => {
             let profile_policy = sandbox.to_profile().policy();
@@ -3503,9 +3511,15 @@ fn run_cli() -> anyhow::Result<i32> {
                 eprintln!("--check-leaks is not supported with --profile");
                 return Ok(EXIT_USAGE_ERROR);
             }
-            if profile && asan {
-                eprintln!("--asan is not supported with --profile");
-                return Ok(EXIT_USAGE_ERROR);
+            for (is_set, flag) in [
+                (asan, "--asan"),
+                (tsan, "--tsan"),
+                (count_every_copy, "--count-every-copy"),
+            ] {
+                if profile && is_set {
+                    eprintln!("{flag} is not supported with --profile");
+                    return Ok(EXIT_USAGE_ERROR);
+                }
             }
 
             if profile {
@@ -3520,11 +3534,12 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 let runtime = RuntimeInstrumentationOptions {
                     check_leaks,
-                    asan: asan || env_flag_enabled("AIC_RUN_ASAN"),
+                    asan: asan || (!tsan && env_flag_enabled("AIC_RUN_ASAN")),
+                    tsan,
                 };
                 let run_work = fresh_work_dir("run-bin");
                 let out = run_work.join("aicore_run_bin");
-                let build_code = build_file(&input, &out, offline, runtime)?;
+                let build_code = build_file(&input, &out, offline, count_every_copy, runtime)?;
                 if build_code != EXIT_OK {
                     build_code
                 } else {
@@ -4966,6 +4981,7 @@ fn build_file(
     input: &Path,
     output: &Path,
     offline: bool,
+    count_every_copy: bool,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<i32> {
     let project_root = find_project_root(input);
@@ -4976,7 +4992,10 @@ fn build_file(
         return Ok(EXIT_DIAGNOSTIC_ERROR);
     }
 
-    let lowered = front.lowered();
+    let mut lowered = front.lowered();
+    if count_every_copy {
+        lowered.ownership.count_every_copy();
+    }
     let llvm = match emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),

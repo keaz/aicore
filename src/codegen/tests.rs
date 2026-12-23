@@ -11,10 +11,10 @@ use crate::{
 };
 
 use super::{
-    add_library_panic_fallback, emit_llvm, emit_llvm_with_options, ensure_supported_toolchain,
-    ensure_supported_toolchain_with_pin, normalize_macos_uuid, parse_llvm_major,
-    rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags, target_is_linux,
-    target_is_wasm, CodegenOptions, CompileOptions, OptimizationLevel,
+    add_function_attribute, add_library_panic_fallback, emit_llvm, emit_llvm_with_options,
+    ensure_supported_toolchain, ensure_supported_toolchain_with_pin, normalize_macos_uuid,
+    parse_llvm_major, rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags,
+    target_is_linux, target_is_wasm, CodegenOptions, CompileOptions, OptimizationLevel,
     RuntimeInstrumentationOptions, ToolchainInfo,
 };
 
@@ -365,6 +365,20 @@ fn main() -> Int { measure(f"text {1}") }
         count_down.contains("musttail call i64 @aic_count_down("),
         "{count_down}"
     );
+
+    // The reference build of the memory gates counts every copy.
+    let mut lowered = front.lowered();
+    lowered.ownership.count_every_copy();
+    let output = emit_llvm(&lowered, "borrowed.aic").expect("llvm");
+    for name in ["@aic_text_size(", "@aic_count_down(", "@aic_measure("] {
+        let block = find_define_block(&output.llvm_ir, name);
+        assert!(
+            block.contains("release"),
+            "{name} releases nothing:\n{block}"
+        );
+    }
+    let measure = find_define_block(&output.llvm_ir, "@aic_measure(");
+    assert!(measure.contains("retain"), "{measure}");
 }
 
 #[test]
@@ -527,10 +541,45 @@ fn runtime_compile_flags_include_asan_and_leak_switches() {
     let flags = runtime_compile_flags(RuntimeInstrumentationOptions {
         check_leaks: true,
         asan: true,
+        tsan: false,
     });
     assert!(flags.contains(&"-DAIC_RT_CHECK_LEAKS=1"));
     assert!(flags.contains(&"-fsanitize=address"));
     assert!(flags.contains(&"-fno-omit-frame-pointer"));
+}
+
+#[test]
+fn runtime_compile_flags_include_the_thread_sanitizer() {
+    let flags = runtime_compile_flags(RuntimeInstrumentationOptions {
+        check_leaks: false,
+        asan: false,
+        tsan: true,
+    });
+    assert_eq!(flags, ["-fsanitize=thread", "-fno-omit-frame-pointer"]);
+}
+
+#[test]
+fn sanitizers_check_every_function_that_the_program_defines() {
+    // Clang instruments only functions with the attribute.
+    let llvm = concat!(
+        "declare void @other(i64)\n",
+        "define internal i64 @plain(i64 %arg0) {\n",
+        "  ret i64 %arg0\n",
+        "}\n",
+        "define i64 @debug(i8* (i8*)* %arg0) !dbg !4 {\n",
+        "  ret i64 0\n",
+        "}\n",
+    );
+    let checked = add_function_attribute(llvm, "sanitize_thread");
+    assert!(checked.contains("declare void @other(i64)\n"), "{checked}");
+    assert!(
+        checked.contains("@plain(i64 %arg0) sanitize_thread {\n"),
+        "{checked}"
+    );
+    assert!(
+        checked.contains("@debug(i8* (i8*)* %arg0) sanitize_thread !dbg !4 {\n"),
+        "{checked}"
+    );
 }
 
 #[test]

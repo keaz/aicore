@@ -970,12 +970,15 @@ fn cli_help_snapshots_are_stable() {
         "--profile-output <PROFILE_OUTPUT>",
         "--check-leaks",
         "--asan",
+        "--tsan",
     ] {
         assert!(
             run_help_text.contains(flag),
             "missing `{flag}` in run help:\n{run_help_text}"
         );
     }
+    // Only for the gates that compare a program with its reference build.
+    assert!(!run_help_text.contains("--count-every-copy"));
 
     let test_help = run_aic(&["test", "--help"]);
     assert!(test_help.status.success());
@@ -6630,6 +6633,59 @@ fn run_check_leaks_reports_detected_leaks_and_fails() {
     );
     assert!(payload["first_allocation"]["site"].is_string());
     assert!(payload["first_allocation"]["line"].is_number());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_ends_with_the_aic_run_that_started_it() {
+    use std::io::{BufRead, BufReader, Read};
+
+    let project = tempdir().expect("project");
+    let source = r#"module demo.wait;
+
+import std.io;
+import std.time;
+
+fn main() -> Int effects { io, time } capabilities { io, time } {
+    println_str("started");
+    let _ = flush_stdout_stream();
+    sleep_ms(120000);
+    0
+}
+"#;
+    fs::write(project.path().join("wait.aic"), source).expect("write source");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .args(["run", "wait.aic"])
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run aic");
+    let mut output = BufReader::new(run.stdout.take().expect("stdout"));
+    let mut line = String::new();
+    output.read_line(&mut line).expect("read output");
+    assert_eq!(line, "started\n");
+
+    // Nothing in `aic` can react to this signal.
+    run.kill().expect("stop aic");
+    run.wait().expect("wait for aic");
+
+    // The program has the other end of the pipe, so this waits for its end.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = output.read_to_end(&mut Vec::new());
+        let _ = sender.send(());
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the program still runs");
+}
+
+#[test]
+fn run_refuses_two_sanitizers_at_once() {
+    let run = run_aic(&["run", "main.aic", "--asan", "--tsan"]);
+    assert_eq!(run.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
 }
 
 #[test]

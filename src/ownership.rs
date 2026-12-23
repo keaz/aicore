@@ -137,6 +137,21 @@ pub struct Ownership {
     pub calls: CallModes,
     /// Where generated code borrows, from [`call_plan`] too.
     pub borrows: Borrows,
+    /// Set by [`Ownership::count_every_copy`].
+    pub counts_every_copy: bool,
+}
+
+impl Ownership {
+    /// Drops all facts that save the count of a copy: borrowed parameters,
+    /// borrowed names and the values that a last use hands over (`last_use.rs`
+    /// reads the flag). Then a value of a data type is released only when each
+    /// of its owners has let go of it, whatever the analysis found out. The
+    /// memory gates compare every program with this build of it.
+    pub fn count_every_copy(&mut self) {
+        self.calls.clear();
+        self.borrows = Borrows::default();
+        self.counts_every_copy = true;
+    }
 }
 
 /// Where generated code can use a value of a data type at the place of its
@@ -295,6 +310,7 @@ pub fn check(
         data: DataOwnership::default(),
         calls: CallModes::new(),
         borrows: Borrows::default(),
+        counts_every_copy: false,
     };
     diagnostics
 }

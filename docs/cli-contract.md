@@ -218,13 +218,17 @@ Stable `run` flags include:
 - `--sandbox` (`none|ci|strict`)
 - `--sandbox-config` (JSON policy file path)
 - `--check-leaks` (tracks every heap block; exits non-zero on leaks, double release and use after free)
-- `--asan` (compile/run with AddressSanitizer instrumentation)
+- `--asan` (compile/run with AddressSanitizer: the generated code and the runtime)
+- `--tsan` (compile/run with ThreadSanitizer, which reports data races; not together with `--asan`)
+
+`run --profile` accepts none of the two sanitizers. When `aic run` is stopped, by a
+signal or a time limit, the program that it started is stopped too (Linux and macOS).
 
 Environment toggles:
 
 - `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
 - `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
-- `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths.
+- `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths, and `AIC_TSAN=1` enables ThreadSanitizer there.
 
 Stable `pkg` flags include:
 

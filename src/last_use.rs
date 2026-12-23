@@ -65,6 +65,9 @@ pub struct LastUses {
 
 impl LastUses {
     pub fn of_program(program: &ir::Program) -> Self {
+        if program.ownership.counts_every_copy {
+            return LastUses::default();
+        }
         let functions = || {
             program.items.iter().flat_map(|item| match item {
                 ir::Item::Function(func) => std::slice::from_ref(func),

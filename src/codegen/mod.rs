@@ -2389,6 +2389,21 @@ impl CompileOptions {
 pub struct RuntimeInstrumentationOptions {
     pub check_leaks: bool,
     pub asan: bool,
+    pub tsan: bool,
+}
+
+impl RuntimeInstrumentationOptions {
+    /// The attribute that makes LLVM instrument a function. Clang sets it for
+    /// C code only.
+    fn sanitizer_attribute(self) -> Option<&'static str> {
+        if self.asan {
+            Some("sanitize_address")
+        } else if self.tsan {
+            Some("sanitize_thread")
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2518,6 +2533,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     if wasm_target && runtime.asan {
         anyhow::bail!("AddressSanitizer is not supported for wasm32 target");
     }
+    if wasm_target && runtime.tsan {
+        anyhow::bail!("ThreadSanitizer is not supported for wasm32 target");
+    }
+    if runtime.asan && runtime.tsan {
+        anyhow::bail!("AddressSanitizer and ThreadSanitizer cannot run together");
+    }
     let started = Instant::now();
     let clang_bin = resolve_clang_binary()?;
     let toolchain = probe_toolchain(&clang_bin)?;
@@ -2536,6 +2557,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let mut llvm_to_compile = llvm_ir.to_string();
     if wasm_target || runtime.check_leaks || runtime.asan {
         llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
+    }
+    if let Some(attribute) = runtime.sanitizer_attribute() {
+        llvm_to_compile = add_function_attribute(&llvm_to_compile, attribute);
     }
     if wasm_target {
         llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
@@ -2720,6 +2744,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             ("opt_level".to_string(), json!(options.opt_level.as_str())),
             ("check_leaks".to_string(), json!(runtime.check_leaks)),
             ("asan".to_string(), json!(runtime.asan)),
+            ("tsan".to_string(), json!(runtime.tsan)),
         ]);
         if let Some(triple) = &options.target_triple {
             attrs.insert("target_triple".to_string(), json!(triple));
@@ -2734,6 +2759,7 @@ fn runtime_instrumentation_from_env() -> RuntimeInstrumentationOptions {
     RuntimeInstrumentationOptions {
         check_leaks: env_flag_enabled("AIC_CHECK_LEAKS"),
         asan: env_flag_enabled("AIC_ASAN"),
+        tsan: env_flag_enabled("AIC_TSAN"),
     }
 }
 
@@ -2760,7 +2786,29 @@ fn runtime_compile_flags(runtime: RuntimeInstrumentationOptions) -> Vec<&'static
         flags.push("-fsanitize=address");
         flags.push("-fno-omit-frame-pointer");
     }
+    if runtime.tsan {
+        flags.push("-fsanitize=thread");
+        flags.push("-fno-omit-frame-pointer");
+    }
     flags
+}
+
+/// Adds `attribute` to every function that `llvm_ir` defines.
+fn add_function_attribute(llvm_ir: &str, attribute: &str) -> String {
+    let mut result = String::with_capacity(llvm_ir.len() + llvm_ir.len() / 64);
+    for line in llvm_ir.split_inclusive('\n') {
+        // Debug metadata can follow the parameters.
+        match line.rfind(')') {
+            Some(end) if line.starts_with("define ") => {
+                result.push_str(&line[..=end]);
+                result.push(' ');
+                result.push_str(attribute);
+                result.push_str(&line[end + 1..]);
+            }
+            _ => result.push_str(line),
+        }
+    }
+    result
 }
 
 fn deterministic_source_path_flags(work_dir: &Path) -> Vec<String> {
