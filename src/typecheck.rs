@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::ast::{
     decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DISCARD_BINDING,
 };
+use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::ir;
 use crate::match_usefulness;
@@ -10,6 +11,9 @@ use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo}
 use crate::std_policy::find_deprecated_api;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
+
+mod core_traits;
+pub(crate) use core_traits::impl_type_key;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
 /// compatible with every type, so a diverging branch never constrains the
@@ -91,6 +95,8 @@ pub struct TypecheckOutput {
     /// Final types of call arguments whose generic instantiation was only
     /// fixed by the enclosing call (see `ir::Program::expr_type_hints`).
     pub expr_type_hints: BTreeMap<ir::NodeId, String>,
+    /// The methods that implement core traits.
+    pub core_impls: CoreImpls,
     /// Inferred types of `_` holes in signatures and struct fields.
     pub hole_types: TypedHoleTypes,
     /// Variant expressions to canonicalize before codegen, by node: a bare
@@ -510,10 +516,11 @@ struct Checker<'a> {
     /// Node ids for expressions and patterns the checker synthesizes,
     /// counting down from `u32::MAX` so they never meet parsed nodes.
     next_synthetic_node: u32,
-    // Type parameters each generic function compares with `==`/`!=`, and
-    // the generic calls that bind them; `finish` checks that every concrete
-    // binding supports equality (E1291).
-    equality_type_params: BTreeMap<String, BTreeSet<String>>,
+    // The core traits that each generic function needs for its type
+    // parameters, and the generic calls that bind them; `finish` checks every
+    // concrete binding (E1291).
+    core_params: core_traits::CoreParams,
+    core_impls: CoreImpls,
     generic_call_sites: Vec<GenericCallSite>,
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
@@ -1181,7 +1188,8 @@ impl<'a> Checker<'a> {
             expr_rewrites: BTreeMap::new(),
             closure_signatures: BTreeMap::new(),
             next_synthetic_node: u32::MAX,
-            equality_type_params: BTreeMap::new(),
+            core_params: BTreeMap::new(),
+            core_impls: BTreeMap::new(),
             generic_call_sites: Vec::new(),
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
@@ -1208,6 +1216,7 @@ impl<'a> Checker<'a> {
     fn run(&mut self) {
         self.check_no_null_boundary();
         self.recursive_types = self.find_recursive_types();
+        self.core_impls = self.collect_core_impls();
         for (index, item) in self.program.items.iter().enumerate() {
             self.activate_item_file(index);
             self.current_item_index = index;
@@ -1286,6 +1295,7 @@ impl<'a> Checker<'a> {
                         self.report_crate_hidden_trait(&impl_def.trait_name, impl_def.span);
                         if self.diagnostics.len() == before {
                             self.check_drop_target(impl_def);
+                            self.check_core_impl_target(impl_def);
                         }
                     }
                     for method in &impl_def.methods {
@@ -1616,76 +1626,6 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
-    }
-
-    /// A generic function may compare values of a type parameter with
-    /// `==`/`!=`; code generation then needs equality for every type that
-    /// parameter is instantiated with. Propagates the requirement through
-    /// generic callers (`f[T]` calling `g[T]`) and reports concrete bindings
-    /// that do not support equality (E1291) at the call site.
-    fn check_generic_equality_bindings(&mut self) {
-        if self.equality_type_params.is_empty() {
-            return;
-        }
-        let mut required = std::mem::take(&mut self.equality_type_params);
-        loop {
-            let mut changed = false;
-            for site in &self.generic_call_sites {
-                let Some(caller) = site.caller.as_ref() else {
-                    continue;
-                };
-                let Some(callee_params) = required.get(&site.callee).cloned() else {
-                    continue;
-                };
-                for param in callee_params {
-                    let Some(bound) = site.bindings.get(&param) else {
-                        continue;
-                    };
-                    if site.caller_type_params.contains(bound)
-                        && required
-                            .entry(caller.clone())
-                            .or_default()
-                            .insert(bound.clone())
-                    {
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let sites = std::mem::take(&mut self.generic_call_sites);
-        for site in &sites {
-            let Some(callee_params) = required.get(&site.callee) else {
-                continue;
-            };
-            for param in callee_params {
-                let Some(bound) = site.bindings.get(param) else {
-                    continue;
-                };
-                if site.caller_type_params.contains(bound) || equality_is_supported(bound) {
-                    continue;
-                }
-                let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1291",
-                        format!(
-                            "`==`/`!=` is not supported for values of type '{}', which '{}' needs for type parameter '{}'",
-                            bound, callee, param
-                        ),
-                        &site.file,
-                        site.span,
-                    )
-                    .with_help(
-                        "equality works on integers, floats, Bool, Char and String; pass a supported type or compare fields individually",
-                    ),
-                );
-            }
-        }
-        self.generic_call_sites = sites;
-        self.equality_type_params = required;
     }
 
     /// `std.json` serialization (`encode`, `decode_with`, `schema` and the
@@ -2291,6 +2231,12 @@ impl<'a> Checker<'a> {
             }
             None => {}
         }
+        if let Some(core) = CoreTrait::from_method(field) {
+            if let Some(diag) = self.core_method_help(core, receiver_ty, &diag) {
+                self.diagnostics.push(diag);
+                return;
+            }
+        }
         let prefix = format!("{}::", receiver_base);
         let mut candidates = self
             .functions
@@ -2420,7 +2366,7 @@ impl<'a> Checker<'a> {
 
     fn finish(mut self) -> TypecheckOutput {
         self.flush_deferred_holes();
-        self.check_generic_equality_bindings();
+        self.check_generic_core_bindings();
         self.check_generic_json_bindings();
         let generic_instantiations = self
             .instantiation_seen
@@ -2488,6 +2434,7 @@ impl<'a> Checker<'a> {
             call_symbols: self.call_symbols,
             call_target_modules: self.call_target_modules,
             expr_type_hints: self.expr_type_hints,
+            core_impls: self.core_impls,
             hole_types,
             variant_callees: self.variant_callees,
             variant_struct_inits: self.variant_struct_inits,
@@ -2612,6 +2559,8 @@ impl<'a> Checker<'a> {
                         let reason = marker_failure.unwrap_or_else(|| {
                             format!("type '{}' is not {}", bound_ty, bound_trait)
                         });
+                        diag = diag.with_help(reason);
+                    } else if let Some(reason) = self.core_bound_failure(bound_trait, bound_ty) {
                         diag = diag.with_help(reason);
                     } else {
                         diag =
@@ -6532,7 +6481,8 @@ impl<'a> Checker<'a> {
                     }
                     if let Some(op) = op {
                         // `place op= expr` stores `place op expr`.
-                        expr_ty = self.check_binary(*op, &target_ty, &expr_ty, *span);
+                        expr_ty =
+                            self.check_binary(*op, &target_ty, &expr_ty, contract_mode, *span);
                         if contains_unresolved_type(&expr_ty) {
                             continue;
                         }
@@ -7289,27 +7239,20 @@ impl<'a> Checker<'a> {
                         || parse_float_kind(&arg_norm).is_some()
                         || matches!(arg_norm.as_str(), "Bool" | "Char")
                     {
-                        let callee = self.synthetic_expr(
-                            ir::ExprKind::Var(crate::ast::DISPLAY_BUILTIN.to_string()),
-                            arg.span,
-                        );
-                        self.expr_rewrites.insert(
-                            arg.node,
-                            ir::Expr {
-                                node: arg.node,
-                                kind: ir::ExprKind::Call {
-                                    callee: Box::new(callee),
-                                    args: vec![arg.clone()],
-                                    arg_names: Vec::new(),
-                                    symbol: None,
-                                    type_args: Vec::new(),
-                                },
-                                span: arg.span,
-                            },
-                        );
+                        self.show_as_text(arg);
                         continue;
                     }
                     if !self.types_compatible("String", &arg_ty) {
+                        let reason = self.use_core_trait(
+                            CoreTrait::Display,
+                            &arg_ty,
+                            contract_mode,
+                            arg.span,
+                        );
+                        let Some(reason) = reason else {
+                            self.show_as_text(arg);
+                            continue;
+                        };
                         self.diagnostics.push(
                             Diagnostic::error(
                                 "E1204",
@@ -7321,9 +7264,9 @@ impl<'a> Checker<'a> {
                                 self.file,
                                 arg.span,
                             )
-                            .with_help(
-                                "interpolation shows String, integer, float, Bool and Char values; convert other values to String first",
-                            ),
+                            .with_help(format!(
+                                "interpolation shows String, integer, float, Bool and Char values, and values of types with the trait `Display`; {reason}"
+                            )),
                         );
                     }
                 }
@@ -8561,6 +8504,10 @@ impl<'a> Checker<'a> {
                                         "{}; use a {}-safe type or move only {} values across concurrency boundaries",
                                         reason, bound_trait, bound_trait
                                     ));
+                                } else if let Some(reason) =
+                                    self.core_bound_failure(bound_trait, bound_ty)
+                                {
+                                    diag = diag.with_help(reason);
                                 } else if self.type_params_in_scope.contains(bound_ty) {
                                     diag = diag.with_help(format!(
                                         "add the bound to '{}' (`{}: {}`)",
@@ -9735,6 +9682,9 @@ impl<'a> Checker<'a> {
                         rhs_expected = Some(left_norm);
                     } else if let Some(kind) = parse_float_kind(&left_norm) {
                         rhs_expected = Some(float_kind_type_name(kind).to_string());
+                    } else if op.is_comparison() && left_norm.contains('[') {
+                        // `x == None` and `v == []`
+                        rhs_expected = Some(left_norm);
                     }
                 }
                 let mut right_ty = self.check_expr_with_expected(
@@ -9758,7 +9708,10 @@ impl<'a> Checker<'a> {
                         right_ty = refined;
                     }
                 }
-                let ty = self.check_binary(*op, &left_ty, &right_ty, expr.span);
+                if op.is_comparison() {
+                    self.record_operand_hints([(lhs, &left_ty), (rhs, &right_ty)]);
+                }
+                let ty = self.check_binary(*op, &left_ty, &right_ty, contract_mode, expr.span);
                 self.check_constant_arithmetic_overflow(expr, *op, lhs, rhs, &ty);
                 if !contract_mode {
                     self.check_total_arithmetic(expr, *op, lhs, rhs, &ty, locals);
@@ -11117,9 +11070,31 @@ impl<'a> Checker<'a> {
             if method_sig.is_async {
                 ret = format!("Async[{ret}]");
             }
+            if let Some(core) = self.core_trait_of(&trait_name) {
+                if self
+                    .use_core_trait(core, &receiver_ty, contract_mode, call_expr.span)
+                    .is_none()
+                {
+                    self.accept_total_call(call_expr.node);
+                }
+                self.rewrite_core_call(core, base, args, call_expr);
+            }
             return ret;
         }
 
+        if let Some(ty) = self.check_core_method_call(
+            base,
+            field,
+            args,
+            &receiver_ty,
+            call_expr,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        ) {
+            return ty;
+        }
         if let Some(ty) =
             self.check_numeric_conversion_method(base, field, args, &receiver_ty, call_expr)
         {
@@ -12220,8 +12195,9 @@ impl<'a> Checker<'a> {
                     format!(
                         "{kind} '{type_name}' requires '{param}: {bound_trait}'; add the bound to '{arg_norm}' (`{arg_norm}: {bound_trait}`)"
                     )
-                } else if let Some(reason) =
-                    self.marker_trait_failure_reason(bound_trait, &arg_norm)
+                } else if let Some(reason) = self
+                    .marker_trait_failure_reason(bound_trait, &arg_norm)
+                    .or_else(|| self.core_bound_failure(bound_trait, &arg_norm))
                 {
                     format!("{kind} '{type_name}' requires '{param}: {bound_trait}'; {reason}")
                 } else {
@@ -12287,6 +12263,9 @@ impl<'a> Checker<'a> {
     fn type_satisfies_trait_bound(&self, bound_trait: &str, ty: &str) -> bool {
         if Self::is_auto_marker_trait(bound_trait) {
             return self.marker_trait_failure_reason(bound_trait, ty).is_none();
+        }
+        if let Some(core) = self.core_trait_of(bound_trait) {
+            return self.core_trait_failure(core, ty).is_none();
         }
         let ty_norm = self.normalize_type(ty);
         let target = Self::unqualified_name(bound_trait);
@@ -12419,7 +12398,14 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn check_binary(&mut self, op: BinOp, lhs: &str, rhs: &str, span: crate::span::Span) -> String {
+    fn check_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &str,
+        rhs: &str,
+        contract_mode: bool,
+        span: crate::span::Span,
+    ) -> String {
         // An operand whose own error was already reported has type `<?>`;
         // a second error here would only repeat it.
         if (lhs == "<?>" || rhs == "<?>") && self.error_count() > 0 {
@@ -12631,31 +12617,8 @@ impl<'a> Checker<'a> {
                         self.file,
                         span,
                     ));
-                } else if self.type_params_in_scope.contains(&lhs_norm) && lhs_norm == rhs_norm {
-                    // Checked per instantiation in `check_generic_equality_bindings`.
-                    if let Some(function) = self.current_function.clone() {
-                        self.equality_type_params
-                            .entry(function)
-                            .or_default()
-                            .insert(lhs_norm.clone());
-                    }
-                } else if !equality_is_supported(&lhs_norm) || !equality_is_supported(&rhs_norm) {
-                    let shown = if equality_is_supported(&lhs_norm) {
-                        rhs
-                    } else {
-                        lhs
-                    };
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1291",
-                            format!("`==`/`!=` is not supported for values of type '{}'", shown),
-                            self.file,
-                            span,
-                        )
-                        .with_help(
-                            "equality works on integers, floats, Bool, Char and String; compare fields individually or use `match`",
-                        ),
-                    );
+                } else {
+                    self.check_core_operands(CoreTrait::Eq, lhs, rhs, contract_mode, span);
                 }
                 "Bool".to_string()
             }
@@ -12684,14 +12647,17 @@ impl<'a> Checker<'a> {
                             span,
                         ));
                     }
-                } else if !(lhs_norm == rhs_norm && matches!(lhs_norm.as_str(), "Char" | "String"))
-                {
+                } else if !self.types_compatible(lhs, rhs) {
                     self.diagnostics.push(Diagnostic::error(
                         "E1232",
-                        "comparison operators require matching integer, float, Char or String operands",
+                        format!(
+                            "comparison operands must have the same type, found '{lhs}' and '{rhs}'"
+                        ),
                         self.file,
                         span,
                     ));
+                } else {
+                    self.check_core_operands(CoreTrait::Ord, lhs, rhs, contract_mode, span);
                 }
                 "Bool".to_string()
             }
@@ -17459,16 +17425,6 @@ fn is_std_module_name(module: &str) -> bool {
     module == "std" || module.starts_with("std.")
 }
 
-/// Types whose `==`/`!=` the code generator lowers. Structural equality for
-/// structs, enums, tuples and collections arrives with the core `Eq` trait.
-fn equality_is_supported(ty: &str) -> bool {
-    contains_unresolved_type(ty)
-        || ty == NEVER_TYPE
-        || parse_integer_kind(ty).is_some()
-        || parse_float_kind(ty).is_some()
-        || matches!(ty, "Bool" | "Char" | "String")
-}
-
 /// Key types `Map`/`Set` support, and value types `Map` supports.
 const MAP_KEY_TYPES: &[&str] = &["String", "Bytes", "Int", "UInt64", "Bool"];
 const MAP_VALUE_TYPES: &[&str] = &["String", "Bytes", "Int", "Bool", "UInt64"];
@@ -17946,6 +17902,14 @@ impl Checker<'_> {
         {
             return;
         }
+        self.check_total_target(sig, rendered, expr.span);
+    }
+
+    /// A function that a total function runs at `span`.
+    fn check_total_target(&mut self, sig: &FnSig, rendered: &str, span: crate::span::Span) {
+        let Some(total) = self.total.as_ref() else {
+            return;
+        };
         let caller = total.name.clone();
         let caller_symbol = total.symbol;
         if let Some(effect) = sig
@@ -17966,7 +17930,7 @@ impl Checker<'_> {
                         caller, rendered, consequence, effect
                     ),
                     self.file,
-                    expr.span,
+                    span,
                 )
                 .with_help(
                     "handle the failure case without panicking (`match`, `unwrap_or`, `checked_*`), or remove `total`",
@@ -17984,11 +17948,11 @@ impl Checker<'_> {
                     callee,
                     callee_name: rendered.to_string(),
                     file: self.file.to_string(),
-                    span: expr.span,
+                    span,
                 });
                 if facts.runtime_requires {
                     self.report_total_trap(
-                        expr.span,
+                        span,
                         format!(
                             "'{}' checks its `requires` clause at run time and panics when the call does not satisfy it",
                             rendered
@@ -17997,7 +17961,7 @@ impl Checker<'_> {
                     );
                 }
             }
-            _ => self.report_total_noncallee(expr.span, rendered),
+            _ => self.report_total_noncallee(span, rendered),
         }
     }
 
@@ -21151,40 +21115,50 @@ fn main() -> Int {
     }
 
     #[test]
-    fn equality_is_rejected_for_types_without_runtime_equality() {
-        let ok = r#"
-fn main() -> Int {
-    let a = 1 == 2;
-    let b = "x" != "y";
-    let c = 'a' == 'b';
-    let d = 1.5 == 2.5;
-    if a || b || c || d { 1 } else { 0 }
-}
-"#;
-        assert!(error_codes(ok).is_empty());
-        let bad = r#"
-struct Point { x: Int }
-
-fn same(a: Point, b: Point) -> Bool {
-    a == b
-}
-
-fn main() -> Int { 0 }
-"#;
-        assert_eq!(error_codes(bad), vec!["E1291".to_string()]);
-        let option = r#"
-fn main() -> Int {
-    let a: Option[Int] = Some(1);
-    if a == None { 1 } else { 0 }
-}
-"#;
-        assert!(error_codes(option).contains(&"E1291".to_string()));
+    fn equality_needs_eq_in_every_part() {
+        let accepted = [
+            "fn f() -> Bool { 1 == 2 || \"x\" != \"y\" || 'a' == 'b' || 1.5 == 2.5 }",
+            "struct P { x: Int, y: Float } fn f(a: P, b: P) -> Bool { a == b }",
+            "enum E { A(Int), B } fn f(a: Option[E], b: E) -> Bool { a == None || a == Some(b) }",
+            "fn f(a: ((), Int), b: ((), Int)) -> Bool { a != b && a <= b }",
+        ];
+        for source in accepted {
+            let codes = error_codes(&format!("{source} fn main() -> Int {{ 0 }}"));
+            assert!(codes.is_empty(), "{source}: {codes:?}");
+        }
+        let refused = [
+            (
+                "struct P { f: Fn(Int) -> Int } fn f(a: P, b: P) -> Bool { a == b }",
+                "E1291",
+            ),
+            (
+                "enum E { A(Fn(Int) -> Int), B } fn f(a: E, b: E) -> Bool { a != b }",
+                "E1291",
+            ),
+            (
+                "trait S { fn s(self: Self) -> Int; } fn f(a: dyn S, b: dyn S) -> Bool { a == b }",
+                "E1291",
+            ),
+            (
+                "struct P { x: Int } fn f(a: P, b: P) -> Bool { a < b }",
+                "E1355",
+            ),
+            (
+                "fn f(a: (Float, Int), b: (Float, Int)) -> Bool { a > b }",
+                "E1355",
+            ),
+            ("fn f[T](a: T, b: T) -> Bool { a >= b }", "E1355"),
+        ];
+        for (source, code) in refused {
+            let codes = error_codes(&format!("{source} fn main() -> Int {{ 0 }}"));
+            assert_eq!(codes, vec![code.to_string()], "{source}");
+        }
     }
 
     #[test]
     fn generic_equality_is_checked_per_instantiation() {
         let src = r#"
-struct Point { x: Int }
+struct Point { f: Fn(Int) -> Int }
 
 fn same[T](a: T, b: T) -> Bool {
     a == b
@@ -21194,10 +21168,12 @@ fn wrap[U](a: U, b: U) -> Bool {
     same(a, b)
 }
 
+fn id(x: Int) -> Int { x }
+
 fn main() -> Int {
     let ints = same(1, 1);
     let strings = wrap("a", "a");
-    let points = wrap(Point { x: 1 }, Point { x: 1 });
+    let points = wrap(Point { f: id }, Point { f: id });
     if ints || strings || points { 1 } else { 0 }
 }
 "#;
@@ -21206,7 +21182,7 @@ fn main() -> Int {
         assert_eq!(error_codes(src), vec!["E1291".to_string()]);
         let ok = src
             .replace(
-                "    let points = wrap(Point { x: 1 }, Point { x: 1 });\n",
+                "    let points = wrap(Point { f: id }, Point { f: id });\n",
                 "",
             )
             .replace(" || points", "");

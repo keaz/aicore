@@ -1,0 +1,127 @@
+module examples.core.core_traits;
+
+// The core traits: how a program compares, orders, hashes, shows and clones its
+// own types. `docs/reference/core-traits.md` lists the rules.
+import std.io;
+import std.map;
+import std.traits;
+import std.vec;
+
+// A struct or enum has `==` by itself when all its parts have it.
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+enum Shape {
+    Dot(Point),
+    Path(Vec[Point]),
+    Empty,
+}
+
+// The other traits need an `impl`, because the order of versions and their text
+// are decisions of the program.
+struct Version {
+    major: Int,
+    minor: Int,
+}
+
+impl Ord[Version] {
+    fn cmp(self: Version, other: Version) -> Ordering {
+        (self.major, self.minor).cmp((other.major, other.minor))
+    }
+}
+
+impl Display[Version] {
+    fn display(self: Version) -> String {
+        f"v{self.major}.{self.minor}"
+    }
+}
+
+impl Debug[Version] {
+    fn debug(self: Version) -> String {
+        f"Version({self.major}, {self.minor})"
+    }
+}
+
+// Two accounts with one id are the same account, so `Eq` and `Hash` read the
+// id only.
+struct Account {
+    id: Int,
+    note: String,
+}
+
+impl Eq[Account] {
+    fn eq(self: Account, other: Account) -> Bool {
+        self.id == other.id
+    }
+}
+
+impl Hash[Account] {
+    fn hash(self: Account) -> UInt64 {
+        self.id.hash()
+    }
+}
+
+// A map has one owner. The methods only read it, and `clone` builds a new one.
+struct Stock {
+    items: Map[String, Int],
+}
+
+impl Clone[Stock] {
+    fn clone(self: Stock) -> Stock {
+        let mut items: Map[String, Int] = map.new_map();
+        for entry in map.entries(self.items) {
+            items = map.insert(items, entry.key, entry.value);
+        };
+        Stock {items: items}
+    }
+}
+
+// A bound makes the operators and methods work in a generic function.
+fn sorted[T: Ord](items: Vec[T]) -> Vec[T] {
+    let mut out: Vec[T] = vec.new_vec();
+    for item in items {
+        let mut at = 0;
+        for other in out {
+            if other <= item {
+                at = at + 1;
+            } else {
+                ()
+            };
+        };
+        out = vec.insert(out, at, item);
+    };
+    out
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let start = Point {x: 0, y: 0};
+    let path = Shape::Path([start, Point {x: 3, y: 4}]);
+    let same_path = Shape::Path([Point {x: 0, y: 0}, Point {x: 3, y: 4}]);
+    println_str(f"paths: {path == same_path} {path == Shape::Dot(start)} {path != Shape::Empty}");
+
+    let old = Version {major: 1, minor: 9};
+    let new = Version {major: 1, minor: 10};
+    println_str(f"{old} is older than {new}: {old < new}");
+    println_str(sorted([new, old]).debug());
+    println_str(sorted([(2, "b"), (1, "z"), (2, "a")]).debug());
+
+    let mine = Account {id: 7, note: "mine"};
+    let yours = Account {id: 7, note: "yours"};
+    println_str(f"accounts: {mine == yours} {mine.hash() == yours.hash()} {vec.contains([mine], yours)}");
+
+    let stock = Stock {items: map.insert(map.new_map(), "apple", 3)};
+    let copy = stock.clone();
+    let more = Stock {items: map.insert(copy.items, "pear", 1)};
+    println_str(f"stock: {stock.items.debug()} {more.items.debug()} {stock == more}");
+
+    let texts: Vec[Option[String]] = [Some("line\n"), None];
+    println_str(texts.debug());
+    if path == same_path && old < new && mine == yours && stock != more {
+        println_int(42);
+    } else {
+        println_int(0);
+    };
+    0
+}

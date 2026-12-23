@@ -92,7 +92,7 @@ Recent core-language additions:
 - `E1300`, `E1301`, `E1304`, `E1313`, `E2102` (missing import): the machine-applicable fix inserts `import <module>;` after the last import. `E2102` gets it only when one module is the answer (a module that is not directly imported, or a function that exactly one module defines).
 - `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
-- `E1291`: `==`/`!=` on a type without equality (only integers, floats, `Bool`, `Char`, `String` support it), or a generic call that instantiates a compared type parameter with such a type.
+- `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292`: `Map`/`Set` key or `Map` value type the runtime cannot store (keys and values: `String`, `Bytes`, `Int`, `UInt64`, `Bool`).
 - `E1293`: polymorphic recursion: a generic function calls itself with a type argument that grows (`f[T]` -> `f[Option[T]]`).
 - `E1294`: recursive struct or enum (contains itself directly or through other types); not supported yet.
@@ -135,6 +135,9 @@ Recent core-language additions:
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
 - `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first.
 - `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
+- `E1355`: `<`, `<=`, `>` or `>=` on a type without `Ord` (see [Core Traits](reference/core-traits.md)). A struct or enum needs an `impl Ord`, a type parameter the bound `T: Ord`.
+- `E1356`: a core trait (`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone` of `std.traits`) is implemented for a type that is not a struct or enum of the program.
+- `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
@@ -307,6 +310,9 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
 | `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
+| `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
+| `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
+| `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
 | `E1372` | A `#[no_share]` function needs a second owner of a value. | Read the value before something keeps it, or build the second value; remove `#[no_share]` when a copy is fine. |

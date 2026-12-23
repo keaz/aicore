@@ -1247,39 +1247,15 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(super) fn gen_map_entries_call(
+    /// The runtime function that returns the entries of a map, sorted by key.
+    pub(super) fn map_entries_runtime_fn(
         &mut self,
-        _name: &str,
-        args: &[ir::Expr],
+        key_ty: &str,
+        value_ty: &str,
         span: crate::span::Span,
-        _expected_ty: Option<&LType>,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "entries expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let map_value = self.gen_expr(&args[0], fctx)?;
-        let (key_ty, value_ty) =
-            self.map_key_value_types(&map_value.ty, "entries", args[0].span)?;
-        let key_kind = self.map_key_kind(&key_ty, "entries", args[0].span)?;
-        let result_ty =
-            self.parse_type_repr(&format!("Vec[MapEntry[{}, {}]]", key_ty, value_ty), span)?;
-        let handle =
-            self.extract_named_handle_from_value(&map_value, "Map", "entries", args[0].span, fctx)?;
-        let out_items_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i8*", out_items_slot));
-        let out_count_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", out_count_slot));
-        let _err = self.new_temp();
-        let runtime_fn = match (key_kind, self.map_value_kind(&value_ty, "entries", span)?) {
+    ) -> Option<&'static str> {
+        let key_kind = self.map_key_kind(key_ty, "entries", span)?;
+        let runtime_fn = match (key_kind, self.map_value_kind(value_ty, "entries", span)?) {
             (1, 1) => "aic_rt_map_entries_string",
             (2, 1) => "aic_rt_map_entries_string_int_key",
             (3, 1) => "aic_rt_map_entries_string_bool_key",
@@ -1305,6 +1281,41 @@ impl<'a> Generator<'a> {
             }
             _ => {}
         }
+        Some(runtime_fn)
+    }
+
+    pub(super) fn gen_map_entries_call(
+        &mut self,
+        _name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        _expected_ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        if args.len() != 1 {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "entries expects one argument",
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let map_value = self.gen_expr(&args[0], fctx)?;
+        let (key_ty, value_ty) =
+            self.map_key_value_types(&map_value.ty, "entries", args[0].span)?;
+        let runtime_fn = self.map_entries_runtime_fn(&key_ty, &value_ty, span)?;
+        let result_ty =
+            self.parse_type_repr(&format!("Vec[MapEntry[{}, {}]]", key_ty, value_ty), span)?;
+        let handle =
+            self.extract_named_handle_from_value(&map_value, "Map", "entries", args[0].span, fctx)?;
+        let out_items_slot = self.new_temp();
+        fctx.lines
+            .push(format!("  {} = alloca i8*", out_items_slot));
+        let out_count_slot = self.new_temp();
+        fctx.lines
+            .push(format!("  {} = alloca i64", out_count_slot));
+        let _err = self.new_temp();
         fctx.lines.push(format!(
             "  {} = call i64 @{}(i64 {}, i8** {}, i64* {})",
             _err, runtime_fn, handle, out_items_slot, out_count_slot
@@ -2443,52 +2454,58 @@ impl<'a> Generator<'a> {
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
 
+    /// The index of the first item that equals the value, as an `i64`; -1 when
+    /// there is none.
+    fn gen_vec_search(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<String> {
+        let [vec, wanted] = args else {
+            let message = format!("{name} expects two arguments");
+            self.diagnostics
+                .push(Diagnostic::error("E5010", message, self.file, span));
+            return None;
+        };
+        let vec_value = self.gen_expr(vec, fctx)?;
+        let (elem_ty, elem_repr, _) = self.vec_element_info(&vec_value.ty, name, vec.span)?;
+        let needle = self.gen_expr_with_expected(wanted, Some(&elem_ty), fctx)?;
+        if needle.ty != elem_ty {
+            let found = render_type(&needle.ty);
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!("{name} value type mismatch: expected '{elem_repr}', found '{found}'"),
+                self.file,
+                wanted.span,
+            ));
+            return None;
+        }
+        let function = self.vec_index_fn(&vec_value.ty, &elem_ty);
+        let index = self.new_temp();
+        fctx.lines.push(format!(
+            "  {index} = call i64 @{function}({} {}, {})",
+            llvm_type(&vec_value.ty),
+            vec_value.repr?,
+            slot_operand(&needle, &elem_ty)
+        ));
+        Some(index)
+    }
+
     pub(super) fn gen_vec_contains_call(
         &mut self,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "contains expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let vec_value = self.gen_expr(&args[0], fctx)?;
-        let needle = self.gen_expr(&args[1], fctx)?;
-        let (elem_ty, elem_repr, elem_kind) =
-            self.vec_element_info(&vec_value.ty, "contains", args[0].span)?;
-        if needle.ty != elem_ty {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                format!(
-                    "contains value type mismatch: expected '{}', found '{}'",
-                    elem_repr,
-                    render_type(&needle.ty)
-                ),
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        }
-        let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let needle_ptr = self.value_to_i8_ptr(&needle, fctx);
-        let raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_contains(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i8* {})",
-            raw, ptr, len, cap, elem_kind, elem_size, needle_ptr
-        ));
-        let out = self.new_temp();
+        let index = self.gen_vec_search("contains", args, span, fctx)?;
+        let found = self.new_temp();
         fctx.lines
-            .push(format!("  {} = icmp ne i64 {}, 0", out, raw));
+            .push(format!("  {found} = icmp sge i64 {index}, 0"));
         Some(Value {
             ty: LType::Bool,
-            repr: Some(out),
+            repr: Some(found),
         })
     }
 
@@ -2498,64 +2515,16 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "index_of expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let vec_value = self.gen_expr(&args[0], fctx)?;
-        let needle = self.gen_expr(&args[1], fctx)?;
-        let (elem_ty, elem_repr, elem_kind) =
-            self.vec_element_info(&vec_value.ty, "index_of", args[0].span)?;
-        if needle.ty != elem_ty {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                format!(
-                    "index_of value type mismatch: expected '{}', found '{}'",
-                    elem_repr,
-                    render_type(&needle.ty)
-                ),
-                self.file,
-                args[1].span,
-            ));
-            return None;
-        }
+        let index = self.gen_vec_search("index_of", args, span, fctx)?;
         let option_ty = self.parse_type_repr("Option[Int]", span)?;
-        let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let needle_ptr = self.value_to_i8_ptr(&needle, fctx);
-        let out_index_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", out_index_slot));
-        fctx.lines
-            .push(format!("  store i64 0, i64* {}", out_index_slot));
         let found = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_index_of(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i8* {}, i64* {})",
-            found, ptr, len, cap, elem_kind, elem_size, needle_ptr, out_index_slot
-        ));
-        let has_value = self.new_temp();
         fctx.lines
-            .push(format!("  {} = icmp ne i64 {}, 0", has_value, found));
-        let out_index = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            out_index, out_index_slot
-        ));
-        self.wrap_option_with_condition(
-            &option_ty,
-            Value {
-                ty: LType::Int,
-                repr: Some(out_index),
-            },
-            &has_value,
-            span,
-            fctx,
-        )
+            .push(format!("  {found} = icmp sge i64 {index}, 0"));
+        let index = Value {
+            ty: LType::Int,
+            repr: Some(index),
+        };
+        self.wrap_option_with_condition(&option_ty, index, &found, span, fctx)
     }
 
     pub(super) fn gen_vec_reverse_call(

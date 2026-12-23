@@ -109,6 +109,7 @@ Current baseline snapshot (`schema_version: 1`) covers these modules:
 | `std.signal` |
 | `std.tls` |
 | `std.time` |
+| `std.traits` |
 | `std.url` |
 | `std.vec` |
 
@@ -188,6 +189,7 @@ Import the module, then call it by its last name segment (`fs.read_text`). The f
 ## Related docs
 
 - `docs/std-api/option-result.md`: Option/Result combinators, `?`, and why there is no `unwrap` yet
+- `docs/std-api/traits.md`: the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`
 - `docs/std-api/args.md`: `std.args` command-line flags, positionals and help text
 - `docs/std-api/testing.md`: `std.testing` assertions and their failure report
 - `docs/data-bytes.md`

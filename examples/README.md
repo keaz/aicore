@@ -6,6 +6,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 
 - `core/core_language_tour.aic` - broad syntax and type-system tour
 - `core/traits_and_dispatch_tour.aic` - traits, impls, and dispatch patterns
+- `core/core_traits.aic` - `==` on structs and enums, and `impl`s of `Ord`, `Display`, `Debug`, `Eq`, `Hash` and `Clone`; `core/core_traits_invalid.aic` shows the errors
 - `core/constant_memory.aic` - a long-running loop over strings, vectors, structs and closures in constant memory
 - `core/borrowed_parameters.aic` - functions that only read their parameters, called in a long loop, next to functions that take them
 - `core/borrowing_loops.aic` - loops, patterns, names and closures that only read a value, next to those that keep a part of it

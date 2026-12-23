@@ -1261,6 +1261,155 @@ void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_le
     }
 }
 
+/* `aic_hash_mix` in the generated code computes the same. */
+static uint64_t aic_rt_hash_mix(uint64_t hash, uint64_t value) {
+    uint64_t x = ((hash ^ value) + UINT64_C(0x9E3779B97F4A7C15)) * UINT64_C(0x9E3779B97F4A7C15);
+    x ^= x >> 32;
+    x *= UINT64_C(0xD6E8FEB86659FD93);
+    return x ^ (x >> 32);
+}
+
+/*
+ * The hash of a `String` (`std.traits`). It reads the bytes in little-endian
+ * order on every platform.
+ */
+int64_t aic_rt_string_hash(const char* ptr, int64_t len) {
+    size_t n = aic_rt_string_slice_valid(ptr, len) ? (size_t)len : 0;
+    uint64_t hash = aic_rt_hash_mix(UINT64_C(0x243F6A8885A308D3), (uint64_t)n);
+    for (size_t i = 0; i < n; i += 8) {
+        size_t rest = n - i < 8 ? n - i : 8;
+        uint64_t word = 0;
+        for (size_t k = 0; k < rest; ++k) {
+            word |= (uint64_t)(unsigned char)ptr[i + k] << (8 * k);
+        }
+        hash = aic_rt_hash_mix(hash, word);
+    }
+    return (int64_t)hash;
+}
+
+/*
+ * The text of `debug()`. It starts as zeros, the generated code adds the parts,
+ * and `aic_rt_text_finish` leaves it as a `String`.
+ */
+typedef struct {
+    char* data;
+    int64_t len;
+    int64_t cap;
+} AicRtText;
+
+void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
+    AicRtText* text = (AicRtText*)raw;
+    if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
+        return;
+    }
+    if (len >= INT64_MAX - text->len) {
+        aic_rt_string_runtime_panic("debug", "ALLOC_FAILURE", "output-allocation");
+        return;
+    }
+    int64_t needed = text->len + len + 1;
+    if (needed > text->cap) {
+        int64_t cap = text->cap < 32 ? 64 : text->cap;
+        while (cap < needed) {
+            cap = cap > INT64_MAX / 2 ? needed : cap * 2;
+        }
+        char* data = (char*)malloc((size_t)cap);
+        if (data == NULL) {
+            aic_rt_string_runtime_panic("debug", "ALLOC_FAILURE", "output-allocation");
+            return;
+        }
+        if (text->len > 0) {
+            memcpy(data, text->data, (size_t)text->len);
+        }
+        free(text->data);
+        text->data = data;
+        text->cap = cap;
+    }
+    memcpy(text->data + text->len, ptr, (size_t)len);
+    text->len += len;
+}
+
+static void aic_rt_text_add_owned(void* raw, char* ptr, int64_t len) {
+    aic_rt_text_add(raw, ptr, len);
+    free(ptr);
+}
+
+void aic_rt_text_add_int(void* raw, __int128 value, int64_t is_unsigned) {
+    char* ptr = NULL;
+    int64_t len = 0;
+    aic_rt_string_i128_to_string(value, is_unsigned, &ptr, &len);
+    aic_rt_text_add_owned(raw, ptr, len);
+}
+
+void aic_rt_text_add_float(void* raw, double value) {
+    char* ptr = NULL;
+    int64_t len = 0;
+    aic_rt_string_float_to_string(value, &ptr, &len);
+    aic_rt_text_add_owned(raw, ptr, len);
+}
+
+/*
+ * Adds the escape sequence of `c`, if a literal in `quote`s needs one for it.
+ * Bytes that are not text are `\xNN` in the literal of `Bytes`.
+ */
+static int aic_rt_text_add_escape(void* raw, unsigned char c, char quote, int is_bytes) {
+    char escape[8];
+    int len = 2;
+    escape[0] = '\\';
+    if (c == '\n') {
+        escape[1] = 'n';
+    } else if (c == '\t') {
+        escape[1] = 't';
+    } else if (c == '\r') {
+        escape[1] = 'r';
+    } else if (c == '\0') {
+        escape[1] = '0';
+    } else if (c == '\\' || c == (unsigned char)quote) {
+        escape[1] = (char)c;
+    } else if (c < 0x20 || c == 0x7F || (is_bytes && c >= 0x80)) {
+        len = snprintf(escape, sizeof(escape), is_bytes ? "\\x%02x" : "\\u{%x}", (unsigned)c);
+    } else {
+        return 0;
+    }
+    aic_rt_text_add(raw, escape, len);
+    return 1;
+}
+
+/* `"text"`, or `b"text"` for `Bytes`. */
+void aic_rt_text_add_quoted(void* raw, const char* ptr, int64_t len, int64_t is_bytes) {
+    aic_rt_text_add(raw, is_bytes ? "b\"" : "\"", is_bytes ? 2 : 1);
+    int64_t n = aic_rt_string_slice_valid(ptr, len) ? len : 0;
+    int64_t start = 0;
+    for (int64_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)ptr[i];
+        if (c >= 0x20 && c < 0x7F && c != '"' && c != '\\') {
+            continue;
+        }
+        aic_rt_text_add(raw, ptr + start, i - start);
+        start = aic_rt_text_add_escape(raw, c, '"', is_bytes != 0) ? i + 1 : i;
+    }
+    aic_rt_text_add(raw, ptr + start, n - start);
+    aic_rt_text_add(raw, "\"", 1);
+}
+
+void aic_rt_text_add_char(void* raw, int32_t code) {
+    aic_rt_text_add(raw, "'", 1);
+    if (code < 0 || code > 0x7F || !aic_rt_text_add_escape(raw, (unsigned char)code, '\'', 0)) {
+        char* ptr = NULL;
+        int64_t len = 0;
+        aic_rt_string_from_char(code, &ptr, &len);
+        aic_rt_text_add_owned(raw, ptr, len);
+    }
+    aic_rt_text_add(raw, "'", 1);
+}
+
+void aic_rt_text_finish(void* raw) {
+    AicRtText* text = (AicRtText*)raw;
+    if (text->data != NULL) {
+        text->data[text->len] = '\0';
+    }
+    text->cap = text->len;
+}
+
 int64_t aic_rt_char_is_digit(int value) {
     uint32_t cp = (uint32_t)value;
     return (cp >= (uint32_t)'0' && cp <= (uint32_t)'9') ? 1 : 0;

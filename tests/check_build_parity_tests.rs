@@ -683,9 +683,8 @@ fn unit_type_arguments_lower_without_void_values() {
 #[test]
 fn unit_values_keep_their_check_errors() {
     // `()` values build now, but what the checker rejected stays rejected:
-    // `()` has no equality and is not a `Map` value type.
+    // `()` is not a `Map` value type.
     let cases = [
-        ("fn main() -> Int {\n    let same = () == ();\n    0\n}\n", "E1291"),
         (
             "import std.map;\nfn main() -> Int {\n    let m: Map[String, ()] = map.new_map();\n    0\n}\n",
             "E1292",

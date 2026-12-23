@@ -13,12 +13,12 @@ fn assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effec
 fn fail(message: String) -> () effects { panic }
 ```
 
-`assert_eq` and `assert_ne` accept every type that supports `==`: the integer
-types, the float types, `Bool`, `Char` and `String`. Each has an
-`AssertValue` implementation that prints the value. Other types (structs,
-enums, `Option`, `Vec`) have no `==` (`E1291`); compare their fields, or test
-a `match` with `assert`. Passing such a type is a missing-impl error for
-`AssertValue`.
+`assert_eq` and `assert_ne` accept the integer types, the float types, `Bool`,
+`Char` and `String`. Each has an `AssertValue` implementation that prints the
+value. Another type (a struct, an enum, `Option`, `Vec`) is a missing-impl
+error for `AssertValue`. Compare such values with `assert(left == right)`, or
+show them in the message: `assert_msg(left == right, left.debug())` with
+`import std.traits;`.
 
 ## Failure report
 

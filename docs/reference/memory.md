@@ -165,6 +165,8 @@ None of this changes what a program computes. It can show in one place: a closur
 
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
+Comparing, formatting and hashing (`==`, `<`, `f"{x}"`, `x.debug()`, `x.hash()`) only borrow, and `x.clone()` makes a second owner of data. See [Core Traits](./core-traits.md#memory).
+
 A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
 
 [`examples/core/borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic) has functions of both kinds.
@@ -593,6 +595,7 @@ fn demo() -> Int {
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
 - `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active
 - `E1327`: move of such a value out of something that keeps it
+- `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1328`: a generic function that copies its argument is called with such a value
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body

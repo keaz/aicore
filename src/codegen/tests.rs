@@ -203,6 +203,26 @@ fn main() -> Int {
     assert!(output.llvm_ir.contains("define i64 @aic_main()"));
 }
 
+/// Most programs compare no struct, so its functions must not cost them
+/// compile time.
+#[test]
+fn core_functions_exist_only_when_used() {
+    let llvm = |body: &str| {
+        let src = format!("struct P {{ x: Int, name: String }}\n\nfn main() -> Int {{ {body} }}\n");
+        let (program, diagnostics) = parse(&src, "core_functions.aic");
+        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
+        let lowered = lower_runtime_asserts(&build(&program.expect("program")));
+        let output = emit_llvm(&lowered, "core_functions.aic").expect("llvm");
+        output.llvm_ir
+    };
+    let unused = llvm("let p = P { x: 1, name: \"a\" }; if p.name == \"a\" { p.x } else { 0 }");
+    for name in ["@aic_eq_", "@aic_cmp_", "@aic_hash_", "@aic_debug_"] {
+        assert!(!unused.contains(name), "{name} in\n{unused}");
+    }
+    let twice = llvm("let p = P { x: 1, name: \"a\" }; if p == p && !(p != p) { 1 } else { 0 }");
+    assert_eq!(twice.matches("define internal i1 @aic_eq_").count(), 1);
+}
+
 #[test]
 fn tail_return_fibonacci_emits_musttail() {
     let src = r#"
@@ -1859,12 +1879,6 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_contains(i8*, i64, i64, i64, i64, i8*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_vec_index_of(i8*, i64, i64, i64, i64, i8*, i64*)"));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)"));
     assert!(output.llvm_ir.contains(
         "declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)"
@@ -2343,9 +2357,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_remove_at("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_reserve("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_shrink_to_fit("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_contains("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_index_of("));
-    assert!(runtime_c_source().contains("static int aic_rt_vec_option_int_equal("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_reverse("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_slice("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_append("));

@@ -101,7 +101,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 - Strings:
   - `a + b` (and `s += t`) concatenates two `String` values; `+` with a String and another type is `E1230` (use interpolation)
   - `<`, `<=`, `>`, `>=` order strings byte-wise, which for UTF-8 is Unicode code point order (`"apple" < "banana"`, `"é" > "z"`); `string.compare(a, b)` returns the same order as a negative, zero or positive `Int`
-  - interpolation `f"{x}"` shows `String`, integer (every width, unsigned values in full), float, `Bool` and `Char` values; other types are `E1204` (showing user types needs the core `Display` trait, TRAIT-T5)
+  - interpolation `f"{x}"` shows `String`, integer (every width, unsigned values in full), float, `Bool` and `Char` values; a struct or enum needs `impl Display` from `std.traits`, and a type without it is `E1204` (see [Core Traits](./core-traits.md))
   - interpolation needs no import: an f-string builds and runs whether or not the file imports `std.string` or `std.vec`, in any position (`let`, annotated or not, a tail, an argument, a closure body)
   - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
 - Arithmetic:
@@ -118,8 +118,9 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - `& | ^` require two operands of the same integer type (any width) and produce that type; `Bool` and float operands are `E1230`. Shift operands are described in [Integer Arithmetic and Overflow](./integer-arithmetic.md).
   - `>>` is arithmetic right-shift, `>>>` is logical right-shift (`-16 >> 2` is `-4`, `-16 >>> 60` is `15`)
   - unary `~` requires an integer and produces the same type (`E1222` otherwise)
-- Comparison operators (`< <= > >=`) require two operands of the same integer, float, `Char` or `String` type and return `Bool` (`E1232` otherwise).
-- Equality operators (`== !=`) require two operands of the same type (`E1231`) and return `Bool`. They work on integers, floats, `Bool`, `Char` and `String`; other types (structs, enums, tuples, `Option`, `Vec`, `()`) have no equality yet (`E1291`): compare their fields instead.
+- Comparison operators (`< <= > >=`) require two operands of the same type (`E1232`) and return `Bool`. The type must be a float or have the core trait `Ord` (`E1355`).
+- Equality operators (`== !=`) require two operands of the same type (`E1231`) and return `Bool`. The type must have the core trait `Eq` (`E1291`). Structs, enums, tuples, `Option` and `Vec` have it when all their parts have it.
+- The operands of all six operators are only borrowed: `a == b` keeps both values usable, also when they have one owner. [Core Traits](./core-traits.md) lists which types have `Eq` and `Ord`.
 - Logical operators (`&& ||`) require `Bool` operands (`E1233`).
 - `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`).
   - A branch that fixes only part of its type (`if c { Err("bad") } else { Ok(1) }`, `None`, or the same in `match` arms) takes the rest from the other branches or from the expected type, in either order. This also holds for a branch or arm whose body is a block that ends in such a constructor (`Some(v) => { let y = v + 1; Ok(y) }`): the block's tail gets the type of the whole `if` or `match`.
@@ -209,12 +210,12 @@ fn main() -> Int {
 }
 ```
 
-Structs have no `==` yet; compare their fields:
+A struct has `==` when all its fields have it. A function value has none:
 
 ```aic error=E1291
-struct P { x: Int }
+struct Button { name: String, on_click: Fn(Int) -> Int }
 
-fn same(a: P, b: P) -> Bool {
+fn same(a: Button, b: Button) -> Bool {
     a == b
 }
 ```

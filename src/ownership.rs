@@ -275,6 +275,7 @@ pub fn check(
     let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
     analysis.solve_summaries();
     let (mut diagnostics, moves) = analysis.report();
+    diagnostics.extend(analysis.check_core_impls());
     // A call on a closed channel or lock is already an error of its own.
     diagnostics.retain(|found| {
         found.code != "E1277"
@@ -1327,6 +1328,89 @@ impl<'a> Analysis<'a> {
         last
     }
 
+    fn note_of_kept_param(&self, kept: KeptParam, last: KeptParam) -> (String, Span, String) {
+        let info = &self.functions[&kept.function];
+        let at = &self.kept_at[&kept];
+        let function = &info.func.name;
+        let param = &info.func.params[kept.index].name;
+        let label = match &at.how {
+            KeptHow::Returned => format!("'{function}' returns '{param}' here"),
+            KeptHow::Future => {
+                format!("'{function}' is an `async fn`: its future owns '{param}'")
+            }
+            KeptHow::Moved(MovedHow::Call(next)) => {
+                let is_next_last = next.param.is_none_or(|next| next == last);
+                let end = if next.param.is_some_and(|next| next.returned) {
+                    " and keeps the result, which contains it".to_string()
+                } else if is_next_last {
+                    ", which takes it over".to_string()
+                } else {
+                    let last = &self.functions[&last.function].func.name;
+                    format!(", and the last function of these calls, '{last}', takes it over")
+                };
+                format!("'{function}' passes '{param}' to '{}' here{end}", next.name)
+            }
+            KeptHow::Moved(MovedHow::Closure) => {
+                format!("'{function}' moves '{param}' into a closure here")
+            }
+            KeptHow::Moved(MovedHow::Loop) => {
+                format!("'{function}' uses '{param}' up in a `for` loop here")
+            }
+            KeptHow::Moved(MovedHow::List) => {
+                format!("'{function}' puts '{param}' into a list here")
+            }
+            KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..)) => {
+                format!("'{function}' keeps '{param}' here")
+            }
+        };
+        (info.file.clone(), at.span, label)
+    }
+
+    /// `E1357`: comparing, hashing, showing and cloning a value only borrow it, so
+    /// a method of a core trait must not take a value with one owner over.
+    fn check_core_impls(&self) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for ((core, _), method) in &self.checked.core_impls {
+            let Some(info) = self.functions.get(&method.symbol) else {
+                continue;
+            };
+            let summary = &self.summaries[&method.symbol];
+            let taken = info.func.params.iter().enumerate().find(|(index, param)| {
+                let holds = self.holds(&self.type_of_id(param.ty), &BTreeSet::new());
+                summary.takes_or_returns(*index) && holds == Holds::Yes
+            });
+            let Some((index, param)) = taken else {
+                continue;
+            };
+            let mut diagnostic = Diagnostic::error(
+                "E1357",
+                format!(
+                    "'{}' takes '{}' over, but a method of `{}` only borrows its operands",
+                    method.method,
+                    param.name,
+                    core.name()
+                ),
+                &info.file,
+                param.span,
+            )
+            .with_help(format!(
+                "values of type '{}' have one owner: read the fields of '{}' and let the caller keep the value",
+                self.type_of_id(param.ty),
+                param.name
+            ));
+            let kept = [false, true]
+                .iter()
+                .find_map(|returned| self.kept_param(&[method.symbol], index, *returned));
+            if let Some(kept) = kept {
+                let last = self.last_kept_param(kept);
+                let (file, span, label) = self.note_of_kept_param(kept, last);
+                Walker::note(Some(&mut diagnostic), &file, span, label);
+            }
+            diagnostics.push(diagnostic);
+        }
+        diagnostics
+    }
+
     fn join_summaries(&self, symbols: &[ir::SymbolId]) -> FnOwnership {
         self.summaries_read.borrow_mut().extend(symbols);
         let mut joined = FnOwnership::default();
@@ -1888,49 +1972,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             return Vec::new();
         };
         let last = self.analysis.last_kept_param(first);
-        let mut notes = vec![self.note_of_kept_param(first, last)];
+        let mut notes = vec![self.analysis.note_of_kept_param(first, last)];
         if last != first {
-            notes.push(self.note_of_kept_param(last, last));
+            notes.push(self.analysis.note_of_kept_param(last, last));
         }
         notes
-    }
-
-    fn note_of_kept_param(&self, kept: KeptParam, last: KeptParam) -> (String, Span, String) {
-        let info = &self.analysis.functions[&kept.function];
-        let at = &self.analysis.kept_at[&kept];
-        let function = &info.func.name;
-        let param = &info.func.params[kept.index].name;
-        let label = match &at.how {
-            KeptHow::Returned => format!("'{function}' returns '{param}' here"),
-            KeptHow::Future => {
-                format!("'{function}' is an `async fn`: its future owns '{param}'")
-            }
-            KeptHow::Moved(MovedHow::Call(next)) => {
-                let is_next_last = next.param.is_none_or(|next| next == last);
-                let end = if next.param.is_some_and(|next| next.returned) {
-                    " and keeps the result, which contains it".to_string()
-                } else if is_next_last {
-                    ", which takes it over".to_string()
-                } else {
-                    let last = &self.analysis.functions[&last.function].func.name;
-                    format!(", and the last function of these calls, '{last}', takes it over")
-                };
-                format!("'{function}' passes '{param}' to '{}' here{end}", next.name)
-            }
-            KeptHow::Moved(MovedHow::Closure) => {
-                format!("'{function}' moves '{param}' into a closure here")
-            }
-            KeptHow::Moved(MovedHow::Loop) => {
-                format!("'{function}' uses '{param}' up in a `for` loop here")
-            }
-            KeptHow::Moved(MovedHow::List) => {
-                format!("'{function}' puts '{param}' into a list here")
-            }
-            KeptHow::Moved(MovedHow::Value | MovedHow::OwnerGone(..)) => {
-                format!("'{function}' keeps '{param}' here")
-            }
-        };
-        (info.file.clone(), at.span, label)
     }
 
     /// Records where the function keeps a parameter.

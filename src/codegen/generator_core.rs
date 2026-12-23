@@ -92,6 +92,8 @@ impl<'a> Generator<'a> {
             builtin_call_arg_types: BTreeMap::new(),
             generic_fn_numeric_params: BTreeMap::new(),
             memory_glue_fns: BTreeMap::new(),
+            core_fns: BTreeMap::new(),
+            core_text_fns: BTreeMap::new(),
             vec_contents: BTreeMap::new(),
             null_checked_fns: BTreeSet::new(),
             memory_ops_globals: BTreeMap::new(),
@@ -267,8 +269,6 @@ impl<'a> Generator<'a> {
         );
         text.push_str("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_contains(i8*, i64, i64, i64, i64, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_index_of(i8*, i64, i64, i64, i64, i8*, i64*)\n");
         text.push_str("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str(
             "declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)\n",
@@ -4820,7 +4820,7 @@ impl<'a> Generator<'a> {
                 let lv = self.gen_expr_with_expected(lhs, numeric_expected, fctx)?;
                 let rhs_expected = if let Some(expected) = numeric_expected {
                     Some(expected)
-                } else if is_integral_type(&lv.ty) || is_float_type(&lv.ty) {
+                } else if is_integral_type(&lv.ty) || is_float_type(&lv.ty) || op.is_comparison() {
                     Some(&lv.ty)
                 } else {
                     None
@@ -5126,7 +5126,7 @@ impl<'a> Generator<'a> {
 
     /// `$display(x)`: the text of an integer, float, `Bool` or `Char` (the
     /// interpolation `f"{x}"` of a non-String value).
-    fn gen_display(
+    pub(super) fn gen_display(
         &mut self,
         args: &[ir::Expr],
         span: crate::span::Span,
@@ -5144,6 +5144,9 @@ impl<'a> Generator<'a> {
         let value = self.gen_expr(arg, fctx)?;
         if value.ty == LType::String {
             return Some(self.share_value(value, fctx));
+        }
+        if let Some(text) = self.gen_core_display(&value, fctx) {
+            return Some(text);
         }
         let repr = value
             .repr
@@ -5597,15 +5600,7 @@ impl<'a> Generator<'a> {
                         };
                         (cmp, "i32".to_string())
                     }
-                    _ => {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E5006",
-                            "comparison codegen type mismatch",
-                            self.file,
-                            span,
-                        ));
-                        return None;
-                    }
+                    _ => return self.gen_core_operator(op, &lhs, rhs, span, fctx),
                 };
                 let reg = self.new_temp();
                 let is_float_cmp = is_float_type(&lhs.ty) && is_float_type(&rhs.ty);
@@ -5985,8 +5980,8 @@ impl<'a> Generator<'a> {
         if name == crate::ast::FOR_DISCARD_ITEM_BUILTIN {
             return self.gen_for_discard_item_call(args, span, fctx);
         }
-        if name == crate::ast::DISPLAY_BUILTIN {
-            return self.gen_display(args, span, fctx);
+        if let Some(core) = crate::core_traits::CoreTrait::from_builtin(name) {
+            return self.gen_core_builtin(core, args, span, fctx);
         }
         if let Some(rest) = name.strip_prefix(crate::ast::CONVERT_BUILTIN_PREFIX) {
             let (mode, target) = rest.split_once(':').unwrap_or((rest, ""));

@@ -1,0 +1,603 @@
+//! The core traits (`crate::core_traits`) in the type checker: which types
+//! have them, and what the operators, the interpolation and the methods need.
+
+use super::*;
+use crate::core_traits::{built_in, BuiltIn, CoreImpl, CoreImpls, CoreTrait, MODULE};
+
+/// The intrinsics of `std.vec` that compare values of their type parameter `T`.
+const EQ_INTRINSICS: [&str; 2] = ["aic_vec_contains_intrinsic", "aic_vec_index_of_intrinsic"];
+
+/// What a use of a core trait runs or relies on.
+#[derive(Debug, Default)]
+pub(super) struct CoreNeeds {
+    /// The methods of the program that run.
+    methods: BTreeSet<String>,
+    /// The type parameters whose type decides.
+    params: BTreeSet<String>,
+}
+
+/// The core traits that a function needs for its type parameters.
+pub(super) type CoreParams = BTreeMap<String, BTreeSet<(CoreTrait, String)>>;
+
+/// The name of a type for the table of implementations: without module paths,
+/// and with one spelling for each number type.
+pub(crate) fn impl_type_key(ty: &str) -> String {
+    let ty = ty.trim();
+    match extract_generic_args(ty) {
+        Some(args) if parse_dyn_trait_name(ty).is_none() => {
+            let args: Vec<_> = args.iter().map(|arg| impl_type_key(arg)).collect();
+            let base = Checker::unqualified_name(base_type_name(ty));
+            format!("{base}[{}]", args.join(", "))
+        }
+        _ => match canonical_builtin_type_name(Checker::unqualified_name(ty)) {
+            "UInt" => "USize".to_string(),
+            name => name.to_string(),
+        },
+    }
+}
+
+impl Checker<'_> {
+    /// The core trait with this name, when `std.traits` declares it. A program
+    /// can have a trait `Eq` of its own.
+    pub(super) fn core_trait_of(&self, trait_name: &str) -> Option<CoreTrait> {
+        let name = Self::unqualified_name(trait_name);
+        let info = self.resolution.traits.get(name)?;
+        (info.module == MODULE).then(|| CoreTrait::from_name(name))?
+    }
+
+    pub(super) fn collect_core_impls(&self) -> CoreImpls {
+        let mut impls = CoreImpls::new();
+        for item in &self.program.items {
+            let ir::Item::Impl(def) = item else {
+                continue;
+            };
+            let core = self.core_trait_of(&def.trait_name);
+            let (Some(core), false, [target]) = (core, def.is_inherent, &def.trait_args[..]) else {
+                continue;
+            };
+            let suffix = format!("::{}", core.method());
+            let method = def.methods.iter().find(|it| it.name.ends_with(&suffix));
+            if let (Some(method), Some(target)) = (method, self.types.get(target)) {
+                let key = impl_type_key(&self.normalize_type(target));
+                impls.entry((core, key)).or_insert_with(|| CoreImpl {
+                    method: method.name.clone(),
+                    symbol: method.symbol,
+                });
+            }
+        }
+        impls
+    }
+
+    /// Why `ty` does not have the trait; `None` when it has it. A type parameter
+    /// needs the bound.
+    pub(super) fn core_trait_failure(&self, core: CoreTrait, ty: &str) -> Option<String> {
+        let mut needs = CoreNeeds::default();
+        let ty = self.normalize_type(ty);
+        self.core_gap(core, &ty, &mut needs, &mut BTreeSet::new())
+            .or_else(|| self.missing_bound(core, &needs))
+    }
+
+    /// How to give a type of the program the trait.
+    fn suggested_impl(&self, core: CoreTrait, ty: &str) -> String {
+        let import = if self.module_is_imported_in_current_scope(MODULE) {
+            String::new()
+        } else {
+            format!("`import {MODULE};` and ")
+        };
+        let body = core.signature(ty);
+        format!(
+            "add {import}`impl {}[{ty}] {{ {body} {{ .. }} }}`",
+            core.name()
+        )
+    }
+
+    fn missing_bound(&self, core: CoreTrait, needs: &CoreNeeds) -> Option<String> {
+        let has_bound = |param: &&String| {
+            let bounds = self.type_param_bounds_in_scope.get(*param);
+            bounds
+                .into_iter()
+                .flatten()
+                .any(|bound| self.core_trait_of(bound) == Some(core))
+        };
+        let param = needs.params.iter().find(|param| !has_bound(param))?;
+        Some(format!(
+            "the type parameter '{param}' needs the bound `{param}: {}`",
+            core.name()
+        ))
+    }
+
+    /// Like [`core_trait_failure`](Self::core_trait_failure), but type
+    /// parameters are only collected.
+    fn core_gap(
+        &self,
+        core: CoreTrait,
+        ty: &str,
+        needs: &mut CoreNeeds,
+        visited: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        if matches!(ty, "<?>" | NEVER_TYPE) || !visited.insert(ty.to_string()) {
+            return None;
+        }
+        if self.type_params_in_scope.contains(ty) {
+            needs.params.insert(ty.to_string());
+            return None;
+        }
+        if let Some(found) = self.core_impls.get(&(core, impl_type_key(ty))) {
+            needs.methods.insert(found.method.clone());
+            return None;
+        }
+        let name = core.name();
+        let base = Self::unqualified_name(base_type_name(ty));
+        let args = extract_generic_args(ty).unwrap_or_default();
+        let structure = self.core_struct(ty);
+        let choice = self.core_enum(ty);
+        let module = (structure.map(|info| &info.module)).or(choice.map(|info| &info.module));
+        let is_of_program = module.is_some_and(|module| !is_std_module_name(module));
+        let rule = built_in(core, if args.is_empty() { ty } else { base });
+        match rule.filter(|_| !is_of_program) {
+            Some(BuiltIn::Yes) => return None,
+            Some(BuiltIn::ByParts) => {
+                return args
+                    .iter()
+                    .find_map(|arg| self.core_gap(core, arg, needs, visited));
+            }
+            Some(BuiltIn::No) => {
+                let why = match core {
+                    CoreTrait::Ord if parse_float_kind(ty).is_some() => {
+                        ", because NaN has no place in an order"
+                    }
+                    CoreTrait::Hash if parse_float_kind(ty).is_some() => {
+                        ", because NaN is not equal to itself"
+                    }
+                    CoreTrait::Display
+                        if self.core_trait_failure(CoreTrait::Debug, ty).is_none() =>
+                    {
+                        "; the method `debug` of the trait `Debug` returns a text"
+                    }
+                    _ => "",
+                };
+                return Some(format!("'{ty}' has no `{name}`{why}"));
+            }
+            None => {}
+        }
+        if core != CoreTrait::Eq {
+            return Some(if is_of_program {
+                format!("'{ty}' has no `{name}`: {}", self.suggested_impl(core, ty))
+            } else {
+                format!("'{ty}' has no `{name}`")
+            });
+        }
+        let parts: Vec<(String, String)> = match (structure, choice) {
+            (Some(info), _) => {
+                // The number of a resource says nothing about its content.
+                if !is_of_program && info.fields.contains_key("handle") {
+                    return Some(format!("'{ty}' has no `{name}`"));
+                }
+                let fields = info.fields.iter();
+                let fields = fields.map(|(field, ty)| (format!("field '{base}.{field}'"), *ty));
+                self.applied_parts(ty, &info.generics, fields)
+            }
+            (None, Some(info)) => {
+                let variants = info.variants.iter();
+                let payloads = variants.filter_map(|(variant, payload)| {
+                    Some((format!("variant '{base}::{variant}'"), (*payload)?))
+                });
+                self.applied_parts(ty, &info.generics, payloads)
+            }
+            (None, None) => return Some(format!("'{ty}' has no `{name}`")),
+        };
+        parts.into_iter().find_map(|(part, part_ty)| {
+            let reason = self.core_gap(core, &part_ty, needs, visited)?;
+            Some(format!("{part}: {reason}"))
+        })
+    }
+
+    /// The parts of `ty` with its type arguments in place of the parameters.
+    fn applied_parts(
+        &self,
+        ty: &str,
+        generics: &[String],
+        parts: impl Iterator<Item = (String, ir::TypeId)>,
+    ) -> Vec<(String, String)> {
+        let bindings = bindings_from_applied_type(ty, generics).unwrap_or_default();
+        let generics = generics.iter().cloned().collect();
+        parts
+            .filter_map(|(part, ty)| Some((part, self.types.get(&ty)?)))
+            .map(|(part, ty)| {
+                let ty = substitute_type_vars(ty, &bindings, &generics);
+                (part, self.normalize_type(&ty))
+            })
+            .collect()
+    }
+
+    /// The declaration of a struct, also when the current module cannot name it.
+    fn core_struct(&self, ty: &str) -> Option<&StructInfo> {
+        let short = Self::unqualified_name(base_type_name(ty));
+        self.find_struct(ty)
+            .or_else(|| self.resolution.structs.get(short))
+    }
+
+    fn core_enum(&self, ty: &str) -> Option<&EnumInfo> {
+        let short = Self::unqualified_name(base_type_name(ty));
+        self.find_enum(ty)
+            .or_else(|| self.resolution.enums.get(short))
+    }
+
+    /// Checks that the values of `ty` have the trait, for code that uses it at
+    /// `span`, and returns the reason when they do not. `==` works for a type
+    /// parameter without a bound: `check_generic_core_bindings` checks the types
+    /// that take its place.
+    pub(super) fn use_core_trait(
+        &mut self,
+        core: CoreTrait,
+        ty: &str,
+        contract_mode: bool,
+        span: crate::span::Span,
+    ) -> Option<String> {
+        let mut needs = CoreNeeds::default();
+        let ty = self.normalize_type(ty);
+        let gap = self.core_gap(core, &ty, &mut needs, &mut BTreeSet::new());
+        let gap = match core {
+            CoreTrait::Eq => gap,
+            _ => gap.or_else(|| self.missing_bound(core, &needs)),
+        };
+        if gap.is_some() {
+            return gap;
+        }
+        if let Some(function) = self.current_function.clone() {
+            let params = needs.params.into_iter().map(|param| (core, param));
+            if params.len() > 0 {
+                (self.core_params.entry(function).or_default()).extend(params);
+            }
+        }
+        if !contract_mode {
+            for method in &needs.methods {
+                let module = self.core_method_module(method);
+                let key = self.resolved_function_key(method, module.as_deref());
+                self.record_call_edge(&key, span);
+                if self.total_active() {
+                    self.check_total_core_method(method, span);
+                }
+            }
+        }
+        None
+    }
+
+    fn core_method_module(&self, method: &str) -> Option<String> {
+        let symbol = self.functions.get(method)?.symbol?;
+        self.function_module_by_symbol.get(&symbol).cloned()
+    }
+
+    fn check_total_core_method(&mut self, method: &str, span: crate::span::Span) {
+        if let Some(sig) = self.functions.get(method).cloned() {
+            self.check_total_target(&sig, method, span);
+        }
+    }
+
+    /// `x.cmp(y)` where the type of `x` has the trait without a method of its
+    /// own, or is a type parameter with the bound.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_core_method_call(
+        &mut self,
+        base: &ir::Expr,
+        field: &str,
+        args: &[ir::Expr],
+        receiver_ty: &str,
+        call_expr: &ir::Expr,
+        locals: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) -> Option<String> {
+        let core = CoreTrait::from_method(field)?;
+        if self.core_trait_of(core.name()) != Some(core)
+            || !self.module_is_imported_in_current_scope(MODULE)
+            || contains_unresolved_type(receiver_ty)
+            || self.type_params_in_scope.contains(receiver_ty)
+            || self.core_trait_failure(core, receiver_ty).is_some()
+        {
+            return None;
+        }
+        let params = match core {
+            CoreTrait::Eq | CoreTrait::Ord => 1,
+            _ => 0,
+        };
+        let shown = format!("{}::{field}", core.name());
+        if args.len() != params {
+            self.diagnostics.push(Diagnostic::error(
+                "E1213",
+                format!("method '{shown}' expects {params} args, got {}", args.len()),
+                self.file,
+                call_expr.span,
+            ));
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let found = self.check_expr_with_expected(
+                arg,
+                locals,
+                allowed_effects,
+                ctx,
+                contract_mode,
+                Some(receiver_ty),
+            );
+            if index < params && !self.argument_type_compatible(receiver_ty, &found, arg) {
+                let message = format!(
+                    "argument {} to '{shown}' expected '{receiver_ty}', found '{found}'",
+                    index + 1
+                );
+                let diagnostic = Diagnostic::error("E1214", message, self.file, arg.span);
+                self.push_type_mismatch(receiver_ty, &found, diagnostic);
+            }
+        }
+        let _ = self.use_core_trait(core, receiver_ty, contract_mode, call_expr.span);
+        self.accept_total_call(call_expr.node);
+        self.rewrite_core_call(core, base, args, call_expr);
+        Some(match core {
+            CoreTrait::Eq => "Bool".to_string(),
+            CoreTrait::Ord => "Ordering".to_string(),
+            CoreTrait::Hash => "UInt64".to_string(),
+            CoreTrait::Display | CoreTrait::Debug => "String".to_string(),
+            CoreTrait::Clone => receiver_ty.to_string(),
+        })
+    }
+
+    /// Makes the call one of a builtin, which only reads its arguments. The code
+    /// generator chooses the function when it knows the type.
+    pub(super) fn rewrite_core_call(
+        &mut self,
+        core: CoreTrait,
+        base: &ir::Expr,
+        args: &[ir::Expr],
+        call_expr: &ir::Expr,
+    ) {
+        let args = std::iter::once(base).chain(args).cloned().collect();
+        let call = self.core_builtin_call(core, args, call_expr.node, call_expr.span);
+        self.expr_rewrites.insert(call_expr.node, call);
+    }
+
+    /// Puts the text of an interpolated value in its place. The value can have a
+    /// rewrite of its own, such as `v.len()`.
+    pub(super) fn show_as_text(&mut self, value: &ir::Expr) {
+        let shown = self.expr_rewrites.remove(&value.node);
+        let args = vec![shown.unwrap_or_else(|| value.clone())];
+        let node = self.synthetic_node();
+        let call = self.core_builtin_call(CoreTrait::Display, args, node, value.span);
+        self.expr_rewrites.insert(value.node, call);
+    }
+
+    fn core_builtin_call(
+        &mut self,
+        core: CoreTrait,
+        args: Vec<ir::Expr>,
+        node: ir::NodeId,
+        span: crate::span::Span,
+    ) -> ir::Expr {
+        let callee = ir::ExprKind::Var(core.builtin().to_string());
+        ir::Expr {
+            node,
+            kind: ir::ExprKind::Call {
+                callee: Box::new(self.synthetic_expr(callee, span)),
+                args,
+                arg_names: Vec::new(),
+                symbol: None,
+                type_args: Vec::new(),
+            },
+            span,
+        }
+    }
+
+    /// Completes the error for an unknown method that is one of a core trait: the
+    /// type has no such trait, or the module is not imported.
+    pub(super) fn core_method_help(
+        &self,
+        core: CoreTrait,
+        receiver_ty: &str,
+        error: &Diagnostic,
+    ) -> Option<Diagnostic> {
+        let reason = self.core_trait_failure(core, receiver_ty);
+        let is_imported = self.module_is_imported_in_current_scope(MODULE);
+        match reason {
+            Some(reason) => Some(error.clone().with_help(reason)),
+            None if !is_imported => {
+                let error = error.clone().with_help(format!(
+                    "`{}` is the method of the core trait `{}`",
+                    core.method(),
+                    core.name()
+                ));
+                Some(self.with_import_fix(error, MODULE))
+            }
+            _ => None,
+        }
+    }
+
+    /// The operands of a comparison have one type. It must have the trait.
+    pub(super) fn check_core_operands(
+        &mut self,
+        core: CoreTrait,
+        lhs: &str,
+        rhs: &str,
+        contract_mode: bool,
+        span: crate::span::Span,
+    ) {
+        let ty = self.merge_compatible_types(lhs, rhs);
+        let Some(reason) = self.use_core_trait(core, &ty, contract_mode, span) else {
+            return;
+        };
+        let (code, operators) = match core {
+            CoreTrait::Eq => ("E1291", "`==`/`!=` is"),
+            _ => ("E1355", "`<`, `<=`, `>` and `>=` are"),
+        };
+        let message = format!("{operators} not supported for values of type '{ty}'");
+        self.diagnostics
+            .push(Diagnostic::error(code, message, self.file, span).with_help(reason));
+    }
+
+    /// Gives an operand such as `None` or `[]` the type of the other operand, for
+    /// code generation.
+    pub(super) fn record_operand_hints(&mut self, operands: [(&ir::Expr, &String); 2]) {
+        let [(lhs, lhs_ty), (rhs, rhs_ty)] = operands;
+        if !contains_unresolved_type(lhs_ty) && !contains_unresolved_type(rhs_ty) {
+            return;
+        }
+        if !self.types_compatible(lhs_ty, rhs_ty) {
+            return;
+        }
+        let ty = self.normalize_type(&self.merge_compatible_types(lhs_ty, rhs_ty));
+        if contains_unresolved_type(&ty) {
+            return;
+        }
+        for operand in [lhs, rhs] {
+            self.expr_type_hints.insert(operand.node, ty.clone());
+        }
+    }
+
+    pub(super) fn core_bound_failure(&self, bound: &str, ty: &str) -> Option<String> {
+        self.core_trait_failure(self.core_trait_of(bound)?, ty)
+    }
+
+    /// `==` works on a type parameter without a bound, so the types that take
+    /// its place must have `Eq` (`E1291`). In a total function, the methods that
+    /// run for them must be total. The requirement goes through generic callers.
+    pub(super) fn check_generic_core_bindings(&mut self) {
+        let mut required = std::mem::take(&mut self.core_params);
+        for site in &self.generic_call_sites {
+            let name = site.callee.rsplit(['.', ':']).next().unwrap_or_default();
+            if EQ_INTRINSICS.contains(&name) {
+                let params = required.entry(site.callee.clone()).or_default();
+                params.insert((CoreTrait::Eq, "T".to_string()));
+            }
+        }
+        if required.is_empty() {
+            return;
+        }
+        let sites = std::mem::take(&mut self.generic_call_sites);
+        let scope = std::mem::take(&mut self.type_params_in_scope);
+        loop {
+            let mut found = Vec::new();
+            for site in &sites {
+                let (Some(caller), Some(params)) = (&site.caller, required.get(&site.callee))
+                else {
+                    continue;
+                };
+                self.type_params_in_scope = site.caller_type_params.clone();
+                for (core, param) in params {
+                    let mut needs = CoreNeeds::default();
+                    if let Some(bound) = site.bindings.get(param) {
+                        self.core_gap(*core, bound, &mut needs, &mut BTreeSet::new());
+                    }
+                    let new = needs.params.into_iter().map(|param| (*core, param));
+                    let known = required.get(caller);
+                    let new = new.filter(|it| known.is_none_or(|known| !known.contains(it)));
+                    found.extend(new.map(|it| (caller.clone(), it)));
+                }
+            }
+            if found.is_empty() {
+                break;
+            }
+            for (caller, param) in found {
+                required.entry(caller).or_default().insert(param);
+            }
+        }
+        for site in &sites {
+            self.type_params_in_scope = site.caller_type_params.clone();
+            for (core, param) in required.get(&site.callee).into_iter().flatten() {
+                if let Some(bound) = site.bindings.get(param) {
+                    self.check_core_binding(site, *core, param, bound);
+                }
+            }
+        }
+        self.type_params_in_scope = scope;
+        self.generic_call_sites = sites;
+        self.core_params = required;
+    }
+
+    fn check_core_binding(
+        &mut self,
+        site: &GenericCallSite,
+        core: CoreTrait,
+        param: &str,
+        bound: &str,
+    ) {
+        let mut needs = CoreNeeds::default();
+        let gap = self.core_gap(core, bound, &mut needs, &mut BTreeSet::new());
+        let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
+        let sig = self.fn_sig_for_key(&site.callee);
+        let bounds = sig.and_then(|sig| sig.generic_bounds.get(param));
+        // A missing trait of a bound is `E1258`.
+        let has_bound = (bounds.into_iter().flatten()).any(|it| self.core_trait_of(it).is_some());
+        let is_total = |sig: Option<&FnSig>| {
+            let facts = sig.and_then(|sig| self.total_fns.get(&sig.symbol?));
+            facts.is_some_and(|facts| facts.is_total)
+        };
+        let diagnostic = match gap {
+            Some(reason) if !has_bound => Diagnostic::error(
+                "E1291",
+                format!(
+                    "`==`/`!=` is not supported for values of type '{bound}', which '{callee}' needs for type parameter '{param}'"
+                ),
+                &site.file,
+                site.span,
+            )
+            .with_help(reason),
+            None if is_total(sig) => {
+                let mut methods = needs.methods.iter();
+                let partial = methods.find(|method| !is_total(self.functions.get(*method)));
+                let Some(method) = partial else {
+                    return;
+                };
+                Diagnostic::error(
+                    "E2013",
+                    format!(
+                        "total function '{callee}' calls '{method}' for '{param}' = '{bound}', and '{method}' is not `total`"
+                    ),
+                    &site.file,
+                    site.span,
+                )
+                .with_help(format!(
+                    "mark '{method}' `total` if it always returns, or call '{callee}' with another type"
+                ))
+            }
+            _ => return,
+        };
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// `E1356`: an `impl` of a core trait is for a struct or enum of the program.
+    /// The built-in rules stand for all other types.
+    pub(super) fn check_core_impl_target(&mut self, def: &ir::ImplDef) {
+        let Some(core) = self.core_trait_of(&def.trait_name) else {
+            return;
+        };
+        let target = def.trait_args.first().and_then(|ty| self.types.get(ty));
+        let Some(target) = target.map(|ty| self.normalize_type(ty)) else {
+            return;
+        };
+        let module = (self.core_struct(&target).map(|info| &info.module))
+            .or_else(|| self.core_enum(&target).map(|info| &info.module));
+        let has_reference = contains_reference_type(&target);
+        let what = match module {
+            _ if has_reference => "a type with a reference in it",
+            Some(module) if !is_std_module_name(module) || self.module_matches_current(module) => {
+                return;
+            }
+            Some(_) => "a type of the standard library",
+            None => "not a struct or enum",
+        };
+        let name = core.name();
+        // Without the `impl` in question.
+        let key = (core, impl_type_key(&target));
+        let own = self.core_impls.remove(&key);
+        let built_in = self.core_trait_failure(core, &target).is_none();
+        self.core_impls.extend(own.map(|own| (key, own)));
+        let help = if built_in {
+            format!("'{target}' has `{name}` already")
+        } else {
+            format!(
+                "put the value into a struct of the program, `struct Wrapper {{ value: .. }}`, and implement `{name}` for the struct"
+            )
+        };
+        let message = format!("`{name}` cannot be implemented for '{target}', which is {what}");
+        self.diagnostics
+            .push(Diagnostic::error("E1356", message, self.file, def.span).with_help(help));
+    }
+}

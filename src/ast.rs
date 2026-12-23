@@ -1069,6 +1069,16 @@ pub enum BinOp {
     Or,
 }
 
+impl BinOp {
+    /// `==`, `!=`, `<`, `<=`, `>` and `>=`.
+    pub fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnaryOp {
     Neg,

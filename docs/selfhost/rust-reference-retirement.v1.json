@@ -94,9 +94,11 @@
       "class": "rust-reference-compiler-core",
       "description": "Rust parser, resolver, diagnostics, typing, IR, formatting, and core semantic compiler behavior still available as the reference implementation.",
       "patterns": [
+        "src/alias_scope.rs",
         "src/ast.rs",
         "src/const_eval.rs",
         "src/contracts.rs",
+        "src/core_traits.rs",
         "src/diagnostic_codes.rs",
         "src/diagnostic_reasoning.rs",
         "src/diagnostics.rs",
@@ -122,6 +124,7 @@
         "src/template_lowering.rs",
         "src/totality.rs",
         "src/typecheck.rs",
+        "src/typecheck/core_traits.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

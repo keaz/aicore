@@ -16,9 +16,8 @@
 /// quotes and characters in single quotes, with `\`, `"`, `'`, newline,
 /// carriage return and tab escaped, so every field stays on one line.
 ///
-/// `assert_eq` and `assert_ne` take any type that supports `==`: the integer
-/// and float types, `Bool`, `Char` and `String`. Compare other values field by
-/// field, or test a `match` with `assert`.
+/// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char`
+/// and `String`. Compare other values with `assert(left == right)`.
 ///
 /// ## Example
 /// ```aic
@@ -34,8 +33,7 @@ module std.testing;
 import std.io;
 import std.string;
 
-/// Values an assertion can print. Every type that supports `==` has an
-/// implementation here.
+/// Values an assertion can print: numbers, `Bool`, `Char` and `String`.
 trait AssertValue[T] {
     /// The value as an assertion report shows it.
     fn assert_text(self: T) -> String;

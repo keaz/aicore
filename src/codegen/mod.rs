@@ -41,6 +41,7 @@ mod generator_net_tls_buffer;
 mod generator_path_proc;
 mod generator_place;
 mod generator_string_math;
+mod generator_traits;
 
 #[cfg(test)]
 mod tests;
@@ -3956,6 +3957,10 @@ struct Generator<'a> {
     generic_fn_numeric_params: BTreeMap<ir::SymbolId, Vec<Option<LType>>>,
     /// Retain, release and deep-copy functions, by kind and type.
     memory_glue_fns: BTreeMap<(generator_memory::GlueKind, String), String>,
+    /// The functions of the core traits, by type (`generator_traits`).
+    core_fns: BTreeMap<(crate::core_traits::CoreTrait, String), String>,
+    /// The functions that return the text of `debug()`, by type.
+    core_text_fns: BTreeMap<String, String>,
     /// What the elements of a `Vec` type contain, by the module that names it.
     vec_contents: BTreeMap<(generator_memory::Content, Option<String>, String), bool>,
     /// The null-checked functions around the runtime's reference counting that

@@ -269,7 +269,7 @@ pub fn eval_expr(
             eval_unary(*op, value, expected, expr.span)?
         }
         ir::ExprKind::Binary { op, lhs, rhs } => {
-            let operand_expected = if is_comparison(*op) { None } else { expected };
+            let operand_expected = if op.is_comparison() { None } else { expected };
             let Some(lhs) = eval_expr(lhs, operand_expected, lookup)? else {
                 return Ok(None);
             };
@@ -541,7 +541,7 @@ fn eval_binary(
     };
     let err = |kind| ConstEvalError { kind, span };
 
-    if is_comparison(op) {
+    if op.is_comparison() {
         let ordering = match (&lhs, &rhs) {
             (ConstValue::Int { value: a, .. }, ConstValue::Int { value: b, .. }) => {
                 a.partial_cmp(b)
@@ -551,9 +551,7 @@ fn eval_binary(
             (ConstValue::String(a), ConstValue::String(b)) => {
                 a.as_bytes().partial_cmp(b.as_bytes())
             }
-            (ConstValue::Bool(a), ConstValue::Bool(b)) if matches!(op, BinOp::Eq | BinOp::Ne) => {
-                a.partial_cmp(b)
-            }
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => a.partial_cmp(b),
             _ => return Err(unsupported(&lhs, &rhs)),
         };
         let result = match ordering {
@@ -672,13 +670,6 @@ fn eval_binary(
         }
         _ => unreachable!("comparisons handled above"),
     }
-}
-
-fn is_comparison(op: BinOp) -> bool {
-    matches!(
-        op,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-    )
 }
 
 fn literal_suffix_kind(kind: ir::IntLiteralKind) -> IntKind {
@@ -951,6 +942,15 @@ mod tests {
                 lhs: "String",
                 rhs: "String"
             })
+        );
+    }
+
+    #[test]
+    fn false_comes_before_true() {
+        let b = |v| expr(ExprKind::Bool(v));
+        assert_eq!(
+            eval(&bin(BinOp::Lt, b(false), b(true)), None),
+            Ok(ConstValue::Bool(true))
         );
     }
 

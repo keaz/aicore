@@ -781,9 +781,8 @@ fn main() -> Bool {
     let out = check(&ir, &res, "unit.aic");
     assert!(
         out.diagnostics.iter().any(|d| d.code == "E1232"
-            && d.message.contains(
-                "comparison operators require matching integer, float, Char or String operands"
-            )),
+            && d.message
+                .contains("must have the same type, found 'String' and 'Int'")),
         "diags={:#?}",
         out.diagnostics
     );

@@ -67,6 +67,10 @@ pub struct Program {
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]
     pub ownership: crate::ownership::Ownership,
+    /// The methods of the program that implement core traits. Filled after type
+    /// checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub core_impls: crate::core_traits::CoreImpls,
 }
 
 pub fn migrate_json_to_current(input: &str) -> anyhow::Result<Program> {

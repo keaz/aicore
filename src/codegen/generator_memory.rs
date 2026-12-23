@@ -54,7 +54,8 @@ use crate::ownership::{category_of_name, MovedParts, ValueCategory};
 /// The parameter that points to the caller's value in a `&mut self` method.
 const BY_REF_RECEIVER: &str = "%arg0";
 
-const ELEM_OPS_TYPE: &str = "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)* }";
+pub(super) const ELEM_OPS_TYPE: &str =
+    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)* }";
 const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
 const FN_VALUE_ENV_INDEX: usize = 1;
@@ -460,7 +461,11 @@ impl<'a> Generator<'a> {
         ty
     }
 
-    fn vec_element_type(&mut self, vec_repr: &str, span: crate::span::Span) -> Option<LType> {
+    pub(super) fn vec_element_type(
+        &mut self,
+        vec_repr: &str,
+        span: crate::span::Span,
+    ) -> Option<LType> {
         let elem = extract_generic_args(vec_repr)?.first()?.clone();
         self.parse_type_repr(&elem, span)
     }
@@ -1023,7 +1028,7 @@ impl<'a> Generator<'a> {
 
     /// Branches to `variant_<tag>` for the listed variants and to `done` for
     /// the others: only the payload slot of the active variant is initialized.
-    fn push_tag_switch(
+    pub(super) fn push_tag_switch(
         &mut self,
         llvm_ty: &str,
         shared: &[(usize, LType)],
@@ -1500,10 +1505,22 @@ impl<'a> Generator<'a> {
     }
 
     fn push_vec_clone(&mut self, repr: &str, llvm_ty: &str, lines: &mut Vec<String>) -> String {
+        self.push_vec_clone_with(repr, llvm_ty, None, lines)
+    }
+
+    /// Clones the items with `ops` instead of making a deep copy of them.
+    pub(super) fn push_vec_clone_with(
+        &mut self,
+        repr: &str,
+        llvm_ty: &str,
+        ops: Option<String>,
+        lines: &mut Vec<String>,
+    ) -> String {
         self.declare_runtime(
             "declare void @aic_rt_vec_clone(i8*, i64, i64, i8*, i8**, i64*, i64*)",
         );
-        let (size, ops) = self.vec_elem_size_and_ops(repr);
+        let (size, deep_ops) = self.vec_elem_size_and_ops(repr);
+        let ops = ops.unwrap_or(deep_ops);
         lines.extend(
             [
                 "  %ptr_slot = alloca i8*".to_string(),

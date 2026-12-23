@@ -1,0 +1,175 @@
+/// The `std.traits` module declares the core traits of the language.
+///
+/// The operators `==`, `!=`, `<`, `<=`, `>` and `>=` and the interpolation
+/// `f"{x}"` use them. The compiler implements them for the types of the
+/// language and for the collections of `std`. A struct or enum has `Eq` when all
+/// its parts have it, and the other traits when the program implements them.
+/// The page `docs/reference/core-traits.md` lists every rule.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.traits;
+///
+/// struct Version { major: Int, minor: Int }
+///
+/// impl Ord[Version] {
+///     fn cmp(self: Version, other: Version) -> Ordering {
+///         (self.major, self.minor).cmp((other.major, other.minor))
+///     }
+/// }
+///
+/// impl Display[Version] {
+///     fn display(self: Version) -> String { f"v{self.major}.{self.minor}" }
+/// }
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     let old = Version { major: 1, minor: 9 };
+///     let new = Version { major: 1, minor: 10 };
+///     if old < new && old != new {
+///         println_str(f"{old} is older than {new}");
+///     }
+///     0
+/// }
+/// ```
+module std.traits;
+
+/// The result of a comparison with `Ord`.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// fn sign(x: Int) -> Int {
+///     match x.cmp(0) {
+///         Less => -1,
+///         Equal => 0,
+///         Greater => 1,
+///     }
+/// }
+/// ```
+enum Ordering {
+    /// The first value comes before the second one.
+    Less,
+    /// Neither value comes before the other one.
+    Equal,
+    /// The first value comes after the second one.
+    Greater,
+}
+
+/// Values that can be compared for equality. `a == b` is `a.eq(b)`, and
+/// `a != b` is its opposite.
+///
+/// A struct or enum has `Eq` without an `impl` when every field and payload has
+/// it. An `impl` replaces this comparison, also inside other values.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// struct Account { id: Int, note: String }
+///
+/// impl Eq[Account] {
+///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
+/// }
+/// ```
+trait Eq[T] {
+    /// True when both values are equal.
+    fn eq(self: T, other: T) -> Bool;
+}
+
+/// Values with a total order. `a < b` is true when `a.cmp(b)` is `Less`.
+///
+/// The order must agree with `==`: `a.cmp(b)` is `Equal` exactly when `a == b`.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// struct Task { priority: Int, name: String }
+///
+/// impl Ord[Task] {
+///     fn cmp(self: Task, other: Task) -> Ordering {
+///         (self.priority, self.name).cmp((other.priority, other.name))
+///     }
+/// }
+/// ```
+trait Ord[T] {
+    /// The place of `self` relative to `other`.
+    fn cmp(self: T, other: T) -> Ordering;
+}
+
+/// Values with a hash of 64 bits. Equal values must have equal hashes.
+///
+/// The built-in hashes depend only on the value. They are the same in every run
+/// and on every platform, and they do not protect against chosen input.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// struct Account { id: Int, note: String }
+///
+/// impl Eq[Account] {
+///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
+/// }
+///
+/// impl Hash[Account] {
+///     fn hash(self: Account) -> UInt64 { self.id.hash() }
+/// }
+/// ```
+trait Hash[T] {
+    /// The hash of the value.
+    fn hash(self: T) -> UInt64;
+}
+
+/// Values with a text for the reader of the program's output. The
+/// interpolation `f"{x}"` uses it.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// struct Money { cents: Int }
+///
+/// impl Display[Money] {
+///     fn display(self: Money) -> String { f"{self.cents / 100} EUR" }
+/// }
+///
+/// fn label(price: Money) -> String { f"price: {price}" }
+/// ```
+trait Display[T] {
+    /// The text for the reader of the output.
+    fn display(self: T) -> String;
+}
+
+/// Values with a text for the author of the program. It shows the structure:
+/// strings have quotes, and a list is `[1, 2]`.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// fn trace(names: Vec[String]) -> String { names.debug() }
+/// ```
+trait Debug[T] {
+    /// The text that shows the structure.
+    fn debug(self: T) -> String;
+}
+
+/// Values that can be given a second owner. `x.clone()` returns a value that is
+/// equal to `x` and independent of it.
+///
+/// Data has it built in. A value with one owner, such as a file handle or a
+/// struct with a `drop` method, has it only when the program implements it.
+///
+/// ## Example
+/// ```aic
+/// import std.traits;
+///
+/// fn twice[T: Clone](x: T) -> (T, T) { (x.clone(), x.clone()) }
+/// ```
+trait Clone[T] {
+    /// A value of its own that is equal to `self`.
+    fn clone(self: T) -> T;
+}

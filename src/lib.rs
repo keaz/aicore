@@ -9,6 +9,7 @@ pub mod conformance;
 pub mod const_eval;
 pub mod context_query;
 pub mod contracts;
+pub mod core_traits;
 pub mod daemon;
 pub mod diag_fixes;
 pub mod diagnostic_catalog;

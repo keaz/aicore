@@ -3474,66 +3474,6 @@ void aic_rt_vec_clone(
     *out_cap = len;
 }
 
-static int aic_rt_vec_string_equal(const unsigned char* lhs, const unsigned char* rhs, size_t elem_size) {
-    if (elem_size < sizeof(AicString)) {
-        return elem_size == 0 || memcmp(lhs, rhs, elem_size) == 0;
-    }
-    const AicString* left = (const AicString*)(const void*)lhs;
-    const AicString* right = (const AicString*)(const void*)rhs;
-    if (left->len != right->len) {
-        return 0;
-    }
-    if (left->len < 0) {
-        return 0;
-    }
-    if (left->len == 0) {
-        return 1;
-    }
-    if (left->ptr == NULL || right->ptr == NULL) {
-        return 0;
-    }
-    return memcmp(left->ptr, right->ptr, (size_t)left->len) == 0;
-}
-
-typedef struct {
-    int32_t tag;
-    unsigned char none_payload;
-    int64_t some_payload;
-} AicOptionInt;
-
-static int aic_rt_vec_option_int_equal(const unsigned char* lhs, const unsigned char* rhs, size_t elem_size) {
-    if (elem_size < sizeof(AicOptionInt)) {
-        return elem_size == 0 || memcmp(lhs, rhs, elem_size) == 0;
-    }
-    const AicOptionInt* left = (const AicOptionInt*)(const void*)lhs;
-    const AicOptionInt* right = (const AicOptionInt*)(const void*)rhs;
-    if (left->tag != right->tag) {
-        return 0;
-    }
-    if (left->tag == 0) {
-        return 1;
-    }
-    if (left->tag == 1) {
-        return left->some_payload == right->some_payload;
-    }
-    return memcmp(lhs, rhs, elem_size) == 0;
-}
-
-static int aic_rt_vec_item_equal(
-    const unsigned char* lhs,
-    const unsigned char* rhs,
-    int64_t elem_kind,
-    size_t elem_size
-) {
-    if (elem_kind == 3) {
-        return aic_rt_vec_string_equal(lhs, rhs, elem_size);
-    }
-    if (elem_kind == 4) {
-        return aic_rt_vec_option_int_equal(lhs, rhs, elem_size);
-    }
-    return elem_size == 0 || memcmp(lhs, rhs, elem_size) == 0;
-}
-
 void aic_rt_vec_new(unsigned char** out_ptr, int64_t* out_len, int64_t* out_cap) {
     aic_rt_vec_set_empty(out_ptr, out_len, out_cap);
 }
@@ -3986,71 +3926,6 @@ int64_t aic_rt_vec_shrink_to_fit(
         return 1;
     }
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
-}
-
-int64_t aic_rt_vec_contains(
-    const unsigned char* ptr,
-    int64_t len,
-    int64_t cap,
-    int64_t elem_kind,
-    int64_t elem_size,
-    const unsigned char* value_ptr
-) {
-    size_t len_n = 0;
-    size_t cap_n = 0;
-    size_t elem_n = 0;
-    if (value_ptr == NULL ||
-        !aic_rt_vec_validate_parts(ptr, len, cap, &len_n, &cap_n) ||
-        !aic_rt_vec_checked_non_negative_long(elem_size, &elem_n) ||
-        elem_n == 0 ||
-        len_n > SIZE_MAX / elem_n) {
-        return 0;
-    }
-    for (size_t i = 0; i < len_n; ++i) {
-        const unsigned char* item = ptr + (i * elem_n);
-        if (aic_rt_vec_item_equal(item, value_ptr, elem_kind, elem_n)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-int64_t aic_rt_vec_index_of(
-    const unsigned char* ptr,
-    int64_t len,
-    int64_t cap,
-    int64_t elem_kind,
-    int64_t elem_size,
-    const unsigned char* value_ptr,
-    int64_t* out_index
-) {
-    if (out_index != NULL) {
-        *out_index = 0;
-    }
-    size_t len_n = 0;
-    size_t cap_n = 0;
-    size_t elem_n = 0;
-    if (value_ptr == NULL ||
-        !aic_rt_vec_validate_parts(ptr, len, cap, &len_n, &cap_n) ||
-        !aic_rt_vec_checked_non_negative_long(elem_size, &elem_n) ||
-        elem_n == 0 ||
-        len_n > SIZE_MAX / elem_n) {
-        return 0;
-    }
-    for (size_t i = 0; i < len_n; ++i) {
-        const unsigned char* item = ptr + (i * elem_n);
-        if (aic_rt_vec_item_equal(item, value_ptr, elem_kind, elem_n)) {
-            if (out_index != NULL) {
-                if (i > (size_t)INT64_MAX) {
-                    *out_index = INT64_MAX;
-                } else {
-                    *out_index = (int64_t)i;
-                }
-            }
-            return 1;
-        }
-    }
     return 0;
 }
 

@@ -472,7 +472,10 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 
 Notes:
 
-- **4.1** Struct `==` reports `E1291` today. Interpolating a user type reports `E1204` until `Display` exists (#463).
+- **4.1** `std.traits` declares `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`. The operators use `Eq` and `Ord`, `f"{x}"` uses `Display`, and `vec.contains` and `vec.index_of` use `Eq`. The types of the language and of `std` have the traits by a rule of the compiler. [Core Traits](../reference/core-traits.md) has the table and the reasons.
+  - *Decisions:* a struct or enum has `==` when every part has it, and an `impl Eq` replaces that; the other traits need an `impl` until `#[derive]` (4.6). `Float` has `Eq` and no `Ord` or `Hash`, because of NaN. A hash is the same in every run and on every platform. A value with one owner has no `Clone` unless its author writes one.
+  - *Memory:* comparing, hashing and formatting only borrow, make no second owner, and work for values with one owner.
+  - Codes `E1355` (`<` without `Ord`), `E1356` (an `impl` for a type that is not of the program) and `E1357` (a method that takes a value with one owner). `E1204`, `E1228` and `E1291` name the part that has no trait. Examples `examples/core/core_traits.aic` (prints 42 last) and `examples/core/core_traits_invalid.aic`.
 - **4.2** Default bodies report `E1098` today.
 - **4.4** `impl[T] Wrapper[T]` is a parse error today.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.

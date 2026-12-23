@@ -1,0 +1,63 @@
+module examples.core.core_traits_invalid;
+
+// Uses of types without the core trait that the operation needs.
+// `aic check` reports each one, and the help names the missing part.
+import std.io;
+import std.map;
+import std.traits;
+import std.vec;
+
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+struct Button {
+    name: String,
+    on_click: Fn(Int) -> Int,
+}
+
+fn same_button(a: Button, b: Button) -> Bool {
+    a == b // E1291: a function value has no `Eq`
+}
+
+fn is_left_of(a: Point, b: Point) -> Bool {
+    a < b // E1355: `Point` needs an `impl Ord`
+}
+
+fn smaller[T](a: T, b: T) -> T {
+    // E1355: `T` needs the bound `T: Ord`
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn label(p: Point) -> String {
+    f"at {p}" // E1204: `Point` needs an `impl Display`
+}
+
+fn key(reading: (Int, Float64)) -> UInt64 {
+    reading.hash() // E1228: a float has no `Hash`, because of NaN
+}
+
+impl Display[Vec[Int]] { // E1356: `Vec` is a type of `std`
+    fn display(self: Vec[Int]) -> String {
+        self.debug()
+    }
+}
+
+struct Stock {
+    items: Map[String, Int],
+}
+
+impl Clone[Stock] {
+    fn clone(self: Stock) -> Stock { // E1357: the map has one owner
+        self
+    }
+}
+
+fn main() -> Int {
+    0
+}

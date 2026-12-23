@@ -1236,13 +1236,29 @@ clang gets `-fno-global-isel` at `-O0` (`CompileOptions::optimization_flags` in 
 
 Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/execution_tests.rs`.
 
+## Core Traits (TRAIT-T5, #481)
+
+User-facing rules and their reasons: `docs/reference/core-traits.md`.
+
+- **Rules (`src/core_traits.rs`).** `built_in` says which types of the language and of `std` have a trait and which parts must have it too. The checker and the code generator use the same table. There is no `impl` for these types in `std`, because the operators must work without an import. A trait is a core trait only when `std.traits` declares it.
+- **Checker (`src/typecheck/core_traits.rs`).** `core_trait_failure` returns why a type lacks a trait, with the first part that has none. The operators (`check_core_operands`), interpolation (`show_as_text`), method calls (`check_core_method_call`) and bounds (`core_bound_failure`) all ask it. A method call or interpolation whose function depends on the type becomes a builtin (`$cmp`, `$hash`, `$display`, `$debug`, `$clone`) through `expr_rewrites`. Names with `$` only read their arguments, so the ownership analysis sees a borrow.
+- **Generic functions.** `==` on a type parameter needs no bound. `use_core_trait` records the parameter in `core_params`, and `check_generic_core_bindings` checks every call with its type, through other generic functions too (`E1291` at the call). `EQ_INTRINSICS` does the same for `vec.contains` and `vec.index_of`.
+- **Impls.** `check_core_impl_target` reports `E1356`. `Analysis::check_core_impls` in `src/ownership.rs` reports `E1357` for a method that takes a value with one owner.
+- **Code generation (`src/codegen/generator_traits.rs`).** Numbers, `Bool`, `Char` and strings are compared inline. Every other type gets one internal function for each trait (`core_fn`: `aic_eq_N`, `aic_cmp_N`, ...), made at the first use and kept in `core_fns`. Its name is stored before its body is made, so a type that contains itself calls its own function. A program that compares nothing gets none of them. The functions borrow: a method of the program that takes data gets a reference of its own first (`push_core_method`).
+- **Hash.** `push_hash_mix` mixes 64-bit words with fixed constants. Integers are widened first, so the result does not depend on the platform. Lists add their length, enums their variant.
+- **Text.** `debug` writes into one buffer of the runtime (`aic_rt_text_*` in `src/codegen/runtime/part03.c`), so the time grows with the length of the text.
+- **Vector search.** `vec.contains` and `vec.index_of` call a function for each element type (`vec_index_fn`) that compares with `Eq`.
+- **`const`.** `src/const_eval.rs` evaluates the operators on literals, with `false < true`.
+
+Verification: `tests/core_traits_tests.rs`; `equality_needs_eq_in_every_part` and `generic_equality_is_checked_per_instantiation` in `src/typecheck.rs`; `core_functions_exist_only_when_used` in `src/codegen/tests.rs`. Examples: `examples/core/core_traits.aic` and `examples/core/core_traits_invalid.aic`.
+
 ## String Ergonomics (SYNTAX-T12, #463)
 
 - Language surface: `String + String`, string ordering, raw (`r"..."`, `r#"..."#`) and multiline (`"""..."""`) literals, interpolation of numbers, `Bool` and `Char`; `std.string` gains `byte_count`, `char_count` and `compare` (`byte_len`/`concat` would clash with `std.bytes` names in modules that import both). Rules: `docs/reference/expressions.md`, `docs/reference/syntax.md`.
 - Lexer: `lex_raw_string` (`raw_string_hashes`) and `lex_multiline_string` (`dedent_multiline`) produce ordinary `String` tokens.
 - Checker: `check_binary` types `String + String` as `String` and accepts string ordering. An interpolation argument of a scalar type is wrapped in the `$display` builtin (`ast::DISPLAY_BUILTIN`, recorded in `expr_rewrites`).
 - Codegen/runtime: `gen_string_concat` calls `aic_rt_string_concat` (explicit lengths, so embedded NUL bytes survive); ordering compares the result of `aic_rt_string_compare`; `gen_display` widens integers to `i128` for `aic_rt_string_i128_to_string` (signed or unsigned) and uses `aic_rt_string_float_to_string`, `aic_rt_string_bool_to_string` and `aic_rt_string_from_char` (UTF-8).
-- Not covered: interpolating user types, which depends on the core `Display` trait (TRAIT-T5, #481).
+- User types: interpolation uses the core trait `Display`; see "Core Traits" below (TRAIT-T5, #481).
 - Verification: `exec_string_concatenation_ordering_literals_and_interpolation`, `string_concatenation_ordering_and_interpolation_are_checked`, `unit_typecheck_orders_strings_and_rejects_mixed_comparisons`, `unit_template_literal_shows_scalars_and_rejects_other_values`, `lexes_raw_and_multiline_strings`, formatter test `raw_and_multiline_strings_round_trip`, golden `case37_strings.aic`, `examples/core/string_ergonomics.aic`.
 
 ## Tuple Structs and Unit Structs (SYNTAX-T16, #462)
@@ -1625,7 +1641,7 @@ Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/executi
 - Escaped braces are supported via either `{{`/`}}` or `\{`/`\}`.
 - Parser/IR preserve template literals as explicit expression nodes.
 - A dedicated template-lowering compiler phase (`src/template_lowering.rs`, run by `codegen::emit_llvm_with_resolution_and_options`) rewrites each interpolated template literal to `$template_format(template, arg0, arg1, ...)` (`ast::TEMPLATE_FORMAT_BUILTIN`), keeping the literal's node id. A literal without interpolations becomes a plain string.
-- Typechecking accepts `String`, integer, float, `Bool` and `Char` values; it wraps each non-`String` one in `$display` (`ast::DISPLAY_BUILTIN`, an `expr_rewrites` entry), so every `$template_format` argument after the template is a `String`. Other types are `E1204`.
+- Typechecking accepts `String`, integer, float, `Bool` and `Char` values; it wraps each non-`String` one in `$display` (`ast::DISPLAY_BUILTIN`, an `expr_rewrites` entry), so every `$template_format` argument after the template is a `String`. A type of the program needs an `impl Display`; other types are `E1204`.
 - Reference example: `examples/data/template_literals.aic` (wired into `scripts/ci/examples.sh` check/run sets).
 
 ### f-strings Without `std.string` (PARITY-T6, #507)
@@ -1663,7 +1679,7 @@ Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/executi
 - Sites that use the slot helpers: `let` and assignment in `gen_block_with_expected_tail`; parameters in `gen_function_with_signature`, the async entry, `emit_closure_helper`, the function-value adapter and `emit_dyn_wrapper_if_needed`; arguments in `gen_call`'s user paths, `gen_named_function_call_with_receiver`, the self-tail-call path, `gen_fn_value_call` and dyn method calls; function-pointer types in `build_fn_value_from_symbol`, `gen_fn_value_call` and `dyn_wrapper_function_type`; struct and tuple literals (`gen_struct_init`, `gen_tuple_init`); `alloc_entry_slot`; `Vec` element paths in `generator_collections.rs` and `generator_place.rs` (`vec_elem_size` is 1 for `()`); the JSON struct decoder (`json_decode_struct`, `build_struct_value`); and `coerce_value_to_dyn_trait`, which used to reject a `()` value with `E5014` (a trait can be implemented for `()`).
 - `gen_break` allocates no loop result slot for `break ()`: the loop's value is `()`.
 - Extern C functions: a `()` parameter carries no data. The wrapper takes it as `i8 %argN`, and the raw C declaration and call leave it out, so `extern "C" fn abs(u: (), x: Int32) -> Int32` calls `abs(int32_t)`. The checker already listed `()` as a valid extern parameter type (`is_c_abi_compatible_extern_param_type`).
-- The checker is unchanged: `() == ()` is still `E1291` and `Map[K, ()]` is still `E1292`. No new diagnostic codes.
+- The checker was unchanged: `() == ()` stayed `E1291` (it is `true` since TRAIT-T5, #481) and `Map[K, ()]` is still `E1292`. No new diagnostic codes.
 - `tests/check_build_parity_tests.rs` now also fails the whole-repository gate (`every_source_that_passes_check_also_lowers_in_codegen`) when a module uses `void` as a value type (`void_value_uses`), because clang rejects those modules after codegen reported no error.
 - Tests: `tests/execution_tests.rs` (`exec_unit_values_from_the_issue_build_and_run`, `exec_unit_values_in_locals_parameters_fields_and_tuple_elements`, `exec_unit_values_in_closures_function_values_dyn_and_async`, `exec_unit_as_a_type_argument_of_generic_code`, `exec_unit_struct_fields_round_trip_through_json`, `exec_unit_parameters_of_extern_c_functions_are_not_passed`), `tests/check_build_parity_tests.rs` (`void_value_uses_finds_only_value_positions`, `unit_values_in_locals_parameters_fields_and_tuples_lower_without_void_values`, `unit_type_arguments_lower_without_void_values`, `unit_values_keep_their_check_errors`), `src/codegen/tests.rs` (`unit_slots_are_one_byte_and_unit_results_stay_void`, `unit_locals_parameters_fields_and_tuples_use_i8_slots`). Example: `examples/core/unit_values.aic` (runs, prints 42).
 
@@ -1767,7 +1783,7 @@ worktrees stay isolated.
 
 - `std.rand` gains `secure_bytes`, `secure_int` and `secure_range` (`Result[_, RandError]`, `effects { rand }`). Their intrinsics (`aic_rand_secure_*_intrinsic`) are bound in `INTRINSIC_BINDING_EXPECTATIONS` to `aic_rt_rand_secure_bytes` / `_int` / `_range`, lowered in `src/codegen/generator_io.rs` (`gen_rand_secure_*_call`, `wrap_rand_result`; error codes 1/2/3 map to `InvalidInput` / `Unavailable` / `Internal`). The runtime (`src/codegen/runtime/part01.c`) reads the OS generator through `aic_rt_os_random_fill`: `BCryptGenRandom` (Windows, linked with `-lbcrypt`), `getrandom` (Linux, `/dev/urandom` on `ENOSYS`), `getentropy` (macOS, FreeBSD, OpenBSD), `/dev/urandom` elsewhere. There is no PRNG fallback, and the test seeds do not apply. `aic_rt_crypto_fill_random` (behind `crypto.random_bytes`) now uses the same function; it used to fall back to the seeded PRNG, and always used it on Windows.
 - `std.args` (`std/args.aic`) is plain AICore over `std.env.args()`: builder functions produce an `ArgParser`, `parse` / `parse_env` return `ParsedArgs` or a structured `ArgsError { kind, name, value, message }`, and `help_text` / `error_text` render the help. See `docs/std-api/args.md`.
-- `std.testing` (`std/testing.aic`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for every type that has `==` (integer and float types, `Bool`, `Char`, `String`). The report format is documented in `docs/std-api/testing.md`.
+- `std.testing` (`std/testing.aic`) provides `assert`, `assert_eq`, `assert_ne`, the `_msg` forms and `fail`. `assert_eq[T: AssertValue]` prints both values; `AssertValue` is implemented for the integer and float types, `Bool`, `Char` and `String`. The report format is documented in `docs/std-api/testing.md`.
 - Test runners: `attr_test_runner::imports_std_testing` makes the attribute and property runners skip their `assert*` renaming and helper injection for files that import `std.testing`. `test_harness::parse_assertion_failure` reads the report from a failed test's output into `HarnessCase.assertion` (`aic test --json`).
 - Compiler fixes found on the way:
   - Trait-bound method calls (`v.show()` with `T: Show`) failed with `E1228` in any file with a `module` line: `find_trait_bound_method` looked the current function up by its `module::name` key in the bare-name map. It now uses `fn_sig_for_key` and `lookup_trait_info`.
