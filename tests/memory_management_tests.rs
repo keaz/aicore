@@ -6,7 +6,8 @@
 //! therefore fails on a leak as well as on a value that is freed too early.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
 
@@ -1933,6 +1934,169 @@ fn main() -> Int effects { io } capabilities { io } {
 "#,
         &["old1 new1", "old2 new2", "old3 item3 new3 none"],
     );
+}
+
+/// The change is inside an argument or a tuple of the guard, next to a use that
+/// only borrows the name, or it puts the name itself back.
+#[test]
+fn a_guard_that_uses_a_name_and_changes_its_source_does_not_change_the_match() {
+    assert_guards_output(
+        r#"
+fn size(s: String) -> Int { len(s) }
+fn first(b: Bool, other: String) -> Bool { b }
+
+fn in_an_argument() -> String {
+    let mut best: Option[String] = Some(f"old {1}");
+    match best {
+        Some(x) if first(size(x) > 9, if true { best = Some(f"new {2}"); "a" } else { "b" }) => x,
+        Some(y) => y,
+        None => "none",
+    }
+}
+
+fn in_a_tuple() -> String {
+    let mut best: Option[String] = Some(f"old {3}");
+    match best {
+        Some(x) if match (f"{1}", if true { best = Some(x); 1 } else { 2 }) {
+            (a, b) if true => true,
+            _ => true,
+        } => x,
+        Some(y) => y,
+        None => "none",
+    }
+}
+
+fn puts_the_name_back() -> String {
+    let mut best: Option[String] = Some(f"old {4}");
+    match best {
+        Some(x) if { best = Some(x); true } => { best = None(); f"{x} {or_none(best)}" },
+        Some(y) => y,
+        None => "none",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(in_an_argument());
+    println_str(in_a_tuple());
+    println_str(puts_the_name_back());
+    0
+}
+"#,
+        &["old 1", "old 3", "old 4 none"],
+    );
+}
+
+/// The assignment has nothing to do with the value that the arms return.
+#[test]
+fn a_match_with_an_assignment_only_lends_what_its_arms_return() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+
+fn join(v: Vec[String]) -> String {
+    let mut all = f"{v.len}";
+    for s in v { all = f"{all}/{s}"; };
+    all
+}
+
+fn in_the_head(user: User) -> () effects { io } capabilities { io } {
+    let mut log = "log";
+    let User { tags: tags, .. } = match (1, { log = f"head {2}"; 1 }) {
+        (a, b) => user,
+    };
+    println_str(join(tags));
+    println_str(log);
+}
+
+fn in_a_guard(user: User) -> () effects { io } capabilities { io } {
+    let mut log = "log";
+    let User { tags: tags, .. } = match true {
+        true if if true { log = f"guard {3}"; true } else { true } => user,
+        _ => user,
+    };
+    println_str(join(tags));
+    println_str(log);
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let user = User { name: f"n{1}", tags: [f"t{1}", f"u{1}"] };
+    in_the_head(user);
+    println_str(join(user.tags));
+    in_a_guard(user);
+    println_str(join(user.tags));
+    0
+}
+"#,
+        &[
+            "2/t1/u1", "head 2", "2/t1/u1", "2/t1/u1", "guard 3", "2/t1/u1",
+        ],
+    );
+}
+
+/// The compiler looks at a loop until nothing changes any more. Here it has to
+/// notice that all fields are read, whatever the paths assign.
+#[test]
+fn a_loop_that_assigns_several_fields_compiles() {
+    let source = r#"
+import std.io;
+
+struct User { name: String, city: String, note: String }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut user = User { name: "a", city: "b", note: "c" };
+    for turn in 0..3 {
+        if turn % 2 == 0 {
+            if turn % 2 == 0 {
+                println_str(user.city);
+                user.note = f"note {turn}";
+            };
+        };
+        if turn % 2 == 0 {
+            if turn % 2 == 0 {
+                user.city = f"city {turn}";
+                continue;
+            };
+        } else {
+            user.name = f"name {turn}";
+        };
+    };
+    println_str(user.name);
+    println_str(user.city);
+    println_str(user.note);
+    0
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .arg("--check-leaks")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run aic");
+    let started = Instant::now();
+    while child.try_wait().expect("wait for aic").is_none() {
+        if started.elapsed() > Duration::from_secs(120) {
+            child.kill().expect("stop aic");
+            child.wait().expect("wait for aic");
+            panic!("the compiler does not end");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().expect("output of aic");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "b\ncity 0\nname 1\ncity 2\nnote 2\n",
+        "stderr={stderr}"
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
 }
 
 /// Maps and values with a `drop` method leave a vector from every place. The
