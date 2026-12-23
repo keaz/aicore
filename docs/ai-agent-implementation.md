@@ -1203,6 +1203,20 @@ A `let`, a name in a pattern, the item of a `for` loop, a branch value and a clo
 
 Verification: `a_for_loop_that_only_reads_does_not_count` in `src/codegen/tests.rs`; the tests from `a_name_keeps_its_value_when_the_source_changes` on in `tests/memory_management_tests.rs`; the marks in `src/last_use.rs`. Example: `examples/core/borrowing_loops.aic`.
 
+## `&&` and `||`
+
+The right operand runs only when the left one does not decide the result ([Expressions](reference/expressions.md)). Every pass treats it like a branch of an `if`:
+
+- **Code generation.** `gen_logical` (`src/codegen/generator_control_flow.rs`) makes the branch and keeps the result in a stack slot. The right operand has a region of its own (`open_region`, `close_region`), so its temporaries end there. A `phi` would need the label of the block that ends the operand, and `current_label` is not kept up to date by every expression (an `await` for example). LLVM turns the slot into a `phi` in `--release`. The left operand is no operand hazard: only its `Bool` is left when the right one runs.
+- **Ownership.** `src/ownership.rs` joins the states of both paths, `src/ownership/data.rs` does the same, and `src/last_use.rs` has a `Step::Choice`. A value with one owner that moves in the right operand gets a drop flag.
+- **Checker.** The borrow check and the protocol check (`E2006`) use a copy of their state for the right operand. A right operand of type `!` is allowed.
+- **Constants.** `eval_expr` in `src/const_eval.rs` ignores a division by zero, an overflow or a shift out of range in a right operand that does not run. Everything else in it is still an error.
+- **Facts from `requires`.** The checks that a `requires` clause makes unnecessary are left out in the body only. The clause itself is generated without them, because its left side runs before its right side holds.
+
+A call in the right operand is no tail call: `ok(v[i]) && all(v, i + 1)` uses stack for each level in a debug build.
+
+Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, `exec_the_right_side_of_a_logical_operator_can_leave_or_wait` and `exec_a_requires_clause_does_not_use_its_right_side_early` in `tests/execution_tests.rs`, `the_right_side_of_a_logical_operator_is_a_path_of_its_own` in `tests/memory_management_tests.rs`. Example: `examples/core/short_circuit.aic`.
+
 ## `Box` and Recursive Types (MEM-T5)
 
 User-facing rules: "`Box` and recursive types" in `docs/reference/types.md`, "`Box`" in `docs/reference/memory.md`, and the guide `docs/agent-recipes/memory-ownership.md`.

@@ -132,7 +132,7 @@ the exact result fits the type. It knows:
   `0..=255`);
 - the bounds a function's `requires` clause puts on a parameter
   (`requires n >= 0 && n <= 1000`), when the parameter is never rebound or
-  assigned in the body;
+  assigned in the body. The clause itself is evaluated with all checks;
 - `%` and `/` by a literal, `&` with a non-negative operand, `>>` / `>>>` of a
   non-negative value by a literal, lossless `as` casts, and nested `+ - *`.
 

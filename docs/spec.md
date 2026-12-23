@@ -316,6 +316,7 @@ fn bad2(a: Int16) -> Int8 { a }    // rejected: narrowing
   - `E1232` comparison mismatch
   - `E1291` equality of a type without `Eq`
   - `E1355` comparison of a type without `Ord`
+- `&&` and `||` run the right operand only when the left one does not decide the result. All other binary operators run both operands, from left to right. See `docs/reference/expressions.md`.
 - Integer overflow never wraps silently: `+`, `-`, `*` and unary `-` (and their compound assignments) trap at run time with `integer_overflow{op:<op>,type:<T>}`, literal-only operations that always overflow are `E1320`, and `wrapping_*` / `checked_*` / `saturating_*` methods state another policy (`E1321` on misuse). See `docs/reference/integer-arithmetic.md`.
 
 ### 4.4 Float families and literal policy (`#319`)

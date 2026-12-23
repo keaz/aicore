@@ -1,0 +1,81 @@
+module examples.core.short_circuit;
+
+// `a && b` runs `b` only when `a` is true, and `a || b` only when `a` is false.
+// So the left side can protect the right side: an index that exists, a divisor
+// that is not zero, an expensive check that is not needed.
+//
+// The right side is like a branch of an `if`. It can leave the function, and
+// what it makes is released when it ends.
+
+import std.io;
+import std.string;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Audit {
+    order: Int,
+}
+
+impl Drop[Audit] {
+    fn drop(self: Audit) -> () effects { io } capabilities { io } {
+        println_str(f"audit of order {self.order} closed");
+    }
+}
+
+fn audit(order: Int) -> Audit effects { io } capabilities { io } {
+    println_str(f"audit of order {order} opened");
+    Audit {order: order}
+}
+
+fn approves(entry: Audit, amount: Int) -> Bool {
+    entry.order > 0 && amount < 1000
+}
+
+// Never reads past the end of `amounts`.
+fn first_large(amounts: Vec[Int], limit: Int) -> Int {
+    let mut at = 0;
+    while at < amounts.len() && amounts[at] < limit {
+        at = at + 1;
+    };
+    at
+}
+
+// Never divides by zero.
+fn is_bargain(total: Int, pieces: Int) -> Bool {
+    pieces != 0 && total / pieces < 10
+}
+
+// Opens an audit only for a large order.
+fn accept(order: Int, amount: Int) -> Bool effects { io } capabilities { io } {
+    amount < 100 || approves(audit(order), amount)
+}
+
+// The right side of `||` leaves the function when a name is missing.
+fn initials(first: String, last: String) -> Option[String] {
+    string.len(first) > 0 || return None;
+    string.len(last) > 0 || return None;
+    Some(first[0] + last[0])
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let amounts = [20, 40, 700, 5000];
+    println_int(first_large(amounts, 100));
+    println_int(first_large(amounts, 9000));
+    println_str(f"{is_bargain(50, 0)} {is_bargain(50, 10)}");
+    println_str(f"small order: {accept(1, amounts[0])}");
+    println_str(f"large order: {accept(2, amounts[2])}");
+    println_str(f"huge order: {accept(3, amounts[3])}");
+    match initials("Ada", "Lovelace") {
+        Some(text) => println_str(text),
+        None => println_str("no initials"),
+    };
+    match initials("Ada", "") {
+        Some(text) => println_str(text),
+        None => println_str("no initials"),
+    };
+    println_int(first_large(amounts, 100) * 21);
+    0
+}

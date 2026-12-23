@@ -226,6 +226,21 @@ fn moves_follow_control_flow() {
             &[],
         ),
         (
+            "right side of a logical operator",
+            "fn main() -> Int { let a = open(); let done = flag() && finish(a) == 1; size_of(a) }",
+            &["E1277 use of moved value 'a' [a: value moved here, into 'finish']"],
+        ),
+        (
+            "right side of each operator",
+            "fn main() -> Int { let a = open(); let b = open(); let done = flag() && finish(a) == 1 || finish(b) == 1; 0 }",
+            &[],
+        ),
+        (
+            "a new value on the right side only",
+            "fn main() -> Int { let mut a = open(); finish(a); flag() && { a = open(); true }; size_of(a) }",
+            &["E1277 use of moved value 'a' [a: value moved here, into 'finish']"],
+        ),
+        (
             "branch that returns",
             "fn main() -> Int { let a = open(); if flag() { return finish(a); }; size_of(a) }",
             &[],

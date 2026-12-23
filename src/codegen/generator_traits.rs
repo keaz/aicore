@@ -87,7 +87,7 @@ fn payload_parts(layout: &EnumLayoutType) -> Vec<(usize, LType)> {
         .collect()
 }
 
-fn bool_value(repr: String) -> Value {
+pub(super) fn bool_value(repr: String) -> Value {
     Value {
         ty: LType::Bool,
         repr: Some(repr),

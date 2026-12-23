@@ -3658,3 +3658,84 @@ fn main() -> Int effects { io } capabilities { io } {
         &["5", "18", "9", "273"],
     );
 }
+
+#[test]
+fn the_right_side_of_a_logical_operator_is_a_path_of_its_own() {
+    assert_drop_order(
+        r#"
+fn keep(n: Noisy) -> Bool { let kept = [n]; kept.len() == 1 }
+fn is_long(n: Noisy) -> Bool { string.len(n.name) > 1 }
+fn close(m: Map[String, Int]) -> Bool { map.close_map(m); true }
+
+fn moves(go: Bool) -> () effects { io } capabilities { io } {
+    let first = make(f"first {go}");
+    let second = make(f"second {go}");
+    let r = go && keep(first);
+    println_str(f"and {r}");
+    let q = go || keep(second);
+    println_str(f"or {q}");
+}
+
+fn makes(go: Bool) -> () effects { io } capabilities { io } {
+    if go && is_long(make("made")) && is_long(make("x")) { println_str("then"); } else { println_str("else"); };
+}
+
+fn assigns(n: Int) -> Int effects { io } capabilities { io } {
+    let mut held = make("start");
+    let mut i = 0;
+    while i < n && ({ held = make(f"turn {i}"); true }) {
+        i = i + 1;
+        i == 2 && keep(make("last")) && { return i };
+    };
+    0
+}
+
+fn handles(go: Bool) -> Bool {
+    let m: Map[String, Int] = map.new_map();
+    let made = go && map.contains_key(map.insert(map.new_map(), "c", 3), "c");
+    made && close(m)
+}
+
+fn name_from(go: Bool) -> String {
+    let names = [f"zero", f"one"];
+    let mut name = f"none";
+    go && { name = names[1]; true };
+    name
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    moves(true);
+    moves(false);
+    makes(true);
+    makes(false);
+    println_int(assigns(5));
+    println_int(assigns(1));
+    println_str(f"{handles(true)} {handles(false)} {name_from(true)} {name_from(false)}");
+    0
+}
+"#,
+        &[
+            "drop first true",
+            "and true",
+            "or true",
+            "drop second true",
+            "and false",
+            "drop second false",
+            "or true",
+            "drop first false",
+            "drop made",
+            "drop x",
+            "else",
+            "else",
+            "drop start",
+            "drop turn 0",
+            "drop last",
+            "drop turn 1",
+            "2",
+            "drop start",
+            "drop turn 0",
+            "0",
+            "true false one none",
+        ],
+    );
+}

@@ -84,10 +84,14 @@ pub(crate) fn enforced_requires(func: &ir::Function) -> Option<&ir::Expr> {
     let requires = func.requires.as_ref()?;
     let enforced = matches!(
         func.body.stmts.first(),
-        Some(ir::Stmt::Assert { message, .. })
-            if message.starts_with("contract_violation{kind:requires,")
+        Some(ir::Stmt::Assert { message, .. }) if checks_requires(message)
     );
     enforced.then_some(requires)
+}
+
+/// Whether an assert with this message checks a `requires` clause.
+pub(crate) fn checks_requires(message: &str) -> bool {
+    message.starts_with("contract_violation{kind:requires,")
 }
 
 /// The fact for a divisor expression, given the facts of the current function.

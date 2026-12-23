@@ -57,7 +57,9 @@
    The parser also accepts these forms. The grammar leaves them out
    because they are rarely useful and would need many extra rules:
    - a closure, `break`, `continue` or `return` as the operand of another
-     operator, as in `1 + return 2` (write `1 + (return 2)`);
+     operator, as in `1 + return 2` (write `1 + (return 2)`). The right
+     side of `&&` and `||` can be a `break`, `continue` or `return`, as in
+     `ok || return 2`;
    - an `if`, `match`, a loop or an `unsafe` block at the top level of a
      head (see section 7) or struct invariant (write it in parentheses);
    - a struct literal with fields, `P { x: 1 }`, at the top level of an
@@ -252,13 +254,16 @@ assign_op          = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
 (* `expr_nb` ("no bare jump") is an expression that is not, and does not
    end with, `break` or `return` without a value: it is used where `]`,
    `=>` or `else` follows, which the parser would read as the value. *)
-expr               = range_expr | closure_expr | jump_expr ;
-expr_nb            = range_expr | closure_nb | jump_nb ;
+expr               = range_expr | binary_expr logic_jump | closure_expr | jump_expr ;
+expr_nb            = range_expr | binary_expr logic_jump_nb | closure_nb | jump_nb ;
 range_expr         = binary_expr ( range_op binary_expr )? ;
 range_op           = ".." | "..=" ;
 binary_expr        = operand ( binary_op operand )* ;
 binary_op          = "||" | "&&" | "|" | "^" | "&" | "==" | "!=" | "<" | "<=" | ">" | ">="
                    | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
+(* `ready || return None();` leaves unless `ready` is true. *)
+logic_jump         = ( "||" | "&&" ) jump_expr ;
+logic_jump_nb      = ( "||" | "&&" ) jump_nb ;
 operand            = prefix_op* postfix_expr ( "as" type )* ;
 prefix_op          = "-" | "!" | "~" | "*" | "&" | "&" "mut" | "await" ;
 postfix_expr       = primary_expr postfix_op* ;
@@ -312,9 +317,9 @@ closure_expr       = closure_params ( "->" type block | block | closure_body ) ;
 closure_nb         = closure_params ( "->" type block | block | closure_body_nb ) ;
 closure_params     = "||" | "|" ( closure_param ( "," closure_param )* ","? )? "|" ;
 closure_param      = ident ( ":" type )? ;
-closure_body       = body_operand ( binary_op operand )* ( range_op binary_expr )?
+closure_body       = body_operand ( binary_op operand )* ( range_op binary_expr | logic_jump )?
                    | closure_expr | jump_expr ;
-closure_body_nb    = body_operand ( binary_op operand )* ( range_op binary_expr )?
+closure_body_nb    = body_operand ( binary_op operand )* ( range_op binary_expr | logic_jump_nb )?
                    | closure_nb | jump_nb ;
 body_operand       = prefix_op+ postfix_expr ( "as" type )*
                    | ( simple_primary | paren_expr | list_literal | keyword_block | labeled_loop )
@@ -327,9 +332,9 @@ jump_expr          = "break" label expr? | "break" break_value? | "continue" lab
                    | "return" expr? ;
 jump_nb            = "break" label expr_nb | "break" break_value_nb | "continue" label?
                    | "return" expr_nb ;
-break_value        = value_operand ( binary_op operand )* ( range_op binary_expr )?
+break_value        = value_operand ( binary_op operand )* ( range_op binary_expr | logic_jump )?
                    | closure_expr | jump_expr ;
-break_value_nb     = value_operand ( binary_op operand )* ( range_op binary_expr )?
+break_value_nb     = value_operand ( binary_op operand )* ( range_op binary_expr | logic_jump_nb )?
                    | closure_nb | jump_nb ;
 value_operand      = prefix_op+ postfix_expr ( "as" type )*
                    | ( simple_primary | paren_expr | list_literal | keyword_block | block )
@@ -353,7 +358,8 @@ head_operand       = prefix_op* ( literal | path_expr | paren_expr | list_litera
 
 (* An expression statement that follows a block-like statement: it does
    not start with `(`, `[`, `-`, `&` or `|`. *)
-expr_ns            = operand_ns ( binary_op operand )* ( range_op binary_expr )? | jump_expr ;
+expr_ns            = operand_ns ( binary_op operand )* ( range_op binary_expr | logic_jump )?
+                   | jump_expr ;
 operand_ns         = ( "!" | "~" | "await" ) prefix_op* postfix_expr ( "as" type )*
                    | ( simple_primary | block_like_expr ) postfix_op* ( "as" type )* ;
 

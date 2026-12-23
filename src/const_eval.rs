@@ -165,6 +165,19 @@ pub enum ConstEvalErrorKind {
     UnknownConst(String),
 }
 
+impl ConstEvalErrorKind {
+    /// Whether the expression would panic at run time.
+    fn is_trap(&self) -> bool {
+        matches!(
+            self,
+            ConstEvalErrorKind::DivisionByZero
+                | ConstEvalErrorKind::ModuloByZero
+                | ConstEvalErrorKind::Overflow { .. }
+                | ConstEvalErrorKind::ShiftOutOfRange { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstEvalError {
     pub kind: ConstEvalErrorKind,
@@ -273,7 +286,17 @@ pub fn eval_expr(
             let Some(lhs) = eval_expr(lhs, operand_expected, lookup)? else {
                 return Ok(None);
             };
-            let Some(rhs) = eval_expr(rhs, operand_expected, lookup)? else {
+            let decided = matches!(
+                (op, &lhs),
+                (BinOp::And, ConstValue::Bool(false)) | (BinOp::Or, ConstValue::Bool(true))
+            );
+            let rhs = match eval_expr(rhs, operand_expected, lookup) {
+                // The right operand does not run, so it cannot trap. It still
+                // has to be a compile-time expression.
+                Err(error) if decided && error.kind.is_trap() => return Ok(Some(lhs)),
+                rhs => rhs?,
+            };
+            let Some(rhs) = rhs else {
                 return Ok(None);
             };
             eval_binary(*op, lhs, rhs, expected, expr.span)?
@@ -965,6 +988,28 @@ mod tests {
             eval(&bin(BinOp::Ne, nan(), nan()), None),
             Ok(ConstValue::Bool(true))
         );
+    }
+
+    #[test]
+    fn a_right_side_that_does_not_run_cannot_trap() {
+        let truth = |value| expr(ExprKind::Bool(value));
+        let trap = || bin(BinOp::Eq, bin(BinOp::Div, int(1), int(0)), int(0));
+        for (op, decides) in [(BinOp::And, false), (BinOp::Or, true)] {
+            assert_eq!(
+                eval(&bin(op, truth(decides), trap()), None),
+                Ok(ConstValue::Bool(decides))
+            );
+            assert_eq!(
+                eval(&bin(op, truth(!decides), trap()), None),
+                Err(ConstEvalErrorKind::DivisionByZero)
+            );
+            // It still has to be a compile-time expression.
+            let name = expr(ExprKind::Var("K".to_string()));
+            assert_eq!(
+                eval(&bin(op, truth(decides), name), None),
+                Err(ConstEvalErrorKind::UnknownConst("K".to_string()))
+            );
+        }
     }
 
     #[test]

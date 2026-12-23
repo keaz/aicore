@@ -2944,7 +2944,20 @@ impl<'a> Generator<'a> {
                 self.gen_return(expr.as_ref(), *span, fctx);
             }
             ir::Stmt::Assert { expr, message, .. } => {
-                if let Some(cond) = self.gen_expr(expr, fctx) {
+                // What a `requires` clause says holds after its check, not
+                // inside of it: `100 / n > 1 && n != 0` divides first.
+                let facts = divisor_facts::checks_requires(message).then(|| {
+                    (
+                        std::mem::take(&mut fctx.divisor_facts),
+                        std::mem::take(&mut fctx.range_facts),
+                    )
+                });
+                let cond = self.gen_expr(expr, fctx);
+                if let Some((divisor_facts, range_facts)) = facts {
+                    fctx.divisor_facts = divisor_facts;
+                    fctx.range_facts = range_facts;
+                }
+                if let Some(cond) = cond {
                     if cond.ty != LType::Bool {
                         self.diagnostics.push(Diagnostic::error(
                             "E5008",
@@ -4836,6 +4849,11 @@ impl<'a> Generator<'a> {
             ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
                 self.gen_block_with_expected_tail(block, expected_ty, fctx)
             }
+            ir::ExprKind::Binary {
+                op: op @ (BinOp::And | BinOp::Or),
+                lhs,
+                rhs,
+            } => self.gen_logical(*op, lhs, rhs, fctx),
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let numeric_expected =
                     expected_ty.filter(|ty| is_integral_type(ty) || is_float_type(ty));
@@ -5648,34 +5666,7 @@ impl<'a> Generator<'a> {
                     repr: Some(reg),
                 })
             }
-            BinOp::And | BinOp::Or => {
-                if lhs.ty != LType::Bool || rhs.ty != LType::Bool {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E5006",
-                        "logical codegen only supports Bool",
-                        self.file,
-                        span,
-                    ));
-                    return None;
-                }
-                let reg = self.new_temp();
-                let op_str = if matches!(op, BinOp::And) {
-                    "and"
-                } else {
-                    "or"
-                };
-                fctx.lines.push(format!(
-                    "  {} = {} i1 {}, {}",
-                    reg,
-                    op_str,
-                    lhs.repr.unwrap_or_else(|| "0".to_string()),
-                    rhs.repr.unwrap_or_else(|| "0".to_string())
-                ));
-                Some(Value {
-                    ty: LType::Bool,
-                    repr: Some(reg),
-                })
-            }
+            BinOp::And | BinOp::Or => unreachable!("`gen_logical` makes a branch for `{op:?}`"),
         }
     }
 

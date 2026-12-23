@@ -123,7 +123,12 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 - Comparison operators (`< <= > >=`) require two operands of the same type (`E1232`) and return `Bool`. The type must be a float or have the core trait `Ord` (`E1355`).
 - Equality operators (`== !=`) require two operands of the same type (`E1231`) and return `Bool`. The type must have the core trait `Eq` (`E1291`). Structs, enums, tuples, `Option` and `Vec` have it when all their parts have it.
 - The operands of all six operators are only borrowed: `a == b` keeps both values usable, also when they have one owner. [Core Traits](./core-traits.md) lists which types have `Eq` and `Ord`.
-- Logical operators (`&& ||`) require `Bool` operands (`E1233`).
+- Logical operators (`&& ||`) require `Bool` operands (`E1233`). The right operand runs only when the left one does not decide the result: `a && b` does not run `b` when `a` is `false`, and `a || b` does not when `a` is `true`. So `i < v.len() && v[i] > 0` never reads past the end, and `n != 0 && total / n > 10` never divides by zero.
+  - This holds everywhere: in conditions, guards, arguments, `requires` and `ensures`, and `const` values. In `a && b && c` the first `false` ends the whole chain.
+  - The right operand is like a branch of an `if`. It can contain `?`, `return`, `break`, `await` and `panic(..)`, which then happen only when it runs. It can also be one that never produces a value: `i < v.len() || return None();`. A temporary in it is released when the operand ends, not at the end of the statement. A value with one owner that moves in it is `E1277` afterwards, because it may have moved. An assignment in it happens only on that path.
+  - The checker looks at both operands: types, effects and capabilities do not depend on what runs.
+  - To run both sides, give the right one a name first: `let saved = save(b); let ok = save(a) && saved;`.
+  - The other binary operators always run both operands, from left to right.
 - `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`).
   - A branch that fixes only part of its type (`if c { Err("bad") } else { Ok(1) }`, `None`, or the same in `match` arms) takes the rest from the other branches or from the expected type, in either order. This also holds for a branch or arm whose body is a block that ends in such a constructor (`Some(v) => { let y = v + 1; Ok(y) }`): the block's tail gets the type of the whole `if` or `match`.
 - `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`).

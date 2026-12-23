@@ -3046,6 +3046,11 @@ impl<'a> Generator<'a> {
             ir::ExprKind::StructInit { fields, .. } => fields
                 .iter()
                 .any(|(_, value, _)| self.expr_may_assign(value)),
+            // The left operand is used up before the right one runs.
+            ir::ExprKind::Binary {
+                op: BinOp::And | BinOp::Or,
+                ..
+            } => false,
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr_may_assign(lhs) || self.expr_may_assign(rhs)
             }

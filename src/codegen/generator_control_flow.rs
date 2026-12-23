@@ -1,4 +1,5 @@
 use super::generator_borrow::BranchValue;
+use super::generator_traits::bool_value;
 use super::*;
 
 /// A name in the pattern of an arm that owns its value once the guard of the arm
@@ -1786,6 +1787,77 @@ impl<'a> Generator<'a> {
                 repr: None,
             })
         }
+    }
+
+    /// `lhs && rhs` and `lhs || rhs`. The right operand runs only when the left
+    /// one does not decide the result, so it has a scope of its own, like a
+    /// branch of an `if`: what it makes ends there.
+    pub(super) fn gen_logical(
+        &mut self,
+        op: BinOp,
+        lhs: &ir::Expr,
+        rhs: &ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let left = self.gen_expr(lhs, fctx)?;
+        if fctx.terminated {
+            return Some(bool_value("false".to_string()));
+        }
+        let left = self.logical_operand(left, lhs)?;
+        let slot = self.alloc_entry_slot(&LType::Bool, fctx);
+        let [right_label, end_label] = ["logic_right", "logic_end"].map(|it| self.new_label(it));
+        // The left operand decides the result when it is equal to `decides`.
+        let (decides, targets) = if op == BinOp::And {
+            ("false", [&right_label, &end_label])
+        } else {
+            ("true", [&end_label, &right_label])
+        };
+        fctx.lines.extend([
+            format!("  store i1 {decides}, i1* {slot}"),
+            format!(
+                "  br i1 {left}, label %{}, label %{}",
+                targets[0], targets[1]
+            ),
+            format!("{right_label}:"),
+        ]);
+
+        let saved_scope = fctx.vars.clone();
+        let saved_drop_scopes = fctx.drop_scopes.clone();
+        fctx.current_label = right_label;
+        self.open_region(fctx);
+        let right = self.gen_expr(rhs, fctx);
+        let right = self.close_region(right, fctx)?;
+        if !fctx.terminated {
+            let right = self.logical_operand(right, rhs)?;
+            fctx.lines.extend([
+                format!("  store i1 {right}, i1* {slot}"),
+                format!("  br label %{end_label}"),
+            ]);
+        }
+        fctx.vars = saved_scope;
+        fctx.drop_scopes = saved_drop_scopes;
+        fctx.terminated = false;
+
+        let result = self.new_temp();
+        fctx.lines.extend([
+            format!("{end_label}:"),
+            format!("  {result} = load i1, i1* {slot}"),
+        ]);
+        fctx.current_label = end_label;
+        Some(bool_value(result))
+    }
+
+    fn logical_operand(&mut self, value: Value, expr: &ir::Expr) -> Option<String> {
+        if value.ty != LType::Bool {
+            self.diagnostics.push(Diagnostic::error(
+                "E5006",
+                "logical codegen only supports Bool",
+                self.file,
+                expr.span,
+            ));
+            return None;
+        }
+        Some(value.repr.unwrap_or_else(|| "false".to_string()))
     }
 
     /// The value a `match` looks at. The arms bind the parts that hold handles

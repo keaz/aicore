@@ -24124,3 +24124,201 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "true true true 0 7\n5\n20\n30\ntrue\n");
 }
+
+#[test]
+fn exec_logical_operators_run_the_right_side_only_when_it_decides() {
+    let (code, stdout, stderr) = compile_and_run(
+        r##"
+import std.io;
+import std.string;
+import std.vec;
+
+const SAFE: Bool = false && 1 / 0 == 0;
+const EITHER: Bool = true || 1 % 0 == 0;
+
+fn t(name: String) -> Bool effects { io } capabilities { io } { print_str(f"{name}+ "); true }
+fn f(name: String) -> Bool effects { io } capabilities { io } { print_str(f"{name}- "); false }
+fn end(value: Bool) -> () effects { io } capabilities { io } { println_str(f"= {value}"); }
+
+fn first_positive(v: Vec[Int]) -> Int {
+    let mut i = 0;
+    while i < v.len() && v[i] <= 0 { i = i + 1; };
+    i
+}
+fn guard(x: Option[Vec[Int]]) -> Int {
+    match x {
+        Some(v) if v.len() > 1 && v[1] == 5 => 1,
+        Some(v) if v.len() == 0 || v[0] == 7 => 2,
+        Some(_) => 3,
+        None => 4,
+    }
+}
+fn ratio(n: Int, total: Int) -> Int
+    requires n == 0 || total / n < 1000
+    ensures result == 0 || total / result >= 0
+{
+    if n != 0 && total / n > 10 { n } else { 0 }
+}
+fn closure(go: Bool) -> Int {
+    let names = [f"x", f"y"];
+    let ask = |n: Int| -> Bool { n < names.len() && string.len(names[n]) == 1 };
+    if ask(1) && !ask(2) && go { 1 } else { 2 }
+}
+fn is_sorted(v: Vec[Int], i: Int) -> Bool { i + 1 >= v.len() || v[i] <= v[i + 1] && is_sorted(v, i + 1) }
+fn assigns(go: Bool) -> String {
+    let mut name = f"old";
+    let before = name;
+    let r = go && { name = f"new"; string.len(name) > 0 } && { name = f"{name}!"; true };
+    f"{before} {name} {r}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    end(t("a") && t("b"));
+    end(t("a") && f("b") && t("c"));
+    end(f("a") && t("b"));
+    end(t("a") || t("b"));
+    end(f("a") || f("b") || t("c"));
+    end(f("a") && t("b") || t("c"));
+    end((t("a") || t("b")) && (f("c") || t("d")));
+    end(!(f("a") || t("b")));
+    if f("a") && t("b") { println_str("then"); } else { println_str("else"); };
+    println_str(f"{SAFE} {EITHER}");
+    println_str(f"{first_positive([0, -1, 5])} {first_positive([0])} {first_positive([])}");
+    println_str(f"{guard(Some([1, 5]))} {guard(Some([7]))} {guard(Some([]))} {guard(Some([1]))} {guard(None())}");
+    println_str(f"{ratio(0, 5)} {ratio(1, 50)} {closure(true)} {closure(false)}");
+    println_str(f"{is_sorted([1, 2, 3], 0)} {is_sorted([1, 3, 2], 0)}");
+    println_str(f"{assigns(true)}, {assigns(false)}");
+    0
+}
+"##,
+    );
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "a+ b+ = true",
+            "a+ b- = false",
+            "a- = false",
+            "a+ = true",
+            "a- b- c+ = true",
+            "a- c+ = true",
+            "a+ c- d+ = true",
+            "a- b+ = false",
+            "a- else",
+            "false true",
+            "2 1 0",
+            "1 2 2 3 4",
+            "0 1 1 2",
+            "true false",
+            "old new! true, old old false",
+        ]
+    );
+}
+
+#[test]
+fn exec_the_right_side_of_a_logical_operator_can_leave_or_wait() {
+    let (code, stdout, stderr) = compile_and_run(
+        r##"
+import std.io;
+import std.string;
+import std.vec;
+
+fn check(a: Int, b: Int) -> Result[Bool, String] { if b == 0 { Err("zero") } else { Ok(a / b > 0) } }
+fn find(v: Vec[Int], x: Int) -> Result[Bool, String] { Ok(v.len() > 0 && check(v[0], x)?) }
+fn show(found: Result[Bool, String]) -> String {
+    match found { Ok(value) => f"{value}", Err(text) => text }
+}
+fn leave(a: Bool, b: Bool) -> Int {
+    let name = f"leave {a}";
+    let x = a || return 1;
+    let y = b && { return 2 };
+    string.len(name)
+}
+fn count(v: Vec[Int]) -> Option[Int] {
+    let mut i = 0;
+    let mut odd = 0;
+    loop {
+        let label = f"at {i}";
+        i < v.len() || return None();
+        v[i] >= 0 || break;
+        i = i + 1;
+        v[i - 1] % 2 == 0 && continue;
+        odd = odd + string.len(label);
+    };
+    Some(odd)
+}
+fn must(a: Bool) -> Bool effects { panic } { a || panic("not allowed") }
+
+async fn slow(name: String, value: Bool) -> Bool effects { io } capabilities { io } {
+    println_str(f"start {name}");
+    value
+}
+async fn both(a: Bool, b: Bool) -> Bool effects { io } capabilities { io } {
+    let name = f"both {a}";
+    let left = f"{name} left";
+    let r = await slow(left, a) && await slow(f"{name} right", b);
+    println_str(name);
+    r
+}
+async fn rounds(n: Int) -> Int effects { io } capabilities { io } {
+    let mut i = 0;
+    while i < n && await slow(f"round {i}", i < 1) || await slow(f"again {i}", false) { i = i + 1; };
+    i
+}
+
+async fn main() -> Int effects { io, panic } capabilities { io } {
+    println_str(f"{show(find([5], 0))} {show(find([], 0))} {show(find([5], 1))}");
+    println_str(f"{leave(true, false)} {leave(false, false)} {leave(true, true)}");
+    match count([1, 2, 3, -1]) { Some(n) => println_int(n), None => println_str("none") };
+    match count([1, 2]) { Some(n) => println_int(n), None => println_str("none") };
+    let x = await both(true, false);
+    let y = await both(false, true);
+    let n = await rounds(5);
+    println_str(f"{x} {y} {n} {must(true)}");
+    must(false);
+    0
+}
+"##,
+    );
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("not allowed"), "stderr={stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "zero false true",
+            "10 1 2",
+            "8",
+            "none",
+            "start both true left",
+            "start both true right",
+            "both true",
+            "start both false left",
+            "both false",
+            "start round 0",
+            "start round 1",
+            "start again 1",
+            "false false 1 true",
+        ]
+    );
+}
+
+#[test]
+fn exec_a_requires_clause_does_not_use_its_right_side_early() {
+    // `n != 0` holds in the body. It does not hold yet when `10 / n` runs.
+    let program = |clause: &str, argument: &str| {
+        let source = format!(
+            "fn f(n: Int) -> Int requires {clause} {{ 100 / n }}\nfn main() -> Int {{ f({argument}); 0 }}\n"
+        );
+        let (code, _, stderr) = compile_and_run(&source);
+        (code, stderr)
+    };
+    let (code, stderr) = program("10 / n > 1 && n != 0", "0");
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("division_by_zero"), "stderr={stderr}");
+    let (code, stderr) = program("n + 1 > n && n < 10", "9223372036854775807");
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("integer_overflow"), "stderr={stderr}");
+    let (code, stderr) = program("n != 0 && 10 / n > 1", "0");
+    assert_eq!(code, 1, "stderr={stderr}");
+    assert!(stderr.contains("kind:requires"), "stderr={stderr}");
+}

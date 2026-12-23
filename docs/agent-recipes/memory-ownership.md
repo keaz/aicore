@@ -144,6 +144,7 @@ fn main() -> Int {
 
 - The owner runs `drop` once, at the end of its scope. Locals go in reverse order.
 - A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
+- The right operand of `&&` and `||` runs only when the left one does not decide the result. What it makes is dropped when it ends, and what it moves counts as moved afterwards, as in a branch of an `if`.
 - A function that only reads its argument does not drop it. One that keeps it drops it, or hands it on.
 - For an earlier `drop`, put the local into a block of its own. `let _ = x;` does not end `x`, and there is no `drop(x)` function.
 - Implement `Drop` for a struct or enum of your program. For a `Vec`, a `String`, a tuple or a type of `std` it is `E1375`: put the value into a struct first.

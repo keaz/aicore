@@ -1517,3 +1517,57 @@ fn recursive_types_and_boxes_check_and_build() {
     );
     assert_eq!(error_codes(&front), ["E1294", "E1294"]);
 }
+
+#[test]
+fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
+    const PRELUDE: &str = "import std.concurrent;\nfn add(x: RefMut[Int]) -> Bool { true }\nfn see(x: Ref[Int]) -> Bool { true }\nfn done(tx: Sender[Int]) -> Bool effects { concurrency } capabilities { concurrency } { close_sender(tx); true }\n";
+    let valid = [
+        // the borrow of the left side has ended
+        "fn main() -> Int { let mut n = 1; let r = add(&mut n) && add(&mut n) || see(&n); if r { 0 } else { 1 } }\n",
+        // a right side without a value
+        "fn f(x: Bool, n: Int) -> Int { x || return 1; x && loop { if n > 3 { return 2 } else { return 3 }; }; 4 }\nfn main() -> Int { f(true, 1) }\n",
+        "fn main() -> Int { let mut i = 0; while true { i = i + 1; i < 5 || break; i > 2 && continue; }; i }\n",
+        // a sender that only one path closes
+        "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; let again = send(tx, 2); 0 }\n",
+    ];
+    for source in valid {
+        let source = format!("{PRELUDE}{source}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let invalid = [
+        ("fn main() -> Int { let r = false && 1; 0 }\n", "E1233"),
+        ("fn main() -> Int { let r = 1 && return 2; 0 }\n", "E1233"),
+        // the effects of the right side count, also when it never runs
+        (
+            "fn quiet(tx: Sender[Int]) -> Bool { false && done(tx) }\nfn main() -> Int { 0 }\n",
+            "E2001",
+        ),
+        (
+            "fn main() -> Int { let r = true || { let late = 1; late > 0 }; late }\n",
+            "E1208",
+        ),
+        (
+            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; true && { close_sender(tx); let again = send(tx, 2); true }; 0 }\n",
+            "E2006",
+        ),
+    ];
+    for (source, code) in invalid {
+        let source = format!("{PRELUDE}{source}");
+        let (front, _, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).iter().any(|found| found == code),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

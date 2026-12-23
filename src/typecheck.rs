@@ -5604,6 +5604,20 @@ impl<'a> Checker<'a> {
                     &mut block_binding_types,
                 );
             }
+            // The right operand is like a branch of an `if`.
+            ir::ExprKind::Binary {
+                op: BinOp::And | BinOp::Or,
+                lhs,
+                rhs,
+            } => {
+                self.check_resource_protocol_expr_mode(lhs, state, binding_types, false);
+                self.check_resource_protocol_expr_mode(
+                    rhs,
+                    &mut state.clone(),
+                    &mut binding_types.clone(),
+                    false,
+                );
+            }
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.check_resource_protocol_expr_mode(lhs, state, binding_types, false);
                 self.check_resource_protocol_expr_mode(rhs, state, binding_types, false);
@@ -6103,6 +6117,25 @@ impl<'a> Checker<'a> {
                     &mut block_state,
                     &mut block_types,
                 );
+                Vec::new()
+            }
+            // The left operand has its value before the right one runs, and the
+            // right one is like a branch of an `if`.
+            ir::ExprKind::Binary {
+                op: BinOp::And | BinOp::Or,
+                lhs,
+                rhs,
+            } => {
+                let borrows = self.check_borrow_expr(lhs, mutability, state, binding_types);
+                self.release_temp_borrows(&borrows, state);
+                let mut right_state = state.clone();
+                let borrows = self.check_borrow_expr(
+                    rhs,
+                    &mut mutability.clone(),
+                    &mut right_state,
+                    &mut binding_types.clone(),
+                );
+                self.release_temp_borrows(&borrows, &mut right_state);
                 Vec::new()
             }
             ir::ExprKind::Binary { lhs, rhs, .. } => {
@@ -13082,7 +13115,8 @@ impl<'a> Checker<'a> {
                 "Bool".to_string()
             }
             BinOp::And | BinOp::Or => {
-                if lhs_norm != "Bool" || rhs_norm != "Bool" {
+                // The right operand can leave instead: `ok || return None()`.
+                if lhs_norm != "Bool" || !(rhs_norm == "Bool" || self.is_never_type(&rhs_norm)) {
                     self.diagnostics.push(Diagnostic::error(
                         "E1233",
                         "logical operators require Bool operands",

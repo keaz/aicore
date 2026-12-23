@@ -15,6 +15,7 @@ There are two kinds of cleanup.
 - at the end of the scope of the local that holds it, on every way out of the scope (end of block, `return`, `break`, `continue`, and the early return of `?`)
 - when an assignment replaces it: `name = f"{i}";` and `p.name = "x";` free the old value after the new one is computed
 - at the end of the statement, when no local holds it: an argument such as `f"{i}"` in `print_str(f"{i}")`, the result of an expression statement, a discarded value, and the parts of `let (a, _) = f();` that `_` skips
+- at the end of the right operand of `&&` or `||`, for a temporary in it, because that operand does not always run
 - at the end of each turn, for the item of a `for` loop and the locals of a loop body
 - when the callee returns, for the parameters that it [takes](#ownership-of-data). A parameter that it only reads stays with the caller
 - at the end of the statement, for a local without a `drop` method, closure or `dyn` value in it, when a call that only reads it is its last use. So a large value does not wait for the end of the function
