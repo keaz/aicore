@@ -571,15 +571,22 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
  *   - Maps and buffers, and the payloads and shared values of `std.concurrent`:
  *     `aic_rt_slot_lock` and `aic_rt_slot_unlock` let one thread at a time work
  *     with the object. A map has one owner, but an `Arc` hands it out to several
- *     threads. Every slot has a lock of its own, which is taken before the
- *     handle is checked. A close takes the lock too, so a handle that was found
- *     open stays open until the unlock.
+ *     threads. Every slot has a lock of its own. The check of the handle and the
+ *     lock are one atomic step. A close takes the lock too, so a handle that was
+ *     found open stays open until the unlock.
  *   - Files, sockets, processes and other objects whose calls can block:
  *     `aic_rt_slot_enter` and `aic_rt_slot_leave` count the threads that work
  *     with the object. The check of the handle and the count are one atomic
  *     step. `aic_rt_slot_close` ends the handle at once: every later use of it
  *     is refused. The object itself is released by the last thread that leaves
  *     it, so no thread loses an object that it works with.
+ *
+ * A slot that is not open has no users and belongs to one thread: the one that
+ * took it, keeps it, or was the last to leave it. Only this thread changes its
+ * `state`, so it can do that with a load and a store. Any other thread can still
+ * hold an old handle of the slot. It must not write to `state`, not even for a
+ * moment: it changes `state` only with a compare-exchange from a value that is
+ * open for its handle.
  */
 #define AIC_RT_INLINE inline __attribute__((always_inline))
 #define AIC_RT_NOINLINE __attribute__((noinline))
@@ -720,6 +727,7 @@ static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
     }
 }
 
+/* The slot is not open, so no other thread changes `state` in between. */
 static int64_t aic_rt_slot_open(void* slot) {
     AicSlotHeader* header = (AicSlotHeader*)slot;
     uint64_t state = atomic_load_explicit(&header->state, memory_order_relaxed);
@@ -727,7 +735,8 @@ static int64_t aic_rt_slot_open(void* slot) {
     return aic_rt_handle_make((int64_t)header->index, (uint32_t)(state >> 32));
 }
 
-/* Ends the use of the slot: handles of this use are refused from now on. */
+/* Ends the use of a slot that is not open and belongs to this thread: handles of
+ * this use are refused from now on. */
 static void aic_rt_slot_retire(AicSlotTable* table, void* slot) {
     AicSlotHeader* header = (AicSlotHeader*)slot;
     uint64_t use = atomic_load_explicit(&header->state, memory_order_relaxed) >> 32;
@@ -877,7 +886,8 @@ static void aic_rt_slot_wait_alone(void* slot) {
     }
 }
 
-/* Takes the lock of a slot, whether it is open or not. */
+/* Takes the lock of a slot, whether it is open or not. Only for the thread that
+ * keeps the slot: no other thread may lock a slot that is not open. */
 static void aic_rt_slot_lock_any(AicSlotHeader* slot) {
     unsigned attempt = 0;
     for (;;) {
@@ -897,15 +907,27 @@ static void aic_rt_slot_lock_any(AicSlotHeader* slot) {
 }
 
 /* The part of `aic_rt_slot_lock` for a slot that another thread has locked, or
- * that is not open for this handle. */
+ * that is not open for this handle. Another thread can open the slot at this
+ * moment, so a slot that is not open for this handle is left as it is. */
 static AIC_RT_NOINLINE void* aic_rt_slot_lock_slow(AicSlotHeader* slot, int64_t handle) {
-    aic_rt_slot_lock_any(slot);
-    uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
-    if (!aic_rt_slot_is_open(state, handle)) {
-        atomic_store_explicit(&slot->state, state - 1, memory_order_release);
-        return NULL;
+    unsigned attempt = 0;
+    for (;;) {
+        uint64_t state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+        if (!aic_rt_slot_is_open(state, handle)) {
+            return NULL;
+        }
+        if ((state & AIC_RT_SLOT_USERS) == 0 &&
+            atomic_compare_exchange_weak_explicit(
+                &slot->state,
+                &state,
+                state + 1,
+                memory_order_acquire,
+                memory_order_relaxed
+            )) {
+            return slot;
+        }
+        aic_rt_slot_lock_wait(attempt++);
     }
-    return slot;
 }
 
 /* Starts to work with the object as the only thread. NULL when the handle is

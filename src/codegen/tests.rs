@@ -3163,6 +3163,128 @@ fn main() -> Int {
 }
 
 #[test]
+fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
+    // One thread opens and closes objects in one slot. Three threads use its
+    // handles, which are often closed already. Such a use must not touch the
+    // slot: it could undo the opening of the next object, or lock it for ever.
+    const HARNESS: &str = r#"#include "runtime.c"
+typedef struct {
+    const char* name;
+    int64_t (*open)(int64_t* out_handle);
+    int64_t (*use)(int64_t handle);
+    int64_t (*close)(int64_t handle);
+} Kind;
+
+static int64_t open_map(int64_t* out) { return aic_rt_map_new(1, 1, out); }
+static int64_t use_map(int64_t handle) { int64_t size = 0; return aic_rt_map_size(handle, &size); }
+static int64_t open_buffer(int64_t* out) { return aic_rt_buffer_new(8, out); }
+static int64_t use_buffer(int64_t handle) { int64_t at = 0; return aic_rt_buffer_position(handle, &at); }
+static int64_t open_arc(int64_t* out) { return aic_rt_conc_arc_new("x", 1, 1, out); }
+static int64_t use_arc(int64_t handle) { int64_t n = 0; return aic_rt_conc_arc_strong_count(handle, &n); }
+
+/* Maps and buffers use the slot that the thread keeps, an Arc the free list. */
+static const Kind kinds[] = {
+    {"map", open_map, use_map, aic_rt_map_close},
+    {"buffer", open_buffer, use_buffer, aic_rt_buffer_close},
+    {"arc", open_arc, use_arc, aic_rt_conc_arc_release},
+};
+static const Kind* kind;
+static _Atomic int64_t shared;
+static atomic_int stop;
+
+static void* user(void* unused) {
+    while (!atomic_load(&stop)) {
+        int64_t handle = atomic_load(&shared);
+        for (int i = 0; handle != 0 && i < 20; ++i) {
+            (void)kind->use(handle);
+        }
+    }
+    return unused;
+}
+
+static void check(int ok, const char* what, int object) {
+    if (!ok) {
+        printf("%s %d: %s\n", kind->name, object, what);
+        fflush(stdout);
+        _exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    kind = &kinds[argc > 1 ? atoi(argv[1]) : 0];
+    pthread_t users[3];
+    for (int i = 0; i < 3; ++i) {
+        check(pthread_create(&users[i], NULL, user, NULL) == 0, "no thread", i);
+    }
+    for (int object = 0; object < 1000000; ++object) {
+        int64_t handle = 0;
+        check(kind->open(&handle) == 0, "cannot be opened", object);
+        atomic_store(&shared, handle);
+        check(kind->use(handle) == 0, "an open handle is refused", object);
+        check(kind->close(handle) == 0, "cannot be closed", object);
+        check(kind->use(handle) != 0, "a closed handle is accepted", object);
+    }
+    atomic_store(&stop, 1);
+    for (int i = 0; i < 3; ++i) {
+        pthread_join(users[i], NULL);
+    }
+    return 0;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("runtime.c"), runtime_c_source()).expect("write runtime");
+    fs::write(dir.path().join("main.c"), HARNESS).expect("write harness");
+    let mut args = vec![
+        "-O1",
+        "-w",
+        "-DAIC_RT_TLS_OPENSSL=0",
+        "main.c",
+        "-o",
+        "harness",
+    ];
+    if cfg!(windows) {
+        args.extend(["-lws2_32", "-lbcrypt"]);
+    } else {
+        args.extend(["-lm", "-lpthread"]);
+    }
+    let output = std::process::Command::new("clang")
+        .current_dir(dir.path())
+        .args(&args)
+        .output()
+        .expect("run clang");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (index, name) in ["map", "buffer", "arc"].iter().enumerate() {
+        let mut child = std::process::Command::new(dir.path().join("harness"))
+            .arg(index.to_string())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("run harness");
+        // It needs about a second. A slot that stays locked never ends.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while child.try_wait().expect("poll harness").is_none() {
+            if std::time::Instant::now() > deadline {
+                child.kill().expect("stop harness");
+                child.wait().expect("wait for harness");
+                panic!("{name}: the thread that opens objects hangs");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().expect("harness output");
+        assert!(
+            output.status.success(),
+            "{}{:?}",
+            String::from_utf8_lossy(&output.stdout),
+            output.status
+        );
+    }
+}
+
+#[test]
 fn debug_runtime_detects_misuse_of_counted_blocks() {
     // The leak-checking runtime must stop at each mistake that generated code
     // or a runtime function could make with a block, and name it.
