@@ -30,6 +30,13 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 
 Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-how-they-are-addressed): 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.7 ([#483]), 3.17. 3.12 comes first after 3.8 because it fixes a crash in programs that are correct. 3.13 comes before 3.9 so that the largest change to code generation is made under the new gates.
 
+From 2026-12-23 on, two sessions work at the same time, so the order above is split into two lanes. The lanes mostly change different files:
+
+- **Runtime, concurrency and test gates:** 3.12, 3.13, 4.9, 3.15, 3.16, 4.7.
+- **Analysis and code generation:** 3.9, 3.3, 3.4, 3.5, 3.14, 3.10.
+
+3.17 comes last. 4.9 waits for 3.9. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
+
 3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
 
 Why 3.7 comes before the speed work: today a `Drop` value is a counted block whose release is visible, and code generation has an exception for it in several places (`type_is_transferable`, copies, closures). Removing the exception first makes 3.8 and 3.9 smaller. The breaking change also reaches users while few programs have a `Drop` impl.
