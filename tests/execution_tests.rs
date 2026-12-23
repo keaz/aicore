@@ -8286,9 +8286,11 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     // The manager ages idle entries once per loop iteration, and a loaded
     // machine runs fewer iterations per millisecond. Wait for the reap itself.
     // Poll at most 100 times so a pool that never reaps fails the test
-    // instead of hanging.
+    // instead of hanging. A slow start can reap an entry before the first
+    // `acquire`, so only entries that go from here on count.
+    let destroyed = pool_stats(pool).destroyed;
     let mut polls = 0;
-    while pool_stats(pool).destroyed < 1 && polls < 100 {
+    while pool_stats(pool).destroyed <= destroyed && polls < 100 {
         wait_ms(10);
         polls = polls + 1;
     };
