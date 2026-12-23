@@ -259,27 +259,27 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_vec_len(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_vec_cap(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_vec_new(i8**, i64*, i64*)\n");
-        text.push_str("declare i64 @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)\n");
-        text.push_str("declare i64 @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)\n");
+        text.push_str("declare void @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)\n");
+        text.push_str("declare void @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_vec_get(i8*, i64, i64, i64, i64, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_set(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_take_at(i8**, i64*, i64*, i64, i64, i8*, i8*)\n");
         text.push_str(
             "declare i64 @aic_rt_vec_swap_remove(i8**, i64*, i64*, i64, i64, i8*, i8*)\n",
         );
-        text.push_str("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_try_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
-        text.push_str("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str(
-            "declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)\n",
+            "declare void @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)\n",
         );
         text.push_str(
-            "declare i64 @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)\n",
+            "declare void @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)\n",
         );
         text.push_str("declare void @aic_rt_vec_clear(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str("declare void @aic_rt_panic(i8*, i64, i64, i64, i64)\n\n");

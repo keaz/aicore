@@ -488,10 +488,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_with_capacity(i64 {}, i64 {}, i8** {}, i64* {}, i64* {})",
-            _err,
+            "  call void @aic_rt_vec_with_capacity(i64 {}, i64 {}, i8** {}, i64* {}, i64* {})",
             capacity.repr.clone().unwrap_or_else(|| "0".to_string()),
             elem_size,
             out_ptr_slot,
@@ -574,10 +572,9 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_of(i8* {}, i64 {}, i8** {}, i64* {}, i64* {})",
-            _err, value_ptr, elem_size, out_ptr_slot, out_len_slot, out_cap_slot
+            "  call void @aic_rt_vec_of(i8* {}, i64 {}, i8** {}, i64* {}, i64* {})",
+            value_ptr, elem_size, out_ptr_slot, out_len_slot, out_cap_slot
         ));
         self.load_vec_from_slots(
             &result_ty,
@@ -981,10 +978,9 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_push_counted(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i8* {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size, value_ptr, elem_ops
+            "  call void @aic_rt_vec_push_counted(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i8* {})",
+            ptr_slot, len_slot, cap_slot, elem_size, value_ptr, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -1012,10 +1008,9 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_pop(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
+            "  call void @aic_rt_vec_pop(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -1141,10 +1136,8 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_insert(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {}, i8* {})",
-            _err,
+            "  call void @aic_rt_vec_insert(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {}, i8* {})",
             ptr_slot,
             len_slot,
             cap_slot,
@@ -1189,10 +1182,8 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_remove_at(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
-            _err,
+            "  call void @aic_rt_vec_remove_at(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
             ptr_slot,
             len_slot,
             cap_slot,
@@ -1299,10 +1290,9 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_reverse(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
+            "  call void @aic_rt_vec_reverse(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
@@ -1345,10 +1335,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_slice(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {}, i8* {})",
-            _err,
+            "  call void @aic_rt_vec_slice(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {}, i8* {})",
             ptr,
             len,
             cap,
@@ -1410,10 +1398,8 @@ impl<'a> Generator<'a> {
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&left, args[0].span, fctx)?;
         let elem_ops = self.elem_ops_operand(&elem_ty);
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_append(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i64 {}, i64 {}, i8* {})",
-            _err,
+            "  call void @aic_rt_vec_append(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i64 {}, i64 {}, i8* {})",
             ptr_slot,
             len_slot,
             cap_slot,
@@ -1493,8 +1479,12 @@ impl<'a> Generator<'a> {
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
         let status = self.new_temp();
+        let call = match name {
+            "reserve" => "call void".to_string(),
+            _ => format!("{status} = call i64"),
+        };
         fctx.lines.push(format!(
-            "  {status} = call i64 @aic_rt_vec_{name}(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {}, i64 {elem_size}, i8* {elem_ops})",
+            "  {call} @aic_rt_vec_{name}(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {}, i64 {elem_size}, i8* {elem_ops})",
             additional.repr.as_deref().unwrap_or("0"),
         ));
         let grown =
@@ -1542,10 +1532,9 @@ impl<'a> Generator<'a> {
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_shrink_to_fit(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
-            _err, ptr_slot, len_slot, cap_slot, elem_size, elem_ops
+            "  call void @aic_rt_vec_shrink_to_fit(i8** {}, i64* {}, i64* {}, i64 {}, i8* {})",
+            ptr_slot, len_slot, cap_slot, elem_size, elem_ops
         ));
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }

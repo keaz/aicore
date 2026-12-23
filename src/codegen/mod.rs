@@ -2570,7 +2570,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     }
     if artifact != ArtifactKind::Exe {
         llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
-        // Second, because a failed allocation of the first one panics.
+        // Second, because the first one writes a message with it.
         llvm_to_compile = add_library_panic_fallback(
             &llvm_to_compile,
             target_is_windows(options.target_triple.as_deref()),
@@ -2885,7 +2885,9 @@ fn probe_pkg_config_flags(package: &str) -> Option<(Vec<String>, Vec<String>)> {
 /// `AIC_BACKTRACE` stack trace. The fallback uses only `write` (`_write` on
 /// Windows) and `exit`.
 fn add_library_panic_fallback(llvm_ir: &str, windows: bool) -> String {
-    if !llvm_ir.contains("call void @aic_rt_panic(") {
+    if !llvm_ir.contains("call void @aic_rt_panic(")
+        && !llvm_ir.contains("call void @aic_rt_panic_fallback.")
+    {
         return llvm_ir.to_string();
     }
     let mut out = String::with_capacity(llvm_ir.len() + 4096);
@@ -3059,7 +3061,10 @@ done:
     ),
     (
         "i8* @aic_rt_heap_alloc(",
-        r#"define weak i8* @aic_rt_heap_alloc(i64 %size) {
+        // Says the same as `aic_rt_out_of_memory` in `runtime/part01.c`.
+        r#"@aic_rt_library_no_memory = private unnamed_addr constant [47 x i8] c"AICore runtime: out of memory: cannot allocate "
+@aic_rt_library_bytes = private unnamed_addr constant [7 x i8] c" bytes\0A"
+define weak i8* @aic_rt_heap_alloc(i64 %size) {
 entry:
   %total = add i64 %size, 16
   %header = call i8* @malloc(i64 %total)
@@ -3073,7 +3078,11 @@ block:
   %ptr = getelementptr inbounds i8, i8* %header, i64 16
   ret i8* %ptr
 failed:
-  ret i8* null
+  call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([47 x i8], [47 x i8]* @aic_rt_library_no_memory, i64 0, i64 0), i64 47)
+  call void @aic_rt_panic_fallback.write_u64(i64 %size)
+  call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([7 x i8], [7 x i8]* @aic_rt_library_bytes, i64 0, i64 0), i64 7)
+  call void @_Exit(i32 71)
+  unreachable
 }
 "#,
     ),
@@ -3088,8 +3097,7 @@ entry:
 allocate:
   %size = add i64 %len, 1
   %copy = call i8* @aic_rt_heap_alloc(i64 %size)
-  %full = icmp eq i8* %copy, null
-  br i1 %full, label %failed, label %next_byte
+  br label %next_byte
 next_byte:
   %at = phi i64 [ 0, %allocate ], [ %after, %copy_byte ]
   %to = getelementptr inbounds i8, i8* %copy, i64 %at
@@ -3232,20 +3240,13 @@ entry:
     ),
     (
         "i8* @aic_rt_box_alloc(",
-        r#"@aic_rt_library_no_memory = private unnamed_addr constant [37 x i8] c"out of memory for a value on the heap"
-define weak i8* @aic_rt_box_alloc(i64 %size, i8* %ops) {
+        r#"define weak i8* @aic_rt_box_alloc(i64 %size, i8* %ops) {
 entry:
   %ptr = call i8* @aic_rt_heap_alloc(i64 %size)
-  %none = icmp eq i8* %ptr, null
-  br i1 %none, label %failed, label %block
-block:
   %meta = getelementptr inbounds i8, i8* %ptr, i64 -8
   %ops_slot = bitcast i8* %meta to i8**
   store i8* %ops, i8** %ops_slot
   ret i8* %ptr
-failed:
-  call void @aic_rt_panic(i8* getelementptr inbounds ([37 x i8], [37 x i8]* @aic_rt_library_no_memory, i64 0, i64 0), i64 37, i64 37, i64 0, i64 0)
-  ret i8* null
 }
 "#,
     ),
@@ -3303,12 +3304,6 @@ entry:
   br i1 %is_running, label %wait, label %first
 wait:
   %node = call i8* @aic_rt_heap_alloc(i64 112)
-  %none = icmp eq i8* %node, null
-  br i1 %none, label %now, label %keep
-now:
-  %direct = call i64 %run(i8* %left, i8* %right)
-  ret i64 %direct
-keep:
   %words = bitcast i8* %node to i64*
   %before = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 1)
   store i64 %before, i64* %words
@@ -3320,7 +3315,7 @@ keep:
   %count = udiv i64 %size, 8
   br label %next_word
 next_word:
-  %at = phi i64 [ 0, %keep ], [ %after, %copy_word ]
+  %at = phi i64 [ 0, %wait ], [ %after, %copy_word ]
   %more = icmp ult i64 %at, %count
   br i1 %more, label %copy_word, label %queued
 copy_word:
@@ -3454,6 +3449,7 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
     // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
     for (symbol, declaration, used) in [
         ("malloc", "declare i8* @malloc(i64)\n", needed[2]),
+        ("_Exit", "declare void @_Exit(i32)\n", needed[2]),
         (
             "free",
             "declare void @free(i8*)\n",

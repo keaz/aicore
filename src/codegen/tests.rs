@@ -1947,43 +1947,43 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare void @aic_rt_vec_new(i8**, i64*, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)"));
+        .contains("declare void @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)"));
+        .contains("declare void @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_vec_get(i8*, i64, i64, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)"));
+        .contains("declare void @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_vec_set(i8**, i64*, i64*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)"));
+        .contains("declare void @aic_rt_vec_insert(i8**, i64*, i64*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_remove_at(i8**, i64*, i64*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)"));
     assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)"
+        "declare void @aic_rt_vec_slice(i8*, i64, i64, i64, i64, i64, i8**, i64*, i64*, i8*)"
     ));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)"));
+        .contains("declare void @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare void @aic_rt_vec_clear(i8**, i64*, i64*, i64, i8*)"));
@@ -2430,19 +2430,19 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_string_parse_int("));
     assert!(runtime_c_source().contains("void aic_rt_string_join("));
     assert!(runtime_c_source().contains("void aic_rt_vec_new("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_with_capacity("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_of("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_with_capacity("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_of("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_get("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_push("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_pop("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_pop("));
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_set("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_insert("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_remove_at("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_reserve("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_shrink_to_fit("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_reverse("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_slice("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_vec_append("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_insert("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_remove_at("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_reserve("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_shrink_to_fit("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_reverse("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_slice("));
+    assert!(runtime_c_source().contains("void aic_rt_vec_append("));
     assert!(runtime_c_source().contains("void aic_rt_vec_clear("));
     assert!(runtime_c_source().contains("int64_t aic_rt_fs_metadata("));
     assert!(runtime_c_source()

@@ -542,6 +542,7 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
 
 #define AIC_RT_INLINE inline __attribute__((always_inline))
 #define AIC_RT_NOINLINE __attribute__((noinline))
+#define AIC_RT_COLD __attribute__((cold, noinline))
 
 /*
  * Running out of memory and out of stack.
@@ -589,7 +590,7 @@ static _Noreturn void aic_rt_stop(const char* message, int exit_code) {
 }
 
 /* There is no memory for `count` times `size` bytes. */
-static _Noreturn AIC_RT_NOINLINE void aic_rt_out_of_memory(
+static _Noreturn AIC_RT_COLD void aic_rt_out_of_memory(
     size_t count,
     size_t size
 ) {
@@ -1419,40 +1420,31 @@ static size_t aic_rt_env_read(const char* name, char* out, size_t size) {
     return len;
 }
 
-/* A copy of the variable for `aic_rt_sys_free`. NULL when it is not set, or
- * with `*out_failed` set when memory is exhausted. */
-static char* aic_rt_env_copy(const char* name, int* out_failed) {
+/* A copy of the variable for `aic_rt_sys_free`, or NULL when it is not set. */
+static char* aic_rt_env_copy(const char* name) {
     char* copy = NULL;
-    *out_failed = 0;
     (void)pthread_mutex_lock(&aic_rt_env_lock);
     const char* value = getenv(name);
     if (value != NULL) {
         size_t bytes = strlen(value) + 1;
         copy = (char*)aic_rt_sys_malloc(bytes);
-        if (copy != NULL) {
-            memcpy(copy, value, bytes);
-        } else {
-            *out_failed = 1;
-        }
+        memcpy(copy, value, bytes);
     }
     (void)pthread_mutex_unlock(&aic_rt_env_lock);
     return copy;
 }
 
 /* The same as `aic_rt_env_copy`, with `fallback` for a variable that is not
- * set, is empty, or cannot be copied. */
+ * set or is empty. */
 static char* aic_rt_env_copy_or(const char* name, const char* fallback) {
-    int failed = 0;
-    char* copy = aic_rt_env_copy(name, &failed);
+    char* copy = aic_rt_env_copy(name);
     if (copy != NULL && copy[0] != '\0') {
         return copy;
     }
     aic_rt_sys_free(copy);
     size_t bytes = strlen(fallback) + 1;
     copy = (char*)aic_rt_sys_malloc(bytes);
-    if (copy != NULL) {
-        memcpy(copy, fallback, bytes);
-    }
+    memcpy(copy, fallback, bytes);
     return copy;
 }
 
@@ -1886,7 +1878,7 @@ static AIC_RT_INLINE void* aic_rt_block_try_alloc(size_t bytes) {
     return block + 1;
 }
 
-static void* aic_rt_block_alloc(size_t bytes) {
+static AIC_RT_INLINE void* aic_rt_block_alloc(size_t bytes) {
     void* ptr = aic_rt_block_try_alloc(bytes);
     if (ptr == NULL) {
         aic_rt_out_of_memory(1, bytes);
@@ -2100,22 +2092,17 @@ int64_t aic_rt_release_is_deferring(void) {
     return aic_rt_releases.len > aic_rt_releases.mark ? 1 : 0;
 }
 
-/* Returns 0 when memory runs out. */
-static int aic_rt_release_defer(const AicRtReleaseWork* work) {
+static void aic_rt_release_defer(const AicRtReleaseWork* work) {
     if (aic_rt_releases.len == aic_rt_releases.cap) {
         size_t next_cap = aic_rt_releases.cap == 0 ? 64 : aic_rt_releases.cap * 2;
         AicRtReleaseWork* grown = (AicRtReleaseWork*)aic_rt_sys_realloc(
             aic_rt_releases.items,
             next_cap * sizeof(AicRtReleaseWork)
         );
-        if (grown == NULL) {
-            return 0;
-        }
         aic_rt_releases.items = grown;
         aic_rt_releases.cap = next_cap;
     }
     aic_rt_releases.items[aic_rt_releases.len++] = *work;
-    return 1;
 }
 
 /* Does the work in the list. The next item is the last one, so what an item
@@ -2152,7 +2139,8 @@ static void aic_rt_release_drain(void) {
 static void aic_rt_release_perform(const AicRtReleaseWork* work, int ordered) {
     int waits = aic_rt_releases.depth >= AIC_RT_RELEASE_DEPTH ||
         (ordered && aic_rt_releases.len > aic_rt_releases.mark);
-    if (waits && aic_rt_release_defer(work)) {
+    if (waits) {
+        aic_rt_release_defer(work);
         return;
     }
     aic_rt_releases.depth += 1;
@@ -2194,7 +2182,8 @@ static void aic_rt_block_drop_reference(
         return;
     }
     AicRtReleaseWork work = {AIC_RT_DROP_REFERENCE, ptr, 0, fn, elem_ops, elem_size};
-    if (ordered && aic_rt_release_is_deferring() && aic_rt_release_defer(&work)) {
+    if (ordered && aic_rt_release_is_deferring()) {
+        aic_rt_release_defer(&work);
         return;
     }
     if (!aic_rt_block_count_down(block, count)) {
@@ -2247,12 +2236,6 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
 /* Type-erased blocks: the header names the routines for the contents. */
 void* aic_rt_box_alloc(int64_t size, const AicRtBoxOps* ops) {
     void* ptr = aic_rt_heap_alloc(size);
-    if (ptr == NULL) {
-        static const char message[] = "out of memory for a value on the heap";
-        int64_t len = (int64_t)sizeof(message) - 1;
-        aic_rt_panic(message, len, len, 0, 0);
-        return NULL;
-    }
     aic_rt_block_of(ptr)->meta.ops = ops;
     return ptr;
 }
@@ -2295,7 +2278,7 @@ static _Thread_local struct {
     size_t base; /* the comparison that runs now began with this `len` */
 } aic_rt_equals;
 
-/* Returns 0 when memory runs out. */
+/* Returns 0 for a value that is too large for the list. */
 static int aic_rt_eq_defer(AicRtEqFn run, const void* left, const void* right, int64_t size) {
     if (size > (int64_t)sizeof(aic_rt_equals.items->left)) {
         return 0;
@@ -2306,9 +2289,6 @@ static int aic_rt_eq_defer(AicRtEqFn run, const void* left, const void* right, i
             aic_rt_equals.items,
             next_cap * sizeof(AicRtEqWork)
         );
-        if (grown == NULL) {
-            return 0;
-        }
         aic_rt_equals.items = grown;
         aic_rt_equals.cap = next_cap;
     }
@@ -2414,10 +2394,6 @@ static void aic_rt_shared_owner_add(int64_t key, AicRtOwnedFn fn) {
     if (*link == NULL) {
         AicRtSharedOwner* entry =
             (AicRtSharedOwner*)aic_rt_sys_calloc(1, sizeof(AicRtSharedOwner));
-        if (entry == NULL) {
-            fputs("AICore runtime: out of memory for a shared resource\n", stderr);
-            abort();
-        }
         entry->key = key;
         entry->fn = fn;
         *link = entry;
@@ -2526,9 +2502,6 @@ char* aic_rt_string_clone(const char* ptr, int64_t len) {
         return NULL;
     }
     char* out = (char*)malloc((size_t)len + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     memcpy(out, ptr, (size_t)len);
     out[len] = '\0';
     return out;
@@ -2597,22 +2570,17 @@ static void aic_rt_walk_run(const AicRtWalkWork* work) {
     }
 }
 
-/* Returns 0 when memory runs out. */
-static int aic_rt_walk_defer(const AicRtWalkWork* work) {
+static void aic_rt_walk_defer(const AicRtWalkWork* work) {
     if (aic_rt_walks.len == aic_rt_walks.cap) {
         size_t next_cap = aic_rt_walks.cap == 0 ? 64 : aic_rt_walks.cap * 2;
         AicRtWalkWork* grown = (AicRtWalkWork*)aic_rt_sys_realloc(
             aic_rt_walks.items,
             next_cap * sizeof(AicRtWalkWork)
         );
-        if (grown == NULL) {
-            return 0;
-        }
         aic_rt_walks.items = grown;
         aic_rt_walks.cap = next_cap;
     }
     aic_rt_walks.items[aic_rt_walks.len++] = *work;
-    return 1;
 }
 
 static void aic_rt_walk_end(void) {
@@ -2638,7 +2606,8 @@ static void aic_rt_walk(const AicRtWalkWork* work) {
     if (work->hand_over == NULL || work->count <= 0) {
         return;
     }
-    if (aic_rt_walks.depth >= AIC_RT_RELEASE_DEPTH && aic_rt_walk_defer(work)) {
+    if (aic_rt_walks.depth >= AIC_RT_RELEASE_DEPTH) {
+        aic_rt_walk_defer(work);
         return;
     }
     aic_rt_walks.depth += 1;
@@ -2683,18 +2652,13 @@ static void* aic_rt_walk_find_copy(const void* src, int64_t len) {
     return entry->copy;
 }
 
-/* Remembers a copy. Returns 0 when memory runs out: `src` then gets another
- * copy the next time. */
-static int aic_rt_walk_remember(const AicRtWalkCopy* copy) {
+static void aic_rt_walk_remember(const AicRtWalkCopy* copy) {
     if (aic_rt_walks.copies_len * 2 >= aic_rt_walks.copies_cap) {
         size_t old_cap = aic_rt_walks.copies_cap;
         AicRtWalkCopy* old = aic_rt_walks.copies;
         size_t next_cap = old_cap == 0 ? 16 : old_cap * 2;
         AicRtWalkCopy* grown =
             (AicRtWalkCopy*)aic_rt_sys_calloc(next_cap, sizeof(AicRtWalkCopy));
-        if (grown == NULL) {
-            return 0;
-        }
         aic_rt_walks.copies = grown;
         aic_rt_walks.copies_cap = next_cap;
         for (size_t i = 0; i < old_cap; ++i) {
@@ -2706,7 +2670,6 @@ static int aic_rt_walk_remember(const AicRtWalkCopy* copy) {
     }
     *aic_rt_walk_copy_at(copy->src, copy->len) = *copy;
     aic_rt_walks.copies_len += 1;
-    return 1;
 }
 
 typedef enum {
@@ -2732,21 +2695,12 @@ static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t mode) {
     return count == 1 ? AIC_RT_BLOCK_KEPT : AIC_RT_BLOCK_COPIED;
 }
 
-/* The copy has to exist: the value may not go without it, nor with the block. */
-static void* aic_rt_hand_over_copy(void* copy) {
-    if (copy == NULL) {
-        fputs("AICore runtime: out of memory for a value that goes to another thread\n", stderr);
-        abort();
-    }
-    return copy;
-}
-
 /* `slot` holds a String. */
 void aic_rt_string_hand_over(void* slot, int64_t mode) {
     AicString* value = (AicString*)slot;
     if (aic_rt_block_hand_over(value->ptr, mode) == AIC_RT_BLOCK_COPIED) {
         AicRtBlock* block = aic_rt_block_of(value->ptr);
-        value->ptr = (const char*)aic_rt_hand_over_copy(aic_rt_string_clone(value->ptr, value->len));
+        value->ptr = aic_rt_string_clone(value->ptr, value->len);
         value->cap = value->len;
         block->count -= 1;
     }
@@ -2779,7 +2733,7 @@ void aic_rt_box_hand_over(void* slot, int64_t mode) {
             return;
         }
         const AicRtBoxOps* ops = aic_rt_block_of(ptr)->meta.ops;
-        copy = aic_rt_hand_over_copy(aic_rt_box_alloc(ops->size, ops));
+        copy = aic_rt_box_alloc(ops->size, ops);
         if (ops->share != NULL) {
             ops->share(copy, ptr);
         } else {
@@ -2792,8 +2746,10 @@ void aic_rt_box_hand_over(void* slot, int64_t mode) {
             {AIC_RT_DROP_REFERENCE, ptr, 0, release, NULL, 0},
             ops->ordered != 0
         };
-        if (ops->hand_over == NULL || !aic_rt_walk_remember(&entry)) {
+        if (ops->hand_over == NULL) {
             aic_rt_block_of(ptr)->count -= 1;
+        } else {
+            aic_rt_walk_remember(&entry);
         }
     }
     if (step != AIC_RT_BLOCK_DONE) {
@@ -2835,8 +2791,8 @@ static int64_t aic_rt_sandbox_violation(const char* domain, const char* operatio
         fprintf(
             stderr,
             "{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"%s\",\"profile\":\"%s\",\"domain\":\"%s\",\"operation\":\"%s\"}\n",
-            trace_id == NULL ? "unknown" : trace_id,
-            profile == NULL ? "unknown" : profile,
+            trace_id,
+            profile,
             domain == NULL ? "" : domain,
             operation == NULL ? "" : operation
         );
@@ -2963,9 +2919,6 @@ static int aic_rt_mock_buffer_reserve(AicRtMockBuffer* buf, size_t needed) {
     }
 
     char* grown = (char*)realloc(buf->data, next_cap + 1);
-    if (grown == NULL) {
-        return 0;
-    }
     buf->data = grown;
     buf->cap = next_cap;
     if (buf->len == 0) {
@@ -3021,10 +2974,6 @@ static int64_t aic_rt_mock_take_buffer(AicRtMockBuffer* buf, char** out_ptr, int
     (void)pthread_mutex_lock(&aic_rt_mock_lock);
     size_t len = buf->len;
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        (void)pthread_mutex_unlock(&aic_rt_mock_lock);
-        return 3;
-    }
     if (len > 0) {
         memcpy(out, buf->data, len);
     }
@@ -3047,9 +2996,6 @@ static int64_t aic_rt_mock_set_stdin_locked(const char* ptr, int64_t len) {
     char* next = NULL;
     if (len > 0) {
         next = (char*)malloc((size_t)len + 1);
-        if (next == NULL) {
-            return 3;
-        }
         memcpy(next, ptr, (size_t)len);
         next[(size_t)len] = '\0';
     }
@@ -3078,8 +3024,7 @@ static void aic_rt_mock_load_stdin_from_env_locked(void) {
     }
     aic_rt_mock_stdin_loaded_from_env = 1;
 
-    int failed = 0;
-    char* raw = aic_rt_env_copy("AIC_TEST_IO_STDIN", &failed);
+    char* raw = aic_rt_env_copy("AIC_TEST_IO_STDIN");
     if (raw == NULL) {
         return;
     }
@@ -3120,9 +3065,6 @@ static int64_t aic_rt_mock_read_line_locked(char** out_ptr, int64_t* out_len) {
 
     size_t line_len = cursor - start;
     char* line = (char*)malloc(line_len + 1);
-    if (line == NULL) {
-        return 3;
-    }
     if (line_len > 0) {
         memcpy(line, aic_rt_mock_stdin_data + start, line_len);
     }
@@ -3265,9 +3207,6 @@ static size_t aic_rt_io_utf8_char_width(unsigned char lead) {
 static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
     size_t cap = 128;
     char* line = (char*)malloc(cap + 1);
-    if (line == NULL) {
-        return 3;
-    }
 
     size_t len = 0;
     int ch = EOF;
@@ -3289,10 +3228,6 @@ static int64_t aic_rt_read_stdin_line(char** out_ptr, int64_t* out_len) {
                 return 3;
             }
             char* grown = (char*)realloc(line, next_cap + 1);
-            if (grown == NULL) {
-                free(line);
-                return 3;
-            }
             line = grown;
             cap = next_cap;
         }
@@ -3461,10 +3396,6 @@ int64_t aic_rt_read_char(char** out_ptr, int64_t* out_len) {
     }
 
     char* out = (char*)malloc(width + 1);
-    if (out == NULL) {
-        free(line);
-        return 3;
-    }
     memcpy(out, line, width);
     out[width] = '\0';
     free(line);
@@ -3774,9 +3705,7 @@ void aic_rt_log_emit(int64_t level, const char* ptr, int64_t len, int64_t cap) {
         fputs("\",\"ts\":\"", stderr);
         fputs(timestamp, stderr);
         fputs("\",\"trace_id\":\"", stderr);
-        if (trace_id != NULL) {
-            aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
-        }
+        aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
         fputs("\"}\n", stderr);
         aic_rt_sys_free(trace_id);
     } else {
@@ -4101,20 +4030,23 @@ static void aic_rt_vec_move_into(
     value->offset = 0;
 }
 
-static int aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
+static AIC_RT_NOINLINE void aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
     aic_rt_vec_move_into(value, aic_rt_vec_alloc_buffer(cap, value->elem), cap, ops);
-    return 1;
 }
 
 /* Turns the caller's reference to `value` into sole ownership of a buffer with
  * at least `min_cap` slots after `value->ptr`, holding the value's elements and
- * nothing after them. Returns 0, with nothing changed, when memory runs out. */
-static int aic_rt_vec_take(AicVecParts* value, size_t min_cap, const AicRtElemOps* ops) {
+ * nothing after them. */
+static AIC_RT_INLINE void aic_rt_vec_take(
+    AicVecParts* value,
+    size_t min_cap,
+    const AicRtElemOps* ops
+) {
     if (min_cap <= value->cap && value->base != NULL && aic_rt_is_unique(value->base)) {
         aic_rt_vec_trim_tail(value, ops);
-        return 1;
+        return;
     }
-    return aic_rt_vec_move_to(value, min_cap > value->cap ? min_cap : value->cap, ops);
+    aic_rt_vec_move_to(value, min_cap > value->cap ? min_cap : value->cap, ops);
 }
 
 /* A removal gives back the room of buffers of this many bytes and more. */
@@ -4123,8 +4055,7 @@ static int aic_rt_vec_take(AicVecParts* value, size_t min_cap, const AicRtElemOp
 /* Stores a value that an element was removed from. When it uses less than a
  * quarter of a large buffer that no other value reads, its elements move to a
  * buffer with room for twice as many. They move again after as many pushes, or
- * after half of them went, so a removal costs O(1) on average. Without memory
- * for the new buffer the value keeps the old one. */
+ * after half of them went, so a removal costs O(1) on average. */
 static void aic_rt_vec_store_removed(
     AicVecParts* value,
     const AicRtElemOps* ops,
@@ -4136,7 +4067,7 @@ static void aic_rt_vec_store_removed(
     size_t cap = value->len < 2 ? 4 : value->len * 2;
     if (value->len < slots / 4 && cap <= slots / 2 &&
         slots * value->elem >= AIC_RT_VEC_LARGE_BYTES && aic_rt_is_unique(value->base)) {
-        (void)aic_rt_vec_move_to(value, cap, ops);
+        aic_rt_vec_move_to(value, cap, ops);
     }
     aic_rt_vec_store(value, io_ptr, io_len, io_cap);
 }
@@ -4147,7 +4078,7 @@ static void aic_rt_vec_store_removed(
  * reference to `value` is only borrowed. `counted` tells whether every copy of
  * the value was counted, so that a count of one proves that no other value
  * reads the buffer. */
-static int aic_rt_vec_extend(
+static void aic_rt_vec_extend(
     AicVecParts* value,
     size_t need,
     const AicRtElemOps* ops,
@@ -4166,49 +4097,40 @@ static int aic_rt_vec_extend(
         if (!is_shared && block->meta.committed == end) {
             block->meta.committed = (int64_t)(value->offset + need);
             aic_rt_retain(value->base);
-            return 1;
+            return;
         }
     }
     size_t next_cap =
         aic_rt_vec_grown_capacity(value->cap > value->len ? value->cap : value->len, need);
     unsigned char* out =
         aic_rt_vec_copy_buffer(value->ptr, value->len, next_cap, value->elem, ops);
-    if (out == NULL) {
-        return 0;
-    }
     aic_rt_block_of(out)->meta.committed = (int64_t)need;
     value->ptr = out;
     value->base = out;
     value->cap = next_cap;
     value->offset = 0;
-    return 1;
 }
 
 /* Like aic_rt_vec_extend, but takes over the caller's reference to `value`: a
  * buffer that nobody else reads is extended or moved without touching the
  * counts of its elements. */
-static int aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRtElemOps* ops) {
+static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRtElemOps* ops) {
     unsigned char* base = value->base;
     if (base != NULL && aic_rt_is_unique(base)) {
         AicRtBlock* block = aic_rt_block_of(base);
         if (need <= value->cap &&
             aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
             block->meta.committed = (int64_t)(value->offset + need);
-            return 1;
+            return;
         }
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
-        if (!aic_rt_vec_take(value, min_cap, ops)) {
-            return 0;
-        }
+        aic_rt_vec_take(value, min_cap, ops);
         aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + need);
-        return 1;
+        return;
     }
-    if (!aic_rt_vec_extend(value, need, ops, 1)) {
-        return 0;
-    }
+    aic_rt_vec_extend(value, need, ops, 1);
     aic_rt_vec_drop_buffer(base, value->elem, ops);
-    return 1;
 }
 
 /* Adds a reference to a Vec value's buffer. */
@@ -4266,9 +4188,6 @@ void aic_rt_vec_clone(
     size_t count = (size_t)len;
     size_t elem_n = (size_t)elem_size;
     unsigned char* out = aic_rt_vec_copy_buffer(ptr, count, count, elem_n, NULL);
-    if (out == NULL) {
-        return;
-    }
     for (size_t i = 0; i < count; ++i) {
         ops->share(out + i * elem_n, (unsigned char*)(uintptr_t)ptr + i * elem_n);
     }
@@ -4305,9 +4224,7 @@ void aic_rt_vec_hand_over(
         unsigned char* copy = (unsigned char*)aic_rt_walk_find_copy(value.ptr, len);
         int is_known = copy != NULL;
         if (!is_known) {
-            copy = (unsigned char*)aic_rt_hand_over_copy(
-                aic_rt_vec_copy_buffer(value.ptr, value.len, value.len, value.elem, NULL)
-            );
+            copy = aic_rt_vec_copy_buffer(value.ptr, value.len, value.len, value.elem, NULL);
             for (size_t i = 0; ops != NULL && ops->share != NULL && i < value.len; ++i) {
                 ops->share(copy + i * value.elem, value.ptr + i * value.elem);
             }
@@ -4317,8 +4234,10 @@ void aic_rt_vec_hand_over(
                 {AIC_RT_DROP_REFERENCE, value.base, 0, NULL, ops, value.elem},
                 ops != NULL && ops->ordered != 0
             };
-            if (ops == NULL || ops->hand_over == NULL || !aic_rt_walk_remember(&entry)) {
+            if (ops == NULL || ops->hand_over == NULL) {
                 block->count -= 1;
+            } else {
+                aic_rt_walk_remember(&entry);
             }
         }
         value.ptr = copy;
@@ -4347,7 +4266,7 @@ void aic_rt_vec_new(unsigned char** out_ptr, int64_t* out_len, int64_t* out_cap)
     aic_rt_vec_set_empty(out_ptr, out_len, out_cap);
 }
 
-int64_t aic_rt_vec_with_capacity(
+void aic_rt_vec_with_capacity(
     int64_t capacity,
     int64_t elem_size,
     unsigned char** out_ptr,
@@ -4362,24 +4281,16 @@ int64_t aic_rt_vec_with_capacity(
         out_cap == NULL ||
         !aic_rt_vec_checked_non_negative_long(capacity, &cap_n) ||
         !aic_rt_vec_checked_non_negative_long(elem_size, &elem_n) ||
-        elem_n == 0) {
-        return 1;
+        elem_n == 0 ||
+        cap_n == 0) {
+        return;
     }
-    if (cap_n == 0) {
-        return 0;
-    }
-    unsigned char* out = aic_rt_vec_alloc_buffer(cap_n, elem_n);
-    if (out == NULL) {
-        return 1;
-    }
-    *out_ptr = out;
-    *out_len = 0;
+    *out_ptr = aic_rt_vec_alloc_buffer(cap_n, elem_n);
     *out_cap = (int64_t)cap_n;
-    return 0;
 }
 
 /* The value moves into the new buffer. */
-int64_t aic_rt_vec_of(
+void aic_rt_vec_of(
     const unsigned char* value_ptr,
     int64_t elem_size,
     unsigned char** out_ptr,
@@ -4394,16 +4305,11 @@ int64_t aic_rt_vec_of(
         out_ptr == NULL ||
         out_len == NULL ||
         out_cap == NULL) {
-        return 1;
+        return;
     }
-    unsigned char* out = aic_rt_vec_copy_buffer(value_ptr, 1, 1, elem_n, NULL);
-    if (out == NULL) {
-        return 1;
-    }
-    *out_ptr = out;
+    *out_ptr = aic_rt_vec_copy_buffer(value_ptr, 1, 1, elem_n, NULL);
     *out_len = 1;
     *out_cap = 1;
-    return 0;
 }
 
 /* Copies the element's bytes out; the caller adds the references it keeps. */
@@ -4442,7 +4348,7 @@ int64_t aic_rt_vec_get(
  * An element passed by pointer always moves into the callee, which releases it
  * when it is not stored. `ops` is NULL for elements that hold no shared values.
  */
-int64_t aic_rt_vec_push_counted(
+void aic_rt_vec_push_counted(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4452,18 +4358,14 @@ int64_t aic_rt_vec_push_counted(
 ) {
     AicVecParts value;
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
+        return;
     }
     aic_rt_vec_elem_hold(ops, value_ptr);
     size_t need = value.len + 1;
-    if (!aic_rt_vec_extend_owned(&value, need, ops)) {
-        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
-        return 1;
-    }
+    aic_rt_vec_extend_owned(&value, need, ops);
     memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
 }
 
 /* `push` for generated code that does not count references: it borrows the Vec
@@ -4480,17 +4382,14 @@ int64_t aic_rt_vec_push(
         return 1;
     }
     size_t need = value.len + 1;
-    if (!aic_rt_vec_extend(&value, need, NULL, 0)) {
-        aic_rt_retain(value.base);
-        return 1;
-    }
+    aic_rt_vec_extend(&value, need, NULL, 0);
     memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return 0;
 }
 
-int64_t aic_rt_vec_pop(
+void aic_rt_vec_pop(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4498,18 +4397,14 @@ int64_t aic_rt_vec_pop(
     const AicRtElemOps* ops
 ) {
     AicVecParts value;
-    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
-    }
-    if (value.len == 0) {
-        return 0;
+    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || value.len == 0) {
+        return;
     }
     value.len -= 1;
     if (aic_rt_is_unique(value.base)) {
         aic_rt_vec_trim_tail(&value, ops);
     }
     aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-    return 0;
 }
 
 /* The address of element `index` for a write in place: the value in the io
@@ -4530,9 +4425,7 @@ unsigned char* aic_rt_vec_element_mut(
     }
     /* The Vec itself can be a part of an element of another one. */
     int64_t held = aic_rt_block_of(value.base)->meta.committed & AIC_RT_VEC_HELD;
-    if (!aic_rt_vec_take(&value, value.cap, ops)) {
-        return NULL;
-    }
+    aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_block_of(value.base)->meta.committed |= held;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return value.ptr + (size_t)index * value.elem;
@@ -4551,10 +4444,11 @@ int64_t aic_rt_vec_set(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return 0;
     }
-    if (index < 0 || (size_t)index >= value.len || !aic_rt_vec_take(&value, value.cap, ops)) {
+    if (index < 0 || (size_t)index >= value.len) {
         aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
         return 0;
     }
+    aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_vec_elem_hold(ops, value_ptr);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     aic_rt_vec_elem_release(ops, slot);
@@ -4563,7 +4457,7 @@ int64_t aic_rt_vec_set(
     return 1;
 }
 
-int64_t aic_rt_vec_insert(
+void aic_rt_vec_insert(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4574,40 +4468,33 @@ int64_t aic_rt_vec_insert(
 ) {
     AicVecParts value;
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
+        return;
     }
     if (index < 0 || (size_t)index > value.len) {
         aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
-        return index < 0 ? 1 : 0;
+        return;
     }
     aic_rt_vec_elem_hold(ops, value_ptr);
     size_t idx = (size_t)index;
     size_t need = value.len + 1;
     if (idx == value.len) {
-        if (!aic_rt_vec_extend_owned(&value, need, ops)) {
-            aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
-            return 1;
-        }
+        aic_rt_vec_extend_owned(&value, need, ops);
         memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
         value.len = need;
         aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-        return 1;
+        return;
     }
     size_t min_cap = need <= value.cap ? value.cap : aic_rt_vec_grown_capacity(value.cap, need);
-    if (!aic_rt_vec_take(&value, min_cap, ops)) {
-        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
-        return 1;
-    }
+    aic_rt_vec_take(&value, min_cap, ops);
     unsigned char* slot = value.ptr + (idx * value.elem);
     memmove(slot + value.elem, slot, (value.len - idx) * value.elem);
     memcpy(slot, value_ptr, value.elem);
     value.len = need;
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + need);
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 1;
 }
 
-int64_t aic_rt_vec_remove_at(
+void aic_rt_vec_remove_at(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4616,13 +4503,11 @@ int64_t aic_rt_vec_remove_at(
     const AicRtElemOps* ops
 ) {
     AicVecParts value;
-    if (index < 0 || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
+    if (index < 0 || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) ||
+        (size_t)index >= value.len) {
+        return;
     }
     size_t idx = (size_t)index;
-    if (idx >= value.len) {
-        return 0;
-    }
     size_t remaining = value.len - 1;
     int unique = aic_rt_is_unique(value.base) != 0;
     if (idx == remaining) {
@@ -4632,14 +4517,12 @@ int64_t aic_rt_vec_remove_at(
             aic_rt_vec_trim_tail(&value, ops);
         }
         aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-        return 1;
+        return;
     }
     if (idx == 0) {
         if (value.offset >= AIC_RT_VEC_MAX_OFFSET) {
             /* The skip count is full: start over in a fresh buffer. */
-            if (!aic_rt_vec_take(&value, value.cap + 1, ops)) {
-                return 1;
-            }
+            aic_rt_vec_take(&value, value.cap + 1, ops);
             unique = 1;
         }
         /* Dropping the first element is a view of the same buffer starting
@@ -4655,18 +4538,15 @@ int64_t aic_rt_vec_remove_at(
         value.len = remaining;
         value.cap -= 1;
         aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-        return 1;
+        return;
     }
-    if (!aic_rt_vec_take(&value, value.cap, ops)) {
-        return 1;
-    }
+    aic_rt_vec_take(&value, value.cap, ops);
     unsigned char* slot = value.ptr + (idx * value.elem);
     aic_rt_vec_elem_release(ops, slot);
     memmove(slot, slot + value.elem, (remaining - idx) * value.elem);
     value.len = remaining;
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + remaining);
     aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-    return 1;
 }
 
 /* Takes element `index` out of the Vec. The element moves to `out_value`, or a
@@ -4706,7 +4586,7 @@ int64_t aic_rt_vec_take_at(
         aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
         return 1;
     }
-    (void)aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
+    aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
     return 1;
 }
 
@@ -4729,9 +4609,7 @@ int64_t aic_rt_vec_swap_remove(
         return aic_rt_vec_take_at(io_ptr, io_len, io_cap, index, elem_size, out_value, ops);
     }
     memset(out_value, 0, value.elem);
-    if (!aic_rt_vec_take(&value, value.cap, ops)) {
-        return 0;
-    }
+    aic_rt_vec_take(&value, value.cap, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     value.len -= 1;
     memcpy(out_value, slot, value.elem);
@@ -4741,7 +4619,7 @@ int64_t aic_rt_vec_swap_remove(
     return 1;
 }
 
-int64_t aic_rt_vec_reserve(
+void aic_rt_vec_reserve(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4750,26 +4628,14 @@ int64_t aic_rt_vec_reserve(
     const AicRtElemOps* ops
 ) {
     AicVecParts value;
-    size_t add_n = 0;
-    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
+    if (additional <= 0 || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return;
     }
-    if (additional <= 0) {
-        return 0;
+    size_t need = value.len + (size_t)additional;
+    if (need > value.cap) {
+        aic_rt_vec_take(&value, aic_rt_vec_grown_capacity(value.cap, need), ops);
+        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     }
-    if (!aic_rt_vec_checked_non_negative_long(additional, &add_n) ||
-        value.len > SIZE_MAX - add_n) {
-        return 1;
-    }
-    size_t need = value.len + add_n;
-    if (need <= value.cap) {
-        return 0;
-    }
-    if (!aic_rt_vec_take(&value, aic_rt_vec_grown_capacity(value.cap, need), ops)) {
-        return 1;
-    }
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
 }
 
 /* Like aic_rt_vec_reserve, for a size that can be too large. Returns 0 when
@@ -4811,7 +4677,7 @@ int64_t aic_rt_vec_try_reserve(
     return 0;
 }
 
-int64_t aic_rt_vec_shrink_to_fit(
+void aic_rt_vec_shrink_to_fit(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4819,25 +4685,20 @@ int64_t aic_rt_vec_shrink_to_fit(
     const AicRtElemOps* ops
 ) {
     AicVecParts value;
-    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
-    }
-    if (value.len == value.cap) {
-        return 0;
+    if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) ||
+        value.len == value.cap) {
+        return;
     }
     if (value.len == 0) {
         aic_rt_vec_drop_buffer(value.base, value.elem, ops);
         aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
-        return 0;
+        return;
     }
-    if (!aic_rt_vec_move_to(&value, value.len, ops)) {
-        return 1;
-    }
+    aic_rt_vec_move_to(&value, value.len, ops);
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
 }
 
-int64_t aic_rt_vec_reverse(
+void aic_rt_vec_reverse(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4846,11 +4707,9 @@ int64_t aic_rt_vec_reverse(
 ) {
     AicVecParts value;
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || value.len <= 1) {
-        return 0;
+        return;
     }
-    if (!aic_rt_vec_take(&value, value.cap, ops)) {
-        return 1;
-    }
+    aic_rt_vec_take(&value, value.cap, ops);
     for (size_t lo = 0, hi = value.len - 1; lo < hi; ++lo, --hi) {
         unsigned char* left = value.ptr + (lo * value.elem);
         unsigned char* right = value.ptr + (hi * value.elem);
@@ -4861,10 +4720,9 @@ int64_t aic_rt_vec_reverse(
         }
     }
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    return 0;
 }
 
-int64_t aic_rt_vec_slice(
+void aic_rt_vec_slice(
     const unsigned char* ptr,
     int64_t len,
     int64_t cap,
@@ -4887,7 +4745,7 @@ int64_t aic_rt_vec_slice(
         !aic_rt_vec_checked_non_negative_long(elem_size, &elem_n) ||
         elem_n == 0 ||
         len_n > SIZE_MAX / elem_n) {
-        return 0;
+        return;
     }
     int64_t from = start < 0 ? 0 : start;
     int64_t to = end < 0 ? 0 : end;
@@ -4898,22 +4756,16 @@ int64_t aic_rt_vec_slice(
         to = len;
     }
     if (to <= from) {
-        return 0;
+        return;
     }
     size_t count = (size_t)(to - from);
-    unsigned char* out =
-        aic_rt_vec_copy_buffer(ptr + ((size_t)from * elem_n), count, count, elem_n, ops);
-    if (out == NULL) {
-        return 1;
-    }
-    *out_ptr = out;
+    *out_ptr = aic_rt_vec_copy_buffer(ptr + ((size_t)from * elem_n), count, count, elem_n, ops);
     *out_len = (int64_t)count;
     *out_cap = (int64_t)count;
-    return 0;
 }
 
 /* `append` takes over the reference of `other` too. */
-int64_t aic_rt_vec_append(
+void aic_rt_vec_append(
     unsigned char** io_ptr,
     int64_t* io_len,
     int64_t* io_cap,
@@ -4927,36 +4779,30 @@ int64_t aic_rt_vec_append(
     size_t other_len_n = 0;
     size_t other_cap_n = 0;
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
-        return 1;
+        return;
     }
     if (!aic_rt_vec_validate_parts(other_ptr, other_len, other_cap, &other_len_n, &other_cap_n)) {
         other_len_n = 0;
     }
     unsigned char* other_base = aic_rt_vec_base(other_ptr, other_cap, value.elem);
-    int64_t status = 0;
     if (other_len_n > 0) {
         size_t need = value.len + other_len_n;
         /* `other` stays readable: its reference keeps the buffer from being
          * unique when `value` shares it, an in-place append only writes slots
          * that no value can read, and a copy leaves the old buffer alone. */
-        if (value.len > SIZE_MAX - other_len_n || other_len_n > SIZE_MAX / value.elem ||
-            !aic_rt_vec_extend_owned(&value, need, ops)) {
-            status = 1;
+        aic_rt_vec_extend_owned(&value, need, ops);
+        unsigned char* tail = value.ptr + (value.len * value.elem);
+        memmove(tail, other_ptr, other_len_n * value.elem);
+        if (aic_rt_is_unique(other_base)) {
+            /* The elements move; a zeroed slot holds nothing. */
+            memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
         } else {
-            unsigned char* tail = value.ptr + (value.len * value.elem);
-            memmove(tail, other_ptr, other_len_n * value.elem);
-            if (aic_rt_is_unique(other_base)) {
-                /* The elements move; a zeroed slot holds nothing. */
-                memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
-            } else {
-                aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
-            }
-            value.len = need;
-            aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+            aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
         }
+        value.len = need;
+        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     }
     aic_rt_vec_drop_buffer(other_base, value.elem, ops);
-    return status;
 }
 
 void aic_rt_vec_clear(
@@ -5652,9 +5498,6 @@ int64_t aic_rt_time_format_rfc3339(
 
     size_t text_len = offset_minutes == 0 ? 24 : 29;
     char* text = (char*)malloc(text_len + 1);
-    if (text == NULL) {
-        return 6;  // Internal
-    }
 
     int written = 0;
     if (offset_minutes == 0) {
@@ -5741,9 +5584,6 @@ int64_t aic_rt_time_format_iso8601(
     char sign = offset_minutes < 0 ? '-' : '+';
     size_t text_len = 29;
     char* text = (char*)malloc(text_len + 1);
-    if (text == NULL) {
-        return 6;  // Internal
-    }
 
     int written = snprintf(
         text,
@@ -5852,9 +5692,6 @@ static char* aic_rt_numeric_copy_bytes(const char* ptr, size_t len) {
         return NULL;
     }
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     if (len > 0) {
         memcpy(out, ptr, len);
     }
@@ -5948,9 +5785,6 @@ static char* aic_rt_numeric_add_digits(
         return NULL;
     }
     char* out = (char*)malloc(max_len + 2);
-    if (out == NULL) {
-        return NULL;
-    }
     size_t write = max_len + 1;
     out[write] = '\0';
     size_t i = lhs_len;
@@ -5999,9 +5833,6 @@ static char* aic_rt_numeric_sub_digits(
         return NULL;
     }
     char* out = (char*)malloc(lhs_len + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     out[lhs_len] = '\0';
     size_t i = lhs_len;
     size_t j = rhs_len;
@@ -6058,9 +5889,6 @@ static char* aic_rt_numeric_mul_digits(
     }
     size_t total = lhs_len + rhs_len;
     int* accum = (int*)calloc(total, sizeof(int));
-    if (accum == NULL) {
-        return NULL;
-    }
     for (size_t i = lhs_len; i > 0; --i) {
         unsigned left = (unsigned)(lhs[i - 1] - '0');
         for (size_t j = rhs_len; j > 0; --j) {
@@ -6080,10 +5908,6 @@ static char* aic_rt_numeric_mul_digits(
     }
     size_t len = total - start;
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        free(accum);
-        return NULL;
-    }
     for (size_t i = 0; i < len; ++i) {
         out[i] = (char)('0' + accum[start + i]);
     }
@@ -6117,11 +5941,6 @@ static char* aic_rt_numeric_divide_digits(
 
     char* quotient = (char*)malloc(dividend_len + 1);
     char* remainder = (char*)malloc(dividend_len + 2);
-    if (quotient == NULL || remainder == NULL) {
-        free(quotient);
-        free(remainder);
-        return NULL;
-    }
 
     size_t quotient_len = 0;
     size_t rem_len = 1;
@@ -6205,9 +6024,6 @@ static char* aic_rt_numeric_append_zeros(
     }
     size_t total = digits_len + zeros;
     char* out = (char*)malloc(total + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     memcpy(out, digits, digits_len);
     memset(out + digits_len, '0', zeros);
     out[total] = '\0';
@@ -6233,9 +6049,6 @@ static char* aic_rt_numeric_build_signed_text(
     }
     size_t total = sign_len + digits_len;
     char* out = (char*)malloc(total + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     size_t write = 0;
     if (sign_len == 1) {
         out[write++] = '-';
@@ -7220,12 +7033,6 @@ static int aic_rt_numeric_parse_decimal_parts(
 
     size_t raw_len = end - start;
     char* digits = (char*)malloc(raw_len + 1);
-    if (digits == NULL) {
-        if (out_error_code != NULL) {
-            *out_error_code = AIC_RT_NUMERIC_DECIMAL_ALLOC;
-        }
-        return 0;
-    }
 
     size_t digits_len = 0;
     int64_t scale = 0;
@@ -7389,9 +7196,6 @@ static char* aic_rt_numeric_build_decimal_text(
         }
         total = sign_len + 2 + frac_len;
         char* out = (char*)malloc(total + 1);
-        if (out == NULL) {
-            return NULL;
-        }
         size_t write = 0;
         if (negative) {
             out[write++] = '-';
@@ -7416,9 +7220,6 @@ static char* aic_rt_numeric_build_decimal_text(
     }
     total = sign_len + integer_len + 1 + scale_n;
     char* out = (char*)malloc(total + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     size_t write = 0;
     if (negative) {
         out[write++] = '-';
@@ -8035,9 +7836,6 @@ int64_t aic_rt_rand_secure_bytes(int64_t count, char** out_ptr, int64_t* out_len
     }
     size_t n = (size_t)count;
     unsigned char* out = (unsigned char*)malloc(n + 1);
-    if (out == NULL) {
-        return AIC_RT_RAND_ERR_INTERNAL;
-    }
     if (!aic_rt_os_random_fill(out, n)) {
         free(out);
         return AIC_RT_RAND_ERR_UNAVAILABLE;
@@ -8174,9 +7972,6 @@ static int aic_rt_crypto_write_bytes(
         return 0;
     }
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        return 0;
-    }
     if (len > 0 && data != NULL) {
         memcpy(out, data, len);
     }
@@ -8204,9 +7999,6 @@ static int aic_rt_crypto_write_hex(
         return 0;
     }
     char* out = (char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return 0;
-    }
     for (size_t i = 0; i < len; ++i) {
         unsigned char byte = data[i];
         out[i * 2] = hex[(byte >> 4) & 0x0F];
@@ -8543,9 +8335,6 @@ static int aic_rt_crypto_pbkdf2_sha256_bytes(
     }
 
     unsigned char* salt_block = (unsigned char*)malloc(salt_len + 4);
-    if (salt_block == NULL) {
-        return 0;
-    }
     if (salt_len > 0 && salt != NULL) {
         memcpy(salt_block, salt, salt_len);
     }
@@ -8770,9 +8559,6 @@ int64_t aic_rt_crypto_pbkdf2_sha256(
 
     size_t out_n = (size_t)key_len;
     unsigned char* derived = (unsigned char*)malloc(out_n + 1);
-    if (derived == NULL) {
-        return 3;
-    }
     if (!aic_rt_crypto_pbkdf2_sha256_bytes(
             (const unsigned char*)password_ptr,
             (size_t)password_len,
@@ -8836,9 +8622,6 @@ int64_t aic_rt_crypto_hex_decode(
     }
     size_t out_n = (size_t)text_len / 2;
     unsigned char* out = (unsigned char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return 3;
-    }
     for (size_t i = 0; i < out_n; ++i) {
         int hi = aic_rt_crypto_hex_value(text_ptr[i * 2]);
         int lo = aic_rt_crypto_hex_value(text_ptr[i * 2 + 1]);
@@ -8877,9 +8660,6 @@ void aic_rt_crypto_base64_encode(
         return;
     }
     char* out = (char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return;
-    }
     size_t i = 0;
     size_t j = 0;
     while (i < len) {
@@ -8939,9 +8719,6 @@ int64_t aic_rt_crypto_base64_decode(
     }
     size_t out_n = (len / 4) * 3 - padding;
     unsigned char* out = (unsigned char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return 3;
-    }
 
     size_t j = 0;
     for (size_t i = 0; i < len; i += 4) {
@@ -9002,10 +8779,6 @@ void aic_rt_crypto_random_bytes(int64_t count, char** out_ptr, int64_t* out_len)
         return;
     }
     unsigned char* out = (unsigned char*)malloc(out_n + 1);
-    if (out == NULL) {
-        aic_rt_crypto_set_empty(out_ptr, out_len);
-        return;
-    }
     if (!aic_rt_crypto_fill_random(out, out_n)) {
         free(out);
         aic_rt_crypto_set_empty(out_ptr, out_len);
@@ -9089,9 +8862,6 @@ static char* aic_rt_fs_copy_slice(const char* ptr, int64_t len) {
     }
     size_t n = (size_t)len;
     char* out = (char*)malloc(n + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     if (n > 0) {
         memcpy(out, ptr, n);
     }
@@ -9250,9 +9020,6 @@ static int64_t aic_rt_fs_push_string_item(
             return 5;
         }
         AicString* grown = (AicString*)realloc(*items, next_cap * sizeof(AicString));
-        if (grown == NULL) {
-            return 5;
-        }
         for (size_t i = *cap; i < next_cap; ++i) {
             grown[i].ptr = NULL;
             grown[i].len = 0;
@@ -9346,10 +9113,6 @@ int64_t aic_rt_fs_read_text(
     }
 
     char* buffer = (char*)malloc((size_t)size + 1);
-    if (buffer == NULL) {
-        fclose(f);
-        return 5;
-    }
 
     size_t read_n = fread(buffer, 1, (size_t)size, f);
     if (read_n != (size_t)size && ferror(f)) {

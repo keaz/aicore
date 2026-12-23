@@ -17747,10 +17747,12 @@ fn answer(first: Bool) -> Int {
 #include <stdio.h>
 
 long aic_answer(bool first);
+void* aic_rt_heap_alloc(long size);
 
-int main(void) {
+int main(int argc, char** argv) {
+    (void)argv;
     printf("%ld %ld\n", aic_answer(true), aic_answer(false));
-    return 0;
+    return argc > 1 && aic_rt_heap_alloc(1L << 62) != 0;
 }
 "#,
     )
@@ -17777,6 +17779,21 @@ int main(void) {
         (Some(0), "42 20\n"),
         "stderr={}",
         String::from_utf8_lossy(&output.stderr)
+    );
+
+    // An allocation that fails ends the program as in the runtime (MEM-T15).
+    let output = Command::new(&exe)
+        .arg("more")
+        .env("ASAN_OPTIONS", "allocator_may_return_null=1")
+        .output()
+        .expect("run harness");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(71), "stderr={stderr}");
+    assert!(
+        stderr.ends_with(
+            "AICore runtime: out of memory: cannot allocate 4611686018427387904 bytes\n"
+        ),
+        "stderr={stderr}"
     );
 }
 

@@ -72,10 +72,6 @@ int64_t aic_rt_fs_walk_dir(
     const char* suffix = (n > 0 && (path[n - 1] == '\\' || path[n - 1] == '/')) ? "*" : "\\*";
     size_t pat_len = n + strlen(suffix) + 1;
     char* pattern = (char*)malloc(pat_len);
-    if (pattern == NULL) {
-        free(path);
-        return 5;
-    }
     snprintf(pattern, pat_len, "%s%s", path, suffix);
 
     WIN32_FIND_DATAA entry;
@@ -168,9 +164,6 @@ int64_t aic_rt_fs_temp_file(
     }
     size_t out_n = strlen(filename);
     char* owned = (char*)malloc(out_n + 1);
-    if (owned == NULL) {
-        return 5;
-    }
     memcpy(owned, filename, out_n + 1);
     if (out_ptr != NULL) {
         *out_ptr = owned;
@@ -181,17 +174,8 @@ int64_t aic_rt_fs_temp_file(
     return 0;
 #else
     char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
-    if (tmp == NULL) {
-        free(prefix);
-        return 5;
-    }
     size_t needed = strlen(tmp) + 1 + strlen(effective_prefix) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
-    if (tmpl == NULL) {
-        aic_rt_sys_free(tmp);
-        free(prefix);
-        return 5;
-    }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, effective_prefix);
     aic_rt_sys_free(tmp);
     int fd = mkstemp(tmpl);
@@ -257,9 +241,6 @@ int64_t aic_rt_fs_temp_dir(
 
     size_t out_n = strlen(candidate);
     char* owned = (char*)malloc(out_n + 1);
-    if (owned == NULL) {
-        return 5;
-    }
     memcpy(owned, candidate, out_n + 1);
     if (out_ptr != NULL) {
         *out_ptr = owned;
@@ -270,17 +251,8 @@ int64_t aic_rt_fs_temp_dir(
     return 0;
 #else
     char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
-    if (tmp == NULL) {
-        free(prefix);
-        return 5;
-    }
     size_t needed = strlen(tmp) + 1 + strlen(effective_prefix) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
-    if (tmpl == NULL) {
-        aic_rt_sys_free(tmp);
-        free(prefix);
-        return 5;
-    }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, effective_prefix);
     aic_rt_sys_free(tmp);
     free(prefix);
@@ -349,10 +321,6 @@ int64_t aic_rt_fs_read_bytes(
     }
 
     char* buffer = (char*)malloc((size_t)size + 1);
-    if (buffer == NULL) {
-        fclose(f);
-        return 5;
-    }
 
     size_t read_n = fread(buffer, 1, (size_t)size, f);
     if (read_n != (size_t)size && ferror(f)) {
@@ -516,9 +484,6 @@ static int64_t aic_rt_fs_read_line_from(
 ) {
     size_t cap = 128;
     char* line = (char*)malloc(cap + 1);
-    if (line == NULL) {
-        return 5;
-    }
     size_t len = 0;
     int ch = EOF;
     while ((ch = fgetc(file)) != EOF) {
@@ -539,10 +504,6 @@ static int64_t aic_rt_fs_read_line_from(
                 return 5;
             }
             char* grown = (char*)realloc(line, next_cap + 1);
-            if (grown == NULL) {
-                free(line);
-                return 5;
-            }
             line = grown;
             cap = next_cap;
         }
@@ -774,10 +735,6 @@ int64_t aic_rt_fs_list_dir(
         (path_n > 0 && aic_rt_fs_is_sep(path[path_n - 1])) ? "*" : "\\*";
     size_t pattern_len = path_n + strlen(suffix) + 1;
     char* pattern = (char*)malloc(pattern_len);
-    if (pattern == NULL) {
-        free(path);
-        return 5;
-    }
     snprintf(pattern, pattern_len, "%s%s", path, suffix);
 
     WIN32_FIND_DATAA entry;
@@ -924,11 +881,6 @@ int64_t aic_rt_fs_read_symlink(
             return 5;
         }
         char* grown = (char*)realloc(out, cap + 1);
-        if (grown == NULL) {
-            free(path);
-            free(out);
-            return 5;
-        }
         out = grown;
         ssize_t n = readlink(path, out, cap);
         if (n < 0) {
@@ -1043,9 +995,6 @@ void aic_rt_stack_ensure_min(int64_t min_bytes) {
 
 static char* aic_rt_env_copy_bytes(const char* src, size_t len) {
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     if (len > 0 && src != NULL) {
         memcpy(out, src, len);
     }
@@ -1116,18 +1065,11 @@ void aic_rt_env_args(char** out_ptr, int64_t* out_count) {
     }
     size_t count = (size_t)aic_rt_argc;
     AicString* items = (AicString*)calloc(count, sizeof(AicString));
-    if (items == NULL) {
-        return;
-    }
     size_t out_index = 0;
     for (size_t i = 0; i < count; ++i) {
         const char* value = aic_rt_argv[i] == NULL ? "" : aic_rt_argv[i];
         size_t len = strlen(value);
         char* owned = aic_rt_env_copy_bytes(value, len);
-        if (owned == NULL) {
-            aic_rt_env_free_arg_items(items, out_index);
-            return;
-        }
         items[out_index].ptr = owned;
         items[out_index].len = (int64_t)len;
         items[out_index].cap = (int64_t)len;
@@ -1242,9 +1184,6 @@ static void aic_rt_env_all_vars_locked(char** out_ptr, int64_t* out_count) {
         }
     }
     AicEnvEntry* entries = count == 0 ? NULL : (AicEnvEntry*)calloc(count, sizeof(AicEnvEntry));
-    if (count > 0 && entries == NULL) {
-        return;
-    }
     size_t out_index = 0;
     for (char** cursor = environ; *cursor != NULL; ++cursor) {
         AicEnvPair pair;
@@ -1253,12 +1192,6 @@ static void aic_rt_env_all_vars_locked(char** out_ptr, int64_t* out_count) {
         }
         char* key_owned = aic_rt_env_copy_bytes(pair.key_ptr, pair.key_len);
         char* value_owned = aic_rt_env_copy_bytes(pair.value_ptr, pair.value_len);
-        if (key_owned == NULL || value_owned == NULL) {
-            free(key_owned);
-            free(value_owned);
-            aic_rt_env_free_entries(entries, out_index);
-            return;
-        }
         entries[out_index].key.ptr = key_owned;
         entries[out_index].key.len = (int64_t)pair.key_len;
         entries[out_index].key.cap = (int64_t)pair.key_len;
@@ -1292,10 +1225,6 @@ void aic_rt_env_all_vars(char** out_ptr, int64_t* out_count) {
         }
     }
     AicEnvEntry* entries = count == 0 ? NULL : (AicEnvEntry*)calloc(count, sizeof(AicEnvEntry));
-    if (count > 0 && entries == NULL) {
-        FreeEnvironmentStringsA(env_block);
-        return;
-    }
     size_t out_index = 0;
     for (LPCH cursor = env_block; *cursor != '\0'; cursor += strlen(cursor) + 1) {
         AicEnvPair pair;
@@ -1304,13 +1233,6 @@ void aic_rt_env_all_vars(char** out_ptr, int64_t* out_count) {
         }
         char* key_owned = aic_rt_env_copy_bytes(pair.key_ptr, pair.key_len);
         char* value_owned = aic_rt_env_copy_bytes(pair.value_ptr, pair.value_len);
-        if (key_owned == NULL || value_owned == NULL) {
-            free(key_owned);
-            free(value_owned);
-            aic_rt_env_free_entries(entries, out_index);
-            FreeEnvironmentStringsA(env_block);
-            return;
-        }
         entries[out_index].key.ptr = key_owned;
         entries[out_index].key.len = (int64_t)pair.key_len;
         entries[out_index].key.cap = (int64_t)pair.key_len;
@@ -1328,20 +1250,15 @@ void aic_rt_env_all_vars(char** out_ptr, int64_t* out_count) {
 #endif
 }
 
-/* Returns 1 when the variable is not set or empty, and 4 when memory is
- * exhausted. */
+/* Returns 1 when the variable is not set or empty. */
 static int64_t aic_rt_env_copy_out(const char* name, char** out_ptr, int64_t* out_len) {
-    int failed = 0;
-    char* value = aic_rt_env_copy(name, &failed);
+    char* value = aic_rt_env_copy(name);
     if (value == NULL || value[0] == '\0') {
         aic_rt_sys_free(value);
-        return failed ? 4 : 1;
+        return 1;
     }
     char* owned = aic_rt_env_copy_bytes(value, strlen(value));
     aic_rt_sys_free(value);
-    if (owned == NULL) {
-        return 4;
-    }
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 }
@@ -1354,31 +1271,25 @@ int64_t aic_rt_env_home_dir(char** out_ptr, int64_t* out_len) {
         *out_len = 0;
     }
 #ifdef _WIN32
-    int failed = 0;
     int64_t from_profile = aic_rt_env_copy_out("USERPROFILE", out_ptr, out_len);
     if (from_profile != 1) {
         return from_profile;
     }
-    char* drive = aic_rt_env_copy("HOMEDRIVE", &failed);
-    char* path = failed ? NULL : aic_rt_env_copy("HOMEPATH", &failed);
+    char* drive = aic_rt_env_copy("HOMEDRIVE");
+    char* path = aic_rt_env_copy("HOMEPATH");
     if (drive == NULL || drive[0] == '\0' || path == NULL || path[0] == '\0') {
         aic_rt_sys_free(drive);
         aic_rt_sys_free(path);
-        return failed ? 4 : 1;
+        return 1;
     }
     size_t drive_len = strlen(drive);
     size_t path_len = strlen(path);
     char* owned = (char*)malloc(drive_len + path_len + 1);
-    if (owned != NULL) {
-        memcpy(owned, drive, drive_len);
-        memcpy(owned + drive_len, path, path_len);
-        owned[drive_len + path_len] = '\0';
-    }
+    memcpy(owned, drive, drive_len);
+    memcpy(owned + drive_len, path, path_len);
+    owned[drive_len + path_len] = '\0';
     aic_rt_sys_free(drive);
     aic_rt_sys_free(path);
-    if (owned == NULL) {
-        return 4;
-    }
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 #else
@@ -1400,21 +1311,12 @@ int64_t aic_rt_env_temp_dir(char** out_ptr, int64_t* out_len) {
         return 4;
     }
     char* owned = aic_rt_env_copy_bytes(buffer, strlen(buffer));
-    if (owned == NULL) {
-        return 4;
-    }
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 #else
     char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
-    if (tmp == NULL) {
-        return 4;
-    }
     char* owned = aic_rt_env_copy_bytes(tmp, strlen(tmp));
     aic_rt_sys_free(tmp);
-    if (owned == NULL) {
-        return 4;
-    }
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 0;
 #endif
@@ -1501,18 +1403,14 @@ int64_t aic_rt_env_get(
         free(key);
         return 3;
     }
-    int failed = 0;
-    char* value = aic_rt_env_copy(key, &failed);
+    char* value = aic_rt_env_copy(key);
     free(key);
     if (value == NULL) {
-        return failed ? 4 : 1;
+        return 1;
     }
     size_t n = strlen(value);
     char* owned = aic_rt_env_copy_bytes(value, n);
     aic_rt_sys_free(value);
-    if (owned == NULL) {
-        return 4;
-    }
     if (out_ptr != NULL) {
         *out_ptr = owned;
     } else {
@@ -1597,9 +1495,6 @@ int64_t aic_rt_env_cwd(char** out_ptr, int64_t* out_len) {
 #endif
     size_t len = strlen(buffer);
     char* owned = (char*)malloc(len + 1);
-    if (owned == NULL) {
-        return 4;
-    }
     memcpy(owned, buffer, len + 1);
     if (out_ptr != NULL) {
         *out_ptr = owned;
@@ -1634,9 +1529,6 @@ int64_t aic_rt_env_set_cwd(const char* path_ptr, int64_t path_len, int64_t path_
 
 static char* aic_rt_copy_bytes(const char* src, size_t len) {
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     if (len > 0 && src != NULL) {
         memcpy(out, src, len);
     }
@@ -1714,11 +1606,9 @@ static char* aic_rt_string_copy_or_panic(
     const char* src,
     size_t len
 ) {
-    char* out = aic_rt_copy_bytes(src, len);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic(api, "ALLOC_FAILURE", detail);
-    }
-    return out;
+    (void)api;
+    (void)detail;
+    return aic_rt_copy_bytes(src, len);
 }
 
 static void aic_rt_string_write_out_or_panic(
@@ -2228,12 +2118,6 @@ int64_t aic_rt_map_text_hash(const char* ptr, int64_t len) {
     return (int64_t)(a ^ b ^ c ^ d);
 }
 
-static void aic_rt_map_out_of_memory(void) {
-    const char* message = "map: out of memory";
-    int64_t len = (int64_t)strlen(message);
-    aic_rt_panic(message, len, len, 0, 0);
-}
-
 static void aic_rt_map_leave(AicMapSlot** slot) {
     if (*slot != NULL) {
         aic_rt_slot_unlock(*slot);
@@ -2411,7 +2295,7 @@ static void aic_rt_map_index_remove(AicMapSlot* slot, size_t i) {
 
 /* Moves the entries to new storage without the removed ones. At least a quarter
  * of it is free, so a map that gets and loses entries does this rarely. */
-static AIC_RT_NOINLINE int aic_rt_map_rebuild(AicMapSlot* slot) {
+static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
     size_t entry_size = (size_t)slot->type->entry_size;
     size_t cap = AIC_RT_MAP_SMALL;
     while (cap - cap / 4 <= slot->len) {
@@ -2421,15 +2305,12 @@ static AIC_RT_NOINLINE int aic_rt_map_rebuild(AicMapSlot* slot) {
     /* The index holds entry numbers of 32 bits. */
     if (cap > (size_t)UINT32_MAX / 2 ||
         entry_size > (SIZE_MAX / 2) / cap - sizeof(uint64_t) - 2 * sizeof(uint32_t)) {
-        return 0;
+        aic_rt_out_of_memory(cap, entry_size);
     }
     /* The entries come first: the block has the alignment that they need. */
     size_t hashes_at = (cap * entry_size + 7) & ~(size_t)7;
     size_t index_at = hashes_at + cap * sizeof(uint64_t);
     unsigned char* storage = (unsigned char*)malloc(index_at + index_len * sizeof(uint32_t));
-    if (storage == NULL) {
-        return 0;
-    }
     AicMapSlot next;
     memset(&next, 0, sizeof(next));
     next.type = slot->type;
@@ -2471,7 +2352,6 @@ static AIC_RT_NOINLINE int aic_rt_map_rebuild(AicMapSlot* slot) {
     slot->index_shift = next.index_shift;
     slot->cap = next.cap;
     slot->used = next.used;
-    return 1;
 }
 
 int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle) {
@@ -2572,22 +2452,17 @@ static void aic_rt_map_expose_entries(int64_t handle) {
     }
 }
 
-/* Returns 0 when memory runs out. */
-static int aic_rt_map_expose_later(int64_t handle) {
+static void aic_rt_map_expose_later(int64_t handle) {
     if (aic_rt_exposed_maps.len == aic_rt_exposed_maps.cap) {
         size_t next_cap = aic_rt_exposed_maps.cap == 0 ? 16 : aic_rt_exposed_maps.cap * 2;
         int64_t* grown = (int64_t*)aic_rt_sys_realloc(
             aic_rt_exposed_maps.handles,
             next_cap * sizeof(int64_t)
         );
-        if (grown == NULL) {
-            return 0;
-        }
         aic_rt_exposed_maps.handles = grown;
         aic_rt_exposed_maps.cap = next_cap;
     }
     aic_rt_exposed_maps.handles[aic_rt_exposed_maps.len++] = handle;
-    return 1;
 }
 
 /* Another thread can get the map from now on. Generated code calls this before
@@ -2606,19 +2481,17 @@ void aic_rt_map_expose(int64_t handle) {
     if (aic_rt_map_is_shared(handle)) {
         return;
     }
-    if (aic_rt_exposed_maps.is_running && aic_rt_map_expose_later(handle)) {
+    if (aic_rt_exposed_maps.is_running) {
+        aic_rt_map_expose_later(handle);
         return;
     }
-    int is_outer = !aic_rt_exposed_maps.is_running;
     aic_rt_exposed_maps.is_running = 1;
     aic_rt_map_expose_entries(handle);
-    if (is_outer) {
-        while (aic_rt_exposed_maps.len > 0) {
-            aic_rt_map_expose_entries(aic_rt_exposed_maps.handles[--aic_rt_exposed_maps.len]);
-        }
-        aic_rt_sys_free(aic_rt_exposed_maps.handles);
-        memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
+    while (aic_rt_exposed_maps.len > 0) {
+        aic_rt_map_expose_entries(aic_rt_exposed_maps.handles[--aic_rt_exposed_maps.len]);
     }
+    aic_rt_sys_free(aic_rt_exposed_maps.handles);
+    memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
 }
 
 static void aic_rt_map_swap(unsigned char* left, unsigned char* right, int64_t size) {
@@ -2655,9 +2528,8 @@ static int aic_rt_map_put(
         aic_rt_vec_elem_hold(type->value_ops, place);
         return 0;
     }
-    if (slot->used == slot->cap && !aic_rt_map_rebuild(slot)) {
-        aic_rt_map_out_of_memory();
-        return 0;
+    if (slot->used == slot->cap) {
+        aic_rt_map_rebuild(slot);
     }
     size_t i = slot->used;
     unsigned char* entry = aic_rt_map_key_at(slot, i);
@@ -2810,7 +2682,7 @@ static void aic_rt_map_merge(
 
 /* The numbers of the entries in the order of the map: ascending keys, or the
  * order in which the keys came when their type has no order. NULL for an empty
- * map and when there is no memory. The caller frees the array. */
+ * map. The caller frees the array. */
 static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
     size_t len = slot->len;
     if (len == 0) {
@@ -2818,9 +2690,6 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
     }
     int has_order = slot->type->key_kind != AIC_RT_MAP_KEY_OTHER || slot->type->cmp != NULL;
     uint32_t* order = (uint32_t*)malloc((has_order ? 2 : 1) * len * sizeof(uint32_t));
-    if (order == NULL) {
-        return NULL;
-    }
     size_t count = 0;
     int is_sorted = 1;
     for (size_t i = 0; i < slot->used; ++i) {
@@ -2874,12 +2743,7 @@ void aic_rt_map_items(
         : part == AIC_RT_MAP_VALUES                ? type->value_size
                                                    : type->entry_size);
     uint32_t* order = aic_rt_map_sorted_order(slot);
-    unsigned char* items = order == NULL ? NULL : (unsigned char*)calloc(slot->len, size);
-    if (items == NULL) {
-        free(order);
-        aic_rt_map_out_of_memory();
-        return;
-    }
+    unsigned char* items = (unsigned char*)calloc(slot->len, size);
     int shared = atomic_load_explicit(&slot->shared, memory_order_relaxed);
     for (size_t at = 0; at < slot->len; ++at) {
         unsigned char* out = items + at * size;
@@ -2958,11 +2822,6 @@ int64_t aic_rt_map_insert_string(
     }
     AicString key = {aic_rt_copy_bytes(key_ptr, (size_t)key_len), key_len, key_len};
     AicString value = {aic_rt_copy_bytes(value_ptr, (size_t)value_len), value_len, value_len};
-    if (key.ptr == NULL || value.ptr == NULL) {
-        free((void*)(uintptr_t)key.ptr);
-        free((void*)(uintptr_t)value.ptr);
-        return 1;
-    }
     int64_t hash = aic_rt_map_text_hash(key.ptr, key.len);
     aic_rt_map_insert(&aic_rt_map_strings, handle, hash, &key, &value);
     return 0;
@@ -3066,9 +2925,6 @@ static int64_t aic_rt_buffer_write_span(
             return 2;
         }
         unsigned char* grown = (unsigned char*)realloc(slot->data, next);
-        if (grown == NULL) {
-            return 4;
-        }
         if (next > slot->cap) {
             memset(grown + slot->cap, 0, next - slot->cap);
         }
@@ -3126,9 +2982,6 @@ int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle) {
     unsigned char* data = NULL;
     if (cap > 0) {
         data = (unsigned char*)malloc(cap);
-        if (data == NULL) {
-            return 4;
-        }
         memset(data, 0, cap);
     }
 
@@ -3146,7 +2999,8 @@ int64_t aic_rt_buffer_new_growable(int64_t initial_capacity, int64_t max_capacit
     size_t max_cap = (size_t)max_capacity;
     unsigned char* data = NULL;
     if (cap > 0) {
-        data = (unsigned char*)malloc(cap);
+        /* The program chose the size, and it can handle the error. */
+        data = (unsigned char*)aic_rt_try_malloc(cap);
         if (data == NULL) {
             return 4;
         }
@@ -3173,9 +3027,6 @@ int64_t aic_rt_buffer_from_bytes(
     unsigned char* data = NULL;
     if (len > 0) {
         data = (unsigned char*)malloc(len);
-        if (data == NULL) {
-            return 4;
-        }
         memcpy(data, data_ptr, len);
     }
 
@@ -3204,9 +3055,6 @@ int64_t aic_rt_buffer_to_bytes(int64_t handle, char** out_ptr, int64_t* out_len)
         return 4;
     }
     char* out = aic_rt_copy_bytes((const char*)slot->data, slot->len);
-    if (out == NULL) {
-        return 4;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -3568,9 +3416,6 @@ int64_t aic_rt_buffer_read_bytes(int64_t handle, int64_t count, char** out_ptr, 
         return err;
     }
     char* out = aic_rt_copy_bytes((const char*)bytes, needed);
-    if (out == NULL) {
-        return 4;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -3606,9 +3451,6 @@ int64_t aic_rt_buffer_read_cstring(int64_t handle, char** out_ptr, int64_t* out_
         return 3;
     }
     char* out = aic_rt_copy_bytes(start, text_len);
-    if (out == NULL) {
-        return 4;
-    }
     slot->pos = cursor + 1;
     if (out_ptr != NULL) {
         *out_ptr = out;
@@ -3658,9 +3500,6 @@ int64_t aic_rt_buffer_read_length_prefixed(int64_t handle, char** out_ptr, int64
         return 1;
     }
     char* out = aic_rt_copy_bytes((const char*)(slot->data + payload_start), payload_len);
-    if (out == NULL) {
-        return 4;
-    }
     slot->pos = payload_end;
     if (out_ptr != NULL) {
         *out_ptr = out;
@@ -4248,10 +4087,6 @@ void aic_rt_string_bytes_to_string_lossy(
 
     size_t cap = n * 3;
     char* out = (char*)malloc(cap + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("bytes_to_string_lossy", "ALLOC_FAILURE", "replacement-buffer-allocation");
-        return;
-    }
 
     size_t in_pos = 0;
     size_t out_pos = 0;
