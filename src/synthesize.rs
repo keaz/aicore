@@ -2174,7 +2174,11 @@ fn render_expr(expr: &Expr) -> anyhow::Result<String> {
         ExprKind::Unary { op, expr } => {
             Ok(format!("{}{}", render_unary_op(*op), render_expr(expr)?))
         }
-        ExprKind::FieldAccess { base, field } => Ok(format!("{}.{}", render_expr(base)?, field)),
+        ExprKind::FieldAccess { base, field } => {
+            let deref = matches!(&base.kind, ExprKind::FieldAccess { field, .. }
+                if field == ast::DEREF_FIELD);
+            Ok(ast::render_field_access(&render_expr(base)?, deref, field))
+        }
         ExprKind::StructInit { name, fields } => {
             let fields = fields
                 .iter()

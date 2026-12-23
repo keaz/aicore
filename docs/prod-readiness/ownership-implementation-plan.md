@@ -94,6 +94,8 @@ These are the price of having no lifetimes and no garbage collector. They are do
 | `E1277`, `E1278`, `E1327`, `E1328` | 3.7 | existing codes; they now also cover types with a `Drop` impl |
 | `E1332` | 3.4 | a reference is stored, returned, captured by an escaping closure, held across `await` or sent to a thread |
 | `E1333` | 3.4 | an argument overlaps with a `RefMut` argument of the same call, unless an existing borrow code already reports it |
+| `E1337` | 3.3 | a generic type whose type arguments grow with each step of its recursion |
+| `E1338` | 3.3 | `*` on a value that is not a `Box` |
 | `E1372` | 3.10 | a function marked `#[no_share]` needs a second owner |
 | `E1373` | 3.10 | `#[no_share]` on something that is not a function with a body |
 | `E1374` | 3.10 | a call of the `drop` method of a `Drop` impl, which only the owner runs |
@@ -238,7 +240,7 @@ The issue stays as it is, with these decisions and additions:
 
 **Added acceptance.** A list with 1,000,000 cells is built, summed and released without a stack overflow, in debug and `--release`. A function that sums a tree and only reads it does no counting.
 
-**Codes.** `E1337` to `E1339`. **Examples.** `examples/core/box_list.aic`, `box_tree.aic`, `box_expression_ast.aic`.
+**Codes.** `E1337` and `E1338`; `E1339` is not used. **Examples.** `examples/core/box_list.aic`, `box_tree.aic`, `box_expression_ast.aic`.
 
 ### 3.4 [#472]: References
 

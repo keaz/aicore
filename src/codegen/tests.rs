@@ -405,6 +405,54 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
 }
 
 #[test]
+fn sums_over_lists_and_trees_of_boxes_do_not_count() {
+    let src = r#"
+import std.box;
+
+enum List { Nil, Cons(Int, Box[List]) }
+enum Tree { Leaf, Node(Box[Tree], Int, Box[Tree]) }
+
+fn total(list: List, start: Int) -> Int {
+    match list {
+        Nil => start,
+        Cons(value, rest) => total(*rest, start + value),
+    }
+}
+
+fn sum(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(left, value, right) if value == 0 => sum(*left) + sum(*right),
+        Node(left, value, right) => sum(*left) + value + sum(*right),
+    }
+}
+
+fn main() -> Int {
+    total(Cons(1, box.new_box(Nil())), 0) + sum(Node(box.new_box(Leaf()), 1, box.new_box(Leaf())))
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("tree.aic");
+    fs::write(&file, src).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics={:#?}",
+        front.diagnostics
+    );
+    let output = emit_llvm(&front.lowered(), "tree.aic").expect("llvm");
+    let total = find_define_block(&output.llvm_ir, "@aic_total(");
+    assert!(total.contains("musttail call"), "{total}");
+    let sum = find_define_block(&output.llvm_ir, "@aic_sum(");
+    for body in [total, sum] {
+        assert!(
+            !body.contains("retain") && !body.contains("release"),
+            "a function that only reads counts references:\n{body}"
+        );
+    }
+}
+
+#[test]
 fn non_tail_recursion_does_not_emit_musttail() {
     let src = r#"
 fn countdown(n: Int) -> Int {
@@ -1123,7 +1171,8 @@ if first.id + second.id + third.id == 6 { 0 } else { 1 }
         .expect("release function of Probe");
     assert!(
         glue.starts_with("internal void @aic_mem_release_")
-            && glue.contains("i64 0, label %fields"),
+            && glue.contains(", 0\n  br i1 %")
+            && glue.contains(", label %fields, label %due\n"),
         "llvm={}",
         output.llvm_ir
     );

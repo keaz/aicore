@@ -861,6 +861,35 @@ pub const LET_ELSE_BINDING: &str = "_$let_else";
 /// with more than one binding.
 pub const LET_ELSE_TMP_PREFIX: &str = "_$let_else_value_";
 
+/// The field of the value a `Box` holds: `*b` is the field access `b.*`, so
+/// everything that follows field paths follows `*` as well.
+pub const DEREF_FIELD: &str = "*";
+
+/// The only field that the declaration of `Box` in `std.box` has: the address
+/// of the block with the value. It tells that `Box` from one of the program.
+pub const BOX_CELL_FIELD: &str = "aic_box_cell";
+
+/// The text of a field access. `base` is the text of the base expression;
+/// `prefix` tells whether it starts with a prefix operator.
+pub fn render_field_access(base: &str, prefix: bool, field: &str) -> String {
+    match (field == DEREF_FIELD, prefix) {
+        (true, _) => format!("*{base}"),
+        (false, true) => format!("({base}).{field}"),
+        (false, false) => format!("{base}.{field}"),
+    }
+}
+
+/// The text of the place that `steps` leads to from `root`: `(*b).next` for
+/// `b` and the steps `*` and `next`.
+pub fn render_place<'a>(root: &str, steps: impl IntoIterator<Item = &'a String>) -> String {
+    let mut prefix = false;
+    steps.into_iter().fold(root.to_string(), |place, step| {
+        let place = render_field_access(&place, prefix, step);
+        prefix = step == DEREF_FIELD;
+        place
+    })
+}
+
 /// The index expressions of an assignment place, in source order.
 pub fn place_index_exprs(path: &[PlaceProjection]) -> impl Iterator<Item = &Expr> {
     path.iter().filter_map(|projection| match projection {
@@ -872,7 +901,8 @@ pub fn place_index_exprs(path: &[PlaceProjection]) -> impl Iterator<Item = &Expr
 /// One step from a binding to the place an assignment writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PlaceProjection {
-    /// A struct field, or a tuple element when the name is a decimal index.
+    /// A struct field, a tuple element when the name is a decimal index, or
+    /// the value a `Box` holds (`DEREF_FIELD`).
     Field { name: String, span: Span },
     /// A `Vec` element.
     Index { index: Expr, span: Span },

@@ -4633,14 +4633,19 @@ int64_t aic_rt_async_drive(void* frame, void* poll_fn_raw, void* out_value) {
     }
 }
 
+static void aic_rt_release_frame_now(void* frame, AicRtReleaseFn drop_fn) {
+    if (!aic_rt_shared_owner_drop((int64_t)(intptr_t)frame, drop_fn)) {
+        ((AicAsyncDropFn)drop_fn)(frame);
+    }
+}
+
 void aic_rt_async_drop(void* frame, void* drop_fn_raw) {
     if (frame == NULL || drop_fn_raw == NULL) {
         return;
     }
-    AicAsyncDropFn drop_fn = (AicAsyncDropFn)drop_fn_raw;
-    if (!aic_rt_shared_owner_drop((int64_t)(intptr_t)frame, (AicRtOwnedFn)drop_fn)) {
-        drop_fn(frame);
-    }
+    AicRtReleaseFn drop_fn = (AicRtReleaseFn)(AicAsyncDropFn)drop_fn_raw;
+    AicRtReleaseWork work = {AIC_RT_DROP_FRAME, frame, 0, drop_fn, NULL, 0};
+    aic_rt_release_perform(&work, 1);
 }
 
 /* A second owner for the frame of a future, see aic_rt_handle_share. */

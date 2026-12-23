@@ -372,6 +372,15 @@ Notes:
 - **3.1** A loop that builds a 1,000-item `Vec[String]` leaked 1,009 allocations before this item (`aic run --check-leaks`). Freeing must be correct without elision; elision is 3.2.
 - **3.2** Also covers two REL-T2 audit findings: moves are missed for locals without a written type, and cleanup is skipped for a local passed in a `let` initializer ([comment on #471](https://github.com/keaz/aicore/issues/471#issuecomment-7413789240)).
 - **3.3** With multi-field variants (#454), `enum Tree { Node(Tree, Tree) }` reports `E1294` (recursive type not supported). Point that diagnostic at `Box`.
+  - *Done:* `std.box` has `Box[T]` and `box.new_box`. `*b` reads, changes and moves the contents, and a pattern looks through a box at any depth. A type can contain itself through a `Box`, a `Vec` or a function type; `E1294` names the field and shows it with a `Box`, `E1337` refuses a type that grows with each step, and `E1338` a `*` on another value. The code is described in [`Box` and Recursive Types](../ai-agent-implementation.md#box-and-recursive-types-mem-t5), the rules in [Types](../reference/types.md#box-and-recursive-types) and [Memory](../reference/memory.md#box).
+  - *No recursion in the runtime:* releases and deep copies go through a list of pending blocks when they are 128 levels deep. The order in which `drop` methods run is the same at every depth. A deep copy keeps the sharing inside a value.
+  - *JSON:* a box is its contents. The nesting limit of 128 levels applies to `encode` and `decode_with`; a deeper value is `InvalidInput`.
+  - *Defects fixed on the way:* a call in tail position inside a bare match arm was no tail call; a call at the end of a block inside an operand was one, and lost the rest of the expression (`1 + match n { 0 => { a }, _ => { f(n - 1, a) } }`); clang stopped at a tail call with a large result; tail calls did not build for `wasm32`; `h.set(None())` was `E5014` in a build. A `Vec` could come to hold itself (`s.past = vec.push(s.past, s)`): recursive types follow the rule that a commit before this item added for closures and `dyn` values.
+  - *Changed on the way:* a function that calls itself in tail position borrows a parameter when it only passes on a part of it that a pattern or a `let` names (`Cons(value, rest) => sum(*rest, total + value)`). Before, generated code took such a parameter, which cost two counts for each step. A temporary with a `drop` method that is passed to such a function is now released at the end of the statement, as for every other function that borrows.
+  - *Inference:* `Cons("a", box.new_box(Nil()))` and `Node { item: 1.5, kids: [] }` need no annotation. The expected result of a generic call gives its arguments their type, and earlier parts of a literal or a variant give later ones theirs. Before, the first form was `E1212`; the second passed `aic check` and failed in `aic build`.
+  - *Speed* (`--release`, best of 6, busy machine): a list with 10,000,000 cells is built in 132 ms, summed 10 times in 172 ms and released in 361 ms. A tree with 4,194,303 nodes is built in 115 ms, summed 10 times in 348 ms and released in 156 ms. The sums change no count.
+  - *Left:* `Map` values are still limited to the types of `E1292`. `cmp`, `hash`, `debug` and `clone` on a recursive value are recursive functions of the program, so a value with much more than 100,000 levels ends with a signal until 3.14.
+  - *Core traits:* a `Box` has `Eq`, `Ord`, `Hash`, `Debug` and `Clone` when its contents have them. `==` on a recursive value works at any depth ([Core Traits](../reference/core-traits.md#recursive-types)).
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
@@ -383,6 +392,7 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 |---|---|---|
 | 3.1 | [#470] | Done locally (not pushed); `99fccc2` and `cbe6af5` on branch `claude/mem-t2-heap-release-a93e2d`; see the note below. |
 | 3.2 | [#471] | Done locally (not pushed); `bd241e5` to `1531bce` on branch `claude/mem-t3-moves-last-use-6dd6bd`; see the note below. |
+| 3.3 | [#473] | Done locally (not pushed); on branch `claude/mem-lane-b-ownership-7fc30e`. `Box[T]` holds one value on the heap, and types can contain themselves through it; see the note below. |
 | 3.6 | MEM-T7, no issue yet | Done locally (not pushed); `0a72939` on branch `claude/mem-t7-ownership-shares-fb659c`. It changes no program and no generated code; see the note below. |
 | 3.7 | MEM-T8, no issue yet | Done locally (not pushed); `b38b042` on branch `claude/mem-t8-drop-one-owner-71c231`. A copy of a value with a `drop` method is an error now; see the note below. |
 | 3.8 | MEM-T9, no issue yet | Done locally (not pushed); two commits on branch `claude/mem-t9-borrowed-params-2641fc`. A call of a function that only reads its argument changes no count; see the note below. |
@@ -519,7 +529,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1322`-`E1326` | [#466] parse errors (2.2) |
 | `E1327`-`E1331` | [#471] moves (3.2) |
 | `E1332`-`E1336` | [#472] references and borrows (3.4) |
-| `E1337`-`E1339` | [#473] `Box` and recursive types (3.3) |
+| `E1337`-`E1339` | [#473] `Box` and recursive types (3.3); `E1339` is not used |
 | `E1340`-`E1341` | [#474] panic boundary (3.5) |
 | `E1342`-`E1344` | [#477] default methods (4.2) |
 | `E1345`-`E1348` | [#478] associated items (4.5) |

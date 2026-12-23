@@ -95,7 +95,9 @@ Recent core-language additions:
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292`: `Map`/`Set` key or `Map` value type the runtime cannot store (keys and values: `String`, `Bytes`, `Int`, `UInt64`, `Bool`).
 - `E1293`: polymorphic recursion: a generic function calls itself with a type argument that grows (`f[T]` -> `f[Option[T]]`).
-- `E1294`: recursive struct or enum (contains itself directly or through other types); not supported yet.
+- `E1294`: recursive struct or enum without a finite size: it contains itself directly, or through other types, and no `Box` or `Vec` is on the way. The help shows the field with a `Box`.
+- `E1337`: a generic type refers to itself with type arguments that grow at each step (`Grow[Vec[T]]` inside `Grow[T]`), so it needs an endless number of types.
+- `E1338`: `*` before a value that is not a `Box`.
 - `E1295`: invalid entry `main` signature (type parameters, parameters, or a return type other than an integer type, `Bool`, or `()`).
 - `E1296`: a typed hole (`_`) whose type cannot be inferred, for example a parameter of a function that is never called.
 - `E1297`: invalid assignment place: a field of a value without fields, an index into a value that is not a `Vec`, or a `Vec` index that is not `Int`.
@@ -105,7 +107,7 @@ Recent core-language additions:
 - `E1300`: call to `print_int`, `print_str`, `print_float` or `panic` from a module that does not import `std.io`.
 - `E1301`: call to `len` from a module that does not import `std.string`.
 - `E1288`: const type/initializer mismatch, or a const without an initializer.
-- `E1313`: a std type (`Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue`) is used in a type position, but its module (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`) is not loaded. These types are not prelude types: code generation takes their layout from the std module. The help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough, and a user struct, enum, alias, or generic parameter with the same name is accepted.
+- `E1313`: a std type (`Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue`, `Box`) is used in a type position, but its module (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`, `std.box`) is not loaded. These types are not prelude types: code generation takes their layout from the std module. The help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough, and a user struct, enum, alias, or generic parameter with the same name is accepted.
 - `E1304`: an index expression on a type that cannot be indexed, or indexing / a list literal without importing the std module that provides it.
 - `E0002` (lexer): an unclosed block comment (`/*` without `*/`).
 - `E0003` (lexer): a digit the literal's base does not allow (`0b102`, `0o9`), or a `0x`/`0b`/`0o` prefix without digits.
@@ -310,6 +312,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
 | `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
+| `E1337` | Type arguments that grow at each step of a recursive type. | Refer to the type with the same type parameters. |
+| `E1338` | `*` on a value that is not a `Box`. | Remove the `*`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

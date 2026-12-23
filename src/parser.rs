@@ -278,6 +278,7 @@ fn parse_with_step_budget(
 ) -> (Option<Program>, Vec<Diagnostic>, ParseStats) {
     let (tokens, mut diagnostics) = lex(source, file);
     let mut parser = Parser::new(file, tokens);
+    parser.source = source;
     if let Some(step_budget) = step_budget {
         parser.step_budget = step_budget;
     }
@@ -315,6 +316,12 @@ struct Parser<'a> {
     pending_items: Vec<Item>,
     /// What a `{` means in the expression being parsed.
     braces: BraceContext,
+    source: &'a str,
+    /// Where the statement starts that begins with a block expression
+    /// (`if .. { .. }`), while its first expression is parsed. A `*` on the
+    /// line after such a block reads a box and does not multiply, and
+    /// `(*b).x = v` is no call of the block.
+    block_statement: Option<usize>,
     // Termination guard: every token inspection counts as one step. Once the
     // token-proportional budget is spent the parser only sees EOF, so every
     // parsing loop unwinds and `E1099` is reported instead of hanging.
@@ -393,6 +400,8 @@ impl<'a> Parser<'a> {
             tuple_binding_counter: 0,
             pending_items: Vec::new(),
             braces: BraceContext::Operand,
+            source: "",
+            block_statement: None,
             steps: Cell::new(0),
             step_budget,
             stuck_at: Cell::new(0),
@@ -2754,6 +2763,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
+            self.block_statement = Some(self.current_span().start);
             match self.parse_expr() {
                 Some(expr) => {
                     if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
@@ -3260,8 +3270,7 @@ impl<'a> Parser<'a> {
 
     fn parse_assign_stmt(&mut self) -> Option<Stmt> {
         let start = self.current_span().start;
-        let (target, _) = self.expect_ident("E1060", "expected assignment target")?;
-        let path = self.parse_place_path()?;
+        let (target, path) = self.parse_place()?;
         let Some(op) = assignment_operator(&self.current().kind) else {
             self.diagnostics.push(Diagnostic::error(
                 "E1061",
@@ -3297,6 +3306,36 @@ impl<'a> Parser<'a> {
             expr,
             span: Span::new(start, end),
         })
+    }
+
+    /// Parses the place an assignment writes: `name`, `*place` (what a box
+    /// holds) or `(*place)`, and the projections that follow it.
+    fn parse_place(&mut self) -> Option<(String, Vec<PlaceProjection>)> {
+        let start = self.current_span();
+        if self.at_kind(|k| matches!(k, TokenKind::Star)) {
+            self.bump();
+            let (target, mut path) = self.parse_place()?;
+            path.push(PlaceProjection::Field {
+                name: DEREF_FIELD.to_string(),
+                span: Span::new(start.start, self.previous_span().end),
+            });
+            return Some((target, path));
+        }
+        let (target, mut path) = if self.at_kind(|k| matches!(k, TokenKind::LParen)) {
+            self.bump();
+            let inner = self.parse_place()?;
+            self.expect(
+                |k| matches!(k, TokenKind::RParen),
+                "E1037",
+                "expected ')' after expression",
+            )?;
+            inner
+        } else {
+            let (target, _) = self.expect_ident("E1060", "expected assignment target")?;
+            (target, Vec::new())
+        };
+        path.extend(self.parse_place_path()?);
+        Some((target, path))
     }
 
     /// Parses the projections after an assignment target: `.field`, `.0`
@@ -3689,7 +3728,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_factor(&mut self) -> Option<Expr> {
+        let first = self.block_statement;
         let mut expr = self.parse_cast()?;
+        if first == Some(expr.span.start) && self.starts_deref_after_block(&expr) {
+            return Some(expr);
+        }
         loop {
             let op = if self.at_kind(|k| matches!(k, TokenKind::Star)) {
                 Some(BinOp::Mul)
@@ -3740,7 +3783,33 @@ impl<'a> Parser<'a> {
         Some(expr)
     }
 
+    /// Whether the `*` after a block expression at the start of a statement
+    /// belongs to the next statement: it is on another line, or a value is
+    /// assigned to what it names.
+    fn starts_deref_after_block(&self, block: &Expr) -> bool {
+        is_block_like(block)
+            && self.at_kind(|k| matches!(k, TokenKind::Star))
+            && (self
+                .source
+                .get(block.span.end..self.current_span().start)
+                .is_some_and(|between| between.contains('\n'))
+                || self.at_assignment_stmt_start())
+    }
+
     fn parse_unary(&mut self) -> Option<Expr> {
+        if self.at_kind(|k| matches!(k, TokenKind::Star)) {
+            // `*b` is the value the box `b` holds.
+            let start = self.current_span().start;
+            self.bump();
+            let expr = self.parse_unary()?;
+            return Some(Expr {
+                span: Span::new(start, expr.span.end),
+                kind: ExprKind::FieldAccess {
+                    base: Box::new(expr),
+                    field: DEREF_FIELD.to_string(),
+                },
+            });
+        }
         if self.at_kind(|k| matches!(k, TokenKind::Pipe | TokenKind::OrOr)) {
             return self.parse_closure_expr();
         }
@@ -3895,7 +3964,17 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_postfix(&mut self) -> Option<Expr> {
+        let first = self.block_statement.take();
         let mut expr = self.parse_primary()?;
+        // `(*b).x = 1;` after `if .. { .. }` is a statement of its own, not
+        // the arguments of a call.
+        if first == Some(expr.span.start)
+            && is_block_like(&expr)
+            && self.at_kind(|k| matches!(k, TokenKind::LParen))
+            && self.at_assignment_stmt_start()
+        {
+            return Some(expr);
+        }
         // `::[T, U]` before a call's arguments: explicit generic arguments.
         let mut type_args: Option<Vec<TypeExpr>> = None;
         loop {
@@ -6262,13 +6341,28 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Returns `true` at `name`, `name.field...` or `name[index]...`
-    /// followed by an assignment operator.
+    /// Returns `true` at `name`, `name.field...`, `name[index]...`, `*place` or
+    /// `(*place)...` followed by an assignment operator.
     fn at_assignment_stmt_start(&self) -> bool {
-        if !matches!(self.current().kind, TokenKind::Ident(_)) {
-            return false;
+        let mut offset = 0;
+        let mut open = 0usize;
+        loop {
+            match self.peek(offset).map(|token| &token.kind) {
+                Some(TokenKind::Star) => offset += 1,
+                Some(TokenKind::LParen)
+                    if matches!(
+                        self.peek(offset + 1).map(|token| &token.kind),
+                        Some(TokenKind::Star)
+                    ) =>
+                {
+                    open += 1;
+                    offset += 2;
+                }
+                Some(TokenKind::Ident(_)) => break,
+                _ => return false,
+            }
         }
-        let mut offset = 1;
+        offset += 1;
         loop {
             match self.peek(offset).map(|token| &token.kind) {
                 Some(TokenKind::Dot) => {
@@ -6285,6 +6379,11 @@ impl<'a> Parser<'a> {
                     Some(after) => offset = after,
                     None => return false,
                 },
+                Some(TokenKind::RParen) if open > 0 => {
+                    open -= 1;
+                    offset += 1;
+                }
+                Some(_) if open > 0 => return false,
                 Some(kind) => return assignment_operator(kind).is_some(),
                 None => return false,
             }
@@ -6871,6 +6970,40 @@ mod tests {
         };
         assert_eq!(*op, Some(BinOp::BitOr));
         assert!(matches!(&expr.kind, ExprKind::Int(7, ..)));
+    }
+
+    #[test]
+    fn a_star_reads_and_writes_the_value_in_a_box() {
+        let stmts = body_stmts(
+            "fn f() -> () { *b = 1; (*b).x += 2; (**b).v[0] = 3; if a { 1 } else { 2 }\n*b = 4; while a { x; } (*b).x = 5; if a { 1 } else { 2 }\n*b; x * *b; *b.x; }",
+        );
+        assert_eq!(
+            stmts
+                .iter()
+                .filter(|stmt| matches!(stmt, Stmt::Assign { .. }))
+                .map(rendered_place)
+                .collect::<Vec<_>>(),
+            ["b.*", "b.*.x", "b.*.*.v[_]", "b.*", "b.*.x"]
+        );
+        let exprs = stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::Expr { expr, .. } => Some(&expr.kind),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let is_deref =
+            |kind: &ExprKind| matches!(kind, ExprKind::FieldAccess { field, .. } if field == "*");
+        // The `*` on the line after a block starts a statement of its own.
+        assert_eq!(exprs.len(), 6, "{exprs:#?}");
+        assert!(is_deref(exprs[3]));
+        assert!(
+            matches!(exprs[4], ExprKind::Binary { op: BinOp::Mul, rhs, .. } if is_deref(&rhs.kind))
+        );
+        assert!(
+            matches!(exprs[5], ExprKind::FieldAccess { base, field } if field == "*"
+                && matches!(&base.kind, ExprKind::FieldAccess { field, .. } if field == "x"))
+        );
     }
 
     #[test]

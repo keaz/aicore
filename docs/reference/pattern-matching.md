@@ -81,6 +81,7 @@ fn main() -> Int {
 - A struct pattern names every field or ends with `..`; a missing field is `E1245` (`non-exhaustive struct pattern`), and so is an unknown field.
 - Arm bodies can be block expressions with statements: `Err(e) => { log(e); return 0; }`.
 - Scrutinee expression is typed first; each arm pattern must be compatible with that scrutinee type.
+- A pattern looks through a `Box`: a pattern for `T` matches a `Box[T]`, as the scrutinee or at any depth (`Cons(a, Cons(b, _))` for `Cons(Int, Box[List])`). A name or `_` stands for the box itself. See [`Box` and recursive types](./types.md#box-and-recursive-types).
 - Exhaustiveness and reachability use the usefulness algorithm of Maranget ("Warnings for pattern matching") over the whole pattern, not only the top-level constructor. Nested payloads, tuples, struct fields, literals, wildcards, bindings, and or-patterns are all taken into account:
   - `Some(Red)` and `Some(Green)` are different arms, and a missing `Some(Blue)` is reported
   - `(Red, true)`, `(Green, _)`, `(Blue, _)` is missing `(Red, false)`

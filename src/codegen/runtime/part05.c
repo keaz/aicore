@@ -37,6 +37,24 @@ static void aic_rt_json_limits_ensure(void) {
     (void)pthread_once(&aic_rt_json_limits_once, aic_rt_json_limits_init);
 }
 
+/* The generated functions for JSON of recursive types call each other as deep as
+ * the value goes. Each call adds at least one level to the JSON text. */
+static _Thread_local int64_t aic_rt_json_calls = 0;
+
+/* Returns the error code when the next call goes too deep. */
+int64_t aic_rt_json_enter(void) {
+    aic_rt_json_limits_ensure();
+    if (aic_rt_json_calls > aic_rt_json_depth_limit) {
+        return AIC_RT_JSON_ERR_INVALID_INPUT;
+    }
+    aic_rt_json_calls += 1;
+    return 0;
+}
+
+void aic_rt_json_leave(void) {
+    aic_rt_json_calls -= 1;
+}
+
 static void aic_rt_json_record_error_location(const char* text, size_t len, size_t offset) {
     if (offset > len) {
         offset = len;

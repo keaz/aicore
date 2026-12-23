@@ -11,7 +11,7 @@
 //! of the value when its last use can take the value from the owner, and a copy
 //! of the value otherwise.
 
-use super::generator_memory::{drop_flag_index, is_vec_type, ValuePlace};
+use super::generator_memory::{drop_flag_index, is_vec_type, ValuePlace, BOX_STEP};
 use super::*;
 use crate::ownership::{ElementRead, LoopMode, FOR_NEXT};
 
@@ -111,22 +111,33 @@ impl<'a> Generator<'a> {
         })
     }
 
+    /// Whether something in `place` is in a `Box`.
+    pub(super) fn is_boxed(place: &ValuePlace, fctx: &FnCtx) -> bool {
+        let owners = Self::resolve_place(place, fctx);
+        owners.iter().any(|owner| owner.path.contains(&BOX_STEP))
+    }
+
+    /// The place itself for a place in a borrowed name, or `None` when that
+    /// name can stand for one of several.
+    pub(super) fn exact_place(place: &ValuePlace, fctx: &FnCtx) -> Option<ValuePlace> {
+        let alias = fctx.mem.aliases.get(&place.root.ptr);
+        if alias.is_some_and(|alias| !alias.is_exact) {
+            return None;
+        }
+        <[ValuePlace; 1]>::try_from(Self::resolve_place(place, fctx))
+            .ok()
+            .map(|[place]| place)
+    }
+
     /// Whether the last use of the value in `place` can take it there: the
     /// function owns it, and no `drop` method reads a value around it.
-    fn can_take_from(place: &ValuePlace, fctx: &FnCtx) -> bool {
-        let mut ty = &place.root.ty;
-        for index in &place.path {
-            if drop_flag_index(ty).is_some() {
+    fn can_take_from(&mut self, place: &ValuePlace, fctx: &FnCtx) -> bool {
+        let mut ty = place.root.ty.clone();
+        for step in &place.path {
+            if drop_flag_index(&ty).is_some() {
                 return false;
             }
-            let part = match ty {
-                LType::Struct(layout) => layout.fields.get(*index).map(|field| &field.ty),
-                LType::Enum(layout) => index
-                    .checked_sub(1)
-                    .and_then(|index| layout.variants.get(index)?.payload.as_ref()),
-                _ => None,
-            };
-            let Some(part) = part else {
+            let Some(part) = self.part_type(&ty, *step) else {
                 return false;
             };
             ty = part;
@@ -147,7 +158,7 @@ impl<'a> Generator<'a> {
         slot
     }
 
-    fn store_in_slot(&mut self, value: &Value, slot: &str, fctx: &mut FnCtx) {
+    pub(super) fn store_in_slot(&mut self, value: &Value, slot: &str, fctx: &mut FnCtx) {
         let llvm_ty = llvm_slot_type(&value.ty);
         fctx.lines.push(format!(
             "  store {llvm_ty} {}, {llvm_ty}* {slot}",
@@ -168,7 +179,10 @@ impl<'a> Generator<'a> {
             return None;
         }
         let place = value.repr.as_ref().and_then(|r| fctx.mem.places.get(r));
-        let can_take = place.is_some_and(|place| Self::can_take_from(place, fctx));
+        let place = place.cloned();
+        let can_take = place
+            .as_ref()
+            .is_some_and(|place| self.can_take_from(place, fctx));
         let is_exact = place.is_some_and(|place| {
             let around = fctx.mem.aliases.get(&place.root.ptr);
             around.is_none_or(|alias| alias.is_exact)
@@ -207,7 +221,8 @@ impl<'a> Generator<'a> {
             self.store_in_slot(value, slot, fctx);
         }
         let place = value.repr.as_ref().and_then(|r| fctx.mem.places.get(r));
-        alias.can_take &= place.is_some_and(|place| Self::can_take_from(place, fctx));
+        let place = place.cloned();
+        alias.can_take &= place.is_some_and(|place| self.can_take_from(&place, fctx));
         let owners = self.owners_of(value, fctx).unwrap_or_default();
         alias.owners.extend(owners);
         fctx.mem.add_alias(slot, alias);
@@ -217,8 +232,9 @@ impl<'a> Generator<'a> {
     /// the matched value itself when nothing reads that later.
     pub(super) fn own_part(&mut self, node: ir::NodeId, value: Value, fctx: &mut FnCtx) -> Value {
         let place = value.repr.as_ref().and_then(|r| fctx.mem.places.get(r));
+        let place = place.cloned();
         let takes = self.last_uses.takes_part(node)
-            && place.is_some_and(|place| Self::can_take_from(place, fctx));
+            && place.is_some_and(|place| self.can_take_from(&place, fctx));
         fctx.mem.set_last_use(&value, takes);
         self.own_value(value, fctx)
     }

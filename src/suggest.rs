@@ -128,6 +128,7 @@ pub fn std_callable_alias(name: &str, arg_type: Option<&str>) -> Option<StdAlias
         "Vec::with_capacity" | "Vec.with_capacity" => {
             Some(alias("vec.new_vec_with_capacity", Some("std.vec")))
         }
+        "Box::new" | "Box.new" | "Box" => Some(alias("box.new_box", Some("std.box"))),
         "Map::new" | "Map.new" | "HashMap::new" | "HashMap.new" => {
             Some(alias("map.new_map", Some("std.map")))
         }
@@ -243,6 +244,10 @@ mod tests {
         assert_eq!(
             std_callable_alias("Vec::new", None).map(|a| a.replacement),
             Some("vec.new_vec")
+        );
+        assert_eq!(
+            std_callable_alias("Box::new", None).map(|a| a.replacement),
+            Some("box.new_box")
         );
         assert_eq!(std_callable_alias("to_string", Some("Vec[Int]")), None);
         assert_eq!(std_callable_alias("frobnicate", None), None);

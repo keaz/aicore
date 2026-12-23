@@ -1,0 +1,70 @@
+/// The `std.box` module provides `Box`, a value kept on the heap.
+///
+/// A type can contain itself only through a `Box` or a `Vec`, because the
+/// compiler has to know the size of each type.
+///
+/// ## Example
+/// ```aic
+/// import std.box;
+///
+/// enum List {
+///     Nil,
+///     Cons(Int, Box[List]),
+/// }
+///
+/// fn sum(list: List) -> Int {
+///     match list {
+///         Nil => 0,
+///         Cons(head, tail) => head + sum(*tail),
+///     }
+/// }
+/// ```
+module std.box;
+
+/// `Box[T]` is one value of type `T` on the heap.
+///
+/// - `*b` is the value in the box `b`. It stays there while you only read it.
+/// - `*b = v` and `(*b).field = v` change the value. Other copies of the box
+///   keep the old value.
+/// - A pattern looks through a box: `Cons(head, Cons(second, _))` matches a
+///   list with two elements or more.
+///
+/// ## Example
+/// ```aic
+/// let mut b = box.new_box(20);
+/// *b = *b + 1;
+/// io.println_int(*b);
+/// ```
+struct Box[T] {
+    aic_box_cell: Int,
+}
+
+/// `aic_box_new_intrinsic` in `std.box`.
+///
+/// ## Example
+/// ```aic
+/// // Use `box.new_box` instead.
+/// ```
+///
+/// ## Effects
+/// None.
+///
+/// ## Errors
+/// None.
+intrinsic fn aic_box_new_intrinsic[T](value: T) -> Box[T];
+
+/// Puts `value` into a new box, which owns it.
+///
+/// ## Example
+/// ```aic
+/// let list = Cons(1, box.new_box(Nil()));
+/// ```
+///
+/// ## Effects
+/// None.
+///
+/// ## Errors
+/// None.
+fn new_box[T](value: T) -> Box[T] {
+    aic_box_new_intrinsic(value)
+}

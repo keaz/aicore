@@ -233,6 +233,27 @@
       "signature": "PositionalSpec { name: String, help: String }"
     },
     {
+      "module": "std.box",
+      "kind": "fn",
+      "signature": "aic_box_new_intrinsic[T](value: T) -> Box[T]",
+      "modes": {
+        "value": "takes"
+      }
+    },
+    {
+      "module": "std.box",
+      "kind": "fn",
+      "signature": "new_box[T](value: T) -> Box[T]",
+      "modes": {
+        "value": "takes"
+      }
+    },
+    {
+      "module": "std.box",
+      "kind": "struct",
+      "signature": "Box[T] { aic_box_cell: Int }"
+    },
+    {
       "module": "std.buffer",
       "kind": "enum",
       "signature": "BufferError { Underflow, Overflow, InvalidUtf8, InvalidInput }"

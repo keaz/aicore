@@ -280,6 +280,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_map_close_intrinsic"
         | "aic_conc_payload_store_value_intrinsic"
         | "aic_conc_arc_new_value_intrinsic"
+        | "aic_box_new_intrinsic"
         | "aic_vec_of_intrinsic"
         | "aic_vec_pop_intrinsic"
         | "aic_vec_remove_at_intrinsic"

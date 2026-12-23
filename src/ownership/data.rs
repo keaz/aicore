@@ -957,14 +957,14 @@ impl<'l> Lowering<'l> {
             .iter()
             .position(|step| step.starts_with('['))
             .unwrap_or(place.path.len());
+        let steps = place.path[..end].iter().filter(|step| !step.contains('.'));
         let mut name = match local.name.as_str() {
-            "" => "a temporary value".to_string(),
-            name => name.to_string(),
+            "" => render_place(
+                "a temporary value",
+                steps.filter(|step| *step != DEREF_FIELD),
+            ),
+            name => render_place(name, steps),
         };
-        for step in place.path[..end].iter().filter(|step| !step.contains('.')) {
-            name.push('.');
-            name.push_str(step);
-        }
         if local.name.is_empty() || end == place.path.len() {
             name = quoted(&name, local.name.is_empty());
         } else {
@@ -1353,12 +1353,7 @@ impl<'l> Lowering<'l> {
     }
 
     fn plain_name(&self, place: &Place) -> String {
-        let mut name = self.locals[place.root].name.clone();
-        for step in &place.path {
-            name.push('.');
-            name.push_str(step);
-        }
-        name
+        render_place(&self.locals[place.root].name, &place.path)
     }
 
     fn place_type(&self, place: &Place) -> Option<String> {
@@ -1931,6 +1926,7 @@ impl<'l> Lowering<'l> {
         if symbol.is_none() {
             let is_function_value = match &callee.kind {
                 ir::ExprKind::Var(name) => is_local(name),
+                ir::ExprKind::FieldAccess { field, .. } if field == DEREF_FIELD => true,
                 ir::ExprKind::FieldAccess { .. } => {
                     short_name(&self.expr_type(callee)) == "Fn" && self.place_of(callee).is_some()
                 }
@@ -2122,17 +2118,25 @@ impl<'l> Lowering<'l> {
     }
 
     /// Whether the value of `expr` certainly stays valid when the function
-    /// ends. `Generator::outlives_frame` has the same rule.
+    /// ends: a literal, or a part of a parameter that belongs to the caller,
+    /// also under another name. `Generator::outlives_frame` has the same rule.
     fn outlives_frame(&self, expr: &ir::Expr) -> bool {
         if matches!(expr.kind, ir::ExprKind::String(_)) {
             return true;
         }
         let modes = &self.data.params[&self.symbol];
-        self.place_of(expr)
-            .is_some_and(|place| match self.locals[place.root].kind {
-                LocalKind::Param(index) => modes.get(index) == Some(&ParamMode::Use),
-                _ => false,
-            })
+        let Some(place) = self.place_of(expr) else {
+            return false;
+        };
+        let bases = self.bases(&place);
+        let mut bases = bases.iter();
+        bases.all(|base| match self.locals[base.root].kind {
+            LocalKind::Param(index) => {
+                let is_element = |step: &String| step == ELEMENT || step.starts_with(LOOP_ITEM);
+                modes.get(index) == Some(&ParamMode::Use) && !base.path.iter().any(is_element)
+            }
+            _ => false,
+        })
     }
 
     /// Whether a value goes away with the current frame.

@@ -24,7 +24,7 @@ The operators and the interpolation need no import. `import std.traits;` is need
 | integers, `Bool`, `Char`, `String` | yes | yes | yes | yes | yes | yes |
 | `Float`, `Float32`, `Float64` | yes | no | no | yes | yes | yes |
 | `()`, `Bytes` | yes | yes | yes | no | yes | yes |
-| `Option`, `Result`, tuples, `Vec`, `Deque` | parts | parts | parts | no | parts | parts |
+| `Option`, `Result`, tuples, `Vec`, `Deque`, `Box` | parts | parts | parts | no | parts | parts |
 | `Map`, `Set` | parts | no | no | no | parts | no |
 | a struct or enum | parts, or `impl` | `impl` | `impl` | `impl` | `impl` | `impl` |
 | other handles, function values, `dyn Trait`, `Ref`, `RefMut`, `Async` | no | no | no | no | no | no |
@@ -33,6 +33,7 @@ The operators and the interpolation need no import. `import std.traits;` is need
 "parts" means: the type has the trait when every type argument, field or payload has it.
 
 - **A struct or enum has `Eq` by itself.** Two values are equal when all fields are equal, or when they have the same variant and equal payloads. An `impl Eq` replaces this rule, also where the value is inside another one. The reason: this comparison is the only one that needs no decision, and without it each program would write it by hand. The other traits need an `impl`, because the order of the fields or the text of a value is a decision of the author, and because a program should not depend on them by accident. `#[derive]` for them is roadmap item 4.6 ([#482](https://github.com/keaz/aicore/issues/482)).
+- **Box.** Two boxes are compared by their contents, not by their address. The hash and the `debug()` text of a box are those of its contents.
 - **Order.** `false < true`. Strings and `Bytes` compare byte by byte. A tuple compares its elements from left to right. A `Vec` or `Deque` compares item by item, and a shorter one that is the start of a longer one comes first. `None < Some(x)`, and `Ok(x) < Err(e)`. `a.cmp(b)` must be `Equal` exactly when `a == b`; the compiler cannot check this for an `impl`.
 - **Floats.** `==` and `<` on two floats follow IEEE 754: NaN is not equal to itself, every order comparison with it is false, and `0.0 == -0.0`. `Float` has `Eq`, so a struct with a `Float` field has `==`, and it is not equal to itself when the field is NaN. `Float` has no `Ord`, because NaN has no place in a total order: `<` works on two floats and not on `(Float, Int)`. It has no `Hash`, because a NaN key could never be found again.
 - **Hash.** The hash depends only on the value. It is the same in every run and on every platform, and equal values have equal hashes. The function is not protected against input that someone chooses to make many equal hashes. An `impl Eq` that ignores a part of the value needs an `impl Hash` that ignores it too.
@@ -74,10 +75,46 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - A core trait can be implemented for a struct or enum of the program only. An `impl` for a built-in type, a type of `std` or a type parameter is `E1356`: the program could change what `==` means inside `std`. Put the value into a struct of the program.
-- An `impl` for one instance of a generic type (`impl Eq[Box[Int]]`) is for this instance. `Box[String]` keeps the comparison by fields.
+- An `impl` for one instance of a generic type (`impl Eq[Pair[Int]]`) is for this instance. `Pair[String]` keeps the comparison by fields.
 - Only the traits of `std.traits` have these meanings. A trait `Eq` that a program declares itself changes no operator.
 - A method can be `total`, and then a `total fn` can use the operator (`E2013` otherwise).
 - The built-in implementations call the methods of the program for the parts: `[a] == [b]` and `Some(a) == Some(b)` run `impl Eq` of the item type.
+
+## Recursive types
+
+A type that contains itself through a [`Box`](./types.md#box-and-recursive-types) or a `Vec` has `==` by itself, like every other struct or enum. The other traits need an `impl`, which calls the same method for the parts:
+
+```aic
+import std.box;
+import std.io;
+import std.traits;
+
+enum List { Nil, Cons(Int, Box[List]) }
+
+impl Ord[List] {
+    fn cmp(self: List, other: List) -> Ordering {
+        match (self, other) {
+            (Cons(a, rest), Cons(b, more)) => (a, rest).cmp((b, more)),
+            (Nil, Nil) => Equal(),
+            (Nil, _) => Less(),
+            (_, Nil) => Greater(),
+        }
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let short = Cons(1, box.new_box(Nil()));
+    let long = Cons(1, box.new_box(Cons(2, box.new_box(Nil()))));
+    println_str(f"{short == long} {short < long}");
+    0
+}
+```
+
+How deep the value can be:
+
+- **`==` works at any depth.** The comparison of two lists with a million items needs no more stack than that of two short ones. It puts what is too deep into a list and compares it later. An `impl Eq` that calls `==` for a part starts a comparison of its own, so there the next rule holds.
+- **`cmp`, `hash`, `display`, `debug` and `clone` need stack for each level**, because the `impl` calls itself, like every other recursive function of the program. A list with 100,000 items works with methods such as the one above. A value that is much deeper runs out of stack, and the program then ends with a signal and without a message. Write such a method as a loop when the depth has no limit. A clear error in place of the signal is roadmap item 3.14.
+- A `debug` that builds its text from the texts of the parts copies the inner text once for each level. A loop that adds to one text is faster for a long list.
 
 ## Generic functions
 
@@ -92,6 +129,7 @@ Comparing, hashing and formatting only borrow their operands. They make no secon
 - This also holds for a value with one owner. A struct with a `drop` method or with a `Map` field has `==` like any other struct. A struct with a file handle has `==` when its author writes `impl Eq`.
 - A method of an `impl` may only borrow the values with one owner. A method that keeps, returns or ends its parameter is `E1357`. For data it may do so; the caller then keeps its own reference.
 - `x.clone()` returns a value that is equal to `x` and independent of it. For data this is a second owner of the same storage, which is copied when one of the two changes, like every other share ([Memory](./memory.md#ownership-of-data)). So `clone` on data costs a reference count. A `Vec` whose items have an `impl Clone` gets new items from it.
+- The clone of a `Box` whose contents have an `impl Clone` is a new box with a clone of them. Otherwise the two boxes share the cell until one of them changes.
 - A value with one owner has no `Clone` unless its author writes one. A copy of the handle would be a second owner of the file or lock. The `impl` has to build a new resource, for example a new `Map` with the same entries.
 
 ## Text
@@ -106,6 +144,7 @@ Comparing, hashing and formatting only borrow their operands. They make no secon
 | `(1, "a")`, `()` | `(1, "a")`, `()` |
 | `[1, 2]`, a `Deque` | `[1, 2]` |
 | a `Map`, a `Set` | `{"a": 1}`, `{1, 2}` |
+| a `Box` | the text of its contents |
 | `Bytes` | `b"ab\n"` |
 
 A struct or enum needs `impl Debug` to be shown inside a `debug()` text.
@@ -123,4 +162,4 @@ A struct or enum needs `impl Debug` to be shown inside a `debug()` text.
 | `E1356` | An `impl` of a core trait for a type that is not a struct or enum of the program. |
 | `E1357` | A method of an `impl` takes a value with one owner over. |
 
-The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules.
+[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules.

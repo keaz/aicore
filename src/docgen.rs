@@ -985,7 +985,11 @@ fn render_expr(expr: &ir::Expr) -> String {
                 .join(", ");
             format!("{} {{ {} }}", name, rendered)
         }
-        ir::ExprKind::FieldAccess { base, field } => format!("{}.{}", render_expr(base), field),
+        ir::ExprKind::FieldAccess { base, field } => {
+            let deref = matches!(&base.kind, ir::ExprKind::FieldAccess { field, .. }
+                if field == crate::ast::DEREF_FIELD);
+            crate::ast::render_field_access(&render_expr(base), deref, field)
+        }
         ir::ExprKind::UnsafeBlock { .. } => "unsafe { ... }".to_string(),
         ir::ExprKind::Block { .. } => "{ ... }".to_string(),
     }

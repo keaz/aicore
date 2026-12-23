@@ -15424,6 +15424,38 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_tail_calls_with_large_results_run_in_constant_stack() {
+    // LLVM has no `musttail` for a result that a function returns in memory.
+    let src = r#"
+import std.io;
+import std.box;
+import std.string;
+enum List { Nil, Cons(Int, Box[List]), }
+fn rev(l: List, acc: List) -> List { match l { Nil => acc, Cons(v, rest) => rev(*rest, Cons(v, box.new_box(acc))), } }
+fn ping(l: List, acc: List) -> List { match l { Nil => acc, Cons(v, rest) => pong(*rest, Cons(v + 1, box.new_box(acc))), } }
+fn pong(l: List, acc: List) -> List { match l { Nil => acc, Cons(v, rest) => ping(*rest, Cons(v - 1, box.new_box(acc))), } }
+fn spin(n: Int, s: String, t: String, u: String) -> String { if n == 0 { u } else { spin(n - 1, t, u, s) } }
+fn sum(l: List, acc: Int) -> Int { match l { Nil => acc, Cons(v, rest) => sum(*rest, acc + v), } }
+fn head(l: List) -> Int { match l { Nil => 0, Cons(v, _) => v, } }
+fn main() -> Int effects { io } capabilities { io } {
+    let mut l = Nil(); let mut i = 0; while i < 1000000 { l = Cons(i, box.new_box(l)); i = i + 1; };
+    let r = rev(l, Nil());
+    io.println_int(head(r)); io.println_int(sum(r, 0)); io.println_int(sum(l, 0));
+    let p = ping(r, Nil());
+    io.println_int(head(p)); io.println_int(sum(p, 0));
+    io.println_str(spin(1000001, f"a{1}", f"b{2}", f"c{3}"));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "0\n499999500000\n499999500000\n999998\n499999500000\nb2\n"
+    );
+}
+
+#[test]
 fn exec_non_tail_recursion_semantics_are_unchanged() {
     let src = r#"
 import std.io;
@@ -17750,6 +17782,105 @@ int main(void) {
             String::from_utf8_lossy(&output.stdout).as_ref()
         ),
         (Some(0), "42 20\n"),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn exec_object_artifact_with_boxes_links_without_the_runtime() {
+    // #473: the weak definitions release a long list in a loop as well, and
+    // `drop` methods run in the same order as with the runtime.
+    let dir = tempdir().expect("tempdir");
+    let src = dir.path().join("boxes.aic");
+    let llvm_ir = compile_to_llvm(
+        &src,
+        r#"
+import std.box;
+import std.traits;
+extern "C" fn record(id: Int) -> () effects { };
+trait Drop[T] { fn drop(self: T) -> (); }
+struct Tag { id: Int, }
+impl Drop[Tag] { fn drop(self: Tag) -> () { unsafe { record(self.id) }; } }
+enum List { Nil, Cons(Int, Box[List]), }
+enum Tree { Leaf, Node(Tag, Box[Tree], Tag, Box[Tree], Tag), }
+struct Chain { tag: Tag, next: Option[Box[Chain]], last: Tag, }
+impl Drop[Chain] { fn drop(self: Chain) -> () { unsafe { record(0 - self.tag.id) }; } }
+
+fn build(n: Int) -> List { let mut l = Nil(); let mut i = 0; while i < n { l = Cons(i, box.new_box(l)); i = i + 1; }; l }
+fn sum_list(l: List, acc: Int) -> Int { match l { Nil => acc, Cons(v, rest) => { sum_list(*rest, acc + v) }, } }
+fn tree(depth: Int, id: Int) -> Tree {
+    if depth == 0 { Leaf() } else { Node(Tag { id: id * 10 }, box.new_box(tree(depth - 1, id * 2)), Tag { id: id * 10 + 1 }, box.new_box(tree(depth - 1, id * 2 + 1)), Tag { id: id * 10 + 2 }) }
+}
+fn chain(n: Int) -> Chain {
+    let mut c = Chain { tag: Tag { id: 0 }, next: None(), last: Tag { id: 0 } };
+    let mut i = 1;
+    while i < n { c = Chain { tag: Tag { id: i }, next: Some(box.new_box(c)), last: Tag { id: 1000000 + i } }; i = i + 1; };
+    c
+}
+fn list_sum(n: Int) -> Int { let l = build(n); let m = l; sum_list(l, 0) + sum_list(m, 0) }
+fn drop_tree(depth: Int) -> Int { let t = tree(depth, 1); 1 }
+fn drop_chain(n: Int) -> Int { let t = chain(n); 2 }
+fn grow(l: List) -> List { match l { Nil => Nil(), Cons(v, rest) => Cons(v + 1, rest), } }
+fn bump(b: Box[Int]) -> Box[Int] { let mut c = b; *c = *c + 1; c }
+struct Id { id: Int, other: Int, }
+impl Eq[Id] { fn eq(self: Id, other: Id) -> Bool { box.new_box(self.id) == box.new_box(other.id) } }
+enum Ids { End, More(Id, Box[Ids]), }
+fn ids(n: Int, last: Int, other: Int) -> Ids {
+    let mut l = More(Id { id: last, other: other }, box.new_box(End()));
+    let mut i = 0;
+    while i < n { l = More(Id { id: i, other: other }, box.new_box(l)); i = i + 1; };
+    l
+}
+fn same(n: Int, last: Int) -> Int { if ids(n, 1, 2) == ids(n, last, 3) { 1 } else { 0 } }
+fn mixed(n: Int) -> Int { let l = build(n); let m = l; let a = grow(l); let b = box.new_box(n); let c = bump(b); sum_list(a, 0) + sum_list(m, 0) + *b + *c }
+"#,
+    );
+    let obj = dir.path().join("boxes.o");
+    compile_with_clang_artifact(&llvm_ir, &obj, dir.path(), ArtifactKind::Obj)
+        .expect("build object");
+    let harness = dir.path().join("harness_boxes.c");
+    fs::write(
+        &harness,
+        r#"#include <stdio.h>
+long aic_list_sum(long n); long aic_drop_tree(long d); long aic_drop_chain(long n);
+static unsigned long hash = 7, count = 0;
+void record(long id) { hash = hash * 31 + (unsigned long)id; count++; }
+long aic_mixed(long n); long aic_same(long n, long last);
+int main(void) {
+    printf("same %ld %ld\n", aic_same(1000000, 1), aic_same(1000000, 2));
+    printf("%ld\n", aic_mixed(10));
+    printf("%ld\n", aic_list_sum(1000000));
+    aic_drop_tree(6); printf("tree %lu %lu\n", count, hash);
+    aic_drop_chain(100000); printf("chain %lu %lu\n", count, hash);
+    return 0;
+}
+"#,
+    )
+    .expect("write harness");
+    let exe = dir.path().join("harness_boxes");
+    let link = Command::new("clang")
+        .args([&harness, &obj])
+        .arg("-fsanitize=address")
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("link object");
+    assert!(
+        link.status.success(),
+        "link stderr={}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let output = Command::new(&exe).output().expect("run harness");
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref()
+        ),
+        (
+            Some(0),
+            "same 1 0\n112\n999999000000\ntree 189 402559494252472670\nchain 300189 11057397193480085070\n"
+        ),
         "stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );

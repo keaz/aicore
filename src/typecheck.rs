@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DISCARD_BINDING,
+    decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DEREF_FIELD,
+    DISCARD_BINDING,
 };
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
@@ -482,7 +483,7 @@ struct Checker<'a> {
     has_bounded_type_decls: bool,
     // Struct/enum declarations (module, name) that contain themselves, with
     // the containment path for the E1294 message.
-    recursive_types: BTreeMap<(String, String), String>,
+    infinite_types: BTreeMap<TypeKey, InfiniteType>,
     const_types: BTreeMap<String, String>,
     // Compile-time values to evaluate after every item is checked, so that
     // `aic check` reports what code generation's const evaluator would reject.
@@ -725,9 +726,147 @@ fn decode_pattern_int(kind: IntegerKind, value: i128) -> String {
     }
 }
 
+/// The module and the name of a struct or enum declaration.
+type TypeKey = (String, String);
+
+/// The module and the name of the heap-allocated single value type.
+const BOX_MODULE: &str = "std.box";
+pub(crate) const BOX_TYPE: &str = "Box";
+
+/// The parts of a struct or enum declaration (see `type_declarations`).
+struct TypeDeclaration {
+    generics: Vec<String>,
+    /// Field or variant names with the types as text.
+    parts: Vec<(String, String)>,
+    is_enum: bool,
+}
+
+/// A type without a finite size (E1294).
+#[derive(Clone)]
+struct InfiniteType {
+    /// The parts that lead from the type back to itself.
+    path: String,
+    /// The declaration of the last part with a `Box` in it.
+    fix: String,
+}
+
+/// What a value of some type contains without a heap block in between.
+#[derive(Default)]
+struct InlineContents {
+    params: BTreeSet<usize>,
+    declarations: BTreeSet<TypeKey>,
+}
+
+fn resolve_declaration<'a>(
+    module: &str,
+    ty: &str,
+    declarations: &'a BTreeMap<TypeKey, TypeDeclaration>,
+) -> Option<&'a TypeKey> {
+    let base = base_type_name(ty);
+    let find = |module: &str, name: &str| {
+        declarations
+            .get_key_value(&(module.to_string(), name.to_string()))
+            .map(|(key, _)| key)
+    };
+    if let Some((module, name)) = base.rsplit_once('.') {
+        return find(module, name);
+    }
+    find(module, base).or_else(|| declarations.keys().find(|(_, name)| name == base))
+}
+
+/// The type parameters of `owner` and the declarations that a value of type
+/// `ty`, written in the declaration `owner`, contains without indirection.
+fn inline_contents(
+    module: &str,
+    ty: &str,
+    owner: &TypeDeclaration,
+    declarations: &BTreeMap<TypeKey, TypeDeclaration>,
+    inline_params: &BTreeMap<&TypeKey, BTreeSet<usize>>,
+) -> InlineContents {
+    let mut out = InlineContents::default();
+    let mut stack = vec![ty.to_string()];
+    while let Some(current) = stack.pop() {
+        if let Some(param) = owner.generics.iter().position(|param| *param == current) {
+            out.params.insert(param);
+            continue;
+        }
+        let args = extract_generic_args(&current).unwrap_or_default();
+        match base_type_name(&current) {
+            TUPLE_INTERNAL_NAME | "Option" | "Result" | "Ref" | "RefMut" | "Async" => {
+                stack.extend(args);
+                continue;
+            }
+            "Fn" => continue,
+            _ => {}
+        }
+        if parse_dyn_trait_name(&current).is_some() {
+            continue;
+        }
+        let Some(key) = resolve_declaration(module, &current, declarations) else {
+            continue;
+        };
+        out.declarations.insert(key.clone());
+        let inline = inline_params.get(key);
+        stack.extend(
+            args.into_iter()
+                .enumerate()
+                .filter(|(index, _)| inline.is_some_and(|inline| inline.contains(index)))
+                .map(|(_, arg)| arg),
+        );
+    }
+    out
+}
+
+/// A field or variant with its type as a declaration writes it.
+fn part_text(part: &str, ty: &str, is_enum: bool) -> String {
+    let text = crate::formatter::format_type_repr(ty);
+    if !is_enum {
+        format!("{part}: {text}")
+    } else if base_type_name(ty) == TUPLE_INTERNAL_NAME {
+        format!("{part}{text}")
+    } else {
+        format!("{part}({text})")
+    }
+}
+
+/// The enum and the variant whose `V { .. }` fields the struct `key` holds.
+fn variant_of_payload<'a>(
+    key: &TypeKey,
+    declarations: &'a BTreeMap<TypeKey, TypeDeclaration>,
+) -> Option<(&'a str, &'a str)> {
+    declarations
+        .iter()
+        .filter(|((module, _), declaration)| *module == key.0 && declaration.is_enum)
+        .flat_map(|((_, owner), declaration)| {
+            declaration
+                .parts
+                .iter()
+                .map(move |(variant, _)| (owner.as_str(), variant.as_str()))
+        })
+        .find(|(owner, variant)| crate::ast::struct_variant_payload_name(owner, variant) == key.1)
+}
+
+/// `ty` with a `Box` around the types whose name is `target`.
+fn box_named_type(ty: &str, target: &str) -> String {
+    let base = base_type_name(ty);
+    if base.rsplit('.').next() == Some(target) {
+        return format!("{BOX_TYPE}[{ty}]");
+    }
+    match extract_generic_args(ty) {
+        Some(args) => {
+            let args = args
+                .iter()
+                .map(|arg| box_named_type(arg, target))
+                .collect::<Vec<_>>();
+            format!("{base}[{}]", args.join(", "))
+        }
+        None => ty.to_string(),
+    }
+}
+
 impl match_usefulness::PatternTypes for Checker<'_> {
     fn int_domain(&self, ty: &str) -> Option<Vec<(i128, i128)>> {
-        let ty = self.normalize_type(ty);
+        let ty = self.without_boxes(ty);
         if ty == "Char" {
             return Some(vec![(0, 0xD7FF), (0xE000, 0x10FFFF)]);
         }
@@ -741,7 +880,7 @@ impl match_usefulness::PatternTypes for Checker<'_> {
     }
 
     fn render_int(&self, ty: &str, value: i128) -> String {
-        let ty = self.normalize_type(ty);
+        let ty = self.without_boxes(ty);
         if ty == "Char" {
             return u32::try_from(value)
                 .ok()
@@ -757,7 +896,7 @@ impl match_usefulness::PatternTypes for Checker<'_> {
 
     fn constructors(&self, ty: &str) -> Option<Vec<match_usefulness::Ctor>> {
         use match_usefulness::Ctor;
-        let ty = self.normalize_type(ty);
+        let ty = self.without_boxes(ty);
         if ty == "Bool" {
             return Some(vec![Ctor::Bool(false), Ctor::Bool(true)]);
         }
@@ -799,7 +938,7 @@ impl match_usefulness::PatternTypes for Checker<'_> {
 
     fn field_types(&self, ty: &str, ctor: &match_usefulness::Ctor) -> Vec<String> {
         use match_usefulness::Ctor;
-        let ty = self.normalize_type(ty);
+        let ty = self.without_boxes(ty);
         let args = extract_generic_args(&ty).unwrap_or_default();
         let nth = |idx: usize| args.get(idx).cloned().unwrap_or_else(|| "<?>".to_string());
         match ctor {
@@ -862,7 +1001,7 @@ impl match_usefulness::PatternTypes for Checker<'_> {
     }
 
     fn struct_field_names(&self, ty: &str) -> Vec<String> {
-        self.find_struct(&self.normalize_type(ty))
+        self.find_struct(&self.without_boxes(ty))
             .map(|info| info.fields.keys().cloned().collect())
             .unwrap_or_default()
     }
@@ -1169,7 +1308,7 @@ impl<'a> Checker<'a> {
                         .flat_map(|info| info.generic_bounds.iter()),
                 )
                 .any(|bounds| !bounds.is_empty()),
-            recursive_types: BTreeMap::new(),
+            infinite_types: BTreeMap::new(),
             const_types,
             compile_time_evals: CompileTimeEvals::default(),
             current_item_index: 0,
@@ -1215,7 +1354,13 @@ impl<'a> Checker<'a> {
 
     fn run(&mut self) {
         self.check_no_null_boundary();
-        self.recursive_types = self.find_recursive_types();
+        let declarations = self.type_declarations();
+        self.infinite_types = Self::find_infinite_types(&declarations);
+        if self.report_growing_types(&declarations) {
+            // Every later step follows the types that the program uses, and
+            // these have no end.
+            return;
+        }
         self.core_impls = self.collect_core_impls();
         for (index, item) in self.program.items.iter().enumerate() {
             self.activate_item_file(index);
@@ -1314,78 +1459,118 @@ impl<'a> Checker<'a> {
         self.add_match_arm_effect_fixes();
     }
 
-    /// Struct and enum declarations that contain themselves, directly or
-    /// through other declarations, generic arguments (`Option[Node]`) or
-    /// collections (`Vec[Tree]`). Code generation lays out values eagerly, so
-    /// these need indirection support that the language does not have yet.
-    fn find_recursive_types(&self) -> BTreeMap<(String, String), String> {
-        type Key = (String, String);
-        let mut edges: BTreeMap<Key, Vec<(Key, String)>> = BTreeMap::new();
-        let resolve = |module: &str, name: &str| -> Option<Key> {
-            let base = base_type_name(name);
-            if let Some((qualifier, short)) = base.rsplit_once('.') {
-                let key = (qualifier.to_string(), short.to_string());
-                if self.resolution.module_struct_infos.contains_key(&key)
-                    || self.resolution.module_enum_infos.contains_key(&key)
-                {
-                    return Some(key);
-                }
-                return None;
-            }
-            let local = (module.to_string(), base.to_string());
-            if self.resolution.module_struct_infos.contains_key(&local)
-                || self.resolution.module_enum_infos.contains_key(&local)
-            {
-                return Some(local);
-            }
-            self.resolution
-                .module_struct_infos
-                .keys()
-                .chain(self.resolution.module_enum_infos.keys())
-                .find(|(_, short)| short == base)
-                .cloned()
-        };
-        let referenced = |module: &str, field: &str, ty: &str, out: &mut Vec<(Key, String)>| {
-            let mut stack = vec![ty.to_string()];
-            while let Some(current) = stack.pop() {
-                if let Some(key) = resolve(module, &current) {
-                    out.push((key, field.to_string()));
-                }
-                stack.extend(extract_generic_args(&current).unwrap_or_default());
-            }
-        };
+    /// The struct and enum declarations with the types of their fields and
+    /// payloads, for the checks on recursive types.
+    fn type_declarations(&self) -> BTreeMap<TypeKey, TypeDeclaration> {
+        let mut out = BTreeMap::new();
         for ((module, name), info) in &self.resolution.module_struct_infos {
-            let mut out = Vec::new();
-            for (field, ty_id) in &info.fields {
-                let ty = self.types.get(ty_id).cloned().unwrap_or_default();
-                referenced(module, &format!("{field}: {ty}"), &ty, &mut out);
-            }
-            edges.insert((module.clone(), name.clone()), out);
+            let parts = info
+                .fields
+                .iter()
+                .map(|(field, ty)| (field.clone(), self.declared_type_text(*ty)))
+                .collect();
+            out.insert(
+                (module.clone(), name.clone()),
+                TypeDeclaration {
+                    generics: info.generics.clone(),
+                    parts,
+                    is_enum: false,
+                },
+            );
         }
         for ((module, name), info) in &self.resolution.module_enum_infos {
-            let mut out = Vec::new();
-            for (variant, payload) in &info.variants {
-                if let Some(ty_id) = payload {
-                    let ty = self.types.get(ty_id).cloned().unwrap_or_default();
-                    referenced(module, &format!("{variant}({ty})"), &ty, &mut out);
+            let parts = info
+                .variants
+                .iter()
+                .filter_map(|(variant, payload)| {
+                    let payload = payload.as_ref()?;
+                    Some((variant.clone(), self.declared_type_text(*payload)))
+                })
+                .collect();
+            out.insert(
+                (module.clone(), name.clone()),
+                TypeDeclaration {
+                    generics: info.generics.clone(),
+                    parts,
+                    is_enum: true,
+                },
+            );
+        }
+        out
+    }
+
+    /// The type `ty` as text, with the type aliases in it replaced.
+    fn declared_type_text(&self, ty: ir::TypeId) -> String {
+        self.normalize_type(self.types.get(&ty).map_or("<?>", String::as_str))
+    }
+
+    /// Struct and enum declarations whose values have no finite size: they
+    /// contain themselves, directly or through other declarations, tuples,
+    /// `Option` and `Result`. A `Box`, a `Vec`, a function value or a `dyn`
+    /// value keeps what it holds on the heap, so recursion through one of
+    /// them is fine.
+    fn find_infinite_types(
+        declarations: &BTreeMap<TypeKey, TypeDeclaration>,
+    ) -> BTreeMap<TypeKey, InfiniteType> {
+        // The type parameters each declaration contains without indirection:
+        // `Pair[A, B]` contains `A` and `B`, `Vec[T]` does not contain `T`.
+        let mut inline_params: BTreeMap<&TypeKey, BTreeSet<usize>> = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for (key, declaration) in declarations {
+                for (_, ty) in &declaration.parts {
+                    let found =
+                        inline_contents(&key.0, ty, declaration, declarations, &inline_params);
+                    let known = inline_params.entry(key).or_default();
+                    for param in found.params {
+                        changed |= known.insert(param);
+                    }
                 }
             }
-            edges.insert((module.clone(), name.clone()), out);
+            if !changed {
+                break;
+            }
         }
-
-        let mut recursive = BTreeMap::new();
+        let mut edges: BTreeMap<&TypeKey, Vec<(TypeKey, &str, &str)>> = BTreeMap::new();
+        for (key, declaration) in declarations {
+            for (part, ty) in &declaration.parts {
+                let found = inline_contents(&key.0, ty, declaration, declarations, &inline_params);
+                for next in found.declarations {
+                    edges.entry(key).or_default().push((next, part, ty));
+                }
+            }
+        }
+        let mut infinite = BTreeMap::new();
         for start in edges.keys() {
+            if variant_of_payload(start, declarations).is_some() {
+                // The error for the enum covers its `V { .. }` payloads.
+                continue;
+            }
             // Depth-first search for a path from `start` back to itself.
-            let mut stack: Vec<(Key, Vec<String>)> = vec![(start.clone(), Vec::new())];
+            let mut stack: Vec<(TypeKey, Vec<String>)> = vec![((*start).clone(), Vec::new())];
             let mut visited = BTreeSet::new();
             while let Some((node, path)) = stack.pop() {
-                for (next, via) in edges.get(&node).into_iter().flatten() {
+                for (next, part, ty) in edges.get(&node).into_iter().flatten() {
                     let mut next_path = path.clone();
-                    next_path.push(format!("{}.{}", node.1, via));
-                    if next == start {
-                        recursive
-                            .entry(start.clone())
-                            .or_insert_with(|| next_path.join(" -> "));
+                    if variant_of_payload(next, declarations).is_none() {
+                        let name = variant_of_payload(&node, declarations)
+                            .map_or(node.1.clone(), |(owner, variant)| {
+                                format!("{owner}.{variant}")
+                            });
+                        let is_enum = declarations[&node].is_enum;
+                        next_path.push(format!("{name}.{}", part_text(part, ty, is_enum)));
+                    }
+                    if next == *start {
+                        infinite
+                            .entry((*start).clone())
+                            .or_insert_with(|| InfiniteType {
+                                path: next_path.join(" -> "),
+                                fix: part_text(
+                                    part,
+                                    &box_named_type(ty, &start.1),
+                                    declarations[&node].is_enum,
+                                ),
+                            });
                         continue;
                     }
                     if visited.insert(next.clone()) {
@@ -1394,7 +1579,69 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        recursive
+        infinite
+    }
+
+    /// Declarations that need an endless number of different types:
+    /// `struct Nest[T] { next: Vec[Nest[Vec[T]]] }` needs `Nest[Int]`,
+    /// `Nest[Vec[Int]]`, `Nest[Vec[Vec[Int]]]` and so on. The nodes of the
+    /// graph are the type parameters of the declarations. Where the parts of
+    /// `D[P]` name the type `E[.. P ..]`, an edge leads from `P` to that
+    /// parameter of `E`; it grows when the argument is more than `P` itself.
+    /// The set of types is endless exactly when a cycle has a growing edge.
+    fn find_growing_types(
+        declarations: &BTreeMap<TypeKey, TypeDeclaration>,
+    ) -> BTreeMap<TypeKey, String> {
+        type Node<'a> = (&'a TypeKey, usize);
+        let mut edges: BTreeMap<Node, Vec<(Node, bool, String)>> = BTreeMap::new();
+        for (key, declaration) in declarations {
+            for (part, ty) in &declaration.parts {
+                let mut stack = vec![ty.clone()];
+                while let Some(current) = stack.pop() {
+                    let args = extract_generic_args(&current).unwrap_or_default();
+                    if let Some(target) = resolve_declaration(&key.0, &current, declarations) {
+                        for (to, arg) in args.iter().enumerate() {
+                            for (from, param) in declaration.generics.iter().enumerate() {
+                                if type_uses_generic_param(arg, param) {
+                                    edges.entry((key, from)).or_default().push((
+                                        (target, to),
+                                        arg != param,
+                                        format!(
+                                            "{}.{}",
+                                            key.1,
+                                            part_text(part, ty, declaration.is_enum)
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    stack.extend(args);
+                }
+            }
+        }
+        let mut growing = BTreeMap::new();
+        for (from, targets) in &edges {
+            for (to, grows, via) in targets {
+                if !*grows || growing.contains_key(from.0) {
+                    continue;
+                }
+                let mut stack = vec![*to];
+                let mut visited = BTreeSet::from([*to]);
+                while let Some(node) = stack.pop() {
+                    if node == *from {
+                        growing.insert(from.0.clone(), via.clone());
+                        break;
+                    }
+                    for (next, _, _) in edges.get(&node).into_iter().flatten() {
+                        if visited.insert(*next) {
+                            stack.push(*next);
+                        }
+                    }
+                }
+            }
+        }
+        growing
     }
 
     /// The program entry `main` takes no parameters and returns an integer
@@ -1447,23 +1694,127 @@ impl<'a> Checker<'a> {
             .clone()
             .unwrap_or_else(|| "<root>".to_string());
         let key = (module, Self::unqualified_name(name).to_string());
-        let Some(path) = self.recursive_types.get(&key).cloned() else {
+        let Some(infinite) = self.infinite_types.get(&key).cloned() else {
             return;
         };
         self.diagnostics.push(
             Diagnostic::error(
                 "E1294",
                 format!(
-                    "recursive type '{}' is not supported yet: it contains itself via {}",
-                    key.1, path
+                    "recursive type '{}' has no finite size: it contains itself via {}",
+                    key.1, infinite.path
                 ),
                 self.file,
                 span,
             )
-            .with_help(
-                "store related values in a Vec and refer to them by index, or flatten the recursion",
-            ),
+            .with_help(format!(
+                "keep the inner value on the heap with a `Box`: `{}` (add `import std.box;`)",
+                infinite.fix
+            )),
         );
+    }
+
+    /// Reports the declarations of `find_growing_types` (E1337).
+    fn report_growing_types(&mut self, declarations: &BTreeMap<TypeKey, TypeDeclaration>) -> bool {
+        let growing = Self::find_growing_types(declarations);
+        if growing.is_empty() {
+            return false;
+        }
+        for (index, item) in self.program.items.iter().enumerate() {
+            let (name, span) = match item {
+                ir::Item::Struct(def) => (&def.name, def.span),
+                ir::Item::Enum(def) => (&def.name, def.span),
+                _ => continue,
+            };
+            let key = (
+                self.module_name_for_item(index),
+                Self::unqualified_name(name).to_string(),
+            );
+            let Some(via) = growing.get(&key) else {
+                continue;
+            };
+            self.activate_item_file(index);
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1337",
+                    format!(
+                        "type '{}' grows with every step through {via}, so it needs an endless number of types",
+                        key.1
+                    ),
+                    self.file,
+                    span,
+                )
+                .with_help(
+                    "name the type with the same type parameters where it refers to itself, for example `Node[T]` inside `Node[T]`",
+                ),
+            );
+        }
+        true
+    }
+
+    /// The type `T` of the value that a `std.box` `Box[T]` holds. A struct of
+    /// the same name in another module is no box.
+    fn box_contents(&self, ty: &str) -> Option<String> {
+        let normalized = self.normalize_type(ty);
+        if Self::unqualified_name(base_type_name(&normalized)) != BOX_TYPE {
+            return None;
+        }
+        if self.find_struct(&normalized)?.module != BOX_MODULE {
+            return None;
+        }
+        extract_generic_args(&normalized)?.into_iter().next()
+    }
+
+    /// `ty`, or for a box the type of what is in it. A pattern that takes a
+    /// value apart looks through boxes.
+    fn without_boxes(&self, ty: &str) -> String {
+        let mut ty = self.normalize_type(ty);
+        while let Some(contents) = self.box_contents(&ty) {
+            ty = self.normalize_type(&contents);
+        }
+        ty
+    }
+
+    /// The pattern for a box when `pattern` takes its contents apart, and the
+    /// pattern and type for the contents. `_`, a name and `name @ ..` stand
+    /// for the box itself.
+    fn box_pattern(
+        &mut self,
+        pattern: &ir::Pattern,
+        scrutinee_ty: &str,
+    ) -> Option<(ir::Pattern, String)> {
+        if matches!(
+            pattern.kind,
+            ir::PatternKind::Wildcard
+                | ir::PatternKind::Var(_)
+                | ir::PatternKind::Binding { .. }
+                | ir::PatternKind::Or { .. }
+        ) {
+            return None;
+        }
+        let contents = self.box_contents(scrutinee_ty)?;
+        self.next_synthetic_node -= 1;
+        let inner = ir::Pattern {
+            node: ir::NodeId(self.next_synthetic_node),
+            kind: pattern.kind.clone(),
+            span: pattern.span,
+        };
+        self.pattern_rewrites.insert(
+            pattern.node,
+            ir::Pattern {
+                node: pattern.node,
+                kind: ir::PatternKind::Struct {
+                    name: BOX_TYPE.to_string(),
+                    fields: vec![ir::StructPatternField {
+                        name: DEREF_FIELD.to_string(),
+                        pattern: inner.clone(),
+                    }],
+                    has_rest: false,
+                },
+                span: pattern.span,
+            },
+        );
+        Some((inner, contents))
     }
 
     /// Trait method signatures are never type-checked as functions, so their
@@ -1546,7 +1897,7 @@ impl<'a> Checker<'a> {
         self.diagnostics.push(diag);
     }
 
-    /// `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer` and `JsonValue` are
+    /// `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue` and `Box` are
     /// known by name, but their layout comes from a std module that code
     /// generation needs loaded. Reports E1313 when `base` names one of them,
     /// the module is not loaded, and no struct, enum, alias, or generic
@@ -1774,7 +2125,10 @@ impl<'a> Checker<'a> {
                 first.get_or_insert(found);
             }
         };
-        if matches!(base.as_str(), "Tuple" | "Ref" | "RefMut") {
+        // In JSON a box is the value in it.
+        let is_transparent =
+            matches!(base.as_str(), "Tuple" | "Ref" | "RefMut") || self.box_contents(&ty).is_some();
+        if is_transparent {
             for arg in &args {
                 visit(self, arg, reached);
             }
@@ -6915,6 +7269,15 @@ impl<'a> Checker<'a> {
         ty == NEVER_TYPE
     }
 
+    /// Records the type of a part of a generic struct literal or variant for
+    /// code generation, which lowers each part on its own: `[]` or `None()`
+    /// gets its type from the parts before it (`Node { item: 1.5, kids: [] }`).
+    fn record_part_type(&mut self, node: ir::NodeId, ty: &str, expected_ty: &str) {
+        if ty.contains('[') && parse_fn_type(ty).is_none() {
+            self.record_branching_expr_type(node, ty, Some(expected_ty));
+        }
+    }
+
     /// Records the type of an `if` or `match` expression for code
     /// generation. Codegen lowers each branch on its own: without this
     /// type, a branch such as `None` or `Err(e)` that only gets its full
@@ -7568,7 +7931,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if let ir::ExprKind::FieldAccess { base, field } = &callee.kind {
-                    if !self.is_module_qualified_callee(callee, locals) {
+                    if field != DEREF_FIELD && !self.is_module_qualified_callee(callee, locals) {
                         return self.check_method_call(
                             base,
                             field,
@@ -8346,6 +8709,33 @@ impl<'a> Checker<'a> {
                         }
                         arg_types[arg_idx] = arg_ty;
                     }
+                    // The arguments come first: what they fix stays. The expected
+                    // result then types the ones that say nothing themselves
+                    // (`box.new_box(Nil())` for a `Box[List[Int]]`).
+                    if !sig.generic_params.is_empty() {
+                        if let Some(expected) = expected_ty {
+                            let expected_norm = self.normalize_type(expected);
+                            let expected_ret_hint =
+                                if sig.is_async && base_type_name(&expected_norm) == "Async" {
+                                    extract_generic_args(&expected_norm)
+                                        .and_then(|args| args.into_iter().next())
+                                        .unwrap_or_else(|| expected.to_string())
+                                } else {
+                                    expected.to_string()
+                                };
+                            if !contains_unresolved_type(&expected_ret_hint) {
+                                let ret_norm = self.normalize_type(&sig.ret);
+                                let expected_ret_norm = self.normalize_type(&expected_ret_hint);
+                                infer_generic_bindings(
+                                    &ret_norm,
+                                    &expected_ret_norm,
+                                    &generic_set,
+                                    &mut generic_bindings,
+                                );
+                            }
+                        }
+                    }
+
                     if !generic_set.is_empty() {
                         // Re-check in reverse order so the recorded diagnostic
                         // ranges of earlier arguments stay valid.
@@ -8403,30 +8793,6 @@ impl<'a> Checker<'a> {
                             self.file,
                             expr.span,
                         ));
-                    }
-
-                    if !sig.generic_params.is_empty() {
-                        if let Some(expected) = expected_ty {
-                            let expected_norm = self.normalize_type(expected);
-                            let expected_ret_hint =
-                                if sig.is_async && base_type_name(&expected_norm) == "Async" {
-                                    extract_generic_args(&expected_norm)
-                                        .and_then(|args| args.into_iter().next())
-                                        .unwrap_or_else(|| expected.to_string())
-                                } else {
-                                    expected.to_string()
-                                };
-                            if !contains_unresolved_type(&expected_ret_hint) {
-                                let ret_norm = self.normalize_type(&sig.ret);
-                                let expected_ret_norm = self.normalize_type(&expected_ret_hint);
-                                infer_generic_bindings(
-                                    &ret_norm,
-                                    &expected_ret_norm,
-                                    &generic_set,
-                                    &mut generic_bindings,
-                                );
-                            }
-                        }
                     }
 
                     if !sig.generic_params.is_empty() {
@@ -8914,21 +9280,46 @@ impl<'a> Checker<'a> {
                                     .as_deref()
                                     .and_then(extract_generic_args)
                                     .filter(|hints| hints.len() == args.len());
+                                let item_types =
+                                    extract_generic_args(&payload_norm).unwrap_or_default();
+                                // Without a hint from the context, the earlier
+                                // arguments type the later ones: `Nil()` in
+                                // `Cons("a", box.new_box(Nil()))`.
+                                let mut known = BTreeMap::new();
                                 let items = args
                                     .iter()
+                                    .zip(&item_types)
                                     .enumerate()
-                                    .map(|(idx, arg)| {
-                                        self.check_expr_with_expected(
+                                    .map(|(idx, (arg, item_type))| {
+                                        let hint = match &item_hints {
+                                            Some(hints) => Some(hints[idx].clone()),
+                                            None => Some(substitute_type_vars(
+                                                item_type,
+                                                &known,
+                                                &generic_set,
+                                            ))
+                                            .filter(|hint| !contains_unresolved_type(hint)),
+                                        };
+                                        let ty = self.check_expr_with_expected(
                                             arg,
                                             locals,
                                             allowed_effects,
                                             ctx,
                                             contract_mode,
-                                            item_hints
-                                                .as_ref()
-                                                .and_then(|hints| hints.get(idx))
-                                                .map(String::as_str),
-                                        )
+                                            hint.as_deref(),
+                                        );
+                                        let item_norm = self.normalize_type(&ty);
+                                        if !generic_set.is_empty() {
+                                            let hint = hint.as_deref().unwrap_or("<?>");
+                                            self.record_part_type(arg.node, &item_norm, hint);
+                                        }
+                                        infer_generic_bindings(
+                                            item_type,
+                                            &item_norm,
+                                            &generic_set,
+                                            &mut known,
+                                        );
+                                        ty
                                     })
                                     .collect::<Vec<_>>();
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
@@ -10202,6 +10593,9 @@ impl<'a> Checker<'a> {
                     }
                     let expected_norm = self.normalize_type(&expected_ty);
                     let found_norm = self.normalize_type(&found_ty);
+                    if !generic_set.is_empty() {
+                        self.record_part_type(value.node, &found_norm, &contextual_expected_ty);
+                    }
 
                     let inferred = infer_generic_bindings(
                         &expected_norm,
@@ -10346,7 +10740,8 @@ impl<'a> Checker<'a> {
             }
             match projection {
                 ir::PlaceProjection::Field { name, span } => {
-                    if base_type_name(&normalized) != TUPLE_INTERNAL_NAME
+                    if name != DEREF_FIELD
+                        && base_type_name(&normalized) != TUPLE_INTERNAL_NAME
                         && self.find_struct(&current).is_none()
                     {
                         self.diagnostics.push(Diagnostic::error(
@@ -10364,7 +10759,8 @@ impl<'a> Checker<'a> {
                     if field_ty == "<?>" {
                         return None;
                     }
-                    rendered = format!("{rendered}.{name}");
+                    let deref = rendered.starts_with('*');
+                    rendered = crate::ast::render_field_access(&rendered, deref, name);
                     current = field_ty;
                 }
                 ir::PlaceProjection::Index { binding, span } => {
@@ -10419,6 +10815,23 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
     ) -> String {
         let base_ty_norm = self.normalize_type(base_ty);
+        if field == DEREF_FIELD {
+            if let Some(contents) = self.box_contents(&base_ty_norm) {
+                return contents;
+            }
+            if !contains_unresolved_type(&base_ty_norm) || self.error_count() == 0 {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1338",
+                        format!("`*` reads the value in a `Box`, found '{base_ty}'"),
+                        self.file,
+                        span,
+                    )
+                    .with_help("remove the `*`: every value except a `Box` is used directly"),
+                );
+            }
+            return "<?>".to_string();
+        }
         if base_type_name(&base_ty_norm) == TUPLE_INTERNAL_NAME {
             let Ok(index) = field.parse::<usize>() else {
                 self.diagnostics.push(Diagnostic::error(
@@ -10512,6 +10925,13 @@ impl<'a> Checker<'a> {
                 self.file,
                 span,
             );
+            if self.box_contents(base_ty).is_some() {
+                diag = diag.with_help(format!(
+                    "a `Box` has no fields; `*` reads the value in it: `(*value).{field}`"
+                ));
+                self.diagnostics.push(diag);
+                return "<?>".to_string();
+            }
             if let Some(suggested) =
                 crate::suggest::closest_name(field, info.fields.keys().map(String::as_str))
             {
@@ -12032,7 +12452,7 @@ impl<'a> Checker<'a> {
                     true
                 }
                 ir::ExprKind::FieldAccess { base, field } => {
-                    if !walk(base, out) {
+                    if field == DEREF_FIELD || !walk(base, out) {
                         return false;
                     }
                     out.push(field.clone());
@@ -12707,6 +13127,9 @@ impl<'a> Checker<'a> {
         locals: &mut BTreeMap<String, String>,
         bound_names: &mut BTreeSet<String>,
     ) {
+        if let Some((inner, contents)) = self.box_pattern(pattern, scrutinee_ty) {
+            return self.check_pattern(&inner, &contents, locals, bound_names);
+        }
         let normalized_scrutinee_ty = self.normalize_type(scrutinee_ty);
         let payload_node = ir::NodeId(self.next_synthetic_node.wrapping_sub(1));
         if let Some(rewritten) =
@@ -13400,7 +13823,7 @@ impl<'a> Checker<'a> {
     /// exhaustiveness or reachability diagnostics.
     fn pattern_to_usefulness(&self, pattern: &ir::Pattern, ty: &str) -> match_usefulness::Pat {
         use match_usefulness::{Ctor, Pat};
-        let ty = self.normalize_type(ty);
+        let ty = self.without_boxes(ty);
         if let Some(rewritten) = self.struct_variant_pattern(pattern, &ty, pattern.node) {
             return self.pattern_to_usefulness(&rewritten, &ty);
         }
@@ -17450,6 +17873,7 @@ fn std_module_for_type(base: &str) -> Option<&'static str> {
         "Bytes" => Some("std.bytes"),
         "ByteBuffer" => Some("std.buffer"),
         "JsonValue" => Some("std.json"),
+        BOX_TYPE => Some(BOX_MODULE),
         _ => None,
     }
 }
@@ -19258,6 +19682,7 @@ fn main() -> Int { 0 }
                 "std.buffer",
             ),
             ("fn f(x: JsonValue) -> Int { 0 }", "JsonValue", "std.json"),
+            ("fn f(x: Box[Int]) -> Int { 0 }", "Box", "std.box"),
             ("fn f() -> Option[Vec[Int]] { None }", "Vec", "std.vec"),
             ("struct S { items: Vec[String] }", "Vec", "std.vec"),
             ("enum E { A(Bytes), B }", "Bytes", "std.bytes"),

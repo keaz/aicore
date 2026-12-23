@@ -12,6 +12,7 @@ use aicore::ir;
 use aicore::ownership::ParamMode;
 
 const PRELUDE: &str = r#"
+import std.box;
 import std.bytes;
 import std.concurrent;
 import std.map;
@@ -363,7 +364,7 @@ fn parts_move_on_their_own() {
         (
             "part of a recursive type",
             "struct Node { next: Option[Node], m: Map[String, Int] }\nfn last(n: Node) -> Node { match n.next { Some(k) => last(k), None => n } }\nfn main() -> Int { let n = Node { next: None, m: open() }; size_of(last(n).m) }",
-            &["E1294 recursive type 'Node' is not supported yet: it contains itself via Node.next: Option[Node]"],
+            &["E1294 recursive type 'Node' has no finite size: it contains itself via Node.next: Option[Node]"],
         ),
         (
             "field out of a type with drop",
@@ -613,6 +614,7 @@ fn drop_is_only_for_types_that_run_it() {
         "Result[Int, String]",
         "Set[Int]",
         "Bytes",
+        "Box[Int]",
     ];
     let accepted = [
         "Lease",
@@ -643,6 +645,47 @@ fn drop_is_only_for_types_that_run_it() {
         "struct Lease { id: Int }\ntype Short = Lease;\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nimpl Drop[Short] { fn drop(self: Short) -> () { () } }\nfn main() -> Int { 0 }",
         &["E1105", "E1100"],
     )]);
+}
+
+#[test]
+fn a_box_has_as_many_owners_as_its_value() {
+    const TAG: &str = "struct Tag { id: Int }\nimpl Drop[Tag] { fn drop(self: Tag) -> () { () } }\nstruct Desk { tag: Tag, n: Int }\nstruct Room { desk: Box[Desk], n: Int }\nenum List { Nil, Cons(Tag, Box[List]) }\nenum Data { End, Item(String, Box[Data]) }\n";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "contents that moved",
+            "fn f(a: Box[Tag]) -> Int { let t = *a; (*a).id + t.id }\nfn main() -> Int { f(box.new_box(Tag { id: 1 })) }",
+            &["E1277 use of moved value '(*a).id' [(*a).id: 'Tag' has a `drop` method, so a value of it has one owner; *a: value moved here]"],
+        ),
+        (
+            "a box that moved",
+            "fn f(a: Box[Tag]) -> Int { let b = a; (*a).id + (*b).id }\nfn main() -> Int { f(box.new_box(Tag { id: 1 })) }",
+            &["E1277 use of moved value '(*a).id' [(*a).id: 'Box[Tag]' has one owner: its contents have type 'Tag', which has a `drop` method; a: value moved here]"],
+        ),
+        (
+            "a part behind a field",
+            "fn f(r: Room) -> Int { let q = r; r.n + q.n }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 'r.n' [r.n: 'Room' has one owner: its part '(*desk).tag' has type 'Tag', which has a `drop` method; r: value moved here]"],
+        ),
+        (
+            "the rest of a list",
+            "fn rest(l: List) -> List { match l { Cons(_, tail) => *tail, Nil => Nil() } }\nfn both(l: List) -> Int { match l { Cons(t, Cons(u, tail)) => { let kept = *tail; t.id + u.id }, _ => 0 } }\nfn main() -> Int { both(rest(Nil())) }",
+            &[],
+        ),
+        (
+            "data has any number of owners",
+            "fn twice(d: Data) -> Data { Item(\"a\", box.new_box(Item(\"b\", box.new_box(d)))) }\nfn main() -> Int { let a = box.new_box(End()); let b = a; let mut c = *a; c = twice(*b); let d = twice(c); match c { Item(s, _) => len(s), End => 0 } }",
+            &[],
+        ),
+    ];
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, expected)| (*name, format!("{TAG}{source}"), *expected))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, expected)| (*name, source.as_str(), *expected))
+        .collect();
+    check_all(&cases);
 }
 
 #[test]
@@ -745,6 +788,7 @@ fn data_facts(source: &str) -> Vec<String> {
 }
 
 const DATA_PRELUDE: &str = r#"
+import std.box;
 import std.string;
 import std.vec;
 
@@ -864,6 +908,37 @@ fn the_last_use_takes_and_an_earlier_one_shares() {
             &["main: 'v' by vec.push: takes"],
         ),
     ]);
+}
+
+#[test]
+fn a_box_is_borrowed_and_taken_like_other_data() {
+    const TREE: &str = "enum Tree { Leaf, Node(Box[Tree], Int, Box[Tree]) }\n";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "a sum reads only",
+            "fn sum(t: Tree) -> Int { match t { Leaf => 0, Node(l, v, r) => sum(*l) + v + sum(*r) } }\nfn main() -> Int { sum(Leaf()) }",
+            &["sum: borrow", "!sum: '"],
+        ),
+        (
+            "contents that are kept",
+            "fn open(b: Box[Tree]) -> Tree { *b }\nfn main() -> Int { match open(box.new_box(Leaf())) { Leaf => 1, _ => 0 } }",
+            &["open: take", "open: '*b' by result: takes"],
+        ),
+        (
+            "one box in two places",
+            "fn twice(b: Box[Tree]) -> Tree { Node(b, 1, b) }\nfn main() -> Int { match twice(box.new_box(Leaf())) { Leaf => 1, _ => 0 } }",
+            &["twice: take"],
+        ),
+    ];
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, expected)| (*name, format!("{TREE}{source}"), *expected))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, expected)| (*name, source.as_str(), *expected))
+        .collect();
+    check_facts(&cases);
 }
 
 #[test]

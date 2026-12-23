@@ -1,3 +1,4 @@
+use super::generator_place::Receiver;
 use super::*;
 
 impl<'a> Generator<'a> {
@@ -19,7 +20,7 @@ impl<'a> Generator<'a> {
             enum_templates_by_module,
             variant_ctors,
         ) = collect_type_templates(program, &type_map, resolution);
-        let drop_impl_methods = collect_drop_impl_methods(program, &type_map);
+        let (drop_impl_methods, drop_impl_symbols) = collect_drop_impl_methods(program, &type_map);
         let recursive_call_targets = collect_recursive_call_targets(program);
         let (mutable_receiver_fns, mutable_receiver_symbols) =
             super::generator_place::collect_mutable_receiver_fns(program);
@@ -69,7 +70,9 @@ impl<'a> Generator<'a> {
             enum_templates_by_module,
             variant_ctors,
             drop_impl_methods,
+            recursive_core_types: BTreeMap::new(),
             uses_dyn: program.types.iter().any(|ty| ty.repr.contains("dyn ")),
+            drop_impl_symbols,
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),
             shared_fn_names: BTreeSet::new(),
@@ -1314,11 +1317,14 @@ impl<'a> Generator<'a> {
         };
 
         let llvm_ret = llvm_type(&sig.ret);
-        let by_ref_receiver = func.params.first().is_some_and(|p| p.mutable_receiver);
+        // A `drop` method leaves what it does not take to the caller.
+        let by_ref_receiver = func.params.first().is_some_and(|p| p.mutable_receiver)
+            || self.drop_impl_symbols.contains(&func.symbol);
         let mut param_defs = Vec::new();
         for (idx, ty) in sig.params.iter().enumerate() {
             if idx == 0 && by_ref_receiver {
-                // `&mut self`: a pointer to the caller's storage.
+                // `&mut self`, or `self` of `drop`: a pointer to the caller's
+                // storage.
                 param_defs.push(format!("{}* %arg0", llvm_slot_type(ty)));
             } else {
                 param_defs.push(format!("{} %arg{}", llvm_slot_type(ty), idx));
@@ -4873,7 +4879,7 @@ impl<'a> Generator<'a> {
                     }
                 }
                 if let ir::ExprKind::FieldAccess { base, field } = &callee.kind {
-                    if !self.is_module_qualified_callee(callee, fctx) {
+                    if field != DEREF_FIELD && !self.is_module_qualified_callee(callee, fctx) {
                         return self.gen_method_call(base, field, args, *symbol, expr.span, fctx);
                     }
                 }
@@ -6079,6 +6085,9 @@ impl<'a> Generator<'a> {
         if let Some(result) = self.gen_map_builtin_call(builtin_name, args, span, expected_ty, fctx)
         {
             return result;
+        }
+        if builtin_name == "aic_box_new_intrinsic" {
+            return self.gen_new_box_call(args, span, expected_ty, fctx);
         }
         if let Some(result) = self.gen_vec_builtin_call(builtin_name, args, span, expected_ty, fctx)
         {
@@ -7565,7 +7574,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Calls `name` with `values`. When `name` has a `&mut self` receiver,
-    /// `receiver_ptr` is the address of the caller's receiver storage; a
+    /// `receiver_place` is the address of the caller's receiver storage; a
     /// receiver without storage (a temporary) is spilled to a fresh slot.
     ///
     /// `symbol` is the checker's resolution of the call. When it names a
@@ -7578,7 +7587,7 @@ impl<'a> Generator<'a> {
         name: &str,
         symbol: Option<ir::SymbolId>,
         values: Vec<Value>,
-        receiver_ptr: Option<String>,
+        receiver_place: Option<Receiver<'_>>,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
@@ -7611,9 +7620,12 @@ impl<'a> Generator<'a> {
             let symbol = instance.symbol;
             let modes = self.modes_of_symbol(symbol).to_vec();
             let (receiver, temporary_receiver) =
-                self.receiver_storage(by_ref_receiver, receiver_ptr, &operands, fctx);
+                self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
             let rendered_args =
                 self.call_operands(operands, Some(symbol), &modes, receiver.as_deref(), fctx);
+            if let Some(place) = &receiver_place {
+                self.finish_receiver(place, fctx);
+            }
 
             let llvm_name = mangle(&instance.mangled);
             if instance.ret == LType::Unit {
@@ -7623,6 +7635,7 @@ impl<'a> Generator<'a> {
                     rendered_args.join(", ")
                 ));
                 self.release_temporary_receiver(temporary_receiver, fctx);
+                self.hold_receiver(&receiver_place, fctx);
                 return Some(Value {
                     ty: LType::Unit,
                     repr: None,
@@ -7638,6 +7651,7 @@ impl<'a> Generator<'a> {
                 rendered_args.join(", ")
             ));
             self.release_temporary_receiver(temporary_receiver, fctx);
+            self.hold_receiver(&receiver_place, fctx);
             let result = Value {
                 ty: instance.ret,
                 repr: Some(reg),
@@ -7697,8 +7711,11 @@ impl<'a> Generator<'a> {
         let mangled = self.callee_llvm_name(name, symbol);
         let modes = self.modes_of(&mangled).to_vec();
         let (receiver, temporary_receiver) =
-            self.receiver_storage(by_ref_receiver, receiver_ptr, &operands, fctx);
+            self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
         let rendered_args = self.call_operands(operands, symbol, &modes, receiver.as_deref(), fctx);
+        if let Some(place) = &receiver_place {
+            self.finish_receiver(place, fctx);
+        }
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -7706,6 +7723,7 @@ impl<'a> Generator<'a> {
                 rendered_args.join(", ")
             ));
             self.release_temporary_receiver(temporary_receiver, fctx);
+            self.hold_receiver(&receiver_place, fctx);
             Some(Value {
                 ty: LType::Unit,
                 repr: None,
@@ -7720,6 +7738,7 @@ impl<'a> Generator<'a> {
                 rendered_args.join(", ")
             ));
             self.release_temporary_receiver(temporary_receiver, fctx);
+            self.hold_receiver(&receiver_place, fctx);
             let result = Value {
                 ty: sig.ret,
                 repr: Some(reg),
@@ -7734,15 +7753,15 @@ impl<'a> Generator<'a> {
     fn receiver_storage(
         &mut self,
         by_ref_receiver: bool,
-        receiver_ptr: Option<String>,
+        receiver_place: &Option<Receiver<'_>>,
         operands: &[(Value, LType)],
         fctx: &mut FnCtx,
     ) -> (Option<String>, Option<(String, LType)>) {
         let Some((value, ty)) = operands.first().filter(|_| by_ref_receiver) else {
             return (None, None);
         };
-        if receiver_ptr.is_some() {
-            return (receiver_ptr, None);
+        if let Some(place) = receiver_place {
+            return (Some(place.ptr.clone()), None);
         }
         let ptr = self.temporary_receiver_storage(value.clone(), fctx);
         (Some(ptr.clone()), Some((ptr, ty.clone())))
@@ -8336,7 +8355,7 @@ impl<'a> Generator<'a> {
             "  {} = bitcast {} @{} to i8*",
             fn_ptr, fn_sig_text, symbol
         ));
-        let pair_ty = llvm_type(&LType::Fn(layout.clone()));
+        let pair_ty = llvm_type(&LType::Fn(layout.repr.clone()));
         let v0 = self.new_temp();
         fctx.lines.push(format!(
             "  {} = insertvalue {} undef, i8* {}, 0",
@@ -8348,7 +8367,7 @@ impl<'a> Generator<'a> {
             v1, pair_ty, v0, env_ptr
         ));
         Some(Value {
-            ty: LType::Fn(layout.clone()),
+            ty: LType::Fn(layout.repr.clone()),
             repr: Some(v1),
         })
     }
@@ -8360,7 +8379,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let LType::Fn(layout) = callee.ty.clone() else {
+        let LType::Fn(repr) = &callee.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5032",
                 "indirect call expects callee of type Fn(...) -> ...",
@@ -8369,6 +8388,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        let layout = self.fn_layout(repr, span)?;
 
         if args.len() != layout.params.len() {
             self.diagnostics.push(Diagnostic::error(
@@ -8508,9 +8528,10 @@ impl<'a> Generator<'a> {
         }
 
         let inferred_param_tys = match expected_ty {
-            Some(LType::Fn(layout)) if layout.params.len() == params.len() => {
-                Some(layout.params.clone())
-            }
+            Some(LType::Fn(repr)) => self
+                .fn_layout(repr, span)
+                .map(|layout| layout.params)
+                .filter(|tys| tys.len() == params.len()),
             _ => None,
         };
 
@@ -8632,34 +8653,7 @@ impl<'a> Generator<'a> {
                 .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx)),
         );
 
-        let mut fctx = FnCtx {
-            lines: vec!["entry:".to_string()],
-            vars: vec![BTreeMap::new()],
-            drop_scopes: vec![DropScope::default()],
-            terminated: false,
-            current_label: "entry".to_string(),
-            ret_ty: ret_ty.clone(),
-            async_inner_ret: None,
-            debug_scope: None,
-            loop_stack: Vec::new(),
-            current_fn_name: closure_name.to_string(),
-            current_fn_llvm_name: closure_name.to_string(),
-            current_fn_sig: FnSig {
-                is_extern: false,
-                extern_symbol: None,
-                extern_abi: None,
-                is_intrinsic: false,
-                intrinsic_abi: None,
-                params: param_tys.to_vec(),
-                ret: ret_ty.clone(),
-            },
-            tail_return_mode: false,
-            async_poll_ctx: None,
-            divisor_facts: BTreeMap::new(),
-            range_facts: BTreeMap::new(),
-            local_ranges: BTreeMap::new(),
-            mem: Default::default(),
-        };
+        let mut fctx = FnCtx::of_helper(closure_name, param_tys.to_vec(), ret_ty.clone());
 
         if captures.is_empty() {
             fctx.lines

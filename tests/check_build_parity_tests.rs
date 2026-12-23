@@ -1389,3 +1389,131 @@ fn values_become_trait_objects_inside_new_containers() {
         );
     }
 }
+
+#[test]
+fn recursive_types_and_boxes_check_and_build() {
+    // #473.
+    const IMPORTS: &str = "import std.box;\nimport std.io;\nimport std.vec;\n";
+    let valid = [
+        // a list
+        "enum List[T] { Nil, Cons(T, Box[List[T]]) }\nfn count[T](l: List[T]) -> Int { match l { Nil => 0, Cons(_, rest) => 1 + count(*rest) } }\nfn main() -> Int { count(Cons(\"a\", box.new_box(Nil()))) }\n",
+        // an empty list whose type comes from the item before it, or from the result
+        "enum List[T] { Nil, Cons(T, Box[List[T]]) }\nfn id[T](x: T) -> T { x }\nfn main() -> Int { let a = Cons(\"a\", box.new_box(Cons(\"b\", box.new_box(Nil())))); let b: List[Int] = id(Nil()); match a { Cons(_, rest) => match *rest { Nil => 1, _ => 2 }, Nil => match b { Nil => 3, _ => 4 } } }\n",
+        "enum Rose[T] { Leaf, N(T, Vec[Rose[T]], Option[T]) }\nfn main() -> Int { let r = N(1.5, [], None()); match N(2.5, [r, Leaf()], None()) { N(_, kids, _) => vec.vec_len(kids), Leaf => 0 } }\n",
+        // through a vector
+        "struct Node { id: Int, kids: Vec[Node] }\nfn sum(n: Node) -> Int { let mut s = n.id; for k in n.kids { s = s + sum(k); }; s }\nfn main() -> Int { sum(Node { id: 1, kids: [Node { id: 2, kids: [] }] }) }\n",
+        // two types
+        "struct Dir { name: String, first: Option[Box[Entry]] }\nenum Entry { File(Int), Sub(Dir) }\nfn size(d: Dir) -> Int { match d.first { Some(File(n)) => n, Some(Sub(s)) => size(s), None => 0 } }\nfn main() -> Int { size(Dir { name: \"a\", first: Some(box.new_box(File(3))) }) }\n",
+        // through a function
+        "struct Step { next: Fn(Int) -> Option[Step] }\nfn end(n: Int) -> Option[Step] { None() }\nfn main() -> Int { let s = Step { next: end }; let next = s.next; match next(1) { Some(_) => 1, None => 0 } }\n",
+        // a type with a parameter behind a box
+        "struct Rose[T] { item: T, kids: Vec[Rose[T]], up: Option[Box[Rose[T]]] }\nfn main() -> Int { let r = Rose { item: 1.5, kids: [], up: None() }; let s = Rose { item: 2.5, kids: [r], up: Some(box.new_box(r)) }; vec.vec_len(s.kids) }\n",
+        // contents that change
+        "struct P { x: Int, tags: Vec[Int] }\nfn main() -> Int { let mut b = box.new_box(P { x: 1, tags: [1] }); let c = b; (*b).x += 4; (*b).tags[0] = 7; let old = *b; *b = P { x: 9, tags: [] }; old.x + (*c).x + (*b).x }\n",
+        // a box in a box
+        "fn main() -> Int { let b = box.new_box(box.new_box(Some(4))); let n = match b { Some(4) => 1, Some(k) => k, None => 0 }; match **b { Some(k) => k + n, None => 0 } }\n",
+        // a star on the next line
+        "fn main() -> Int { let mut b = box.new_box(1); if *b > 0 { *b = 5; }\n*b = *b * *b; while *b < 100 { *b += 40; }\n*b }\n",
+    ];
+    for source in valid {
+        let source = format!("{IMPORTS}{source}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+
+    let invalid = [
+        (
+            "struct Node { v: Int, next: Option[Node] }\nfn main() -> Int { 0 }\n",
+            "E1294",
+            "`next: Option[Box[Node]]`",
+        ),
+        (
+            "struct Node { v: (Int, Node) }\nfn main() -> Int { 0 }\n",
+            "E1294",
+            "`v: (Int, Box[Node])`",
+        ),
+        (
+            "enum Tree { Leaf, Node(Tree, Tree) }\nfn main() -> Int { 0 }\n",
+            "E1294",
+            "`Node(Box[Tree], Box[Tree])`",
+        ),
+        (
+            "enum List[T] { Nil, Cons(T, List[T]) }\nfn main() -> Int { 0 }\n",
+            "E1294",
+            "`Cons(T, Box[List[T]])`",
+        ),
+        (
+            "struct Pair[T] { a: T, b: T }\nstruct Node { p: Pair[Node] }\nfn main() -> Int { 0 }\n",
+            "E1294",
+            "`p: Pair[Box[Node]]`",
+        ),
+        (
+            "struct Grow[T] { item: T, next: Option[Box[Grow[Vec[T]]]] }\nfn main() -> Int { 0 }\n",
+            "E1337",
+            "same type parameters",
+        ),
+        (
+            "enum Nest[T] { Flat(T), Deep(Vec[Nest[Option[T]]]) }\nfn main() -> Int { 0 }\n",
+            "E1337",
+            "same type parameters",
+        ),
+        (
+            "fn main() -> Int { let n = 1; *n }\n",
+            "E1338",
+            "remove the `*`",
+        ),
+        (
+            "fn main() -> Int { let mut n = 1; *n = 2; n }\n",
+            "E1338",
+            "remove the `*`",
+        ),
+        (
+            "fn main() -> Int { let b = box.new_box(1); *b = 2; *b }\n",
+            "E1266",
+            "`let mut`",
+        ),
+        (
+            "fn main() -> Int { let a = box.new_box(|x: Int| -> Int { x }); let b = a; if a == b { 1 } else { 0 } }\n",
+            "E1291",
+            "has no `Eq`",
+        ),
+        (
+            "enum List { Nil, Cons(Int, Box[List]) }\nfn f(l: List) -> Int { match l { Nil => 0, Cons(_, Nil) => 1 } }\nfn main() -> Int { f(Nil()) }\n",
+            "E1249",
+            "missing variant arms",
+        ),
+    ];
+    for (source, code, help) in invalid {
+        let source = format!("{IMPORTS}{source}");
+        let (front, _path, _dir) = frontend_for_source(&source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(
+            front
+                .diagnostics
+                .iter()
+                .any(|diag| diag.help.iter().any(|text| text.contains(help))),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+
+    // Two types that contain each other are both reported.
+    let (front, _path, _dir) = frontend_for_source(
+        "struct A { b: Option[B] }\nstruct B { a: Result[A, Int] }\nfn main() -> Int { 0 }\n",
+    );
+    assert_eq!(error_codes(&front), ["E1294", "E1294"]);
+}

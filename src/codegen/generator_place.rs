@@ -5,15 +5,28 @@
 //! at: a struct or tuple level is a field address, and a `Vec` level is the
 //! address of the element in a buffer that belongs to this value alone
 //! (`aic_rt_vec_element_mut` copies the buffer first when another value
-//! shares it, which keeps `Vec` value semantics). For a `&mut self` receiver
-//! the root is the caller's storage, so the update is visible to the caller.
+//! shares it, which keeps `Vec` value semantics). A `Box` level (`*b = v`) is
+//! the address of the value in a cell that belongs to this box alone, by the
+//! same rule (`Generator::own_cell`). For a `&mut self` receiver the root is
+//! the caller's storage, so the update is visible to the caller.
 //!
 //! Evaluation order: index expressions (already bound to hidden locals by
 //! the IR builder), then the right-hand side, then the store. A changed
 //! struct whose type declares an invariant is checked again through the
 //! struct's invariant helper, which panics with the contract metadata.
 
+use super::generator_memory::{ValuePlace, BOX_STEP};
 use super::*;
+
+/// The address that a `&mut self` method gets as its receiver.
+pub(super) struct Receiver<'e> {
+    /// The operand of the call.
+    pub(super) ptr: String,
+    /// The place of a receiver in a box. Its address is computed right before
+    /// the call, because the arguments can make a second owner of the box.
+    place: Option<&'e ir::Expr>,
+    ty: LType,
+}
 
 /// Names and symbols of the functions and impl methods with a `&mut self`
 /// receiver.
@@ -46,12 +59,18 @@ const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
 
 impl<'a> Generator<'a> {
     /// Address of a place expression rooted in a local (`x`, `x.a.b`), with
-    /// its type. Returns `None` for any other expression.
+    /// its type, for a change. Returns `None` for any other expression.
     fn place_address(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> Option<(String, LType)> {
         match &expr.kind {
             ir::ExprKind::Var(name) => {
                 let local = find_local(&fctx.vars, name)?;
                 Some((self.local_ptr(&local, fctx), local.ty))
+            }
+            ir::ExprKind::FieldAccess { base, field } if field == DEREF_FIELD => {
+                let (ptr, ty) = self.place_address(base, fctx)?;
+                let contents = self.box_contents(&ty)?;
+                let cell = self.own_cell(&ptr, &ty, &contents, fctx);
+                Some((cell, contents))
             }
             ir::ExprKind::FieldAccess { base, field } => {
                 let (base_ptr, base_ty) = self.place_address(base, fctx)?;
@@ -94,20 +113,8 @@ impl<'a> Generator<'a> {
     ) -> Option<Option<Value>> {
         let ty = self.place_type_without_codegen(base, fctx)?;
         let (name, symbol) = self.mutable_receiver_method(&ty, method, symbol)?;
-        let (ptr, ty) = self.place_address(base, fctx)?;
-        let loaded = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load {}, {}* {}",
-            loaded,
-            llvm_type(&ty),
-            llvm_type(&ty),
-            ptr
-        ));
-        self.track_receiver(base, &loaded, fctx);
-        let mut values = vec![Value {
-            ty,
-            repr: Some(loaded),
-        }];
+        let (receiver, value) = self.receiver_place(base, fctx)?;
+        let mut values = vec![value];
         if self
             .gen_args_after_receiver(&name, symbol, args, &mut values, fctx)
             .is_none()
@@ -118,10 +125,76 @@ impl<'a> Generator<'a> {
             &name,
             symbol,
             values,
-            Some(ptr),
+            Some(receiver),
             span,
             fctx,
         ))
+    }
+
+    /// The receiver `expr` of a `&mut self` method and the value there, when
+    /// it is a place.
+    fn receiver_place<'e>(
+        &mut self,
+        expr: &'e ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> Option<(Receiver<'e>, Value)> {
+        let place = self.place_of_receiver(expr, fctx)?;
+        let ptr = self.place_ptr(&place, fctx);
+        let mut ty = place.root.ty.clone();
+        for step in &place.path {
+            ty = self.part_type(&ty, *step)?;
+        }
+        let llvm_ty = llvm_type(&ty);
+        let loaded = self.new_temp();
+        fctx.lines
+            .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        let is_boxed = place.path.contains(&BOX_STEP);
+        fctx.mem.track_place(&loaded, place.root, place.path);
+        let receiver = Receiver {
+            ptr: if is_boxed { self.new_temp() } else { ptr },
+            place: is_boxed.then_some(expr),
+            ty: ty.clone(),
+        };
+        let value = Value {
+            ty,
+            repr: Some(loaded),
+        };
+        Some((receiver, value))
+    }
+
+    /// Computes the address of a receiver in a box. Nothing may copy the box
+    /// between this and the call.
+    pub(super) fn finish_receiver(&mut self, receiver: &Receiver, fctx: &mut FnCtx) {
+        let Some(place) = receiver.place else {
+            return;
+        };
+        if let Some((address, ty)) = self.place_address(place, fctx) {
+            let llvm_ty = llvm_slot_type(&ty);
+            fctx.lines.push(format!(
+                "  {} = bitcast {llvm_ty}* {address} to {llvm_ty}*",
+                receiver.ptr
+            ));
+        }
+    }
+
+    /// The call can have put a new `Vec` into a receiver in a box, see
+    /// `emit_hold`.
+    pub(super) fn hold_receiver(&mut self, receiver: &Option<Receiver>, fctx: &mut FnCtx) {
+        let Some(receiver) = receiver.as_ref().filter(|found| found.place.is_some()) else {
+            return;
+        };
+        if self.type_has_self_holder(&receiver.ty) {
+            let value = self.new_temp();
+            let llvm_ty = llvm_type(&receiver.ty);
+            let ptr = &receiver.ptr;
+            fctx.lines
+                .push(format!("  {value} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+            let value = Value {
+                ty: receiver.ty.clone(),
+                repr: Some(value),
+            };
+            self.emit_hold(&value, fctx);
+        }
     }
 
     /// Emits `Type::method(receiver, args)` for a `&mut self` method: the
@@ -142,22 +215,10 @@ impl<'a> Generator<'a> {
         }
         let (receiver_arg, rest) = args.split_first()?;
         let mut values = Vec::with_capacity(args.len());
-        let storage = match self.place_address(receiver_arg, fctx) {
-            Some((ptr, ty)) => {
-                let loaded = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {} = load {}, {}* {}",
-                    loaded,
-                    llvm_type(&ty),
-                    llvm_type(&ty),
-                    ptr
-                ));
-                self.track_receiver(receiver_arg, &loaded, fctx);
-                values.push(Value {
-                    ty,
-                    repr: Some(loaded),
-                });
-                Some(ptr)
+        let storage = match self.receiver_place(receiver_arg, fctx) {
+            Some((receiver, value)) => {
+                values.push(value);
+                Some(receiver)
             }
             None => {
                 let Some(value) = self.gen_expr(receiver_arg, fctx) else {
@@ -176,9 +237,9 @@ impl<'a> Generator<'a> {
         Some(self.gen_named_function_call_with_receiver(name, symbol, values, storage, span, fctx))
     }
 
-    /// Records that `repr` was read from the place `expr`, the receiver of a
-    /// `&mut self` method.
-    fn track_receiver(&mut self, expr: &ir::Expr, repr: &str, fctx: &mut FnCtx) {
+    /// The place `expr`, the receiver of a `&mut self` method, which stays
+    /// where it is. `None` for an expression that is no place.
+    fn place_of_receiver(&mut self, expr: &ir::Expr, fctx: &FnCtx) -> Option<ValuePlace> {
         let mut fields = Vec::new();
         let mut base = expr;
         while let ir::ExprKind::FieldAccess { base: inner, field } = &base.kind {
@@ -186,32 +247,34 @@ impl<'a> Generator<'a> {
             base = inner;
         }
         let ir::ExprKind::Var(name) = &base.kind else {
-            return;
+            return None;
         };
-        let Some(local) = find_local(&fctx.vars, name) else {
-            return;
-        };
-        let mut path = Vec::with_capacity(fields.len());
-        let mut ty = &local.ty;
+        let mut place = ValuePlace::of_owner(find_local(&fctx.vars, name)?);
+        let mut ty = place.root.ty.clone();
         for field in fields.into_iter().rev() {
-            let LType::Struct(layout) = ty else {
-                return;
+            let step = match &ty {
+                _ if field == DEREF_FIELD => BOX_STEP,
+                LType::Struct(layout) => {
+                    let mut fields = layout.fields.iter();
+                    fields.position(|info| info.name == *field)?
+                }
+                _ => return None,
             };
-            let position = layout.fields.iter().position(|info| info.name == *field);
-            let Some(index) = position else {
-                return;
-            };
-            path.push(index);
-            ty = &layout.fields[index].ty;
+            place.path.push(step);
+            ty = self.part_type(&ty, step)?;
         }
-        fctx.mem.track_place(repr, local.clone(), path);
+        Some(place)
     }
 
     /// Type of a place expression rooted in a local, computed without
     /// emitting code.
-    fn place_type_without_codegen(&self, expr: &ir::Expr, fctx: &FnCtx) -> Option<LType> {
+    fn place_type_without_codegen(&mut self, expr: &ir::Expr, fctx: &FnCtx) -> Option<LType> {
         match &expr.kind {
             ir::ExprKind::Var(name) => find_local(&fctx.vars, name).map(|local| local.ty),
+            ir::ExprKind::FieldAccess { base, field } if field == DEREF_FIELD => {
+                let ty = self.place_type_without_codegen(base, fctx)?;
+                self.box_contents(&ty)
+            }
             ir::ExprKind::FieldAccess { base, field } => {
                 let LType::Struct(layout) = self.place_type_without_codegen(base, fctx)? else {
                     return None;
@@ -347,6 +410,9 @@ impl<'a> Generator<'a> {
         };
         for projection in path {
             current = match projection {
+                ir::PlaceProjection::Field { name, .. } if name == DEREF_FIELD => {
+                    self.open_box(&current, None, fctx)?
+                }
                 ir::PlaceProjection::Field { name, span } => {
                     let (index, field_ty) = self.place_field(&current.ty, name, "place", *span)?;
                     let field = self.new_temp();
@@ -441,6 +507,11 @@ impl<'a> Generator<'a> {
         target: &str,
         span: crate::span::Span,
     ) -> Option<(usize, LType)> {
+        if name == DEREF_FIELD {
+            if let Some(contents) = self.box_contents(ty) {
+                return Some((BOX_STEP, contents));
+            }
+        }
         let LType::Struct(layout) = ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5005",
@@ -494,6 +565,11 @@ impl<'a> Generator<'a> {
                 span: field_span,
             } => {
                 let (index, field_ty) = self.place_field(ty, name, "place", *field_span)?;
+                if index == BOX_STEP {
+                    self.emit_hold(value, fctx);
+                    let cell = self.own_cell(ptr, ty, &field_ty, fctx);
+                    return self.assign_at(&cell, &field_ty, rest, value, span, fctx);
+                }
                 let field_ptr = self.new_temp();
                 fctx.lines.push(format!(
                     "  {field_ptr} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"

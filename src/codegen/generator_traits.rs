@@ -13,6 +13,12 @@
 //! | `Hash` | `i64 (T %v)` |
 //! | `Debug` | `void (T %v, i8* %text)`, adds to a text of the runtime |
 //! | `Clone` | `T (T %v)` |
+//!
+//! `==` on a type that contains itself works for a value of any depth. The
+//! function of each `Box`, `Vec` or `Deque` on the way calls
+//! `aic_rt_eq_step` in the runtime, which puts a comparison that is too deep
+//! into a list. The other traits need an `impl` for such a type, so there the
+//! program recurses itself.
 
 use super::*;
 use crate::core_traits::CoreTrait;
@@ -229,7 +235,7 @@ impl<'a> Generator<'a> {
         let left = slot_repr(lhs, &lhs.ty);
         let right = slot_repr(&rhs, &lhs.ty);
         let result = if core == CoreTrait::Eq {
-            self.push_eq(&lhs.ty, &left, &right, &mut fctx.lines)
+            self.push_whole_eq(&lhs.ty, &left, &right, &mut fctx.lines)
         } else {
             self.push_cmp(&lhs.ty, &left, &right, &mut fctx.lines)
         };
@@ -316,6 +322,7 @@ impl<'a> Generator<'a> {
             "entry:".to_string(),
         ];
         match core {
+            CoreTrait::Eq if self.is_deep_step(ty) => self.push_deep_eq_body(ty, &name, &mut lines),
             CoreTrait::Eq => self.push_eq_body(ty, &mut lines),
             CoreTrait::Ord => self.push_cmp_body(ty, &mut lines),
             CoreTrait::Hash => self.push_hash_body(ty, &mut lines),
@@ -372,6 +379,165 @@ impl<'a> Generator<'a> {
         result
     }
 
+    /// `push_eq` for code outside of these functions. A comparison that an
+    /// `impl Eq` makes while another one runs is complete when it returns.
+    fn push_whole_eq(
+        &mut self,
+        ty: &LType,
+        lhs: &str,
+        rhs: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
+        if !self.contains_recursive_type(ty) {
+            return self.push_eq(ty, lhs, rhs, lines);
+        }
+        let name = format!("{}.whole", self.core_fn(CoreTrait::Eq, ty));
+        let llvm_ty = llvm_slot_type(ty);
+        if self
+            .core_fns
+            .insert((CoreTrait::Eq, name.clone()), name.clone())
+            .is_none()
+        {
+            for call in ["suspend", "resume"] {
+                self.extern_decls
+                    .insert(format!("declare void @aic_rt_eq_{call}(i64*)"));
+            }
+            let mut body = vec![
+                format!("define internal i1 @{name}({llvm_ty} %v, {llvm_ty} %w) {{"),
+                "entry:".to_string(),
+                "  %slot = alloca [2 x i64]".to_string(),
+                "  %saved = getelementptr [2 x i64], [2 x i64]* %slot, i64 0, i64 0".to_string(),
+                "  call void @aic_rt_eq_suspend(i64* %saved)".to_string(),
+            ];
+            let same = self.push_eq(ty, "%v", "%w", &mut body);
+            body.extend([
+                "  call void @aic_rt_eq_resume(i64* %saved)".to_string(),
+                format!("  ret i1 {same}"),
+                "}".to_string(),
+            ]);
+            self.deferred_fn_defs.push(body);
+        }
+        let result = self.new_temp();
+        lines.push(format!(
+            "  {result} = call i1 @{name}({llvm_ty} {lhs}, {llvm_ty} {rhs})"
+        ));
+        result
+    }
+
+    /// The types of the parts of a value, also of what is in its boxes and
+    /// vectors.
+    fn parts_of(&mut self, ty: &LType) -> Vec<LType> {
+        if let Some(contents) = self.box_contents(ty) {
+            return vec![contents];
+        }
+        let parts = match ty {
+            LType::Struct(layout) if generator_memory::is_vec_type(ty) => {
+                let item = self.vec_element_type(&layout.repr, crate::span::Span::new(0, 0));
+                return item.into_iter().collect();
+            }
+            LType::Struct(layout) => field_parts(layout),
+            LType::Enum(layout) => payload_parts(layout),
+            _ => Vec::new(),
+        };
+        parts.into_iter().map(|(_, part)| part).collect()
+    }
+
+    /// Whether `ty` or a part of it contains itself, without an `impl Eq` on
+    /// the way.
+    fn contains_recursive_type(&mut self, ty: &LType) -> bool {
+        let key = render_type(ty);
+        if let Some(known) = self.recursive_core_types.get(&key) {
+            return *known;
+        }
+        // The names on the way to a type, and the types that are left to visit.
+        let mut path: Vec<String> = Vec::new();
+        let mut done = BTreeSet::new();
+        let mut left = vec![(0, ty.clone())];
+        let mut found = false;
+        while let Some((depth, ty)) = left.pop() {
+            done.extend(path.drain(depth..));
+            let name = render_type(&ty);
+            if path.contains(&name) {
+                found = true;
+                break;
+            }
+            if done.contains(&name) {
+                continue;
+            }
+            path.push(name);
+            if self.core_impl(CoreTrait::Eq, &ty).is_some() {
+                continue;
+            }
+            let parts = self.parts_of(&ty);
+            left.extend(parts.into_iter().map(|part| (path.len(), part)));
+        }
+        self.recursive_core_types.insert(key, found);
+        found
+    }
+
+    /// Whether a comparison of `ty` goes to the heap for a type that contains
+    /// itself, so that it can be too deep for the stack.
+    fn is_deep_step(&mut self, ty: &LType) -> bool {
+        (generator_box::is_box_type(ty) || generator_memory::is_vec_type(ty) || is_deque_type(ty))
+            && self.contains_recursive_type(ty)
+    }
+
+    /// Compares through `aic_rt_eq_step`, which calls `@<name>.run` now or
+    /// later.
+    fn push_deep_eq_body(&mut self, ty: &LType, name: &str, lines: &mut Vec<String>) {
+        let llvm_ty = llvm_type(ty);
+        let size = generator_memory::llvm_size_of(&llvm_ty);
+        self.extern_decls
+            .insert("declare i64 @aic_rt_eq_step(i64 (i8*, i8*)*, i8*, i8*, i64)".to_string());
+        lines.extend([
+            format!("  %v_slot = alloca {llvm_ty}"),
+            format!("  %w_slot = alloca {llvm_ty}"),
+            format!("  store {llvm_ty} %v, {llvm_ty}* %v_slot"),
+            format!("  store {llvm_ty} %w, {llvm_ty}* %w_slot"),
+            format!("  %v_ptr = bitcast {llvm_ty}* %v_slot to i8*"),
+            format!("  %w_ptr = bitcast {llvm_ty}* %w_slot to i8*"),
+            format!(
+                "  %step = call i64 @aic_rt_eq_step(i64 (i8*, i8*)* @{name}.run, i8* %v_ptr, i8* %w_ptr, i64 {size})"
+            ),
+            "  %same = icmp ne i64 %step, 0".to_string(),
+            "  ret i1 %same".to_string(),
+        ]);
+        self.deferred_fn_defs.push(vec![
+            format!("define internal i64 @{name}.run(i8* %v_ptr, i8* %w_ptr) {{"),
+            "entry:".to_string(),
+            format!("  %v_slot = bitcast i8* %v_ptr to {llvm_ty}*"),
+            format!("  %w_slot = bitcast i8* %w_ptr to {llvm_ty}*"),
+            format!("  %v = load {llvm_ty}, {llvm_ty}* %v_slot"),
+            format!("  %w = load {llvm_ty}, {llvm_ty}* %w_slot"),
+            format!("  %is_same = call i1 @{name}.parts({llvm_ty} %v, {llvm_ty} %w)"),
+            "  %same = zext i1 %is_same to i64".to_string(),
+            "  ret i64 %same".to_string(),
+            "}".to_string(),
+        ]);
+        let mut parts = vec![
+            format!("define internal i1 @{name}.parts({llvm_ty} %v, {llvm_ty} %w) {{"),
+            "entry:".to_string(),
+        ];
+        self.push_eq_body(ty, &mut parts);
+        parts.push("}".to_string());
+        self.deferred_fn_defs.push(parts);
+    }
+
+    /// The value in a box.
+    fn push_contents(&mut self, contents: &LType, value: &str, lines: &mut Vec<String>) -> String {
+        if *contents == LType::Unit {
+            return default_value(contents);
+        }
+        let llvm_ty = llvm_slot_type(contents);
+        let [cell, ptr, result] = std::array::from_fn(|_| self.new_temp());
+        lines.extend([
+            format!("  {cell} = extractvalue {{ i64 }} {value}, 0"),
+            format!("  {ptr} = inttoptr i64 {cell} to {llvm_ty}*"),
+            format!("  {result} = load {llvm_ty}, {llvm_ty}* {ptr}"),
+        ]);
+        result
+    }
+
     fn push_eq_body(&mut self, ty: &LType, lines: &mut Vec<String>) {
         if let Some(result) = self.push_core_method(CoreTrait::Eq, ty, &["%v", "%w"], "i1", lines) {
             lines.push(format!("  ret i1 {result}"));
@@ -382,6 +548,13 @@ impl<'a> Generator<'a> {
             let right = this.push_part(ty, "%w", index, lines);
             this.push_eq(part_ty, &left, &right, lines)
         };
+        if let Some(contents) = self.box_contents(ty) {
+            let left = self.push_contents(&contents, "%v", lines);
+            let right = self.push_contents(&contents, "%w", lines);
+            let same = self.push_eq(&contents, &left, &right, lines);
+            lines.push(format!("  ret i1 {same}"));
+            return;
+        }
         if let Some([left, right]) = self.push_items_of_both(ty, lines) {
             let same_len = self.new_temp();
             lines.push(format!(
@@ -403,7 +576,8 @@ impl<'a> Generator<'a> {
             let left = self.push_map_entries(ty, "%v", lines);
             let right = self.push_map_entries(ty, "%w", lines);
             if let (Some((entries, left)), Some((_, right))) = (left, right) {
-                let same = self.push_eq(&entries, &left, &right, lines);
+                // The entries go away below, so no comparison may wait.
+                let same = self.push_whole_eq(&entries, &left, &right, lines);
                 self.push_param_release(&entries, &left, lines);
                 self.push_param_release(&entries, &right, lines);
                 lines.push(format!("  ret i1 {same}"));
@@ -456,7 +630,7 @@ impl<'a> Generator<'a> {
         if let Some(items) = self.push_items(vec_ty, "%v", &mut lines) {
             self.push_loop_start(&items.len, &mut lines);
             let item = self.push_item(&items, &mut lines);
-            let same = self.push_eq(elem_ty, &item, "%x", &mut lines);
+            let same = self.push_whole_eq(elem_ty, &item, "%x", &mut lines);
             lines.extend([
                 format!("  br i1 {same}, label %found, label %other"),
                 "found:".to_string(),
@@ -568,6 +742,13 @@ impl<'a> Generator<'a> {
             let right = this.push_part(ty, "%w", index, lines);
             this.push_cmp(part_ty, &left, &right, lines)
         };
+        if let Some(contents) = self.box_contents(ty) {
+            let left = self.push_contents(&contents, "%v", lines);
+            let right = self.push_contents(&contents, "%w", lines);
+            let order = self.push_cmp(&contents, &left, &right, lines);
+            lines.push(format!("  ret i64 {order}"));
+            return;
+        }
         if let Some([left, right]) = self.push_items_of_both(ty, lines) {
             let [left_is_short, shorter] = std::array::from_fn(|_| self.new_temp());
             lines.extend([
@@ -678,6 +859,12 @@ impl<'a> Generator<'a> {
 
     fn push_hash_body(&mut self, ty: &LType, lines: &mut Vec<String>) {
         if let Some(hash) = self.push_core_method(CoreTrait::Hash, ty, &["%v"], "i64", lines) {
+            lines.push(format!("  ret i64 {hash}"));
+            return;
+        }
+        if let Some(contents) = self.box_contents(ty) {
+            let value = self.push_contents(&contents, "%v", lines);
+            let hash = self.push_hash(&contents, &value, lines);
             lines.push(format!("  ret i64 {hash}"));
             return;
         }
@@ -854,6 +1041,9 @@ impl<'a> Generator<'a> {
             let len = self.push_part(&LType::String, &text, 1, lines);
             self.push_text_call("add", &format!("i8* {ptr}, i64 {len}"), lines);
             self.push_param_release(&LType::String, &text, lines);
+        } else if let Some(contents) = self.box_contents(ty) {
+            let value = self.push_contents(&contents, "%v", lines);
+            self.push_debug(&contents, &value, lines);
         } else if let Some(items) = self.push_items(ty, "%v", lines) {
             self.push_debug_list(&items, ["[", "]"], lines, |this, item, lines| {
                 this.push_debug(&items.ty, item, lines);
@@ -953,19 +1143,17 @@ impl<'a> Generator<'a> {
     /// Whether `clone()` runs a method of the program for `ty` or a part of it.
     /// All other data only gets another owner.
     fn clone_runs_code(&mut self, ty: &LType) -> bool {
-        if self.core_impl(CoreTrait::Clone, ty).is_some() {
-            return true;
+        let mut visited = BTreeSet::new();
+        let mut left = vec![ty.clone()];
+        while let Some(ty) = left.pop() {
+            if self.core_impl(CoreTrait::Clone, &ty).is_some() {
+                return true;
+            }
+            if visited.insert(render_type(&ty)) {
+                left.extend(self.parts_of(&ty));
+            }
         }
-        if generator_memory::is_vec_type(ty) {
-            let item = self.vec_element_type(&render_type(ty), crate::span::Span::new(0, 0));
-            return item.is_some_and(|item| self.clone_runs_code(&item));
-        }
-        let parts = match ty {
-            LType::Struct(layout) => field_parts(layout),
-            LType::Enum(layout) => payload_parts(layout),
-            _ => return false,
-        };
-        parts.iter().any(|(_, part)| self.clone_runs_code(part))
+        false
     }
 
     fn push_clone(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
@@ -1002,7 +1190,11 @@ impl<'a> Generator<'a> {
             next
         };
         let mut current = "%v".to_string();
-        if let (true, LType::Struct(layout)) = (generator_memory::is_vec_type(ty), ty) {
+        if let Some(contents) = self.box_contents(ty) {
+            let value = self.push_contents(&contents, "%v", lines);
+            let copy = self.push_clone(&contents, &value, lines);
+            current = self.push_new_box(ty, &contents, &copy, lines);
+        } else if let (true, LType::Struct(layout)) = (generator_memory::is_vec_type(ty), ty) {
             let item = self.vec_element_type(&layout.repr, crate::span::Span::new(0, 0));
             let ops = item.map(|item| self.clone_ops_operand(&item));
             current = self.push_vec_clone_with(&layout.repr, &llvm_ty, ops, lines);
@@ -1050,7 +1242,7 @@ impl<'a> Generator<'a> {
             ]);
             self.deferred_fn_defs.push(lines);
             self.globals.push(format!(
-                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* null, void (i8*, i8*)* @{name}.clone, void (i8*)* null }}"
+                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* null, void (i8*, i8*)* @{name}.clone, void (i8*)* null, i64 0 }}"
             ));
         }
         format!("bitcast ({ops_ty}* @{name} to i8*)")

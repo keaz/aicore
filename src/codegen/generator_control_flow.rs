@@ -634,6 +634,19 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let value = self.gen_expr(base, fctx)?;
+        if field == DEREF_FIELD {
+            let value = self.store_temporary(value, fctx);
+            let contents = self.open_box(&value, Some(node), fctx);
+            if contents.is_none() {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5005",
+                    format!("`*` requires a `Box`, found '{}'", render_type(&value.ty)),
+                    self.file,
+                    span,
+                ));
+            }
+            return contents;
+        }
         let LType::Struct(layout) = value.ty.clone() else {
             self.diagnostics.push(Diagnostic::error(
                 "E5005",
@@ -3556,21 +3569,7 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            let args = arg_texts
-                .iter()
-                .map(|text| self.parse_type_repr(text, span))
-                .collect::<Option<Vec<_>>>()?;
-            let mut params = args;
-            let ret = params.pop()?;
-            return Some(LType::Fn(FnLayoutType {
-                repr: render_applied_type("Fn", &{
-                    let mut all = params.clone();
-                    all.push(ret.clone());
-                    all
-                }),
-                params,
-                ret: Box::new(ret),
-            }));
+            return Some(LType::Fn(self.type_text(repr, span)?));
         }
 
         if base == "Async" {
@@ -3626,15 +3625,18 @@ impl<'a> Generator<'a> {
                 return None;
             }
 
+            // Only the text of the arguments: the type may contain itself
+            // through a `Box`, a `Vec` or a function value.
             let args = arg_texts
                 .iter()
-                .map(|text| self.parse_type_repr(text, span))
+                .map(|text| self.type_text(text, span))
                 .collect::<Option<Vec<_>>>()?;
-
-            let mut bindings = BTreeMap::new();
-            for (generic, arg) in template.generics.iter().zip(args.iter()) {
-                bindings.insert(generic.clone(), render_type(arg));
-            }
+            let bindings = template
+                .generics
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect::<BTreeMap<_, _>>();
 
             let mut fields = Vec::new();
             for (name, field_ty) in template.fields {
@@ -3645,7 +3647,7 @@ impl<'a> Generator<'a> {
 
             let layout = StructLayoutType {
                 drop_flag: false,
-                repr: render_applied_type(base, &args),
+                repr: render_applied_type_from_parts(base, &args),
                 fields,
             };
             return Some(self.with_drop_flag(LType::Struct(layout)));
@@ -3667,15 +3669,18 @@ impl<'a> Generator<'a> {
                 return None;
             }
 
+            // Only the text of the arguments: the type may contain itself
+            // through a `Box`, a `Vec` or a function value.
             let args = arg_texts
                 .iter()
-                .map(|text| self.parse_type_repr(text, span))
+                .map(|text| self.type_text(text, span))
                 .collect::<Option<Vec<_>>>()?;
-
-            let mut bindings = BTreeMap::new();
-            for (generic, arg) in template.generics.iter().zip(args.iter()) {
-                bindings.insert(generic.clone(), render_type(arg));
-            }
+            let bindings = template
+                .generics
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect::<BTreeMap<_, _>>();
 
             let mut variants = Vec::new();
             for (name, payload) in template.variants {
@@ -3693,13 +3698,79 @@ impl<'a> Generator<'a> {
 
             let layout = EnumLayoutType {
                 drop_flag: false,
-                repr: render_applied_type(base, &args),
+                repr: render_applied_type_from_parts(base, &args),
                 variants,
             };
             return Some(self.with_drop_flag(LType::Enum(layout)));
         }
 
         None
+    }
+
+    /// The text of a type as `render_type` gives it, without the layout of the
+    /// type. `None`, with an error where `parse_type_repr` reports one, when it
+    /// names no type or has the wrong number of arguments.
+    fn type_text(&mut self, repr: &str, span: crate::span::Span) -> Option<String> {
+        let repr = repr.trim();
+        if let Some(numeric) = numeric_primitive_type(repr) {
+            return Some(render_type(&numeric));
+        }
+        if matches!(repr, "Bool" | "Char" | "String" | "()") {
+            return Some(repr.to_string());
+        }
+        if repr.starts_with("dyn ") {
+            return self.parse_type_repr(repr, span).map(|ty| render_type(&ty));
+        }
+        let base = base_type_name(repr);
+        let args = extract_generic_args(repr)
+            .unwrap_or_default()
+            .iter()
+            .map(|arg| self.type_text(arg, span))
+            .collect::<Option<Vec<_>>>()?;
+        let (kind, expected) = if base == TUPLE_INTERNAL_NAME {
+            ("tuple", args.len())
+        } else if base == "Fn" {
+            ("Fn", args.len().max(1))
+        } else if base == "Async" {
+            ("Async", 1)
+        } else if let Some(template) = self.visible_struct_template(base) {
+            ("struct", template.generics.len())
+        } else if let Some(template) = self.visible_enum_template(base) {
+            ("enum", template.generics.len())
+        } else {
+            return None;
+        };
+        if args.len() != expected {
+            self.diagnostics.push(Diagnostic::error(
+                "E5019",
+                format!(
+                    "generic arity mismatch for {kind} '{base}': expected {expected}, found {}",
+                    args.len()
+                ),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        Some(render_applied_type_from_parts(base, &args))
+    }
+
+    /// The parameter types and the return type of the function type `repr`.
+    pub(super) fn fn_layout(
+        &mut self,
+        repr: &str,
+        span: crate::span::Span,
+    ) -> Option<FnLayoutType> {
+        let mut params = extract_generic_args(repr)?
+            .iter()
+            .map(|text| self.parse_type_repr(text, span))
+            .collect::<Option<Vec<_>>>()?;
+        let ret = Box::new(params.pop()?);
+        Some(FnLayoutType {
+            repr: repr.to_string(),
+            params,
+            ret,
+        })
     }
 
     pub(super) fn string_literal(&mut self, s: &str, fctx: &mut FnCtx) -> Value {

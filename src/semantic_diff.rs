@@ -527,7 +527,11 @@ fn render_expr(expr: &Expr) -> String {
                 .join(", ");
             format!("{name} {{ {rendered_fields} }}")
         }
-        ExprKind::FieldAccess { base, field } => format!("{}.{}", render_expr(base), field),
+        ExprKind::FieldAccess { base, field } => {
+            let deref = matches!(&base.kind, ExprKind::FieldAccess { field, .. }
+                if field == ast::DEREF_FIELD);
+            ast::render_field_access(&render_expr(base), deref, field)
+        }
     }
 }
 
@@ -606,13 +610,18 @@ fn render_stmt(stmt: &Stmt) -> String {
             ..
         } => {
             let mut place = target.clone();
+            let mut deref = false;
             for projection in path {
                 match projection {
                     crate::ast::PlaceProjection::Field { name, .. } => {
-                        place.push('.');
-                        place.push_str(name);
+                        place = ast::render_field_access(&place, deref, name);
+                        deref = name == ast::DEREF_FIELD;
                     }
                     crate::ast::PlaceProjection::Index { index, .. } => {
+                        if deref {
+                            place = format!("({place})");
+                            deref = false;
+                        }
                         place.push('[');
                         place.push_str(&render_expr(index));
                         place.push(']');

@@ -12,6 +12,7 @@ use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
 const PRELUDE: &str = r#"
+import std.box;
 import std.bytes;
 import std.deque;
 import std.io;
@@ -386,6 +387,150 @@ fn main() -> Int effects { io } capabilities { io } {
 
 /// Traits and enums of the program with the same names change no operator, and
 /// the operators need no import.
+const LIST: &str = r#"
+enum List { Nil, Cons(Int, Box[List]) }
+
+impl Ord[List] {
+    fn cmp(self: List, other: List) -> Ordering {
+        match (self, other) {
+            (Cons(a, rest), Cons(b, more)) => (a, rest).cmp((b, more)),
+            (Nil, Nil) => Equal(),
+            (Nil, _) => Less(),
+            (_, Nil) => Greater(),
+        }
+    }
+}
+impl Hash[List] {
+    fn hash(self: List) -> UInt64 {
+        match self { Nil => 0.hash(), Cons(item, rest) => (item, rest).hash() }
+    }
+}
+impl Debug[List] {
+    fn debug(self: List) -> String {
+        match self { Nil => "Nil", Cons(item, rest) => f"Cons({item}, {rest.debug()})" }
+    }
+}
+impl Clone[List] {
+    fn clone(self: List) -> List {
+        match self { Nil => Nil(), Cons(item, rest) => Cons(item, rest.clone()) }
+    }
+}
+
+fn list(count: Int, last: Int) -> List {
+    let mut out = Cons(last, box.new_box(Nil()));
+    for i in 0..count { out = Cons(i, box.new_box(out)); };
+    out
+}
+"#;
+
+#[test]
+fn a_box_has_the_traits_of_its_contents() {
+    assert_lines(
+        &format!(
+            "{PRELUDE}{LIST}{}",
+            r#"
+struct Counted { id: Int }
+impl Clone[Counted] { fn clone(self: Counted) -> Counted { Counted { id: self.id + 1 } } }
+
+struct Loose { id: Int, note: String, rest: Option[Box[Loose]] }
+impl Eq[Loose] {
+    fn eq(self: Loose, other: Loose) -> Bool { self.id == other.id && self.rest == other.rest }
+}
+struct Pair { left: Option[Box[Pair]], loose: Loose, right: Option[Box[Pair]] }
+
+struct Tag { id: Int, next: Option[Box[Tag]] }
+type Tagged = Tag;
+impl Drop[Tagged] { fn drop(self: Tag) -> () effects { io } { println_str(f"drop {self.id}"); } }
+
+fn loose(id: Int, note: String, last: Int) -> Loose {
+    Loose { id: id, note: note, rest: Some(box.new_box(Loose { id: last, note: note, rest: None() })) }
+}
+fn pair(count: Int, note: String, last: Int) -> Pair {
+    let mut out = Pair { left: None(), loose: loose(0, note, last), right: None() };
+    for i in 0..count {
+        let end = Pair { left: None(), loose: loose(i, note, i), right: None() };
+        out = if i % 2 == 0 {
+            Pair { left: Some(box.new_box(out)), loose: loose(i, note, i), right: Some(box.new_box(end)) }
+        } else {
+            Pair { left: Some(box.new_box(end)), loose: loose(i, note, i), right: Some(box.new_box(out)) }
+        };
+    };
+    out
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = "a";
+    let a = box.new_box((1, "a"));
+    println_str([a == box.new_box((1, f"{text}")), a == box.new_box((2, "a")), a < box.new_box((1, "b"))].debug());
+    println_str(f"{a.debug()} {a.hash() == (1, text).hash()} {box.new_box(()) == box.new_box(())}");
+    let counted = box.new_box(Counted { id: 1 });
+    let copy = counted.clone();
+    println_str(f"{(*counted).id} {(*copy).id}");
+
+    let l = list(2, 7);
+    println_str(l.debug());
+    println_str([l == list(2, 7), l == list(2, 8), l == list(1, 7), l < list(2, 8), l.clone() == l].debug());
+    println_str([l.hash() == list(2, 7).hash(), l.hash() == list(2, 8).hash()].debug());
+    println_str([vec.contains([list(1, 1), l], list(2, 7)), vec.contains([l], list(1, 1))].debug());
+
+    // `impl Eq` runs while the comparison of a deeper value waits.
+    println_str([pair(1000, "a", 1) == pair(1000, "b", 1), pair(1000, "a", 1) == pair(1000, "b", 2)].debug());
+
+    let t: Tagged = Tag { id: 1, next: Some(box.new_box(Tag { id: 2, next: None() })) };
+    println_str(f"{t == t}");
+    0
+}
+"#
+        ),
+        &[
+            "[true, false, true]",
+            "(1, \"a\") true true",
+            "1 2",
+            "Cons(1, Cons(0, Cons(7, Nil)))",
+            "[true, false, false, true, true]",
+            "[true, false]",
+            "[true, false]",
+            "[true, false]",
+            "true",
+            "drop 1",
+            "drop 2",
+        ],
+    );
+}
+
+/// The depths that `docs/reference/core-traits.md` promises.
+#[test]
+fn deep_values_compare_without_more_stack() {
+    assert_lines(
+        &format!(
+            "{PRELUDE}{LIST}{}",
+            r#"
+struct Dir { name: String, dirs: Vec[Dir] }
+fn dir(depth: Int, name: String) -> Dir {
+    let mut out = Dir { name: name, dirs: [] };
+    for i in 0..depth { out = Dir { name: "d", dirs: [Dir { name: "x", dirs: [] }, out] }; };
+    out
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str([list(1000000, 1) == list(1000000, 1), list(1000000, 1) == list(1000000, 2)].debug());
+    println_str([dir(200000, "a") == dir(200000, "a"), dir(200000, "a") == dir(200000, "b")].debug());
+    let l = list(100000, 1);
+    println_str([l < list(100000, 2), l.hash() == list(100000, 1).hash(), l.clone() == l].debug());
+    println_int(string.len(list(10000, 1).debug()));
+    0
+}
+"#
+        ),
+        &[
+            "[true, false]",
+            "[true, false]",
+            "[true, true, true]",
+            "118902",
+        ],
+    );
+}
+
 #[test]
 fn only_the_traits_of_std_have_a_meaning_for_operators() {
     assert_lines(
@@ -487,6 +632,25 @@ fn types_without_a_trait_are_errors_that_name_the_reason() {
             "import std.map; import std.traits;
             fn f(m: Map[String, Int]) -> Map[String, Int] { m.clone() }",
             &["E1228", "'Map[String, Int]' has no `Clone`"],
+        ),
+        (
+            "import std.box; import std.map; import std.traits;
+            fn f(m: Box[Map[String, Int]]) -> Box[Map[String, Int]] { m.clone() }",
+            &["E1228", "'Map[String, Int]' has no `Clone`"],
+        ),
+        (
+            "import std.box; struct Call { run: Fn(Int) -> Int, next: Option[Box[Call]] }
+            fn f(a: Call, b: Call) -> Bool { a == b }",
+            &["E1291", "field 'Call.run'", "'Fn[Int, Int]' has no `Eq`"],
+        ),
+        (
+            "import std.box; struct Node { id: Int, next: Option[Box[Node]] }
+            fn f(a: Node, b: Node) -> Bool { a < b }",
+            &["E1355", "`impl Ord[Node]"],
+        ),
+        (
+            "import std.box; fn f(b: Box[Int]) -> String { f\"{b}\" }",
+            &["E1204", "'Box[Int]' has no `Display`"],
         ),
         (
             "import std.traits; struct P { x: Int }

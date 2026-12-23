@@ -13,6 +13,7 @@
 //! running undefined code if that invariant is ever broken.
 
 use super::generator_borrow::BranchValue;
+use super::generator_box::is_box_type;
 use super::generator_control_flow::{binding_node, GuardedName};
 use super::*;
 
@@ -408,6 +409,15 @@ impl<'a> Generator<'a> {
                 {
                     let payload = self.extract_field(value, index + 1, &payload_ty, fctx);
                     self.gen_pattern_test(payload_pat, &payload, fail_label, bindings, fctx)?;
+                }
+                Some(())
+            }
+            ir::PatternKind::Struct { fields, .. } if is_box_type(&value.ty) => {
+                // The checker put this pattern around one for the value in the
+                // box, which is its only field.
+                for contents in fields {
+                    let value = self.open_box(value, None, fctx)?;
+                    self.gen_pattern_test(&contents.pattern, &value, fail_label, bindings, fctx)?;
                 }
                 Some(())
             }

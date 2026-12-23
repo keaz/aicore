@@ -30,6 +30,7 @@ unary_expr     = closure_expr
                | "-" unary_expr
                | "!" unary_expr
                | "~" unary_expr
+               | "*" unary_expr                      (* the value in a `Box` *)
                | postfix_expr ;
 
 closure_expr   = ("|" closure_params? "|" | "||") ("->" type block | block | expr) ;
@@ -97,6 +98,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 ## Semantics and Rules
 
 - Binary operators are left-associative at each precedence tier.
+- `*b` is the value in the `Box` `b` (`E1338` for any other type). It binds like the other prefix operators, so `*b.next` is `*(b.next)`, and a field of the contents is `(*b).next`. After a statement that ends in a block, a `*` on a new line starts the next statement. See [`Box` and recursive types](./types.md#box-and-recursive-types).
 - In an expression that a block follows (an `if` or `while` condition, a `for` source, a `match`, `if let` or `while let` scrutinee), a struct literal must be in parentheses: `if (Flags {}).on { .. }`. In `if ready {}` the braces are the empty block. See [Syntax](./syntax.md#expressions).
 - Strings:
   - `a + b` (and `s += t`) concatenates two `String` values; `+` with a String and another type is `E1230` (use interpolation)

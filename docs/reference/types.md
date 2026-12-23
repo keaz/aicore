@@ -31,7 +31,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - Primitive built-in types include `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128`, `ISize`, `USize`, `UInt`, `Float32`, `Float64`, `Float`, `Bool`, `Char`, `String`, and `()`. `UInt` is another name for `USize`, and `Float` for `Float64`.
 - `()` is an ordinary value with exactly one value, also written `()`. It can be a return type, a `let` binding, a function, method or closure parameter, a struct field, a tuple element, an enum payload (`Option[()]`, `Err(())`), a match scrutinee or a `break` value, and a type argument (`Vec[()]`, `Box[()]` for a user `struct Box[T]`, `fn id[T](x: T) -> T` called with `()`). A trait can be implemented for `()` (`impl Tag[()]`) and a `()` value coerces to `dyn Tag`. In code generation a function that returns `()` returns LLVM `void`; every other `()` slot (local, parameter, argument, field, tuple element, payload, `Vec` element) is one byte that always holds 0. `() == ()` is `true`. `()` is not a `Map` value type (`E1292`). `std.json` encodes `()` as `null` and decodes only `null` into it.
 - User-defined nominal types come from `struct` and `enum` declarations.
-- `Option` and `Result` are always available. The collection and data types `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, and `JsonValue` are defined in std modules (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`) and are not prelude types: code generation takes their layout from the module. Using one in a type position while its module is not loaded fails `aic check` with `E1313`, and the help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough.
+- `Option` and `Result` are always available. The collection and data types `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue`, and `Box` are defined in std modules (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`, `std.box`) and are not prelude types: code generation takes their layout from the module. Using one in a type position while its module is not loaded fails `aic check` with `E1313`, and the help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough.
 - Tuple structs (`struct Meters(Int);`, `struct Pair[T](T, T);`) have positional fields named `0`, `1`, ...: they are built by calling the name (`Meters(5)`, `E1213` for a wrong number of values), read with `.0` / `.1`, and matched with `Meters(x)` / `Pair(a, b)` patterns (`E1242` for a wrong number of sub-patterns; on a one-field tuple struct, extra sub-patterns are read as one tuple pattern and report `E1245`). Unit structs (`struct Origin;`) have no fields and exactly one value, written `Origin` (as an expression and as a pattern; `Origin()` is `E1213`). Both can have methods and generics, and a tuple struct can have an invariant, which names its fields as `self.0`, `self.1` (`self.field` also works in the invariants of other structs). `aic fmt` writes the declarations back in the same form. Destructure a tuple struct with `match` or `.0`; `let Meters(x) = m;` is not supported (`E1110`, refutable pattern in `let`).
 - Every type name in a function signature, `let` or closure annotation, struct field, enum payload, type alias, impl header, or trait method signature must name a built-in type, a generic parameter of the enclosing declaration (`Self` inside traits and impls), or a visible struct, enum, trait, or type alias. Unknown names fail `aic check` with `E1228` and a "did you mean" hint, so typos never reach code generation. Spellings from other languages are mapped in the hint: `i32` -> `Int32`, `u8` -> `UInt8`, `f64` -> `Float64`, `bool` -> `Bool`, `str` -> `String`, `Unit` -> `()`, `HashMap` -> `Map`.
 - The checker is strict: there are no implicit casts or coercions between unrelated types. The only implicit conversion is lossless integer widening where a type is expected (`let` annotation, assignment, call argument, return value): an `Int8` value is accepted as `Int`, a `UInt8` as `UInt16` or `Int`. Narrowing, a signed value to an unsigned type, an integer to a float and `Float32` to `Float64` need `as` or a conversion method (`E1204` in a `let`, `E1214` in an argument, `E1202` for a return value).
@@ -49,7 +49,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - Equality (`==`, `!=`) is defined for the types with the core trait `Eq`: the primitive types, `Option`, `Result`, tuples and the collections when their parts have it, and structs and enums when all their fields and payloads have it. A type without it (`Fn`, `dyn Trait`, a file handle, or a struct with one of these in it) fails `aic check` with `E1291`. A generic function may compare values of a type parameter `T` without a bound; every call must then instantiate `T` with a type that has `Eq`, also through generic callers (`f[T]` calling `g[T]`). Order (`<`, `<=`, `>`, `>=`) needs the trait `Ord`, which a struct or enum has only with an `impl`. See [Core Traits](./core-traits.md).
 - `Map[K, V]` and `Set[K]` store keys of type `String`, `Bytes`, `Int`, `UInt64`, or `Bool`, and `Map` values of the same types. Other concrete element types fail with `E1292`; a type parameter is checked where it becomes concrete.
 - `Ref[T]` and `RefMut[T]` have the same runtime representation as `T`.
-- Recursive types are not supported yet: a struct or enum that contains itself, directly or through other types (including `Option`, `Vec`, and other generic arguments), fails with `E1294`, and the message names the containment path (`it contains itself via A.b: B -> B.items: Vec[A]`). The help suggests storing related values in a `Vec` and referring to them by index. `Box[T]` and recursive types are roadmap Wave 3, item 3.3 ([#473](https://github.com/keaz/aicore/issues/473)).
+- A struct or enum can contain itself only behind a pointer: in a `Box` or a `Vec`, or in the signature of a function value. Any other way, directly or through other types (a field, a payload, a tuple, `Option`, another generic type), has no finite size and fails with `E1294`. The message names the path (`it contains itself via A.b: B -> B.items: Option[A]`), and the help shows the field with a `Box`. A generic type whose type arguments grow with each step (`struct Grow[T] { next: Option[Box[Grow[Vec[T]]]] }`) is `E1337`. See [`Box` and recursive types](#box-and-recursive-types).
 - Generic functions are monomorphized. A generic function that calls itself with a growing type argument (polymorphic recursion, `f[T]` calling `f[Option[T]]`) fails with `E1293`. Mutual polymorphic recursion through several functions is caught in code generation (`E5037`).
 - The entry function `main` takes no parameters and returns an integer type, `Bool`, or `()` (`async fn main` returns the same inside `Async`). Other signatures fail with `E1295`. Read command-line arguments with `std.env` (`env.args()`) or parse them with `std.args`.
 - Integer arithmetic stays within the operand type: `+`, `-`, `*` and unary `-` panic when the result does not fit (`integer_overflow{op:..,type:..}`), and `wrapping_*`, `checked_*` and `saturating_*` methods choose another policy. See [Integer Arithmetic and Overflow](./integer-arithmetic.md).
@@ -58,7 +58,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - Type aliases may not expand to themselves, directly or through other aliases or type arguments (`type A = B; type B = A;`, `type A = Option[A];`): `E1318`.
 - A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. Constants that depend on each other in a cycle fail with `E1316`. `String` constants support `==`, `!=`, ordering and `+`.
-- `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form: a type that contains a function value, `dyn` trait object, `Async` value or `Vec` in its fields, payloads or tuple elements fails with `E1319`, also when it reaches `std.json` through a generic function's type parameter.
+- `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form: a type that contains a function value, `dyn` trait object, `Async` value or `Vec` in its fields, payloads or tuple elements fails with `E1319`, also when it reaches `std.json` through a generic function's type parameter. A `Box[T]` is written and read as its contents, so a recursive type has a JSON form too; its schema refers to the type by name where it repeats. A value that is nested deeper than the limit for JSON (128 levels, `AIC_RT_LIMIT_JSON_DEPTH`) gives `Err(InvalidInput)`, in both directions.
 - Tuple types use `(T, U, ...)`; a single parenthesized type remains grouping, and `(T,)` with a trailing comma is a one-element tuple (`let x = (5,);`, read with `x.0`).
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
@@ -122,7 +122,7 @@ fn main() -> Int {
 }
 ```
 
-A type that contains itself is rejected:
+A type that contains itself without a `Box` or a `Vec` is rejected:
 
 ```aic error=E1294
 enum Tree {
@@ -132,3 +132,45 @@ enum Tree {
 
 fn main() -> Int { 0 }
 ```
+
+## `Box` and recursive types
+
+`Box[T]` from `std.box` is one value of type `T` on the heap. `box.new_box(value)` makes it, and it takes the value.
+
+```aic
+import std.box;
+
+enum List {
+    Nil,
+    Cons(Int, Box[List]),
+}
+
+struct Point { x: Int, y: Int }
+
+// A pattern looks through a box, so it can go down several cells.
+fn describe(list: List) -> Int {
+    match list {
+        Nil => 0,
+        Cons(only, Nil) => only,
+        Cons(first, Cons(second, _)) if first == second => first,
+        Cons(_, rest) => describe(*rest),
+    }
+}
+
+fn main() -> Int {
+    let list = Cons(1, box.new_box(Cons(4, box.new_box(Cons(4, box.new_box(Nil()))))));
+    let mut at = box.new_box(Point { x: 1, y: 2 });
+    let before = at;
+    (*at).x = 38;                   // `before` keeps the old point
+    describe(list) + (*at).x + (*before).x - 1
+}
+```
+
+- `*b` is the value in the box. It is a place like a field: `*b = v;` and `(*b).x = v;` change it when `b` is `mut`. `*` on a value that is not a `Box` is `E1338`.
+- There are no methods or fields to look through: write `(*b).x` and `(*b).size()`.
+- A pattern for `T` also matches a `Box[T]`, at any depth, and the checks for missing and unreachable arms know that. A name, such as `rest` above, is the box.
+- A `Box[T]` is a value: a copy of it is independent. Copies share the cell until one of them changes. It costs a count, not a copy of the contents. When `T` has one owner (a handle or a `drop` method in a part), so has `Box[T]`. See [Memory](./memory.md#box).
+- `a == b` compares the contents, and so do the other [core traits](./core-traits.md): `Box[T]` has `Eq`, `Ord`, `Hash`, `Debug` and `Clone` when `T` has. It has no `Display`; show the contents with `f"{*b}"`.
+- A `Box` is no `Map` key or value (`E1292`) and no argument of an `extern "C"` function (`E2123`).
+
+[`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic) and [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) are complete programs.

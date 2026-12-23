@@ -47,16 +47,21 @@
 //! can release all of them.
 
 use super::generator_borrow::Alias;
+use super::generator_box::is_box_type;
 use super::*;
 use crate::last_use::LastUse;
 use crate::ownership::{category_of_name, MovedParts, ValueCategory};
 
+/// The step of a [`ValuePlace`] from a `Box` to the value in it.
+pub(super) const BOX_STEP: usize = usize::MAX;
+
 /// The parameter that points to the caller's value in a `&mut self` method.
 const BY_REF_RECEIVER: &str = "%arg0";
 
+/// `AicRtElemOps` and `AicRtBoxOps` in the runtime.
 pub(super) const ELEM_OPS_TYPE: &str =
-    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)* }";
-const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
+    "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)*, i64 }";
+const BOX_OPS_TYPE: &str = "{ void (i8*)*, void (i8*, i8*)*, i64, i64 }";
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
 const FN_VALUE_ENV_INDEX: usize = 1;
 /// Field of `{ i8* data, i8* vtable }` that points to the boxed value.
@@ -106,7 +111,7 @@ pub(super) struct TempSlot {
 #[derive(Debug, Clone)]
 pub(super) struct ValuePlace {
     pub(super) root: Local,
-    /// LLVM field indices from the root to the value.
+    /// LLVM field indices from the root to the value, and [`BOX_STEP`]s.
     pub(super) path: Vec<usize>,
     /// The parts of the value that move, for a unique value; the empty path is
     /// the whole value.
@@ -222,6 +227,18 @@ pub(super) enum GlueKind {
     Hold,
 }
 
+/// What the last reference to a counted block releases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockContents {
+    /// Bytes, which need nothing.
+    Bytes,
+    /// Values, with nobody to tell when it happens.
+    Unordered,
+    /// Values with `drop` methods or resources. The runtime has to see every
+    /// reference that goes, because it keeps the order.
+    Ordered,
+}
+
 impl GlueKind {
     fn name(self) -> &'static str {
         match self {
@@ -245,19 +262,18 @@ pub(super) enum Content {
     Unique,
     /// One of these, or a closure or `dyn` value that may hold one.
     PossiblyUnique,
-    /// A closure or `dyn` value, which can hold a value of any type.
-    AnyValue,
+    /// A drop flag.
+    DropFlag,
 }
 
 impl Content {
     fn is_directly(self, ty: &LType) -> bool {
         let unique =
             leaf_category(ty) == Some(ValueCategory::Unique) || drop_flag_index(ty).is_some();
-        let any_value = matches!(ty, LType::Fn(_) | LType::DynTrait(_));
         match self {
             Content::Unique => unique,
-            Content::PossiblyUnique => unique || any_value,
-            Content::AnyValue => any_value,
+            Content::PossiblyUnique => unique || matches!(ty, LType::Fn(_) | LType::DynTrait(_)),
+            Content::DropFlag => drop_flag_index(ty).is_some(),
         }
     }
 }
@@ -343,6 +359,7 @@ impl<'a> Generator<'a> {
             LType::Struct(layout) => {
                 layout.drop_flag
                     || is_vec_type(ty)
+                    || is_box_type(ty)
                     || layout
                         .fields
                         .iter()
@@ -366,6 +383,12 @@ impl<'a> Generator<'a> {
         self.type_contains(ty, Content::Unique, &mut BTreeSet::new())
     }
 
+    /// Whether a value of `ty` has a type with a `Drop` impl or holds one, also
+    /// in its boxes.
+    pub(super) fn type_can_run_drop(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::DropFlag, &mut BTreeSet::new())
+    }
+
     /// Whether the last use of a value of `ty` may hand it over: releasing it
     /// runs no `drop` method and closes no handle, so that nobody can tell when
     /// it is released. A closure or a `dyn` value can hold anything. One that a
@@ -380,15 +403,15 @@ impl<'a> Generator<'a> {
         !self.type_contains(ty, visible, &mut BTreeSet::new())
     }
 
-    /// Whether `ty` or a type inside it is `content`. `seen` has the `Vec` types
-    /// of this search. The answer for a `Vec` is kept, because finding its
-    /// element type means parsing the type's text.
+    /// Whether `ty` or a type inside it is `content`. `seen` has the `Vec` and
+    /// `Box` types of this search. The answer for one of them is kept, because
+    /// finding the type in it means parsing the type's text.
     fn type_contains(&mut self, ty: &LType, content: Content, seen: &mut BTreeSet<String>) -> bool {
         if content.is_directly(ty) {
             return true;
         }
         match ty {
-            LType::Struct(layout) if is_vec_type(ty) => {
+            LType::Struct(layout) if is_vec_type(ty) || is_box_type(ty) => {
                 let module = self.current_type_module().map(str::to_string);
                 let key = (content, module, layout.repr.clone());
                 if let Some(known) = self.vec_contents.get(&key) {
@@ -401,7 +424,7 @@ impl<'a> Generator<'a> {
                 let found = self
                     .vec_element_type(&layout.repr, no_span())
                     .is_some_and(|elem| self.type_contains(&elem, content, seen));
-                // Inside another `Vec`, the search may have skipped a type.
+                // Inside another one, the search may have skipped a type.
                 if outermost {
                     self.vec_contents.insert(key, found);
                     seen.clear();
@@ -421,12 +444,42 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// Whether a value of `ty` can hold a `Vec` with elements of type `elem`.
+    /// A closure or a `dyn` value can hold anything. `seen` has the `Vec` and
+    /// `Box` types of this search.
+    fn can_hold_vec_of(&mut self, elem: &LType, ty: &LType, seen: &mut Vec<LType>) -> bool {
+        match ty {
+            LType::Fn(_) | LType::DynTrait(_) => true,
+            LType::Struct(layout) if is_vec_type(ty) || is_box_type(ty) => {
+                if seen.contains(ty) {
+                    return false;
+                }
+                seen.push(ty.clone());
+                let contents = self.vec_element_type(&layout.repr, no_span());
+                contents.is_none_or(|contents| {
+                    (is_vec_type(ty) && contents == *elem)
+                        || self.can_hold_vec_of(elem, &contents, seen)
+                })
+            }
+            LType::Struct(layout) => {
+                let mut fields = layout.fields.iter();
+                fields.any(|field| self.can_hold_vec_of(elem, &field.ty, seen))
+            }
+            LType::Enum(layout) => {
+                let payloads = layout.variants.iter();
+                let mut payloads = payloads.filter_map(|variant| variant.payload.as_ref());
+                payloads.any(|payload| self.can_hold_vec_of(elem, payload, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a copy of a value of `ty` differs from the value itself: it
     /// stores a handle or a drop flag directly, not only behind a counted block.
     fn type_has_alias(&mut self, ty: &LType) -> bool {
         match ty {
             LType::Async(_) => true,
-            LType::Struct(_) if is_vec_type(ty) => false,
+            LType::Struct(_) if is_vec_type(ty) || is_box_type(ty) => false,
             LType::Struct(layout) => {
                 handle_leaf(ty).is_some()
                     || layout.drop_flag
@@ -518,7 +571,7 @@ impl<'a> Generator<'a> {
             return repr.to_string();
         }
         if let Some(block) = self.push_block_pointer(ty, repr, lines) {
-            self.push_block_count_change(GlueKind::Retain, &block, false, lines);
+            self.push_block_count_change(GlueKind::Retain, &block, BlockContents::Bytes, lines);
             return repr.to_string();
         }
         let llvm_ty = llvm_type(ty);
@@ -536,8 +589,14 @@ impl<'a> Generator<'a> {
 
     fn push_release(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
         if let Some(block) = self.push_block_pointer(ty, repr, lines) {
-            let type_erased = !matches!(ty, LType::String);
-            self.push_block_count_change(GlueKind::Release, &block, type_erased, lines);
+            let contents = if matches!(ty, LType::String) {
+                BlockContents::Bytes
+            } else if self.type_may_be_unique(ty) {
+                BlockContents::Ordered
+            } else {
+                BlockContents::Unordered
+            };
+            self.push_block_count_change(GlueKind::Release, &block, contents, lines);
             return;
         }
         let glue = self.memory_glue(GlueKind::Release, ty);
@@ -555,35 +614,51 @@ impl<'a> Generator<'a> {
             LType::String => 0,
             LType::Fn(_) => FN_VALUE_ENV_INDEX,
             LType::DynTrait(_) => DYN_VALUE_DATA_INDEX,
+            LType::Struct(_) if is_box_type(ty) => 0,
             _ => return None,
         };
-        let ptr = self.new_temp();
+        let field = self.new_temp();
         lines.push(format!(
-            "  {ptr} = extractvalue {} {repr}, {index}",
+            "  {field} = extractvalue {} {repr}, {index}",
             llvm_type(ty)
         ));
+        if !is_box_type(ty) {
+            return Some(field);
+        }
+        let ptr = self.new_temp();
+        lines.push(format!("  {ptr} = inttoptr i64 {field} to i8*"));
         Some(ptr)
+    }
+
+    /// Drops one of several references to the block `ptr`.
+    pub(super) fn push_shared_release(&mut self, ptr: &str, lines: &mut Vec<String>) {
+        self.push_block_count_change(GlueKind::Release, ptr, BlockContents::Unordered, lines);
     }
 
     fn push_block_count_change(
         &mut self,
         kind: GlueKind,
         ptr: &str,
-        type_erased: bool,
+        contents: BlockContents,
         lines: &mut Vec<String>,
     ) {
-        let (name, decl, call) = match (kind, type_erased) {
+        let (name, decl, call) = match (kind, contents) {
             (GlueKind::Retain, _) => (
                 "aic_mem_retain",
                 "declare void @aic_rt_retain(i8*)",
                 "call void @aic_rt_retain(i8* %ptr)",
             ),
-            (_, true) => (
+            (_, BlockContents::Ordered) => (
+                "aic_mem_release_ordered",
+                "declare void @aic_rt_box_release(i8*)",
+                "call void @aic_rt_box_release(i8* %ptr)",
+            ),
+            (_, BlockContents::Unordered) => (
                 "aic_mem_release_box",
                 "declare void @aic_rt_box_release(i8*)",
                 "call void @aic_rt_box_release(i8* %ptr)",
             ),
-            (_, false) => (
+            (_, BlockContents::Bytes) => (
                 "aic_mem_release",
                 "declare void @aic_rt_release(i8*, void (i8*)*)",
                 "call void @aic_rt_release(i8* %ptr, void (i8*)* null)",
@@ -595,7 +670,7 @@ impl<'a> Generator<'a> {
                 format!("define internal void @{name}(i8* %ptr) {{"),
                 "entry:".to_string(),
             ];
-            if type_erased {
+            if contents == BlockContents::Ordered {
                 push_unless_null("%ptr", call, &mut body);
             } else {
                 self.push_inline_count(kind, call, &mut body);
@@ -606,13 +681,17 @@ impl<'a> Generator<'a> {
         lines.push(format!("  call void @{name}(i8* {ptr})"));
     }
 
+    pub(super) fn define_inline_counts(&mut self) {
+        if self.null_checked_fns.insert("inline_counts") {
+            self.globals.push(INLINE_COUNTS.to_string());
+        }
+    }
+
     /// Changes the count of the block at `%ptr` without a call, so that LLVM
     /// can remove a copy whose end it sees. The runtime does the rest: the end
     /// of the last reference, and every change when it checks memory use.
     fn push_inline_count(&mut self, kind: GlueKind, call: &str, lines: &mut Vec<String>) {
-        if self.null_checked_fns.insert("inline_counts") {
-            self.globals.push(INLINE_COUNTS.to_string());
-        }
+        self.define_inline_counts();
         let (is_last, step) = match kind {
             GlueKind::Retain => ("false", 1),
             _ => ("%is_one", -1),
@@ -798,8 +877,12 @@ impl<'a> Generator<'a> {
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
                 let mut body = Vec::new();
                 match self.drop_impl_method_for_type(ty) {
-                    Some(method) => self
-                        .push_handle_drop(&llvm_ty, index, &handle, &method, close_fn, &mut body),
+                    Some(method) => {
+                        self.push_deferral(ty, "%v", &mut body);
+                        self.push_handle_drop(
+                            &llvm_ty, index, &handle, &method, close_fn, &mut body,
+                        );
+                    }
                     None => {
                         self.declare_runtime(
                             "declare void @aic_rt_handle_release(i64, i64 (i64)*)",
@@ -845,11 +928,13 @@ impl<'a> Generator<'a> {
 
     /// Whether a value of `ty` has a direct reference, not only one behind
     /// another block, to a `Vec` buffer whose elements can lead back to it.
-    fn type_has_self_holder(&mut self, ty: &LType) -> bool {
+    pub(super) fn type_has_self_holder(&mut self, ty: &LType) -> bool {
         match ty {
-            LType::Struct(_) if is_vec_type(ty) => {
-                self.type_contains(ty, Content::AnyValue, &mut BTreeSet::new())
+            LType::Struct(layout) if is_vec_type(ty) => {
+                let elem = self.vec_element_type(&layout.repr, no_span());
+                elem.is_some_and(|elem| self.can_hold_vec_of(&elem, &elem, &mut Vec::new()))
             }
+            LType::Struct(_) if is_box_type(ty) => false,
             LType::Struct(layout) => {
                 let mut fields = layout.fields.iter();
                 fields.any(|field| self.type_has_self_holder(&field.ty))
@@ -954,10 +1039,7 @@ impl<'a> Generator<'a> {
         lines.push(format!(
             "  {value} = insertvalue {llvm_ty} %v, i64 {alias}, {index}"
         ));
-        lines.push(format!(
-            "  call void @{}({llvm_ty} {value})",
-            mangle(method)
-        ));
+        self.push_drop_call(method, llvm_ty, &value, lines);
         lines.push(format!("  call i64 @{close_fn}(i64 {handle})"));
         lines.push(format!("  br label %{kept_label}"));
         lines.push(format!("{kept_label}:"));
@@ -1044,8 +1126,8 @@ impl<'a> Generator<'a> {
     }
 
     /// Runs the user's `drop` when `%v` still has to. `drop` gets the value with
-    /// a drop flag of zero and owns the fields. The code after it, at `fields`,
-    /// is for a value that does not run `drop`.
+    /// a drop flag of zero. The code after it, at `fields`, is for a value that
+    /// does not run `drop`, or not any more.
     fn push_owner_drop(
         &mut self,
         ty: &LType,
@@ -1054,15 +1136,18 @@ impl<'a> Generator<'a> {
         lines: &mut Vec<String>,
     ) {
         self.declare_runtime("declare i64 @aic_rt_drop_flag_ends(i64)");
-        let flag = self.new_temp();
-        let is_last = self.new_temp();
-        let last = self.new_temp();
+        let glue = self.memory_glue(GlueKind::Release, ty);
+        let [flag, is_none, is_only, is_last, last] = [(); 5].map(|()| self.new_temp());
         lines.extend([
             format!("  {flag} = extractvalue {llvm_ty} %v, {flag_index}"),
-            format!("  switch {DROP_FLAG_TYPE} {flag}, label %shared ["),
-            format!("    {DROP_FLAG_TYPE} 0, label %fields"),
-            format!("    {DROP_FLAG_TYPE} {DROP_FLAG_SET}, label %owner"),
-            "  ]".to_string(),
+            format!("  {is_none} = icmp eq {DROP_FLAG_TYPE} {flag}, 0"),
+            format!("  br i1 {is_none}, label %fields, label %due"),
+            "due:".to_string(),
+        ]);
+        self.push_deferral(ty, "%v", lines);
+        lines.extend([
+            format!("  {is_only} = icmp eq {DROP_FLAG_TYPE} {flag}, {DROP_FLAG_SET}"),
+            format!("  br i1 {is_only}, label %owner, label %shared"),
             "shared:".to_string(),
             format!("  {is_last} = call i64 @aic_rt_drop_flag_ends(i64 {flag})"),
             format!("  {last} = icmp ne i64 {is_last}, 0"),
@@ -1071,13 +1156,69 @@ impl<'a> Generator<'a> {
         ]);
         if let Some(method) = self.drop_impl_method_for_type(ty) {
             let owned = self.push_drop_flag(llvm_ty, "%v", 0, flag_index, lines);
-            lines.push(format!(
-                "  call void @{}({llvm_ty} {owned})",
-                mangle(&method)
-            ));
+            let rest = self.push_drop_call(&method, llvm_ty, &owned, lines);
+            // This ends at `fields`.
+            lines.push(format!("  call void @{glue}({llvm_ty} {rest})"));
         }
         lines.push("  ret void".to_string());
         lines.push("fields:".to_string());
+    }
+
+    /// Runs the `drop` method `method` for `value`. The method gets the address
+    /// of the value and can take parts of it. The result is what is left, for
+    /// the caller to release: a chain of values whose types have a `drop` method
+    /// is then no chain of calls.
+    fn push_drop_call(
+        &mut self,
+        method: &str,
+        llvm_ty: &str,
+        value: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
+        self.declare_runtime("declare void @aic_rt_release_suspend(i64*)");
+        self.declare_runtime("declare void @aic_rt_release_resume(i64*)");
+        let [slot, state, state_ptr, rest] = [(); 4].map(|()| self.new_temp());
+        lines.extend([
+            format!("  {slot} = alloca {llvm_ty}"),
+            format!("  {state} = alloca [3 x i64]"),
+            format!("  store {llvm_ty} {value}, {llvm_ty}* {slot}"),
+            format!(
+                "  {state_ptr} = getelementptr inbounds [3 x i64], [3 x i64]* {state}, i64 0, i64 0"
+            ),
+            format!("  call void @aic_rt_release_suspend(i64* {state_ptr})"),
+            format!("  call void @{}({llvm_ty}* {slot})", mangle(method)),
+            format!("  call void @aic_rt_release_resume(i64* {state_ptr})"),
+            format!("  {rest} = load {llvm_ty}, {llvm_ty}* {slot}"),
+        ]);
+        rest
+    }
+
+    /// Lets the release of `value`, which runs a `drop` method, wait in a box
+    /// of its own while the runtime puts off the work that comes before it.
+    fn push_deferral(&mut self, ty: &LType, value: &str, lines: &mut Vec<String>) {
+        self.declare_runtime("declare i64 @aic_rt_release_is_deferring()");
+        self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
+        self.declare_runtime("declare void @aic_rt_box_release(i8*)");
+        let ops = self.box_ops_operand(ty);
+        let llvm_ty = llvm_type(ty);
+        let [state, waits, cell, typed] = [(); 4].map(|()| self.new_temp());
+        let wait_label = self.new_label("drop_later");
+        let now_label = self.new_label("drop_now");
+        lines.extend([
+            format!("  {state} = call i64 @aic_rt_release_is_deferring()"),
+            format!("  {waits} = icmp ne i64 {state}, 0"),
+            format!("  br i1 {waits}, label %{wait_label}, label %{now_label}"),
+            format!("{wait_label}:"),
+            format!(
+                "  {cell} = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
+                llvm_size_of(&llvm_ty)
+            ),
+            format!("  {typed} = bitcast i8* {cell} to {llvm_ty}*"),
+            format!("  store {llvm_ty} {value}, {llvm_ty}* {typed}"),
+            format!("  call void @aic_rt_box_release(i8* {cell})"),
+            "  ret void".to_string(),
+            format!("{now_label}:"),
+        ]);
     }
 
     /// The value `repr` with this drop flag.
@@ -1213,22 +1354,7 @@ impl<'a> Generator<'a> {
                 lines.push("}".to_string());
                 self.deferred_fn_defs.push(lines);
             }
-            let clone = self.memory_glue(GlueKind::Clone, ty);
-            let mut lines = vec![
-                format!("define internal void @{name}.clone(i8* %dst, i8* %src) {{"),
-                "entry:".to_string(),
-                format!("  %from = bitcast i8* %src to {llvm_ty}*"),
-                format!("  %to = bitcast i8* %dst to {llvm_ty}*"),
-            ];
-            self.push_share_drop_flags(ty, "%from", &mut lines);
-            lines.extend([
-                format!("  %v = load {llvm_ty}, {llvm_ty}* %from"),
-                format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"),
-                format!("  store {llvm_ty} %copy, {llvm_ty}* %to"),
-                "  ret void".to_string(),
-                "}".to_string(),
-            ]);
-            self.deferred_fn_defs.push(lines);
+            self.define_slot_clone(&name, ty);
             let hold = if self.type_has_self_holder(ty) {
                 let mut lines = vec![
                     format!("define internal void @{name}.hold(i8* %slot) {{"),
@@ -1243,12 +1369,46 @@ impl<'a> Generator<'a> {
             } else {
                 "null".to_string()
             };
+            let ordered = self.release_order_is_visible(ty);
             self.globals.push(format!(
-                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone, void (i8*)* {hold} }}"
+                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone, void (i8*)* {hold}, i64 {ordered} }}"
             ));
             name
         };
         format!("bitcast ({ELEM_OPS_TYPE}* @{name} to i8*)")
+    }
+
+    /// `define void @<name>.clone(i8* %dst, i8* %src)`: puts a deep copy of the
+    /// value of type `ty` in `%src` into `%dst`.
+    fn define_slot_clone(&mut self, name: &str, ty: &LType) {
+        let llvm_ty = llvm_slot_type(ty);
+        let mut lines = vec![
+            format!("define internal void @{name}.clone(i8* %dst, i8* %src) {{"),
+            "entry:".to_string(),
+            format!("  %from = bitcast i8* %src to {llvm_ty}*"),
+            format!("  %to = bitcast i8* %dst to {llvm_ty}*"),
+        ];
+        self.push_share_drop_flags(ty, "%from", &mut lines);
+        lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %from"));
+        let copy = if self.type_has_shared(ty) {
+            let clone = self.memory_glue(GlueKind::Clone, ty);
+            lines.push(format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"));
+            "%copy"
+        } else {
+            "%v"
+        };
+        lines.extend([
+            format!("  store {llvm_ty} {copy}, {llvm_ty}* %to"),
+            "  ret void".to_string(),
+            "}".to_string(),
+        ]);
+        self.deferred_fn_defs.push(lines);
+    }
+
+    /// Whether the program can see when a value of `ty` is released, as 0 or 1:
+    /// that can run a `drop` method or close a resource.
+    fn release_order_is_visible(&mut self, ty: &LType) -> i64 {
+        i64::from(self.type_may_be_unique(ty))
     }
 
     /// The `AicRtBoxOps` record for a block that holds a value of `ty` (a
@@ -1278,33 +1438,11 @@ impl<'a> Generator<'a> {
             } else {
                 "null".to_string()
             };
-            let mut lines = vec![
-                format!("define internal i8* @{name}.clone(i8* %box) {{"),
-                "entry:".to_string(),
-                format!("  %typed = bitcast i8* %box to {llvm_ty}*"),
-            ];
-            self.push_share_drop_flags(ty, "%typed", &mut lines);
-            lines.push(format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"));
-            let copy = if shared {
-                let clone = self.memory_glue(GlueKind::Clone, ty);
-                lines.push(format!("  %copy = call {llvm_ty} @{clone}({llvm_ty} %v)"));
-                "%copy"
-            } else {
-                "%v"
-            };
-            let ops = format!("bitcast ({BOX_OPS_TYPE}* @{name} to i8*)");
-            lines.push(format!(
-                "  %out = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
-                llvm_size_of(&llvm_ty)
-            ));
-            lines.push(format!("  %out_typed = bitcast i8* %out to {llvm_ty}*"));
-            lines.push(format!("  store {llvm_ty} {copy}, {llvm_ty}* %out_typed"));
-            lines.push("  ret i8* %out".to_string());
-            lines.push("}".to_string());
-            self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
-            self.deferred_fn_defs.push(lines);
+            self.define_slot_clone(&name, ty);
+            let ordered = self.release_order_is_visible(ty);
             self.globals.push(format!(
-                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, i8* (i8*)* @{name}.clone }}"
+                "@{name} = private constant {BOX_OPS_TYPE} {{ void (i8*)* {release}, void (i8*, i8*)* @{name}.clone, i64 {}, i64 {ordered} }}",
+                llvm_size_of(&llvm_ty)
             ));
             name
         };
@@ -1362,22 +1500,30 @@ impl<'a> Generator<'a> {
 
     /// Like `emit_box_alloc` for a value that is already owned.
     pub(super) fn emit_owned_box(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
-        self.emit_hold(value, fctx);
-        let ops = self.box_ops_operand(&value.ty);
-        let llvm_ty = llvm_slot_type(&value.ty);
+        let repr = slot_repr(value, &value.ty);
+        self.push_owned_box(&value.ty, &repr, &mut fctx.lines)
+    }
+
+    /// `emit_owned_box` for a function that the compiler makes.
+    pub(super) fn push_owned_box(
+        &mut self,
+        ty: &LType,
+        repr: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
+        self.push_hold(ty, repr, lines);
+        let ops = self.box_ops_operand(ty);
+        let llvm_ty = llvm_slot_type(ty);
         self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
-        let raw = self.new_temp();
-        fctx.lines.push(format!(
-            "  {raw} = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
-            llvm_size_of(&llvm_ty)
-        ));
-        let typed = self.new_temp();
-        fctx.lines
-            .push(format!("  {typed} = bitcast i8* {raw} to {llvm_ty}*"));
-        fctx.lines.push(format!(
-            "  store {llvm_ty} {}, {llvm_ty}* {typed}",
-            slot_repr(value, &value.ty)
-        ));
+        let [raw, typed] = [(); 2].map(|()| self.new_temp());
+        lines.extend([
+            format!(
+                "  {raw} = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
+                llvm_size_of(&llvm_ty)
+            ),
+            format!("  {typed} = bitcast i8* {raw} to {llvm_ty}*"),
+            format!("  store {llvm_ty} {repr}, {llvm_ty}* {typed}"),
+        ]);
         raw
     }
 
@@ -1428,6 +1574,18 @@ impl<'a> Generator<'a> {
                 lines.push(format!(
                     "  {next} = insertvalue {llvm_ty} %v, i8* {copy}, {index}"
                 ));
+                current = next;
+            }
+            LType::Struct(_) if is_box_type(ty) => {
+                self.declare_runtime("declare i8* @aic_rt_box_clone(i8*)");
+                let block = self.push_block_pointer(ty, "%v", &mut lines);
+                let ptr = block.expect("a box is a reference to a block");
+                let [copy, address, next] = [(); 3].map(|()| self.new_temp());
+                lines.extend([
+                    format!("  {copy} = call i8* @aic_rt_box_clone(i8* {ptr})"),
+                    format!("  {address} = ptrtoint i8* {copy} to i64"),
+                    format!("  {next} = insertvalue {llvm_ty} %v, i64 {address}, 0"),
+                ]);
                 current = next;
             }
             LType::Struct(layout) if is_vec_type(ty) => {
@@ -1517,7 +1675,7 @@ impl<'a> Generator<'a> {
         lines: &mut Vec<String>,
     ) -> String {
         self.declare_runtime(
-            "declare void @aic_rt_vec_clone(i8*, i64, i64, i8*, i8**, i64*, i64*)",
+            "declare void @aic_rt_vec_clone(i8*, i64, i64, i64, i8*, i8**, i64*, i64*)",
         );
         let (size, deep_ops) = self.vec_elem_size_and_ops(repr);
         let ops = ops.unwrap_or(deep_ops);
@@ -1529,8 +1687,9 @@ impl<'a> Generator<'a> {
                 format!("  %raw = extractvalue {llvm_ty} %v, 0"),
                 "  %ptr = inttoptr i64 %raw to i8*".to_string(),
                 format!("  %len = extractvalue {llvm_ty} %v, 1"),
+                format!("  %cap = extractvalue {llvm_ty} %v, 2"),
                 format!(
-                    "  call void @aic_rt_vec_clone(i8* %ptr, i64 %len, i64 {size}, i8* {ops}, i8** %ptr_slot, i64* %len_slot, i64* %cap_slot)"
+                    "  call void @aic_rt_vec_clone(i8* %ptr, i64 %len, i64 %cap, i64 {size}, i8* {ops}, i8** %ptr_slot, i64* %len_slot, i64* %cap_slot)"
                 ),
                 "  %new_ptr = load i8*, i8** %ptr_slot".to_string(),
                 "  %new_raw = ptrtoint i8* %new_ptr to i64".to_string(),
@@ -1699,10 +1858,26 @@ impl<'a> Generator<'a> {
 
     /// Takes the whole value out of `place`.
     fn take_place(&mut self, place: &ValuePlace, ty: &LType, fctx: &mut FnCtx) -> Value {
-        let ptr = self.place_ptr(place, fctx);
-        let taken = self.take_slot(&ptr, ty, fctx);
-        self.note_moved(place, fctx);
-        taken
+        if self.type_is_unique(ty) || !Self::is_boxed(place, fctx) {
+            let ptr = self.place_ptr(place, fctx);
+            let taken = self.take_slot(&ptr, ty, fctx);
+            self.note_moved(place, fctx);
+            return taken;
+        }
+        let Some(place) = Self::exact_place(place, fctx) else {
+            let ptr = self.place_ptr(place, fctx);
+            let llvm_ty = llvm_type(ty);
+            let loaded = self.new_temp();
+            fctx.lines
+                .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+            let value = Value {
+                ty: ty.clone(),
+                repr: Some(loaded),
+            };
+            return self.emit_retain(&value, fctx);
+        };
+        let (ptr, cells) = self.place_ptr_and_cells(&place, fctx);
+        self.take_from_cells(&ptr, ty, &cells, fctx)
     }
 
     /// Loads the value in a slot that owns it and leaves zero there.
@@ -1781,22 +1956,54 @@ impl<'a> Generator<'a> {
     }
 
     /// A pointer to the storage of `place`.
-    fn place_ptr(&mut self, place: &ValuePlace, fctx: &mut FnCtx) -> String {
-        let root = self.local_ptr(&place.root, fctx);
-        if place.path.is_empty() {
-            return root;
+    pub(super) fn place_ptr(&mut self, place: &ValuePlace, fctx: &mut FnCtx) -> String {
+        self.place_ptr_and_cells(place, fctx).0
+    }
+
+    /// A pointer to the storage of `place`, and the cells of the boxes around
+    /// it.
+    fn place_ptr_and_cells(
+        &mut self,
+        place: &ValuePlace,
+        fctx: &mut FnCtx,
+    ) -> (String, Vec<String>) {
+        let mut ptr = self.local_ptr(&place.root, fctx);
+        let mut ty = place.root.ty.clone();
+        let mut cells = Vec::new();
+        for (position, steps) in place.path.split(|step| *step == BOX_STEP).enumerate() {
+            if position > 0 {
+                let contents = self
+                    .box_contents(&ty)
+                    .expect("a place goes through the types of its value");
+                // A box is a struct with the address of its cell.
+                let [slot, address] = [(); 2].map(|()| self.new_temp());
+                let llvm_ty = llvm_type(&ty);
+                fctx.lines.extend([
+                    format!("  {slot} = bitcast {llvm_ty}* {ptr} to i64*"),
+                    format!("  {address} = load i64, i64* {slot}"),
+                ]);
+                let (typed, raw) = self.cell_ptr(&address, &contents, fctx);
+                cells.push(raw);
+                (ptr, ty) = (typed, contents);
+            }
+            if steps.is_empty() {
+                continue;
+            }
+            let llvm_ty = llvm_slot_type(&ty);
+            let mut indices = String::new();
+            for step in steps {
+                indices.push_str(&format!(", i32 {step}"));
+                if let Some(part) = self.part_type(&ty, *step) {
+                    ty = part;
+                }
+            }
+            let part = self.new_temp();
+            fctx.lines.push(format!(
+                "  {part} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0{indices}"
+            ));
+            ptr = part;
         }
-        let root_ty = llvm_slot_type(&place.root.ty);
-        let indices = place
-            .path
-            .iter()
-            .map(|index| format!(", i32 {index}"))
-            .collect::<String>();
-        let ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {ptr} = getelementptr inbounds {root_ty}, {root_ty}* {root}, i32 0{indices}"
-        ));
-        ptr
+        (ptr, cells)
     }
 
     /// Remembers that a local gave its whole value away.
@@ -1926,6 +2133,23 @@ impl<'a> Generator<'a> {
         if handle_leaf(&value.ty).is_some_and(|(handle, _)| handle == index) {
             repr = self.emit_handle_id(&repr, fctx);
         }
+        self.track_part(value, &repr, index, ty, node, fctx);
+        Value {
+            ty: ty.clone(),
+            repr: Some(repr),
+        }
+    }
+
+    /// Records that `repr` is the part of `value` that `index` leads to.
+    pub(super) fn track_part(
+        &mut self,
+        value: &Value,
+        repr: &str,
+        index: usize,
+        ty: &LType,
+        node: Option<ir::NodeId>,
+        fctx: &mut FnCtx,
+    ) {
         let place = value
             .repr
             .as_ref()
@@ -1954,15 +2178,11 @@ impl<'a> Generator<'a> {
             if let Some(node) = node {
                 part.moved.extend(self.moved_parts(node, &part.root, fctx));
             }
-            fctx.mem.places.insert(repr.clone(), part);
+            fctx.mem.places.insert(repr.to_string(), part);
         }
         let borrowed = value.repr.as_ref().and_then(|r| fctx.mem.borrowed.get(r));
         if let Some(owners) = borrowed.cloned() {
-            fctx.mem.borrowed.insert(repr.clone(), owners);
-        }
-        Value {
-            ty: ty.clone(),
-            repr: Some(repr),
+            fctx.mem.borrowed.insert(repr.to_string(), owners);
         }
     }
 
@@ -2853,6 +3073,9 @@ pub(super) fn is_place_expr(expr: &ir::Expr) -> bool {
 
 /// The name the ownership pass uses for the LLVM field `index` of `ty`.
 fn part_name(ty: &LType, index: usize) -> Option<String> {
+    if index == BOX_STEP {
+        return Some(DEREF_FIELD.to_string());
+    }
     match ty {
         LType::Struct(layout) => layout.fields.get(index).map(|field| field.name.clone()),
         LType::Enum(layout) => layout

@@ -1253,7 +1253,9 @@ static void aic_rt_file_unlock(FILE* file) {
  */
 typedef struct {
     void (*release)(void* payload);
-    void* (*clone)(const void* payload);
+    void (*clone)(void* dst, const void* src);
+    int64_t size;    /* the bytes of the contents */
+    int64_t ordered; /* see AicRtElemOps */
 } AicRtBoxOps;
 
 typedef struct {
@@ -1690,15 +1692,24 @@ void aic_rt_heap_free(void* ptr) {
  * Retain and release.
  *
  * Releasing the last reference to a block releases what it holds and then
- * frees it. A chain of blocks that hold each other (a list built from closures
- * or from vectors of structs) is released iteratively once it is
- * AIC_RT_RELEASE_DEPTH blocks deep, so a long chain cannot overflow the stack.
+ * frees it. What it holds can go on without end: a list has its rest in a
+ * `Box`, a closure can hold a closure, a `Map` its own type. So only
+ * AIC_RT_RELEASE_DEPTH releases run inside each other. The work that goes
+ * deeper waits in a list, and the outermost release does it.
+ *
+ * The program can see the order of some of the work: `drop` methods run and
+ * resources close. That order is the one of a release that calls itself. For
+ * this, as soon as a release puts something into the list, all later work of
+ * the same release that the program can see goes there as well
+ * (aic_rt_release_is_deferring). The outermost release does the work of the
+ * list from the first item on, and what an item adds comes before the rest.
  */
 typedef struct {
     void (*retain)(void* slot);
     void (*release)(void* slot);
     void (*clone)(void* dst, const void* src);
     void (*hold)(void* slot); /* before a slot gets the element, may be NULL */
+    int64_t ordered; /* the program can see when a slot is released */
 } AicRtElemOps;
 
 /* A bit of `committed`: a heap block may refer to the Vec buffer, see "Vec
@@ -1709,19 +1720,34 @@ static int64_t aic_rt_vec_committed(const AicRtBlock* block) {
     return block->meta.committed & ~AIC_RT_VEC_HELD;
 }
 
+typedef void (*AicRtReleaseFn)(void);
+
+typedef enum {
+    AIC_RT_DROP_REFERENCE,   /* one reference to the block `ptr` */
+    AIC_RT_RELEASE_CONTENTS, /* the block `ptr`, which has no reference left */
+    AIC_RT_CLOSE_HANDLE,     /* `handle`, with `fn` */
+    AIC_RT_DROP_FRAME        /* the frame `ptr` of a future, with `fn` */
+} AicRtReleaseKind;
+
 typedef struct {
+    AicRtReleaseKind kind;
     void* ptr;
-    void (*release_fn)(void*);
+    int64_t handle;
+    AicRtReleaseFn fn; /* for the block as a whole, a handle or a frame */
     const AicRtElemOps* elem_ops;
     size_t elem_size;
-} AicRtPendingRelease;
+} AicRtReleaseWork;
 
 #define AIC_RT_RELEASE_DEPTH 128
 
-static _Thread_local int aic_rt_release_depth = 0;
-static _Thread_local AicRtPendingRelease* aic_rt_release_pending = NULL;
-static _Thread_local size_t aic_rt_release_pending_len = 0;
-static _Thread_local size_t aic_rt_release_pending_cap = 0;
+static _Thread_local struct {
+    int64_t depth; /* the releases that run inside each other */
+    size_t base;   /* the items before this one belong to a release around a `drop` */
+    size_t mark;   /* the items from here on come from the work that runs now */
+    AicRtReleaseWork* items;
+    size_t len;
+    size_t cap;
+} aic_rt_releases;
 
 static AicRtBlock* aic_rt_block_checked(const void* ptr, const char* operation) {
     AicRtBlock* block = aic_rt_block_of(ptr);
@@ -1735,68 +1761,158 @@ static AicRtBlock* aic_rt_block_checked(const void* ptr, const char* operation) 
     return block;
 }
 
-static void aic_rt_block_release_contents(const AicRtPendingRelease* item) {
-    if (item->release_fn != NULL) {
-        item->release_fn(item->ptr);
+static void aic_rt_block_release_contents(const AicRtReleaseWork* work) {
+    if (work->fn != NULL) {
+        ((void (*)(void*))work->fn)(work->ptr);
     }
-    if (item->elem_ops != NULL && item->elem_ops->release != NULL) {
-        unsigned char* slot = (unsigned char*)item->ptr;
-        int64_t committed = aic_rt_vec_committed(aic_rt_block_of(item->ptr));
+    if (work->elem_ops != NULL && work->elem_ops->release != NULL) {
+        unsigned char* slot = (unsigned char*)work->ptr;
+        int64_t committed = aic_rt_vec_committed(aic_rt_block_of(work->ptr));
         for (int64_t i = 0; i < committed; ++i) {
-            item->elem_ops->release(slot);
-            slot += item->elem_size;
+            work->elem_ops->release(slot);
+            slot += work->elem_size;
         }
     }
-    free(item->ptr);
+    free(work->ptr);
 }
 
-static int aic_rt_release_defer(AicRtPendingRelease item) {
-    if (aic_rt_release_pending_len == aic_rt_release_pending_cap) {
-        size_t next_cap = aic_rt_release_pending_cap == 0 ? 64 : aic_rt_release_pending_cap * 2;
-        AicRtPendingRelease* grown = (AicRtPendingRelease*)aic_rt_sys_realloc(
-            aic_rt_release_pending,
-            next_cap * sizeof(AicRtPendingRelease)
+static void aic_rt_release_handle_now(int64_t handle, AicRtReleaseFn close_fn);
+static void aic_rt_release_frame_now(void* frame, AicRtReleaseFn drop_fn);
+
+static void aic_rt_release_run(const AicRtReleaseWork* work) {
+    switch (work->kind) {
+    case AIC_RT_DROP_REFERENCE:
+        aic_rt_block_of(work->ptr)->count -= 1;
+        if (aic_rt_block_of(work->ptr)->count == 0) {
+            aic_rt_block_release_contents(work);
+        }
+        break;
+    case AIC_RT_RELEASE_CONTENTS:
+        aic_rt_block_release_contents(work);
+        break;
+    case AIC_RT_CLOSE_HANDLE:
+        aic_rt_release_handle_now(work->handle, work->fn);
+        break;
+    case AIC_RT_DROP_FRAME:
+        aic_rt_release_frame_now(work->ptr, work->fn);
+        break;
+    }
+}
+
+/* Whether the release that runs now has put work into the list, so that what
+ * it does next has to wait as well. */
+int64_t aic_rt_release_is_deferring(void) {
+    return aic_rt_releases.len > aic_rt_releases.mark ? 1 : 0;
+}
+
+/* Returns 0 when memory runs out. */
+static int aic_rt_release_defer(const AicRtReleaseWork* work) {
+    if (aic_rt_releases.len == aic_rt_releases.cap) {
+        size_t next_cap = aic_rt_releases.cap == 0 ? 64 : aic_rt_releases.cap * 2;
+        AicRtReleaseWork* grown = (AicRtReleaseWork*)aic_rt_sys_realloc(
+            aic_rt_releases.items,
+            next_cap * sizeof(AicRtReleaseWork)
         );
         if (grown == NULL) {
             return 0;
         }
-        aic_rt_release_pending = grown;
-        aic_rt_release_pending_cap = next_cap;
+        aic_rt_releases.items = grown;
+        aic_rt_releases.cap = next_cap;
     }
-    aic_rt_release_pending[aic_rt_release_pending_len++] = item;
+    aic_rt_releases.items[aic_rt_releases.len++] = *work;
     return 1;
 }
 
-static void aic_rt_block_drop_reference(AicRtPendingRelease item) {
-    AicRtBlock* block = aic_rt_block_checked(item.ptr, "release");
+/* Does the work in the list. The next item is the last one, so what an item
+ * adds is turned around. */
+static void aic_rt_release_drain(void) {
+    for (;;) {
+        AicRtReleaseWork* items = aic_rt_releases.items;
+        size_t first = aic_rt_releases.mark;
+        size_t end = aic_rt_releases.len;
+        while (first + 1 < end) {
+            end -= 1;
+            AicRtReleaseWork item = items[first];
+            items[first] = items[end];
+            items[end] = item;
+            first += 1;
+        }
+        if (aic_rt_releases.len == aic_rt_releases.base) {
+            break;
+        }
+        aic_rt_releases.len -= 1;
+        aic_rt_releases.mark = aic_rt_releases.len;
+        AicRtReleaseWork next = items[aic_rt_releases.len];
+        aic_rt_release_run(&next);
+    }
+    aic_rt_releases.mark = aic_rt_releases.base;
+    if (aic_rt_releases.base == 0 && aic_rt_releases.items != NULL) {
+        aic_rt_sys_free(aic_rt_releases.items);
+        aic_rt_releases.items = NULL;
+        aic_rt_releases.cap = 0;
+    }
+}
+
+/* Does the work, now or after the work that has to come before. */
+static void aic_rt_release_perform(const AicRtReleaseWork* work, int ordered) {
+    int waits = aic_rt_releases.depth >= AIC_RT_RELEASE_DEPTH ||
+        (ordered && aic_rt_releases.len > aic_rt_releases.mark);
+    if (waits && aic_rt_release_defer(work)) {
+        return;
+    }
+    aic_rt_releases.depth += 1;
+    aic_rt_release_run(work);
+    if (aic_rt_releases.depth == 1) {
+        aic_rt_release_drain();
+    }
+    aic_rt_releases.depth -= 1;
+}
+
+/* A `drop` method starts. What its body releases goes away before the body
+ * continues. `saved` has three words. */
+void aic_rt_release_suspend(int64_t* saved) {
+    saved[0] = aic_rt_releases.depth;
+    saved[1] = (int64_t)aic_rt_releases.base;
+    saved[2] = (int64_t)aic_rt_releases.mark;
+    aic_rt_releases.depth = 0;
+    aic_rt_releases.base = aic_rt_releases.len;
+    aic_rt_releases.mark = aic_rt_releases.len;
+}
+
+void aic_rt_release_resume(const int64_t* saved) {
+    aic_rt_releases.depth = saved[0];
+    aic_rt_releases.base = (size_t)saved[1];
+    aic_rt_releases.mark = (size_t)saved[2];
+}
+
+/* Drops the reference to `ptr`. `fn` and `elem_ops` release what is in it. */
+static void aic_rt_block_drop_reference(
+    void* ptr,
+    AicRtReleaseFn fn,
+    const AicRtElemOps* elem_ops,
+    size_t elem_size,
+    int ordered
+) {
+    AicRtBlock* block = aic_rt_block_checked(ptr, "release");
     if (block->count < 0) {
         return;
     }
-    block->count -= 1;
-    if (block->count > 0) {
+    AicRtReleaseWork work = {AIC_RT_DROP_REFERENCE, ptr, 0, fn, elem_ops, elem_size};
+    if (ordered && aic_rt_release_is_deferring() && aic_rt_release_defer(&work)) {
         return;
     }
-    if (item.release_fn == NULL && (item.elem_ops == NULL || aic_rt_vec_committed(block) == 0)) {
-        free(item.ptr);
+    if (block->count > 1) {
+        block->count -= 1;
         return;
     }
-    if (aic_rt_release_depth >= AIC_RT_RELEASE_DEPTH && aic_rt_release_defer(item)) {
+    if (fn == NULL && (elem_ops == NULL || aic_rt_vec_committed(block) == 0)) {
+        block->count = 0;
+        free(ptr);
         return;
     }
-    aic_rt_release_depth += 1;
-    aic_rt_block_release_contents(&item);
-    if (aic_rt_release_depth == 1) {
-        while (aic_rt_release_pending_len > 0) {
-            AicRtPendingRelease next = aic_rt_release_pending[--aic_rt_release_pending_len];
-            aic_rt_block_release_contents(&next);
-        }
-        if (aic_rt_release_pending != NULL) {
-            aic_rt_sys_free(aic_rt_release_pending);
-            aic_rt_release_pending = NULL;
-            aic_rt_release_pending_cap = 0;
-        }
-    }
-    aic_rt_release_depth -= 1;
+    block->count = 0;
+    work.kind = AIC_RT_RELEASE_CONTENTS;
+    aic_rt_release_perform(&work, 0);
 }
 
 /* Adds a reference to the block `ptr` points to. */
@@ -1813,11 +1929,15 @@ void aic_rt_retain(void* ptr) {
 /* Drops a reference. The last one runs `release_fn` (when given) on the block
  * and frees it. */
 void aic_rt_release(void* ptr, void (*release_fn)(void*)) {
-    if (ptr == NULL) {
-        return;
+    if (ptr != NULL) {
+        aic_rt_block_drop_reference(
+            ptr,
+            (AicRtReleaseFn)release_fn,
+            NULL,
+            0,
+            release_fn != NULL
+        );
     }
-    AicRtPendingRelease item = {ptr, release_fn, NULL, 0};
-    aic_rt_block_drop_reference(item);
 }
 
 /* Whether the caller holds the only reference to the block. */
@@ -1825,12 +1945,18 @@ int64_t aic_rt_is_unique(const void* ptr) {
     return ptr != NULL && aic_rt_block_checked(ptr, "is_unique")->count == 1 ? 1 : 0;
 }
 
+void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column);
+
 /* Type-erased blocks: the header names the routines for the contents. */
 void* aic_rt_box_alloc(int64_t size, const AicRtBoxOps* ops) {
     void* ptr = aic_rt_heap_alloc(size);
-    if (ptr != NULL) {
-        aic_rt_block_of(ptr)->meta.ops = ops;
+    if (ptr == NULL) {
+        static const char message[] = "out of memory for a value on the heap";
+        int64_t len = (int64_t)sizeof(message) - 1;
+        aic_rt_panic(message, len, len, 0, 0);
+        return NULL;
     }
+    aic_rt_block_of(ptr)->meta.ops = ops;
     return ptr;
 }
 
@@ -1839,17 +1965,251 @@ void aic_rt_box_release(void* ptr) {
         return;
     }
     const AicRtBoxOps* ops = aic_rt_block_checked(ptr, "release")->meta.ops;
-    aic_rt_release(ptr, ops == NULL ? NULL : ops->release);
+    if (ops == NULL) {
+        aic_rt_block_drop_reference(ptr, NULL, NULL, 0, 0);
+        return;
+    }
+    aic_rt_block_drop_reference(ptr, (AicRtReleaseFn)ops->release, NULL, 0, ops->ordered != 0);
 }
 
-/* A deep copy of the block, with storage of its own for everything it holds.
- * Used when a value moves to another thread. */
+/*
+ * Deep copies, for a value that moves to another thread: every block gets a
+ * copy. As for a release, only AIC_RT_RELEASE_DEPTH copies run inside each
+ * other. A block beyond that is allocated, and the outermost copy fills it.
+ * Nobody reads a copy before it is complete.
+ *
+ * A block that the value holds more than once gets one copy, which the new
+ * value holds as often. Otherwise a value that joins two copies of itself again
+ * and again would need twice the memory for each step.
+ */
+typedef struct {
+    unsigned char* dst;
+    const unsigned char* src;
+    void (*clone)(void* dst, const void* src);
+    size_t count;
+    size_t size;
+} AicRtCloneWork;
+
+typedef struct {
+    const void* src;
+    int64_t len;
+    void* dst;
+} AicRtClonePair;
+
+static _Thread_local struct {
+    int64_t depth;
+    AicRtCloneWork* items;
+    size_t len;
+    size_t cap;
+    AicRtClonePair* pairs; /* the copies of shared blocks, a hash table */
+    size_t pairs_len;
+    size_t pairs_cap; /* a power of two */
+} aic_rt_clones;
+
+/* The entry for the `len` elements at `src`, which is empty when they have no
+ * copy yet. */
+static AicRtClonePair* aic_rt_clone_pair(const void* src, int64_t len) {
+    uint64_t hash = ((uint64_t)(uintptr_t)src >> 4) ^ ((uint64_t)len << 32);
+    hash *= UINT64_C(0x9E3779B97F4A7C15);
+    size_t at = (size_t)(hash >> 32) & (aic_rt_clones.pairs_cap - 1);
+    while (aic_rt_clones.pairs[at].src != NULL &&
+           (aic_rt_clones.pairs[at].src != src || aic_rt_clones.pairs[at].len != len)) {
+        at = (at + 1) & (aic_rt_clones.pairs_cap - 1);
+    }
+    return &aic_rt_clones.pairs[at];
+}
+
+/* The copy of the block with the `len` elements at `src`, with a new reference,
+ * or NULL when it has none. `is_shared` tells whether it can have one. */
+static void* aic_rt_clone_find(const void* src, int64_t len, int is_shared) {
+    if (!is_shared || aic_rt_clones.pairs_cap == 0) {
+        return NULL;
+    }
+    void* dst = aic_rt_clone_pair(src, len)->dst;
+    aic_rt_retain(dst);
+    return dst;
+}
+
+/* Remembers the copy of a shared block. The table is only valid while a copy
+ * is running. When memory runs out, the block gets another copy. */
+static void aic_rt_clone_remember(const void* src, int64_t len, void* dst, int is_shared) {
+    if (!is_shared) {
+        return;
+    }
+    if (aic_rt_clones.pairs_len * 2 >= aic_rt_clones.pairs_cap) {
+        size_t next_cap = aic_rt_clones.pairs_cap == 0 ? 64 : aic_rt_clones.pairs_cap * 2;
+        AicRtClonePair* old = aic_rt_clones.pairs;
+        size_t old_cap = aic_rt_clones.pairs_cap;
+        AicRtClonePair* grown = (AicRtClonePair*)aic_rt_sys_calloc(next_cap, sizeof(AicRtClonePair));
+        if (grown == NULL) {
+            return;
+        }
+        aic_rt_clones.pairs = grown;
+        aic_rt_clones.pairs_cap = next_cap;
+        for (size_t i = 0; i < old_cap; ++i) {
+            if (old[i].src != NULL) {
+                *aic_rt_clone_pair(old[i].src, old[i].len) = old[i];
+            }
+        }
+        aic_rt_sys_free(old);
+    }
+    AicRtClonePair pair = {src, len, dst};
+    *aic_rt_clone_pair(src, len) = pair;
+    aic_rt_clones.pairs_len += 1;
+}
+
+static int aic_rt_clone_defer(const AicRtCloneWork* work) {
+    if (aic_rt_clones.len == aic_rt_clones.cap) {
+        size_t next_cap = aic_rt_clones.cap == 0 ? 64 : aic_rt_clones.cap * 2;
+        AicRtCloneWork* grown = (AicRtCloneWork*)aic_rt_sys_realloc(
+            aic_rt_clones.items,
+            next_cap * sizeof(AicRtCloneWork)
+        );
+        if (grown == NULL) {
+            return 0;
+        }
+        aic_rt_clones.items = grown;
+        aic_rt_clones.cap = next_cap;
+    }
+    aic_rt_clones.items[aic_rt_clones.len++] = *work;
+    return 1;
+}
+
+static void aic_rt_clone_run(const AicRtCloneWork* work) {
+    for (size_t i = 0; i < work->count; ++i) {
+        work->clone(work->dst + i * work->size, work->src + i * work->size);
+    }
+}
+
+/* Fills `dst` with deep copies of the `count` values at `src`. */
+static void aic_rt_clone_values(const AicRtCloneWork* work) {
+    if (aic_rt_clones.depth >= AIC_RT_RELEASE_DEPTH && aic_rt_clone_defer(work)) {
+        return;
+    }
+    aic_rt_clones.depth += 1;
+    aic_rt_clone_run(work);
+    if (aic_rt_clones.depth == 1) {
+        while (aic_rt_clones.len > 0) {
+            AicRtCloneWork next = aic_rt_clones.items[--aic_rt_clones.len];
+            aic_rt_clone_run(&next);
+        }
+        aic_rt_sys_free(aic_rt_clones.items);
+        aic_rt_sys_free(aic_rt_clones.pairs);
+        memset(&aic_rt_clones, 0, sizeof(aic_rt_clones));
+        return;
+    }
+    aic_rt_clones.depth -= 1;
+}
+
+/* A deep copy of the block, with storage of its own for everything it holds. */
 void* aic_rt_box_clone(const void* ptr) {
     if (ptr == NULL) {
         return NULL;
     }
     const AicRtBoxOps* ops = aic_rt_block_checked(ptr, "clone")->meta.ops;
-    return ops == NULL || ops->clone == NULL ? NULL : ops->clone(ptr);
+    if (ops == NULL || ops->clone == NULL) {
+        return NULL;
+    }
+    int is_shared = aic_rt_block_of(ptr)->count > 1;
+    void* known = aic_rt_clone_find(ptr, 1, is_shared);
+    if (known != NULL) {
+        return known;
+    }
+    void* out = aic_rt_box_alloc(ops->size, ops);
+    aic_rt_clone_remember(ptr, 1, out, is_shared);
+    AicRtCloneWork work = {
+        (unsigned char*)out, (const unsigned char*)ptr, ops->clone, 1, (size_t)ops->size
+    };
+    aic_rt_clone_values(&work);
+    return out;
+}
+
+/*
+ * `==` on a type that contains itself. As for a release, only
+ * AIC_RT_RELEASE_DEPTH comparisons run inside each other. One beyond that goes
+ * into a list, and the outermost one runs it. Until then it counts as equal.
+ * The list keeps no references: the operands of the outermost comparison own
+ * all values in it.
+ */
+typedef int64_t (*AicRtEqFn)(const void* left, const void* right);
+
+/* The size of the largest value that a comparison goes through, a `Deque`. */
+#define AIC_RT_EQ_WORDS 6
+
+typedef struct {
+    AicRtEqFn run;
+    int64_t left[AIC_RT_EQ_WORDS];
+    int64_t right[AIC_RT_EQ_WORDS];
+} AicRtEqWork;
+
+static _Thread_local struct {
+    int64_t depth;
+    AicRtEqWork* items;
+    size_t len;
+    size_t cap;
+    size_t base; /* the comparison that runs now began with this `len` */
+} aic_rt_equals;
+
+/* Returns 0 when memory runs out. */
+static int aic_rt_eq_defer(AicRtEqFn run, const void* left, const void* right, int64_t size) {
+    if (size > (int64_t)sizeof(aic_rt_equals.items->left)) {
+        return 0;
+    }
+    if (aic_rt_equals.len == aic_rt_equals.cap) {
+        size_t next_cap = aic_rt_equals.cap == 0 ? 64 : aic_rt_equals.cap * 2;
+        AicRtEqWork* grown = (AicRtEqWork*)aic_rt_sys_realloc(
+            aic_rt_equals.items,
+            next_cap * sizeof(AicRtEqWork)
+        );
+        if (grown == NULL) {
+            return 0;
+        }
+        aic_rt_equals.items = grown;
+        aic_rt_equals.cap = next_cap;
+    }
+    AicRtEqWork* work = &aic_rt_equals.items[aic_rt_equals.len++];
+    work->run = run;
+    memcpy(work->left, left, (size_t)size);
+    memcpy(work->right, right, (size_t)size);
+    return 1;
+}
+
+/* Whether the values at `left` and `right` are equal, as far as this is known
+ * now. The result of the outermost call is final. */
+int64_t aic_rt_eq_step(AicRtEqFn run, const void* left, const void* right, int64_t size) {
+    if (aic_rt_equals.depth >= AIC_RT_RELEASE_DEPTH && aic_rt_eq_defer(run, left, right, size)) {
+        return 1;
+    }
+    aic_rt_equals.depth += 1;
+    int64_t is_equal = run(left, right);
+    if (aic_rt_equals.depth == 1) {
+        while (is_equal && aic_rt_equals.len > aic_rt_equals.base) {
+            AicRtEqWork next = aic_rt_equals.items[--aic_rt_equals.len];
+            is_equal = next.run(next.left, next.right);
+        }
+        aic_rt_equals.len = aic_rt_equals.base;
+        if (aic_rt_equals.base == 0 && aic_rt_equals.items != NULL) {
+            aic_rt_sys_free(aic_rt_equals.items);
+            aic_rt_equals.items = NULL;
+            aic_rt_equals.cap = 0;
+        }
+    }
+    aic_rt_equals.depth -= 1;
+    return is_equal;
+}
+
+/* A comparison starts whose result has to be final, perhaps in an `impl Eq`
+ * that another comparison calls. `saved` has two words. */
+void aic_rt_eq_suspend(int64_t* saved) {
+    saved[0] = aic_rt_equals.depth;
+    saved[1] = (int64_t)aic_rt_equals.base;
+    aic_rt_equals.depth = 0;
+    aic_rt_equals.base = aic_rt_equals.len;
+}
+
+void aic_rt_eq_resume(const int64_t* saved) {
+    aic_rt_equals.depth = saved[0];
+    aic_rt_equals.base = (size_t)saved[1];
 }
 
 /*
@@ -1861,7 +2221,7 @@ void* aic_rt_box_clone(const void* ptr) {
  * a program that makes no such copy never takes the lock.
  */
 typedef int64_t (*AicRtCloseFn)(int64_t handle);
-typedef void (*AicRtOwnedFn)(void);
+typedef AicRtReleaseFn AicRtOwnedFn;
 
 typedef struct AicRtSharedOwner {
     struct AicRtSharedOwner* next;
@@ -1942,10 +2302,17 @@ static int aic_rt_shared_owner_drop(int64_t key, AicRtOwnedFn fn) {
 
 /* The owner of a handle goes: closes the resource unless it has other owners.
  * The status of the close is lost, as nothing could handle it. */
-void aic_rt_handle_release(int64_t handle, AicRtCloseFn close_fn) {
-    if (!aic_rt_shared_owner_drop(handle, (AicRtOwnedFn)close_fn)) {
-        (void)close_fn(handle);
+static void aic_rt_release_handle_now(int64_t handle, AicRtReleaseFn close_fn) {
+    if (!aic_rt_shared_owner_drop(handle, close_fn)) {
+        (void)((AicRtCloseFn)close_fn)(handle);
     }
+}
+
+void aic_rt_handle_release(int64_t handle, AicRtCloseFn close_fn) {
+    AicRtReleaseWork work = {
+        AIC_RT_CLOSE_HANDLE, NULL, handle, (AicRtReleaseFn)close_fn, NULL, 0
+    };
+    aic_rt_release_perform(&work, 1);
 }
 
 /* The same for a handle type with a `drop` method. Returns 1 when the last
@@ -3109,11 +3476,11 @@ static void aic_rt_vec_set_empty(unsigned char** out_ptr, int64_t* out_len, int6
  * when the buffer is shared. Every other change writes in place when the
  * caller holds the only reference, and goes to a copy otherwise.
  *
- * An element can hold a Vec of its own type, for example a closure that
- * captures one. Appended in place to that same buffer, it would make the buffer
+ * An element can hold a Vec of its own type: a closure that captures one, or
+ * `struct State { past: Vec[State] }`. Appended in place to that same buffer, it would make the buffer
  * own itself, and nothing would free it. For such element types the generated
  * code marks a buffer (AIC_RT_VEC_HELD) before a heap block refers to it: a
- * closure environment, a `dyn` box or an element of a Vec. An append to a
+ * closure environment, a `dyn` box, a Box or an element of a Vec. An append to a
  * shared buffer with the mark goes to a copy. A buffer without it is only
  * referred to by locals, so no element can lead to it. The mark goes away when
  * a value with the only reference changes its length.
@@ -3230,8 +3597,8 @@ static void aic_rt_vec_drop_buffer(
     const AicRtElemOps* ops
 ) {
     if (base != NULL) {
-        AicRtPendingRelease item = {base, NULL, ops, elem_size};
-        aic_rt_block_drop_reference(item);
+        int ordered = ops != NULL && ops->ordered != 0;
+        aic_rt_block_drop_reference(base, NULL, ops, elem_size, ordered);
     }
 }
 
@@ -3446,6 +3813,7 @@ void aic_rt_vec_adopt(unsigned char* ptr, int64_t len) {
 void aic_rt_vec_clone(
     const unsigned char* ptr,
     int64_t len,
+    int64_t cap,
     int64_t elem_size,
     const AicRtElemOps* ops,
     unsigned char** out_ptr,
@@ -3458,14 +3826,23 @@ void aic_rt_vec_clone(
     }
     size_t count = (size_t)len;
     size_t elem_n = (size_t)elem_size;
-    unsigned char* out = aic_rt_vec_copy_buffer(ptr, count, count, elem_n, NULL);
+    int has_blocks = ops != NULL && ops->clone != NULL;
+    int is_shared = has_blocks && aic_rt_block_of(aic_rt_vec_base(ptr, cap, elem_n))->count > 1;
+    unsigned char* out = (unsigned char*)aic_rt_clone_find(ptr, len, is_shared);
+    if (out != NULL) {
+        *out_ptr = out;
+        *out_len = len;
+        *out_cap = len;
+        return;
+    }
+    out = aic_rt_vec_copy_buffer(ptr, count, count, elem_n, NULL);
     if (out == NULL) {
         return;
     }
-    if (ops != NULL && ops->clone != NULL) {
-        for (size_t i = 0; i < count; ++i) {
-            ops->clone(out + i * elem_n, ptr + i * elem_n);
-        }
+    if (has_blocks) {
+        aic_rt_clone_remember(ptr, len, out, is_shared);
+        AicRtCloneWork work = {out, ptr, ops->clone, count, elem_n};
+        aic_rt_clone_values(&work);
     }
     /* The copy can be a part of a block that is copied. */
     aic_rt_block_of(out)->meta.committed |= AIC_RT_VEC_HELD;

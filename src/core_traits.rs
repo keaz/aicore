@@ -126,7 +126,9 @@ pub fn built_in(core: CoreTrait, base: &str) -> Option<BuiltIn> {
         // could never be found again.
         "Float" | "Float32" | "Float64" => when(!matches!(core, Ord | Hash), BuiltIn::Yes),
         "()" | "Bytes" => when(core != Display, BuiltIn::Yes),
-        "Option" | "Result" | "Tuple" | "Vec" | "Deque" => when(core != Display, BuiltIn::ByParts),
+        "Option" | "Result" | "Tuple" | "Vec" | "Deque" | "Box" => {
+            when(core != Display, BuiltIn::ByParts)
+        }
         "Map" | "Set" => when(matches!(core, Eq | Debug), BuiltIn::ByParts),
         // Two of these can stand for one value and have different text.
         "JsonValue" | "BigInt" | "BigUInt" | "Decimal" => BuiltIn::No,
@@ -170,5 +172,7 @@ mod tests {
         }
         assert_eq!(built_in(CoreTrait::Eq, "Map"), Some(BuiltIn::ByParts));
         assert_eq!(built_in(CoreTrait::Clone, "Map"), Some(BuiltIn::No));
+        assert_eq!(built_in(CoreTrait::Eq, "Box"), Some(BuiltIn::ByParts));
+        assert_eq!(built_in(CoreTrait::Display, "Box"), Some(BuiltIn::No));
     }
 }

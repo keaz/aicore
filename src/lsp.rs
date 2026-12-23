@@ -1873,7 +1873,9 @@ fn collect_expr_semantic_tokens(
         }
         ast::ExprKind::FieldAccess { base, field } => {
             collect_expr_semantic_tokens(tokens, source, base, effectful_functions);
-            push_named_semantic_token(tokens, source, field, expr.span, TOKEN_PROPERTY, 0);
+            if field != ast::DEREF_FIELD {
+                push_named_semantic_token(tokens, source, field, expr.span, TOKEN_PROPERTY, 0);
+            }
         }
         ast::ExprKind::Var(name) => {
             push_named_semantic_token(tokens, source, name, expr.span, TOKEN_VARIABLE, 0);

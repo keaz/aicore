@@ -17,7 +17,7 @@ let_stmt       = "let" "mut"? ident (":" type)? "=" expr ";"
                | "let" "mut"? pattern "=" expr "else" block ";" ;
 let_pattern    = tuple_pattern | struct_pattern ;   (* irrefutable: bindings and `_` inside tuples and structs *)
 assign_stmt    = place assign_op expr ";" ;
-place          = ident place_step* ;
+place          = "*" place | (ident | "(" place ")") place_step* ;   (* `*`: the value in a `Box` *)
 place_step     = "." (ident | int_lit) | "[" expr "]" ;
 assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "%="
                | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" ;
@@ -49,7 +49,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - target must already exist in scope (`E1208`)
   - target must be mutable (`E1266`)
   - assigned value type must match the target binding type (`E1269`)
-- Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), or any mix (`items[i].qty = 4`):
+- Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), the value in a `Box` (`*b = x`, `(*b).x = 1`), or any mix (`items[i].qty = 4`):
   - the root binding must be `let mut`, or `self` in a `&mut self` method (`E1266` otherwise)
   - each step must exist on the value's type: fields on structs, numeric elements on tuples, `Int` indexes on `Vec` (`E1228`, `E1297`)
   - the assigned value must match the place's type (`E1269`)
@@ -57,7 +57,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - writes through `Ref`/`RefMut` values are rejected (`E1298`)
   - an index is any expression, also a block, `if` or `match`: `v[{ let last = v.len() - 1; last }] = x;`
   - order: index expressions left to right, then the right-hand side, then the store
-  - a `Vec` element write copies the buffer first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
+  - a write to a `Vec` element or into a `Box` copies the shared storage first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
   - after the store, every struct on the path that declares an `invariant` is checked again; a violation panics with `contract_violation{kind:invariant,owner:<Struct>}`
 - Compound assignment (`place op= expr` for `+ - * / % & | ^ << >> >>>`) works on every place above, including `Vec` elements (`v[i] += 1`, `items[i].qty -= n`):
   - it stores `place op expr`, typed like the binary expression (`E1230` and related codes for unsupported operand types); the result must have the place's type (`E1269`)

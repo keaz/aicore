@@ -83,7 +83,7 @@
        +  -                         addition
        *  /  %                      multiplication
        as                           cast
-       -  !  ~  &  &mut  await      prefix
+       -  !  ~  *  &  &mut  await   prefix
        call  .field  [index]  ?     postfix
 *)
 
@@ -239,7 +239,9 @@ let_else_lead      = tuple_pattern
                    | path_pattern "(" pattern_list? ")"
                    | ident ( "::" ident )+ ;
 
-assign_stmt        = ident place_projection* assign_op expr ";" ;
+assign_stmt        = assign_place assign_op expr ";" ;
+assign_place       = "*" assign_place                       (* the value in a `Box` *)
+                   | ( ident | "(" "*" assign_place ")" ) place_projection* ;
 place_projection   = "." field_name | "[" expr_nb "]" ;
 assign_op          = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
                    | "<<=" | ">>=" | ">>>=" ;
@@ -258,7 +260,7 @@ binary_expr        = operand ( binary_op operand )* ;
 binary_op          = "||" | "&&" | "|" | "^" | "&" | "==" | "!=" | "<" | "<=" | ">" | ">="
                    | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 operand            = prefix_op* postfix_expr ( "as" type )* ;
-prefix_op          = "-" | "!" | "~" | "&" | "&" "mut" | "await" ;
+prefix_op          = "-" | "!" | "~" | "*" | "&" | "&" "mut" | "await" ;
 postfix_expr       = primary_expr postfix_op* ;
 postfix_op         = call_suffix | "." field_name | "[" index "]" | "?" ;
 (* `f::[Int](x)` passes explicit type arguments. Named arguments

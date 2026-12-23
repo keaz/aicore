@@ -1,0 +1,62 @@
+import std.box;
+// A linked list through `Box` (ADR 0002). `List` contains itself, so the rest
+// of the list has to be behind a pointer: `Cons(Int, List)` is error E1294.
+
+import std.io;
+
+enum List {
+    Nil,
+    Cons(Int, Box[List]),
+}
+
+fn count_down(n: Int) -> List {
+    let mut list = Nil();
+    let mut value = 1;
+    while value <= n {
+        // `new_box` takes the old list: nothing is copied.
+        list = Cons(value, box.new_box(list));
+        value = value + 1;
+    };
+    list
+}
+
+// Only reads the list, so it borrows it and counts no references. The call in
+// the last arm is in tail position, so a long list needs no deep stack.
+fn sum(list: List, total: Int) -> Int {
+    match list {
+        Nil => total,
+        Cons(value, rest) => sum(*rest, total + value),
+    }
+}
+
+// A pattern looks through a box: this one matches the first two cells.
+fn first_two(list: List) -> Int {
+    match list {
+        Cons(first, Cons(second, _)) => first * 10 + second,
+        Cons(only, Nil) => only,
+        Nil => 0,
+    }
+}
+
+fn reverse(list: List) -> List {
+    let mut rest = list;
+    let mut done = Nil();
+    while let Cons(value, tail) = rest {
+        done = Cons(value, box.new_box(done));
+        rest = *tail;
+    };
+    done
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let short = count_down(4);
+    println_int(first_two(short));
+    println_int(first_two(reverse(short)));
+
+    // The cells go one after the other when the list ends, not in a million
+    // calls inside each other.
+    let long = count_down(1000000);
+    println_int(sum(long, 0));
+    print_int(sum(short, 0));
+    0
+}

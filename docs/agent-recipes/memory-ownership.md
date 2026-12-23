@@ -15,7 +15,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 | Kind | Types | A second use |
 |---|---|---|
 | plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them, ids such as `Sender`, `Receiver`, `Mutex`, tasks, sockets | always allowed |
-| data | `String`, `Bytes`, `Vec`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
+| data | `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
 | unique | `Map`, `Set`, `FileHandle`, `TcpReader`, `TlsStream`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
 
 One unique field makes the whole struct unique.
@@ -178,6 +178,65 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
+## Lists And Trees With `Box`
+
+A type that contains itself needs a `Box` (or a `Vec`) at that place. The error `E1294` shows the field to change.
+
+```aic
+import std.box;
+import std.io;
+import std.vec;
+
+enum List { Nil, Cons(Int, Box[List]) }
+enum Tree { Leaf, Node(Box[Tree], Int, Box[Tree]) }
+
+// Reads the list: a borrow, no counts. The call is in tail position.
+fn sum(list: List, total: Int) -> Int {
+    match list {
+        Nil => total,
+        Cons(value, rest) => sum(*rest, total + value),
+    }
+}
+
+// Takes the tree. `left` or `right` moves into the new node.
+fn insert(tree: Tree, key: Int) -> Tree {
+    match tree {
+        Leaf => Node(box.new_box(Leaf()), key, box.new_box(Leaf())),
+        Node(left, found, right) => if key < found {
+            Node(box.new_box(insert(*left, key)), found, right)
+        } else {
+            Node(left, found, box.new_box(insert(*right, key)))
+        },
+    }
+}
+
+fn smallest(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(Leaf, key, _) => key,             // looks through the box
+        Node(left, _, _) => smallest(*left),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut list = Nil();
+    let mut tree = Leaf();
+    for n in [5, 3, 8] {
+        list = Cons(n, box.new_box(list));
+        tree = insert(tree, n);
+    };
+    print_int(sum(list, 0) + smallest(tree));  // 19
+    0
+}
+```
+
+- Make a box with `box.new_box(value)`. `Box::new(..)` and `Box { .. }` do not exist.
+- `*b` reads or moves the contents. Write `(*b).field`, not `b.field`.
+- In a pattern, write the pattern of the contents. `Cons(value, rest)` gives `rest` the type `Box[List]`.
+- An empty variant is a call in an expression (`Nil()`) and a plain name in a pattern (`Nil`).
+- Any number of children: `struct Folder { name: String, folders: Vec[Folder] }` needs no `Box`.
+- No `Rc`, no `Option::take`, no `mem::replace`: use a part by name, and the compiler moves it when nothing reads it later.
+
 ## Rust Habits That Are Not Needed
 
 | Rust | AICore |
@@ -246,4 +305,4 @@ fn append(lines: Vec[String], line: String) -> Int {
 fn main() -> Int { append([], "a") }
 ```
 
-Examples to run: [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).
+Examples to run: [`box_list.aic`](../../examples/core/box_list.aic), [`box_tree.aic`](../../examples/core/box_tree.aic), [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic), [`no_share.aic`](../../examples/core/no_share.aic), [`borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic), [`handle_ownership.aic`](../../examples/core/handle_ownership.aic), [`drop_single_owner.aic`](../../examples/core/drop_single_owner.aic). Values out of a vector: [`take_from_vec.aic`](../../examples/core/take_from_vec.aic). Errors: [`explicit_drop_invalid.aic`](../../examples/core/explicit_drop_invalid.aic), [`moved_by_call_invalid.aic`](../../examples/core/moved_by_call_invalid.aic), [`no_share_invalid.aic`](../../examples/core/no_share_invalid.aic).

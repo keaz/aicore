@@ -1,0 +1,85 @@
+import std.box;
+// A binary search tree through `Box`, and a tree with any number of children
+// through `Vec`, which keeps its elements behind a pointer already.
+
+import std.io;
+import std.string;
+import std.vec;
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], String, Box[Tree]),
+}
+
+struct Folder {
+    name: String,
+    folders: Vec[Folder],
+}
+
+fn leaf() -> Box[Tree] {
+    box.new_box(Leaf())
+}
+
+// Takes the tree. The side that does not change moves into the new node.
+fn insert(tree: Tree, key: String) -> Tree {
+    match tree {
+        Leaf => Node(leaf(), key, leaf()),
+        Node(left, found, right) => if key < found {
+            Node(box.new_box(insert(*left, key)), found, right)
+        } else {
+            Node(left, found, box.new_box(insert(*right, key)))
+        },
+    }
+}
+
+// Borrows the tree.
+fn show(tree: Tree) -> String {
+    match tree {
+        Leaf => "",
+        Node(left, key, right) => f"{show(*left)}{key} {show(*right)}",
+    }
+}
+
+fn depth(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(left, _, right) => {
+            let a = depth(*left);
+            let b = depth(*right);
+            1 + if a > b {
+                a
+            } else {
+                b
+            }
+        },
+    }
+}
+
+fn count(folder: Folder) -> Int {
+    let mut all = 1;
+    for inner in folder.folders {
+        all = all + count(inner);
+    };
+    all
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut tree = Leaf();
+    for key in ["m", "c", "x", "a", "d", "z"] {
+        tree = insert(tree, key);
+    };
+    // A second owner of the same cells. The insert copies only the path to the
+    // new key, and `before` keeps the old tree.
+    let before = tree;
+    tree = insert(tree, "b");
+    println_str(string.trim(show(before)));
+    println_str(string.trim(show(tree)));
+    println_int(depth(tree));
+
+    let core = Folder {name: "core", folders: []};
+    let docs = Folder {name: "docs", folders: []};
+    let src = Folder {name: "src", folders: [core]};
+    let root = Folder {name: "root", folders: [src, docs]};
+    print_int(count(root));
+    0
+}

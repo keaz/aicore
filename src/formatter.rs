@@ -745,7 +745,7 @@ fn render_destructure_node(
     }
 }
 
-fn format_type_repr(repr: &str) -> String {
+pub(crate) fn format_type_repr(repr: &str) -> String {
     let repr = repr.trim();
     if repr == HOLE_TYPE_REPR {
         return "_".to_string();
@@ -1739,6 +1739,43 @@ impl<'a> Printer<'a> {
         self.out.push('}');
     }
 
+    /// The place an assignment writes. `*` stands before the place of the box,
+    /// which needs parens when a field or an index follows: `(*b).next`.
+    fn place(&mut self, target: &str, path: &[ir::PlaceProjection], indent: usize) {
+        let Some((last, base)) = path.split_last() else {
+            self.out.push_str(target);
+            return;
+        };
+        let is_deref = |step: &ir::PlaceProjection| matches!(step, ir::PlaceProjection::Field { name, .. } if name == ast::DEREF_FIELD);
+        if is_deref(last) {
+            self.out.push('*');
+            self.place(target, base, indent);
+            return;
+        }
+        let parens = base.last().is_some_and(is_deref);
+        if parens {
+            self.out.push('(');
+        }
+        self.place(target, base, indent);
+        if parens {
+            self.out.push(')');
+        }
+        match last {
+            ir::PlaceProjection::Field { name, .. } => {
+                self.out.push('.');
+                self.out.push_str(name);
+            }
+            ir::PlaceProjection::Index { binding, .. } => {
+                self.out.push('[');
+                match self.place_indexes.get(binding).cloned() {
+                    Some(index) => self.expr(&index, 0, indent),
+                    None => self.out.push_str(binding),
+                }
+                self.out.push(']');
+            }
+        }
+    }
+
     fn stmt(&mut self, stmt: &ir::Stmt, indent: usize) {
         match stmt {
             ir::Stmt::Let {
@@ -1768,23 +1805,7 @@ impl<'a> Printer<'a> {
                 expr,
                 ..
             } => {
-                self.out.push_str(target);
-                for projection in path {
-                    match projection {
-                        ir::PlaceProjection::Field { name, .. } => {
-                            self.out.push('.');
-                            self.out.push_str(name);
-                        }
-                        ir::PlaceProjection::Index { binding, .. } => {
-                            self.out.push('[');
-                            match self.place_indexes.get(binding).cloned() {
-                                Some(index) => self.expr(&index, 0, indent),
-                                None => self.out.push_str(binding),
-                            }
-                            self.out.push(']');
-                        }
-                    }
-                }
+                self.place(target, path, indent);
                 match op {
                     Some(op) => {
                         self.out.push(' ');
@@ -2365,6 +2386,10 @@ impl<'a> Printer<'a> {
                     }
                     self.out.push('}');
                 }
+            }
+            ir::ExprKind::FieldAccess { base, field } if field == ast::DEREF_FIELD => {
+                self.out.push('*');
+                self.expr(base, PREFIX_OPERAND_PREC, indent);
             }
             ir::ExprKind::FieldAccess { base, field } => {
                 self.expr(base, POSTFIX_OPERAND_PREC, indent);
@@ -3481,6 +3506,7 @@ fn starts_with_prefix_operator(expr: &ir::Expr) -> bool {
             true
         }
         ir::ExprKind::Float(v, ..) => v.is_sign_negative(),
+        ir::ExprKind::FieldAccess { field, .. } => field == ast::DEREF_FIELD,
         _ => false,
     }
 }
@@ -4075,6 +4101,26 @@ fn f(x: Int, y: Int) -> Int {
         assert_eq!(
             fmt(src),
             "// crlf\nfn main() -> Int {\n    // inner\n    0 // tail\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_star_before_a_box_keeps_its_parens() {
+        let src = r#"fn f(b: Box[Node]) -> Int {
+    let mut c = b;
+    *c = Node {v: -*b.v, next: *(*b).next};
+    (*c).v += 2 * *b.v;
+    (**c.next).kids[0] = 1;
+    if (*c).v > 0 {
+        *c = *b;
+    };
+    -(*c).v
+}
+"#;
+        assert_eq!(fmt(src), src);
+        assert_eq!(
+            fmt("fn f() -> Int { (*(b)) + (*(b.x)) * (*((*b).y)) }"),
+            "fn f() -> Int {\n    *b + *b.x * *(*b).y\n}\n"
         );
     }
 

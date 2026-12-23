@@ -1028,6 +1028,7 @@ fn apply_struct_variants(
                     rewrite_pattern(&mut field.pattern, patterns);
                 }
             }
+            ir::PatternKind::Binding { pattern, .. } => rewrite_pattern(pattern, patterns),
             _ => {}
         }
     }

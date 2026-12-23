@@ -762,7 +762,7 @@ impl<'a> Generator<'a> {
         helper_name: &str,
         fn_layout: &FnLayoutType,
     ) {
-        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.clone()));
+        let fn_pair_ty = llvm_type(&LType::Fn(fn_layout.repr.clone()));
         let ret_ty = llvm_type(&fn_layout.ret);
         let fn_sig_ty = format!("{} (i8*)*", ret_ty);
         let mut lines = vec![
@@ -820,7 +820,7 @@ impl<'a> Generator<'a> {
         }
 
         let fn_value = self.gen_expr(&args[0], fctx)?;
-        let LType::Fn(fn_layout) = fn_value.ty.clone() else {
+        let LType::Fn(repr) = &fn_value.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
                 "spawn_fn expects Fn() -> T",
@@ -829,6 +829,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        let fn_layout = self.fn_layout(repr, span)?;
         if !fn_layout.params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -888,7 +889,7 @@ impl<'a> Generator<'a> {
         let (name_ptr, name_len, name_cap) = self.string_parts(&thread_name, args[0].span, fctx)?;
 
         let fn_value = self.gen_expr(&args[1], fctx)?;
-        let LType::Fn(fn_layout) = fn_value.ty.clone() else {
+        let LType::Fn(repr) = &fn_value.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
                 "spawn_named expects (String, Fn() -> T)",
@@ -897,6 +898,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        let fn_layout = self.fn_layout(repr, span)?;
         if !fn_layout.params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -991,7 +993,7 @@ impl<'a> Generator<'a> {
         )?;
 
         let fn_value = self.gen_expr(&args[1], fctx)?;
-        let LType::Fn(fn_layout) = fn_value.ty.clone() else {
+        let LType::Fn(repr) = &fn_value.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
                 "scope_spawn expects (Scope, Fn() -> T)",
@@ -1000,6 +1002,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        let fn_layout = self.fn_layout(repr, span)?;
         if !fn_layout.params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -3831,7 +3834,7 @@ impl<'a> Generator<'a> {
         }
 
         let init_fn = self.gen_expr(&args[0], fctx)?;
-        let LType::Fn(fn_layout) = init_fn.ty.clone() else {
+        let LType::Fn(repr) = &init_fn.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
                 "aic_conc_tl_new_intrinsic expects Fn() -> T",
@@ -3840,6 +3843,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
+        let fn_layout = self.fn_layout(repr, span)?;
         if !fn_layout.params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

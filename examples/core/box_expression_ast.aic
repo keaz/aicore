@@ -1,0 +1,118 @@
+import std.box;
+// A small expression language: a tree that is built, simplified with nested
+// patterns through `Box`, evaluated, compared, and written as JSON.
+
+import std.io;
+import std.json;
+import std.string;
+import std.traits;
+
+enum Expr {
+    Num(Int),
+    Var(String),
+    Neg(Box[Expr]),
+    Add(Box[Expr], Box[Expr]),
+    Mul(Box[Expr], Box[Expr]),
+}
+
+fn add(a: Expr, b: Expr) -> Expr {
+    Add(box.new_box(a), box.new_box(b))
+}
+
+fn mul(a: Expr, b: Expr) -> Expr {
+    Mul(box.new_box(a), box.new_box(b))
+}
+
+// `simplify` takes the expression, and an operand that stays moves into the
+// result. Patterns and guards look through the boxes.
+fn simplify(expr: Expr) -> Expr {
+    match expr {
+        Add(a, b) => match (simplify(*a), simplify(*b)) {
+            (Num(0), rest) | (rest, Num(0)) => rest,
+            (Num(x), Num(y)) => Num(x + y),
+            (x, y) => add(x, y),
+        },
+        Mul(a, b) => match (simplify(*a), simplify(*b)) {
+            (Num(1), rest) | (rest, Num(1)) => rest,
+            (Num(x), _) | (_, Num(x)) if x == 0 => Num(0),
+            (Num(x), Num(y)) => Num(x * y),
+            (x, y) => mul(x, y),
+        },
+        Neg(Neg(inner)) => simplify(*inner),
+        Neg(inner) => Neg(box.new_box(simplify(*inner))),
+        other => other,
+    }
+}
+
+fn show(expr: Expr) -> String {
+    match expr {
+        Num(value) => f"{value}",
+        Var(name) => name,
+        Neg(inner) => f"-{show(*inner)}",
+        Add(a, b) => f"({show(*a)} + {show(*b)})",
+        Mul(a, b) => f"{show(*a)} * {show(*b)}",
+    }
+}
+
+fn eval(expr: Expr, x: Int) -> Int {
+    match expr {
+        Num(value) => value,
+        Var(_) => x,
+        Neg(inner) => 0 - eval(*inner, x),
+        Add(a, b) => eval(*a, x) + eval(*b, x),
+        Mul(a, b) => eval(*a, x) * eval(*b, x),
+    }
+}
+
+// `==` compares two trees without an `impl`. The other traits need one, which
+// calls the same method for the parts.
+impl Hash[Expr] {
+    fn hash(self: Expr) -> UInt64 {
+        match self {
+            Num(value) => (0, value).hash(),
+            Var(name) => (1, name).hash(),
+            Neg(inner) => (2, inner).hash(),
+            Add(a, b) => (3, a, b).hash(),
+            Mul(a, b) => (4, a, b).hash(),
+        }
+    }
+}
+
+impl Debug[Expr] {
+    fn debug(self: Expr) -> String {
+        match self {
+            Num(value) => f"Num({value})",
+            Var(name) => f"Var({name.debug()})",
+            Neg(inner) => f"Neg({inner.debug()})",
+            Add(a, b) => f"Add({a.debug()}, {b.debug()})",
+            Mul(a, b) => f"Mul({a.debug()}, {b.debug()})",
+        }
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // (x * 1 + 0) * (2 + 3) + -(-x)
+    let left = mul(add(mul(Var("x"), Num(1)), Num(0)), add(Num(2), Num(3)));
+    let right = Neg(box.new_box(Neg(box.new_box(Var("x")))));
+    let expr = add(left, right);
+    println_str(show(expr));
+
+    let short = simplify(expr);
+    println_str(show(short));
+    println_int(eval(expr, 7) - eval(short, 7));
+
+    let again = add(mul(Var("x"), Num(5)), Var("x"));
+    println_str(short.debug());
+    println_str(f"{short == again} {short == expr} {short.hash() == again.hash()}");
+
+    // A box is its contents in JSON.
+    match json.encode(short) {
+        Ok(value) => match json.stringify(value) {
+            Ok(text) => println_str(text),
+            Err(_) => println_str("no text"),
+        },
+        Err(_) => println_str("no JSON"),
+    };
+    print_int(eval(short, 7));
+    0
+}

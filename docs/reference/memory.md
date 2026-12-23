@@ -10,7 +10,7 @@ The memory model is **hybrid reference counting** ([ADR 0001: Memory model](../a
 
 There are two kinds of cleanup.
 
-**Shared values** hold heap storage: `String`, `Bytes`, `Vec`, closures, `dyn` values, and every struct, enum, tuple, `Option` and `Result` that contains one of them. Each heap block counts the values that refer to it, and is freed with the last one. This also covers values that sit inside other values, so a `Vec[Entry]` frees the strings of its entries. A copy goes away:
+**Shared values** hold heap storage: `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and every struct, enum, tuple, `Option` and `Result` that contains one of them. Each heap block counts the values that refer to it, and is freed with the last one. This also covers values that sit inside other values, so a `Vec[Entry]` frees the strings of its entries. A copy goes away:
 
 - at the end of the scope of the local that holds it, on every way out of the scope (end of block, `return`, `break`, `continue`, and the early return of `?`)
 - when an assignment replaces it: `name = f"{i}";` and `p.name = "x";` free the old value after the new one is computed
@@ -145,7 +145,7 @@ To use a value in two places, pass it to functions that only read it, or read wh
 
 ## Ownership of data
 
-*Data* is every value that lives in heap blocks and has no handle and no `drop` method in any part: `String`, `Bytes`, `Vec`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
+*Data* is every value that lives in heap blocks and has no handle and no `drop` method in any part: `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
 
 - **Borrow.** A function borrows a parameter that its body only reads. The caller stays the owner, and the call costs nothing for the value: no count changes. A local name for a part of a value (`let n = user.name;`, a pattern binding, the item of a `for` loop) and a closure that does not leave its scope borrow too, as long as the value they come from stays the same.
 - **Take.** A function takes a parameter that its body keeps on some path: returns, stores, captures in a closure that leaves the scope, or passes to a function that takes it. The last use of a value hands it over, without a second owner.
@@ -256,7 +256,7 @@ fn value_semantics() -> Bool {
 - Copying a `Vec` (binding it to another name, passing it to a function, storing it in a struct) is O(1): copies share the underlying buffer and add a reference to it, and the runtime never writes buffer slots another value can read.
 - Cost model:
   - `push` and `append` on the most recent value of a buffer are amortized O(1) per element. The runtime tracks, per buffer, the largest length any value has claimed (its frontier); a value whose length equals the frontier writes the free slots after it in place. Appending to an older value copies the elements into a new buffer first.
-  - There is one exception, which keeps a value from holding itself. A vector of closures or `dyn` values, or of values that contain them, is copied when another value shares it and a closure, a `dyn` value or an element of a vector holds it. In `let before = fs; fs = vec.push(fs, || -> Int { before.len });` each closure therefore keeps a vector of its own, and n such pushes cost O(n²) time and memory.
+  - There is one exception, which keeps a value from holding itself. A vector whose elements can hold a vector of the same type is copied when another value shares it and a closure, a `dyn` value, a box or an element of a vector holds it. Such elements are closures, `dyn` values, recursive types such as `struct State { past: Vec[State] }`, and types that contain them. In `let before = fs; fs = vec.push(fs, || -> Int { before.len });` each closure therefore keeps a vector of its own, and n such pushes cost O(n²) time and memory. `s.past = vec.push(s.past, s);` does the same.
   - `pop`, removing the last element, and removing the first element (`remove_at(v, 0)`, `take_at(v, 0)`) are O(1) views of the same buffer. `swap_remove` is O(1) for every index when no other value shares the vector.
   - `v[i] = x`, `v[i].f = x` and `v[i] += x` change the element in place, O(1), when no other value shares the buffer, and copy the vector first otherwise.
   - `set`, `insert` (except at the end), and `remove_at` and `take_at` in the middle change the buffer in place when the argument is the last use of a vector that no other value shares, as in `v = vec.set(v, i, x);`: `set` is then O(1). Otherwise they copy the vector first, O(n), because the caller's vector stays as it was. `reverse` always copies.
@@ -293,6 +293,17 @@ fn close_second(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
 
 [`examples/core/take_from_vec.aic`](../../examples/core/take_from_vec.aic) shows both functions.
 
+## `Box`
+
+A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with a count and the value. It follows the rules of `T`: it is data when `T` is, and it has one owner when `T` has.
+
+- `*b` and a pattern that looks through a box borrow the contents. No count changes, so a function that only reads a tree does no counting at all.
+- A part that is kept, as in `Node(left, key, right) => Node(left, key, new_right)`, moves out of the box when the box ends there and nobody shares it. It gets a second owner otherwise.
+- A change through `*b` is made in place when the box has one owner. Otherwise the cell is copied first. That copies one cell: its parts get a second owner.
+- `insert` on a search tree with a second owner therefore copies the cells on the way to the new key, and the two trees share all others.
+- The release of a value goes through its cells one after the other. It needs the same small amount of stack for a list with a million cells as for a short one. So does the deep copy of a value that crosses to another thread, and a cell that the value holds twice stays one cell in the copy.
+- Your own recursive functions do need stack for each level. A call in [tail position](#tail-calls) does not, and neither does a loop: `while let Cons(value, rest) = list { ...; list = *rest; }`.
+
 ## Semantics and Rules
 
 - Bindings are immutable by default.
@@ -318,6 +329,8 @@ fn close_second(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
 - Scope-exit cleanup:
   - locals are cleaned up in reverse lexical order at every scope exit, including early exits (`return`, `break`, `continue`, and the error return of `?`)
   - the fields of a struct, the elements of a tuple and the elements of a `Vec` are cleaned up in order, first to last, after the value's own `drop` method ran
+  - the value in a `Box` is cleaned up in the place of the box, before the next field. The order is the same for a list with three cells and for one with a million
+  - what the body of a `drop` method releases is gone before the body goes on
   - a handle that moved is closed by its new owner and not in the scope it leaves; one that moved on some paths only is closed on the others
 - Language-level `Drop` methods:
   - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`

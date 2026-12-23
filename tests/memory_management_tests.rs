@@ -2204,3 +2204,1082 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     // Two buffers that double five times more.
     assert!(many <= few + 20, "{few} and {many} allocations");
 }
+
+#[test]
+fn a_box_owns_one_value_wherever_it_is() {
+    // #473: fields, closures, vectors, results, async functions, patterns.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Tag {
+    id: Int,
+}
+
+impl Drop[Tag] {
+    fn drop(self: Tag) -> () effects { io } capabilities { io } {
+        io.println_str(f"drop {self.id}");
+    }
+}
+
+enum List {
+    Nil,
+    Cons(String, Box[List]),
+}
+
+struct Op {
+    run: Fn(Op) -> Int,
+    left: Int,
+}
+
+enum Lazy {
+    Done(Int),
+    Step(Fn() -> Box[Lazy]),
+}
+
+struct Owner {
+    tag: Tag,
+    next: Option[Box[Owner]],
+    call: Fn(Int) -> Int,
+}
+
+fn list(n: Int) -> List {
+    let mut l = Nil();
+    let mut i = 0;
+    while i < n {
+        l = Cons(f"s{i}", box.new_box(l));
+        i = i + 1;
+    };
+    l
+}
+
+fn show(l: List) -> String {
+    match l {
+        Nil => "",
+        Cons(s, rest) => f"{s},{show(*rest)}",
+    }
+}
+
+fn run(l: Lazy, acc: Int) -> Int {
+    match l {
+        Done(n) => acc + n,
+        Step(f) => {
+            run(*f(), acc + 1)
+        },
+    }
+}
+
+fn lazy(n: Int) -> Lazy {
+    if n == 0 {
+        Done(100)
+    } else {
+        Step(|| -> Box[Lazy] {
+            box.new_box(lazy(n - 1))
+        })
+    }
+}
+
+fn make(n: Int) -> Box[Fn(Int) -> Int] {
+    box.new_box(|x: Int| -> Int {
+        x + n
+    })
+}
+
+fn parse(s: String) -> Result[Box[Int], String] {
+    if string.len(s) > 0 {
+        Ok(box.new_box(string.len(s)))
+    } else {
+        Err("empty")
+    }
+}
+
+fn both(a: String, b: String) -> Result[Int, String] {
+    let x = parse(a)?;
+    let y = *parse(b)?;
+    Ok(*x * 10 + y)
+}
+
+async fn later(l: List) -> List {
+    Cons("later", box.new_box(l))
+}
+
+fn pick(a: Box[List], b: Box[List], left: Bool) -> Box[List] {
+    if left {
+        a
+    } else {
+        b
+    }
+}
+
+fn two(l: List) -> String {
+    match l {
+        Cons(a, Cons(b, _)) if string.len(a) == string.len(b) => f"same {a} {b}",
+        Cons(a, Cons(b, rest)) if string.len(b) > 9 => show(*rest),
+        Cons(a, Nil) | Cons(_, Cons(a, _)) => f"one {a}",
+        Nil => "none",
+    }
+}
+
+async fn start() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let l = list(3);
+    let f = |x: String| -> String {
+        f"{x}{show(l)}"
+    };
+    io.println_str(f("closure "));
+    io.println_str(show(l));
+    let op = Op {run: |o: Op| -> Int {
+        o.left * 2
+    }, left: 21};
+    io.println_int(op.run(op));
+    io.println_int(run(lazy(1000), 0));
+    let g = make(5);
+    io.println_int((*g)(1) + (*make(7))(1));
+    match both("abc", "de") {
+        Ok(n) => io.println_int(n),
+        Err(e) => io.println_str(e),
+    };
+    match both("abc", "") {
+        Ok(n) => io.println_int(n),
+        Err(e) => io.println_str(e),
+    };
+    let a = await later(l);
+    io.println_str(show(a));
+    io.println_str(show(*pick(box.new_box(l), box.new_box(a), false)));
+    io.println_str(two(l));
+    io.println_str(two(list(1)));
+    io.println_str(two(list(12)));
+    let mut at = list(5);
+    let mut seen = 0;
+    while let Cons(s, rest) = at {
+        seen = seen + string.len(s);
+        at = *rest;
+    };
+    io.println_int(seen);
+    let t = Tag {id: 9};
+    let o = Owner {tag: Tag {id: 1}, next: Some(box.new_box(Owner {tag: Tag {id: 2}, next: None, call: |x: Int| -> Int {
+        x
+    }})), call: |x: Int| -> Int {
+        x + 1
+    }};
+    io.println_int(o.call(3));
+    let cap = || -> Int {
+        t.id
+    };
+    io.println_int(cap());
+    let mut boxes = vec.vec_of(box.new_box(1));
+    boxes = vec.push(boxes, box.new_box(2));
+    let copy = boxes;
+    let mut sum = 0;
+    for b in boxes {
+        sum = sum + *b;
+    };
+    io.println_int(sum + vec.vec_len(copy));
+    let nested = (box.new_box((1, "x")), 2);
+    let (p, q) = nested;
+    let (r, s) = *p;
+    io.println_str(f"{r}{s}{q}");
+    let Cons(h, _) = list(2) else {
+        return 1;
+    };
+    io.println_str(h);
+    io.println_str("end");
+    0
+}
+
+async fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    await start()
+}
+"#,
+        &[
+            "closure s2,s1,s0,",
+            "s2,s1,s0,",
+            "42",
+            "1100",
+            "14",
+            "32",
+            "empty",
+            "later,s2,s1,s0,",
+            "later,s2,s1,s0,",
+            "same s2 s1",
+            "one s0",
+            "same s11 s10",
+            "10",
+            "4",
+            "9",
+            "5",
+            "1x2",
+            "s1",
+            "end",
+            "drop 9",
+            "drop 1",
+            "drop 2",
+        ],
+    );
+}
+
+#[test]
+fn expressions_and_trees_through_boxes() {
+    // An old owner of a tree keeps it when `insert` or `simplify` changes it.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.string;
+import std.vec;
+
+enum Expr {
+    Num(Int),
+    Var(String),
+    Add(Box[Expr], Box[Expr]),
+    Mul(Box[Expr], Box[Expr]),
+    Neg(Box[Expr]),
+}
+
+fn num(n: Int) -> Box[Expr] {
+    box.new_box(Num(n))
+}
+
+fn eval(e: Expr, x: Int) -> Int {
+    match e {
+        Num(n) => n,
+        Var(_) => x,
+        Add(a, b) => eval(*a, x) + eval(*b, x),
+        Mul(a, b) => eval(*a, x) * eval(*b, x),
+        Neg(a) => 0 - eval(*a, x),
+    }
+}
+
+fn simplify(e: Expr) -> Expr {
+    match e {
+        Add(Num(0), b) => simplify(*b),
+        Add(a, Num(0)) => simplify(*a),
+        Mul(Num(1), b) => simplify(*b),
+        Mul(a, Num(1)) => simplify(*a),
+        Mul(Num(0), _) | Mul(_, Num(0)) => Num(0),
+        Add(a, b) => Add(box.new_box(simplify(*a)), box.new_box(simplify(*b))),
+        Mul(a, b) => Mul(box.new_box(simplify(*a)), box.new_box(simplify(*b))),
+        Neg(Neg(a)) => simplify(*a),
+        Neg(a) => Neg(box.new_box(simplify(*a))),
+        other => other,
+    }
+}
+
+fn show(e: Expr) -> String {
+    match e {
+        Num(n) => f"{n}",
+        Var(s) => s,
+        Add(a, b) => f"({show(*a)} + {show(*b)})",
+        Mul(a, b) => f"({show(*a)} * {show(*b)})",
+        Neg(a) => f"-{show(*a)}",
+    }
+}
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Int, Box[Tree]),
+}
+
+fn insert(t: Tree, v: Int) -> Tree {
+    match t {
+        Leaf => Node(box.new_box(Leaf()), v, box.new_box(Leaf())),
+        Node(l, x, r) if v < x => Node(box.new_box(insert(*l, v)), x, r),
+        Node(l, x, r) if v > x => Node(l, x, box.new_box(insert(*r, v))),
+        same => same,
+    }
+}
+
+fn tree_sum(t: Tree) -> Int {
+    match t {
+        Leaf => 0,
+        Node(l, x, r) => tree_sum(*l) + x + tree_sum(*r),
+    }
+}
+
+fn walk(t: Tree) -> String {
+    match t {
+        Leaf => ".",
+        Node(l, x, r) => f"({walk(*l)}{x}{walk(*r)})",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let e = Add(box.new_box(Mul(num(1), box.new_box(Var(f"x{1}")))), box.new_box(Neg(box.new_box(Neg(num(0))))));
+    let f = e;
+    io.println_str(show(e));
+    io.println_int(eval(e, 7));
+    io.println_str(show(simplify(e)));
+    io.println_str(show(f));
+    let mut t = Leaf();
+    for v in [5, 2, 8, 1, 9, 3, 5] {
+        t = insert(t, v);
+    };
+    let old = t;
+    t = insert(t, 4);
+    io.println_str(walk(t));
+    io.println_str(walk(old));
+    io.println_int(tree_sum(t));
+    let f: Box[Fn(Int) -> Int] = box.new_box(|n: Int| -> Int {
+        n + tree_sum(old)
+    });
+    io.println_int((*f)(1));
+    let g = *f;
+    io.println_int(g(2));
+    0
+}
+"#,
+        &[
+            "((1 * x1) + --0)",
+            "7",
+            "(x1 + 0)",
+            "((1 * x1) + --0)",
+            "(((.1.)2(.3(.4.)))5(.8(.9.)))",
+            "(((.1.)2(.3.))5(.8(.9.)))",
+            "32",
+            "29",
+            "30",
+        ],
+    );
+}
+
+#[test]
+fn a_list_with_a_million_cells_is_copied_and_released() {
+    // Neither a release nor a copy for another thread calls itself for each
+    // cell, in a debug build as well.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.vec;
+
+enum List {
+    Nil,
+    Cons(Int, Box[List]),
+}
+
+fn build(n: Int) -> List {
+    let mut list = Nil();
+    let mut i = 0;
+    while i < n {
+        list = Cons(i, box.new_box(list));
+        i = i + 1;
+    };
+    list
+}
+
+fn sum(list: List, acc: Int) -> Int {
+    match list {
+        Nil => acc,
+        Cons(v, rest) => sum(*rest, acc + v),
+    }
+}
+
+// Changes each cell of a list that somebody else holds as well.
+fn double(list: List) -> List {
+    let mut at = list;
+    let mut out = Nil();
+    let mut more = true;
+    while more {
+        match at {
+            Cons(v, rest) => {
+                out = Cons(v * 2, box.new_box(out));
+                at = *rest;
+            },
+            Nil => {
+                more = false;
+            },
+        };
+    };
+    out
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let list = build(1000000);
+    let twice = double(list);
+    io.println_int(sum(twice, 0));
+    let task = concurrent.spawn(|| -> List {
+        Cons(sum(list, 0), box.new_box(list))
+    });
+    match concurrent.join_value(task) {
+        Ok(back) => io.println_int(sum(back, 0)),
+        Err(_) => io.println_str("join failed"),
+    };
+    io.println_int(sum(list, 0));
+    0
+}
+"#,
+        &["999999000000", "999999000000", "499999500000"],
+    );
+}
+
+#[test]
+fn a_deep_copy_keeps_the_sharing_inside_a_value() {
+    // 60 steps that hold the value before twice are 61 cells, not 2^60.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Tag {
+    id: Int,
+}
+
+impl Drop[Tag] {
+    fn drop(self: Tag) -> () effects { io } capabilities { io } {
+        io.println_str(f"drop {self.id}");
+    }
+}
+
+struct Tags {
+    tag: Tag,
+    rest: Option[Box[Tags]],
+}
+
+enum Twin {
+    Leaf(String),
+    Both(Box[Twin], Box[Twin]),
+}
+
+struct Multi {
+    name: String,
+    kids: Vec[Multi],
+}
+
+struct Deep {
+    kids: Vec[Deep],
+    next: Option[Box[Deep]],
+    n: Int,
+}
+
+fn twin(n: Int) -> Twin {
+    let mut t = Leaf("leaf");
+    let mut i = 0;
+    while i < n {
+        let b = box.new_box(t);
+        t = Both(b, b);
+        i = i + 1;
+    };
+    t
+}
+
+fn left(t: Twin) -> Int {
+    match t {
+        Leaf(s) => string.len(s),
+        Both(a, _) => {
+            left(*a)
+        },
+    }
+}
+
+fn multi(n: Int) -> Multi {
+    let mut m = Multi {name: "m0", kids: vec.new_vec()};
+    let mut i = 0;
+    while i < n {
+        m = Multi {name: f"m{i}", kids: vec.push(vec.vec_of(m), m)};
+        i = i + 1;
+    };
+    m
+}
+
+fn first(m: Multi, acc: Int) -> Int {
+    match vec.get(m.kids, 0) {
+        None => acc,
+        Some(k) => {
+            first(k, acc + string.len(m.name))
+        },
+    }
+}
+
+fn deep(n: Int) -> Deep {
+    let mut d = Deep {kids: vec.new_vec(), next: None, n: 0};
+    let mut i = 1;
+    while i < n {
+        d = if i % 2 == 0 {
+            Deep {kids: vec.vec_of(d), next: None, n: i}
+        } else {
+            Deep {kids: vec.new_vec(), next: Some(box.new_box(d)), n: i}
+        };
+        i = i + 1;
+    };
+    d
+}
+
+fn count(d: Deep, acc: Int) -> Int {
+    match d.next {
+        Some(k) => {
+            count(*k, acc + d.n)
+        },
+        None => match vec.get(d.kids, 0) {
+            Some(k) => {
+                count(k, acc + d.n)
+            },
+            None => acc + d.n,
+        },
+    }
+}
+
+fn tags(n: Int) -> Tags {
+    let mut t = Tags {tag: Tag {id: 0}, rest: None};
+    let mut i = 1;
+    while i < n {
+        t = Tags {tag: Tag {id: i}, rest: Some(box.new_box(t))};
+        i = i + 1;
+    };
+    t
+}
+
+fn ids(t: Tags, acc: Int) -> Int {
+    match t.rest {
+        Some(r) => ids(*r, acc + t.tag.id),
+        None => acc + t.tag.id,
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let t = twin(60);
+    let task = concurrent.spawn(|| -> Twin {
+        Both(box.new_box(t), box.new_box(t))
+    });
+    match concurrent.join_value(task) {
+        Ok(back) => io.println_int(left(back)),
+        Err(_) => io.println_str("failed"),
+    };
+    let m = multi(50);
+    let task2 = concurrent.spawn(|| -> Multi {
+        m
+    });
+    match concurrent.join_value(task2) {
+        Ok(back) => io.println_int(first(back, 0)),
+        Err(_) => io.println_str("failed"),
+    };
+    io.println_int(first(m, 0));
+    let d = deep(100000);
+    let task3 = concurrent.spawn(|| -> Deep {
+        d
+    });
+    match concurrent.join_value(task3) {
+        Ok(back) => io.println_int(count(back, 0)),
+        Err(_) => io.println_str("failed"),
+    };
+    let g = tags(3);
+    let task4 = concurrent.spawn(|| -> Int {
+        ids(g, 0)
+    });
+    match concurrent.join_value(task4) {
+        Ok(n) => io.println_int(n),
+        Err(_) => io.println_str("failed"),
+    };
+    io.println_str("end");
+    0
+}
+"#,
+        &[
+            "4",
+            "140",
+            "140",
+            "4999950000",
+            "drop 2",
+            "drop 1",
+            "drop 0",
+            "3",
+            "end",
+        ],
+    );
+}
+
+#[test]
+fn recursive_types_have_a_json_form() {
+    // A box is its contents. A value that is too deep is an error, and a
+    // value that cannot be read back runs no `drop`.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.json;
+import std.string;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+enum List {
+    Nil,
+    Cons(Int, Box[List]),
+}
+
+struct Tree {
+    name: String,
+    value: Int,
+    left: Option[Box[Tree]],
+    right: Option[Box[Tree]],
+}
+
+struct Tag {
+    id: Int,
+}
+
+impl Drop[Tag] {
+    fn drop(self: Tag) -> () effects { io } capabilities { io } {
+        io.println_str(f"drop {self.id}");
+    }
+}
+
+struct Tags {
+    tag: Tag,
+    rest: Option[Box[Tags]],
+    last: Int,
+}
+
+struct Pair {
+    a: Box[Int],
+    b: Box[String],
+    c: Box[()],
+}
+
+fn build(n: Int) -> List {
+    let mut list = Nil();
+    let mut i = 0;
+    while i < n {
+        list = Cons(i, box.new_box(list));
+        i = i + 1;
+    };
+    list
+}
+
+fn sum(list: List, acc: Int) -> Int {
+    match list {
+        Nil => acc,
+        Cons(v, rest) => sum(*rest, acc + v),
+    }
+}
+
+fn tree(depth: Int, at: Int) -> Option[Box[Tree]] {
+    if depth == 0 {
+        None
+    } else {
+        Some(box.new_box(Tree {name: f"n{at}", value: at, left: tree(depth - 1, at * 2), right: tree(depth - 1, at * 2 + 1)}))
+    }
+}
+
+fn show(t: Option[Box[Tree]]) -> String {
+    match t {
+        None => ".",
+        Some(b) => f"({show((*b).left)}{(*b).name}{show((*b).right)})",
+    }
+}
+
+fn error_name(e: JsonError) -> String {
+    match e {
+        InvalidJson => "InvalidJson",
+        InvalidType => "InvalidType",
+        MissingField => "MissingField",
+        InvalidNumber => "InvalidNumber",
+        InvalidString => "InvalidString",
+        InvalidInput => "InvalidInput",
+        Internal => "Internal",
+    }
+}
+
+fn text[T](value: T) -> String {
+    match json.encode(value) {
+        Ok(v) => match json.stringify(v) {
+            Ok(s) => s,
+            Err(e) => error_name(e),
+        },
+        Err(e) => f"error {error_name(e)}",
+    }
+}
+
+fn tags(s: String) -> () effects { io } capabilities { io } {
+    let marker: Option[Tags] = None;
+    match json.parse(s) {
+        Ok(v) => match json.decode_with(v, marker) {
+            Ok(t) => io.println_str(f"tags {t.tag.id} {t.last}"),
+            Err(e) => io.println_str(f"error {error_name(e)}"),
+        },
+        Err(e) => io.println_str(f"parse {error_name(e)}"),
+    };
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    io.println_str(text(build(3)));
+    let marker: Option[List] = None;
+    match json.encode(build(60)) {
+        Ok(v) => match json.decode_with(v, marker) {
+            Ok(l) => io.println_int(sum(l, 0)),
+            Err(e) => io.println_str(error_name(e)),
+        },
+        Err(e) => io.println_str(error_name(e)),
+    };
+    io.println_str(text(build(1000000)));
+    let t = tree(4, 1);
+    io.println_str(show(t));
+    let tree_marker: Option[Option[Box[Tree]]] = None;
+    match json.encode(t) {
+        Ok(v) => match json.decode_with(v, tree_marker) {
+            Ok(back) => io.println_str(show(back)),
+            Err(e) => io.println_str(error_name(e)),
+        },
+        Err(e) => io.println_str(error_name(e)),
+    };
+    match json.schema(marker) {
+        Ok(s) => io.println_str(s),
+        Err(e) => io.println_str(error_name(e)),
+    };
+    io.println_str(text(Pair {a: box.new_box(4), b: box.new_box("x"), c: box.new_box(())}));
+    let kept = Tags {tag: Tag {id: 1}, rest: Some(box.new_box(Tags {tag: Tag {id: 2}, rest: None, last: 3})), last: 4};
+    let s = text(kept);
+    io.println_str(s);
+    tags(s);
+    tags("{\"last\":4,\"rest\":{\"tag\":1,\"value\":{\"last\":3,\"rest\":{\"tag\":0,\"value\":null},\"tag\":{\"id\":2}}},\"tag\":{\"id\":\"x\"}}");
+    tags("{\"last\":\"no\",\"rest\":{\"tag\":0,\"value\":{\"last\":3,\"rest\":{\"tag\":1,\"value\":null},\"tag\":{\"id\":2}}},\"tag\":{\"id\":7}}");
+    io.println_str("end");
+    0
+}
+"#,
+        &[
+            "{\"tag\":1,\"value\":{\"0\":2,\"1\":{\"tag\":1,\"value\":{\"0\":1,\"1\":{\"tag\":1,\"value\":{\"0\":0,\"1\":{\"tag\":0,\"value\":null}}}}}}}",
+            "1770",
+            "error InvalidInput",
+            "((((.n8.)n4(.n9.))n2((.n10.)n5(.n11.)))n1(((.n12.)n6(.n13.))n3((.n14.)n7(.n15.))))",
+            "((((.n8.)n4(.n9.))n2((.n10.)n5(.n11.)))n1(((.n12.)n6(.n13.))n3((.n14.)n7(.n15.))))",
+            "{\"kind\":\"enum\",\"name\":\"List\",\"tag_encoding\":\"indexed\",\"variants\":[{\"name\":\"Nil\",\"tag\":0,\"payload\":null},{\"name\":\"Cons\",\"tag\":1,\"payload\":{\"kind\":\"struct\",\"name\":\"Tuple[Int, Box[List]]\",\"fields\":[{\"name\":\"0\",\"type\":{\"kind\":\"int\"}},{\"name\":\"1\",\"type\":{\"kind\":\"ref\",\"name\":\"List\"}}]}}]}",
+            "{\"a\":4,\"b\":\"x\",\"c\":null}",
+            "{\"last\":4,\"rest\":{\"tag\":1,\"value\":{\"last\":3,\"rest\":{\"tag\":0,\"value\":null},\"tag\":{\"id\":2}}},\"tag\":{\"id\":1}}",
+            "tags 1 4",
+            "drop 1",
+            "drop 2",
+            "error InvalidType",
+            "error InvalidType",
+            "end",
+            "drop 1",
+            "drop 2",
+        ],
+    );
+}
+
+#[test]
+fn deep_values_drop_in_the_order_of_short_ones() {
+    // Random trees through `Box`, `Vec` and `Option`, up to 2,000 nodes and
+    // several hundred levels. Each one prints its nodes as it goes through its
+    // fields in order, and then drops.
+    let output = run_with_leak_check(
+        r#"
+import std.box;
+import std.io;
+import std.string;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Node {
+    id: Int,
+    name: String,
+    first: Option[Box[Node]],
+    kids: Vec[Node],
+    plain: Plain,
+    second: Option[Box[Node]],
+}
+
+struct Plain {
+    text: String,
+    inner: Vec[Option[Box[Node]]],
+}
+
+impl Drop[Node] {
+    fn drop(self: Node) -> () effects { io } capabilities { io } {
+        io.println_str(f"drop {self.id}");
+    }
+}
+
+fn rnd(seed: Int) -> Int {
+    (seed * 1103515245 + 12345) % 2147483648
+}
+
+fn none_node() -> Option[Box[Node]] {
+    None
+}
+
+fn leaf(id: Int) -> Node {
+    Node {id: id, name: f"n{id}", first: none_node(), kids: vec.new_vec(), plain: Plain {text: f"p{id}", inner: vec.new_vec()}, second: none_node()}
+}
+
+struct Chain {
+    node: Node,
+    order: Vec[Int],
+}
+
+fn cat(a: Vec[Int], b: Vec[Int]) -> Vec[Int] {
+    let mut out = a;
+    for x in b {
+        out = vec.push(out, x);
+    };
+    out
+}
+
+fn one(a: Int) -> Vec[Int] {
+    vec.vec_of(a)
+}
+
+fn boxed(n: Node) -> Option[Box[Node]] {
+    Some(box.new_box(n))
+}
+
+// A chain of `depth` nodes that hangs in different places, with leaves beside it.
+fn chain(depth: Int, start: Int) -> Chain {
+    let mut seed = start;
+    let mut node = leaf(0);
+    let mut order = one(0);
+    let mut i = 1;
+    while i < depth * 4 {
+        seed = rnd(seed);
+        let place = seed / 65536 % 5;
+        let a = leaf(i);
+        let b = leaf(i + 1);
+        let c = leaf(i + 2);
+        let own = Plain {text: f"t{i}", inner: vec.new_vec()};
+        let top = one(i + 3);
+        if place == 0 {
+            node = Node {id: i + 3, name: "a", first: boxed(node), kids: vec.push(vec.vec_of(a), b), plain: own, second: boxed(c)};
+            order = cat(cat(top, order), cat(one(i), cat(one(i + 1), one(i + 2))));
+        } else if place == 1 {
+            node = Node {id: i + 3, name: "b", first: boxed(a), kids: vec.push(vec.push(vec.vec_of(b), node), c), plain: own, second: none_node()};
+            order = cat(cat(top, cat(one(i), one(i + 1))), cat(order, one(i + 2)));
+        } else if place == 2 {
+            node = Node {id: i + 3, name: "c", first: boxed(a), kids: vec.vec_of(b), plain: Plain {text: "", inner: vec.vec_of(boxed(c))}, second: boxed(node)};
+            order = cat(cat(top, cat(one(i), cat(one(i + 1), one(i + 2)))), order);
+        } else if place == 3 {
+            node = Node {id: i + 3, name: "d", first: none_node(), kids: vec.vec_of(a), plain: Plain {text: "", inner: vec.push(vec.push(vec.vec_of(boxed(b)), boxed(node)), none_node())}, second: boxed(c)};
+            order = cat(cat(top, cat(one(i), one(i + 1))), cat(order, one(i + 2)));
+        } else {
+            node = Node {id: i + 3, name: "e", first: boxed(node), kids: vec.push(vec.push(vec.vec_of(a), b), c), plain: own, second: none_node()};
+            order = cat(cat(top, order), cat(one(i), cat(one(i + 1), one(i + 2))));
+        };
+        i = i + 4;
+    };
+    Chain {node: node, order: order}
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut depth = 1;
+    while depth < 500 {
+        let built = chain(depth, depth);
+        for id in built.order {
+            io.println_str(f"walk {id}");
+        };
+        depth = depth * 3 + 1;
+    };
+    0
+}
+"#,
+        &[],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (mut walked, mut dropped) = (Vec::new(), Vec::new());
+    let mut trees = 0;
+    for line in stdout.lines().chain(["walk end"]) {
+        match line.split_once(' ') {
+            Some(("walk", id)) => {
+                if !dropped.is_empty() {
+                    assert_eq!(walked, dropped);
+                    (walked, dropped) = (Vec::new(), Vec::new());
+                    trees += 1;
+                }
+                walked.push(id.to_string());
+            }
+            Some(("drop", id)) => dropped.push(id.to_string()),
+            _ => panic!("unexpected line {line}"),
+        }
+    }
+    assert_eq!(trees, 6);
+}
+
+#[test]
+fn an_element_never_holds_the_buffer_it_is_in() {
+    // Appending writes into the free slots of a shared buffer. An element that
+    // holds that buffer would keep it alive forever, so the `Vec` is copied.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.deque;
+import std.io;
+import std.string;
+import std.vec;
+
+struct State {
+    n: Int,
+    history: Vec[State],
+}
+
+struct Deep {
+    parts: Option[Box[Vec[(Int, Deep)]]],
+    n: Int,
+}
+
+trait Shape {
+    fn area(self: Self) -> Int;
+}
+
+struct Group {
+    items: Vec[dyn Shape],
+    n: Int,
+}
+
+impl Shape[Group] {
+    fn area(self: Group) -> Int {
+        self.n + vec.vec_len(self.items)
+    }
+}
+
+struct Line {
+    q: Deque[Line],
+    n: Int,
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut s = State {n: 0, history: vec.new_vec()};
+    for i in 0..6 {
+        s.history = vec.push(s.history, s);
+        s.n = i + 1;
+    };
+    let mut lens = "";
+    for old in s.history {
+        lens = f"{lens}{old.n}:{vec.vec_len(old.history)} ";
+    };
+    println_str(f"{lens}{vec.vec_len(s.history)}");
+
+    let mut parts: Vec[(Int, Deep)] = vec.new_vec();
+    for i in 0..6 {
+        parts = vec.push(parts, (i, Deep {parts: Some(box.new_box(parts)), n: i}));
+    };
+    println_int(vec.vec_len(parts));
+
+    let mut fs: Vec[Fn() -> Int] = vec.new_vec();
+    for i in 0..6 {
+        let before = fs;
+        fs = vec.push(fs, || -> Int {
+            vec.vec_len(before)
+        });
+    };
+    let mut total = 0;
+    for f in fs {
+        total = total * 10 + f();
+    };
+    println_int(total);
+
+    let mut shapes: Vec[dyn Shape] = vec.new_vec();
+    for i in 0..6 {
+        shapes = vec.push(shapes, Group {items: shapes, n: i * 10});
+    };
+    let mut areas = 0;
+    for shape in shapes {
+        areas = areas + shape.area();
+    };
+    println_int(areas);
+
+    let mut v = vec.vec_of(State {n: 1, history: vec.new_vec()});
+    for i in 0..4 {
+        v = vec.insert(v, vec.vec_len(v), State {n: i, history: v});
+        v = vec.append(v, v);
+    };
+    println_int(vec.vec_len(v));
+    0
+}
+"#,
+        &["0:0 1:1 2:2 3:3 4:4 5:5 6", "6", "12345", "165", "46"],
+    );
+}
+
+#[test]
+fn a_value_can_get_a_copy_of_itself() {
+    // The numbers are those of deep copies.
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.vec;
+
+enum List {
+    Nil,
+    Cons(Int, Box[List]),
+}
+
+struct Node {
+    n: Int,
+    kids: Vec[Node],
+    next: Option[Box[Node]],
+}
+
+fn len(l: List) -> Int {
+    match l {
+        Nil => 0,
+        Cons(_, r) => 1 + len(*r),
+    }
+}
+
+fn count(n: Node) -> Int {
+    let mut c = 1;
+    for k in n.kids {
+        c = c + count(k);
+    };
+    match n.next {
+        Some(m) => c + count(*m),
+        None => c,
+    }
+}
+
+impl Node {
+    fn adopt_self(&mut self) -> () {
+        self.kids = vec.push(self.kids, *box.new_box(Node {n: self.n, kids: self.kids, next: None}));
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut b = box.new_box(Nil());
+    for i in 0..5 {
+        *b = Cons(i, b);
+    };
+    println_int(len(*b));
+    let mut n = box.new_box(Node {n: 1, kids: [], next: None});
+    (*n).next = Some(n);
+    (*n).kids = vec.push((*n).kids, *n);
+    (*n).kids[0] = *n;
+    (*n).kids[0].next = Some(n);
+    (*n).kids[0].kids = (*n).kids;
+    println_int(count(*n));
+    let mut v = [Node {n: 1, kids: [], next: None}];
+    v[0].kids = v;
+    v[0].kids[0].kids = v;
+    v[0] = Node {n: 2, kids: v, next: Some(box.new_box(v[0]))};
+    println_int(count(v[0]));
+    let mut m = *n;
+    for i in 0..4 {
+        m.adopt_self();
+    };
+    println_int(count(m));
+    0
+}
+"#,
+        &["5", "18", "9", "273"],
+    );
+}

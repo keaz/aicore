@@ -398,13 +398,20 @@ impl Block {
 /// Renders an assignment place for diagnostics: `p.a.0`, `v[index].x`.
 pub fn render_place(target: &str, path: &[PlaceProjection]) -> String {
     let mut out = target.to_string();
+    let mut prefix = false;
     for projection in path {
         match projection {
             PlaceProjection::Field { name, .. } => {
-                out.push('.');
-                out.push_str(name);
+                out = crate::ast::render_field_access(&out, prefix, name);
+                prefix = name == crate::ast::DEREF_FIELD;
             }
-            PlaceProjection::Index { .. } => out.push_str("[index]"),
+            PlaceProjection::Index { .. } => {
+                if prefix {
+                    out = format!("({out})");
+                    prefix = false;
+                }
+                out.push_str("[index]");
+            }
         }
     }
     out
@@ -413,7 +420,8 @@ pub fn render_place(target: &str, path: &[PlaceProjection]) -> String {
 /// One step from a binding to the place an assignment writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PlaceProjection {
-    /// A struct field, or a tuple element when the name is a decimal index.
+    /// A struct field, a tuple element when the name is a decimal index, or
+    /// the value a `Box` holds (`DEREF_FIELD`).
     Field { name: String, span: Span },
     /// A `Vec` element. The AST index expression is evaluated into the
     /// hidden `Int` binding `binding` (declared by a `Let` emitted just

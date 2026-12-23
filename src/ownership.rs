@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::DISCARD_BINDING;
+use crate::ast::{render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD, DISCARD_BINDING};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
 use crate::span::Span;
@@ -115,8 +115,7 @@ pub(crate) const FOR_NEXT: &str = "aic_for_next_iter";
 const MAX_LOOP_ROUNDS: usize = 12;
 
 /// The longest field path in a function summary. A longer one stands for the
-/// whole value at this depth. Only a recursive type (`E1294`) has paths without
-/// end.
+/// whole value at this depth. Only a recursive type has paths without end.
 const MAX_SUMMARY_PATH: usize = 16;
 
 /// The parts of the value of an expression, as field paths, that move out of
@@ -720,19 +719,24 @@ impl<'a> Analysis<'a> {
         let mut implementations: BTreeMap<(String, String), Vec<ir::SymbolId>> = BTreeMap::new();
         for (index, item) in program.items.iter().enumerate() {
             match item {
-                ir::Item::Struct(def) => analysis
-                    .structs
-                    .entry(def.name.clone())
-                    .or_default()
-                    .push(StructFacts {
-                        generics: generic_names(&def.generics),
-                        fields: def
-                            .fields
-                            .iter()
-                            .map(|field| (field.name.clone(), analysis.types[&field.ty].clone()))
-                            .collect(),
+                ir::Item::Struct(def) => {
+                    let generics = generic_names(&def.generics);
+                    let fields = def.fields.iter();
+                    let fields = fields.map(|field| match generics.first() {
+                        // What matters of a `Box` is the value in it.
+                        Some(contents) if field.name == BOX_CELL_FIELD => {
+                            (DEREF_FIELD.to_string(), contents.clone())
+                        }
+                        _ => (field.name.clone(), analysis.types[&field.ty].clone()),
+                    });
+                    let facts = StructFacts {
+                        fields: fields.collect(),
+                        generics,
                         has_invariant: def.invariant.is_some(),
-                    }),
+                    };
+                    let structs = analysis.structs.entry(def.name.clone());
+                    structs.or_default().push(facts);
+                }
                 ir::Item::Enum(def) => {
                     analysis
                         .enums
@@ -1201,17 +1205,28 @@ impl<'a> Analysis<'a> {
             path.pop();
         }
         let mut place = String::new();
+        let mut in_box = false;
         for step in &path {
             if step == ELEMENT_STEP {
+                if place.starts_with('*') {
+                    place = format!("({place})");
+                }
                 place.push_str(ELEMENT_STEP);
-                continue;
+            } else if place.is_empty() {
+                // What the value itself holds needs no `*`.
+                if step == DEREF_FIELD {
+                    in_box = true;
+                    continue;
+                }
+                place.push_str(step.strip_suffix(".0").unwrap_or(step));
+            } else {
+                let prefix = place.starts_with('*');
+                place =
+                    render_field_access(&place, prefix, step.strip_suffix(".0").unwrap_or(step));
             }
-            if !place.is_empty() {
-                place.push('.');
-            }
-            place.push_str(step.strip_suffix(".0").unwrap_or(step));
         }
         let part = match (elements, place.is_empty()) {
+            (false, true) if in_box => "contents have".to_string(),
             (false, true) => {
                 return Some(format!(
                     "'{part_ty}' has a `drop` method, so a value of it has one owner"
@@ -1672,13 +1687,8 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn describe(&self, place: &Place) -> String {
-        let root = &self.roots[place.root];
-        let mut text = root.name.clone();
-        for step in place.path.iter().filter(|step| !step.contains('.')) {
-            text.push('.');
-            text.push_str(step);
-        }
-        text
+        let steps = place.path.iter().filter(|step| !step.contains('.'));
+        render_place(&self.roots[place.root].name, steps)
     }
 
     /// The place, and the places it stands for when it is a pattern binding.
@@ -3199,6 +3209,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn calls_function_value(&self, callee: &ir::Expr) -> bool {
         match &callee.kind {
             ir::ExprKind::Var(name) => self.lookup(name).is_some(),
+            ir::ExprKind::FieldAccess { field, .. } if field == DEREF_FIELD => true,
             ir::ExprKind::FieldAccess { .. } => {
                 last_segment(base_of(&self.expr_type(callee))) == "Fn"
                     && self.place_of(callee).is_some()

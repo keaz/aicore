@@ -9,7 +9,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp, DISCARD_BINDING,
+    decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp, DEREF_FIELD, DISCARD_BINDING,
 };
 use crate::diagnostics::Diagnostic;
 use crate::ir;
@@ -26,6 +26,7 @@ use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod generator_arith;
 mod generator_borrow;
+mod generator_box;
 mod generator_collections;
 mod generator_concurrency;
 mod generator_control_flow;
@@ -34,6 +35,7 @@ mod generator_core;
 mod generator_crypto_web;
 mod generator_fs_env;
 mod generator_io;
+mod generator_json_box;
 mod generator_json_regex;
 mod generator_match;
 mod generator_memory;
@@ -1762,6 +1764,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
 /// tables; `aic verify-intrinsics` enforces this, and a codegen unit test
 /// checks that each name below is dispatched by the generator.
 const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
+    "aic_box_new_intrinsic",
     "aic_bytes_is_valid_utf8_intrinsic",
     "aic_bytes_to_string_lossy_intrinsic",
     "aic_char_chars_intrinsic",
@@ -2042,7 +2045,10 @@ enum LType {
     Char,
     Unit,
     String,
-    Fn(FnLayoutType),
+    /// The type as text. `Codegen::fn_layout` gives its parts: a function type
+    /// may name the struct whose field it is, so its parts are not laid out
+    /// with the value.
+    Fn(String),
     DynTrait(String),
     Struct(StructLayoutType),
     Enum(EnumLayoutType),
@@ -2535,11 +2541,12 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         llvm_to_compile = rewrite_wasm_entry_wrapper(&llvm_to_compile);
     }
     if artifact != ArtifactKind::Exe {
+        llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
+        // Second, because a failed allocation of the first one panics.
         llvm_to_compile = add_library_panic_fallback(
             &llvm_to_compile,
             target_is_windows(options.target_triple.as_deref()),
         );
-        llvm_to_compile = add_library_memory_fallback(&llvm_to_compile);
     }
 
     fs::write(&ll_path, llvm_to_compile)?;
@@ -2944,7 +2951,7 @@ finish:
 /// layout is the one of `AicRtBlock` in `runtime/part01.c`: a 16-byte header
 /// before the data, with the reference count first (negative for static data)
 /// and the routines of a type-erased block second.
-const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 6] = [
+const LIBRARY_MEMORY_FALLBACKS: [(&str, &str); 16] = [
     (
         "void @aic_rt_retain(",
         r#"define weak void @aic_rt_retain(i8* %ptr) {
@@ -3050,23 +3057,79 @@ failed:
 "#,
     ),
     (
+        // Runs as a loop, like the release in `runtime/part01.c`: a block that
+        // ends while another one is released waits, and the count of a waiting
+        // block is the address of the next one.
         "void @aic_rt_box_release(",
         r#"define weak void @aic_rt_box_release(i8* %ptr) {
 entry:
   %none = icmp eq i8* %ptr, null
   br i1 %none, label %done, label %block
 block:
-  %meta = getelementptr inbounds i8, i8* %ptr, i64 -8
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %static = icmp slt i64 %count, 0
+  br i1 %static, label %done, label %counted
+counted:
+  %rest = sub i64 %count, 1
+  store i64 %rest, i64* %slot
+  %last = icmp eq i64 %rest, 0
+  br i1 %last, label %end_of_life, label %done
+end_of_life:
+  %running = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 0)
+  %is_running = icmp ne i64 %running, 0
+  br i1 %is_running, label %wait, label %run
+wait:
+  %waiting = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 1)
+  store i64 %waiting, i64* %slot
+  %self = ptrtoint i8* %header to i64
+  store i64 %self, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 1)
+  br label %done
+run:
+  store i64 1, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 0)
+  br label %each
+each:
+  %at = phi i8* [ %header, %run ], [ %next, %take ]
+  %later = phi i64 [ 0, %run ], [ %after, %take ]
+  store i64 0, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 1)
+  %data = getelementptr inbounds i8, i8* %at, i64 16
+  %meta = getelementptr inbounds i8, i8* %at, i64 8
   %ops_slot = bitcast i8* %meta to void (i8*)***
   %ops = load void (i8*)**, void (i8*)*** %ops_slot
   %plain = icmp eq void (i8*)** %ops, null
-  br i1 %plain, label %release_plain, label %release_contents
-release_plain:
-  call void @aic_rt_release(i8* %ptr, void (i8*)* null)
-  br label %done
-release_contents:
+  br i1 %plain, label %free_block, label %routines
+routines:
   %contents = load void (i8*)*, void (i8*)** %ops
-  call void @aic_rt_release(i8* %ptr, void (i8*)* %contents)
+  %is_flat = icmp eq void (i8*)* %contents, null
+  br i1 %is_flat, label %free_block, label %release_contents
+release_contents:
+  call void %contents(i8* %data)
+  br label %free_block
+free_block:
+  call void @free(i8* %at)
+  %newest = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 1)
+  br label %order
+order:
+  %from = phi i64 [ %newest, %free_block ], [ %older, %move ]
+  %first = phi i64 [ %later, %free_block ], [ %from, %move ]
+  %in_order = icmp eq i64 %from, 0
+  br i1 %in_order, label %pick, label %move
+move:
+  %from_slot = inttoptr i64 %from to i64*
+  %older = load i64, i64* %from_slot
+  store i64 %first, i64* %from_slot
+  br label %order
+pick:
+  %is_empty = icmp eq i64 %first, 0
+  br i1 %is_empty, label %finished, label %take
+take:
+  %first_slot = inttoptr i64 %first to i64*
+  %after = load i64, i64* %first_slot
+  %next = inttoptr i64 %first to i8*
+  br label %each
+finished:
+  store i64 0, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 0)
   br label %done
 done:
   ret void
@@ -3082,7 +3145,210 @@ entry:
 }
 "#,
     ),
+    (
+        "i64 @aic_rt_release_is_deferring(",
+        r#"define weak i64 @aic_rt_release_is_deferring() {
+entry:
+  %waiting = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_releases, i64 0, i64 1)
+  ret i64 %waiting
+}
+"#,
+    ),
+    (
+        "void @aic_rt_release_suspend(",
+        r#"define weak void @aic_rt_release_suspend(i64* %state) {
+entry:
+  %all = bitcast i64* %state to [2 x i64]*
+  %before = load [2 x i64], [2 x i64]* @aic_rt_library_releases
+  store [2 x i64] %before, [2 x i64]* %all
+  store [2 x i64] zeroinitializer, [2 x i64]* @aic_rt_library_releases
+  ret void
+}
+"#,
+    ),
+    (
+        "void @aic_rt_release_resume(",
+        r#"define weak void @aic_rt_release_resume(i64* %state) {
+entry:
+  %all = bitcast i64* %state to [2 x i64]*
+  %before = load [2 x i64], [2 x i64]* %all
+  store [2 x i64] %before, [2 x i64]* @aic_rt_library_releases
+  ret void
+}
+"#,
+    ),
+    (
+        "i8* @aic_rt_box_alloc(",
+        r#"@aic_rt_library_no_memory = private unnamed_addr constant [37 x i8] c"out of memory for a value on the heap"
+define weak i8* @aic_rt_box_alloc(i64 %size, i8* %ops) {
+entry:
+  %ptr = call i8* @aic_rt_heap_alloc(i64 %size)
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %failed, label %block
+block:
+  %meta = getelementptr inbounds i8, i8* %ptr, i64 -8
+  %ops_slot = bitcast i8* %meta to i8**
+  store i8* %ops, i8** %ops_slot
+  ret i8* %ptr
+failed:
+  call void @aic_rt_panic(i8* getelementptr inbounds ([37 x i8], [37 x i8]* @aic_rt_library_no_memory, i64 0, i64 0), i64 37, i64 37, i64 0, i64 0)
+  ret i8* null
+}
+"#,
+    ),
+    (
+        // Only a value for another thread is copied, and starting a thread
+        // takes the runtime.
+        "i8* @aic_rt_box_clone(",
+        r#"define weak i8* @aic_rt_box_clone(i8* %ptr) {
+entry:
+  call void @aic_rt_retain(i8* %ptr)
+  ret i8* %ptr
+}
+"#,
+    ),
+    (
+        "void @aic_rt_drop_flag_share(",
+        r#"define weak void @aic_rt_drop_flag_share(i64* %flag) {
+entry:
+  ret void
+}
+"#,
+    ),
+    (
+        "i64 @aic_rt_is_unique(",
+        r#"define weak i64 @aic_rt_is_unique(i8* %ptr) {
+entry:
+  %none = icmp eq i8* %ptr, null
+  br i1 %none, label %shared, label %block
+block:
+  %header = getelementptr inbounds i8, i8* %ptr, i64 -16
+  %slot = bitcast i8* %header to i64*
+  %count = load i64, i64* %slot
+  %is_one = icmp eq i64 %count, 1
+  %result = zext i1 %is_one to i64
+  ret i64 %result
+shared:
+  ret i64 0
+}
+"#,
+    ),
+    (
+        // One comparison runs, and the comparisons in it wait in a list: the
+        // address of the next one, the function, and the two values.
+        "i64 @aic_rt_eq_step(",
+        r#"define weak i64 @aic_rt_eq_step(i64 (i8*, i8*)* %run, i8* %left, i8* %right, i64 %size) {
+entry:
+  %running = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 0)
+  %is_running = icmp ne i64 %running, 0
+  br i1 %is_running, label %wait, label %first
+wait:
+  %node = call i8* @aic_rt_heap_alloc(i64 112)
+  %none = icmp eq i8* %node, null
+  br i1 %none, label %now, label %keep
+now:
+  %direct = call i64 %run(i8* %left, i8* %right)
+  ret i64 %direct
+keep:
+  %words = bitcast i8* %node to i64*
+  %before = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 1)
+  store i64 %before, i64* %words
+  %run_slot = getelementptr inbounds i64, i64* %words, i64 1
+  %run_word = ptrtoint i64 (i8*, i8*)* %run to i64
+  store i64 %run_word, i64* %run_slot
+  %left_words = bitcast i8* %left to i64*
+  %right_words = bitcast i8* %right to i64*
+  %count = udiv i64 %size, 8
+  br label %next_word
+next_word:
+  %at = phi i64 [ 0, %keep ], [ %after, %copy_word ]
+  %more = icmp ult i64 %at, %count
+  br i1 %more, label %copy_word, label %queued
+copy_word:
+  %left_from = getelementptr inbounds i64, i64* %left_words, i64 %at
+  %left_word = load i64, i64* %left_from
+  %left_at = add i64 %at, 2
+  %left_to = getelementptr inbounds i64, i64* %words, i64 %left_at
+  store i64 %left_word, i64* %left_to
+  %right_from = getelementptr inbounds i64, i64* %right_words, i64 %at
+  %right_word = load i64, i64* %right_from
+  %right_at = add i64 %at, 8
+  %right_to = getelementptr inbounds i64, i64* %words, i64 %right_at
+  store i64 %right_word, i64* %right_to
+  %after = add i64 %at, 1
+  br label %next_word
+queued:
+  %self = ptrtoint i8* %node to i64
+  store i64 %self, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 1)
+  ret i64 1
+first:
+  store i64 1, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 0)
+  %outer = call i64 %run(i8* %left, i8* %right)
+  br label %take
+take:
+  %same = phi i64 [ %outer, %first ], [ %same, %free_node ], [ %result, %compare ]
+  %waiting = load i64, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 1)
+  %is_empty = icmp eq i64 %waiting, 0
+  br i1 %is_empty, label %finished, label %taken
+taken:
+  %next = inttoptr i64 %waiting to i64*
+  %older = load i64, i64* %next
+  store i64 %older, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 1)
+  %next_bytes = bitcast i64* %next to i8*
+  %header = getelementptr inbounds i8, i8* %next_bytes, i64 -16
+  %is_open = icmp ne i64 %same, 0
+  br i1 %is_open, label %compare, label %free_node
+compare:
+  %next_run_slot = getelementptr inbounds i64, i64* %next, i64 1
+  %next_run_word = load i64, i64* %next_run_slot
+  %next_run = inttoptr i64 %next_run_word to i64 (i8*, i8*)*
+  %next_left = getelementptr inbounds i8, i8* %next_bytes, i64 16
+  %next_right = getelementptr inbounds i8, i8* %next_bytes, i64 64
+  %result = call i64 %next_run(i8* %next_left, i8* %next_right)
+  call void @free(i8* %header)
+  br label %take
+free_node:
+  call void @free(i8* %header)
+  br label %take
+finished:
+  store i64 0, i64* getelementptr inbounds ([2 x i64], [2 x i64]* @aic_rt_library_equals, i64 0, i64 0)
+  ret i64 %same
+}
+"#,
+    ),
+    (
+        "void @aic_rt_eq_suspend(",
+        r#"define weak void @aic_rt_eq_suspend(i64* %state) {
+entry:
+  %all = bitcast i64* %state to [2 x i64]*
+  %before = load [2 x i64], [2 x i64]* @aic_rt_library_equals
+  store [2 x i64] %before, [2 x i64]* %all
+  store [2 x i64] zeroinitializer, [2 x i64]* @aic_rt_library_equals
+  ret void
+}
+"#,
+    ),
+    (
+        "void @aic_rt_eq_resume(",
+        r#"define weak void @aic_rt_eq_resume(i64* %state) {
+entry:
+  %all = bitcast i64* %state to [2 x i64]*
+  %before = load [2 x i64], [2 x i64]* %all
+  store [2 x i64] %before, [2 x i64]* @aic_rt_library_equals
+  ret void
+}
+"#,
+    ),
 ];
+
+/// What the weak definitions of the releases know about each thread: whether a
+/// release runs, and the last block that waits since the current one began.
+const LIBRARY_RELEASE_STATE: &str =
+    "@aic_rt_library_releases = weak thread_local global [2 x i64] zeroinitializer\n";
+
+/// The same for the comparisons of values that contain themselves.
+const LIBRARY_EQ_STATE: &str =
+    "@aic_rt_library_equals = weak thread_local global [2 x i64] zeroinitializer\n";
 
 /// Gives an `obj` or `lib` artifact weak definitions of the reference
 /// counting functions it calls, so that a C program can still link a module
@@ -3098,9 +3364,10 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         .iter()
         .map(|(signature, _)| calls(signature))
         .collect();
-    // A copy allocates, and a box is released through the plain release.
-    needed[2] |= needed[3];
-    needed[1] |= needed[4];
+    // A copy, a box and a comparison that waits allocate, and a second owner
+    // counts.
+    needed[2] |= needed[3] || needed[9] || needed[13];
+    needed[0] |= needed[10];
     if !needed.contains(&true) {
         return llvm_ir.to_string();
     }
@@ -3125,7 +3392,11 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
     // An `extern "C"` declaration of `malloc`/`free` in the module is reused.
     for (symbol, declaration, used) in [
         ("malloc", "declare i8* @malloc(i64)\n", needed[2]),
-        ("free", "declare void @free(i8*)\n", needed[1]),
+        (
+            "free",
+            "declare void @free(i8*)\n",
+            needed[1] || needed[4] || needed[13],
+        ),
     ] {
         let declared = llvm_ir.lines().any(|line| {
             line.trim_start().starts_with("declare ") && line.contains(&format!(" @{symbol}("))
@@ -3133,6 +3404,12 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
         if used && !declared {
             out.push_str(declaration);
         }
+    }
+    if needed[4] || needed[6..9].contains(&true) {
+        out.push_str(LIBRARY_RELEASE_STATE);
+    }
+    if needed[13..].contains(&true) {
+        out.push_str(LIBRARY_EQ_STATE);
     }
     for ((_, definition), needed) in LIBRARY_MEMORY_FALLBACKS.iter().zip(&needed) {
         if *needed {
@@ -3739,8 +4016,9 @@ fn collect_internal_aliases_and_consts(
 fn collect_drop_impl_methods(
     program: &ir::Program,
     type_map: &BTreeMap<ir::TypeId, String>,
-) -> BTreeMap<String, String> {
+) -> (BTreeMap<String, String>, BTreeSet<ir::SymbolId>) {
     let mut drop_impls = BTreeMap::new();
+    let mut symbols = BTreeSet::new();
     for item in &program.items {
         let ir::Item::Impl(impl_def) = item else {
             continue;
@@ -3761,11 +4039,12 @@ fn collect_drop_impl_methods(
         else {
             continue;
         };
+        symbols.insert(drop_method.symbol);
         drop_impls
             .entry(target_repr)
             .or_insert_with(|| drop_method.name.clone());
     }
-    drop_impls
+    (drop_impls, symbols)
 }
 
 fn collect_direct_calls_in_block(block: &ir::Block, out: &mut BTreeSet<String>) {
@@ -3921,8 +4200,13 @@ struct Generator<'a> {
     enum_templates_by_module: BTreeMap<(String, String), EnumTemplate>,
     variant_ctors: BTreeMap<String, Vec<VariantCtor>>,
     drop_impl_methods: BTreeMap<String, String>,
+    /// Whether `==` on a type compares a type that contains itself.
+    recursive_core_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.
     uses_dyn: bool,
+    /// Symbols of the `drop` methods. They take `self` by address, so that the
+    /// release that runs one can release what it leaves.
+    drop_impl_symbols: BTreeSet<ir::SymbolId>,
     generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
     generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
     /// Bare function names that more than one function declares (a user
@@ -4006,6 +4290,41 @@ struct FnCtx {
     // Ranges of immutable integer `let` bindings, keyed by their slot.
     local_ranges: BTreeMap<String, overflow_facts::Range>,
     mem: generator_memory::MemCtx,
+}
+
+impl FnCtx {
+    /// The context of a function that the compiler writes itself, before its
+    /// first line of code.
+    fn of_helper(name: &str, params: Vec<LType>, ret: LType) -> Self {
+        FnCtx {
+            lines: vec!["entry:".to_string()],
+            vars: vec![BTreeMap::new()],
+            drop_scopes: vec![DropScope::default()],
+            terminated: false,
+            current_label: "entry".to_string(),
+            ret_ty: ret.clone(),
+            async_inner_ret: None,
+            debug_scope: None,
+            loop_stack: Vec::new(),
+            current_fn_name: name.to_string(),
+            current_fn_llvm_name: name.to_string(),
+            current_fn_sig: FnSig {
+                is_extern: false,
+                extern_symbol: None,
+                extern_abi: None,
+                is_intrinsic: false,
+                intrinsic_abi: None,
+                params,
+                ret,
+            },
+            tail_return_mode: false,
+            async_poll_ctx: None,
+            divisor_facts: BTreeMap::new(),
+            range_facts: BTreeMap::new(),
+            local_ranges: BTreeMap::new(),
+            mem: Default::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4180,7 +4499,7 @@ fn extract_callee_path(callee: &ir::Expr) -> Option<Vec<String>> {
                 true
             }
             ir::ExprKind::FieldAccess { base, field } => {
-                if !walk(base, out) {
+                if field == DEREF_FIELD || !walk(base, out) {
                     return false;
                 }
                 out.push(field.clone());
@@ -5118,7 +5437,7 @@ fn render_type(ty: &LType) -> String {
         LType::Char => "Char".to_string(),
         LType::Unit => "()".to_string(),
         LType::String => "String".to_string(),
-        LType::Fn(layout) => layout.repr.clone(),
+        LType::Fn(repr) => repr.clone(),
         LType::DynTrait(trait_name) => format!("dyn {}", trait_name),
         LType::Struct(layout) => layout.repr.clone(),
         LType::Enum(layout) => layout.repr.clone(),
