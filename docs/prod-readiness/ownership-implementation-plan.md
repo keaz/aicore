@@ -18,7 +18,7 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 | 3.3 | `Box[T]` and recursive types | [#473] | L | 3.8 | no |
 | 3.4 | References: dereference, write-through, flow-sensitive | [#472] | L | 3.8 | yes: stored or returned references are `E1332` |
 | 3.5 | Panic boundary, `drop` on panic | [#474] | M | 3.7, 3.9 | no |
-| 3.10 | Show parameter modes, `#[no_share]` | MEM-T11, needs issue | S | 3.6 | no |
+| 3.10 | Show parameter modes, `#[no_share]`, guide for agents | MEM-T11, needs issue | M | 3.6 | no |
 | 4.9 | Native concurrency payloads, `Arc` with shared access | [#484] | M | 3.7, 3.9 | as its issue says |
 | 3.11 | Reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, needs issue | M | 3.9, 3.3 | no |
 | 3.12 | Runtime tables that several threads can use | MEM-T13, needs issue | M | 3.8 | no |
@@ -33,9 +33,9 @@ Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-ho
 From 2026-12-23 on, two sessions work at the same time, so the order above is split into two lanes. The lanes mostly change different files:
 
 - **Runtime, concurrency and test gates:** 3.12, 3.13, 4.9, 3.15, 3.16, 4.7.
-- **Analysis and code generation:** 3.9, 3.3, 3.4, 3.5, 3.14, 3.10.
+- **Analysis and code generation:** 3.9, 3.10, 3.3, 3.4, 3.5, 3.14.
 
-3.17 comes last. 4.9 waits for 3.9. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
+3.17 comes last. 4.9 waits for 3.9. 3.10 comes right after 3.9, so that people and AI agents can see who takes a value before `Box` and references arrive. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
 
 3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
 
@@ -265,17 +265,19 @@ The issue stays as it is, with these decisions and additions:
 
 ### 3.10 MEM-T11: Show parameter modes and check `#[no_share]`
 
-**Problem.** Whether a function borrows or takes a parameter follows from its body. A caller who passes a unique value has to know it, and a change of a body can break callers.
+**Problem.** Whether a function borrows or takes a parameter follows from its body. A caller who passes a unique value has to know it, and a change of a body can break callers. `count(m)` and `store(m)` look the same in the source, which is hard for a reader and for an AI agent that sees only one file.
 
 **Scope.**
 
 - `aic context`, the symbol query, generated documentation and the hover text of the language server show `takes` or `borrows` for each parameter that is not plain.
 - `docs/std-api-baseline.json` records the modes of parameters that can hold a unique value. `aic std-compat --check` reports a change from borrow to take as incompatible and the opposite as compatible. Raise `schema_version` and read version 1 as "modes unknown".
 - `#[no_share]` on a function: `E1372` for each share in it, with the later use and what keeps the value. Calls are not followed. An unknown place counts as a share.
+- `E1277` for a value that a call took also points to the place in the called function that keeps the parameter, for example the `return`, the field or the further call. When that place is itself a call, it names the last function of the chain. The JSON output has the place as a labelled span. Today the message names only the function, so after an edit of a body the reader has to search for the cause.
+- A guide of one page for AI agents, `docs/agent-recipes/memory-ownership.md`: which types move and which are shared, how to see the mode of a parameter, how to fix `E1277`, when `drop` runs, and which habits from Rust are not needed (lifetimes, `.clone()`, `&` for an argument that is only read). Each rule has a short program that compiles. 3.3 and 3.4 add `Box` and references to it.
 
-**Files.** `src/context_query.rs`, `src/symbol_query.rs`, `src/docgen.rs`, `src/lsp.rs`, `src/std_policy.rs`, `src/parser.rs` (attribute target), `src/ownership.rs`, `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md`, `docs/errors/catalog.md`, `docs/agent-tooling/schemas/context-response.schema.json`, `docs/std-api-baseline.json`.
+**Files.** `src/context_query.rs`, `src/symbol_query.rs`, `src/docgen.rs`, `src/lsp.rs`, `src/std_policy.rs`, `src/parser.rs` (attribute target), `src/ownership.rs`, `src/diagnostic_codes.rs`, `docs/diagnostic-codes.md`, `docs/errors/catalog.md`, `docs/agent-tooling/schemas/context-response.schema.json`, `docs/std-api-baseline.json`, `docs/agent-recipes/`, `docs/agent-tooling/language-feature-playbook.md`.
 
-**Tests.** `tests/e7_cli_tests.rs`, `tests/lsp_smoke_tests.rs`, `tests/diagnostic_catalog_tests.rs`, `tests/ownership_tests.rs`: modes in each output; a mode change in the baseline check; `#[no_share]` with and without a share, and on something that is not a function.
+**Tests.** `tests/e7_cli_tests.rs`, `tests/lsp_smoke_tests.rs`, `tests/diagnostic_catalog_tests.rs`, `tests/ownership_tests.rs`: modes in each output; a mode change in the baseline check; `#[no_share]` with and without a share, and on something that is not a function; `E1277` with the place in the called function, directly, through a second function, in another module, and for a generic function.
 
 **Examples.** `examples/core/no_share.aic` and `no_share_invalid.aic` (`E1372`).
 
@@ -283,8 +285,10 @@ The issue stays as it is, with these decisions and additions:
 
 - [ ] `aic context` for `map.close_map` shows that it takes the map, and for `map.size` that it borrows it.
 - [ ] Changing a `std` function from borrow to take fails `make docs-check`.
+- [ ] `E1277` after a call shows the line that keeps the value, in text and in JSON.
+- [ ] The programs in the guide for agents are checked by `make docs-check` or `make examples-check`.
 
-**Codes.** `E1372` to `E1374` reserved. **Size.** S.
+**Codes.** `E1372` to `E1374` reserved. **Size.** M.
 
 ### 4.9 [#484]: Concurrency payloads
 
@@ -455,6 +459,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 - [ ] A soak test: an HTTP server with JSON, maps, tasks, channels and a handler that panics now and then serves 1,000,000 requests. The resident memory after 100,000 requests and at the end differs by less than 5%, and no object is open at the end.
 - [ ] The speed programs of 3.2, 3.8 and 3.9 are within their targets, and a gate reports a loss of more than 20%.
 - [ ] `docs/reference/memory.md` describes the model without references to unfinished work, and has a section on limits that stay.
+- [ ] A test with AI agents: about 20 small tasks that need memory rules (store a handle, pass it on, edit a function so that it keeps a parameter, change a shared vector, order of `drop`). An agent gets the guide of 3.10 and the compiler, but no other help. Record for each task whether the result is right and how many times the agent had to correct a compile error. Every cause that shows up in two or more tasks is fixed in a message or in the guide, or is listed as a limit. This runs by hand and not in CI, because it needs a model.
 - [ ] No open issue describes a crash, leak or wrong result caused by memory management.
 
 **Files.** `scripts/ci/`, `benchmarks/`, `Makefile`, `.github/workflows/`, `docs/reference/memory.md`, `docs/prod-readiness/language-production-roadmap.md`.
