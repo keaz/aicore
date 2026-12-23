@@ -40,7 +40,7 @@ String literals and other constants are static data. They are not counted and ne
 
 An `Async[T]` value has one owner too. A future that is never awaited is dropped with its owner, which releases and closes what it captured. So has a value of a type with a `drop` method: its owner runs `drop` exactly once, at the same moments.
 
-**What you still close yourself.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
+**What you still close yourself.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function, for example `close_lock` for a `Mutex[T]` and `close_rwlock` for an `RwLock[T]`: it also drops the value inside. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
 
 A handle literal such as `Map { handle: other.handle }` makes a second reference to a resource that something else owns. It is never closed automatically.
 
@@ -555,7 +555,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free` or `unknown_pointer`.
-- Some objects have no close function, so the runtime keeps them until the process ends: the routes of `std.router`, and the values stored in mutexes, reader-writer locks and thread-locals. They are released before the check and are not reported as leaks.
+- The runtime keeps some objects until the process ends: the routes of `std.router`, the values of thread-locals, and the values of mutexes and reader-writer locks that the program does not close. They are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
   - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.
   - `AIC_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:

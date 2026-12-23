@@ -189,6 +189,7 @@ fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyErr
 fn guard_value[T](g: MutexGuard[T]) -> T
 fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }
+fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
 fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }
 fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }
@@ -390,7 +391,7 @@ Legacy-to-preferred mapping:
 
 - `close_channel(ch)` -> `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 - `mutex_int` / `lock_int` / `unlock_int` -> `try_new_mutex(value)` / `lock(m)` / `unlock_guard(g)`
-- `close_mutex(m)` -> nothing: a `Mutex[T]` has no close function
+- `close_mutex(m)` -> `close_lock(m)`
 - the constructors without `try_` -> the ones with it, see [Constructors](#constructors)
 
 More changes for old code:

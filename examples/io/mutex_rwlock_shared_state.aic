@@ -62,6 +62,7 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
 
     let map_write_ok = map_mutex_write(map_mutex);
     let map_value = map_mutex_read(map_mutex);
+    let _close_mutex = close_lock(map_mutex);
 
     let rw: RwLock[Vec[Int]] = try_new_rwlock(vec.vec_of(40))?;
     let write_ok = rwlock_write(rw);

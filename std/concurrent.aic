@@ -3603,6 +3603,35 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
     }
 }
 
+/// `close_lock` in `std.concurrent`.
+///
+/// Closes a `Mutex[T]` and drops its value. A thread that waits for the lock,
+/// and every later `lock`, gets `Closed`. While a guard holds the value, the
+/// mutex closes at once and `unlock_guard` drops the value.
+///
+/// ## Example
+/// ```aic
+/// // match close_lock(m) { Ok(_) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `NotFound` when the handle names no mutex.
+fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
+    let handle = m.handle;
+    match aic_conc_mutex_lock_intrinsic(IntMutex { handle: handle }, 0) {
+        Ok(payload_id) => {
+            let closed = aic_conc_mutex_close_intrinsic(IntMutex { handle: handle });
+            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+            closed
+        },
+        // A guard still holds the value and gives it up later.
+        Err(_) => aic_conc_mutex_close_intrinsic(IntMutex { handle: handle }),
+    }
+}
+
 /// `try_new_rwlock` in `std.concurrent`.
 ///
 /// Moves `value` behind a lock. Nothing is copied.

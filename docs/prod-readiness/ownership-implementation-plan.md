@@ -54,7 +54,7 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | No gate finds a data race, and `--check-leaks` does not see a plain read of a released block | No sanitizer runs in CI. 3.8 compares outputs, which finds only reads that change the output | 3.13 |
 | A failed allocation can lose data without a message | Seen: `vec.reserve` for 10^12 elements returns normally with the old capacity. Read in the code: generated code ignores the error result of `aic_rt_vec_push_counted`, so a `push` that gets no memory drops the item, and async frames are written without a test for null | 3.14 |
 | Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
-| `Mutex[T]`, `RwLock[T]`, channels, tasks, sockets and processes are never closed automatically, and `close_mutex` does not accept a `Mutex[T]` | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
+| `Mutex[T]`, `RwLock[T]`, channels, tasks, sockets and processes are never closed automatically (`close_lock` of 4.9 closes a `Mutex[T]` by hand) | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
 | Fixed limits: 128 channels, mutexes, reader-writer locks, tasks and sockets, 64 processes and routers, 1,024 files. `new_mutex` returns handle 0 when its table is full | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
 | A panic runs no `drop` and closes nothing, and one bad request ends a server | [#474] | 3.5 |
 | A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |

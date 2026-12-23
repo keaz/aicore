@@ -1919,6 +1919,11 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }",
       "modes": {
         "mutex": "takes"

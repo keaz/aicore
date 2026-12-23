@@ -1102,6 +1102,52 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 }
 
 #[test]
+fn closing_a_mutex_drops_its_value_once() {
+    assert_drop_order(
+        r#"
+fn state(m: Mutex[Noisy]) -> String effects { concurrency } capabilities { concurrency } {
+    match lock(m) {
+        Ok(guard) => { unlock_guard(guard); "open" },
+        Err(Closed) => "closed",
+        Err(_) => "other",
+    }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(free) = try_new_mutex(make("free")) else { return 1; };
+    println_str(state(free));
+    println_str(match close_lock(free) { Ok(_) => "closes", Err(_) => "fails" });
+    println_str(state(free));
+
+    // A thread waits for the lock while a guard holds the value.
+    let Ok(held) = try_new_mutex(make("held")) else { return 1; };
+    let Ok(guard) = lock(held) else { return 1; };
+    let Ok(waiting) = try_spawn(|| -> String { state(held) }) else { return 1; };
+    println_str(match close_lock(held) { Ok(_) => "closes", Err(_) => "fails" });
+    println_str(match join_value(waiting) { Ok(text) => text, Err(_) => "failed" });
+    println_str(guard.value.name);
+    unlock_guard(guard);
+
+    let nothing: Mutex[Noisy] = Mutex { handle: 0 };
+    println_str(match close_lock(nothing) { Err(NotFound) => "not found", _ => "other" });
+    0
+}
+"#,
+        &[
+            "open",
+            "drop free",
+            "closes",
+            "closed",
+            "closes",
+            "closed",
+            "held",
+            "drop held",
+            "not found",
+        ],
+    );
+}
+
+#[test]
 fn a_constructor_that_fails_returns_an_error_and_drops_its_value() {
     let source = format!(
         "{NOISY}{}",
@@ -1183,7 +1229,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
             "4096 io",
             "count 1",
             "held",
-            // A mutex has no close function. The leak check empties it.
+            // Nobody closes the mutex. The leak check empties it.
             "drop held",
         ]
     );

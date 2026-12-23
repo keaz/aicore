@@ -262,7 +262,7 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "close_mutex",
-        replacement: "std.concurrent.try_new_mutex[Int]",
+        replacement: "std.concurrent.close_lock",
         since: "0.2.0",
         note: "prefer the generic API",
     },
