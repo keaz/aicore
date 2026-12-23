@@ -24309,3 +24309,88 @@ fn exec_a_requires_clause_does_not_use_its_right_side_early() {
     assert_eq!(code, 1, "stderr={stderr}");
     assert!(stderr.contains("kind:requires"), "stderr={stderr}");
 }
+
+#[test]
+fn exec_a_match_whose_arms_all_leave_has_no_value() {
+    // Every form of `match` has a generator of its own. The parts of an
+    // expression around a `return` are not reached either.
+    let (code, stdout, stderr) = compile_and_run(
+        r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Pair { a: Int, b: String }
+
+fn add(a: Int, b: Int) -> Int { a + b }
+
+fn variant(o: Option[Int]) -> Int {
+    match o { Some(v) => return v + 1, None => return 0, }
+}
+fn variant_guard(o: Option[Int]) -> Int {
+    match o { Some(v) if v > 3 => return 1, _ => return 2, }
+}
+fn boolean(b: Bool) -> Int { match b { true => return 5, false => return 6, } }
+fn boolean_guard(b: Bool, n: Int) -> Int {
+    match b { true if n > 3 => return 1, _ => return 2, }
+}
+fn tuple(p: (Int, Bool)) -> Int { match p { (0, true) => return 1, (n, _) => return n, } }
+fn tuple_guard(p: (Int, Bool)) -> Int {
+    match p { (n, true) if n > 3 => return 1, (n, _) => return n, }
+}
+fn text(s: String, n: Int) -> Int {
+    match s {
+        "a" => return 1,
+        _ => match n { 0 => return 2, _ => return 4, },
+    }
+}
+fn owned(o: Option[String]) -> String { match o { Some(v) => return v, None => return "none", } }
+fn nothing(o: Option[Int]) -> () { match o { Some(_) => return (), None => return (), } }
+
+fn in_let(o: Option[Int]) -> Int {
+    let x: String = match o { Some(v) => return v, None => return 9, };
+    len(x)
+}
+fn in_argument(s: String, o: Option[Int]) -> Int {
+    len(f"{s}!") + add(len(s), match o { Some(v) => return v, None => return 9, })
+}
+fn in_list(s: String) -> Int { let v: Vec[String] = [s, return 4]; v.len }
+fn in_text(s: String) -> Int { let t = f"{s} {return 5}"; len(t) }
+fn in_field(p: Pair) -> Int { let mut q = p; q.a = return 8; q.a }
+fn in_self_call(n: Int, s: String) -> Int {
+    if n == 0 { len(s) } else { in_self_call(n - 1, return 77) }
+}
+fn in_loop(o: Option[Int]) -> Int {
+    let mut total = 0;
+    loop {
+        total = total + 1;
+        let seen: Int = match o {
+            Some(v) => if total > v { break } else { continue },
+            None => break,
+        };
+        total = total + seen;
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let some = Some(4);
+    println_str(f"{variant(some)} {variant(None())} {variant_guard(some)} {variant_guard(None())}");
+    println_str(f"{boolean(true)} {boolean(false)} {boolean_guard(true, 9)} {boolean_guard(true, 1)}");
+    println_str(f"{tuple((0, true))} {tuple((7, true))} {tuple_guard((4, true))} {tuple_guard((3, true))}");
+    let (a, b) = ("a", "b");
+    println_str(f"{text(a, 0)} {text(b, 0)} {text(b, 1)}");
+    println_str(f"{owned(Some(a))} {owned(None())}");
+    nothing(some);
+    println_str(f"{in_let(some)} {in_let(None())} {in_argument(a, some)} {in_list(a)} {in_text(a)}");
+    println_str(f"{in_field(Pair { a: 1, b: b })} {in_self_call(2, a)} {in_loop(some)} {in_loop(None())}");
+    0
+}
+"#,
+    );
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "5 0 1 2\n5 6 1 2\n1 7 1 3\n1 2 4\na none\n4 9 4 4 5\n8 77 5 1\n"
+    );
+}

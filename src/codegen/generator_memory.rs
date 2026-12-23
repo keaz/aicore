@@ -2795,7 +2795,8 @@ impl<'a> Generator<'a> {
     /// in place. `release_temporary_receiver` takes the value back.
     pub(super) fn temporary_receiver_storage(&mut self, value: Value, fctx: &mut FnCtx) -> String {
         let value = self.own_value(value, fctx);
-        let slot = self.alloc_entry_slot(&value.ty, fctx);
+        // An argument can suspend.
+        let slot = self.alloc_binding_slot(&value.ty, fctx);
         fctx.lines.push(format!(
             "  store {}, {}* {slot}",
             slot_operand(&value, &value.ty),
@@ -2816,6 +2817,9 @@ impl<'a> Generator<'a> {
         let loaded = self.new_temp();
         fctx.lines
             .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {slot}"));
+        if fctx.async_poll_ctx.is_some() {
+            self.clear_slot(&slot, &ty, fctx);
+        }
         let value = Value {
             ty,
             repr: Some(loaded),

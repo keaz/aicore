@@ -1,0 +1,53 @@
+module example.core.await_in_expressions;
+
+// An `await` can stand anywhere in an expression: next to another `await`, in an
+// argument, in a struct or list literal and in the text of a string. What the
+// expression computed before the `await` is still there when the function goes on.
+
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Report {
+    title: String,
+    lines: Int,
+    tags: Vec[String],
+}
+
+/// Waits for a file, so the caller is suspended for a while.
+async fn size_of(path: String) -> Int effects { concurrency, fs } capabilities { concurrency, fs } {
+    match await async_read_text_submit(path) {
+        Ok(text) => len(text),
+        Err(_) => return 1000,
+    }
+}
+
+async fn title(name: String) -> String effects { concurrency, fs } capabilities { concurrency, fs } {
+    let empty = "/dev/null";
+    f"{name}-{await size_of(empty)}"
+}
+
+async fn report(name: String) -> Report effects { concurrency, fs } capabilities { concurrency, fs } {
+    let next = "next";
+    Report {title: f"{await title(name)} and {await title(next)}", lines: 20 + await size_of("/dev/null") + await size_of("/dev/null"), tags: [name, await title("tag")]}
+}
+
+/// Every arm leaves the function, so the `match` has no value.
+fn points(found: Option[Int]) -> Int {
+    match found {
+        Some(n) => return n + 1,
+        None => return 0,
+    }
+}
+
+async fn main() -> Int effects { concurrency, fs, io } capabilities { concurrency, fs, io } {
+    let made = await report("first");
+    let matches = made.title == "first-0 and next-0" && made.tags[1] == "tag-0";
+    if matches {
+        print_int(made.lines + points(Some(21)) + points(None));
+    } else {
+        print_int(0);
+    };
+    0
+}

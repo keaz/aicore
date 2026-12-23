@@ -1826,9 +1826,9 @@ impl<'a> Generator<'a> {
         fctx.current_label = right_label;
         self.open_region(fctx);
         let right = self.gen_expr(rhs, fctx);
-        let right = self.close_region(right, fctx)?;
+        let right = self.close_region(right, fctx);
         if !fctx.terminated {
-            let right = self.logical_operand(right, rhs)?;
+            let right = self.logical_operand(right?, rhs)?;
             fctx.lines.extend([
                 format!("  store i1 {right}, i1* {slot}"),
                 format!("  br label %{end_label}"),
@@ -2069,7 +2069,19 @@ impl<'a> Generator<'a> {
         fctx.drop_scopes = saved_drop_scopes;
         fctx.terminated = saved_terminated;
 
-        if t_term && e_term {
+        self.finish_match(cont_label, t_term && e_term, result_slot, result_ty, fctx)
+    }
+
+    /// The end of a `match`: its value, or nothing when every arm leaves.
+    pub(super) fn finish_match(
+        &mut self,
+        cont_label: String,
+        terminated_all: bool,
+        result_slot: Option<String>,
+        result_ty: Option<LType>,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        if terminated_all {
             fctx.terminated = true;
             return Some(Value {
                 ty: LType::Unit,
@@ -2077,27 +2089,22 @@ impl<'a> Generator<'a> {
             });
         }
 
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
+        fctx.lines.push(format!("{cont_label}:"));
+        fctx.current_label = cont_label;
+        let (Some(slot), Some(ty)) = (result_slot, result_ty) else {
+            return Some(Value {
                 ty: LType::Unit,
                 repr: None,
-            })
-        }
+            });
+        };
+        let loaded = self.new_temp();
+        let llvm_ty = llvm_type(&ty);
+        fctx.lines
+            .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {slot}"));
+        Some(Value {
+            ty,
+            repr: Some(loaded),
+        })
     }
 
     fn gen_match_bool_with_guards(
@@ -2274,35 +2281,13 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", default_label));
         fctx.lines.push("  unreachable".to_string());
 
-        if true_terminated && false_terminated {
-            fctx.terminated = true;
-            return Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            });
-        }
-
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(
+            cont_label,
+            true_terminated && false_terminated,
+            result_slot,
+            result_ty,
+            fctx,
+        )
     }
 
     pub(super) fn gen_match_enum(
@@ -2422,42 +2407,11 @@ impl<'a> Generator<'a> {
         fctx.vars = saved_scope;
         fctx.drop_scopes = saved_drop_scopes;
         fctx.terminated = saved_terminated;
-        let default_cont_label = self.new_label("match_default_cont");
+        // The checker makes sure that some arm matches.
         fctx.lines.push(format!("{}:", default_label));
-        fctx.lines
-            .push(format!("  br label %{}", default_cont_label));
-        fctx.lines.push(format!("{}:", default_cont_label));
-        fctx.lines.push(format!("  br label %{}", cont_label));
+        fctx.lines.push("  unreachable".to_string());
 
-        if terminated_all {
-            fctx.terminated = true;
-            return Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            });
-        }
-
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
 
     fn gen_match_enum_with_guards(
@@ -2609,35 +2563,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", default_label));
         fctx.lines.push("  unreachable".to_string());
 
-        if terminated_all {
-            fctx.terminated = true;
-            return Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            });
-        }
-
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
 
     pub(super) fn gen_match_tuple(
@@ -2694,6 +2620,7 @@ impl<'a> Generator<'a> {
         let saved_drop_scopes = fctx.drop_scopes.clone();
         let saved_terminated = fctx.terminated;
 
+        let mut terminated_all = true;
         fctx.lines.push(format!("  br label %{}", cond_labels[0]));
         for (idx, arm) in arms.iter().enumerate() {
             fctx.lines.push(format!("{}:", cond_labels[idx]));
@@ -2718,6 +2645,7 @@ impl<'a> Generator<'a> {
             let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
+                terminated_all = false;
                 if let Some(value) = arm_value {
                     let _ = self.store_match_arm_value(
                         value,
@@ -2740,39 +2668,11 @@ impl<'a> Generator<'a> {
         fctx.drop_scopes = saved_drop_scopes;
         fctx.terminated = saved_terminated;
 
+        // The checker makes sure that some arm matches.
         fctx.lines.push(format!("{}:", default_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot.as_ref(), result_ty.as_ref()) {
-            fctx.lines.push(format!(
-                "  store {} {}, {}* {}",
-                llvm_type(result_ty),
-                default_value(result_ty),
-                llvm_type(result_ty),
-                slot
-            ));
-        }
-        fctx.lines.push(format!("  br label %{}", cont_label));
+        fctx.lines.push("  unreachable".to_string());
 
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
 
     fn gen_match_tuple_with_guards(
@@ -2881,35 +2781,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", default_label));
         fctx.lines.push("  unreachable".to_string());
 
-        if terminated_all {
-            fctx.terminated = true;
-            return Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            });
-        }
-
-        fctx.lines.push(format!("{}:", cont_label));
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
 
     pub(super) fn pattern_condition_for_tuple_match(

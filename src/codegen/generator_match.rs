@@ -147,36 +147,7 @@ impl<'a> Generator<'a> {
         // that invariant was broken, so fail loudly instead of continuing.
         self.emit_static_panic("match_failure: no match arm matched the value", span, fctx);
 
-        if terminated_all {
-            fctx.terminated = true;
-            return Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            });
-        }
-
-        fctx.lines.push(format!("{cont_label}:"));
-        fctx.current_label = cont_label;
-        if let (Some(slot), Some(result_ty)) = (result_slot, result_ty) {
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = load {}, {}* {}",
-                reg,
-                llvm_type(&result_ty),
-                llvm_type(&result_ty),
-                slot
-            ));
-            let value = Value {
-                ty: result_ty,
-                repr: Some(reg),
-            };
-            Some(value)
-        } else {
-            Some(Value {
-                ty: LType::Unit,
-                repr: None,
-            })
-        }
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }
 
     /// Emits the tests for `pattern` against `value`. On a mismatch control

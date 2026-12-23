@@ -1429,6 +1429,110 @@ async fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn an_expression_keeps_its_earlier_parts_across_an_await() {
+    // `late` waits for a file, so each `await` really leaves the function.
+    // What was computed before it has to be in the frame of the future.
+    assert_clean_output(
+        r#"
+import std.fs;
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+fn text(name: String, n: Int) -> String { f"{name}{n}" }
+
+struct Counter { n: Int, log: Vec[String] }
+impl Counter {
+    fn add(&mut self, k: Int) -> Int {
+        self.n = self.n + k;
+        self.log = vec.push(self.log, text("k", k));
+        self.n
+    }
+}
+fn counter(n: Int) -> Counter { Counter { n: n, log: [text("start", n)] } }
+fn joined(a: String, b: String) -> String { f"{a}|{b}" }
+fn told(n: Int) -> Int effects { io } capabilities { io } { println_str(f"told {n}"); n }
+
+async fn late() -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+    match await async_read_text_submit("/dev/null") { Ok(t) => len(t), Err(_) => 100 }
+}
+async fn num(n: Int) -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+    n + await late()
+}
+async fn word(s: String) -> String effects { fs, concurrency } capabilities { fs, concurrency } {
+    text(s, await late())
+}
+async fn checked(n: Int) -> Result[Int, String] effects { fs, concurrency } capabilities { fs, concurrency } {
+    if n > await late() { Ok(n) } else { Err(text("no", n)) }
+}
+
+async fn numbers() -> String effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    let n = 5;
+    let sum = await num(1) + await num(2) * await num(3);
+    let mixed = told(10) + await num(n) + n;
+    let mut v = [1, 2, 3];
+    v[await num(1)] = await num(9);
+    let mut total = 0;
+    while total + 1 < await num(6) { total = total + await num(2); };
+    f"{sum} {mixed} {v[await num(1)] + v[await num(2)]} {total} {-(await num(4)) + n}"
+}
+
+async fn owned(name: String) -> String effects { fs, concurrency } capabilities { fs, concurrency } {
+    let u = User { name: await word("u"), tags: [await word("a"), name, await word("b")] };
+    let z = "z";
+    let pair = (await word("x"), name, await num(6), await word("y"));
+    let line = f"{pair.0} {await word(z)} {pair.3} {pair.2} {await word(pair.1)}";
+    let mut tags = "";
+    for tag in u.tags { tags = f"{tags}{tag}{await word(tag)};"; };
+    f"{u.name} {line} {tags} {joined(name, await word(name))}"
+}
+
+async fn receivers() -> String effects { fs, concurrency } capabilities { fs, concurrency } {
+    let mut c = counter(1);
+    let own = c.add(await num(2)) + c.add(await num(3));
+    let temporary = counter(await num(5)).add(await num(6));
+    let base = 100;
+    let shift = |k: Int| -> Int { k + base };
+    let mut m: Map[String, Int] = map.new_map();
+    m = map.insert(m, await word("key"), await num(5));
+    f"{own} {temporary} {shift(await num(1)) + shift(await num(2))} {map.size(m) + await num(1)}"
+}
+
+async fn paths(n: Int) -> Result[String, String] effects { fs, concurrency } capabilities { fs, concurrency } {
+    let sum = await num(100) + (await checked(n))? + (await checked(n - 1))?;
+    let picked = match (await word("p"), await num(n)) {
+        (p, 3) => joined(p, await word("three")),
+        (p, _) => p,
+    };
+    let both = await num(3) > await num(2) && await num(1) == 1;
+    Ok(joined(f"{sum} {both}", picked))
+}
+
+async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    println_str(await numbers());
+    println_str(await owned("n"));
+    println_str(await receivers());
+    for n in [3, 2, 1] {
+        println_str(match await paths(n) { Ok(text) => text, Err(e) => e });
+    };
+    0
+}
+"#,
+        &[
+            "told 10",
+            "7 20 12 6 1",
+            "u0 x0 z0 y0 6 n0 a0a00;nn0;b0b00; n|n0",
+            "9 11 203 2",
+            "105 true|p0|three0",
+            "103 true|p0",
+            "no0",
+        ],
+    );
+}
+
+#[test]
 fn a_closure_that_is_stored_after_it_was_used_owns_its_captures() {
     assert_users_output(
         r#"

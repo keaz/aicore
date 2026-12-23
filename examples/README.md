@@ -10,6 +10,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/constant_memory.aic` - a long-running loop over strings, vectors, structs and closures in constant memory
 - `core/borrowed_parameters.aic` - functions that only read their parameters, called in a long loop, next to functions that take them
 - `core/borrowing_loops.aic` - loops, patterns, names and closures that only read a value, next to those that keep a part of it
+- `core/await_in_expressions.aic` - `await` next to another `await`, in a struct and list literal and in the text of a string, and a `match` whose arms all return
 - `core/short_circuit.aic` - `&&` and `||` that skip their right side: an index that exists, a divisor that is not zero, a check that is not needed, and a right side that returns
 - `core/match_guard_assigns.aic` - guards that assign the matched variable, and what a guard may change in a value with a `drop` method
 - `core/take_from_vec.aic` - takes values with one owner out of a vector with `vec.take_at` and `vec.swap_remove`, and a queue that gives its room back

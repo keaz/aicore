@@ -24,6 +24,7 @@ use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
 
+mod async_keep;
 mod generator_arith;
 mod generator_borrow;
 mod generator_box;

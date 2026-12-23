@@ -1796,11 +1796,34 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", invalid_label));
         fctx.lines.push("  ret i64 4".to_string());
         generator_memory::hoist_allocas(&mut fctx.lines);
-        let spill_slots = async_ctx
+        let mut spill_slots = async_ctx
             .spill_types
             .iter()
             .map(llvm_type)
             .collect::<Vec<_>>();
+        let resume_labels = async_ctx.pending_states.iter();
+        let kept = async_keep::keep_over_suspensions(
+            &mut fctx.lines,
+            &resume_labels.map(|state| state.label.as_str()).collect(),
+            &self.emit_async_dispatch_lines(&async_ctx)[0],
+            &async_keep::KeepStorage {
+                llvm_ty: &async_ctx.spill_llvm,
+                ptr: &async_ctx.spill_ptr,
+                used: spill_slots.len(),
+            },
+        );
+        match kept {
+            Ok(types) => spill_slots.extend(types),
+            Err(instruction) => self.diagnostics.push(
+                Diagnostic::error(
+                    "E5020",
+                    format!("async lowering cannot keep `{instruction}` over an `await`"),
+                    self.file,
+                    func.body.span,
+                )
+                .with_help("this is a compiler bug: report it with this program"),
+            ),
+        }
         self.globals.push(format!(
             "{} = type {{ {} }}",
             frame_plan.spill_llvm,
@@ -2782,10 +2805,13 @@ impl<'a> Generator<'a> {
                 let diagnostics_before = self.diagnostics.len();
                 let value = self.gen_expr_with_expected(expr, expected.as_ref(), fctx);
                 let Some(value) = value else {
+                    if fctx.terminated {
+                        return None;
+                    }
                     // An initializer that stops without a diagnostic of its own
-                    // (and does not diverge) would otherwise drop the binding, or
-                    // store a default value, with nothing reported (#507).
-                    if !fctx.terminated && self.diagnostics.len() == diagnostics_before {
+                    // would otherwise drop the binding, or store a default value,
+                    // with nothing reported (#507).
+                    if self.diagnostics.len() == diagnostics_before {
                         self.report_unlowered_let_initializer(name, *span);
                     }
                     // Preserve the local slot shape after a failed initializer so
@@ -4416,6 +4442,9 @@ impl<'a> Generator<'a> {
             let value = self.gen_expr_with_expected(arg, Some(expected_ty), fctx);
             fctx.mem.operand_hazard = hazard;
             let Some(value) = value else {
+                if fctx.terminated {
+                    return true;
+                }
                 self.emit_scope_drops_to_depth(0, fctx);
                 if callee_sig.ret == LType::Unit {
                     fctx.lines.push("  ret void".to_string());
@@ -4591,6 +4620,10 @@ impl<'a> Generator<'a> {
         let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
         fctx.tail_return_mode = is_tail;
         fctx.mem.operand_hazard = inherited_hazard;
+        // An expression that leaves has no value, so nothing around it goes on.
+        if fctx.terminated {
+            return None;
+        }
         if !inherited_hazard {
             return value;
         }
