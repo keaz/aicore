@@ -258,7 +258,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
     ));
 
     let ir_build_started = Instant::now();
-    let mut ir = ir_builder::build(&ast);
+    let mut ir = ir_builder::build_loaded(&ast, &item_modules, &load.module_imports);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();
     diagnostics.extend(normalize_effect_declarations_with_context(

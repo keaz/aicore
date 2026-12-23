@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
 use crate::ir;
 
@@ -7,8 +8,27 @@ use crate::ir;
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
 pub const PLACE_INDEX_BINDING_PREFIX: &str = "$place_index";
 
+/// The IR of one file, with every type as it is written. The formatter and the
+/// source tools use it.
 pub fn build(program: &ast::Program) -> ir::Program {
+    build_with_aliases(program, None)
+}
+
+/// The IR of a loaded program, for the checker and the code generator. An alias
+/// is replaced by its target where its name could mean something else (see
+/// [`AliasScope`]).
+pub fn build_loaded(
+    program: &ast::Program,
+    item_modules: &[Option<Vec<String>>],
+    module_imports: &BTreeMap<String, BTreeSet<String>>,
+) -> ir::Program {
+    let aliases = AliasScope::new(program, item_modules, module_imports);
+    build_with_aliases(program, aliases)
+}
+
+fn build_with_aliases(program: &ast::Program, aliases: Option<AliasScope>) -> ir::Program {
     let mut builder = Builder {
+        aliases,
         next_symbol: 1,
         next_place_index: 0,
         next_node: 1,
@@ -19,7 +39,10 @@ pub fn build(program: &ast::Program) -> ir::Program {
     };
 
     let mut items = Vec::new();
-    for item in &program.items {
+    for (index, item) in program.items.iter().enumerate() {
+        if let Some(aliases) = &mut builder.aliases {
+            aliases.enter_item(index);
+        }
         match item {
             ast::Item::Struct(def) => {
                 items.push(ir::Item::Struct(builder.lower_struct(def)));
@@ -29,6 +52,9 @@ pub fn build(program: &ast::Program) -> ir::Program {
             }
             _ => items.push(builder.lower_item(item)),
         }
+    }
+    if let Some(aliases) = &builder.aliases {
+        aliases.hide_expanded(&mut items);
     }
 
     ir::Program {
@@ -46,6 +72,8 @@ pub fn build(program: &ast::Program) -> ir::Program {
 }
 
 struct Builder {
+    /// `None` when all types stay as they are written.
+    aliases: Option<AliasScope>,
     next_symbol: u32,
     next_place_index: u32,
     next_node: u32,
@@ -320,20 +348,27 @@ impl Builder {
                 span: def.span,
             };
         }
-        let target = def.trait_args.first().cloned().unwrap_or(ast::TypeExpr {
+        // Methods are found by the name of the type, so an `impl` for an alias
+        // is one for the type behind it.
+        let expanded_before =
+            (self.aliases.as_mut()).map(|scope| scope.set_expanded(ExpandedAliases::All));
+        let written = def.trait_args.first().cloned().unwrap_or(ast::TypeExpr {
             kind: ast::TypeKind::Named {
                 name: def.trait_name.clone(),
                 args: Vec::new(),
             },
             span: def.span,
         });
+        let target = (self.aliases.as_mut())
+            .and_then(|scope| scope.expand(&written))
+            .unwrap_or(written);
         let target_name = match &target.kind {
             ast::TypeKind::Named { name, .. } => name.clone(),
             ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
             ast::TypeKind::Unit => "()".to_string(),
             ast::TypeKind::Hole => "<?>".to_string(),
         };
-        ir::ImplDef {
+        let lowered = ir::ImplDef {
             symbol,
             trait_name: def.trait_name.clone(),
             visibility: def.visibility,
@@ -351,7 +386,11 @@ impl Builder {
                 .collect(),
             is_inherent: false,
             span: def.span,
+        };
+        if let (Some(scope), Some(before)) = (&mut self.aliases, expanded_before) {
+            scope.set_expanded(before);
         }
+        lowered
     }
 
     fn lower_trait_method(&mut self, method: &ast::Function, _trait_name: &str) -> ir::Function {
@@ -463,7 +502,8 @@ impl Builder {
     }
 
     fn lower_type(&mut self, ty: &ast::TypeExpr) -> ir::TypeId {
-        let repr = type_repr(ty);
+        let expanded = self.aliases.as_mut().and_then(|scope| scope.expand(ty));
+        let repr = type_repr(expanded.as_ref().unwrap_or(ty));
         if let Some(id) = self.type_map.get(&repr) {
             return *id;
         }

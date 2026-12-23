@@ -1196,7 +1196,7 @@ User-facing rules: "How to see the mode of a parameter" and "`#[no_share]`" in `
 - **Baseline (`src/std_policy.rs`).** `ApiMode` is ordered by what a caller loses; `mode_changes` compares two snapshots of schema version 2. Only parameters that can hold a unique value are recorded, because a change of the others breaks no caller.
 - **`#[no_share]` (`src/ownership/no_share.rs`).** `check_no_share` runs in the front end after `ownership::check`, only when a function has the attribute and the program has no error. It turns each share of `analyze_data` in these functions into an `E1372`. The parser reports the attribute in a wrong place (`E1373`).
 - **Calls of `drop` (`src/typecheck.rs`).** `refuse_direct_drop` reports `E1374` where the type checker knows the target: a resolved method or path call, a function value, a method of a type parameter with a `Drop` bound, and a method of a `dyn` value. The calls that generated code makes are not in the IR, so they are never reported. The check returns before effects are checked, so no other error asks for `effects { io }`.
-- **Types that can have a `drop` method (`src/typecheck.rs`).** `check_drop_target` reports `E1375`. `handle_can_have_drop` in `src/ownership.rs` names the handles that can have one. `resolve_drop_impl_types` in `src/codegen/generator_core.rs` replaces an alias in the header of an `impl Drop` by its type; without it `drop` never ran. Two impls for one type, one through an alias, are `E1105`.
+- **Types that can have a `drop` method (`src/typecheck.rs`).** `check_drop_target` reports `E1375`. `handle_can_have_drop` in `src/ownership.rs` names the handles that can have one.
 - **List literals in `E1277`, `E1372` and the share report.** The type checker turns `[a, b]` into calls of `vec.vec_of` and `vec.push`. `is_list_literal` in `src/ownership.rs` recognises them by their spans, and `MovedHow::List` and `Keeper::List` say "the list" in place of these names.
 - **Place in the called function.** While `solve_summaries` works out that a function takes a parameter, it records the first place that keeps it (`KeptAt`). A place that is a call names the function called next. The first place is never replaced, so a chain of places has no cycle, also not for functions that call each other. `notes_of_taker` adds the first and the last place of the chain to the `E1277`. Spans keep the file of their function, so tools must use the first span of a diagnostic for its position and file.
 
@@ -1213,6 +1213,15 @@ User-facing rules: "Taking values out of a `Vec`" and the notes on buffers in "V
 - **Help of `E1327`.** `report_kept` in `src/ownership.rs` names the two functions when the owner of the value is a `Vec`.
 
 Verification: the tests from `a_value_leaves_a_vector_and_ends_once` on in `tests/memory_management_tests.rs`; `the_help_for_an_element_names_the_functions_that_take_it` in `tests/ownership_tests.rs`. Example: `examples/core/take_from_vec.aic`.
+
+## Type Aliases in the IR (TRAIT-T5, #481)
+
+- **Why.** The passes after the IR builder find a type by its name, without its module. An alias `A` of the program therefore changed the meaning of a type parameter `A` in `std` (`E1212` in `std/concurrent.aic`) and of a struct with that name in another module.
+- **Where (`src/alias_scope.rs`).** `ir_builder::build_loaded` knows the module and the type parameters of each item. `AliasScope::expand` replaces an alias by its target when the name is also a type parameter or a declared type anywhere in the program. Other aliases keep their name, so messages and generated documentation can show it. A replaced alias stays in the IR under a hidden name, so the checker still checks its target.
+- **Trait impls.** In an `impl` of a trait every alias is replaced, because a method is stored under the name of its type. Two impls for one type, one through an alias, are `E1105`.
+- **What stays.** A cyclic alias (`E1318`) and a use with the wrong number of arguments (`E1250`) keep the name, so the checker reports them. `ir_builder::build` never replaces an alias; the formatter and the source tools use it.
+
+Verification: `an_impl_for_an_alias_is_one_for_its_type` and `an_alias_keeps_its_meaning_out_of_other_modules` in `tests/check_build_parity_tests.rs`; `drop_is_only_for_types_that_run_it` in `tests/ownership_tests.rs`; `a_drop_method_of_an_alias_runs_for_the_type` in `tests/handle_cleanup_tests.rs`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 

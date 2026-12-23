@@ -1263,3 +1263,81 @@ fn closed_parser_gaps_check_and_build_alike() {
         );
     }
 }
+
+#[test]
+fn an_impl_for_an_alias_is_one_for_its_type() {
+    const SHOW: &str = "trait Show[T] { fn show(self: T) -> Int; }\nstruct S { n: Int }\n";
+    let accepted = [
+        // The method was stored under the name of the alias (`E1228`).
+        "type A = S;\nimpl Show[A] { fn show(self: A) -> Int { self.n } }\nfn main() -> Int { let s = S { n: 4 }; s.show() }\n",
+        // An alias of an alias, and the alias in the body.
+        "type A = B;\ntype B = S;\nimpl Show[A] { fn show(self: S) -> Int { let same: A = self; same.n } }\nfn main() -> Int { S { n: 4 }.show() }\n",
+        // A bound.
+        "type A = S;\nimpl Show[A] { fn show(self: A) -> Int { self.n } }\nfn f[T: Show](x: T) -> Int { x.show() }\nfn main() -> Int { let a: A = S { n: 1 }; f(a) }\n",
+        // A generic alias.
+        "struct W[T] { v: T }\ntype P[T] = W[T];\nimpl Show[P[Int]] { fn show(self: P[Int]) -> Int { self.v } }\nfn main() -> Int { W { v: 2 }.show() }\n",
+    ];
+    for body in accepted {
+        let source = format!("{SHOW}{body}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let twice = format!(
+        "{SHOW}type A = S;\nimpl Show[A] {{ fn show(self: A) -> Int {{ 1 }} }}\nimpl Show[S] {{ fn show(self: S) -> Int {{ 2 }} }}\nfn main() -> Int {{ 0 }}\n"
+    );
+    let (front, _path, _dir) = frontend_for_source(&twice);
+    assert!(
+        error_codes(&front).contains(&"E1105".to_string()),
+        "{:#?}",
+        front.diagnostics
+    );
+}
+
+#[test]
+fn an_alias_keeps_its_meaning_out_of_other_modules() {
+    let accepted = [
+        // `A`, `B` and `T` are type parameters in `std.concurrent`, which read
+        // them as the aliases (`E1212`).
+        "import std.concurrent;\nimport std.string;\nstruct S { n: Int }\ntype A = S;\ntype T = String;\nfn main() -> Int { let a: A = S { n: 1 }; let t: T = \"x\"; a.n + len(t) - len(t) }\n",
+        // `MapEntry` is a struct of `std.map` (`E1250`).
+        "import std.map;\ntype MapEntry = Int;\nfn main() -> Int {\n    let m: Map[String, Int] = map.new_map();\n    let e: MapEntry = 5;\n    e + map.entries(map.insert(m, \"a\", 1)).len\n}\n",
+        // A type parameter of the program itself.
+        "import std.string;\ntype T = String;\nfn same[T](x: T) -> T { x }\nfn main() -> Int { let s: T = \"ab\"; same(3) + len(s) }\n",
+    ];
+    for source in accepted {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let refused = [
+        // Messages name an alias as it is written, and a cycle is one error.
+        ("type Name = String;\nfn main() -> Int { let n: Name = 1; 0 }\n", "E1204", "'Name'"),
+        ("type A = B;\ntype B = A;\nfn main() -> Int { 0 }\n", "E1318", "'A'"),
+        ("import std.map;\ntype MapEntry = Int;\nfn main() -> Int { let e: MapEntry[Int] = 5; e }\n", "E1250", "'MapEntry'"),
+    ];
+    for (source, code, text) in refused {
+        let (front, _path, _dir) = frontend_for_source(source);
+        let found = front
+            .diagnostics
+            .iter()
+            .any(|it| it.code == code && it.message.contains(text));
+        assert!(found, "{source}\n{:#?}", front.diagnostics);
+    }
+}

@@ -11939,38 +11939,13 @@ impl<'a> Checker<'a> {
     /// only the module of `std` that declares the type can implement it. And
     /// generated code cannot tell `W[Ref[Int]]` from `W[Int]`.
     fn check_drop_target(&mut self, impl_def: &ir::ImplDef) {
-        let target_of = |def: &ir::ImplDef| {
-            let is_drop = !def.is_inherent && Self::unqualified_name(&def.trait_name) == "Drop";
-            let written = self
-                .types
-                .get(def.trait_args.first().filter(|_| is_drop)?)?;
-            Some((written.clone(), self.normalize_type(written)))
-        };
-        let Some((written, target)) = target_of(impl_def) else {
+        let is_drop =
+            !impl_def.is_inherent && Self::unqualified_name(&impl_def.trait_name) == "Drop";
+        let written = impl_def.trait_args.first().filter(|_| is_drop);
+        let Some(target) = written.and_then(|written| self.types.get(written)) else {
             return;
         };
-        // The resolver compares the types as they are written, so it does not
-        // see two impls when one of them uses an alias.
-        let is_repeated = (self.program.items.iter())
-            .filter_map(|item| match item {
-                ir::Item::Impl(def) => Some(def),
-                _ => None,
-            })
-            .take_while(|def| def.symbol != impl_def.symbol)
-            .filter_map(target_of)
-            .any(|(other, resolved)| resolved == target && other != written);
-        if is_repeated {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1105",
-                    format!("conflicting impl for trait 'Drop': '{written}' is '{target}', which has one already"),
-                    self.file,
-                    impl_def.span,
-                )
-                .with_help("remove duplicate impl or use a different concrete type"),
-            );
-            return;
-        }
+        let target = self.normalize_type(target);
         let name = base_type_name(&target);
         let structs = self.visible_struct_candidates(name);
         let enums = self.visible_enum_candidates(name);
