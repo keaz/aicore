@@ -13,7 +13,7 @@
 //! running undefined code if that invariant is ever broken.
 
 use super::generator_borrow::BranchValue;
-use super::generator_control_flow::binding_node;
+use super::generator_control_flow::{binding_node, GuardedName};
 use super::*;
 
 /// One binding introduced by a pattern: the name and its entry-block slot. The
@@ -74,7 +74,7 @@ impl<'a> Generator<'a> {
             self.gen_pattern_test(&arm.pattern, &scrutinee, &next_label, &mut bindings, fctx)?;
             fctx.vars.push(BTreeMap::new());
             self.open_region(fctx);
-            let mut owned_names = Vec::new();
+            let mut guarded = Vec::new();
             for binding in bindings {
                 if self.binds_in_place(&binding.ty) {
                     self.bind_address(&binding.name, binding.ty, binding.ptr, fctx);
@@ -82,10 +82,11 @@ impl<'a> Generator<'a> {
                 }
                 if let Some(local) = binding.borrowed {
                     let node = binding_node(&arm.pattern, &binding.name, binding.node);
+                    let name = binding.name;
                     let names = fctx.vars.last_mut().expect("scope");
-                    names.insert(binding.name.clone(), local.clone());
+                    names.insert(name.clone(), local.clone());
                     if !self.last_uses.borrows().patterns.contains(&node) {
-                        owned_names.push((node, binding.name, local));
+                        guarded.push(GuardedName { node, name, local });
                     }
                     continue;
                 }
@@ -113,9 +114,7 @@ impl<'a> Generator<'a> {
                 fctx.current_label = body_label;
             }
             // No other arm looks at the value from here on.
-            for (node, name, local) in owned_names {
-                self.own_borrowed_name(node, &name, &local, fctx);
-            }
+            self.own_guarded_names(guarded, fctx);
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
             if !fctx.terminated {

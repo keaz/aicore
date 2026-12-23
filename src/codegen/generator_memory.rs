@@ -208,9 +208,6 @@ pub(super) struct MemCtx {
     /// The owners of the values that stayed with them, by register, for values
     /// without a place of their own.
     pub(super) borrowed: BTreeMap<String, Vec<ValuePlace>>,
-    /// The names of the current pattern that own their value once the guard
-    /// holds. Until then they borrow it.
-    pub(super) guarded_names: Vec<(ir::NodeId, String, Local)>,
     /// The slots of the iterators that go through a `Vec` in its place.
     pub(super) vec_views: BTreeSet<String>,
 }
@@ -1460,6 +1457,10 @@ impl<'a> Generator<'a> {
         {
             return value;
         }
+        // A copy can have the register of the value it was made from. From here
+        // on the scope owns it, whatever happens to the place of the original.
+        fctx.mem.places.remove(&repr);
+        fctx.mem.borrowed.remove(&repr);
         let holds_handle = self.type_is_unique(&value.ty);
         let slot = if holds_handle || fctx.async_poll_ctx.is_some() {
             let slot = self.alloc_binding_slot(&value.ty, fctx);

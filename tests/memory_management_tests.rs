@@ -1566,3 +1566,160 @@ fn main() -> Int {
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert_eq!(text.matches("error[E1319]").count(), 2, "{text}");
 }
+
+/// Programs whose guards look at other values, or change the matched one.
+const GUARDS: &str = r#"
+struct Holder { item: Option[String], n: Int }
+
+impl Holder {
+    fn swap(&mut self, item: Option[String]) -> Bool { self.item = item; true }
+}
+
+fn holds(b: Bool) -> Bool { b }
+fn nothing() -> Option[String] { None() }
+fn or_none(o: Option[String]) -> String { match o { Some(s) => s, None => "none" } }
+"#;
+
+fn assert_guards_output(body: &str, expected: &[&str]) {
+    assert_users_output(&format!("{GUARDS}{body}"), expected);
+}
+
+#[test]
+fn a_match_in_a_guard_leaves_the_names_of_the_outer_arm_alone() {
+    // Each arm changes the matched value, and still reads its own name then.
+    assert_guards_output(
+        r#"
+fn outer_enum(k: Int) -> String {
+    let mut h = Holder { item: Some(text("outer", k)), n: k };
+    let inner = Some(text("inner", k));
+    match h.item {
+        Some(x) if match inner { Some(y) if string.len(y) > k => true, _ => false } => {
+            h = Holder { item: Some(text("new", k)), n: 0 };
+            let other = text("other", k);
+            f"{x} {other} {or_none(h.item)}"
+        },
+        _ => "wrong arm",
+    }
+}
+
+fn outer_tuple(k: Int) -> String {
+    let mut pair = (text("left", k), text("right", k));
+    let inner = (text("inner", k), k);
+    match pair {
+        (x, y) if match inner { (z, n) if string.len(z) > n => true, _ => false } => {
+            pair = (text("new", k), text("newer", k));
+            let other = text("other", k);
+            f"{x} {y} {other} {pair.0} {pair.1}"
+        },
+        _ => "wrong arm",
+    }
+}
+
+fn outer_bool(k: Int) -> String {
+    let mut a = Some(text("outer", k));
+    let inner = Some(text("inner", k));
+    match k > 0 {
+        flag if match a {
+            Some(x) if match inner { Some(y) if string.len(y) > k => flag, _ => false } => {
+                a = None();
+                let other = text("other", k);
+                string.len(x) == string.len(other)
+            },
+            _ => false,
+        } => or_none(a),
+        _ => "wrong arm",
+    }
+}
+
+fn in_an_argument(k: Int) -> String {
+    let mut a = Some(text("outer", k));
+    let inner = Some(text("inner", k));
+    match a {
+        Some(x) if holds(match inner { Some(y) if string.len(y) > k => true, _ => false }) => {
+            a = Some(text("new", k));
+            let other = text("other", k);
+            f"{x} {other} {or_none(a)}"
+        },
+        _ => "wrong arm",
+    }
+}
+
+fn in_an_if(k: Int) -> String {
+    let mut a = Some(text("outer", k));
+    let inner = Some(text("inner", k));
+    match a {
+        Some(x) if if match inner { Some(y) if string.len(y) > k => true, _ => false } {
+            match inner { Some(z) if string.len(z) > 1 => string.len(x) > 1, _ => false }
+        } else { false } => {
+            a = Some(text("new", k));
+            let other = text("other", k);
+            f"{x} {other} {or_none(a)}"
+        },
+        _ => "wrong arm",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(outer_enum(1));
+    println_str(outer_tuple(2));
+    println_str(outer_bool(3));
+    println_str(in_an_argument(4));
+    println_str(in_an_if(5));
+    0
+}
+"#,
+        &[
+            "outer1 other1 new1",
+            "left2 right2 other2 new2 newer2",
+            "none",
+            "outer4 other4 new4",
+            "outer5 other5 new5",
+        ],
+    );
+}
+
+#[test]
+fn a_guard_that_changes_the_matched_value_does_not_change_the_match() {
+    assert_guards_output(
+        r#"
+fn next_arm(k: Int) -> String {
+    let mut h = Holder { item: Some(text("old", k)), n: k };
+    let found = match h.item {
+        Some(x) if h.swap(nothing()) && string.len(x) > 9 => "wrong arm",
+        Some(y) if if true { h.item = Some(text("new", k)); false } else { false } => "wrong arm",
+        Some(z) => z,
+        None => "wrong arm",
+    };
+    f"{found} {or_none(h.item)}"
+}
+
+fn same_arm(k: Int) -> String {
+    let mut h = Holder { item: Some(text("old", k)), n: k };
+    let found = match h.item {
+        Some(x) if h.swap(Some(text("new", k))) => x,
+        _ => "wrong arm",
+    };
+    f"{found} {or_none(h.item)}"
+}
+
+fn tuple(k: Int) -> String {
+    let mut a = text("old", k);
+    let mut h = Holder { item: Some(text("item", k)), n: k };
+    let found = match (a, h.item) {
+        (x, _) if if h.swap(nothing()) { a = text("new", k); false } else { false } => x,
+        (y, Some(z)) => f"{y} {z}",
+        _ => "wrong arm",
+    };
+    f"{found} {a} {or_none(h.item)}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(next_arm(1));
+    println_str(same_arm(2));
+    println_str(tuple(3));
+    0
+}
+"#,
+        &["old1 new1", "old2 new2", "old3 item3 new3 none"],
+    );
+}

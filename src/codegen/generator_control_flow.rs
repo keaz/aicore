@@ -1,6 +1,16 @@
 use super::generator_borrow::BranchValue;
 use super::*;
 
+/// A name in the pattern of an arm that owns its value once the guard of the arm
+/// holds. Until then it borrows it, because the next arms can still look at the
+/// value. The guard can have a `match` of its own, so only the code of the arm
+/// keeps the list of these names.
+pub(super) struct GuardedName {
+    pub(super) node: ir::NodeId,
+    pub(super) name: String,
+    pub(super) local: Local,
+}
+
 impl<'a> Generator<'a> {
     pub(super) fn store_match_arm_value(
         &mut self,
@@ -57,8 +67,9 @@ impl<'a> Generator<'a> {
 
     /// Declares the name `node` of a pattern. It borrows its part of the matched
     /// value, or owns it until the arm's scope ends. With a guard, a name that
-    /// owns its value gets it once the guard holds (`own_guarded_names`). A
-    /// binding that holds a handle is the part of the matched value itself.
+    /// owns its value gets it once the guard holds: the caller passes the
+    /// result to `own_guarded_names` then. A binding that holds a handle is the
+    /// part of the matched value itself.
     fn bind_pattern_value(
         &mut self,
         node: ir::NodeId,
@@ -66,13 +77,13 @@ impl<'a> Generator<'a> {
         value: Value,
         has_guard: bool,
         fctx: &mut FnCtx,
-    ) {
+    ) -> Option<GuardedName> {
         if self.binds_in_place(&value.ty) {
             let ty = value.ty.clone();
             let slot = self.alloc_address_slot(&ty, fctx);
             self.store_address(value, &slot, fctx);
             self.bind_address(name, ty, slot, fctx);
-            return;
+            return None;
         }
         let borrows = self.last_uses.borrows().patterns.contains(&node);
         if (borrows || has_guard) && self.type_is_counted_data(&value.ty) {
@@ -80,11 +91,8 @@ impl<'a> Generator<'a> {
             if let Some(local) = self.borrow_as_local(&value, scope, fctx) {
                 let names = fctx.vars.last_mut().expect("scope");
                 names.insert(name.to_string(), local.clone());
-                if !borrows {
-                    let guarded = (node, name.to_string(), local);
-                    fctx.mem.guarded_names.push(guarded);
-                }
-                return;
+                let name = name.to_string();
+                return (!borrows).then_some(GuardedName { node, name, local });
             }
         }
         let value = self.own_part(node, value, fctx);
@@ -95,6 +103,7 @@ impl<'a> Generator<'a> {
             slot_repr(&value, &value.ty)
         ));
         self.bind_owned_slot(name, value.ty, ptr, fctx);
+        None
     }
 
     fn gen_match_guard_branch(
@@ -124,8 +133,8 @@ impl<'a> Generator<'a> {
 
     /// Hands the names of a pattern that own their value that value. The guard
     /// of the arm holds, so no other arm looks at it.
-    fn own_guarded_names(&mut self, fctx: &mut FnCtx) {
-        for (node, name, local) in std::mem::take(&mut fctx.mem.guarded_names) {
+    pub(super) fn own_guarded_names(&mut self, names: Vec<GuardedName>, fctx: &mut FnCtx) {
+        for GuardedName { node, name, local } in names {
             self.own_borrowed_name(node, &name, &local, fctx);
         }
     }
@@ -165,13 +174,15 @@ impl<'a> Generator<'a> {
         layout: &EnumLayoutType,
         variant_idx: usize,
         fctx: &mut FnCtx,
-    ) -> Option<()> {
+    ) -> Option<Vec<GuardedName>> {
         let variant = &layout.variants[variant_idx];
         let has_guard = arm.guard.is_some();
+        let mut guarded = None;
         match &pattern.kind {
             ir::PatternKind::Var(binding) => {
                 let node = binding_node(&arm.pattern, binding, pattern.node);
-                self.bind_pattern_value(node, binding, scrutinee.clone(), has_guard, fctx);
+                guarded =
+                    self.bind_pattern_value(node, binding, scrutinee.clone(), has_guard, fctx);
             }
             ir::PatternKind::Variant { args, .. } => {
                 if let (Some(payload_ty), Some(binding_pat)) = (&variant.payload, args.first()) {
@@ -185,7 +196,7 @@ impl<'a> Generator<'a> {
                                 fctx,
                             );
                             let node = binding_node(&arm.pattern, name, binding_pat.node);
-                            self.bind_pattern_value(node, name, payload, has_guard, fctx);
+                            guarded = self.bind_pattern_value(node, name, payload, has_guard, fctx);
                         }
                         ir::PatternKind::Wildcard => {}
                         _ => {
@@ -203,7 +214,7 @@ impl<'a> Generator<'a> {
             _ => {}
         }
 
-        Some(())
+        Some(guarded.into_iter().collect())
     }
 
     pub(super) fn build_no_payload_enum_with_tag(
@@ -2051,7 +2062,6 @@ impl<'a> Generator<'a> {
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
-                self.own_guarded_names(fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2102,7 +2112,6 @@ impl<'a> Generator<'a> {
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
-                self.own_guarded_names(fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2418,7 +2427,7 @@ impl<'a> Generator<'a> {
                 fctx.current_label = eval_label.clone();
 
                 self.open_region(fctx);
-                self.bind_enum_match_pattern_for_variant(
+                let guarded = self.bind_enum_match_pattern_for_variant(
                     arm,
                     selected_pattern,
                     &scrutinee,
@@ -2436,7 +2445,7 @@ impl<'a> Generator<'a> {
                     self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                     fctx.lines.push(format!("{}:", body_label));
                     fctx.current_label = body_label;
-                    self.own_guarded_names(fctx);
+                    self.own_guarded_names(guarded, fctx);
                 }
 
                 let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2702,14 +2711,14 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", arm_labels[idx]));
             fctx.current_label = arm_labels[idx].clone();
             self.open_region(fctx);
-            self.bind_tuple_match_pattern(arm, &arm.pattern, &scrutinee, fctx)?;
+            let guarded = self.bind_tuple_match_pattern(arm, &arm.pattern, &scrutinee, fctx)?;
 
             if let Some(guard) = arm.guard.as_ref() {
                 let body_label = self.new_label(&format!("match_tuple_body_{idx}"));
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
-                self.own_guarded_names(fctx);
+                self.own_guarded_names(guarded, fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2961,7 +2970,7 @@ impl<'a> Generator<'a> {
         pattern: &ir::Pattern,
         value: &Value,
         fctx: &mut FnCtx,
-    ) -> Option<()> {
+    ) -> Option<Vec<GuardedName>> {
         match &pattern.kind {
             ir::PatternKind::Wildcard
             | ir::PatternKind::Int(_, ..)
@@ -2970,7 +2979,7 @@ impl<'a> Generator<'a> {
             | ir::PatternKind::Bool(_)
             | ir::PatternKind::Float(_)
             | ir::PatternKind::Range { .. }
-            | ir::PatternKind::Unit => Some(()),
+            | ir::PatternKind::Unit => Some(Vec::new()),
             ir::PatternKind::Binding { pattern: inner, .. } => {
                 self.diagnostics.push(Diagnostic::error(
                     "E5017",
@@ -2982,14 +2991,16 @@ impl<'a> Generator<'a> {
             }
             ir::PatternKind::Var(binding) => {
                 let node = binding_node(&arm.pattern, binding, pattern.node);
-                self.bind_pattern_value(node, binding, value.clone(), arm.guard.is_some(), fctx);
-                Some(())
+                let has_guard = arm.guard.is_some();
+                let guarded =
+                    self.bind_pattern_value(node, binding, value.clone(), has_guard, fctx);
+                Some(guarded.into_iter().collect())
             }
             ir::PatternKind::Or { patterns } => {
                 if let Some(first) = patterns.first() {
                     self.bind_tuple_match_pattern(arm, first, value, fctx)
                 } else {
-                    Some(())
+                    Some(Vec::new())
                 }
             }
             ir::PatternKind::Variant { name, args } if name == TUPLE_INTERNAL_NAME => {
@@ -3024,6 +3035,7 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 }
+                let mut guarded = Vec::new();
                 for (idx, arg) in args.iter().enumerate() {
                     let field_value = self.extract_tuple_field_value(
                         value,
@@ -3031,9 +3043,9 @@ impl<'a> Generator<'a> {
                         &tuple_layout.fields[idx].ty,
                         fctx,
                     );
-                    self.bind_tuple_match_pattern(arm, arg, &field_value, fctx)?;
+                    guarded.extend(self.bind_tuple_match_pattern(arm, arg, &field_value, fctx)?);
                 }
-                Some(())
+                Some(guarded)
             }
             ir::PatternKind::Variant { .. } => {
                 self.diagnostics.push(Diagnostic::error(
