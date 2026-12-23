@@ -1045,7 +1045,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 **Adding a runtime function that takes or returns a shared value.**
 
 1. Borrow the arguments. To keep one after the call, copy it or add a reference (`aic_rt_retain`, `aic_rt_vec_retain`, or the hand-over functions when another thread gets it).
-2. Return new storage: allocate with `malloc` (the macro) or `aic_rt_string_clone`. Never return a pointer into an argument, a static buffer or memory from libc.
+2. Return new storage: allocate with `malloc` (the macro) or `aic_rt_string_clone`. Do not test for `NULL`: [the allocator ends the process](#running-out-of-memory-and-stack-mem-t15). Never return a pointer into an argument, a static buffer or memory from libc.
 3. Set every out pointer to `NULL` first (`AIC_RT_CLEAR_OUT(out)`). On failure it must be `NULL` or a valid block, because the generated code releases it either way.
 4. Mark an array that becomes a `Vec` with `aic_rt_vec_adopt(ptr, len)`.
 5. In the lowering, register the result with `temp_value`, or build an `Option`/`Result` with `select_result` or `wrap_option_with_condition`, which take an owned payload. When the result can alias an argument or an element of a container, use `wrap_borrowed_option` or `share_value`. Release or register every out string that is not returned.
@@ -1056,7 +1056,7 @@ A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle do
 
 **Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and once in the reference build (`--count-every-copy`), and compares the output, which finds a plain read of a released block and a wrong borrow; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
-**Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
+**Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A failed allocation ends with the same message and exit code there. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 
 **Self-host.** The frozen compiler in `compiler/aic` links this runtime and never releases anything. The functions it calls keep their signature and still borrow their arguments (`aic_rt_vec_push`, `aic_rt_vec_get`, the `aic_rt_string_*` functions it uses).
 

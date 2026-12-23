@@ -115,7 +115,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 `insert`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`.
 
-A map stops the program with the panic `map: out of memory` when there is no memory for a new entry.
+A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
 
 ## Memory
 
