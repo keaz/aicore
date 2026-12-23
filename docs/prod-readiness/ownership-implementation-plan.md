@@ -21,10 +21,52 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 | 3.10 | Show parameter modes, `#[no_share]` | MEM-T11, needs issue | S | 3.6 | no |
 | 4.9 | Native concurrency payloads, `Arc` with shared access | [#484] | M | 3.7, 3.9 | as its issue says |
 | 3.11 | Reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, needs issue | M | 3.9, 3.3 | no |
+| 3.12 | Runtime tables that several threads can use | MEM-T13, needs issue | M | 3.8 | no |
+| 3.13 | Memory test gates: sanitizers and generated programs | MEM-T14, needs issue | M | 3.12 | no |
+| 3.14 | Out of memory and stack overflow stop with a message | MEM-T15, needs issue | M | 3.5 | no |
+| 3.15 | Owners for channels, locks, tasks and sockets; no fixed limits | MEM-T16, needs issue | L | 4.9 | depends on the open decision below |
+| 3.16 | Take values out of containers; release large buffers behind small views | MEM-T17, needs issue | S | 3.9 | no |
+| 3.17 | Production gate | MEM-T18, needs issue | M | all of the above, 4.7 | no |
 
-Work through it in this order. 3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
+Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-how-they-are-addressed): 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.7 ([#483]), 3.17. 3.12 comes first after 3.8 because it fixes a crash in programs that are correct. 3.13 comes before 3.9 so that the largest change to code generation is made under the new gates.
+
+3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
 
 Why 3.7 comes before the speed work: today a `Drop` value is a counted block whose release is visible, and code generation has an exception for it in several places (`type_is_transferable`, copies, closures). Removing the exception first makes 3.8 and 3.9 smaller. The breaking change also reaches users while few programs have a `Drop` impl.
+
+## Limits and how they are addressed
+
+A review on 2026-12-23 looked for everything that keeps the memory management from production use. The programs behind the "seen" entries ran with the compiler of `3bae8c6` (after 3.7) on macOS.
+
+### Gaps that must be closed
+
+| Limit | Evidence | Closed by |
+|---|---|---|
+| Threads that open maps at the same time crash the process. The tables of maps, buffers and files have no lock | Seen: three tasks that each create 20,000 maps crashed in 8 of 8 runs. The same work on one thread, and three tasks without maps, passed 6 of 6 | 3.12 |
+| No gate finds a data race, and `--check-leaks` does not see a plain read of a released block | No sanitizer runs in CI. 3.8 compares outputs, which finds only reads that change the output | 3.13 |
+| A failed allocation can lose data without a message | Seen: `vec.reserve` for 10^12 elements returns normally with the old capacity. Read in the code: generated code ignores the error result of `aic_rt_vec_push_counted`, so a `push` that gets no memory drops the item, and async frames are written without a test for null | 3.14 |
+| Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
+| `Mutex[T]`, `RwLock[T]`, channels, tasks, sockets and processes are never closed automatically, and `close_mutex` does not accept a `Mutex[T]` | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
+| Fixed limits: 128 channels, mutexes, reader-writer locks, tasks and sockets, 64 processes and routers, 1,024 files. `new_mutex` returns handle 0 when its table is full | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
+| A panic runs no `drop` and closes nothing, and one bad request ends a server | [#474] | 3.5 |
+| A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |
+| No recursive data types | Seen: `struct Node { kids: Vec[Node] }` is `E1294` | 3.3 |
+| Values that cross to another thread are copied in full | ADR 0001 | 4.9 |
+| A small view keeps a large buffer | Seen: 50 vectors of one `Int` each, made by removing items from the front of 20,000, held 13.2 MB | 3.16 |
+| A unique value in the middle of a `Vec` cannot be taken out | `E1327`; `vec.remove_at` returns only the vector | 3.16 |
+| A `Map` cannot store structs, vectors or handles | `E1292` | 4.7 ([#483]) for data; handles stay in a `Vec` |
+
+A queue that pushes at the end and removes from the front was suspected too, but it is fine: 300,000 turns never held more than 301 bytes.
+
+### Limits that stay, by decision
+
+These are the price of having no lifetimes and no garbage collector. They are documented and do not block production use.
+
+- **References are not stored or returned.** A struct holds the value instead, which costs one count.
+- **No cyclic data.** Graphs use indexes into a `Vec`. 3.15 adds one exception, see there.
+- **A change to a value with a second owner copies it once.** The share report and `#[no_share]` show where.
+- **C code is trusted.** `extern "C"` functions can break every rule. `--check-leaks` and `--asan` help to find such errors.
+- **One allocator.** There are no arenas and no allocators chosen by the program.
 
 ## Changes to existing issues
 
@@ -245,7 +287,7 @@ The issue stays as it is, with these decisions and additions:
 - `arc_new` takes its value and marks its blocks, and the blocks they contain, as shared between threads. A marked block has a count in a range of its own (negative, apart from the value for static data), and only marked blocks use atomic operations. `aic_rt_retain` and `aic_rt_release` keep one test on the fast path. `aic_rt_is_unique` is false for a marked block, so a change copies it.
 - `arc_get` returns a share of the marked value: O(1) and without a copy.
 - `Mutex[T]` owns its value. A guard is an exclusive borrow, and `guard_set` takes.
-- The tables of maps, buffers and files need a lock (found in MEM-T2).
+- The tables of maps, buffers and files get their locks in 3.12, before this step.
 
 **Added acceptance.** Sending a `Vec[String]` with one owner through a channel allocates nothing. Eight threads read one `Arc[Vec[String]]` under a thread sanitizer without a report. Single-threaded programs of 3.8 and 3.9 keep their times.
 
@@ -272,11 +314,151 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Codes.** None. **Size.** M.
 
+### 3.12 MEM-T13: Runtime tables that several threads can use
+
+**Problem.** `aic_rt_maps`, `aic_rt_buffers` and the table of files are shared by all threads and have no lock. Opening a map can move the table while another thread reads it. A correct program with three tasks that use their own maps crashes.
+
+**Scope.**
+
+- Make every table of the runtime that is shared by the process safe: maps, buffers, files, processes, sockets, TLS, routers. Go through all `static` variables in `src/codegen/runtime/part*.c` and record for each one why it is safe.
+- A slot must not move while a thread uses it: use a table of blocks with fixed addresses instead of `realloc`.
+- Taking and returning a slot is O(1), with a list of free slots. Today `aic_rt_map_new` searches from the start.
+- Reading or changing one map takes no lock that all maps share. A map has one owner, so its entries need none. Where several threads can reach one object through ids, it gets its own lock.
+- This moves the item about the tables from 4.9 to here.
+
+**Files.** `src/codegen/runtime/part01.c` to `part05.c`, `docs/io-concurrency-runtime.md`, `docs/ai-agent-implementation.md`.
+
+**Tests.** `tests/execution_tests.rs`: several tasks that open, use and close maps, sets, buffers and files at the same time, with checked results; a stale id is still refused. A run of these programs under ThreadSanitizer.
+
+**Example.** `examples/io/maps_in_threads.aic`, with a checked sum, in the run list and the leak gate.
+
+**Acceptance.**
+
+- [ ] The program from the review passes 100 runs in a row, and ThreadSanitizer reports nothing.
+- [ ] A loop on one thread that creates and drops maps is not slower than before.
+
+**Codes.** None. **Size.** M.
+
+### 3.13 MEM-T14: Memory test gates
+
+**Problem.** The analysis now decides when memory is freed, so an error in it is a use after free. The present tests cover only the programs that somebody wrote.
+
+**Scope.**
+
+- **AddressSanitizer:** `make examples-asan-check` runs every example with `--asan`. AddressSanitizer sees each read of a released block, also when the output does not change.
+- **ThreadSanitizer:** `aic run --tsan`, and a gate for all examples and tests that use threads.
+- **Reference mode:** a hidden compiler option that turns off all borrowing and last-use transfer, so that each copy is counted. Its result is the correct one by construction. The gate builds each example in both modes and compares output, order of `drop`, and leaks.
+- **Generated programs:** a generator of small, well-typed programs that move, share, borrow and change strings, vectors, structs, enums, closures and `Drop` values, with branches, loops and early exits. Each program runs in both modes and under `--check-leaks`. A fixed seed and a small number in `make ci`; a large number in the nightly job. A failure prints the seed and a reduced program.
+- Keep the added time in `make ci` below three minutes. The rest runs nightly, on Linux and macOS.
+
+**Files.** `src/main.rs`, `src/cli_contract.rs`, `src/toolchain.rs`, `src/codegen/generator_memory.rs`, `scripts/ci/`, `Makefile`, `.github/workflows/ci.yml`, `.github/workflows/nightly-fuzz.yml`, `docs/verification-quality/`.
+
+**Tests.** The gates are tests themselves. In addition, prove that they work: an error put into the analysis on purpose (a borrow instead of a share) must be found by the generator, and a missing lock by ThreadSanitizer. Record both in the hand-over; do not commit the errors.
+
+**Acceptance.**
+
+- [ ] All gates pass, with 100,000 generated programs in one nightly run.
+- [ ] Both errors put in on purpose are found.
+
+**Codes.** None. **Size.** M.
+
+### 3.14 MEM-T15: Out of memory and stack overflow
+
+**Problem.** The runtime returns null or an error code when memory runs out, and most callers ignore it. The program goes on with missing data or crashes. A stack overflow ends the process without a message.
+
+**Scope.**
+
+- One rule: an allocation that the program did not ask to handle never fails silently. The process ends with a message that names the size and a fixed exit code. It does not unwind, because `drop` could need memory.
+- Apply it in the allocator itself, so that no caller has to test. Then remove the tests that became dead, and the ignored error results in generated code.
+- Sizes that overflow are treated the same way.
+- `vec.try_reserve(v, n) -> Result[Vec[T], ...]` for programs that must handle large requests from outside. Limits on input (JSON, HTTP) stay errors as today.
+- Stack overflow: a handler on its own stack prints a message for the main thread and for tasks. Tasks get a documented stack size.
+
+**Files.** `src/codegen/runtime/part01.c` to `part05.c`, `src/codegen/generator_collections.rs`, `src/codegen/generator_core.rs`, `std/vec.aic`, `docs/reference/memory.md`, `docs/std-api-baseline.json`.
+
+**Tests.** `tests/execution_tests.rs`: a test switch in the runtime makes the n-th allocation fail; for every n the program either gives the right output or ends with the message. `try_reserve` with a size that cannot work. Deep recursion on the main thread and in a task.
+
+**Example.** `examples/core/try_reserve.aic`.
+
+**Acceptance.**
+
+- [ ] With a failure at each allocation in turn, no example of a chosen set prints a wrong result, hangs or crashes without the message.
+- [ ] The speed programs of 3.8 and 3.9 keep their times.
+
+**Codes.** None. **Size.** M.
+
+### 3.15 MEM-T16: Owners for channels, locks, tasks and sockets
+
+**Problem.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners, processes and routers are plain ids. Nothing closes them, some cannot be closed at all, and their tables are small and fixed. A server that makes one lock for each request stops working after 128 requests.
+
+**Scope.** (Proposed. See [the open decision](#open-decision-for-315).)
+
+- **Counted:** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`. Copies stay allowed, because threads share them. Each copy adds an atomic count, and the last one closes the object and releases what it stores.
+- When the last `Sender` ends, a waiting receiver gets `Closed` after the values that are still in the queue. When the last `Receiver` ends, the queue is emptied and senders get `Closed`.
+- **Unique:** sockets, listeners, TLS streams, processes and routers, like `FileHandle` today.
+- **Tasks:** dropping a `Task` lets it run to its end and then releases its result. Scopes keep their rule.
+- Tables grow as in 3.12. A constructor that fails for another reason returns an error (4.9).
+- **Cycles.** A lock can now contain itself, for example a `Mutex` in a struct that the same mutex stores. Such a cycle is never released. It is a leak and not a memory error; `--check-leaks` reports it by type, and `docs/reference/memory.md` describes it. An emptied queue breaks the usual case of a message that carries its own reply channel. Rule 12 of ADR 0002 gets this exception.
+- [#495] then only adds states and closed constructors.
+
+**Files.** `src/ownership.rs`, `src/ownership/intrinsics.rs`, `src/codegen/generator_memory.rs`, `src/codegen/runtime/part03.c`, `part04.c`, `part05.c`, `std/concurrent.aic`, `std/net.aic`, `std/tls.aic`, `std/proc.aic`, `std/router.aic`, `docs/adr/0002-ownership-memory-model.md`, `docs/reference/memory.md`, `docs/io-concurrency-runtime.md`.
+
+**Tests.** `tests/handle_cleanup_tests.rs`: the last copy closes, on each way out of a scope and in another thread; both ends of a channel; a task that is dropped before it ends. `tests/ownership_tests.rs`: `E1277` for a socket used after a move. More than 10,000 of each object, one after the other and 1,000 at the same time.
+
+**Examples.** `examples/io/channels_close_themselves.aic` and, for the unique types, `examples/io/socket_moved_invalid.aic` (`E1277`).
+
+**Acceptance.**
+
+- [ ] Creating and dropping 100,000 mutexes and channels keeps the memory constant.
+- [ ] `--check-leaks` lists open objects of all these types.
+- [ ] Every example and `std` module compiles, or the change is listed with its migration.
+
+**Codes.** `E1277` covers it. **Size.** L.
+
+### 3.16 MEM-T17: Take values out of containers, and views of large buffers
+
+**Problem.** A unique value cannot leave the middle of a `Vec`, and a vector that was shortened keeps its whole buffer.
+
+**Scope.**
+
+- `vec.take_at(v, i) -> (Option[T], Vec[T])` and `vec.swap_remove(v, i) -> (Option[T], Vec[T])`, for every `T`. The help of `E1327` for an element names them.
+- When removal leaves less than a quarter of a large buffer in use, the elements move to a buffer of the right size. The cost stays O(1) for each removal on average.
+
+**Files.** `std/vec.aic`, `src/ownership.rs`, `src/ownership/intrinsics.rs`, `src/codegen/generator_collections.rs`, `src/codegen/runtime/part01.c`, `docs/reference/memory.md`, `docs/errors/catalog.md`, `docs/std-api-baseline.json`.
+
+**Tests.** `tests/memory_management_tests.rs`: take a map and a `Drop` value out of a vector, first, middle, last and out of range, with one close for each; the peak memory of the view program from the review.
+
+**Example.** `examples/core/take_from_vec.aic`.
+
+**Acceptance.**
+
+- [ ] The view program from the review holds less than 100 KB instead of 13.2 MB.
+- [ ] Removing 1,000,000 items from the front is not slower than before by more than 10%.
+
+**Codes.** None. **Size.** S.
+
+### 3.17 MEM-T18: Production gate
+
+**Problem.** "Ready for production" needs a definition that can be checked.
+
+**Scope.** The memory management is ready when all of this is true on Linux and macOS. The step adds what is missing and records the results.
+
+- [ ] Every entry of "Gaps that must be closed" is closed, with a test that failed before.
+- [ ] All gates of 3.13 pass, and the nightly job has been green for seven runs in a row.
+- [ ] A soak test: an HTTP server with JSON, maps, tasks, channels and a handler that panics now and then serves 1,000,000 requests. The resident memory after 100,000 requests and at the end differs by less than 5%, and no object is open at the end.
+- [ ] The speed programs of 3.2, 3.8 and 3.9 are within their targets, and a gate reports a loss of more than 20%.
+- [ ] `docs/reference/memory.md` describes the model without references to unfinished work, and has a section on limits that stay.
+- [ ] No open issue describes a crash, leak or wrong result caused by memory management.
+
+**Files.** `scripts/ci/`, `benchmarks/`, `Makefile`, `.github/workflows/`, `docs/reference/memory.md`, `docs/prod-readiness/language-production-roadmap.md`.
+
+**Codes.** None. **Size.** M.
+
 ## After the acceptance of ADR 0002
 
 1. Done: its status is accepted, and ADR 0001 says which rules it replaces.
 2. Done: the execution plan names the new design for Wave 3 and has the rows 3.6 to 3.11.
-3. Open: create the issues MEM-T7 to MEM-T12 from this file, and add a comment to [#472], [#473], [#474] and [#484] with their section.
+3. Open: create the issues MEM-T7 to MEM-T18 from this file, and add a comment to [#472], [#473], [#474] and [#484] with their section.
 
 ## Decisions for the user
 
@@ -288,11 +470,21 @@ The three decisions are in [ADR 0002](../adr/0002-ownership-memory-model.md#deci
 | 2. One owner for `Drop` types | 3.7 is dropped. 3.8 and 3.9 keep the exception for drop cells, and `drop` stays at the last copy |
 | 3. Second-class references | 3.4 needs lifetimes for stored and returned references and becomes much larger. The other steps do not change |
 
+### Open decision for 3.15
+
+Sockets, listeners, TLS streams, processes and routers can become unique, or stay ids that are closed by hand.
+
+- **Unique (recommended).** They close themselves, like files. A program that uses a copy after a move gets `E1277`, so some programs must change.
+- **Ids.** No program changes, but a forgotten close stays a leak that ends a server after 128 sockets or, with growing tables, when the system has no file descriptors left.
+
+Channels and locks do not depend on this decision: counting their copies keeps every program valid. One result changes: a receiver whose senders are all gone gets `Closed` instead of waiting forever.
+
 [#424]: https://github.com/keaz/aicore/issues/424
 [#470]: https://github.com/keaz/aicore/issues/470
 [#471]: https://github.com/keaz/aicore/issues/471
 [#472]: https://github.com/keaz/aicore/issues/472
 [#473]: https://github.com/keaz/aicore/issues/473
 [#474]: https://github.com/keaz/aicore/issues/474
+[#483]: https://github.com/keaz/aicore/issues/483
 [#484]: https://github.com/keaz/aicore/issues/484
 [#495]: https://github.com/keaz/aicore/issues/495

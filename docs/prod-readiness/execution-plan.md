@@ -360,6 +360,12 @@ Design: [ADR 0002](../adr/0002-ownership-memory-model.md) (accepted 2026-12-23: 
 | 3.5 | Panic recovery boundary and drop on panic | [#474] | M | 3.7, 3.9 |
 | 3.10 | Show parameter modes, `#[no_share]` | MEM-T11, needs issue | S | 3.6 |
 | 3.11 | Optional: reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, needs issue | M | 3.9, 3.3 |
+| 3.12 | Runtime tables that several threads can use | MEM-T13, needs issue | M | 3.8 |
+| 3.13 | Memory test gates: sanitizers and generated programs | MEM-T14, needs issue | M | 3.12 |
+| 3.14 | Out of memory and stack overflow stop with a message | MEM-T15, needs issue | M | 3.5 |
+| 3.15 | Owners for channels, locks, tasks and sockets; no fixed limits | MEM-T16, needs issue | L | 4.9 |
+| 3.16 | Take values out of containers; views of large buffers | MEM-T17, needs issue | S | 3.9 |
+| 3.17 | Production gate for memory management | MEM-T18, needs issue | M | 3.3 to 3.16, 4.7, 4.9 |
 
 Notes:
 
@@ -369,7 +375,7 @@ Notes:
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
-Work through the table from top to bottom. The [ownership implementation plan](ownership-implementation-plan.md) has the scope, tests and acceptance criteria of 3.6 to 3.11, and what changes for 3.3, 3.4, 3.5 and 4.9. 3.10 can run in parallel with 3.8 or later. Wave 4 items that do not need memory work can run alongside.
+Order of work: 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.7, 3.17. The [ownership implementation plan](ownership-implementation-plan.md) lists the known limits of the memory management and what closes each one. It has the scope, tests and acceptance criteria of 3.6 to 3.17, and what changes for 3.3, 3.4, 3.5 and 4.9. 3.10 can run in parallel with 3.8 or later. Wave 4 items that do not need memory work can run alongside.
 
 ### Wave 3 progress
 
