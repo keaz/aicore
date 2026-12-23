@@ -157,7 +157,7 @@ test-tsan: export AIC_TSAN := 1
 test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66:report_thread_leaks=0
 test-tsan:
 	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS) --skip $(THREAD_TESTS_SKIPPED)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
-	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e9:
 	$(CARGO) test --locked --test e9_release_ops_tests
