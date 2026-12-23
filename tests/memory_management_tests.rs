@@ -1517,11 +1517,20 @@ fn changed(id: Int) -> Int {
     d.m.handle -= id * 3;
     d.s.handle + d.r.handle + d.m.handle
 }
+fn rename(s: RefMut[Sender[Int]], id: Int) -> Int { s.handle = id * 2; s.handle -= id; s.handle }
+fn id_of(m: Ref[Mutex[Int]]) -> Int { m.handle }
+fn through(id: Int) -> Int {
+    let mut d = desk(id);
+    let r = &mut d.r;
+    *r = Receiver { handle: id };
+    let read = r.handle;
+    rename(&mut d.s, id) + read + id_of(&d.m)
+}
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let Ok(r) = real.make() else { return 1; };
     let mut good = 0;
     for id in real.ids(r) {
-        for n in [whole(id), field(id), element(id), changed(id)] { good = good + if n == id * 3 { 1 } else { 0 }; };
+        for n in [whole(id), field(id), element(id), changed(id), through(id)] { good = good + if n == id * 3 { 1 } else { 0 }; };
     };
     print_int(good);
     println_str(if real.works(r) { "works" } else { "closed" });
@@ -1533,7 +1542,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let output = run_file_with_leak_check(&file, &[], &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(stdout, "12\nworks\n", "stderr={stderr}");
+    assert_eq!(stdout, "15\nworks\n", "stderr={stderr}");
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
 
     // The value that was there before ends, as in `tx = Sender { handle: 0 }`.

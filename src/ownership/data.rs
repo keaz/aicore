@@ -151,6 +151,62 @@ pub fn analyze_data(
     program.ownership.data = DataOwnership { params, kept };
 }
 
+/// `E1332`: a closure that captured a reference is kept, so it can run after
+/// the place behind the reference is gone. The program must have passed
+/// [`check`]. Without such a closure this does nothing.
+pub fn check_kept_closures(
+    program: &ir::Program,
+    checked: &TypecheckOutput,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    if !program.ownership.captures_references {
+        return Vec::new();
+    }
+    let analysis = Analysis::new(program, checked, file, item_modules, module_files);
+    let mut data = DataAnalysis::new(&analysis, program, checked, None);
+    data.solve();
+    let mut found = BTreeMap::new();
+    for (symbol, info) in &analysis.functions {
+        if info.func.is_intrinsic || info.func.is_extern || !analysis.touches_references(info.func)
+        {
+            continue;
+        }
+        for (captured, keeper) in data.analyze(*symbol).kept_references {
+            let key = (
+                info.file.clone(),
+                captured.closure.start,
+                captured.name.clone(),
+            );
+            found
+                .entry(key)
+                .or_insert_with(|| captured.refuse(&keeper, &info.file));
+        }
+    }
+    found.into_values().collect()
+}
+
+impl Captured {
+    fn refuse(&self, keeper: &Keeper, file: &str) -> Diagnostic {
+        let what = match keeper {
+            Keeper::Result => "returned".to_string(),
+            Keeper::Call(name) => format!("passed to '{name}', which keeps it"),
+            Keeper::List => "put into a list".to_string(),
+            Keeper::Field(name) => format!("stored in field '{name}'"),
+            Keeper::Element(name) => format!("stored in an element of '{name}'"),
+            Keeper::Payload(name) => format!("stored in '{name}'"),
+            Keeper::Dyn(name) => format!("turned into a '{name}'"),
+            _ => "kept".to_string(),
+        };
+        let name = &self.name;
+        let message = format!("a closure that captured the reference '{name}' cannot be {what}");
+        Diagnostic::error("E1332", message, file, self.closure).with_help(format!(
+            "capture the value: read it before the closure, `let value = *{name};`, and use `value` in it"
+        ))
+    }
+}
+
 /// The step from a `Vec` to an element that something reads out of it. It
 /// stands for the `Option` around the element too.
 const ELEMENT: &str = "[]";
@@ -504,6 +560,7 @@ struct Analyzed {
     /// calls in tail position.
     takes: BTreeSet<(ir::SymbolId, usize)>,
     kept: Vec<KeptValue>,
+    kept_references: Vec<(Captured, Keeper)>,
     borrows: Borrows,
 }
 
@@ -542,6 +599,24 @@ enum LocalKind {
     Outside,
 }
 
+impl Local {
+    fn hold_references(&mut self, references: Vec<Captured>) {
+        let places = references.iter().map(|captured| captured.place.clone());
+        self.captures.extend(places);
+        self.references.extend(references);
+    }
+
+    /// The places that the part `path` of the binding stands for.
+    fn places_for<'p>(&'p self, path: &'p [String]) -> impl Iterator<Item = Place> + 'p {
+        // `r.*&` is the place that `r` refers to.
+        let path = match path.split_first() {
+            Some((step, rest)) if self.is_reference && step == REFERENCE_FIELD => rest,
+            _ => path,
+        };
+        self.origins.iter().map(|origin| origin.join(path))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Local {
     name: String,
@@ -553,6 +628,8 @@ struct Local {
     /// what it captured.
     closures: BTreeSet<ir::NodeId>,
     captures: Vec<Place>,
+    /// See [`Value::references`]. `captures` has their places too.
+    references: Vec<Captured>,
     /// `None` for a binding that can never become an owner.
     key: Option<BindingKey>,
     /// The `if` and `match` expressions that the value came through, see
@@ -561,6 +638,9 @@ struct Local {
     /// Set for the hidden iterator of a `for` loop over the elements of a
     /// `Vec`.
     vec_loop: Option<VecLoop>,
+    /// The binding is a reference; then `origins` has the places that it can
+    /// refer to, of all its assignments.
+    is_reference: bool,
 }
 
 /// A `for` loop over a `Vec`.
@@ -572,6 +652,16 @@ struct VecLoop {
     kept: Option<usize>,
     /// The elements move out.
     hands_over: bool,
+}
+
+/// A reference that a closure captured.
+#[derive(Debug, Clone)]
+struct Captured {
+    /// The place behind it.
+    place: Place,
+    /// The variable.
+    name: String,
+    closure: Span,
 }
 
 /// Where the value of an expression is.
@@ -587,6 +677,9 @@ struct Value {
     /// Closures inside the value that borrow what they captured.
     closures: BTreeSet<ir::NodeId>,
     captures: Vec<Place>,
+    /// The references that closures in the value captured. The places behind
+    /// them stay in use as long as the value.
+    references: Vec<Captured>,
     /// The `if` and `match` expressions that the value came through. It is in
     /// one of `places`, but only the paths know in which one.
     branches: BTreeSet<ir::NodeId>,
@@ -665,8 +758,13 @@ struct Lowering<'l> {
     /// The open loops: label and number.
     loops: Vec<(Option<String>, usize)>,
     loop_count: usize,
+    /// What `break` gives the open loops: the places of references, and the
+    /// references in closures.
+    loop_results: BTreeMap<usize, Value>,
     closure_depth: usize,
     keeps: Vec<Keep>,
+    /// The references in closures that something outside the function keeps.
+    kept_references: Vec<(Captured, Keeper)>,
     /// The places that steps changed, in the order in which they were added.
     changes: Vec<Place>,
     takes: BTreeSet<(ir::SymbolId, usize)>,
@@ -698,8 +796,10 @@ impl<'l> Lowering<'l> {
             scope_starts: vec![0],
             loops: Vec::new(),
             loop_count: 0,
+            loop_results: BTreeMap::new(),
             closure_depth: 0,
             keeps: Vec::new(),
+            kept_references: Vec::new(),
             changes: Vec::new(),
             takes: BTreeSet::new(),
             bodies: Vec::new(),
@@ -796,6 +896,7 @@ impl<'l> Lowering<'l> {
         Analyzed {
             takes,
             kept,
+            kept_references: self.kept_references,
             borrows: self.borrows,
         }
     }
@@ -858,9 +959,11 @@ impl<'l> Lowering<'l> {
             origins: Vec::new(),
             closures: BTreeSet::new(),
             captures: Vec::new(),
+            references: Vec::new(),
             key: None,
             branches: BTreeSet::new(),
             vec_loop: None,
+            is_reference: self.is_reference(ty),
         });
         self.locals.len() - 1
     }
@@ -912,8 +1015,8 @@ impl<'l> Lowering<'l> {
         }
         let local = &self.locals[place.root];
         let others = visit(place, local);
-        for origin in &local.origins {
-            self.follow(&origin.join(&place.path), seen, visit);
+        for origin in local.places_for(&place.path) {
+            self.follow(&origin, seen, visit);
         }
         for other in others {
             self.follow(other, seen, visit);
@@ -935,6 +1038,10 @@ impl<'l> Lowering<'l> {
 
     /// Whether the value in `place` can never leave it, and why.
     fn refusal(&self, place: &Place) -> Option<ShareReason> {
+        let read = self.read_with(place);
+        if read.iter().any(|(place, _)| place.is_behind_reference()) {
+            return Some(ShareReason::Caller);
+        }
         let mut found = None;
         for base in self.bases(place) {
             let local = &self.locals[base.root];
@@ -979,8 +1086,10 @@ impl<'l> Lowering<'l> {
     fn describe(&self, place: &Place) -> String {
         let local = &self.locals[place.root];
         let is_hidden = |name: &str| name.starts_with('$') || name.starts_with("aic_for_");
-        if is_hidden(&local.name) && !local.origins.is_empty() {
-            return self.describe(&local.origins[0].join(&place.path));
+        if is_hidden(&local.name) {
+            if let Some(origin) = local.places_for(&place.path).next() {
+                return self.describe(&origin);
+            }
         }
         if local.kind == LocalKind::Outside {
             return "a shared value".to_string();
@@ -994,7 +1103,7 @@ impl<'l> Lowering<'l> {
         let mut name = match local.name.as_str() {
             "" => render_place(
                 "a temporary value",
-                steps.filter(|step| *step != DEREF_FIELD),
+                steps.filter(|step| !is_dereference(step)),
             ),
             name => render_place(name, steps),
         };
@@ -1012,8 +1121,30 @@ impl<'l> Lowering<'l> {
         out.push(Step::Read(place.clone(), span));
     }
 
+    /// The references that the closures in `value` captured.
+    fn references_in(&self, value: &Value) -> Vec<Captured> {
+        let mut found = value.references.clone();
+        for place in value.places.iter().chain(&value.captures) {
+            for (place, _) in self.read_with(place) {
+                found.extend(self.locals[place.root].references.iter().cloned());
+            }
+        }
+        found
+    }
+
     /// Something keeps `value`.
     fn keep(&mut self, value: &Value, keeper: Keeper, out: &mut Vec<Step>) {
+        // A variable, a branch and a closure do not keep it longer than the
+        // function runs.
+        let is_local = matches!(
+            keeper,
+            Keeper::Variable(_) | Keeper::Branch | Keeper::Operand | Keeper::Closure
+        );
+        if !is_local {
+            let references = self.references_in(value).into_iter();
+            let kept = references.map(|captured| (captured, keeper.clone()));
+            self.kept_references.extend(kept);
+        }
         self.owners.closures.extend(&value.closures);
         let (Some(span), false) = (value.span, value.places.is_empty()) else {
             return;
@@ -1076,7 +1207,14 @@ impl<'l> Lowering<'l> {
     }
 
     /// Evaluates an expression whose value something of type `to` keeps.
-    fn keep_expr(&mut self, expr: &ir::Expr, to: &str, keeper: Keeper, out: &mut Vec<Step>) {
+    /// Returns the references that closures in the value captured.
+    fn keep_expr(
+        &mut self,
+        expr: &ir::Expr,
+        to: &str,
+        keeper: Keeper,
+        out: &mut Vec<Step>,
+    ) -> Vec<Captured> {
         let keeper = if self.boxes(&self.expr_type(expr), to) {
             Keeper::Dyn(to.to_string())
         } else {
@@ -1084,6 +1222,7 @@ impl<'l> Lowering<'l> {
         };
         let value = self.eval(expr, &Need::Keep(keeper.clone()), out);
         self.keep(&value, keeper, out);
+        self.references_in(&value)
     }
 
     /// Declares a binding for `value`. It borrows if the value is in a place,
@@ -1097,6 +1236,7 @@ impl<'l> Lowering<'l> {
         out: &mut Vec<Step>,
     ) -> RootId {
         let name = key.2.clone();
+        let references = self.references_in(&value);
         if owns {
             self.keep(&value, Keeper::Variable(name.clone()), out);
         }
@@ -1118,6 +1258,7 @@ impl<'l> Lowering<'l> {
             self.locals[local].captures = value.captures;
             self.locals[local].key = Some(key);
         }
+        self.locals[local].hold_references(references);
         out.push(Step::Begin(Place::root(local)));
         self.name_local(&name, local);
         local
@@ -1132,6 +1273,7 @@ impl<'l> Lowering<'l> {
         let local = self.new_local("", ty, LocalKind::Owned);
         self.locals[local].closures = value.closures;
         self.locals[local].captures = value.captures;
+        self.locals[local].hold_references(value.references);
         out.push(Step::Begin(Place::root(local)));
         Value {
             places: vec![Place::root(local)],
@@ -1161,7 +1303,11 @@ impl<'l> Lowering<'l> {
     }
 
     fn is_reference(&self, ty: &str) -> bool {
-        matches!(short_name(&self.data.analysis.expand(ty)), "Ref" | "RefMut")
+        self.data.analysis.is_reference(ty)
+    }
+
+    fn is_mutable_reference(&self, ty: &str) -> bool {
+        short_name(&self.data.analysis.expand(ty)) == "RefMut"
     }
 
     fn owned_unless_plain(&self, ty: &str) -> Value {
@@ -1229,6 +1375,14 @@ impl<'l> Lowering<'l> {
             self.bind_iterator(key, &ty, items, out);
             return;
         }
+        if self.is_reference(&ty) {
+            let value = self.eval(expr, &Need::Borrow, out);
+            let local = self.new_local(&key.2, &ty, LocalKind::Owned);
+            self.locals[local].origins = value.places;
+            out.push(Step::Begin(Place::root(local)));
+            self.name_local(&key.2, local);
+            return;
+        }
         // The hidden iterator of a `for` loop is mutable too, and owns its value.
         if mutable
             || self.owners.bindings.contains(&key)
@@ -1243,8 +1397,9 @@ impl<'l> Lowering<'l> {
                 }
                 _ => Keeper::Variable(name.clone()),
             };
-            self.keep_expr(expr, &ty, keeper, out);
+            let references = self.keep_expr(expr, &ty, keeper, out);
             let local = self.new_local(&name, &ty, LocalKind::Owned);
+            self.locals[local].hold_references(references);
             out.push(Step::Begin(Place::root(local)));
             self.name_local(&name, local);
             return;
@@ -1253,7 +1408,7 @@ impl<'l> Lowering<'l> {
         let value = self.eval(expr, &Need::Borrow, out);
         // A temporary value ends with the statement.
         let mut bases = value.places.iter().flat_map(|place| self.bases(place));
-        let owns = bases.any(|base| base.root >= first_temporary) && !self.is_reference(&ty);
+        let owns = bases.any(|base| base.root >= first_temporary);
         self.bind_value(key, &ty, value, owns, out);
     }
 
@@ -1350,6 +1505,11 @@ impl<'l> Lowering<'l> {
             // The iterator moves on; `next_element` reads it.
             return;
         }
+        if path.is_empty() && self.locals[root].is_reference {
+            let value = self.eval(expr, &Need::Borrow, out);
+            self.locals[root].origins.extend(value.places);
+            return;
+        }
         let mut place = Place::root(root);
         let mut into_element = false;
         for projection in path {
@@ -1379,13 +1539,19 @@ impl<'l> Lowering<'l> {
             false => self.place_type(&place),
         };
         let to = to.unwrap_or_else(|| self.expr_type(expr));
-        self.keep_expr(expr, &to, keeper, out);
+        let references = self.keep_expr(expr, &to, keeper, out);
+        self.locals[root].hold_references(references);
         if into_element {
             self.change(place, span, out);
             return;
         }
         let checked = self.with_invariant(&place);
-        self.write(place, out);
+        if place.is_behind_reference() {
+            // The reference can refer to several places, and only one changes.
+            self.change(place, span, out);
+        } else {
+            self.write(place, out);
+        }
         if let Some(whole) = checked {
             // The invariant is checked again, and reads the whole struct.
             self.read(&whole, span, out);
@@ -1498,14 +1664,37 @@ impl<'l> Lowering<'l> {
                 Value::default()
             }
             ir::ExprKind::Loop { body, label } => {
-                self.eval_loop(label.as_deref(), None, body, out);
-                self.owned_unless_plain(&self.expr_type(expr))
+                let number = self.eval_loop(label.as_deref(), None, body, out);
+                let ty = self.expr_type(expr);
+                let result = self.loop_results.remove(&number).unwrap_or_default();
+                if self.is_reference(&ty) {
+                    return Value {
+                        places: result.places,
+                        span: Some(expr.span),
+                        ty,
+                        ..Value::default()
+                    };
+                }
+                Value {
+                    references: result.references,
+                    ..self.owned_unless_plain(&ty)
+                }
             }
             ir::ExprKind::Break { expr: value, label } => {
-                if let Some(value) = value {
-                    self.keep_expr(value, &self.expr_type(value), Keeper::Branch, out);
-                }
                 let number = self.loop_number(label.as_deref());
+                if let Some(value) = value {
+                    let ty = self.expr_type(value);
+                    let mut result = Value::default();
+                    if self.is_reference(&ty) {
+                        result = self.eval(value, &Need::Borrow, out);
+                    } else {
+                        result.references = self.keep_expr(value, &ty, Keeper::Branch, out);
+                    }
+                    let known = self.loop_results.entry(number.unwrap_or_default());
+                    let known = known.or_default();
+                    known.places.append(&mut result.places);
+                    known.references.append(&mut result.references);
+                }
                 out.push(number.map_or(Step::Stop, Step::Break));
                 Value::default()
             }
@@ -1538,12 +1727,25 @@ impl<'l> Lowering<'l> {
                 self.eval(inner, &Need::Borrow, out);
                 self.owned_unless_plain(&self.expr_type(expr))
             }
-            ir::ExprKind::Borrow { expr: inner, .. } => {
+            ir::ExprKind::Borrow {
+                expr: inner,
+                mutable,
+            } => {
                 // The reference stands for the place.
-                let value = self.eval(inner, &Need::Borrow, out);
+                self.eval(inner, &Need::Borrow, out);
+                let place = self.place_of(inner);
+                if let Some(place) = place.as_ref().filter(|_| *mutable) {
+                    if place.copied_storage().is_some() {
+                        // The box gets a content of its own here, not when
+                        // the program writes through the reference.
+                        self.change(place.clone(), expr.span, out);
+                    }
+                }
                 Value {
+                    places: place.into_iter().collect(),
+                    span: Some(expr.span),
                     ty: self.expr_type(expr),
-                    ..self.settle(value, &self.expr_type(inner), out)
+                    ..Value::default()
                 }
             }
             ir::ExprKind::Await { expr: inner } => {
@@ -1580,6 +1782,10 @@ impl<'l> Lowering<'l> {
         if self.is_untracked(&ty) {
             return Value::default();
         }
+        let place = match self.is_reference(&ty) {
+            true => place.child(REFERENCE_FIELD),
+            false => place,
+        };
         Value {
             places: vec![place],
             span: Some(expr.span),
@@ -1607,6 +1813,7 @@ impl<'l> Lowering<'l> {
             self.keep(&value, keeper.clone(), out);
             return Value {
                 owned: is_owned,
+                references: self.references_in(&value),
                 ..Value::default()
             };
         }
@@ -1623,13 +1830,16 @@ impl<'l> Lowering<'l> {
                 outer.push(place);
             } else {
                 value.branches.extend(&local.branches);
-                open.extend(local.origins.iter().map(|origin| origin.join(&place.path)));
+                open.extend(local.places_for(&place.path));
             }
         }
         value.places = outer;
         if ends_here || !self.closures_end_here(&value, start).is_empty() {
             self.keep(&value, Keeper::Branch, out);
-            return Value::owned();
+            return Value {
+                references: self.references_in(&value),
+                ..Value::owned()
+            };
         }
         value
     }
@@ -1667,6 +1877,7 @@ impl<'l> Lowering<'l> {
         for (steps, value) in &mut branches {
             joined.closures.extend(&value.closures);
             joined.captures.append(&mut value.captures);
+            joined.references.append(&mut value.references);
             if joined.owned {
                 self.keep(value, Keeper::Branch, steps);
             } else if !value.places.is_empty() {
@@ -1677,7 +1888,7 @@ impl<'l> Lowering<'l> {
                 joined.branches.insert(node);
             }
         }
-        if !joined.places.is_empty() {
+        if !joined.places.is_empty() && !self.is_reference(&joined.ty) {
             self.borrows.branches.insert(node);
         }
         out.push(Step::Choice(
@@ -1698,7 +1909,7 @@ impl<'l> Lowering<'l> {
         cond: Option<&ir::Expr>,
         body: &ir::Block,
         out: &mut Vec<Step>,
-    ) {
+    ) -> usize {
         self.loop_count += 1;
         let number = self.loop_count;
         self.loops.push((label.map(str::to_string), number));
@@ -1710,6 +1921,7 @@ impl<'l> Lowering<'l> {
         self.eval_block(body, &Need::Borrow, &mut steps);
         self.loops.pop();
         out.push(Step::Loop(number, steps));
+        number
     }
 
     fn eval_match(
@@ -1900,13 +2112,25 @@ impl<'l> Lowering<'l> {
             if moves.is_some_and(|moves| moves.contains(&vec![name.clone()])) {
                 out.push(Step::Move(vec![place.clone()]));
             }
-            if !self.is_untracked(&ty) {
+            if self.is_reference(&ty) {
+                if self.is_mutable_reference(&ty) {
+                    // Every call of the closure can change it. A name that
+                    // borrows from there is older than the closure.
+                    self.change(place.child(REFERENCE_FIELD), expr.span, out);
+                }
+                value.references.push(Captured {
+                    place: place.child(REFERENCE_FIELD),
+                    name: name.clone(),
+                    closure: expr.span,
+                });
+            } else if !self.is_untracked(&ty) {
                 let capture = Value {
                     places: vec![place.clone()],
                     span: Some(expr.span),
                     ty: ty.clone(),
                     ..Value::default()
                 };
+                value.references.extend(self.references_in(&capture));
                 if owns {
                     self.keep(&capture, Keeper::Closure, out);
                 } else {
@@ -1977,7 +2201,7 @@ impl<'l> Lowering<'l> {
         if symbol.is_none() {
             let is_function_value = match &callee.kind {
                 ir::ExprKind::Var(name) => is_local(name),
-                ir::ExprKind::FieldAccess { field, .. } if field == DEREF_FIELD => true,
+                ir::ExprKind::FieldAccess { field, .. } if is_dereference(field) => true,
                 ir::ExprKind::FieldAccess { .. } => {
                     short_name(&self.expr_type(callee)) == "Fn" && self.place_of(callee).is_some()
                 }
@@ -2251,6 +2475,11 @@ impl<'l> Lowering<'l> {
         let mut parts = Vec::with_capacity(operands.len());
         for (expr, operand) in operands {
             let mut steps = Vec::new();
+            // Nothing keeps a reference, but the call uses the place behind it.
+            let operand = match operand {
+                Operand::Keep(_) if self.is_reference(&self.expr_type(expr)) => Operand::Borrow,
+                operand => operand,
+            };
             let need = match &operand {
                 // The branches of an operand keep their values one by one.
                 Operand::Keep(keeper) if has_branches(expr) => Need::Keep(keeper.clone()),
@@ -2307,14 +2536,15 @@ impl<'l> Lowering<'l> {
             match mode {
                 Operand::Keep(_) => {}
                 Operand::Borrow => {
-                    let changes = short_name(&value.ty) == "RefMut";
+                    let changes = self.is_mutable_reference(&value.ty);
                     for place in &value.places {
                         self.read(place, value.span.unwrap_or(span), out);
                         if changes {
                             self.change(place.clone(), span, out);
                         }
                     }
-                    for place in &value.captures {
+                    let behind = value.references.iter().map(|captured| &captured.place);
+                    for place in value.captures.iter().chain(behind) {
                         self.read(place, span, out);
                     }
                 }
@@ -2489,8 +2719,11 @@ impl Liveness<'_, '_> {
                 }
                 Step::Source(root) => self.source(*root, &live),
                 Step::Begin(place) => {
-                    for place in self.lowering.bases(place) {
-                        live.retain(|(read, _), _| !read.is_within(&place));
+                    // A reference can get to a place later than here.
+                    if !self.lowering.locals[place.root].is_reference {
+                        for place in self.lowering.bases(place) {
+                            live.retain(|(read, _), _| !read.is_within(&place));
+                        }
                     }
                     let root = place.root;
                     if place.path.is_empty() {
@@ -2717,16 +2950,15 @@ impl Lowering<'_> {
                 loops.insert(place.root);
             }
         }
-        for origin in &local.origins {
-            self.collect_loops(&origin.join(&place.path), loops);
+        for origin in local.places_for(&place.path) {
+            self.collect_loops(&origin, loops);
         }
     }
 
     /// Whether a binding that borrows could own its value instead.
     fn can_own(&self, root: RootId) -> bool {
         let local = &self.locals[root];
-        let is_binding = local.key.is_some() && !self.is_reference(&local.ty);
-        is_binding || !local.closures.is_empty()
+        local.key.is_some() || !local.closures.is_empty()
     }
 }
 

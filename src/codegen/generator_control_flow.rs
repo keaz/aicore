@@ -636,6 +636,9 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        if field == REFERENCE_FIELD {
+            return self.gen_dereference(base, fctx);
+        }
         let value = self.gen_expr(base, fctx)?;
         if field == DEREF_FIELD {
             let value = self.store_temporary(value, fctx);
@@ -3375,13 +3378,6 @@ impl<'a> Generator<'a> {
             normalized_args.push(self.normalize_type_repr_with_stack(&arg, span, visiting)?);
         }
 
-        // A borrow (`&x`, `&mut x`) evaluates to the borrowed value and the
-        // language has no write-through-reference syntax, so `Ref[T]` and
-        // `RefMut[T]` share `T`'s representation.
-        if matches!(base, "Ref" | "RefMut") && normalized_args.len() == 1 {
-            return normalized_args.pop();
-        }
-
         if let Some(alias) = self.type_aliases.get(base).cloned() {
             if !visiting.insert(base.to_string()) {
                 self.diagnostics.push(Diagnostic::error(
@@ -3535,6 +3531,13 @@ impl<'a> Generator<'a> {
             }
             let inner = self.parse_type_repr(&arg_texts[0], span)?;
             return Some(LType::Async(Box::new(inner)));
+        }
+
+        if let ("Ref" | "RefMut", [target]) = (base, arg_texts.as_slice()) {
+            return Some(LType::Ref {
+                is_mutable: base == "RefMut",
+                target: Box::new(self.parse_type_repr(target, span)?),
+            });
         }
 
         if base == TUPLE_INTERNAL_NAME {

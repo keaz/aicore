@@ -90,18 +90,18 @@ Recent core-language additions:
 - `E1290`: non-exhaustive match over a tuple, struct, integer, string, char, or other type outside the `Bool`/`Option`/`Result`/enum codes (`E1246`-`E1249`); the message lists witness patterns such as `(Red, false)` or `_`.
 - `E1246`-`E1249`, `E1290`: the machine-applicable fix adds one `<pattern> => unreachable("...")` arm per missing pattern and declares `panic` on the function and its callers, so `aic diag apply-fixes` yields code that passes `aic check` in one run. There is no fix inside a `total fn`.
 - `E1300`, `E1301`, `E1304`, `E1313`, `E2102` (missing import): the machine-applicable fix inserts `import <module>;` after the last import. `E2102` gets it only when one module is the answer (a module that is not directly imported, or a function that exactly one module defines).
-- `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost.
+- `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost. A change through a captured `RefMut` is allowed.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
 - `E1293`: polymorphic recursion: a generic function calls itself with a type argument that grows (`f[T]` -> `f[Option[T]]`).
 - `E1294`: recursive struct or enum without a finite size: it contains itself directly, or through other types, and no `Box` or `Vec` is on the way. The help shows the field with a `Box`.
 - `E1337`: a generic type refers to itself with type arguments that grow at each step (`Grow[Vec[T]]` inside `Grow[T]`), so it needs an endless number of types.
-- `E1338`: `*` before a value that is not a `Box`.
+- `E1338`: `*` before a value that is neither a `Box` nor a reference.
 - `E1295`: invalid entry `main` signature (type parameters, parameters, or a return type other than an integer type, `Bool`, or `()`).
 - `E1296`: a typed hole (`_`) whose type cannot be inferred, for example a parameter of a function that is never called.
 - `E1297`: invalid assignment place: a field of a value without fields, an index into a value that is not a `Vec`, or a `Vec` index that is not `Int`.
-- `E1298`: assignment through a `Ref`/`RefMut` value (`r.x = 1` where `r: RefMut[P]`); writes through references are not supported.
+- `E1298`: assignment through a `Ref` (`r.x = 1` where `r: Ref[P]`). A `RefMut` changes the value.
 - `E1299`: an `async` method declares a `&mut self` receiver.
 - `E1303`: a `&mut self` method used as a function value (`let f = C::bump;`).
 - `E1300`: call to `print_int`, `print_str`, `print_float` or `panic` from a module that does not import `std.io`.
@@ -155,11 +155,11 @@ Recent core-language additions:
 - `E1260`: `?` operand is not `Result[T, E]`.
 - `E1261`: `?` used outside a function body or in a function without a `Result` return type.
 - `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.
-- `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while another borrow is active).
-- `E1264`: immutable borrow while mutable borrow is active.
-- `E1265`: assignment while borrow is active; also a `match` guard that changes the matched value, when that value has a resource handle or a `drop` method.
+- `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while a reference to an overlapping place is still used).
+- `E1264`: immutable borrow or read of a place while a `RefMut` to an overlapping place is still used.
+- `E1265`: assignment while a reference to an overlapping place is still used; also a `match` guard that changes the matched value, when that value has a resource handle or a `drop` method.
 - `E1266`: assignment to, or `&mut self` method call on, a binding not declared `let mut` (or `self` without a `&mut self` receiver).
-- `E1267`: mutable borrow of immutable binding.
+- `E1267`: mutable borrow of an immutable binding, or through a `Ref`.
 - `E1268`: borrow operand is not a local variable or field path (for example `&(1 + 2)`).
 - `E1269`: assignment type mismatch; also a `for` loop over an iterator whose `next` returns a state of another type than the iterator (the message names both types).
 - `E1270`: match guard expression must be `Bool`.
@@ -170,7 +170,12 @@ Recent core-language additions:
 - `E1275`: `break` used outside loop context.
 - `E1276`: `continue` used outside loop context.
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved. When a call moved it, the error also has the place in the called function that keeps the parameter, and for a chain of calls the place in the last function. An `intrinsic` or `extern` function and a function value have no such place.
-- `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active.
+- `E1278`: move of a value with a resource handle or a `drop` method while a reference to it or to a part of it is still used.
+- `E1332`: a reference is stored, returned, captured by a closure that something keeps, held across `await`, given to another thread, or used as a type argument.
+- `E1333`: an argument overlaps with what the same call can change through a `RefMut` argument.
+- `E1334`: a binding goes out of scope while a reference to it is still used.
+- `E1335`: `&mut` of a part of a struct with an `invariant`, which a change through the reference would not check.
+- `E1336`: reference to the field `handle` of a file, socket, channel or another handle type of `std`.
 - `E1280`: closure parameter type must be explicit.
 - `E1281`: closure body type does not match declared closure return type.
 - `E1282`: generic function value cannot be used without specialization.
@@ -285,7 +290,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E6003` | Typed hole (`_`) was accepted and inferred from context. | Replace `_` with the inferred concrete type when finalizing API/contracts. |
 | `E1296` | Typed hole (`_`) type could not be inferred, so the program cannot be built. | Write the concrete type, or call the function/use the field so the type can be inferred. |
 | `E1297` | Invalid assignment place (`x.f` on a value without fields, `p[i]` on a non-`Vec`, non-`Int` index). | Assign to a struct field, tuple element (`t.0`) or `Vec` element with an `Int` index. |
-| `E1298` | Assignment through a `Ref`/`RefMut` value. | Assign to a `let mut` binding, or to `self` in a `&mut self` method. |
+| `E1298` | Assignment through a `Ref`. | Take a `RefMut` parameter and pass `&mut place`. |
 | `E1299` | `async` method with a `&mut self` receiver. | Take `self` and return the updated value. |
 | `E1303` | `&mut self` method used as a function value. | Call the method directly or wrap the call in a closure. |
 | `E1304` | Index expression on a non-indexable type, or indexing / list literal without the std module import. | Index a `Vec`, `Map`, `String` or `Bytes`, and import its std module (`import std.vec;`). |
@@ -314,8 +319,13 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
 | `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
+| `E1332` | A reference gets away from its place. | Store, return or capture the value: `T` in place of `Ref[T]`. |
+| `E1333` | An argument overlaps with a `RefMut` argument. | Read the value into a variable before the call. |
+| `E1334` | A reference outlives its place. | Declare the variable before the reference, or use the value. |
+| `E1335` | `&mut` of a part of a struct with an `invariant`. | Lend the whole struct: `&mut value`. |
+| `E1336` | Reference to the field `handle` of a handle type of `std`. | Read the number first, `let id = value.handle;`, or lend the whole value: `&value`. |
 | `E1337` | Type arguments that grow at each step of a recursive type. | Refer to the type with the same type parameters. |
-| `E1338` | `*` on a value that is not a `Box`. | Remove the `*`. |
+| `E1338` | `*` on a value that is neither a `Box` nor a reference. | Remove the `*`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

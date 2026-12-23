@@ -529,7 +529,7 @@ fn render_expr(expr: &Expr) -> String {
         }
         ExprKind::FieldAccess { base, field } => {
             let deref = matches!(&base.kind, ExprKind::FieldAccess { field, .. }
-                if field == ast::DEREF_FIELD);
+                if ast::is_dereference(field));
             ast::render_field_access(&render_expr(base), deref, field)
         }
     }
@@ -615,7 +615,7 @@ fn render_stmt(stmt: &Stmt) -> String {
                 match projection {
                     crate::ast::PlaceProjection::Field { name, .. } => {
                         place = ast::render_field_access(&place, deref, name);
-                        deref = name == ast::DEREF_FIELD;
+                        deref = ast::is_dereference(name);
                     }
                     crate::ast::PlaceProjection::Index { index, .. } => {
                         if deref {

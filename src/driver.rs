@@ -309,6 +309,13 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
 
     // The analysis of data relies on a program without errors.
     if !has_errors(&diagnostics) {
+        diagnostics.extend(ownership::check_kept_closures(
+            &ir,
+            &typecheck,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
         diagnostics.extend(ownership::check_no_share(
             &mut ir,
             &typecheck,
@@ -397,7 +404,10 @@ pub fn has_errors(diags: &[Diagnostic]) -> bool {
 pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOutput) {
     ir.generic_instantiations = checked.generic_instantiations.clone();
     apply_typed_hole_types(ir, &checked.hole_types);
+    // A rewrite brings the code inside of it as the program has it.
     apply_expr_rewrites(ir, &checked.expr_rewrites);
+    apply_reference_assignments(ir, &checked.reference_assignments);
+    apply_dereferences(ir, &checked.dereferences);
     for item in &mut ir.items {
         if let ir::Item::Struct(strukt) = item {
             let fields = strukt
@@ -962,6 +972,89 @@ fn apply_expr_rewrites(program: &mut ir::Program, rewrites: &BTreeMap<ir::NodeId
             *expr = replacement;
         }
     });
+}
+
+/// Marks where an assignment goes through a reference: `r.x = v` writes the
+/// field `x` of the value behind `r`. `values` has the nodes of the assigned
+/// values.
+fn apply_reference_assignments(program: &mut ir::Program, values: &BTreeSet<ir::NodeId>) {
+    if values.is_empty() {
+        return;
+    }
+    ir::visit_blocks_mut(program, &mut |block| {
+        for stmt in &mut block.stmts {
+            let ir::Stmt::Assign {
+                path, expr, span, ..
+            } = stmt
+            else {
+                continue;
+            };
+            if !values.contains(&expr.node) {
+                continue;
+            }
+            let through = ir::PlaceProjection::Field {
+                name: crate::ast::REFERENCE_FIELD.to_string(),
+                span: *span,
+            };
+            match path.first_mut() {
+                Some(first @ ir::PlaceProjection::Field { .. }) if is_dereference(first) => {
+                    *first = through;
+                }
+                _ => path.insert(0, through),
+            }
+        }
+    });
+}
+
+fn is_dereference(step: &ir::PlaceProjection) -> bool {
+    matches!(step, ir::PlaceProjection::Field { name, .. } if name == crate::ast::DEREF_FIELD)
+}
+
+/// Puts a dereference around each expression that is used through a reference;
+/// see `TypecheckOutput::dereferences`. `*(&place)` is `place` itself.
+fn apply_dereferences(program: &mut ir::Program, dereferences: &BTreeMap<ir::NodeId, ir::NodeId>) {
+    // The reference in the dereference that was written last: the walk visits
+    // it next.
+    let mut inside = None;
+    ir::visit_exprs_mut(program, &mut |expr| {
+        let written = inside.take() == Some(expr.node);
+        if let Some(node) = dereferences.get(&expr.node).filter(|_| !written) {
+            inside = Some(expr.node);
+            let reference = ir::Expr {
+                node: expr.node,
+                kind: std::mem::replace(&mut expr.kind, ir::ExprKind::Unit),
+                span: expr.span,
+            };
+            expr.node = *node;
+            expr.kind = ir::ExprKind::FieldAccess {
+                base: Box::new(reference),
+                field: crate::ast::REFERENCE_FIELD.to_string(),
+            };
+        }
+        while let Some(place) = borrowed_place(expr) {
+            *expr = place;
+            inside = None;
+        }
+    });
+}
+
+/// `place` when `expr` is `*(&place)`.
+fn borrowed_place(expr: &mut ir::Expr) -> Option<ir::Expr> {
+    let ir::ExprKind::FieldAccess { base, field } = &mut expr.kind else {
+        return None;
+    };
+    let ir::ExprKind::Borrow { expr: place, .. } = &mut base.kind else {
+        return None;
+    };
+    if field != crate::ast::REFERENCE_FIELD {
+        return None;
+    }
+    let unit = ir::Expr {
+        node: place.node,
+        kind: ir::ExprKind::Unit,
+        span: place.span,
+    };
+    Some(std::mem::replace(&mut **place, unit))
 }
 
 /// Canonicalizes variant expressions the checker resolved: a unit variant

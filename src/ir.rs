@@ -403,7 +403,7 @@ pub fn render_place(target: &str, path: &[PlaceProjection]) -> String {
         match projection {
             PlaceProjection::Field { name, .. } => {
                 out = crate::ast::render_field_access(&out, prefix, name);
-                prefix = name == crate::ast::DEREF_FIELD;
+                prefix = crate::ast::is_dereference(name);
             }
             PlaceProjection::Index { .. } => {
                 if prefix {
@@ -771,6 +771,35 @@ pub fn visit_exprs_mut(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
             }
         }
     }
+}
+
+/// Calls `f` on the body of every function and method and on every block in
+/// them, parents before children.
+pub fn visit_blocks_mut(program: &mut Program, f: &mut dyn FnMut(&mut Block)) {
+    for item in &mut program.items {
+        match item {
+            Item::Function(func) => f(&mut func.body),
+            Item::Impl(def) => def.methods.iter_mut().for_each(|func| f(&mut func.body)),
+            Item::Trait(def) => def.methods.iter_mut().for_each(|func| f(&mut func.body)),
+            Item::Struct(_) | Item::Enum(_) => {}
+        }
+    }
+    visit_exprs_mut(program, &mut |expr| match &mut expr.kind {
+        ExprKind::Closure { body, .. }
+        | ExprKind::Loop { body, .. }
+        | ExprKind::While { body, .. }
+        | ExprKind::UnsafeBlock { block: body }
+        | ExprKind::Block { block: body } => f(body),
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            f(then_block);
+            f(else_block);
+        }
+        _ => {}
+    });
 }
 
 fn walk_block_mut(block_ref: &mut Block, f: &mut dyn FnMut(&mut Expr)) {

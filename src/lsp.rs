@@ -1873,7 +1873,7 @@ fn collect_expr_semantic_tokens(
         }
         ast::ExprKind::FieldAccess { base, field } => {
             collect_expr_semantic_tokens(tokens, source, base, effectful_functions);
-            if field != ast::DEREF_FIELD {
+            if !ast::is_dereference(field) {
                 push_named_semantic_token(tokens, source, field, expr.span, TOKEN_PROPERTY, 0);
             }
         }

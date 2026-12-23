@@ -450,8 +450,8 @@ fn parts_move_on_their_own() {
         ),
         (
             "borrowed value",
-            "fn main() -> Int { let a = open(); let r = &a; let b = a; size_of(b) }",
-            &["E1278 cannot move 'a' while it is borrowed as 'a' [&a: active borrow starts here]"],
+            "fn main() -> Int { let a = open(); let r = &a; let b = a; size_of(b) + size_of(*r) }",
+            &["E1278 cannot move 'a' while it is borrowed as 'a' [&a: active borrow starts here; *r: the reference is used here]"],
         ),
     ]);
 }
@@ -493,8 +493,8 @@ fn a_value_with_a_drop_method_has_one_owner() {
         ),
         (
             "moved while borrowed",
-            "fn main() -> Int { let a = lease(); let r = &a; let b = a; b.id }",
-            &["E1278 cannot move 'a' while it is borrowed as 'a' [a: 'Lease' has a `drop` method, so a value of it has one owner; &a: active borrow starts here]"],
+            "fn main() -> Int { let a = lease(); let r = &a; let b = a; b.id + r.id }",
+            &["E1278 cannot move 'a' while it is borrowed as 'a' [a: 'Lease' has a `drop` method, so a value of it has one owner; &a: active borrow starts here; r.id: the reference is used here]"],
         ),
         (
             "kept from a vector",
@@ -588,7 +588,7 @@ fn a_name_in_a_match_is_lost_when_its_owner_changes() {
     let h = &owner("h");
     let slot = &owner("h.slot");
     let v = &owner("v");
-    let slots = "struct Slots { slot: Option[Map[String, Int]], n: Int }\nimpl Slots { fn clear(&mut self) -> () { self.slot = None(); } }\nfn new_slots() -> Slots { Slots { slot: Some(open()), n: 1 } }\n";
+    let slots = "struct Slots { slot: Option[Map[String, Int]], n: Int }\nimpl Slots { fn clear(&mut self) -> () { self.slot = None(); } }\nfn wipe(s: RefMut[Option[Map[String, Int]]]) -> () { *s = None(); }\nfn new_slots() -> Slots { Slots { slot: Some(open()), n: 1 } }\n";
     let matched = |change: &str| {
         format!("{slots}fn main() -> Int {{ let mut h = new_slots(); match h.slot {{ Some(m) => {{ {change} size_of(m) }}, None => 0 }} }}")
     };
@@ -598,6 +598,17 @@ fn a_name_in_a_match_is_lost_when_its_owner_changes() {
     check_all(&[
         ("assignment", &matched("h.slot = None();"), &[slot]),
         ("`&mut self` method", &matched("h.clear();"), &[h]),
+        ("`&mut` argument", &matched("wipe(&mut h.slot);"), &[slot]),
+        (
+            "argument that is a `RefMut`",
+            &matched("let r = &mut h.slot; wipe(r);"),
+            &[slot],
+        ),
+        (
+            "closure with a `RefMut`",
+            &matched("let r = &mut h.slot; let f = || -> () { *r = None(); }; f();"),
+            &[slot],
+        ),
         ("another field", &matched("h.n = 2;"), &[]),
         ("element", &in_vector("v[0] = open();"), &[v]),
         ("only reads", &in_vector("let n = vec.vec_len(v);"), &[]),
@@ -706,7 +717,6 @@ fn drop_is_only_for_types_that_run_it() {
         "Fn(Int) -> Int",
         "dyn Sized",
         "Async[Int]",
-        "Named[Ref[Int]]",
         "Option[Int]",
         "Result[Int, String]",
         "Set[Int]",

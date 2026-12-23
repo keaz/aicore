@@ -2258,7 +2258,7 @@ fn main() -> Int {
     let mut x = 1;
     let a = &mut x;
     let b = &mut x;
-    x
+    *a
 }
 "#;
     let ir = lower(src);
@@ -2274,7 +2274,7 @@ fn main() -> Int {
     let mut x = 1;
     let m = &mut x;
     let s = &x;
-    x
+    *m
 }
 "#;
     let ir = lower(src);
@@ -2290,7 +2290,7 @@ fn main() -> Int {
     let mut x = 1;
     let r = &x;
     x = 2;
-    x
+    *r
 }
 "#;
     let ir = lower(src);
@@ -2438,7 +2438,7 @@ fn main() -> Int {
     let b = Opened { file: FileHandle { handle: 0 }, value: 1 };
     let keep = &b;
     let moved = b;
-    moved.value
+    keep.value
 }
 "#;
     let ir = lower(src);
@@ -2576,7 +2576,7 @@ fn main() -> Int {
     let mut pair = Pair { left: 1, right: 2 };
     let left_ref = &pair.left;
     let whole_mut = &mut pair;
-    pair.right
+    *left_ref
 }
 "#;
     let ir = lower(src);
@@ -2594,7 +2594,7 @@ fn main() -> Int {
     let mut pair = Pair { left: 1, right: 2 };
     let left_ref = &pair.left;
     pair = Pair { left: 3, right: 4 };
-    pair.right
+    *left_ref
 }
 "#;
     let ir = lower(src);
@@ -2678,7 +2678,7 @@ fn takes_mut(x: RefMut[Int]) -> Int {
 fn main() -> Int {
     let mut x = 1;
     let keep = &x;
-    takes_mut(&mut x)
+    takes_mut(&mut x) + *keep
 }
 "#;
     let ir = lower(src);

@@ -48,6 +48,7 @@
 
 use super::generator_borrow::Alias;
 use super::generator_box::is_box_type;
+use super::generator_reference::LateBorrow;
 use super::generator_shared_objects::{
     counted_handle, ends_as_a_whole, guard_value_type, is_guard_kind,
 };
@@ -159,6 +160,11 @@ impl MemCtx {
         self.aliases.insert(slot.to_string(), alias);
     }
 
+    /// Records that the value behind the reference in `slot` is the caller's.
+    pub(super) fn belong_to_caller(&mut self, slot: &str) {
+        self.borrowed_slots.insert(slot.to_string());
+    }
+
     /// Whether `ptr` is the slot of a parameter that belongs to the caller, or
     /// of a name that stands for a part of one.
     pub(super) fn is_borrowed_slot(&self, ptr: &str) -> bool {
@@ -210,6 +216,10 @@ pub(super) struct MemCtx {
     /// the pattern bindings that stand for a part of one. Nothing is released
     /// or taken through them.
     borrowed_slots: BTreeSet<String>,
+    /// The arguments `&place` and `&mut place` with a place in a box, by the
+    /// register that gets the address right before the call, see
+    /// `gen_argument`.
+    pub(super) late_borrows: BTreeMap<String, LateBorrow>,
     /// The registers of string literals and function names, which nobody counts.
     pub(super) literals: BTreeSet<String>,
     /// The names that borrow, by slot.
@@ -2730,18 +2740,10 @@ impl<'a> Generator<'a> {
         }
         let llvm_ty = llvm_slot_type(&local.ty);
         let ptr = self.new_temp();
-        if fctx.async_poll_ctx.is_none() {
-            fctx.lines.push(format!(
-                "  {ptr} = load {llvm_ty}*, {llvm_ty}** {}",
-                local.ptr
-            ));
-            return ptr;
-        }
-        let address = self.new_temp();
-        fctx.lines
-            .push(format!("  {address} = load i64, i64* {}", local.ptr));
-        fctx.lines
-            .push(format!("  {ptr} = inttoptr i64 {address} to {llvm_ty}*"));
+        fctx.lines.push(format!(
+            "  {ptr} = load {llvm_ty}*, {llvm_ty}** {}",
+            local.ptr
+        ));
         ptr
     }
 
@@ -2753,13 +2755,11 @@ impl<'a> Generator<'a> {
 
     /// A slot for the address of a value of type `ty`, see `local_ptr`.
     pub(super) fn alloc_address_slot(&mut self, ty: &LType, fctx: &mut FnCtx) -> String {
-        if fctx.async_poll_ctx.is_some() {
-            return self.alloc_binding_slot(&LType::Int, fctx);
-        }
-        let slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {slot} = alloca {}*", llvm_slot_type(ty)));
-        slot
+        let address = LType::Ref {
+            is_mutable: false,
+            target: Box::new(ty.clone()),
+        };
+        self.alloc_binding_slot(&address, fctx)
     }
 
     /// Whether `value` was read from known storage.
@@ -2791,16 +2791,8 @@ impl<'a> Generator<'a> {
         }
         let llvm_ty = llvm_slot_type(&value.ty);
         let ptr = self.place_ptr(&place, fctx);
-        if fctx.async_poll_ctx.is_none() {
-            fctx.lines
-                .push(format!("  store {llvm_ty}* {ptr}, {llvm_ty}** {slot}"));
-            return;
-        }
-        let address = self.new_temp();
         fctx.lines
-            .push(format!("  {address} = ptrtoint {llvm_ty}* {ptr} to i64"));
-        fctx.lines
-            .push(format!("  store i64 {address}, i64* {slot}"));
+            .push(format!("  store {llvm_ty}* {ptr}, {llvm_ty}** {slot}"));
     }
 
     /// Declares the pattern binding whose address is in `slot`.
@@ -3325,7 +3317,8 @@ impl<'a> Generator<'a> {
     }
 
     /// Whether evaluating `expr` can assign to a local of the enclosing
-    /// function: it contains an assignment or calls a `&mut self` method.
+    /// function: it contains an assignment, calls a `&mut self` method or makes
+    /// a `RefMut`.
     pub(super) fn expr_may_assign(&mut self, expr: &ir::Expr) -> bool {
         if let Some(known) = self.assigning_exprs.get(&expr.node) {
             return *known;
@@ -3347,6 +3340,9 @@ impl<'a> Generator<'a> {
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr_may_assign(lhs) || self.expr_may_assign(rhs)
             }
+            // Whoever gets the reference can assign through it.
+            ir::ExprKind::Borrow { mutable: true, .. } => true,
+            ir::ExprKind::Var(_) => self.last_uses.hands_on_mutable_reference(expr.node),
             ir::ExprKind::Unary { expr, .. }
             | ir::ExprKind::Borrow { expr, .. }
             | ir::ExprKind::Await { expr }
@@ -3451,9 +3447,9 @@ impl<'a> Generator<'a> {
 pub(super) fn is_place_expr(expr: &ir::Expr) -> bool {
     match &expr.kind {
         ir::ExprKind::Var(_) => true,
-        ir::ExprKind::Borrow { expr, .. }
-        | ir::ExprKind::Try { expr }
-        | ir::ExprKind::FieldAccess { base: expr, .. } => is_place_expr(expr),
+        ir::ExprKind::Try { expr } | ir::ExprKind::FieldAccess { base: expr, .. } => {
+            is_place_expr(expr)
+        }
         _ => false,
     }
 }

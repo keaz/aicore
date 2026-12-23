@@ -792,7 +792,7 @@ fn render_expr(expr: &Expr, parent_prec: u8) -> Option<String> {
         ExprKind::TemplateLiteral { template, args } => {
             Some(render_template_literal(template, args))
         }
-        ExprKind::FieldAccess { base, field } if field == crate::ast::DEREF_FIELD => parenthesize(
+        ExprKind::FieldAccess { base, field } if crate::ast::is_dereference(field) => parenthesize(
             format!("*{}", render_expr(base, PREC_UNARY)?),
             PREC_UNARY,
             parent_prec,

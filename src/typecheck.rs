@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, BinOp, Visibility, DEREF_FIELD,
-    DISCARD_BINDING,
+    decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, Visibility,
+    DEREF_FIELD, DISCARD_BINDING,
 };
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
@@ -16,6 +16,8 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
 mod core_traits;
 mod map_elements;
+mod mutability;
+mod references;
 pub(crate) use core_traits::impl_type_key;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
@@ -121,6 +123,13 @@ pub struct TypecheckOutput {
     /// std method calls (`v.len()`). The driver substitutes them before
     /// codegen; their nodes are the ones the checker recorded.
     pub expr_rewrites: BTreeMap<ir::NodeId, ir::Expr>,
+    /// The expressions whose value is a reference where the code around them
+    /// uses the value behind it (`p.x`, `v.len()`), with the node of the
+    /// dereference that the driver puts around each.
+    pub dereferences: BTreeMap<ir::NodeId, ir::NodeId>,
+    /// The nodes of the values that an assignment writes through a reference
+    /// (`*r = v`, `r.x = v`).
+    pub reference_assignments: BTreeSet<ir::NodeId>,
     /// Parameter and return types of every closure, by closure node,
     /// including the ones inferred from context or from the body. The
     /// driver writes them into closures that omit them.
@@ -519,6 +528,12 @@ struct Checker<'a> {
     pattern_rewrites: BTreeMap<ir::NodeId, ir::Pattern>,
     /// See `TypecheckOutput::expr_rewrites`.
     expr_rewrites: BTreeMap<ir::NodeId, ir::Expr>,
+    /// See `TypecheckOutput::dereferences`.
+    dereferences: BTreeMap<ir::NodeId, ir::NodeId>,
+    /// See `TypecheckOutput::reference_assignments`.
+    reference_assignments: BTreeSet<ir::NodeId>,
+    /// See `Checker::note_reference_argument`.
+    reference_argument: Option<references::ReferenceArgument>,
     /// See `TypecheckOutput::closure_signatures`.
     closure_signatures: BTreeMap<ir::NodeId, ClosureSignature>,
     /// Node ids for expressions and patterns the checker synthesizes,
@@ -624,33 +639,6 @@ struct FunctionSpanInfo {
     file: String,
     function_span: crate::span::Span,
     body_span: crate::span::Span,
-}
-
-#[derive(Debug, Clone, Default)]
-struct BorrowState {
-    active_by_target: BTreeMap<String, Vec<ActiveBorrow>>,
-    persistent_by_owner: BTreeMap<ir::SymbolId, PersistentBorrow>,
-}
-
-#[derive(Debug, Clone)]
-struct ActiveBorrow {
-    mutable: bool,
-    span: crate::span::Span,
-    owner: Option<ir::SymbolId>,
-}
-
-#[derive(Debug, Clone)]
-struct PersistentBorrow {
-    target: String,
-    mutable: bool,
-    span: crate::span::Span,
-}
-
-#[derive(Debug, Clone)]
-struct TempBorrow {
-    target: String,
-    mutable: bool,
-    span: crate::span::Span,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1335,6 +1323,9 @@ impl<'a> Checker<'a> {
             variant_struct_inits: BTreeMap::new(),
             pattern_rewrites: BTreeMap::new(),
             expr_rewrites: BTreeMap::new(),
+            dereferences: BTreeMap::new(),
+            reference_assignments: BTreeSet::new(),
+            reference_argument: None,
             closure_signatures: BTreeMap::new(),
             next_synthetic_node: u32::MAX,
             core_params: BTreeMap::new(),
@@ -1438,6 +1429,7 @@ impl<'a> Checker<'a> {
                             .cloned()
                             .unwrap_or_else(|| "<?>".to_string());
                         self.check_written_type(&ty, impl_def.span);
+                        self.refuse_reference_argument(&ty, impl_def.span);
                     }
                     if impl_def.is_inherent {
                         // `impl Option { ... }` names a generic type without
@@ -1862,6 +1854,7 @@ impl<'a> Checker<'a> {
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
             self.check_written_type(&ret, method.span);
+            self.refuse_reference_result(&method.name, &ret, method.span);
         }
     }
 
@@ -2351,6 +2344,7 @@ impl<'a> Checker<'a> {
                 )
                 .with_help("only functions and values of type `Fn(..) -> ..` can be called"),
             );
+            self.explain_reference(&[local_ty]);
             return;
         }
         if self.report_crate_hidden_variant(rendered_path, true, callee.span) {
@@ -2770,6 +2764,8 @@ impl<'a> Checker<'a> {
             variant_struct_inits: self.variant_struct_inits,
             pattern_rewrites: self.pattern_rewrites,
             expr_rewrites: self.expr_rewrites,
+            dereferences: self.dereferences,
+            reference_assignments: self.reference_assignments,
             closure_signatures: self.closure_signatures,
             expr_types: self.expr_types,
             plain_expr_types: self.plain_expr_types,
@@ -3215,6 +3211,7 @@ impl<'a> Checker<'a> {
             .cloned()
             .unwrap_or_else(|| "<?>".to_string());
         self.check_written_type(&declared_ty, func.span);
+        self.refuse_reference_constant(const_name, &declared_ty, func.span);
         let Some(expr) = &func.body.tail else {
             self.diagnostics.push(Diagnostic::error(
                 "E1288",
@@ -3532,6 +3529,9 @@ impl<'a> Checker<'a> {
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
             self.check_written_type(&param_ty, param.span);
+            if func.is_async {
+                self.refuse_async_reference(&func.name, &param.name, &param_ty, param.span);
+            }
             if contains_unresolved_type(&param_ty) {
                 self.hole_function_symbols
                     .insert(func.name.clone(), func.symbol);
@@ -3572,6 +3572,7 @@ impl<'a> Checker<'a> {
         }
         self.current_function_ret_type = Some(ret_type.clone());
         self.check_written_type(&ret_type, func.span);
+        self.refuse_reference_result(&func.name, &ret_type, func.span);
 
         if func.is_extern {
             self.check_extern_function_signature(func, &ret_type, &locals);
@@ -3679,7 +3680,7 @@ impl<'a> Checker<'a> {
         if contains_unresolved_type(&ret_type) {
             self.observe_fn_return_hole(&func.name, &body_ty);
         }
-        self.check_mutability_and_borrows(func);
+        self.check_mutability(func);
         self.check_resource_protocols(func);
 
         if !self.types_compatible(&ret_type, &body_ty) {
@@ -5367,28 +5368,6 @@ impl<'a> Checker<'a> {
         None
     }
 
-    fn check_mutability_and_borrows(&mut self, func: &ir::Function) {
-        let mut mutability = BTreeMap::new();
-        let mut binding_types = BTreeMap::new();
-        for param in &func.params {
-            // A `&mut self` receiver can be updated in place.
-            mutability.insert(param.name.clone(), param.mutable_receiver);
-            let ty = self
-                .types
-                .get(&param.ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            binding_types.insert(param.name.clone(), ty);
-        }
-        let mut borrow_state = BorrowState::default();
-        self.check_borrow_block(
-            &func.body,
-            &mut mutability,
-            &mut borrow_state,
-            &mut binding_types,
-        );
-    }
-
     fn check_resource_protocols(&mut self, func: &ir::Function) {
         let mut state = ResourceStateMap::new();
         let mut binding_types = ResourceBindingTypeMap::new();
@@ -5738,687 +5717,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_borrow_block(
-        &mut self,
-        block: &ir::Block,
-        mutability: &mut BTreeMap<String, bool>,
-        state: &mut BorrowState,
-        binding_types: &mut BTreeMap<String, String>,
-    ) {
-        let mut introduced_bindings: Vec<(String, Option<bool>)> = Vec::new();
-        let mut introduced_type_states: Vec<(String, Option<String>)> = Vec::new();
-        let mut introduced_persistent_borrows: Vec<ir::SymbolId> = Vec::new();
-
-        for stmt in &block.stmts {
-            match stmt {
-                ir::Stmt::Let {
-                    symbol,
-                    name,
-                    mutable,
-                    ty,
-                    expr,
-                    ..
-                } => {
-                    if name == DISCARD_BINDING {
-                        // `let _ = expr;` binds nothing: it moves no local,
-                        // and a borrow in `expr` ends with the statement.
-                        let temp_borrows =
-                            self.check_borrow_expr(expr, mutability, state, binding_types);
-                        self.release_temp_borrows(&temp_borrows, state);
-                        continue;
-                    }
-                    if let Some((target, is_mutable, borrow_span)) =
-                        self.extract_direct_borrow(expr)
-                    {
-                        if self.acquire_borrow(
-                            &target,
-                            is_mutable,
-                            borrow_span,
-                            Some(*symbol),
-                            mutability,
-                            state,
-                        ) {
-                            introduced_persistent_borrows.push(*symbol);
-                        }
-                    } else {
-                        let temp_borrows =
-                            self.check_borrow_expr(expr, mutability, state, binding_types);
-                        self.release_temp_borrows(&temp_borrows, state);
-                    }
-                    let previous = mutability.insert(name.clone(), *mutable);
-                    introduced_bindings.push((name.clone(), previous));
-                    let inferred_type = ty
-                        .and_then(|id| self.types.get(&id).cloned())
-                        .or_else(|| self.infer_binding_type(expr, binding_types))
-                        .unwrap_or_else(|| "<?>".to_string());
-                    let previous_type = binding_types.insert(name.clone(), inferred_type);
-                    introduced_type_states.push((name.clone(), previous_type));
-                }
-                ir::Stmt::Assign {
-                    target,
-                    path,
-                    op,
-                    expr,
-                    span,
-                } => {
-                    let temp_borrows =
-                        self.check_borrow_expr(expr, mutability, state, binding_types);
-                    self.release_temp_borrows(&temp_borrows, state);
-
-                    let Some(is_mutable_binding) = mutability.get(target).copied() else {
-                        continue;
-                    };
-                    let through_reference = !path.is_empty()
-                        && binding_types.get(target).is_some_and(|ty| {
-                            matches!(base_type_name(&self.normalize_type(ty)), "Ref" | "RefMut")
-                        });
-                    // Writes through `Ref`/`RefMut` are reported as E1298 by
-                    // the type checker.
-                    if !is_mutable_binding && !through_reference {
-                        let message = if target == "self" {
-                            format!(
-                                "cannot assign to '{}': the method receiver is not `&mut self`",
-                                ir::render_place(target, path)
-                            )
-                        } else if path.is_empty() {
-                            format!(
-                                "cannot assign to immutable binding '{}'; declare it as `let mut {}`",
-                                target, target
-                            )
-                        } else {
-                            format!(
-                                "cannot assign to '{}': binding '{}' is immutable; declare it as `let mut {}`",
-                                ir::render_place(target, path),
-                                target,
-                                target
-                            )
-                        };
-                        let help = if target == "self" {
-                            "declare the method receiver as `&mut self` to update the caller's value"
-                        } else {
-                            "use `let mut` for bindings that are reassigned"
-                        };
-                        self.diagnostics.push(
-                            Diagnostic::error("E1266", message, self.file, *span).with_help(help),
-                        );
-                    }
-                    if let Some((conflict_target, conflict)) =
-                        self.find_first_overlapping_borrow(target, state)
-                    {
-                        let mut diag = Diagnostic::error(
-                            "E1265",
-                            format!(
-                                "cannot assign to '{}' while it is actively borrowed",
-                                ir::render_place(target, path)
-                            ),
-                            self.file,
-                            *span,
-                        )
-                        .with_label("assignment while borrowed");
-                        diag.spans.push(DiagnosticSpan {
-                            file: self.file.to_string(),
-                            start: conflict.span.start,
-                            end: conflict.span.end,
-                            label: Some(format!(
-                                "active borrow of '{}' starts here",
-                                conflict_target
-                            )),
-                            ..DiagnosticSpan::default()
-                        });
-                        diag.help.push(
-                            "release or narrow the borrow scope before mutating this binding"
-                                .to_string(),
-                        );
-                        self.diagnostics.push(diag);
-                    }
-                    if path.is_empty() && op.is_none() {
-                        if let Some(inferred) = self.infer_binding_type(expr, binding_types) {
-                            binding_types.insert(target.clone(), inferred);
-                        }
-                    }
-                }
-                ir::Stmt::Expr { expr, .. } => {
-                    let temp_borrows =
-                        self.check_borrow_expr(expr, mutability, state, binding_types);
-                    self.release_temp_borrows(&temp_borrows, state);
-                }
-                ir::Stmt::Return { expr, .. } => {
-                    if let Some(expr) = expr {
-                        let temp_borrows =
-                            self.check_borrow_expr(expr, mutability, state, binding_types);
-                        self.release_temp_borrows(&temp_borrows, state);
-                    }
-                }
-                ir::Stmt::Assert { expr, .. } => {
-                    let temp_borrows =
-                        self.check_borrow_expr(expr, mutability, state, binding_types);
-                    self.release_temp_borrows(&temp_borrows, state);
-                }
-            }
-        }
-
-        if let Some(tail) = &block.tail {
-            let temp_borrows = self.check_borrow_expr(tail, mutability, state, binding_types);
-            self.release_temp_borrows(&temp_borrows, state);
-        }
-
-        let drop_order = block.lexical_drop_order();
-        let introduced = introduced_persistent_borrows
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
-        let mut release_order = drop_order
-            .iter()
-            .copied()
-            .filter(|symbol| introduced.contains(symbol))
-            .collect::<Vec<_>>();
-        if release_order.len() != introduced.len() {
-            for symbol in &introduced_persistent_borrows {
-                if !release_order.contains(symbol) {
-                    release_order.push(*symbol);
-                }
-            }
-        }
-        for owner in release_order.drain(..).rev() {
-            self.release_persistent_borrow(owner, state);
-        }
-        for (name, previous) in introduced_bindings.into_iter().rev() {
-            if let Some(previous) = previous {
-                mutability.insert(name, previous);
-            } else {
-                mutability.remove(&name);
-            }
-        }
-        for (name, previous_type) in introduced_type_states.into_iter().rev() {
-            if let Some(previous_type) = previous_type {
-                binding_types.insert(name, previous_type);
-            } else {
-                binding_types.remove(&name);
-            }
-        }
-    }
-
-    fn check_borrow_expr(
-        &mut self,
-        expr: &ir::Expr,
-        mutability: &mut BTreeMap<String, bool>,
-        state: &mut BorrowState,
-        binding_types: &mut BTreeMap<String, String>,
-    ) -> Vec<TempBorrow> {
-        match &expr.kind {
-            ir::ExprKind::Borrow {
-                mutable,
-                expr: inner,
-            } => {
-                if let Some(target) = self.borrow_target_path(inner) {
-                    if self.acquire_borrow(&target, *mutable, expr.span, None, mutability, state) {
-                        return vec![TempBorrow {
-                            target,
-                            mutable: *mutable,
-                            span: expr.span,
-                        }];
-                    }
-                    return Vec::new();
-                }
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1268",
-                        "borrow target must be a local variable or field path",
-                        self.file,
-                        expr.span,
-                    )
-                    .with_help("use `&name`, `&mut name`, or `&name.field` on a local binding"),
-                );
-                self.check_borrow_expr(inner, mutability, state, binding_types)
-            }
-            ir::ExprKind::Call { callee, args, .. } => {
-                let mut borrows = self.check_borrow_expr(callee, mutability, state, binding_types);
-                for arg in args {
-                    borrows.extend(self.check_borrow_expr(arg, mutability, state, binding_types));
-                }
-                self.check_mutable_receiver_call(expr, callee, args, mutability, state);
-                borrows
-            }
-            ir::ExprKind::TemplateLiteral { args, .. } => {
-                let mut borrows = Vec::new();
-                for arg in args {
-                    borrows.extend(self.check_borrow_expr(arg, mutability, state, binding_types));
-                }
-                borrows
-            }
-            ir::ExprKind::Closure { body, .. } => {
-                let mut closure_mutability = mutability.clone();
-                let mut closure_state = state.clone();
-                let mut closure_types = binding_types.clone();
-                self.check_borrow_block(
-                    body,
-                    &mut closure_mutability,
-                    &mut closure_state,
-                    &mut closure_types,
-                );
-                Vec::new()
-            }
-            ir::ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                let cond_borrows = self.check_borrow_expr(cond, mutability, state, binding_types);
-                self.release_temp_borrows(&cond_borrows, state);
-
-                let mut then_mutability = mutability.clone();
-                let mut then_state = state.clone();
-                let mut then_types = binding_types.clone();
-                self.check_borrow_block(
-                    then_block,
-                    &mut then_mutability,
-                    &mut then_state,
-                    &mut then_types,
-                );
-
-                let mut else_mutability = mutability.clone();
-                let mut else_state = state.clone();
-                let mut else_types = binding_types.clone();
-                self.check_borrow_block(
-                    else_block,
-                    &mut else_mutability,
-                    &mut else_state,
-                    &mut else_types,
-                );
-                Vec::new()
-            }
-            ir::ExprKind::While { cond, body, .. } => {
-                let cond_borrows = self.check_borrow_expr(cond, mutability, state, binding_types);
-                self.release_temp_borrows(&cond_borrows, state);
-
-                let mut loop_mutability = mutability.clone();
-                let mut loop_state = state.clone();
-                let mut loop_types = binding_types.clone();
-                self.check_borrow_block(
-                    body,
-                    &mut loop_mutability,
-                    &mut loop_state,
-                    &mut loop_types,
-                );
-                Vec::new()
-            }
-            ir::ExprKind::Loop { body, .. } => {
-                let mut loop_mutability = mutability.clone();
-                let mut loop_state = state.clone();
-                let mut loop_types = binding_types.clone();
-                self.check_borrow_block(
-                    body,
-                    &mut loop_mutability,
-                    &mut loop_state,
-                    &mut loop_types,
-                );
-                Vec::new()
-            }
-            ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
-                if let Some(expr) = expr {
-                    self.check_borrow_expr(expr, mutability, state, binding_types)
-                } else {
-                    Vec::new()
-                }
-            }
-            ir::ExprKind::Continue { .. } => Vec::new(),
-            ir::ExprKind::Match {
-                expr: scrutinee,
-                arms,
-            } => {
-                let scrutinee_borrows =
-                    self.check_borrow_expr(scrutinee, mutability, state, binding_types);
-                self.release_temp_borrows(&scrutinee_borrows, state);
-                for arm in arms {
-                    let mut arm_mutability = mutability.clone();
-                    let mut arm_state = state.clone();
-                    let mut arm_types = binding_types.clone();
-                    let arm_borrows = self.check_borrow_expr(
-                        &arm.body,
-                        &mut arm_mutability,
-                        &mut arm_state,
-                        &mut arm_types,
-                    );
-                    self.release_temp_borrows(&arm_borrows, &mut arm_state);
-                }
-                Vec::new()
-            }
-            ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-                let mut block_mutability = mutability.clone();
-                let mut block_state = state.clone();
-                let mut block_types = binding_types.clone();
-                self.check_borrow_block(
-                    block,
-                    &mut block_mutability,
-                    &mut block_state,
-                    &mut block_types,
-                );
-                Vec::new()
-            }
-            // The left operand has its value before the right one runs, and the
-            // right one is like a branch of an `if`.
-            ir::ExprKind::Binary {
-                op: BinOp::And | BinOp::Or,
-                lhs,
-                rhs,
-            } => {
-                let borrows = self.check_borrow_expr(lhs, mutability, state, binding_types);
-                self.release_temp_borrows(&borrows, state);
-                let mut right_state = state.clone();
-                let borrows = self.check_borrow_expr(
-                    rhs,
-                    &mut mutability.clone(),
-                    &mut right_state,
-                    &mut binding_types.clone(),
-                );
-                self.release_temp_borrows(&borrows, &mut right_state);
-                Vec::new()
-            }
-            ir::ExprKind::Binary { lhs, rhs, .. } => {
-                let mut borrows = self.check_borrow_expr(lhs, mutability, state, binding_types);
-                borrows.extend(self.check_borrow_expr(rhs, mutability, state, binding_types));
-                borrows
-            }
-            ir::ExprKind::Unary { expr, .. }
-            | ir::ExprKind::Await { expr }
-            | ir::ExprKind::Try { expr } => {
-                self.check_borrow_expr(expr, mutability, state, binding_types)
-            }
-            ir::ExprKind::StructInit { fields, .. } => {
-                let mut borrows = Vec::new();
-                for (_, value, _) in fields {
-                    borrows.extend(self.check_borrow_expr(value, mutability, state, binding_types));
-                }
-                borrows
-            }
-            ir::ExprKind::FieldAccess { base, .. } => {
-                self.check_borrow_expr(base, mutability, state, binding_types)
-            }
-            ir::ExprKind::Int(_, ..)
-            | ir::ExprKind::Float(_, ..)
-            | ir::ExprKind::Bool(_)
-            | ir::ExprKind::Char(_)
-            | ir::ExprKind::String(_)
-            | ir::ExprKind::Unit
-            | ir::ExprKind::Var(_) => Vec::new(),
-        }
-    }
-
-    fn release_temp_borrows(&self, borrows: &[TempBorrow], state: &mut BorrowState) {
-        for borrow in borrows {
-            Self::release_borrow(&borrow.target, borrow.mutable, borrow.span, None, state);
-        }
-    }
-
-    fn extract_direct_borrow(&self, expr: &ir::Expr) -> Option<(String, bool, crate::span::Span)> {
-        let ir::ExprKind::Borrow {
-            mutable,
-            expr: inner,
-        } = &expr.kind
-        else {
-            return None;
-        };
-        let target = self.borrow_target_path(inner)?;
-        Some((target, *mutable, expr.span))
-    }
-
-    /// A `&mut self` method call updates its receiver, so a receiver that
-    /// is a place must be rooted in a mutable binding and must not be
-    /// borrowed. The mutable borrow lasts for the call only. A receiver
-    /// that is not a place (a call result) is a temporary.
-    fn check_mutable_receiver_call(
-        &mut self,
-        call: &ir::Expr,
-        callee: &ir::Expr,
-        args: &[ir::Expr],
-        mutability: &BTreeMap<String, bool>,
-        state: &mut BorrowState,
-    ) {
-        let Some(receiver_call) = self.mutable_receiver_calls.get(&call.node).cloned() else {
-            return;
-        };
-        let method = receiver_call.method.clone();
-        let Some(receiver) = receiver_call.receiver(callee, args) else {
-            return;
-        };
-        let Some(target) = self.borrow_target_path(receiver) else {
-            return;
-        };
-        let root = binding_root(&target).to_string();
-        let Some(is_mutable) = mutability.get(&root).copied() else {
-            return;
-        };
-        if !is_mutable {
-            let help = if root == "self" {
-                "declare the method receiver as `&mut self` to update the caller's value"
-                    .to_string()
-            } else {
-                format!("declare `{root}` as `let mut {root}`")
-            };
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1266",
-                    format!(
-                        "cannot call `&mut self` method '{}' on '{}': binding '{}' is immutable",
-                        method, target, root
-                    ),
-                    self.file,
-                    call.span,
-                )
-                .with_help(help),
-            );
-            return;
-        }
-        if self.acquire_borrow(&target, true, call.span, None, mutability, state) {
-            self.release_temp_borrows(
-                &[TempBorrow {
-                    target,
-                    mutable: true,
-                    span: call.span,
-                }],
-                state,
-            );
-        }
-    }
-
-    fn acquire_borrow(
-        &mut self,
-        target: &str,
-        mutable: bool,
-        span: crate::span::Span,
-        owner: Option<ir::SymbolId>,
-        mutability: &BTreeMap<String, bool>,
-        state: &mut BorrowState,
-    ) -> bool {
-        let root = binding_root(target);
-        if mutable && !mutability.get(root).copied().unwrap_or(false) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1267",
-                    format!("cannot take mutable borrow of immutable binding '{}'", root),
-                    self.file,
-                    span,
-                )
-                .with_help(format!("declare `{}` as `let mut {}`", root, root)),
-            );
-            return false;
-        }
-
-        if mutable {
-            if let Some((conflict_target, conflict)) =
-                self.find_first_overlapping_borrow(target, state)
-            {
-                let mut diag = Diagnostic::error(
-                    "E1263",
-                    format!(
-                        "cannot take mutable borrow of '{}' because it is already borrowed",
-                        target
-                    ),
-                    self.file,
-                    span,
-                )
-                .with_label("new mutable borrow");
-                diag.spans.push(DiagnosticSpan {
-                    file: self.file.to_string(),
-                    start: conflict.span.start,
-                    end: conflict.span.end,
-                    label: Some(format!(
-                        "conflicting borrow of '{}' starts here",
-                        conflict_target
-                    )),
-                    ..DiagnosticSpan::default()
-                });
-                diag.help
-                    .push("release the previous borrow before taking a mutable borrow".to_string());
-                self.diagnostics.push(diag);
-                return false;
-            }
-        } else if let Some((conflict_target, conflict)) =
-            self.find_first_overlapping_mutable_borrow(target, state)
-        {
-            let mut diag = Diagnostic::error(
-                "E1264",
-                format!(
-                    "cannot take immutable borrow of '{}' while a mutable borrow is active",
-                    target
-                ),
-                self.file,
-                span,
-            )
-            .with_label("new immutable borrow");
-            diag.spans.push(DiagnosticSpan {
-                file: self.file.to_string(),
-                start: conflict.span.start,
-                end: conflict.span.end,
-                label: Some(format!(
-                    "active mutable borrow of '{}' starts here",
-                    conflict_target
-                )),
-                ..DiagnosticSpan::default()
-            });
-            diag.help
-                .push("end the mutable borrow before taking shared borrows".to_string());
-            self.diagnostics.push(diag);
-            return false;
-        }
-
-        state
-            .active_by_target
-            .entry(target.to_string())
-            .or_default()
-            .push(ActiveBorrow {
-                mutable,
-                span,
-                owner,
-            });
-        if let Some(owner) = owner {
-            state.persistent_by_owner.insert(
-                owner,
-                PersistentBorrow {
-                    target: target.to_string(),
-                    mutable,
-                    span,
-                },
-            );
-        }
-        true
-    }
-
-    fn release_persistent_borrow(&self, owner: ir::SymbolId, state: &mut BorrowState) {
-        let Some(binding) = state.persistent_by_owner.remove(&owner) else {
-            return;
-        };
-        Self::release_borrow(
-            &binding.target,
-            binding.mutable,
-            binding.span,
-            Some(owner),
-            state,
-        );
-    }
-
-    fn release_borrow(
-        target: &str,
-        mutable: bool,
-        span: crate::span::Span,
-        owner: Option<ir::SymbolId>,
-        state: &mut BorrowState,
-    ) {
-        let mut remove_target = false;
-        if let Some(list) = state.active_by_target.get_mut(target) {
-            if let Some(index) = list.iter().position(|borrow| {
-                borrow.mutable == mutable && borrow.span == span && borrow.owner == owner
-            }) {
-                list.remove(index);
-            }
-            remove_target = list.is_empty();
-        }
-        if remove_target {
-            state.active_by_target.remove(target);
-        }
-    }
-
-    fn borrow_target_path(&self, expr: &ir::Expr) -> Option<String> {
-        match &expr.kind {
-            ir::ExprKind::Var(name) => Some(name.clone()),
-            ir::ExprKind::FieldAccess { base, field } => {
-                let base_path = self.borrow_target_path(base)?;
-                Some(format!("{base_path}.{field}"))
-            }
-            _ => None,
-        }
-    }
-
-    fn find_first_overlapping_borrow(
-        &self,
-        target: &str,
-        state: &BorrowState,
-    ) -> Option<(String, ActiveBorrow)> {
-        for (borrow_target, borrows) in &state.active_by_target {
-            if !targets_overlap(target, borrow_target) {
-                continue;
-            }
-            if let Some(borrow) = borrows.first() {
-                return Some((borrow_target.clone(), borrow.clone()));
-            }
-        }
-        None
-    }
-
-    fn find_first_overlapping_mutable_borrow(
-        &self,
-        target: &str,
-        state: &BorrowState,
-    ) -> Option<(String, ActiveBorrow)> {
-        for (borrow_target, borrows) in &state.active_by_target {
-            if !targets_overlap(target, borrow_target) {
-                continue;
-            }
-            if let Some(borrow) = borrows.iter().find(|borrow| borrow.mutable) {
-                return Some((borrow_target.clone(), borrow.clone()));
-            }
-        }
-        None
-    }
-
-    fn infer_binding_type(
-        &self,
-        expr: &ir::Expr,
-        binding_types: &BTreeMap<String, String>,
-    ) -> Option<String> {
-        match &expr.kind {
-            ir::ExprKind::Var(name) => binding_types.get(name).cloned(),
-            ir::ExprKind::StructInit { name, .. } => Some(name.clone()),
-            ir::ExprKind::Int(_, ..) => Some("Int".to_string()),
-            ir::ExprKind::Float(_, ..) => Some("Float64".to_string()),
-            ir::ExprKind::Bool(_) => Some("Bool".to_string()),
-            ir::ExprKind::Char(_) => Some("Char".to_string()),
-            ir::ExprKind::String(_) => Some("String".to_string()),
-            ir::ExprKind::Unit => Some("()".to_string()),
-            _ => None,
-        }
-    }
-
     fn check_struct_invariant(&mut self, strukt: &ir::StructDef) {
         for field in &strukt.fields {
             let ty = self
@@ -6440,6 +5738,7 @@ impl<'a> Checker<'a> {
                     .or_insert_with(|| ty.clone());
             }
             self.check_written_type(&ty, field.span);
+            self.refuse_reference_field(&field.name, &ty, field.span);
 
             if let Some(default_expr) = &field.default_value {
                 let context = format!("default value for field '{}.{}'", strukt.name, field.name);
@@ -6526,6 +5825,7 @@ impl<'a> Checker<'a> {
                     .cloned()
                     .unwrap_or_else(|| "<?>".to_string());
                 self.check_written_type(&ty, variant.span);
+                self.refuse_reference_payload(&variant.name, &ty, variant.span);
             }
         }
     }
@@ -6822,7 +6122,7 @@ impl<'a> Checker<'a> {
                     let target_ty = if path.is_empty() {
                         Some(root_ty)
                     } else {
-                        self.place_type(target, &root_ty, path, &scope)
+                        self.place_type(target, &root_ty, path, expr.node, &scope)
                     };
                     let Some(target_ty) = target_ty else {
                         // The place is invalid; still check the value.
@@ -7562,12 +6862,14 @@ impl<'a> Checker<'a> {
         ) {
             self.record_branching_expr_type(expr.node, &ty, expected_ty);
         }
+        self.check_reference_use(expr, &ty);
         match plain_type_name(&ty) {
             Some(name) => self.plain_expr_types.push((expr.node, name)),
             None => {
                 self.expr_types.insert(expr.node, ty.clone());
             }
         }
+        let ty = self.dereferenced_type(expr, ty);
         if !contract_mode && self.total_active() {
             match &expr.kind {
                 ir::ExprKind::Call { callee, .. } => self.classify_total_call(expr, callee, &ty),
@@ -7940,7 +7242,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if let ir::ExprKind::FieldAccess { base, field } = &callee.kind {
-                    if field != DEREF_FIELD && !self.is_module_qualified_callee(callee, locals) {
+                    if !is_dereference(field) && !self.is_module_qualified_callee(callee, locals) {
                         return self.check_method_call(
                             base,
                             field,
@@ -8942,7 +8244,7 @@ impl<'a> Checker<'a> {
                                         observed_ty = refined;
                                     }
                                 } else {
-                                    observed_ty = local_ty;
+                                    observed_ty = self.dereferenced_type(&args[*arg_idx], local_ty);
                                 }
                             }
                         }
@@ -9871,8 +9173,13 @@ impl<'a> Checker<'a> {
                 expr: scrutinee,
                 arms,
             } => {
-                let scrutinee_ty =
-                    self.check_expr(scrutinee, locals, allowed_effects, ctx, contract_mode);
+                let scrutinee_ty = self.check_through_reference(
+                    scrutinee,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                );
                 self.record_instantiation_from_applied_type(&scrutinee_ty, expr.span);
                 let mut arm_types = Vec::new();
                 let match_ty = self.normalize_type(&scrutinee_ty);
@@ -10713,43 +10020,50 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let base_ty = self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
+                if field == DEREF_FIELD {
+                    let base_ty =
+                        self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
+                    if let Some(target) = self.check_dereference(expr, base, &base_ty) {
+                        return target;
+                    }
+                    return self.field_projection_type(&base_ty, field, expr.span);
+                }
+                let base_ty =
+                    self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
                 self.field_projection_type(&base_ty, field, expr.span)
             }
         }
     }
 
     /// Type of the place `target.path`. Reports E1297 for an invalid
-    /// projection and E1298 for a write through a reference, and returns
-    /// `None` after reporting.
+    /// projection and E1298 for a write through a `Ref`, and returns `None`
+    /// after reporting. `value` is the node of the assigned value.
     fn place_type(
         &mut self,
         target: &str,
         root_ty: &str,
         path: &[ir::PlaceProjection],
+        value: ir::NodeId,
         scope: &BTreeMap<String, String>,
     ) -> Option<String> {
         let mut current = root_ty.to_string();
         let mut rendered = target.to_string();
         for projection in path {
             let normalized = self.normalize_type(&current);
-            if matches!(base_type_name(&normalized), "Ref" | "RefMut") {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1298",
-                        format!(
-                            "cannot assign through '{}' of reference type '{}'",
-                            rendered, current
-                        ),
-                        self.file,
-                        projection_span(projection),
-                    )
-                    .with_help(
-                        "assign to a `let mut` binding or to `self` in a `&mut self` method; \
-                         writes through `Ref`/`RefMut` values are not supported",
-                    ),
-                );
-                return None;
+            let mut normalized = normalized;
+            if let Some(value_ty) = self.reference_target(&normalized) {
+                if base_type_name(&normalized) == "Ref" {
+                    self.refuse_write_through(&rendered, &current, projection_span(projection));
+                    return None;
+                }
+                self.reference_assignments.insert(value);
+                normalized = self.normalize_type(&value_ty);
+                current = value_ty;
+                if matches!(projection, ir::PlaceProjection::Field { name, .. } if name == DEREF_FIELD)
+                {
+                    rendered = format!("*{rendered}");
+                    continue;
+                }
             }
             match projection {
                 ir::PlaceProjection::Field { name, span } => {
@@ -10836,11 +10150,11 @@ impl<'a> Checker<'a> {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1338",
-                        format!("`*` reads the value in a `Box`, found '{base_ty}'"),
+                        format!("`*` reads the value in a `Box` or behind a reference, found '{base_ty}'"),
                         self.file,
                         span,
                     )
-                    .with_help("remove the `*`: every value except a `Box` is used directly"),
+                    .with_help("remove the `*`: every other value is used directly"),
                 );
             }
             return "<?>".to_string();
@@ -11220,14 +10534,9 @@ impl<'a> Checker<'a> {
         contract_mode: bool,
         expected_ty: Option<&str>,
     ) -> String {
-        let base_ty = self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
-        let normalized = self.normalize_type(&base_ty);
-        let receiver_ty = match base_type_name(&normalized) {
-            "Ref" | "RefMut" => extract_generic_args(&normalized)
-                .and_then(|args| args.first().cloned())
-                .unwrap_or(normalized),
-            _ => normalized,
-        };
+        let base_ty =
+            self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
+        let receiver_ty = self.normalize_type(&base_ty);
 
         if let Some(dyn_trait) = parse_dyn_trait_name(&receiver_ty) {
             return self.check_dyn_trait_method_call(
@@ -12075,18 +11384,13 @@ impl<'a> Checker<'a> {
         }
 
         let source = &args[0];
-        let source_ty = self.check_expr(source, locals, allowed_effects, ctx, contract_mode);
+        let source_ty =
+            self.check_through_reference(source, locals, allowed_effects, ctx, contract_mode);
         // The source failed to check; its error is reported.
         if source_ty == "<?>" {
             return source_ty;
         }
-        let normalized = self.normalize_type(&source_ty);
-        let receiver_ty = match base_type_name(&normalized) {
-            "Ref" | "RefMut" => extract_generic_args(&normalized)
-                .and_then(|vals| vals.first().cloned())
-                .unwrap_or(normalized),
-            _ => normalized,
-        };
+        let receiver_ty = self.normalize_type(&source_ty);
         let receiver_name = base_type_name(&receiver_ty).to_string();
         if receiver_name == "Range" {
             match self.range_iteration(&receiver_ty) {
@@ -12353,8 +11657,7 @@ impl<'a> Checker<'a> {
     /// enum of the program nor a handle. `drop` would never run for a `Vec`, a
     /// tuple or an `Int`. For a type that `std` declares it would run in every
     /// use, also inside `std`, whose functions expect values they can share;
-    /// only the module of `std` that declares the type can implement it. And
-    /// generated code cannot tell `W[Ref[Int]]` from `W[Int]`.
+    /// only the module of `std` that declares the type can implement it.
     fn check_drop_target(&mut self, impl_def: &ir::ImplDef) {
         let is_drop =
             !impl_def.is_inherent && Self::unqualified_name(&impl_def.trait_name) == "Drop";
@@ -12371,13 +11674,10 @@ impl<'a> Checker<'a> {
         let is_declared_here = modules
             .clone()
             .any(|module| !is_std_module_name(module) || self.module_matches_current(module));
-        let has_reference = contains_reference_type(&target);
-        if (is_declared_here || crate::ownership::handle_can_have_drop(name)) && !has_reference {
+        if is_declared_here || crate::ownership::handle_can_have_drop(name) {
             return;
         }
-        let what = if has_reference {
-            "a type with a reference in it"
-        } else if modules.count() > 0 {
+        let what = if modules.count() > 0 {
             "a type of the standard library"
         } else {
             "not a struct or enum"
@@ -12465,7 +11765,7 @@ impl<'a> Checker<'a> {
                     true
                 }
                 ir::ExprKind::FieldAccess { base, field } => {
-                    if field == DEREF_FIELD || !walk(base, out) {
+                    if is_dereference(field) || !walk(base, out) {
                         return false;
                     }
                     out.push(field.clone());
@@ -12546,6 +11846,7 @@ impl<'a> Checker<'a> {
         let errors_before = self.error_count();
         self.check_generic_arity(ty, span);
         if self.error_count() == errors_before {
+            self.refuse_reference_inside(ty, span);
             self.check_type_bounds(ty, span);
         }
     }
@@ -12832,6 +12133,22 @@ impl<'a> Checker<'a> {
     }
 
     fn check_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &str,
+        rhs: &str,
+        contract_mode: bool,
+        span: crate::span::Span,
+    ) -> String {
+        let before = self.diagnostics.len();
+        let ty = self.check_operand_types(op, lhs, rhs, contract_mode, span);
+        if self.diagnostics.len() > before {
+            self.explain_reference(&[lhs, rhs]);
+        }
+        ty
+    }
+
+    fn check_operand_types(
         &mut self,
         op: BinOp,
         lhs: &str,
@@ -14328,6 +13645,9 @@ impl<'a> Checker<'a> {
         if type_args.is_empty() || type_args.iter().any(|arg| contains_unresolved_type(arg)) {
             return;
         }
+        if kind == ir::GenericInstantiationKind::Function {
+            self.note_reference_argument(name, type_args);
+        }
 
         let kind_tag = instantiation_kind_tag(&kind);
         // Functions that share a bare name across modules (a user `first[T]`
@@ -14697,7 +14017,8 @@ impl<'a> Checker<'a> {
             return "<?>".to_string();
         };
         let before = self.diagnostics.len();
-        let base_ty = self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
+        let base_ty =
+            self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
         if self.diagnostics.len() > before || contains_unresolved_type(&base_ty) {
             self.check_expr(index, locals, allowed_effects, ctx, contract_mode);
             return "<?>".to_string();
@@ -15562,6 +14883,7 @@ impl<'a> Checker<'a> {
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
             self.check_written_type(&ty, call.span);
+            self.refuse_reference_argument(&ty, call.span);
             bindings.insert(generic.clone(), self.normalize_type(&ty));
         }
         bindings
@@ -16326,6 +15648,7 @@ impl<'a> Checker<'a> {
             None => diagnostic,
         };
         self.diagnostics.push(diagnostic);
+        self.explain_reference_mismatch(expected, found);
     }
 
     fn merge_compatible_types(&self, left: &str, right: &str) -> String {
@@ -17689,6 +17012,21 @@ fn bound_in_scopes(scopes: &[BTreeSet<String>], name: &str) -> bool {
     scopes.iter().any(|scope| scope.contains(name))
 }
 
+/// Whether a change of the variable `name`, or of what it leads to when
+/// `is_inside` is set, only reaches the copy that the closure captured. A
+/// captured reference leads to the original.
+fn changes_capture(
+    name: &str,
+    is_inside: bool,
+    outer: &BTreeMap<String, String>,
+    scopes: &[BTreeSet<String>],
+) -> bool {
+    !bound_in_scopes(scopes, name)
+        && outer
+            .get(name)
+            .is_some_and(|ty| !(is_inside && references::is_reference_type(ty)))
+}
+
 fn collect_captured_mutations_in_block(
     block: &ir::Block,
     outer: &BTreeMap<String, String>,
@@ -17704,10 +17042,14 @@ fn collect_captured_mutations_in_block(
                 scopes.last_mut().expect("block scope").insert(name.clone());
             }
             ir::Stmt::Assign {
-                target, expr, span, ..
+                target,
+                path,
+                expr,
+                span,
+                ..
             } => {
                 collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
-                if !bound_in_scopes(scopes, target) && outer.contains_key(target) {
+                if changes_capture(target, !path.is_empty(), outer, scopes) {
                     out.push(CapturedMutation {
                         name: target.clone(),
                         span: *span,
@@ -17745,10 +17087,11 @@ fn collect_captured_mutations_in_expr(
             mutable: true,
             expr: inner,
         } => {
-            if let ir::ExprKind::Var(name) = &inner.kind {
-                if !bound_in_scopes(scopes, name) && outer.contains_key(name) {
+            if let Some(name) = place_root_name(inner) {
+                let is_inside = !matches!(inner.kind, ir::ExprKind::Var(_));
+                if changes_capture(name, is_inside, outer, scopes) {
                     out.push(CapturedMutation {
-                        name: name.clone(),
+                        name: name.to_string(),
                         span: expr.span,
                         kind: CapturedMutationKind::MutableBorrow,
                     });
@@ -17796,7 +17139,7 @@ fn collect_captured_mutations_in_expr(
         ir::ExprKind::Call { callee, args, .. } => {
             if let Some(call) = mutating_calls.get(&expr.node) {
                 if let Some(root) = call.receiver(callee, args).and_then(place_root_name) {
-                    if !bound_in_scopes(scopes, root) && outer.contains_key(root) {
+                    if changes_capture(root, true, outer, scopes) {
                         out.push(CapturedMutation {
                             name: root.to_string(),
                             span: expr.span,
@@ -18095,22 +17438,6 @@ fn type_uses_self(ty: &str) -> bool {
     extract_generic_args(ty)
         .map(|args| args.iter().any(|arg| type_uses_self(arg)))
         .unwrap_or(false)
-}
-
-fn binding_root(target: &str) -> &str {
-    target.split('.').next().unwrap_or(target)
-}
-
-fn targets_overlap(left: &str, right: &str) -> bool {
-    left == right
-        || left
-            .strip_prefix(right)
-            .map(|suffix| suffix.starts_with('.'))
-            .unwrap_or(false)
-        || right
-            .strip_prefix(left)
-            .map(|suffix| suffix.starts_with('.'))
-            .unwrap_or(false)
 }
 
 fn extract_generic_args(ty: &str) -> Option<Vec<String>> {
@@ -21754,10 +21081,10 @@ fn main() -> Int {
             ("fn set(items: Vec[Int]) -> Int { let mut v = items; v[true] = 1; 0 } fn main() -> Int { 0 }", "E1297"),
             // Immutable root.
             ("struct P { x: Int } fn main() -> Int { let p = P { x: 1 }; p.x = 2; 0 }", "E1266"),
-            // Writes through references are rejected.
-            ("struct P { x: Int } fn set(r: RefMut[P]) -> Int { r.x = 5; 0 } fn main() -> Int { 0 }", "E1298"),
+            // A `Ref` only reads the value.
+            ("struct P { x: Int } fn set(r: Ref[P]) -> Int { r.x = 5; 0 } fn main() -> Int { 0 }", "E1298"),
             // A borrowed root cannot be assigned through.
-            ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let r = &p; p.x = 2; 0 }", "E1265"),
+            ("struct P { x: Int } fn main() -> Int { let mut p = P { x: 1 }; let r = &p; p.x = 2; r.x }", "E1265"),
             // A moved root has no value to update.
             ("module std.fs; struct FileHandle { handle: Int } struct P { x: String, f: FileHandle } fn main() -> Int { let mut p = P { x: \"a\", f: FileHandle { handle: 0 } }; let q = p; p.x = \"b\"; 0 }", "E1277"),
             // Closures cannot update captured variables.
@@ -22315,7 +21642,7 @@ fn main() -> Int {
             // The receiver of a `&mut self` call must be a mutable place.
             (format!("{methods} fn main() -> Int {{ let c = C {{ n: 0 }}; c.bump() }}"), "E1266"),
             // ... that is not borrowed during the call.
-            (format!("{methods} fn main() -> Int {{ let mut c = C {{ n: 0 }}; let r = &c; c.bump() }}"), "E1263"),
+            (format!("{methods} fn main() -> Int {{ let mut c = C {{ n: 0 }}; let r = &c; c.bump() + r.n }}"), "E1263"),
             // A closure cannot update a captured receiver.
             (format!("{methods} fn main() -> Int {{ let mut c = C {{ n: 0 }}; let f = || -> Int {{ c.bump() }}; 0 }}"), "E1289"),
             // Async methods cannot take `&mut self`.

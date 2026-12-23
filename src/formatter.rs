@@ -1746,7 +1746,7 @@ impl<'a> Printer<'a> {
             self.out.push_str(target);
             return;
         };
-        let is_deref = |step: &ir::PlaceProjection| matches!(step, ir::PlaceProjection::Field { name, .. } if name == ast::DEREF_FIELD);
+        let is_deref = |step: &ir::PlaceProjection| matches!(step, ir::PlaceProjection::Field { name, .. } if ast::is_dereference(name));
         if is_deref(last) {
             self.out.push('*');
             self.place(target, base, indent);
@@ -2387,7 +2387,7 @@ impl<'a> Printer<'a> {
                     self.out.push('}');
                 }
             }
-            ir::ExprKind::FieldAccess { base, field } if field == ast::DEREF_FIELD => {
+            ir::ExprKind::FieldAccess { base, field } if ast::is_dereference(field) => {
                 self.out.push('*');
                 self.expr(base, PREFIX_OPERAND_PREC, indent);
             }
@@ -3506,7 +3506,7 @@ fn starts_with_prefix_operator(expr: &ir::Expr) -> bool {
             true
         }
         ir::ExprKind::Float(v, ..) => v.is_sign_negative(),
-        ir::ExprKind::FieldAccess { field, .. } => field == ast::DEREF_FIELD,
+        ir::ExprKind::FieldAccess { field, .. } => ast::is_dereference(field),
         _ => false,
     }
 }

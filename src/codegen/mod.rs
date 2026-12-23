@@ -9,7 +9,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp, DEREF_FIELD, DISCARD_BINDING,
+    decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, UnaryOp, DEREF_FIELD,
+    DISCARD_BINDING, REFERENCE_FIELD,
 };
 use crate::diagnostics::Diagnostic;
 use crate::ir;
@@ -44,6 +45,7 @@ mod generator_memory;
 mod generator_net_tls_buffer;
 mod generator_path_proc;
 mod generator_place;
+mod generator_reference;
 mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
@@ -2052,6 +2054,11 @@ enum LType {
     Struct(StructLayoutType),
     Enum(EnumLayoutType),
     Async(Box<LType>),
+    /// `Ref[T]` or `RefMut[T]`: the address of a `T`.
+    Ref {
+        is_mutable: bool,
+        target: Box<LType>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4555,7 +4562,7 @@ fn extract_callee_path(callee: &ir::Expr) -> Option<Vec<String>> {
                 true
             }
             ir::ExprKind::FieldAccess { base, field } => {
-                if field == DEREF_FIELD || !walk(base, out) {
+                if is_dereference(field) || !walk(base, out) {
                     return false;
                 }
                 out.push(field.clone());
@@ -5293,6 +5300,7 @@ fn llvm_type(ty: &LType) -> String {
         LType::Fn(_) => "{ i8*, i8* }".to_string(),
         LType::DynTrait(_) => "{ i8*, i8* }".to_string(),
         LType::Async(_) => "{ i8*, i8*, i8* }".to_string(),
+        LType::Ref { target, .. } => format!("{}*", llvm_slot_type(target)),
         LType::Struct(layout) => {
             let mut fields = layout
                 .fields
@@ -5386,6 +5394,7 @@ fn default_value(ty: &LType) -> String {
         LType::Fn(_) => "{ i8* null, i8* null }".to_string(),
         LType::DynTrait(_) => "{ i8* null, i8* null }".to_string(),
         LType::Async(_) => "{ i8* null, i8* null, i8* null }".to_string(),
+        LType::Ref { .. } => "null".to_string(),
         LType::Struct(layout) => {
             let mut fields = layout
                 .fields
@@ -5501,6 +5510,10 @@ fn render_type(ty: &LType) -> String {
         LType::Struct(layout) => layout.repr.clone(),
         LType::Enum(layout) => layout.repr.clone(),
         LType::Async(inner) => format!("Async[{}]", render_type(inner)),
+        LType::Ref { is_mutable, target } => {
+            let name = if *is_mutable { "RefMut" } else { "Ref" };
+            format!("{name}[{}]", render_type(target))
+        }
     }
 }
 

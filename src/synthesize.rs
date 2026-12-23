@@ -2176,7 +2176,7 @@ fn render_expr(expr: &Expr) -> anyhow::Result<String> {
         }
         ExprKind::FieldAccess { base, field } => {
             let deref = matches!(&base.kind, ExprKind::FieldAccess { field, .. }
-                if field == ast::DEREF_FIELD);
+                if ast::is_dereference(field));
             Ok(ast::render_field_access(&render_expr(base)?, deref, field))
         }
         ExprKind::StructInit { name, fields } => {

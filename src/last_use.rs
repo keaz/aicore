@@ -23,10 +23,13 @@
 //! binding is in use, and the last use of the binding can take it when nothing
 //! else reads the place. If the place still changes while the binding is in
 //! use, the binding has to own its value after all.
+//!
+//! A use of a reference is a use of every place that it can refer to. Nobody
+//! takes a value through a reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{copied_storage, BinOp, DISCARD_BINDING};
+use crate::ast::{copied_storage, BinOp, DISCARD_BINDING, REFERENCE_FIELD};
 use crate::ir;
 use crate::ownership::{Borrows, LoopMode, FOR_ITERATOR, FOR_NEXT};
 
@@ -61,6 +64,8 @@ pub struct LastUses {
     /// matched one.
     bindings: BTreeSet<ir::NodeId>,
     borrows: Borrows,
+    /// The uses of variables that hand on a `RefMut`.
+    mutable_references: BTreeSet<ir::NodeId>,
 }
 
 impl LastUses {
@@ -76,11 +81,17 @@ impl LastUses {
             .filter(|func| func.params.first().is_some_and(|p| p.mutable_receiver))
             .map(|func| last_segment(&func.name).to_string())
             .collect();
+        let references = program.types.iter().filter_map(|def| {
+            let kind = ReferenceKind::of_type(&def.repr)?;
+            Some((def.id, kind))
+        });
+        let reference_types = references.collect();
         let mut marks = Marks::default();
         for func in functions() {
             analyze_function(
                 func,
                 &mutable_methods,
+                &reference_types,
                 &program.ownership.borrows,
                 &mut marks,
             );
@@ -90,6 +101,12 @@ impl LastUses {
             last_uses.borrows.elements.clear();
         }
         last_uses
+    }
+
+    /// Whether the variable `node` hands on a `RefMut`, so that whoever gets it
+    /// can change the value behind it.
+    pub fn hands_on_mutable_reference(&self, node: ir::NodeId) -> bool {
+        self.mutable_references.contains(&node)
     }
 
     /// Whether the value of the expression `node`, a variable or a field path,
@@ -159,9 +176,31 @@ impl Place {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReferenceKind {
+    Ref,
+    RefMut,
+}
+
+impl ReferenceKind {
+    fn of_type(repr: &str) -> Option<Self> {
+        match repr.split('[').next()?.trim() {
+            "Ref" => Some(ReferenceKind::Ref),
+            "RefMut" => Some(ReferenceKind::RefMut),
+            _ => None,
+        }
+    }
+}
+
 /// What the uses of a local use besides it.
 #[derive(Debug, Clone, Default)]
 struct Var {
+    /// Set for a reference. Then `origins` has the places that it can refer to,
+    /// from all its assignments.
+    reference: Option<ReferenceKind>,
+    /// The places behind the references that the closures in its value
+    /// captured. `captures` has them too.
+    references: Vec<Place>,
     /// The places it stands for. Without any, it has a value of its own.
     origins: Vec<Place>,
     /// What the closures in its value borrow.
@@ -170,6 +209,18 @@ struct Var {
     lenders: Vec<Lender>,
     /// The node of a name in a pattern that owns its value.
     binding: Option<ir::NodeId>,
+}
+
+impl Var {
+    /// The places that the part `path` of it stands for.
+    fn places_for<'p>(&'p self, path: &'p [String]) -> impl Iterator<Item = Place> + 'p {
+        // `r.*&` is the place that `r` refers to.
+        let path = match path.split_first() {
+            Some((step, rest)) if self.reference.is_some() && step == REFERENCE_FIELD => rest,
+            _ => path,
+        };
+        self.origins.iter().map(|origin| origin.join(path))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -188,8 +239,9 @@ fn reached(place: &Place, vars: &[Var]) -> Vec<Place> {
     let mut next = 0;
     while let Some(place) = found.get(next).cloned() {
         let var = &vars[place.var];
-        let origins = var.origins.iter().map(|origin| origin.join(&place.path));
-        let further = origins.chain(var.captures.iter().cloned());
+        let further = var
+            .places_for(&place.path)
+            .chain(var.captures.iter().cloned());
         found.extend(further.filter(|place| seen.insert(place.clone())));
         next += 1;
     }
@@ -203,6 +255,10 @@ struct Value {
     places: Vec<Place>,
     captures: Vec<Place>,
     closures: Vec<ir::NodeId>,
+    /// Set for a reference; then `places` has the places that it can refer to.
+    reference: Option<ReferenceKind>,
+    /// See [`Var::references`].
+    references: Vec<Place>,
 }
 
 impl Value {
@@ -218,6 +274,15 @@ impl Value {
             place.path.push(step.to_string());
         }
         self
+    }
+
+    /// Adds the references that another path gives.
+    fn join_references(&mut self, other: &mut Value) {
+        self.references.append(&mut other.references);
+        if other.reference.is_some() {
+            self.reference = other.reference;
+            self.places.append(&mut other.places);
+        }
     }
 }
 
@@ -320,6 +385,7 @@ struct Marks {
     borrows: Borrows,
     /// Those that lost the value they borrow.
     lost: BTreeSet<Lender>,
+    mutable_references: BTreeSet<ir::NodeId>,
 }
 
 impl Marks {
@@ -335,6 +401,7 @@ impl Marks {
     fn into_last_uses(self) -> LastUses {
         let mut result = LastUses {
             borrows: self.borrows,
+            mutable_references: self.mutable_references,
             ..LastUses::default()
         };
         for lender in self.lost {
@@ -388,11 +455,13 @@ impl Marks {
 fn analyze_function(
     func: &ir::Function,
     mutable_methods: &BTreeSet<String>,
+    reference_types: &BTreeMap<ir::TypeId, ReferenceKind>,
     borrows: &Borrows,
     marks: &mut Marks,
 ) {
     let mut lowering = Lowering {
         mutable_methods,
+        reference_types,
         borrows,
         found: std::mem::take(&mut marks.borrows),
         scopes: vec![BTreeMap::new()],
@@ -400,13 +469,16 @@ fn analyze_function(
         for_loop_vars: BTreeSet::new(),
         vec_loops: BTreeSet::new(),
         loops: Vec::new(),
+        loop_results: BTreeMap::new(),
         next_loop: 0,
         closures: Vec::new(),
         captured: Vec::new(),
+        mutable_references: std::mem::take(&mut marks.mutable_references),
     };
     let mut at_exit = Live::new();
     for param in &func.params {
-        let var = lowering.declare(&param.name, Var::default());
+        let var = lowering.param(param.ty);
+        let var = lowering.declare(&param.name, var);
         if param.mutable_receiver {
             // The caller reads its value after the call.
             at_exit.insert(var, LiveParts::whole());
@@ -415,6 +487,7 @@ fn analyze_function(
     let mut steps = Vec::new();
     lowering.block(&func.body, &mut steps);
     marks.borrows = lowering.found;
+    marks.mutable_references = lowering.mutable_references;
     walk(&steps, &lowering.vars, at_exit, marks);
     for steps in &lowering.closures {
         // A closure works on copies of what it captured.
@@ -425,6 +498,7 @@ fn analyze_function(
 /// Turns the body of a function into steps.
 struct Lowering<'a> {
     mutable_methods: &'a BTreeSet<String>,
+    reference_types: &'a BTreeMap<ir::TypeId, ReferenceKind>,
     borrows: &'a Borrows,
     /// The entries of `borrows` that hold for this program.
     found: Borrows,
@@ -436,15 +510,36 @@ struct Lowering<'a> {
     vec_loops: BTreeSet<VarId>,
     /// The enclosing loops with their labels.
     loops: Vec<(Option<String>, usize)>,
+    /// The references that `break` gives the open loops.
+    loop_results: BTreeMap<usize, Value>,
     next_loop: usize,
     /// The bodies of the closures found so far.
     closures: Vec<Vec<Step>>,
     /// For each enclosing closure: the number of scopes outside of it, and the
     /// variables from there that it reads.
     captured: Vec<(usize, BTreeMap<String, VarId>)>,
+    mutable_references: BTreeSet<ir::NodeId>,
 }
 
 impl Lowering<'_> {
+    fn param(&self, ty: ir::TypeId) -> Var {
+        Var {
+            reference: self.reference_types.get(&ty).copied(),
+            ..Var::default()
+        }
+    }
+
+    /// The places behind the references that the closures in `value` captured.
+    fn references_in(&self, value: &Value) -> Vec<Place> {
+        let mut found = value.references.clone();
+        for place in value.places.iter().chain(&value.captures) {
+            for place in reached(place, &self.vars) {
+                found.extend(self.vars[place.var].references.iter().cloned());
+            }
+        }
+        found
+    }
+
     fn new_var(&mut self, var: Var) -> VarId {
         self.vars.push(var);
         self.vars.len() - 1
@@ -507,10 +602,8 @@ impl Lowering<'_> {
             if place.var < first {
                 places.push(place);
             } else {
-                let origins = self.vars[place.var].origins.iter();
-                value
-                    .places
-                    .extend(origins.map(|origin| origin.join(&place.path)));
+                let origins = self.vars[place.var].places_for(&place.path);
+                value.places.extend(origins);
             }
         }
         value.places = places;
@@ -548,10 +641,17 @@ impl Lowering<'_> {
                     // The iterator moves on to the next element.
                     return;
                 }
-                self.expr(expr, steps);
+                let value = self.expr(expr, steps);
                 let Some(var) = self.lookup(target) else {
                     return;
                 };
+                if path.is_empty() && value.reference.is_some() {
+                    self.vars[var].origins.extend(value.places);
+                    return;
+                }
+                let references = self.references_in(&value);
+                self.vars[var].captures.extend(references.iter().cloned());
+                self.vars[var].references.extend(references);
                 let fields: Path = path
                     .iter()
                     .map_while(|step| match step {
@@ -603,8 +703,20 @@ impl Lowering<'_> {
         if name == DISCARD_BINDING {
             return;
         }
+        if value.reference.is_some() {
+            let var = Var {
+                reference: value.reference,
+                origins: value.places,
+                ..Var::default()
+            };
+            self.declare_local(name, var, steps);
+            return;
+        }
+        let references = self.references_in(&value);
+        let captures = value.captures.into_iter();
         let mut var = Var {
-            captures: value.captures,
+            captures: captures.chain(references.iter().cloned()).collect(),
+            references,
             lenders: value.closures.into_iter().map(Lender::Closure).collect(),
             ..Var::default()
         };
@@ -637,7 +749,18 @@ impl Lowering<'_> {
                     of_for_loop,
                 }),
             ));
-            return Value::at(place);
+            let var = &self.vars[place.var];
+            let reference = var.reference.filter(|_| place.path.is_empty());
+            if reference.is_none() {
+                return Value::at(place);
+            }
+            if reference == Some(ReferenceKind::RefMut) {
+                self.mutable_references.insert(expr.node);
+            }
+            return Value {
+                reference,
+                ..Value::at(place.child(REFERENCE_FIELD))
+            };
         }
         match &expr.kind {
             ir::ExprKind::Int(..)
@@ -673,7 +796,31 @@ impl Lowering<'_> {
             ir::ExprKind::FieldAccess { base, field } => {
                 return self.expr(base, steps).part(field);
             }
-            ir::ExprKind::Borrow { expr, .. } => return self.expr(expr, steps),
+            ir::ExprKind::Borrow { expr, mutable } => {
+                let kind = match mutable {
+                    true => ReferenceKind::RefMut,
+                    false => ReferenceKind::Ref,
+                };
+                let mut value = Value {
+                    reference: Some(kind),
+                    ..Value::default()
+                };
+                match self.place(expr) {
+                    Some((place, _)) => {
+                        steps.push(Step::Use(place.clone(), None));
+                        if *mutable {
+                            // The box gets a content of its own here, not when
+                            // the program writes through the reference.
+                            steps.extend(place.copied_storage().map(Step::Change));
+                        }
+                        value.places.push(place);
+                    }
+                    None => {
+                        self.expr(expr, steps);
+                    }
+                }
+                return value;
+            }
             ir::ExprKind::Unary { expr, .. } | ir::ExprKind::Await { expr } => {
                 self.expr(expr, steps);
             }
@@ -723,12 +870,19 @@ impl Lowering<'_> {
                 self.block(body, &mut round);
                 self.loops.pop();
                 steps.push(Step::Loop(id, round));
+                return self.loop_results.remove(&id).unwrap_or_default();
             }
             ir::ExprKind::Break { expr, label } => {
+                let target = self.target_loop(label);
                 if let Some(expr) = expr {
-                    self.expr(expr, steps);
+                    let mut value = self.expr(expr, steps);
+                    value.references = self.references_in(&value);
+                    if let Some(id) = target {
+                        let result = self.loop_results.entry(id).or_default();
+                        result.join_references(&mut value);
+                    }
                 }
-                steps.extend(self.target_loop(label).map(Step::Break));
+                steps.extend(target.map(Step::Break));
             }
             ir::ExprKind::Continue { label } => {
                 steps.extend(self.target_loop(label).map(Step::Continue));
@@ -756,6 +910,8 @@ impl Lowering<'_> {
     /// Adds what the value of one path of the expression `node` refers to. If
     /// the expression makes a value of its own, each path hands one over.
     fn join_value(&mut self, node: ir::NodeId, joined: &mut Value, mut value: Value) {
+        value.references = self.references_in(&value);
+        joined.join_references(&mut value);
         joined.captures.append(&mut value.captures);
         joined.closures.append(&mut value.closures);
         if self.borrows.branches.contains(&node) {
@@ -860,12 +1016,8 @@ impl Lowering<'_> {
         let needed: Vec<Vec<Place>> = values
             .iter()
             .map(|value| {
-                value
-                    .places
-                    .iter()
-                    .chain(&value.captures)
-                    .cloned()
-                    .collect()
+                let captures = value.captures.iter().chain(&value.references);
+                value.places.iter().chain(captures).cloned().collect()
             })
             .collect();
         let mut used_later = BTreeSet::new();
@@ -880,7 +1032,8 @@ impl Lowering<'_> {
 
         let mut after = Vec::new();
         for (index, (own, needed)) in lowered.into_iter().zip(needed).enumerate() {
-            let updates = updates_first && index == 0;
+            let updates = updates_first && index == 0
+                || values[index].reference == Some(ReferenceKind::RefMut);
             if !updates && !is_used_later[index] {
                 steps.extend(own);
                 continue;
@@ -1096,7 +1249,8 @@ impl Lowering<'_> {
         self.captured.push((self.scopes.len(), BTreeMap::new()));
         self.scopes.push(BTreeMap::new());
         for param in params {
-            self.declare(&param.name, Var::default());
+            let var = param.ty.map(|ty| self.param(ty)).unwrap_or_default();
+            self.declare(&param.name, var);
         }
         let loops = std::mem::take(&mut self.loops);
         let mut own = Vec::new();
@@ -1113,6 +1267,20 @@ impl Lowering<'_> {
         }
         for (name, var) in captured {
             let place = Place::whole(var);
+            value
+                .references
+                .extend(self.references_in(&Value::at(place.clone())));
+            if let Some(kind) = self.vars[var].reference {
+                let behind = place.child(REFERENCE_FIELD);
+                steps.push(Step::Use(place, None));
+                if kind == ReferenceKind::RefMut {
+                    // Every call of the closure can change it. A name that
+                    // borrows from there is older than the closure.
+                    steps.push(Step::Change(behind.clone()));
+                }
+                value.references.push(behind);
+                continue;
+            }
             if borrows {
                 steps.push(Step::Use(place.clone(), None));
                 value.captures.push(place);
@@ -1179,7 +1347,8 @@ impl Walk<'_> {
                     if let Some(mark) = mark {
                         let is_last = |place: &Place| {
                             let parts = live.get(&place.var);
-                            parts.is_none_or(|parts| !parts.overlaps(&place.path))
+                            let is_behind = place.path.iter().any(|step| step == REFERENCE_FIELD);
+                            !is_behind && parts.is_none_or(|parts| !parts.overlaps(&place.path))
                         };
                         self.marks.record(mark, used.iter().all(is_last));
                     }

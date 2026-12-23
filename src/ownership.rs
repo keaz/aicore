@@ -7,11 +7,13 @@
 //! of them. This pass follows them through each function: it reports a use
 //! after a move (`E1277`), a move of a borrowed value (`E1278`), a move out of
 //! something that keeps its value (`E1327`) and a generic call that would copy
-//! a unique value (`E1328`). Other values
-//! are never an error. [`analyze_data`] follows those: for each parameter it
-//! finds out whether the function borrows or takes it, and for each value that
-//! something keeps, whether the value can be handed over or needs a second
-//! owner. It runs only for a report, because no generated code depends on it.
+//! a unique value (`E1328`). The same walk follows the references to values of
+//! every type (`loans.rs`).
+//!
+//! Data can have several owners, so a second one is no error. [`analyze_data`]
+//! follows data: for each parameter it finds out whether the function borrows
+//! or takes it, and for each value that something keeps, whether the value can
+//! be handed over or needs a second owner.
 //!
 //! It also decides what each function does with its parameters, because a
 //! signature does not say it: a call *takes over* an argument when the callee
@@ -30,22 +32,28 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{
-    copied_storage, render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD, DISCARD_BINDING,
+    copied_storage, is_dereference, render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD,
+    DISCARD_BINDING, REFERENCE_FIELD,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
+use loans::{join_loans, Access, Broken, Loans};
+
 mod calls;
 mod data;
 mod intrinsics;
+mod loans;
 mod modes;
 mod no_share;
 mod report;
 
 pub use calls::{call_plan, CallModes};
-pub use data::{analyze_data, DataOwnership, Keeper, KeptValue, Share, ShareReason};
+pub use data::{
+    analyze_data, check_kept_closures, DataOwnership, Keeper, KeptValue, Share, ShareReason,
+};
 pub use intrinsics::known_summary;
 pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
 pub use no_share::{check_no_share, NO_SHARE};
@@ -166,6 +174,8 @@ pub struct Ownership {
     pub borrows: Borrows,
     /// Set by [`Ownership::count_every_copy`].
     pub counts_every_copy: bool,
+    /// A closure captured a reference, see [`check_kept_closures`].
+    pub captures_references: bool,
 }
 
 impl Ownership {
@@ -328,6 +338,7 @@ pub fn check(
     let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
     analysis.solve_summaries();
     let (mut diagnostics, moves) = analysis.report();
+    let captures_references = analysis.captures_references.get();
     diagnostics.extend(analysis.check_core_impls());
     // A call on a closed channel or lock is already an error of its own.
     diagnostics.retain(|found| {
@@ -350,6 +361,7 @@ pub fn check(
         calls: CallModes::new(),
         borrows: Borrows::default(),
         counts_every_copy: false,
+        captures_references,
     };
     diagnostics
 }
@@ -599,8 +611,9 @@ struct Flow {
     views: Views,
     /// Handles of parameters inside an owned value.
     carried: BTreeSet<Carried>,
-    /// `&place` and `&mut place`.
-    borrows: BTreeMap<Place, Span>,
+    /// What the value refers to, when it is a reference or a closure that
+    /// captured one.
+    borrows: Loans,
 }
 
 impl Flow {
@@ -618,7 +631,7 @@ impl Flow {
         self.owned |= other.owned;
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
-        self.borrows.extend(other.borrows);
+        join_loans(&mut self.borrows, other.borrows);
     }
 }
 
@@ -629,7 +642,10 @@ struct State {
     /// Bindings that refer to a value of another owner.
     views: BTreeMap<RootId, Views>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
-    borrows: BTreeMap<RootId, BTreeMap<Place, Span>>,
+    /// What the references refer to.
+    loans: BTreeMap<RootId, Loans>,
+    /// The references that must not be used any more.
+    broken: BTreeMap<RootId, Broken>,
 }
 
 impl State {
@@ -650,8 +666,11 @@ impl State {
         for (root, carried) in other.carried {
             self.carried.entry(root).or_default().extend(carried);
         }
-        for (root, places) in other.borrows {
-            self.borrows.entry(root).or_default().extend(places);
+        for (root, loans) in other.loans {
+            join_loans(self.loans.entry(root).or_default(), loans);
+        }
+        for (root, broken) in other.broken {
+            self.broken.entry(root).or_insert(broken);
         }
     }
 
@@ -659,7 +678,8 @@ impl State {
         self.moved.retain(|place, _| place.root != root);
         self.views.remove(&root);
         self.carried.remove(&root);
-        self.borrows.remove(&root);
+        self.loans.remove(&root);
+        self.broken.remove(&root);
     }
 }
 
@@ -719,6 +739,8 @@ struct Analysis<'a> {
     kept_at: BTreeMap<KeptParam, KeptAt>,
     /// The functions with a body that handles go through.
     tracked: Vec<ir::SymbolId>,
+    /// Whether a closure captured a reference.
+    captures_references: Cell<bool>,
     /// The functions whose summaries were read, see `solve_summaries`.
     summaries_read: RefCell<BTreeSet<ir::SymbolId>>,
     /// The moves in each function without an error, from the last time that
@@ -798,6 +820,7 @@ impl<'a> Analysis<'a> {
             summaries: BTreeMap::new(),
             kept_at: BTreeMap::new(),
             tracked: Vec::new(),
+            captures_references: Cell::new(false),
             summaries_read: RefCell::default(),
             moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),
@@ -1017,7 +1040,8 @@ impl<'a> Analysis<'a> {
                 params: vec![ParamMode::Use; func.params.len()],
                 ..FnOwnership::default()
             };
-            if !func.is_intrinsic && !func.is_extern && self.touches_handles(func) {
+            let is_tracked = self.touches_handles(func) || self.touches_references(func);
+            if !func.is_intrinsic && !func.is_extern && is_tracked {
                 self.tracked.push(symbol);
             }
             if let Some(known) = known_summary(&func.name) {
@@ -1264,6 +1288,9 @@ impl<'a> Analysis<'a> {
         let short = last_segment(base_of(&ty));
         if short == "Tuple" {
             return args.get(field.parse::<usize>().ok()?).cloned();
+        }
+        if field == REFERENCE_FIELD {
+            return args.into_iter().next();
         }
         self.structs.get(short)?.iter().find_map(|def| {
             let (_, field_ty) = def.fields.iter().find(|(name, _)| name == field)?;
@@ -1651,6 +1678,9 @@ struct Walker<'w, 'a> {
     replaced: Vec<(Place, Span)>,
     /// The places without a handle that got a new value or were changed.
     changed: Vec<(Place, Span)>,
+    /// The `RefMut` variable that an argument passes on, by the root of the
+    /// argument, see `hold_loans`.
+    passed_on: BTreeMap<RootId, RootId>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -1695,6 +1725,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             kept_arguments: BTreeMap::new(),
             replaced: Vec::new(),
             changed: Vec::new(),
+            passed_on: BTreeMap::new(),
         }
     }
 
@@ -1765,6 +1796,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// The bindings `ended` go away: whatever still refers to their values
     /// must not be used any more.
     fn end_roots(&self, ended: &[RootId], state: &mut State) {
+        self.end_loans(ended, state);
         for root in ended.iter().rev() {
             self.lose_owner(&Place::root(*root), state, self.here, None);
         }
@@ -1888,6 +1920,10 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn carried_by(&self, place: &Place) -> BTreeSet<Carried> {
         let mut carried = BTreeSet::new();
         for place in self.with_origins(place) {
+            // A reference does not bring the value behind it.
+            if place.is_behind_reference() {
+                continue;
+            }
             if let RootKind::Param(param) = self.roots[place.root].kind {
                 carried.insert(Carried {
                     param,
@@ -1906,6 +1942,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         for place in self.with_origins(place) {
             let more = self.state.views.get(&place.root).cloned();
             join_views(&mut views, more.unwrap_or_default());
+            if place.is_behind_reference() {
+                let ty = self.place_type(&place).unwrap_or_default();
+                if let Some(only_if) = self.holds(&ty).only_if() {
+                    let lenders = self.lenders_of(&place);
+                    let owners = lenders.map(|lender| (Owner::Place(lender), only_if.clone()));
+                    join_views(&mut views, owners.collect::<Vec<_>>());
+                }
+            }
         }
         views
     }
@@ -2188,12 +2232,18 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Some(only_if) = holds.only_if() else {
             return;
         };
-        let places = self.with_origins(place);
+        let mut places = self.with_origins(place);
+        // What is behind a reference stays there.
+        places.retain(|place| !place.is_behind_reference());
+        if places.is_empty() {
+            return;
+        }
         for alias in &places {
             if !self.check_can_move(place, alias, span, &only_if) {
                 return;
             }
         }
+        self.access(place, Access::Move(only_if.clone()), span);
         let taker = match how {
             MovedHow::Call(taker) => Some(taker),
             _ => None,
@@ -2235,36 +2285,6 @@ impl<'w, 'a> Walker<'w, 'a> {
         span: Span,
         only_if: &OnlyIf,
     ) -> bool {
-        let borrow = self
-            .state
-            .borrows
-            .values()
-            .flatten()
-            .find(|(borrowed, _)| borrowed.overlaps(alias))
-            .map(|(borrowed, span)| (borrowed.clone(), *span));
-        if let Some((borrowed, borrowed_at)) = borrow {
-            if let Some(params) = only_if {
-                self.copies_type_params(params, span);
-                return false;
-            }
-            let message = format!(
-                "cannot move '{}' while it is borrowed as '{}'",
-                self.describe(place),
-                self.describe(&borrowed)
-            );
-            let file = self.info.file.clone();
-            let ty = self.place_type(alias).unwrap_or_default();
-            let diagnostic = self.unique_error(
-                "E1278",
-                message,
-                span,
-                "end the borrow before moving this value".to_string(),
-                &ty,
-            );
-            let label = "active borrow starts here".to_string();
-            Self::note(diagnostic, &file, borrowed_at, label);
-            return false;
-        }
         if self.roots[alias.root].kind == RootKind::Captured {
             let owner = Owner::Other("the closure".to_string());
             let ty = self.place_type(alias).unwrap_or_default();
@@ -2311,6 +2331,17 @@ impl<'w, 'a> Walker<'w, 'a> {
         if let Some(params) = only_if {
             self.copies_type_params(params, span);
             return;
+        }
+        if let Owner::Place(place) = owner {
+            if place.is_behind_reference() {
+                let name = self.describe(place);
+                let message = format!(
+                    "cannot move '{name}': it is behind a reference, and its owner keeps it"
+                );
+                let help = "use the value where it is, or take it by value and return it";
+                self.unique_error("E1327", message, span, help.to_string(), ty);
+                return;
+            }
         }
         let what = if name.is_empty() {
             "this value".to_string()
@@ -2369,13 +2400,17 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// `place` can have another value from now on: who refers to the old one
     /// has lost it.
     fn lose_names(&mut self, place: &Place, span: Span) {
+        let replaced = self.reached(place).0;
         let mut state = std::mem::take(&mut self.state);
-        self.lose_owner(place, &mut state, span, None);
+        for place in &replaced {
+            self.lose_owner(place, &mut state, span, None);
+        }
         // The names of a pattern on the old value.
         let names = self.scopes.iter().flat_map(|scope| scope.values().copied());
         let names = names.filter(|name| {
             let mut origins = self.roots[*name].origins.keys();
-            *name != place.root && origins.any(|origin| origin.overlaps(place))
+            *name != place.root
+                && origins.any(|origin| replaced.iter().any(|place| origin.overlaps(place)))
         });
         for name in names.collect::<Vec<RootId>>() {
             let Some(only_if) = self.holds(&self.roots[name].ty).only_if() else {
@@ -2524,7 +2559,7 @@ impl<'w, 'a> Walker<'w, 'a> {
 
     fn store_flow(&mut self, root: RootId, flow: Flow) {
         if !flow.borrows.is_empty() {
-            self.state.borrows.insert(root, flow.borrows);
+            self.state.loans.insert(root, flow.borrows);
         }
         if !self.holds(&self.roots[root].ty).any() {
             return;
@@ -2581,10 +2616,14 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
         }
         let expr_ty = self.expr_type(expr);
+        if path.is_empty() || self.use_loans(root, span) {
+            self.access(&place, Access::Assign, span);
+        }
         if compound {
             self.use_place(&place, span);
             return;
         }
+        self.assign_loans(root, path.is_empty(), flow.borrows.clone());
         let place_ty = self.place_type(&place).unwrap_or_default();
         self.note_changed(&place, span);
         if !self.holds(&place_ty).any() && !self.holds(&expr_ty).any() {
@@ -2594,6 +2633,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             return;
         }
         let caller_owns = match self.roots[root].kind {
+            _ if place.is_behind_reference() => true,
             RootKind::MutableSelf | RootKind::Param(_) => !path.is_empty(),
             RootKind::Captured => true,
             RootKind::Local | RootKind::Temporary => false,
@@ -2631,8 +2671,13 @@ impl<'w, 'a> Walker<'w, 'a> {
         if path.is_empty() {
             self.state.views.remove(&root);
             self.state.carried.remove(&root);
-            self.state.borrows.remove(&root);
-            self.store_flow(root, taken);
+            self.store_flow(
+                root,
+                Flow {
+                    borrows: Loans::new(),
+                    ..taken
+                },
+            );
         } else {
             if !taken.views.is_empty() {
                 join_views(self.state.views.entry(root).or_default(), taken.views);
@@ -2764,6 +2809,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             let ty = self.expr_type(tail);
             self.refuse_views("", &ty, &result.views, tail.span, is_inner);
             result.views.retain(|owner, _| !is_inner(owner));
+            if want == Want::Value {
+                self.leave_scope_of(&ending, &mut result, tail.span);
+            }
         }
         self.here = Span::new(block.span.end.saturating_sub(1), block.span.end);
         self.close_scope();
@@ -2824,10 +2872,10 @@ impl<'w, 'a> Walker<'w, 'a> {
                 symbol,
                 ..
             } => self.eval_call(expr, callee, args, *symbol),
-            ir::ExprKind::Closure { params, body, .. } => {
-                self.eval_closure(expr, params, body);
-                Flow::default()
-            }
+            ir::ExprKind::Closure { params, body, .. } => Flow {
+                borrows: self.eval_closure(expr, params, body),
+                ..Flow::default()
+            },
             ir::ExprKind::If {
                 cond,
                 then_block,
@@ -2855,6 +2903,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                     flow = self.finish_branch(found, value, Want::Value);
                 }
                 if let Some(index) = self.loop_index(label.as_deref()) {
+                    let ended = self.scope_roots[self.loops[index].depth..].concat();
+                    self.leave_scope_of(&ended, &mut flow, expr.span);
                     let state = self.state_outside(self.loops[index].depth);
                     self.loops[index].breaks.join(state);
                     self.loops[index].result.join(flow);
@@ -2893,19 +2943,10 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.eval(inner, Want::Value);
                 Flow::default()
             }
-            ir::ExprKind::Borrow { expr: inner, .. } => {
-                let flow = self.eval(inner, Want::Value);
-                let mut borrows: BTreeMap<_, _> = flow
-                    .places
-                    .into_keys()
-                    .map(|place| (place, expr.span))
-                    .collect();
-                borrows.extend(self.place_of(inner).map(|place| (place, expr.span)));
-                Flow {
-                    borrows,
-                    ..Flow::default()
-                }
-            }
+            ir::ExprKind::Borrow {
+                expr: inner,
+                mutable,
+            } => self.eval_borrow(inner, *mutable, expr.span),
             ir::ExprKind::Await { expr: inner } => {
                 let flow = self.eval(inner, Want::Value);
                 let ty = self.expr_type(inner);
@@ -2917,6 +2958,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                         &MovedHow::Call(Taker::unknown("await")),
                     );
                 }
+                self.end_references(expr.span);
                 self.owned_if_handle(expr)
             }
             ir::ExprKind::Try { expr: inner } => {
@@ -2967,9 +3009,27 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// The value of a place of which only these parts are read.
     fn eval_parts(&mut self, expr: &ir::Expr, place: Place, parts: &[Vec<String>]) -> Flow {
         self.here = expr.span;
+        let is_usable = self.use_loans(place.root, expr.span);
+        let ty = self.expr_type(expr);
+        if self.analysis.is_reference(&ty) {
+            return match is_usable {
+                true => self.eval_reference(&place, &ty, expr.span),
+                false => Flow::default(),
+            };
+        }
         self.use_parts(&place, parts, expr.span);
-        if !self.holds(&self.expr_type(expr)).any() {
-            return Flow::default();
+        if is_usable {
+            self.access(&place, Access::Read, expr.span);
+        }
+        let borrows = match self.state.loans.get(&place.root) {
+            Some(loans) if place.path.is_empty() => loans.clone(),
+            _ => Loans::new(),
+        };
+        if !self.holds(&ty).any() {
+            return Flow {
+                borrows,
+                ..Flow::default()
+            };
         }
         let source = Source {
             node: expr.node,
@@ -2979,6 +3039,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         Flow {
             views: self.views_of(&place),
             places: Places::from([(place, BTreeSet::from([source]))]),
+            borrows,
             ..Flow::default()
         }
     }
@@ -3049,14 +3110,22 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
-    fn eval_closure(&mut self, expr: &ir::Expr, params: &[ir::ClosureParam], body: &ir::Block) {
+    /// Returns what the closure lends: the loans of the references it captured.
+    fn eval_closure(
+        &mut self,
+        expr: &ir::Expr,
+        params: &[ir::ClosureParam],
+        body: &ir::Block,
+    ) -> Loans {
         let mut captured = Vec::new();
+        let mut loans = Loans::new();
         for name in free_variables(params, body) {
             let Some(root) = self.lookup(&name) else {
                 continue;
             };
             let ty = self.roots[root].ty.clone();
             let place = Place::root(root);
+            join_loans(&mut loans, self.capture_loans(root, expr.span));
             if self.holds(&ty).any() {
                 self.use_place(&place, expr.span);
                 // The code generator reads which variables move in, by name.
@@ -3103,6 +3172,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.scope_roots = scope_roots;
         self.scopes = scopes;
         self.state = outer;
+        loans
     }
 
     fn loop_index(&self, label: Option<&str>) -> Option<usize> {
@@ -3207,7 +3277,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 pending.join(self.state_outside(depth));
             }
             let value = self.eval(&arm.body, want);
-            result.join(self.finish_branch(value, &arm.body, want));
+            let mut value = self.finish_branch(value, &arm.body, want);
+            if want == Want::Value {
+                let ending = self.scope_roots.last().cloned().unwrap_or_default();
+                self.leave_scope_of(&ending, &mut value, arm.body.span);
+            }
+            result.join(value);
             self.close_scope();
             after.join(std::mem::take(&mut self.state));
         }
@@ -3392,15 +3467,20 @@ impl<'w, 'a> Walker<'w, 'a> {
         let name = callee_name(callee);
         if symbol.is_none() {
             if self.calls_function_value(callee) {
-                self.eval(callee, Want::Value);
+                // The closure uses the references that it captured when the
+                // call runs, after the arguments have their values.
+                let flow = self.eval(callee, Want::Value);
+                let mut held = Vec::from_iter(self.hold_loans(&flow, callee));
                 for arg in args {
                     let flow = self.eval(arg, Want::Value);
+                    held.extend(self.hold_loans(&flow, arg));
                     let ty = self.expr_type(arg);
                     if self.holds(&ty).any() {
                         let how = MovedHow::Call(Taker::unknown(&name));
                         self.absorb(flow, &ty, arg.span, &how);
                     }
                 }
+                self.use_held(held, expr.span);
                 return self.owned_if_handle(expr);
             }
             if self.analysis.is_variant(&name) && self.analysis.function_named(&name).is_empty() {
@@ -3422,7 +3502,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn calls_function_value(&self, callee: &ir::Expr) -> bool {
         match &callee.kind {
             ir::ExprKind::Var(name) => self.lookup(name).is_some(),
-            ir::ExprKind::FieldAccess { field, .. } if field == DEREF_FIELD => true,
+            ir::ExprKind::FieldAccess { field, .. } if is_dereference(field) => true,
             ir::ExprKind::FieldAccess { .. } => {
                 last_segment(base_of(&self.expr_type(callee))) == "Fn"
                     && self.place_of(callee).is_some()
@@ -3523,7 +3603,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn eval_operands(&mut self, expr: &ir::Expr, callee: &Callee, operands: &[&ir::Expr]) -> Flow {
         let mut flows = Vec::with_capacity(operands.len());
         let mut types = Vec::with_capacity(operands.len());
-        let mut call_borrows = Vec::new();
+        let mut held = Vec::new();
         let mut moved = vec![false; operands.len()];
         let mut replaced = Vec::with_capacity(operands.len());
         for (index, operand) in operands.iter().enumerate() {
@@ -3538,25 +3618,17 @@ impl<'w, 'a> Walker<'w, 'a> {
                 None => self.eval(operand, Want::Value),
             };
             let ty = self.expr_type(operand);
-            if !flow.borrows.is_empty() {
-                // `&x` lasts for the whole call.
-                let root = self.new_root(
-                    (6, operand.node.0),
-                    "<borrow>",
-                    "()".to_string(),
-                    RootKind::Temporary,
-                    Places::new(),
-                );
-                self.state.borrows.insert(root, flow.borrows.clone());
-                call_borrows.push(root);
-            }
+            held.extend(self.hold_loans(&flow, operand));
             let boxed = callee
                 .signature
                 .as_ref()
                 .and_then(|sig| sig.params.get(index))
                 .is_some_and(|param| self.boxes_handle(&ty, param));
             let flow = if !self.holds(&ty).any() {
-                Flow::default()
+                Flow {
+                    borrows: flow.borrows,
+                    ..Flow::default()
+                }
             } else if callee.summary.takes(index) || boxed {
                 let how = self.moved_into(callee, index, false);
                 self.absorb(flow, &ty, operand.span, &how);
@@ -3587,15 +3659,15 @@ impl<'w, 'a> Walker<'w, 'a> {
             // The method can replace any part of the receiver.
             if let Some(receiver) = self.place_of(operands[0]) {
                 self.note_changed(&receiver, expr.span);
+                self.access(&receiver, Access::BorrowMut, expr.span);
             }
             for place in flow.places.clone().into_keys() {
                 self.lose_names(&place, expr.span);
                 self.replaced.push((place, expr.span));
             }
         }
-        for root in call_borrows {
-            self.state.borrows.remove(&root);
-        }
+        self.refuse_overlap(&held, operands);
+        self.use_held(held, expr.span);
         self.check_copied_type_params(expr, callee, &types);
         if is_never(&self.expr_type(expr)) {
             self.state.unreachable = true;
@@ -3724,6 +3796,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let owners = self.owners_of(place).into_iter();
                 let owners = owners.map(|owner| (owner, only_if.clone()));
                 join_views(&mut result.views, owners);
+            }
+            // The result is behind the reference in the argument.
+            for place in flow.borrows.keys() {
+                let lenders = self.lenders_of(place).map(Owner::Place);
+                let owners = lenders.map(|owner| (owner, only_if.clone()));
+                join_views(&mut result.views, owners.collect::<Vec<_>>());
             }
             join_views(&mut result.views, flow.views.clone());
         }

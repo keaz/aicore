@@ -865,6 +865,16 @@ pub const LET_ELSE_TMP_PREFIX: &str = "_$let_else_value_";
 /// everything that follows field paths follows `*` as well.
 pub const DEREF_FIELD: &str = "*";
 
+/// The field of the value behind a reference. The driver writes it into the
+/// program for each `*r` and for each automatic dereference (`r.x` is the
+/// field `x` of it), from the types that the checker found.
+pub const REFERENCE_FIELD: &str = "*&";
+
+/// Whether `field` stands for `*`: the value in a `Box` or behind a reference.
+pub fn is_dereference(field: &str) -> bool {
+    field == DEREF_FIELD || field == REFERENCE_FIELD
+}
+
 /// The part of a place that is copied when any part of `path` changes: all that
 /// the first `Box` on the way holds. Several values can share the content of a
 /// box, and a change first gives the box a copy of its own. Whatever still has
@@ -881,7 +891,7 @@ pub const BOX_CELL_FIELD: &str = "aic_box_cell";
 /// The text of a field access. `base` is the text of the base expression;
 /// `prefix` tells whether it starts with a prefix operator.
 pub fn render_field_access(base: &str, prefix: bool, field: &str) -> String {
-    match (field == DEREF_FIELD, prefix) {
+    match (is_dereference(field), prefix) {
         (true, _) => format!("*{base}"),
         (false, true) => format!("({base}).{field}"),
         (false, false) => format!("{base}.{field}"),
@@ -889,14 +899,21 @@ pub fn render_field_access(base: &str, prefix: bool, field: &str) -> String {
 }
 
 /// The text of the place that `steps` leads to from `root`: `(*b).next` for
-/// `b` and the steps `*` and `next`.
+/// `b` and the steps `*` and `next`. A field of the value behind a reference
+/// is written without `*`.
 pub fn render_place<'a>(root: &str, steps: impl IntoIterator<Item = &'a String>) -> String {
     let mut prefix = false;
-    steps.into_iter().fold(root.to_string(), |place, step| {
-        let place = render_field_access(&place, prefix, step);
-        prefix = step == DEREF_FIELD;
-        place
-    })
+    let mut steps = steps.into_iter().peekable();
+    let mut place = root.to_string();
+    while let Some(step) = steps.next() {
+        let is_automatic =
+            step == REFERENCE_FIELD && steps.peek().is_some_and(|next| *next != DEREF_FIELD);
+        if !is_automatic {
+            place = render_field_access(&place, prefix, step);
+            prefix = is_dereference(step);
+        }
+    }
+    place
 }
 
 /// The index expressions of an assignment place, in source order.

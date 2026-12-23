@@ -987,7 +987,7 @@ fn render_expr(expr: &ir::Expr) -> String {
         }
         ir::ExprKind::FieldAccess { base, field } => {
             let deref = matches!(&base.kind, ir::ExprKind::FieldAccess { field, .. }
-                if field == crate::ast::DEREF_FIELD);
+                if crate::ast::is_dereference(field));
             crate::ast::render_field_access(&render_expr(base), deref, field)
         }
         ir::ExprKind::UnsafeBlock { .. } => "unsafe { ... }".to_string(),

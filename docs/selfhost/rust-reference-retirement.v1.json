@@ -113,6 +113,7 @@
         "src/ownership.rs",
         "src/ownership/calls.rs",
         "src/ownership/data.rs",
+        "src/ownership/loans.rs",
         "src/ownership/intrinsics.rs",
         "src/ownership/modes.rs",
         "src/ownership/no_share.rs",
@@ -126,6 +127,8 @@
         "src/typecheck.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/map_elements.rs",
+        "src/typecheck/mutability.rs",
+        "src/typecheck/references.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

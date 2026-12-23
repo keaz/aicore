@@ -34,6 +34,20 @@ pub(super) struct Alias {
 }
 
 impl Alias {
+    /// For the slot of a reference to one of `owners`.
+    pub(super) fn of_reference(owners: Vec<ValuePlace>) -> Self {
+        Alias {
+            owners,
+            can_take: false,
+            is_exact: true,
+        }
+    }
+
+    pub(super) fn with_owners(mut self, more: Vec<ValuePlace>) -> Self {
+        add_owners(&mut self.owners, more);
+        self
+    }
+
     /// Whether the value outlives the current call.
     pub(super) fn belong_to_caller(&self, mem: &generator_memory::MemCtx) -> bool {
         let mut owners = self.owners.iter();
@@ -100,6 +114,10 @@ impl<'a> Generator<'a> {
     pub(super) fn has_owner(&self, value: &Value, fctx: &FnCtx) -> bool {
         let owners = self.owners_of(value, fctx);
         owners.is_some_and(|owners| !owners.is_empty())
+    }
+
+    pub(super) fn owners_of_place(&self, place: &ValuePlace, fctx: &FnCtx) -> Vec<ValuePlace> {
+        Self::resolve_place(place, fctx)
     }
 
     /// The places that a place in a borrowed name stands for.
@@ -423,6 +441,11 @@ impl<'a> Generator<'a> {
         branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Value {
+        if matches!(value.ty, LType::Ref { .. }) {
+            let owners = value.repr.as_ref().and_then(|r| fctx.mem.borrowed.get(r));
+            add_owners(&mut branches.owners, owners.cloned().unwrap_or_default());
+            return value;
+        }
         if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
         {
             return self.own_value(value, fctx);
@@ -453,6 +476,10 @@ impl<'a> Generator<'a> {
         branches: BranchValue,
         fctx: &mut FnCtx,
     ) -> Value {
+        if let (LType::Ref { .. }, Some(repr)) = (&value.ty, &value.repr) {
+            fctx.mem.borrowed.insert(repr.clone(), branches.owners);
+            return value;
+        }
         if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
         {
             self.remove_marker(&branches, None, fctx);

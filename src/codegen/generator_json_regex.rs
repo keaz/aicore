@@ -1486,6 +1486,7 @@ impl<'a> Generator<'a> {
                 ));
                 None
             }
+            LType::Ref { .. } => self.report_reference_in_json(span),
             LType::Async(_) => {
                 self.diagnostics.push(Diagnostic::error(
                     "E5036",
@@ -1803,6 +1804,7 @@ impl<'a> Generator<'a> {
                 ));
                 None
             }
+            LType::Ref { .. } => self.report_reference_in_json(span),
             LType::Async(_) => {
                 self.diagnostics.push(Diagnostic::error(
                     "E5036",
@@ -2097,6 +2099,7 @@ impl<'a> Generator<'a> {
                 "{{\"kind\":\"dyn_trait\",\"name\":\"{}\"}}",
                 json_escape_string(trait_name)
             )),
+            LType::Ref { .. } => self.report_reference_in_json(span),
             LType::Async(inner) => {
                 let inner_schema = self.json_schema_for_type(inner, stack, span)?;
                 Some(format!("{{\"kind\":\"async\",\"output\":{inner_schema}}}"))

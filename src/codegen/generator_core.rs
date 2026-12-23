@@ -2892,7 +2892,9 @@ impl<'a> Generator<'a> {
                     llvm_slot_type(&expected),
                     ptr
                 ));
-                if !*mutable {
+                if matches!(expected, LType::Ref { .. }) {
+                    self.note_reference(&ptr, Some(&value), fctx);
+                } else if !*mutable {
                     self.record_let_range(&ptr, expr, &expected, fctx);
                 }
                 return Some(LetBinding::new(*symbol, name, expected, ptr));
@@ -2947,6 +2949,9 @@ impl<'a> Generator<'a> {
                 }
                 let value = self.own_value(value, fctx);
                 self.assign_local(&local, &value, fctx);
+                if matches!(local.ty, LType::Ref { .. }) {
+                    self.note_reference(&local.ptr, Some(&value), fctx);
+                }
             }
             ir::Stmt::Expr { expr, .. } => {
                 let _ = self.gen_expr(expr, fctx);
@@ -4422,6 +4427,9 @@ impl<'a> Generator<'a> {
         // callee does not take has to belong to somebody else.
         let mut borrowed = BTreeSet::new();
         for (index, (arg, ty)) in args.iter().zip(&callee_sig.params).enumerate() {
+            if matches!(ty, LType::Ref { .. }) && !Self::reference_outlives_frame(arg, fctx) {
+                return false;
+            }
             if modes.get(index) == Some(&ParamMode::Use) && self.type_has_shared(ty) {
                 if !Self::outlives_frame(arg, fctx) {
                     return false;
@@ -4441,12 +4449,13 @@ impl<'a> Generator<'a> {
         let (handed_over, evaluated): (Vec<usize>, Vec<usize>) =
             (0..args.len()).partition(|index| handovers.contains(index));
         let mut call_args = vec![String::new(); args.len()];
+        let mut values = Vec::with_capacity(args.len());
         for index in evaluated.into_iter().chain(handed_over) {
             let (arg, expected_ty) = (&args[index], &callee_sig.params[index]);
             let hazard = fctx.mem.operand_hazard;
             // No other argument can change a value that belongs to the caller.
             fctx.mem.operand_hazard = hazard && !borrowed.contains(&index);
-            let value = self.gen_expr_with_expected(arg, Some(expected_ty), fctx);
+            let value = self.gen_argument(arg, Some(expected_ty), fctx);
             fctx.mem.operand_hazard = hazard;
             let Some(value) = value else {
                 if fctx.terminated {
@@ -4478,8 +4487,10 @@ impl<'a> Generator<'a> {
                 self.own_value(value, fctx)
             };
             call_args[index] = slot_operand(&value, expected_ty);
+            values.push(value);
         }
 
+        self.finish_borrows(&values, fctx);
         self.emit_scope_drops_to_depth(0, fctx);
         if callee_sig.ret == LType::Unit {
             fctx.lines.push(format!(
@@ -4850,7 +4861,10 @@ impl<'a> Generator<'a> {
                     }
                 }
             }
-            ir::ExprKind::Borrow { expr: inner, .. } => self.gen_expr(inner, fctx),
+            ir::ExprKind::Borrow {
+                mutable,
+                expr: inner,
+            } => self.gen_borrow(inner, *mutable, fctx),
             ir::ExprKind::Await { expr: inner } => self.gen_await(inner, expr.span, fctx),
             ir::ExprKind::Try { expr: inner } => self.gen_try(inner, expr.node, expr.span, fctx),
             // The expected type reaches the block's tail expression, so a
@@ -4912,7 +4926,7 @@ impl<'a> Generator<'a> {
                     }
                 }
                 if let ir::ExprKind::FieldAccess { base, field } = &callee.kind {
-                    if field != DEREF_FIELD && !self.is_module_qualified_callee(callee, fctx) {
+                    if !is_dereference(field) && !self.is_module_qualified_callee(callee, fctx) {
                         return self.gen_method_call(base, field, args, *symbol, expr.span, fctx);
                     }
                 }
@@ -6162,12 +6176,7 @@ impl<'a> Generator<'a> {
                 .as_ref()
                 .and_then(|sig| sig.params.get(idx))
                 .filter(|_| !self.program.expr_type_hints.contains_key(&expr.node));
-            let value = if let Some(expected_hint) = expected_hint {
-                self.gen_expr_with_expected(expr, Some(expected_hint), fctx)?
-            } else {
-                self.gen_expr(expr, fctx)?
-            };
-            values.push(value);
+            values.push(self.gen_argument(expr, expected_hint, fctx)?);
         }
         // A call the checker resolved to a non-generic function has an exact
         // signature. It must not pick up a generic instance of another
@@ -6204,6 +6213,7 @@ impl<'a> Generator<'a> {
             let symbol = instance.symbol;
             let modes = self.modes_of_symbol(symbol).to_vec();
             let rendered_args = self.call_operands(operands, Some(symbol), &modes, None, fctx);
+            self.finish_borrows(&values, fctx);
 
             let llvm_name = mangle(&instance.mangled);
             if instance.ret == LType::Unit {
@@ -6312,6 +6322,7 @@ impl<'a> Generator<'a> {
             let modes = self.modes_of(&llvm_name).to_vec();
             self.call_operands(operands, call_symbol, &modes, None, fctx)
         };
+        self.finish_borrows(&values, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -6420,7 +6431,7 @@ impl<'a> Generator<'a> {
                 .as_ref()
                 .and_then(|sig| sig.params.get(index + 1))
                 .filter(|_| !self.program.expr_type_hints.contains_key(&arg.node));
-            values.push(self.gen_expr_with_expected(arg, expected, fctx)?);
+            values.push(self.gen_argument(arg, expected, fctx)?);
         }
         Some(())
     }
@@ -6518,6 +6529,12 @@ impl<'a> Generator<'a> {
             (LType::Async(expected_inner), LType::Async(found_inner)) => {
                 self.types_compatible_for_codegen(expected_inner, found_inner, span)
             }
+            (
+                LType::Ref {
+                    target: expected, ..
+                },
+                LType::Ref { target: found, .. },
+            ) => self.types_compatible_for_codegen(expected, found, span),
             (LType::Enum(expected_layout), LType::Enum(found_layout)) => {
                 if expected_layout.repr != found_layout.repr
                     || expected_layout.variants.len() != found_layout.variants.len()
@@ -7135,7 +7152,7 @@ impl<'a> Generator<'a> {
         let receiver_ty = receiver.ty.clone();
         let mut operands = vec![(receiver, receiver_ty.clone())];
         for (arg, expected_ty) in args.iter().zip(method.params.iter()) {
-            let value = self.gen_expr_with_expected(arg, Some(expected_ty), fctx)?;
+            let value = self.gen_argument(arg, Some(expected_ty), fctx)?;
             let value = self.coerce_value_to_expected(value, expected_ty, arg.span, fctx)?;
             if value.ty != *expected_ty {
                 self.diagnostics.push(Diagnostic::error(
@@ -7152,7 +7169,9 @@ impl<'a> Generator<'a> {
             }
             operands.push((value, expected_ty.clone()));
         }
+        let values: Vec<Value> = operands.iter().map(|(value, _)| value.clone()).collect();
         let call_args = self.call_operands(operands, None, &method.modes, None, fctx);
+        self.finish_borrows(&values, fctx);
 
         let obj_slot = self.new_temp();
         fctx.lines.push(format!(
@@ -7635,6 +7654,7 @@ impl<'a> Generator<'a> {
             if let Some(place) = &receiver_place {
                 self.finish_receiver(place, fctx);
             }
+            self.finish_borrows(&values, fctx);
 
             let llvm_name = mangle(&instance.mangled);
             if instance.ret == LType::Unit {
@@ -7725,6 +7745,7 @@ impl<'a> Generator<'a> {
         if let Some(place) = &receiver_place {
             self.finish_receiver(place, fctx);
         }
+        self.finish_borrows(&values, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -8414,8 +8435,9 @@ impl<'a> Generator<'a> {
         }
 
         let mut rendered = Vec::new();
+        let mut values = Vec::with_capacity(args.len());
         for (idx, expr) in args.iter().enumerate() {
-            let value = self.gen_expr(expr, fctx)?;
+            let value = self.gen_argument(expr, None, fctx)?;
             let expected = &layout.params[idx];
             if value.ty != *expected {
                 self.diagnostics.push(Diagnostic::error(
@@ -8433,7 +8455,9 @@ impl<'a> Generator<'a> {
             }
             let value = self.own_value(value, fctx);
             rendered.push(slot_operand(&value, expected));
+            values.push(value);
         }
+        self.finish_borrows(&values, fctx);
 
         let callee_repr = callee
             .repr

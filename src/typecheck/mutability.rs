@@ -1,0 +1,405 @@
+//! Which places a program may change: an assignment (`E1266`), a `&mut self`
+//! call (`E1266`) and `&mut place` (`E1267`) need a `let mut` binding, a
+//! `&mut self` receiver or a `RefMut`. `E1268` reports a `&` of something that
+//! is not a place, `E1335` a `&mut` that would get around an invariant, and
+//! `E1336` a reference to the number of a handle.
+//!
+//! Whether two borrows go together is not decided here: the ownership pass
+//! follows them through the program (`ownership/loans.rs`).
+
+use super::references::is_reference_type;
+use super::*;
+use crate::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+
+#[derive(Debug, Clone)]
+struct Binding {
+    mutable: bool,
+    ty: String,
+}
+
+/// The parameters and `let` bindings in scope.
+type Bindings = BTreeMap<String, Binding>;
+
+impl Checker<'_> {
+    pub(super) fn check_mutability(&mut self, func: &ir::Function) {
+        let params = func.params.iter().map(|param| {
+            let binding = Binding {
+                // A `&mut self` receiver can be updated in place.
+                mutable: param.mutable_receiver,
+                ty: self.types.get(&param.ty).cloned().unwrap_or_default(),
+            };
+            (param.name.clone(), binding)
+        });
+        let bindings = params.collect();
+        self.check_mutability_in_block(&func.body, &bindings);
+    }
+
+    fn check_mutability_in_block(&mut self, block: &ir::Block, bindings: &Bindings) {
+        let mut bindings = bindings.clone();
+        for stmt in &block.stmts {
+            match stmt {
+                ir::Stmt::Let {
+                    name,
+                    mutable,
+                    ty,
+                    expr,
+                    ..
+                } => {
+                    self.check_mutability_in_expr(expr, &bindings);
+                    if name == DISCARD_BINDING {
+                        continue;
+                    }
+                    let declared = ty.and_then(|id| self.types.get(&id));
+                    let ty = declared.or_else(|| self.expr_types.get(&expr.node));
+                    let binding = Binding {
+                        mutable: *mutable,
+                        ty: ty.cloned().unwrap_or_default(),
+                    };
+                    bindings.insert(name.clone(), binding);
+                }
+                ir::Stmt::Assign {
+                    target,
+                    path,
+                    expr,
+                    span,
+                    ..
+                } => {
+                    self.check_mutability_in_expr(expr, &bindings);
+                    self.check_assigned_binding(target, path, *span, &bindings);
+                }
+                ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
+                    self.check_mutability_in_expr(expr, &bindings);
+                }
+                ir::Stmt::Return { expr, .. } => {
+                    if let Some(expr) = expr {
+                        self.check_mutability_in_expr(expr, &bindings);
+                    }
+                }
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.check_mutability_in_expr(tail, &bindings);
+        }
+    }
+
+    fn check_mutability_in_expr(&mut self, expr: &ir::Expr, bindings: &Bindings) {
+        match &expr.kind {
+            ir::ExprKind::Borrow {
+                mutable,
+                expr: inner,
+            } => match borrowed_path(inner) {
+                Some((root, place)) => {
+                    if self.refuse_handle_number(inner, &place, expr.span) {
+                        return;
+                    }
+                    if *mutable {
+                        self.check_mutable_borrow(root, &place, expr.span, bindings);
+                        self.check_invariants_around(inner, &place, expr.span);
+                    }
+                }
+                None => {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E1268",
+                            "borrow target must be a local variable or field path",
+                            self.file,
+                            expr.span,
+                        )
+                        .with_help("use `&name`, `&mut name`, or `&name.field` on a local binding"),
+                    );
+                    self.check_mutability_in_expr(inner, bindings);
+                }
+            },
+            ir::ExprKind::Call { callee, args, .. } => {
+                self.check_mutability_in_expr(callee, bindings);
+                for arg in args {
+                    self.check_mutability_in_expr(arg, bindings);
+                }
+                self.check_mutable_receiver_call(expr, callee, args, bindings);
+            }
+            ir::ExprKind::TemplateLiteral { args, .. } => {
+                for arg in args {
+                    self.check_mutability_in_expr(arg, bindings);
+                }
+            }
+            ir::ExprKind::Closure { body, .. }
+            | ir::ExprKind::Loop { body, .. }
+            | ir::ExprKind::UnsafeBlock { block: body }
+            | ir::ExprKind::Block { block: body } => self.check_mutability_in_block(body, bindings),
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.check_mutability_in_expr(cond, bindings);
+                self.check_mutability_in_block(then_block, bindings);
+                self.check_mutability_in_block(else_block, bindings);
+            }
+            ir::ExprKind::While { cond, body, .. } => {
+                self.check_mutability_in_expr(cond, bindings);
+                self.check_mutability_in_block(body, bindings);
+            }
+            ir::ExprKind::Break { expr: value, .. } | ir::ExprKind::Return { expr: value } => {
+                if let Some(value) = value {
+                    self.check_mutability_in_expr(value, bindings);
+                }
+            }
+            ir::ExprKind::Match {
+                expr: scrutinee,
+                arms,
+            } => {
+                self.check_mutability_in_expr(scrutinee, bindings);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.check_mutability_in_expr(guard, bindings);
+                    }
+                    self.check_mutability_in_expr(&arm.body, bindings);
+                }
+            }
+            ir::ExprKind::Binary { lhs, rhs, .. } => {
+                self.check_mutability_in_expr(lhs, bindings);
+                self.check_mutability_in_expr(rhs, bindings);
+            }
+            ir::ExprKind::Unary { expr: inner, .. }
+            | ir::ExprKind::Await { expr: inner }
+            | ir::ExprKind::Try { expr: inner }
+            | ir::ExprKind::FieldAccess { base: inner, .. } => {
+                self.check_mutability_in_expr(inner, bindings);
+            }
+            ir::ExprKind::StructInit { fields, .. } => {
+                for (_, value, _) in fields {
+                    self.check_mutability_in_expr(value, bindings);
+                }
+            }
+            ir::ExprKind::Int(..)
+            | ir::ExprKind::Float(..)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::String(_)
+            | ir::ExprKind::Unit
+            | ir::ExprKind::Var(_)
+            | ir::ExprKind::Continue { .. } => {}
+        }
+    }
+
+    /// `Ref` or `RefMut` when the binding is a reference.
+    fn reference_kind(&self, binding: &Binding) -> Option<String> {
+        let ty = self.normalize_type(&binding.ty);
+        is_reference_type(&ty).then(|| base_type_name(&ty).to_string())
+    }
+
+    /// The type whose field `base.field` is: `base` can be a reference to it.
+    fn type_with_fields(&self, base: &ir::Expr) -> String {
+        let ty = self.expr_types.get(&base.node);
+        let ty = ty.map(|ty| self.normalize_type(ty)).unwrap_or_default();
+        self.reference_target(&ty).unwrap_or(ty)
+    }
+
+    fn check_assigned_binding(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        span: crate::span::Span,
+        bindings: &Bindings,
+    ) {
+        let Some(binding) = bindings.get(target) else {
+            return;
+        };
+        // The type checker reports a write through a `Ref` (`E1298`).
+        let is_through_reference = !path.is_empty() && self.reference_kind(binding).is_some();
+        if binding.mutable || is_through_reference {
+            return;
+        }
+        let place = ir::render_place(target, path);
+        let message = if target == "self" {
+            format!("cannot assign to '{place}': the method receiver is not `&mut self`")
+        } else if path.is_empty() {
+            format!(
+                "cannot assign to immutable binding '{target}'; declare it as `let mut {target}`"
+            )
+        } else {
+            format!(
+                "cannot assign to '{place}': binding '{target}' is immutable; declare it as `let mut {target}`"
+            )
+        };
+        let help = if target == "self" {
+            "declare the method receiver as `&mut self` to update the caller's value"
+        } else if self.reference_kind(binding).as_deref() == Some("RefMut") {
+            "`*` writes the value behind a reference: `*name = value`"
+        } else {
+            "use `let mut` for bindings that are reassigned"
+        };
+        self.diagnostics
+            .push(Diagnostic::error("E1266", message, self.file, span).with_help(help));
+    }
+
+    fn check_mutable_borrow(
+        &mut self,
+        root: &str,
+        place: &str,
+        span: crate::span::Span,
+        bindings: &Bindings,
+    ) {
+        let binding = bindings.get(root);
+        let reference = binding.and_then(|binding| self.reference_kind(binding));
+        let (message, help) = match reference.filter(|_| place != root).as_deref() {
+            Some("RefMut") => return,
+            Some(_) => (
+                format!("cannot take mutable borrow through '{root}', which is a `Ref`"),
+                format!("a `Ref` only reads the value: declare `{root}` as a `RefMut`"),
+            ),
+            None if binding.is_some_and(|binding| binding.mutable) => return,
+            None => (
+                format!("cannot take mutable borrow of immutable binding '{root}'"),
+                format!("declare `{root}` as `let mut {root}`"),
+            ),
+        };
+        self.diagnostics
+            .push(Diagnostic::error("E1267", message, self.file, span).with_help(help));
+    }
+
+    /// Reports `&x.handle` for a handle type of std: one bit of the number says
+    /// whether `x` owns the resource. Reading the field removes that bit, and an
+    /// assignment makes `x` a second name. A reference could do neither.
+    ///
+    /// Generated code knows types by their short name, so this includes a type
+    /// of the program with the name and the only field of such a handle.
+    fn refuse_handle_number(
+        &mut self,
+        borrowed: &ir::Expr,
+        place: &str,
+        span: crate::span::Span,
+    ) -> bool {
+        let ir::ExprKind::FieldAccess { base, field } = &borrowed.kind else {
+            return false;
+        };
+        let ty = self.type_with_fields(base);
+        let name = base_type_name(&ty);
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let info = self.resolution.structs.get(name);
+        let is_handle = field == "handle"
+            && (HANDLE_TYPES.contains(&short) || COUNTED_TYPES.contains(&short))
+            && info.is_some_and(|info| info.fields.len() == 1);
+        let around = borrowed_path(base).filter(|_| is_handle);
+        let Some((_, around)) = around else {
+            return false;
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1336",
+                format!("cannot take a reference to '{place}': the number also tells whether this '{ty}' owns its resource"),
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "read the number first: `let id = {place};`, or lend the whole value: `&{around}`"
+            )),
+        );
+        true
+    }
+
+    /// An assignment to a field checks the invariants of the structs around it.
+    /// One through a reference to the field does not know them.
+    fn check_invariants_around(
+        &mut self,
+        borrowed: &ir::Expr,
+        place: &str,
+        span: crate::span::Span,
+    ) {
+        let mut found = None;
+        let mut inner = borrowed;
+        while let ir::ExprKind::FieldAccess { base, field } = &inner.kind {
+            let ty = self.type_with_fields(base);
+            let info = self.resolution.structs.get(base_type_name(&ty));
+            if !crate::ast::is_dereference(field)
+                && info.is_some_and(|info| info.invariant.is_some())
+            {
+                found = borrowed_path(base).map(|(_, around)| (around, ty));
+            }
+            inner = base;
+        }
+        let Some((around, ty)) = found else {
+            return;
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1335",
+                format!(
+                    "cannot take mutable borrow of '{place}': '{ty}' has an invariant, and a change through the reference would not check it"
+                ),
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "assign to '{place}', or lend the whole value: `&mut {around}`"
+            )),
+        );
+    }
+
+    /// A `&mut self` method call updates its receiver, so a receiver that is a
+    /// place must be mutable. One that is not a place (a call result) is a
+    /// temporary.
+    fn check_mutable_receiver_call(
+        &mut self,
+        call: &ir::Expr,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        bindings: &Bindings,
+    ) {
+        let Some(receiver_call) = self.mutable_receiver_calls.get(&call.node).cloned() else {
+            return;
+        };
+        let receiver = receiver_call.receiver(callee, args);
+        let Some((root, place)) = receiver.and_then(borrowed_path) else {
+            return;
+        };
+        let Some(binding) = bindings.get(root) else {
+            return;
+        };
+        if receiver.is_some_and(|receiver| self.refuse_handle_number(receiver, &place, call.span)) {
+            return;
+        }
+        let method = &receiver_call.method;
+        let (why, help) = match self.reference_kind(binding).as_deref() {
+            Some("RefMut") => return,
+            Some(_) => (
+                format!("'{root}' is a `Ref`"),
+                format!("a `Ref` only reads the value: declare `{root}` as a `RefMut`"),
+            ),
+            None if binding.mutable => return,
+            None if root == "self" => (
+                format!("binding '{root}' is immutable"),
+                "declare the method receiver as `&mut self` to update the caller's value"
+                    .to_string(),
+            ),
+            None => (
+                format!("binding '{root}' is immutable"),
+                format!("declare `{root}` as `let mut {root}`"),
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1266",
+                format!("cannot call `&mut self` method '{method}' on '{place}': {why}"),
+                self.file,
+                call.span,
+            )
+            .with_help(help),
+        );
+    }
+}
+
+/// The variable at the start of a place, and the place as text. `None` when
+/// `expr` is not a place.
+fn borrowed_path(expr: &ir::Expr) -> Option<(&str, String)> {
+    match &expr.kind {
+        ir::ExprKind::Var(name) => Some((name, name.clone())),
+        ir::ExprKind::FieldAccess { base, field } => {
+            let (root, place) = borrowed_path(base)?;
+            let prefix = place.starts_with('*');
+            let place = crate::ast::render_field_access(&place, prefix, field);
+            Some((root, place))
+        }
+        _ => None,
+    }
+}
