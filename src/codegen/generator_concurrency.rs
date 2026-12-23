@@ -784,6 +784,7 @@ impl<'a> Generator<'a> {
             lines.push(format!(
                 "  %ret_value = call {ret_ty} %fn_typed(i8* %fn_env)"
             ));
+            self.push_hold(&fn_layout.ret, "%ret_value", &mut lines);
             lines.push(format!(
                 "  %ret_box = call i8* @aic_rt_box_alloc(i64 {}, i8* {ops})",
                 generator_memory::llvm_size_of(&ret_ty)

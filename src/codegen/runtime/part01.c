@@ -1698,7 +1698,16 @@ typedef struct {
     void (*retain)(void* slot);
     void (*release)(void* slot);
     void (*clone)(void* dst, const void* src);
+    void (*hold)(void* slot); /* before a slot gets the element, may be NULL */
 } AicRtElemOps;
+
+/* A bit of `committed`: a heap block may refer to the Vec buffer, see "Vec
+ * value semantics". */
+#define AIC_RT_VEC_HELD ((int64_t)1 << 62)
+
+static int64_t aic_rt_vec_committed(const AicRtBlock* block) {
+    return block->meta.committed & ~AIC_RT_VEC_HELD;
+}
 
 typedef struct {
     void* ptr;
@@ -1732,7 +1741,7 @@ static void aic_rt_block_release_contents(const AicRtPendingRelease* item) {
     }
     if (item->elem_ops != NULL && item->elem_ops->release != NULL) {
         unsigned char* slot = (unsigned char*)item->ptr;
-        int64_t committed = aic_rt_block_of(item->ptr)->meta.committed;
+        int64_t committed = aic_rt_vec_committed(aic_rt_block_of(item->ptr));
         for (int64_t i = 0; i < committed; ++i) {
             item->elem_ops->release(slot);
             slot += item->elem_size;
@@ -1767,7 +1776,7 @@ static void aic_rt_block_drop_reference(AicRtPendingRelease item) {
     if (block->count > 0) {
         return;
     }
-    if (item.release_fn == NULL && (item.elem_ops == NULL || block->meta.committed == 0)) {
+    if (item.release_fn == NULL && (item.elem_ops == NULL || aic_rt_vec_committed(block) == 0)) {
         free(item.ptr);
         return;
     }
@@ -3100,6 +3109,15 @@ static void aic_rt_vec_set_empty(unsigned char** out_ptr, int64_t* out_len, int6
  * when the buffer is shared. Every other change writes in place when the
  * caller holds the only reference, and goes to a copy otherwise.
  *
+ * An element can hold a Vec of its own type, for example a closure that
+ * captures one. Appended in place to that same buffer, it would make the buffer
+ * own itself, and nothing would free it. For such element types the generated
+ * code marks a buffer (AIC_RT_VEC_HELD) before a heap block refers to it: a
+ * closure environment, a `dyn` box or an element of a Vec. An append to a
+ * shared buffer with the mark goes to a copy. A buffer without it is only
+ * referred to by locals, so no element can lead to it. The mark goes away when
+ * a value with the only reference changes its length.
+ *
  * The buffer owns its initialized elements: they are released with it. An
  * element that a value dropped from a shared buffer (`pop`, `remove_at`) stays
  * in the buffer until the buffer is freed or the slot is reused.
@@ -3188,12 +3206,18 @@ static void aic_rt_vec_elems_retain(
     }
 }
 
+static void aic_rt_vec_elem_hold(const AicRtElemOps* ops, const unsigned char* value_ptr) {
+    if (ops != NULL && ops->hold != NULL) {
+        ops->hold((unsigned char*)(uintptr_t)value_ptr);
+    }
+}
+
 /* Releases the initialized slots after the value's last element. Only the
  * holder of the sole reference may do this: no value can read those slots. */
 static void aic_rt_vec_trim_tail(const AicVecParts* value, const AicRtElemOps* ops) {
     AicRtBlock* block = aic_rt_block_of(value->base);
     int64_t end = (int64_t)(value->offset + value->len);
-    int64_t committed = block->meta.committed;
+    int64_t committed = aic_rt_vec_committed(block);
     block->meta.committed = end;
     for (int64_t i = end; i < committed; ++i) {
         aic_rt_vec_elem_release(ops, value->base + (size_t)i * value->elem);
@@ -3330,9 +3354,10 @@ static int aic_rt_vec_extend(
     if (value->base != NULL && need <= value->cap) {
         AicRtBlock* block = aic_rt_block_checked(value->base, "append");
         int64_t end = (int64_t)(value->offset + value->len);
-        if (counted && block->meta.committed != end && block->count == 1) {
+        if (counted && aic_rt_vec_committed(block) != end && block->count == 1) {
             aic_rt_vec_trim_tail(value, ops);
         }
+        /* A marked buffer is not equal to `end`. */
         if (block->meta.committed == end) {
             block->meta.committed = (int64_t)(value->offset + need);
             aic_rt_retain(value->base);
@@ -3362,7 +3387,7 @@ static int aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRtE
     if (base != NULL && aic_rt_is_unique(base)) {
         AicRtBlock* block = aic_rt_block_of(base);
         if (need <= value->cap &&
-            block->meta.committed == (int64_t)(value->offset + value->len)) {
+            aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
             block->meta.committed = (int64_t)(value->offset + need);
             return 1;
         }
@@ -3388,6 +3413,14 @@ void aic_rt_vec_retain(const unsigned char* ptr, int64_t cap, int64_t elem_size)
 
 /* Drops a Vec value's reference to its buffer. The last one releases the
  * elements and frees the buffer. */
+/* Marks the buffer of a Vec that a heap block is about to refer to. */
+void aic_rt_vec_hold(const unsigned char* ptr, int64_t cap, int64_t elem_size) {
+    unsigned char* base = elem_size > 0 ? aic_rt_vec_base(ptr, cap, (size_t)elem_size) : NULL;
+    if (base != NULL && aic_rt_block_of(base)->count > 0) {
+        aic_rt_block_of(base)->meta.committed |= AIC_RT_VEC_HELD;
+    }
+}
+
 void aic_rt_vec_release(
     const unsigned char* ptr,
     int64_t cap,
@@ -3434,6 +3467,8 @@ void aic_rt_vec_clone(
             ops->clone(out + i * elem_n, ptr + i * elem_n);
         }
     }
+    /* The copy can be a part of a block that is copied. */
+    aic_rt_block_of(out)->meta.committed |= AIC_RT_VEC_HELD;
     *out_ptr = out;
     *out_len = len;
     *out_cap = len;
@@ -3610,6 +3645,7 @@ int64_t aic_rt_vec_push_counted(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return 1;
     }
+    aic_rt_vec_elem_hold(ops, value_ptr);
     size_t need = value.len + 1;
     if (!aic_rt_vec_extend_owned(&value, need, ops)) {
         aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
@@ -3680,9 +3716,15 @@ unsigned char* aic_rt_vec_element_mut(
 ) {
     AicVecParts value;
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || index < 0 ||
-        (size_t)index >= value.len || !aic_rt_vec_take(&value, value.cap, ops)) {
+        (size_t)index >= value.len) {
         return NULL;
     }
+    /* The Vec itself can be a part of an element of another one. */
+    int64_t held = aic_rt_block_of(value.base)->meta.committed & AIC_RT_VEC_HELD;
+    if (!aic_rt_vec_take(&value, value.cap, ops)) {
+        return NULL;
+    }
+    aic_rt_block_of(value.base)->meta.committed |= held;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return value.ptr + (size_t)index * value.elem;
 }
@@ -3704,6 +3746,7 @@ int64_t aic_rt_vec_set(
         aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
         return 0;
     }
+    aic_rt_vec_elem_hold(ops, value_ptr);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     aic_rt_vec_elem_release(ops, slot);
     memcpy(slot, value_ptr, value.elem);
@@ -3728,6 +3771,7 @@ int64_t aic_rt_vec_insert(
         aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
         return index < 0 ? 1 : 0;
     }
+    aic_rt_vec_elem_hold(ops, value_ptr);
     size_t idx = (size_t)index;
     size_t need = value.len + 1;
     if (idx == value.len) {

@@ -1981,3 +1981,226 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     assert_eq!((capacity.as_str(), same.as_str()), ("765", "765"));
     assert!(many <= few + 10, "{few} and {many} allocations");
 }
+
+/// An append in place to a shared buffer must not add an element that leads
+/// back to the buffer, which would then keep itself alive. A closure and a `dyn`
+/// value can hold the vector they go into, directly or through other values.
+#[test]
+fn a_vector_never_holds_itself() {
+    assert_clean_output(
+        r#"
+import std.deque;
+import std.io;
+import std.vec;
+
+trait Shape { fn area(self: Self) -> Int; }
+struct Group { items: Vec[dyn Shape], n: Int }
+impl Shape[Group] { fn area(self: Group) -> Int { self.n + self.items.len } }
+struct Named { name: String, f: Fn() -> Int }
+struct Bus { on: Vec[Fn() -> Int], n: Int }
+impl Bus { fn add(&mut self, f: Fn() -> Int) -> () { self.on = vec.push(self.on, f); } }
+
+fn total(fs: Vec[Fn() -> Int]) -> Int { let mut t = 0; for f in fs { t = t * 10 + f(); }; t }
+fn keep(fs: Vec[Fn() -> Int]) -> Fn() -> Int { || -> Int { fs.len } }
+fn room() -> Vec[Fn() -> Int] { vec.new_vec_with_capacity(40) }
+
+fn push_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = [];
+    for i in 0..6 { let before = fs; fs = vec.push(fs, || -> Int { before.len }); };
+    let mut total = 0;
+    for f in fs { total = total * 10 + f(); };
+    println_int(total);
+    ()
+}
+
+fn insert_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = [];
+    for i in 0..6 { let before = fs; fs = vec.insert(fs, fs.len, || -> Int { before.len }); };
+    for i in 0..3 { let before = fs; fs = vec.insert(fs, 0, || -> Int { before.len }); };
+    let mut total = 0;
+    for f in fs { total = total * 10 + f(); };
+    println_int(total);
+    ()
+}
+
+fn setres_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = room();
+    for i in 0..4 { fs = vec.push(fs, || -> Int { i }); };
+    for i in 0..4 { let before = fs; fs = vec.set(fs, i, || -> Int { before[i]() + before.len }); };
+    if true { let before = fs; fs = vec.reserve(fs, 5); fs[0] = || -> Int { before.len + 90 }; };
+    if true { let before = fs; fs = vec.reserve(fs, 500); fs[1] = || -> Int { before.len + 80 }; };
+    let mut total = 0;
+    for f in fs { total = total * 100 + f(); };
+    println_int(total);
+    ()
+}
+
+fn append_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = [];
+    for i in 0..4 { let before = fs; fs = vec.append(fs, [|| -> Int { before.len }, || -> Int { 1 }]); };
+    fs = vec.append(fs, fs);
+    let mut total = 0;
+    for f in fs { total = total * 10 + f(); };
+    println_int(total);
+    ()
+}
+
+fn named_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Option[(Int, Named)]] = [];
+    for i in 0..6 { let before = fs; fs = vec.push(fs, Some((i, Named { name: f"n{i}", f: || -> Int { before.len } }))); };
+    let mut total = 0;
+    for o in fs { match o { Some((i, n)) => { total = total * 10 + (n.f)() + i; }, None => () }; };
+    println_int(total);
+    ()
+}
+
+fn dynv_case() -> () effects { io } capabilities { io } {
+let mut shapes: Vec[dyn Shape] = [];
+    for i in 0..6 { shapes = vec.push(shapes, Group { items: shapes, n: i * 10 }); };
+    let mut areas = 0;
+    for shape in shapes { areas = areas + shape.area(); };
+    println_int(areas);
+    ()
+}
+
+fn deq_case() -> () effects { io } capabilities { io } {
+let mut q: Deque[Fn() -> Int] = deque.new_deque();
+    for i in 0..6 { let before = q; q = deque.push_back(q, || -> Int { deque.deque_len(before) }); };
+    println_int(deque.deque_len(q));
+    ()
+}
+
+fn nested_case() -> () effects { io } capabilities { io } {
+let mut vs: Vec[Vec[Fn() -> Int]] = [];
+    for i in 0..5 { let before = vs; vs = vec.push(vs, [|| -> Int { before.len }]); };
+    let mut total = 0;
+    for v in vs { total = total * 10 + v[0](); };
+    println_int(total);
+    ()
+}
+
+fn inner_case() -> () effects { io } capabilities { io } {
+let e: Vec[Fn() -> Int] = room(); let d: Vec[Fn() -> Int] = room(); let mut vs: Vec[Vec[Fn() -> Int]] = [e, d];
+    for i in 0..5 { let all = vs; let row = vs[0]; let next = vec.push(row, || -> Int { all.len + all[0].len }); vs[0] = next; };
+    println_int(total(vs[0]));
+    for i in 0..5 { let all = vs; vs[1] = vec.push(vs[1], || -> Int { all[1].len }); };
+    println_int(total(vs[1]));
+    ()
+}
+
+fn places_case() -> () effects { io } capabilities { io } {
+let mut bs: Vec[Bus] = [Bus { on: room(), n: 1 }, Bus { on: room(), n: 2 }];
+    for i in 0..6 { let b = bs; bs[0].on = vec.push(bs[0].on, || -> Int { b[0].on.len }); };
+    for i in 0..6 { let b = bs[1]; bs[1].n = i; bs[1].on = vec.push(b.on, || -> Int { b.n + b.on.len }); };
+    bs[0].on[2] = || -> Int { 7 };
+    let row = bs[0].on;
+    bs[0].on = vec.push(row, keep(row));
+    println_int(total(bs[0].on)); println_int(total(bs[1].on));
+    ()
+}
+
+fn bus_case() -> () effects { io } capabilities { io } {
+let mut b = Bus { on: room(), n: 1 };
+    for i in 0..6 { b.add(|| -> Int { b.n + b.on.len }); };
+    for i in 0..2 { let before = b; b.add(keep(before.on)); b.add(keep(b.on)); };
+    println_int(total(b.on));
+    ()
+}
+
+fn views_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = room();
+    for i in 0..4 { fs = vec.push(fs, || -> Int { i }); };
+    for i in 0..4 { let v = vec.remove_at(fs, 0); fs = vec.push(v, keep(v)); };
+    println_int(total(fs));
+    for i in 0..3 { let v = vec.pop(fs); fs = vec.push(v, keep(v)); fs = vec.push(fs, keep(vec.pop(fs))); };
+    println_int(total(fs));
+    let (a, rest) = vec.swap_remove(fs, 1); fs = vec.push(rest, keep(rest));
+    println_int(total(fs));
+    ()
+}
+
+fn multi_case() -> () effects { io } capabilities { io } {
+let mut fs: Vec[Fn() -> Int] = room();
+    for i in 0..4 { let f = keep(fs); let g = || -> Int { f() + 1 }; let h = keep([g, f]); fs = vec.push(vec.push(fs, g), || -> Int { g() + h() }); };
+    println_int(total(fs));
+    let mut shapes: Vec[dyn Shape] = vec.new_vec_with_capacity(40);
+    for i in 0..4 { let g: dyn Shape = Group { items: shapes, n: i }; shapes = vec.push(shapes, Group { items: [g], n: i }); };
+    let mut t = 0; for s in shapes { t = t * 10 + s.area(); }; println_int(t);
+    ()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    push_case();
+    insert_case();
+    setres_case();
+    append_case();
+    named_case();
+    dynv_case();
+    deq_case();
+    nested_case();
+    inner_case();
+    places_case();
+    bus_case();
+    views_case();
+    multi_case();
+    0
+}
+"#,
+        &[
+            "12345",
+            "876012345",
+            "94840607",
+            "121416101214161",
+            "24690",
+            "165",
+            "6",
+            "1234",
+            "23456",
+            "1234",
+            "173456",
+            "213579",
+            "1234566789",
+            "3333",
+            "3333455",
+            "3533456",
+            "13355779",
+            "1234",
+        ],
+    );
+}
+
+/// Only a vector that a heap block holds is copied for this. Other vectors of
+/// closures grow in place, also while a second name shares them.
+#[test]
+fn a_vector_of_closures_grows_in_place() {
+    let source = r#"
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Bus { on: Vec[Fn() -> Int] }
+impl Bus { fn add(&mut self, f: Fn() -> Int) -> () { self.on = vec.push(self.on, f); } }
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    let turns = match string.parse_int(text) { Ok(n) => n, Err(_) => 0 };
+    let mut fs: Vec[Fn() -> Int] = [];
+    let mut seen = 0;
+    let mut bus = Bus { on: [] };
+    for i in 0..turns {
+        let before = fs;
+        fs = vec.push(fs, || -> Int { 1 });
+        bus.add(|| -> Int { 2 });
+        seen = seen + before.len;
+    };
+    print_int(fs.len + bus.on.len);
+    0
+}
+"#;
+    let (small, few, _) = memory_usage(source, "1000");
+    let (large, many, _) = memory_usage(source, "32000");
+    assert_eq!((small.as_str(), large.as_str()), ("2000", "64000"));
+    // Two buffers that double five times more.
+    assert!(many <= few + 20, "{few} and {many} allocations");
+}

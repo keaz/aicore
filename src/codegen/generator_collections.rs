@@ -1798,6 +1798,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let value = self.own_operand(value, fctx);
+        self.emit_hold(&value, fctx);
         let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_ptr_slot = self.new_temp();

@@ -508,6 +508,7 @@ impl<'a> Generator<'a> {
             } => {
                 let index = self.load_place_index(binding, *index_span, fctx)?;
                 let (elem_ty, _, _) = self.vec_element_info(ty, "index assignment", *index_span)?;
+                self.emit_hold(value, fctx);
                 let elem_ptr =
                     self.vec_element_storage(ptr, &llvm_ty, &index, &elem_ty, *index_span, fctx);
                 self.assign_at(&elem_ptr, &elem_ty, rest, value, span, fctx)

@@ -54,7 +54,7 @@ use crate::ownership::{category_of_name, MovedParts, ValueCategory};
 /// The parameter that points to the caller's value in a `&mut self` method.
 const BY_REF_RECEIVER: &str = "%arg0";
 
-const ELEM_OPS_TYPE: &str = "{ void (i8*)*, void (i8*)*, void (i8*, i8*)* }";
+const ELEM_OPS_TYPE: &str = "{ void (i8*)*, void (i8*)*, void (i8*, i8*)*, void (i8*)* }";
 const BOX_OPS_TYPE: &str = "{ void (i8*)*, i8* (i8*)* }";
 /// Field of `{ i8* fn, i8* env }` that points to the closure environment.
 const FN_VALUE_ENV_INDEX: usize = 1;
@@ -217,6 +217,8 @@ pub(super) enum GlueKind {
     Retain,
     Release,
     Clone,
+    /// Marks the `Vec` buffers that a heap block is about to refer to.
+    Hold,
 }
 
 impl GlueKind {
@@ -225,6 +227,7 @@ impl GlueKind {
             GlueKind::Retain => "retain",
             GlueKind::Release => "release",
             GlueKind::Clone => "clone",
+            GlueKind::Hold => "hold",
         }
     }
 }
@@ -241,15 +244,19 @@ pub(super) enum Content {
     Unique,
     /// One of these, or a closure or `dyn` value that may hold one.
     PossiblyUnique,
+    /// A closure or `dyn` value, which can hold a value of any type.
+    AnyValue,
 }
 
 impl Content {
     fn is_directly(self, ty: &LType) -> bool {
         let unique =
             leaf_category(ty) == Some(ValueCategory::Unique) || drop_flag_index(ty).is_some();
+        let any_value = matches!(ty, LType::Fn(_) | LType::DynTrait(_));
         match self {
             Content::Unique => unique,
-            Content::PossiblyUnique => unique || matches!(ty, LType::Fn(_) | LType::DynTrait(_)),
+            Content::PossiblyUnique => unique || any_value,
+            Content::AnyValue => any_value,
         }
     }
 }
@@ -648,6 +655,7 @@ impl<'a> Generator<'a> {
             GlueKind::Retain => self.retain_glue_body(ty, &name),
             GlueKind::Release => self.release_glue_body(ty, &name),
             GlueKind::Clone => self.clone_glue_body(ty, &name),
+            GlueKind::Hold => self.hold_glue_body(ty, &name),
         };
         self.deferred_fn_defs.push(lines);
         name
@@ -819,6 +827,88 @@ impl<'a> Generator<'a> {
                         index + 1
                     ));
                     self.push_release(payload, &part, &mut lines);
+                    lines.push("  br label %done".to_string());
+                }
+                lines.push("done:".to_string());
+            }
+            _ => {}
+        }
+        lines.push("  ret void".to_string());
+        lines.push("}".to_string());
+        lines
+    }
+
+    /// Whether a value of `ty` has a direct reference, not only one behind
+    /// another block, to a `Vec` buffer whose elements can lead back to it.
+    fn type_has_self_holder(&mut self, ty: &LType) -> bool {
+        match ty {
+            LType::Struct(_) if is_vec_type(ty) => {
+                self.type_contains(ty, Content::AnyValue, &mut BTreeSet::new())
+            }
+            LType::Struct(layout) => {
+                let mut fields = layout.fields.iter();
+                fields.any(|field| self.type_has_self_holder(&field.ty))
+            }
+            LType::Enum(layout) => {
+                let mut variants = layout.variants.iter();
+                variants.any(|variant| {
+                    let payload = variant.payload.as_ref();
+                    payload.is_some_and(|payload| self.type_has_self_holder(payload))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Marks the buffers in `value`, which goes into a heap block. The runtime
+    /// then never appends in place to one of them while it is shared: the new
+    /// element could lead back to the buffer, which would keep itself alive.
+    pub(super) fn emit_hold(&mut self, value: &Value, fctx: &mut FnCtx) {
+        let Some(repr) = &value.repr else {
+            return;
+        };
+        let mut lines = Vec::new();
+        self.push_hold(&value.ty, repr, &mut lines);
+        fctx.lines.extend(lines);
+    }
+
+    pub(super) fn push_hold(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+        if self.type_has_self_holder(ty) {
+            let glue = self.memory_glue(GlueKind::Hold, ty);
+            lines.push(format!("  call void @{glue}({} {repr})", llvm_type(ty)));
+        }
+    }
+
+    /// `define void @hold(T %v)`, see `emit_hold`.
+    fn hold_glue_body(&mut self, ty: &LType, name: &str) -> Vec<String> {
+        let llvm_ty = llvm_type(ty);
+        let mut lines = vec![
+            format!("define internal void @{name}({llvm_ty} %v) {{"),
+            "entry:".to_string(),
+        ];
+        match ty {
+            LType::Struct(_) if is_vec_type(ty) => {
+                self.push_vec_count_glue(GlueKind::Hold, ty, &mut lines);
+            }
+            LType::Struct(layout) => {
+                for (index, field) in layout.fields.iter().enumerate() {
+                    if self.type_has_self_holder(&field.ty) {
+                        let part = self.new_temp();
+                        lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
+                        self.push_hold(&field.ty, &part, &mut lines);
+                    }
+                }
+            }
+            LType::Enum(layout) => {
+                let mut holders = self.shared_payloads(layout);
+                holders.retain(|(_, payload)| self.type_has_self_holder(payload));
+                self.push_tag_switch(&llvm_ty, &holders, &mut lines);
+                for (index, payload) in &holders {
+                    let part = self.new_temp();
+                    lines.push(format!("variant_{index}:"));
+                    let slot = index + 1;
+                    lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {slot}"));
+                    self.push_hold(payload, &part, &mut lines);
                     lines.push("  br label %done".to_string());
                 }
                 lines.push("done:".to_string());
@@ -1058,9 +1148,10 @@ impl<'a> Generator<'a> {
         lines.push(format!("  {ptr} = inttoptr i64 {raw} to i8*"));
         lines.push(format!("  {cap} = extractvalue {llvm_ty} %v, 2"));
         let (size, ops) = self.vec_elem_size_and_ops(&layout.repr);
-        if kind == GlueKind::Retain {
-            self.declare_runtime("declare void @aic_rt_vec_retain(i8*, i64, i64)");
-            let call = format!("call void @aic_rt_vec_retain(i8* {ptr}, i64 {cap}, i64 {size})");
+        if matches!(kind, GlueKind::Retain | GlueKind::Hold) {
+            let name = format!("aic_rt_vec_{}", kind.name());
+            self.declare_runtime(&format!("declare void @{name}(i8*, i64, i64)"));
+            let call = format!("call void @{name}(i8* {ptr}, i64 {cap}, i64 {size})");
             push_unless_null(&ptr, &call, lines);
         } else {
             self.declare_runtime("declare void @aic_rt_vec_release(i8*, i64, i64, i8*)");
@@ -1133,8 +1224,22 @@ impl<'a> Generator<'a> {
                 "}".to_string(),
             ]);
             self.deferred_fn_defs.push(lines);
+            let hold = if self.type_has_self_holder(ty) {
+                let mut lines = vec![
+                    format!("define internal void @{name}.hold(i8* %slot) {{"),
+                    "entry:".to_string(),
+                    format!("  %typed = bitcast i8* %slot to {llvm_ty}*"),
+                    format!("  %v = load {llvm_ty}, {llvm_ty}* %typed"),
+                ];
+                self.push_hold(ty, "%v", &mut lines);
+                lines.extend(["  ret void".to_string(), "}".to_string()]);
+                self.deferred_fn_defs.push(lines);
+                format!("@{name}.hold")
+            } else {
+                "null".to_string()
+            };
             self.globals.push(format!(
-                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone }}"
+                "@{name} = private constant {ELEM_OPS_TYPE} {{ void (i8*)* @{name}.retain, void (i8*)* @{name}.release, void (i8*, i8*)* @{name}.clone, void (i8*)* {hold} }}"
             ));
             name
         };
@@ -1252,6 +1357,7 @@ impl<'a> Generator<'a> {
 
     /// Like `emit_box_alloc` for a value that is already owned.
     pub(super) fn emit_owned_box(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
+        self.emit_hold(value, fctx);
         let ops = self.box_ops_operand(&value.ty);
         let llvm_ty = llvm_slot_type(&value.ty);
         self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
