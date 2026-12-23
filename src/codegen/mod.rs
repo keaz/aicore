@@ -25,6 +25,7 @@ pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod generator_arith;
+mod generator_borrow;
 mod generator_collections;
 mod generator_concurrency;
 mod generator_control_flow;
@@ -4027,6 +4028,8 @@ struct AsyncPollCtx {
     spill_llvm: String,
     spill_ptr: String,
     spill_types: Vec<LType>,
+    /// The slots of names that borrow: nobody releases what they hold.
+    borrowed_spills: BTreeSet<usize>,
 }
 
 struct CallSigOverrideGuard {
@@ -4097,7 +4100,8 @@ struct LetBinding {
     symbol: ir::SymbolId,
     name: String,
     local: Local,
-    slot: DropSlot,
+    /// What the scope releases. A name that borrows has nothing.
+    slot: Option<DropSlot>,
 }
 
 impl LetBinding {
@@ -4110,7 +4114,7 @@ impl LetBinding {
                 ptr: ptr.clone(),
                 indirect: false,
             },
-            slot: DropSlot { ty, ptr },
+            slot: Some(DropSlot { ty, ptr }),
         }
     }
 }

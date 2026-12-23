@@ -12,14 +12,19 @@
 //! the last arm is unreachable; it panics with `match_failure` instead of
 //! running undefined code if that invariant is ever broken.
 
+use super::generator_borrow::BranchValue;
+use super::generator_control_flow::binding_node;
 use super::*;
 
 /// One binding introduced by a pattern: the name and its entry-block slot. The
 /// slot of a binding that holds a handle has the address of the matched part.
 struct PatternBinding {
+    node: ir::NodeId,
     name: String,
     ty: LType,
     ptr: String,
+    /// The name of a borrowed part.
+    borrowed: Option<Local>,
 }
 
 impl<'a> Generator<'a> {
@@ -48,6 +53,7 @@ impl<'a> Generator<'a> {
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
         span: crate::span::Span,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let cont_label = self.new_label("match_cont");
@@ -68,9 +74,19 @@ impl<'a> Generator<'a> {
             self.gen_pattern_test(&arm.pattern, &scrutinee, &next_label, &mut bindings, fctx)?;
             fctx.vars.push(BTreeMap::new());
             self.open_region(fctx);
+            let mut owned_names = Vec::new();
             for binding in bindings {
                 if self.binds_in_place(&binding.ty) {
                     self.bind_address(&binding.name, binding.ty, binding.ptr, fctx);
+                    continue;
+                }
+                if let Some(local) = binding.borrowed {
+                    let node = binding_node(&arm.pattern, &binding.name, binding.node);
+                    let names = fctx.vars.last_mut().expect("scope");
+                    names.insert(binding.name.clone(), local.clone());
+                    if !self.last_uses.borrows().patterns.contains(&node) {
+                        owned_names.push((node, binding.name, local));
+                    }
                     continue;
                 }
                 self.retain_slot(&binding.ptr, &binding.ty, fctx);
@@ -96,6 +112,10 @@ impl<'a> Generator<'a> {
                 fctx.lines.push(format!("{body_label}:"));
                 fctx.current_label = body_label;
             }
+            // No other arm looks at the value from here on.
+            for (node, name, local) in owned_names {
+                self.own_borrowed_name(node, &name, &local, fctx);
+            }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
             if !fctx.terminated {
@@ -107,6 +127,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -149,7 +170,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -172,7 +193,7 @@ impl<'a> Generator<'a> {
         match &pattern.kind {
             ir::PatternKind::Wildcard | ir::PatternKind::Unit => Some(()),
             ir::PatternKind::Var(name) => {
-                self.store_binding(name, value, bindings, fctx);
+                self.store_binding(pattern.node, name, value, bindings, fctx);
                 Some(())
             }
             ir::PatternKind::Bool(expected) => {
@@ -271,9 +292,12 @@ impl<'a> Generator<'a> {
                 }
                 Some(())
             }
-            ir::PatternKind::Binding { name, pattern } => {
-                self.store_binding(name, value, bindings, fctx);
-                self.gen_pattern_test(pattern, value, fail_label, bindings, fctx)
+            ir::PatternKind::Binding {
+                name,
+                pattern: inner,
+            } => {
+                self.store_binding(pattern.node, name, value, bindings, fctx);
+                self.gen_pattern_test(inner, value, fail_label, bindings, fctx)
             }
             ir::PatternKind::Char(expected) => {
                 if value.ty != LType::Char {
@@ -427,12 +451,32 @@ impl<'a> Generator<'a> {
 
     fn store_binding(
         &mut self,
+        node: ir::NodeId,
         name: &str,
         value: &Value,
         bindings: &mut Vec<PatternBinding>,
         fctx: &mut FnCtx,
     ) {
-        let ptr = self.binding_slot(name, &value.ty, bindings, fctx);
+        let known = bindings.iter().find(|binding| binding.name == name);
+        if let Some(local) = known.and_then(|binding| binding.borrowed.as_ref()) {
+            let slot = local.ptr.clone();
+            self.borrow_again(value, &slot, fctx);
+            return;
+        }
+        if known.is_none() && self.type_is_counted_data(&value.ty) {
+            let scope = fctx.drop_scopes.len() - 1;
+            if let Some(local) = self.borrow_as_local(value, scope, fctx) {
+                bindings.push(PatternBinding {
+                    node,
+                    name: name.to_string(),
+                    ty: value.ty.clone(),
+                    ptr: local.ptr.clone(),
+                    borrowed: Some(local),
+                });
+                return;
+            }
+        }
+        let ptr = self.binding_slot(node, name, &value.ty, bindings, fctx);
         if self.binds_in_place(&value.ty) {
             self.store_address(value.clone(), &ptr, fctx);
             return;
@@ -450,6 +494,7 @@ impl<'a> Generator<'a> {
     /// or-pattern alternative created for the same name.
     fn binding_slot(
         &mut self,
+        node: ir::NodeId,
         name: &str,
         ty: &LType,
         bindings: &mut Vec<PatternBinding>,
@@ -464,9 +509,11 @@ impl<'a> Generator<'a> {
             self.alloc_binding_slot(ty, fctx)
         };
         bindings.push(PatternBinding {
+            node,
             name: name.to_string(),
             ty: ty.clone(),
             ptr: ptr.clone(),
+            borrowed: None,
         });
         ptr
     }

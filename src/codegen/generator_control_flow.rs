@@ -1,3 +1,4 @@
+use super::generator_borrow::BranchValue;
 use super::*;
 
 impl<'a> Generator<'a> {
@@ -8,6 +9,7 @@ impl<'a> Generator<'a> {
         expected_hint: Option<&LType>,
         result_slot: &mut Option<String>,
         result_ty: &mut Option<LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> bool {
         if value.ty == LType::Unit {
@@ -41,7 +43,7 @@ impl<'a> Generator<'a> {
             return false;
         }
 
-        let value = self.own_value(value, fctx);
+        let value = self.branch_value(value, branches, fctx);
         let repr = coerce_repr(&value, expected_ty);
         fctx.lines.push(format!(
             "  store {} {}, {}* {}",
@@ -53,10 +55,18 @@ impl<'a> Generator<'a> {
         true
     }
 
-    /// Declares the name a pattern binds. The binding holds its own reference,
-    /// which the arm's scope releases. A binding that holds a handle is the
-    /// part of the matched value itself.
-    fn bind_pattern_value(&mut self, name: &str, value: Value, fctx: &mut FnCtx) {
+    /// Declares the name `node` of a pattern. It borrows its part of the matched
+    /// value, or owns it until the arm's scope ends. With a guard, a name that
+    /// owns its value gets it once the guard holds (`own_guarded_names`). A
+    /// binding that holds a handle is the part of the matched value itself.
+    fn bind_pattern_value(
+        &mut self,
+        node: ir::NodeId,
+        name: &str,
+        value: Value,
+        has_guard: bool,
+        fctx: &mut FnCtx,
+    ) {
         if self.binds_in_place(&value.ty) {
             let ty = value.ty.clone();
             let slot = self.alloc_address_slot(&ty, fctx);
@@ -64,7 +74,20 @@ impl<'a> Generator<'a> {
             self.bind_address(name, ty, slot, fctx);
             return;
         }
-        let value = self.own_value(value, fctx);
+        let borrows = self.last_uses.borrows().patterns.contains(&node);
+        if (borrows || has_guard) && self.type_is_counted_data(&value.ty) {
+            let scope = fctx.drop_scopes.len() - 1;
+            if let Some(local) = self.borrow_as_local(&value, scope, fctx) {
+                let names = fctx.vars.last_mut().expect("scope");
+                names.insert(name.to_string(), local.clone());
+                if !borrows {
+                    let guarded = (node, name.to_string(), local);
+                    fctx.mem.guarded_names.push(guarded);
+                }
+                return;
+            }
+        }
+        let value = self.own_part(node, value, fctx);
         let llvm_ty = llvm_slot_type(&value.ty);
         let ptr = self.alloc_binding_slot(&value.ty, fctx);
         fctx.lines.push(format!(
@@ -99,6 +122,14 @@ impl<'a> Generator<'a> {
         Some(())
     }
 
+    /// Hands the names of a pattern that own their value that value. The guard
+    /// of the arm holds, so no other arm looks at it.
+    fn own_guarded_names(&mut self, fctx: &mut FnCtx) {
+        for (node, name, local) in std::mem::take(&mut fctx.mem.guarded_names) {
+            self.own_borrowed_name(node, &name, &local, fctx);
+        }
+    }
+
     /// Leaves the arm when its guard is false. The pattern bindings, which the
     /// innermost scope owns, are released on that path.
     pub(super) fn branch_on_guard(
@@ -128,6 +159,7 @@ impl<'a> Generator<'a> {
 
     fn bind_enum_match_pattern_for_variant(
         &mut self,
+        arm: &ir::MatchArm,
         pattern: &ir::Pattern,
         scrutinee: &Value,
         layout: &EnumLayoutType,
@@ -135,9 +167,11 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<()> {
         let variant = &layout.variants[variant_idx];
+        let has_guard = arm.guard.is_some();
         match &pattern.kind {
             ir::PatternKind::Var(binding) => {
-                self.bind_pattern_value(binding, scrutinee.clone(), fctx);
+                let node = binding_node(&arm.pattern, binding, pattern.node);
+                self.bind_pattern_value(node, binding, scrutinee.clone(), has_guard, fctx);
             }
             ir::PatternKind::Variant { args, .. } => {
                 if let (Some(payload_ty), Some(binding_pat)) = (&variant.payload, args.first()) {
@@ -150,7 +184,8 @@ impl<'a> Generator<'a> {
                                 None,
                                 fctx,
                             );
-                            self.bind_pattern_value(name, payload, fctx);
+                            let node = binding_node(&arm.pattern, name, binding_pat.node);
+                            self.bind_pattern_value(node, name, payload, has_guard, fctx);
                         }
                         ir::PatternKind::Wildcard => {}
                         _ => {
@@ -604,6 +639,11 @@ impl<'a> Generator<'a> {
                 repr: None,
             });
         }
+        let value = if self.type_has_shared(&field_layout.ty) {
+            self.store_temporary(value, fctx)
+        } else {
+            value
+        };
         let part = self.extract_part(&value, index, &field_layout.ty, Some(node), fctx);
         if field == "cap" && generator_memory::is_vec_type(&value.ty) {
             // The high bits count the elements removed from the front.
@@ -880,6 +920,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let result = self.gen_expr(inner_expr, fctx)?;
+        let result = self.store_temporary(result, fctx);
         let LType::Enum(result_layout) = result.ty.clone() else {
             self.diagnostics.push(Diagnostic::error(
                 "E5021",
@@ -1538,6 +1579,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn gen_if(
         &mut self,
+        node: ir::NodeId,
         cond_expr: &ir::Expr,
         then_block: &ir::Block,
         else_block: &ir::Block,
@@ -1561,6 +1603,7 @@ impl<'a> Generator<'a> {
 
         let mut result_ty: Option<LType> = None;
         let mut result_slot: Option<String> = None;
+        let mut branches = self.open_branches(node, fctx);
 
         let cond_repr = cond.repr.unwrap_or_else(|| "0".to_string());
         fctx.lines.push(format!(
@@ -1577,7 +1620,8 @@ impl<'a> Generator<'a> {
         fctx.current_label = then_label.clone();
         self.open_region(fctx);
         let then_value = self.gen_block_with_expected_tail(then_block, expected_ty, fctx);
-        let then_value = self.close_region(then_value, fctx);
+        let then_value = then_value.map(|value| self.branch_value(value, &mut branches, fctx));
+        self.close_region(None, fctx);
         let then_terminated = fctx.terminated;
         if !then_terminated {
             if let Some(value) = then_value {
@@ -1620,7 +1664,8 @@ impl<'a> Generator<'a> {
         fctx.current_label = else_label.clone();
         self.open_region(fctx);
         let else_value = self.gen_block_with_expected_tail(else_block, expected_ty, fctx);
-        let else_value = self.close_region(else_value, fctx);
+        let else_value = else_value.map(|value| self.branch_value(value, &mut branches, fctx));
+        self.close_region(None, fctx);
         let else_terminated = fctx.terminated;
         if !else_terminated {
             if let Some(value) = else_value {
@@ -1686,7 +1731,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(self.close_branches(value, branches, fctx))
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -1709,37 +1754,64 @@ impl<'a> Generator<'a> {
                 self.share_value(value, fctx)
             });
         }
-        Some(if hazard && generator_memory::is_place_expr(expr) {
+        let is_borrowed = generator_memory::is_place_expr(expr)
+            || (self.type_is_counted_data(&value.ty) && self.owners_of(&value, fctx).is_some());
+        let value = if hazard && is_borrowed {
             self.share_value(value, fctx)
         } else {
             value
-        })
+        };
+        Some(self.store_temporary(value, fctx))
     }
 
     pub(super) fn gen_match(
         &mut self,
+        node: ir::NodeId,
         scrutinee_expr: &ir::Expr,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let scrutinee = self.gen_scrutinee(scrutinee_expr, fctx)?;
+        let mut branches = self.open_branches(node, fctx);
+        let value = self.gen_match_arms(
+            scrutinee,
+            scrutinee_expr.span,
+            arms,
+            expected_ty,
+            &mut branches,
+            fctx,
+        )?;
+        Some(self.close_branches(value, branches, fctx))
+    }
+
+    fn gen_match_arms(
+        &mut self,
+        scrutinee: Value,
+        span: crate::span::Span,
+        arms: &[ir::MatchArm],
+        expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
         if self.match_needs_general_lowering(&scrutinee.ty, arms) {
-            return self.gen_match_general(scrutinee, arms, expected_ty, scrutinee_expr.span, fctx);
+            return self.gen_match_general(scrutinee, arms, expected_ty, span, branches, fctx);
         }
 
         match scrutinee.ty.clone() {
-            LType::Bool => self.gen_match_bool(scrutinee, arms, expected_ty, fctx),
-            LType::Enum(layout) => self.gen_match_enum(scrutinee, &layout, arms, expected_ty, fctx),
+            LType::Bool => self.gen_match_bool(scrutinee, arms, expected_ty, branches, fctx),
+            LType::Enum(layout) => {
+                self.gen_match_enum(scrutinee, &layout, arms, expected_ty, branches, fctx)
+            }
             LType::Struct(layout) if base_type_name(&layout.repr) == TUPLE_INTERNAL_NAME => {
-                self.gen_match_tuple(scrutinee, &layout, arms, expected_ty, fctx)
+                self.gen_match_tuple(scrutinee, &layout, arms, expected_ty, branches, fctx)
             }
             _ => {
                 self.diagnostics.push(Diagnostic::error(
                     "E5016",
                     "match codegen currently supports Bool, tuple, and Enum-like ADTs",
                     self.file,
-                    scrutinee_expr.span,
+                    span,
                 ));
                 None
             }
@@ -1751,10 +1823,11 @@ impl<'a> Generator<'a> {
         scrutinee: Value,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if arms.iter().any(|arm| arm.guard.is_some()) {
-            return self.gen_match_bool_with_guards(scrutinee, arms, expected_ty, fctx);
+            return self.gen_match_bool_with_guards(scrutinee, arms, expected_ty, branches, fctx);
         }
 
         let Some((true_arm, true_pattern)) = arms.iter().find_map(|arm| {
@@ -1814,6 +1887,7 @@ impl<'a> Generator<'a> {
                     expected_ty,
                     &mut result_slot,
                     &mut result_ty,
+                    branches,
                     fctx,
                 );
             }
@@ -1839,6 +1913,7 @@ impl<'a> Generator<'a> {
                     expected_ty,
                     &mut result_slot,
                     &mut result_ty,
+                    branches,
                     fctx,
                 );
             }
@@ -1874,7 +1949,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -1888,6 +1963,7 @@ impl<'a> Generator<'a> {
         scrutinee: Value,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let true_candidates = arms
@@ -1975,6 +2051,7 @@ impl<'a> Generator<'a> {
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
+                self.own_guarded_names(fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -1988,6 +2065,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -2024,6 +2102,7 @@ impl<'a> Generator<'a> {
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
+                self.own_guarded_names(fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2037,6 +2116,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -2076,7 +2156,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -2091,10 +2171,11 @@ impl<'a> Generator<'a> {
         layout: &EnumLayoutType,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if arms.iter().any(|arm| arm.guard.is_some()) {
-            return self.gen_match_enum_with_guards(scrutinee, layout, arms, expected_ty, fctx);
+            return self.gen_match_enum_with_guards(scrutinee, layout, arms, expected_ty, branches, fctx);
         }
 
         let mut selected_arms = Vec::new();
@@ -2161,6 +2242,7 @@ impl<'a> Generator<'a> {
 
             self.open_region(fctx);
             self.bind_enum_match_pattern_for_variant(
+                arm,
                 selected_pattern,
                 &scrutinee,
                 layout,
@@ -2179,6 +2261,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -2221,7 +2304,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -2236,6 +2319,7 @@ impl<'a> Generator<'a> {
         layout: &EnumLayoutType,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let mut variant_candidates = Vec::with_capacity(layout.variants.len());
@@ -2328,6 +2412,7 @@ impl<'a> Generator<'a> {
 
                 self.open_region(fctx);
                 self.bind_enum_match_pattern_for_variant(
+                    arm,
                     selected_pattern,
                     &scrutinee,
                     layout,
@@ -2344,6 +2429,7 @@ impl<'a> Generator<'a> {
                     self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                     fctx.lines.push(format!("{}:", body_label));
                     fctx.current_label = body_label;
+                    self.own_guarded_names(fctx);
                 }
 
                 let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2357,6 +2443,7 @@ impl<'a> Generator<'a> {
                             expected_ty,
                             &mut result_slot,
                             &mut result_ty,
+                            branches,
                             fctx,
                         );
                     }
@@ -2397,7 +2484,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -2412,6 +2499,7 @@ impl<'a> Generator<'a> {
         layout: &StructLayoutType,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if base_type_name(&layout.repr) != TUPLE_INTERNAL_NAME {
@@ -2424,7 +2512,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         if arms.iter().any(|arm| arm.guard.is_some()) {
-            return self.gen_match_tuple_with_guards(scrutinee, layout, arms, expected_ty, fctx);
+            return self.gen_match_tuple_with_guards(scrutinee, layout, arms, expected_ty, branches, fctx);
         }
         if arms.is_empty() {
             self.diagnostics.push(Diagnostic::error(
@@ -2471,7 +2559,7 @@ impl<'a> Generator<'a> {
             fctx.terminated = false;
             fctx.lines.push(format!("{}:", arm_labels[idx]));
             self.open_region(fctx);
-            self.bind_tuple_match_pattern(&arm.pattern, &scrutinee, fctx)?;
+            self.bind_tuple_match_pattern(arm, &arm.pattern, &scrutinee, fctx)?;
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
             let arm_terminated = fctx.terminated;
@@ -2483,6 +2571,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -2523,7 +2612,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -2538,6 +2627,7 @@ impl<'a> Generator<'a> {
         layout: &StructLayoutType,
         arms: &[ir::MatchArm],
         expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if base_type_name(&layout.repr) != TUPLE_INTERNAL_NAME {
@@ -2598,13 +2688,14 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", arm_labels[idx]));
             fctx.current_label = arm_labels[idx].clone();
             self.open_region(fctx);
-            self.bind_tuple_match_pattern(&arm.pattern, &scrutinee, fctx)?;
+            self.bind_tuple_match_pattern(arm, &arm.pattern, &scrutinee, fctx)?;
 
             if let Some(guard) = arm.guard.as_ref() {
                 let body_label = self.new_label(&format!("match_tuple_body_{idx}"));
                 self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
                 fctx.lines.push(format!("{}:", body_label));
                 fctx.current_label = body_label;
+                self.own_guarded_names(fctx);
             }
 
             let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
@@ -2618,6 +2709,7 @@ impl<'a> Generator<'a> {
                         expected_ty,
                         &mut result_slot,
                         &mut result_ty,
+                        branches,
                         fctx,
                     );
                 }
@@ -2657,7 +2749,7 @@ impl<'a> Generator<'a> {
                 ty: result_ty,
                 repr: Some(reg),
             };
-            Some(self.temp_value(value, fctx))
+            Some(value)
         } else {
             Some(Value {
                 ty: LType::Unit,
@@ -2851,6 +2943,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn bind_tuple_match_pattern(
         &mut self,
+        arm: &ir::MatchArm,
         pattern: &ir::Pattern,
         value: &Value,
         fctx: &mut FnCtx,
@@ -2871,15 +2964,16 @@ impl<'a> Generator<'a> {
                     self.file,
                     pattern.span,
                 ));
-                self.bind_tuple_match_pattern(inner, value, fctx)
+                self.bind_tuple_match_pattern(arm, inner, value, fctx)
             }
             ir::PatternKind::Var(binding) => {
-                self.bind_pattern_value(binding, value.clone(), fctx);
+                let node = binding_node(&arm.pattern, binding, pattern.node);
+                self.bind_pattern_value(node, binding, value.clone(), arm.guard.is_some(), fctx);
                 Some(())
             }
             ir::PatternKind::Or { patterns } => {
                 if let Some(first) = patterns.first() {
-                    self.bind_tuple_match_pattern(first, value, fctx)
+                    self.bind_tuple_match_pattern(arm, first, value, fctx)
                 } else {
                     Some(())
                 }
@@ -2923,7 +3017,7 @@ impl<'a> Generator<'a> {
                         &tuple_layout.fields[idx].ty,
                         fctx,
                     );
-                    self.bind_tuple_match_pattern(arg, &field_value, fctx)?;
+                    self.bind_tuple_match_pattern(arm, arg, &field_value, fctx)?;
                 }
                 Some(())
             }
@@ -3815,4 +3909,32 @@ impl<'a> Generator<'a> {
         self.label_counter += 1;
         format!("{}_{}", prefix, n)
     }
+}
+
+/// The node of `name` in its first place in `pattern`. The ownership pass knows
+/// a name in an or-pattern by it.
+pub(super) fn binding_node(pattern: &ir::Pattern, name: &str, node: ir::NodeId) -> ir::NodeId {
+    fn find(pattern: &ir::Pattern, wanted: &str) -> Option<ir::NodeId> {
+        match &pattern.kind {
+            ir::PatternKind::Var(name) => (name == wanted).then_some(pattern.node),
+            ir::PatternKind::Binding {
+                name,
+                pattern: inner,
+            } => {
+                if name == wanted {
+                    return Some(pattern.node);
+                }
+                find(inner, wanted)
+            }
+            ir::PatternKind::Or { patterns } | ir::PatternKind::Variant { args: patterns, .. } => {
+                patterns.iter().find_map(|pattern| find(pattern, wanted))
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                let mut patterns = fields.iter().map(|field| &field.pattern);
+                patterns.find_map(|pattern| find(pattern, wanted))
+            }
+            _ => None,
+        }
+    }
+    find(pattern, name).unwrap_or(node)
 }

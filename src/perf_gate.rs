@@ -296,7 +296,8 @@ pub fn benchmark_dataset(dataset_root: &Path, iterations: usize) -> anyhow::Resu
                 anyhow::bail!("benchmark typecheck failure in {}", path.display());
             }
             let mut lowered = lower_runtime_asserts(&ir);
-            lowered.ownership.calls = ownership::call_modes(&ir, &typecheck_out, &BTreeSet::new());
+            (lowered.ownership.calls, lowered.ownership.borrows) =
+                ownership::call_plan(&ir, &typecheck_out, &BTreeSet::new());
             let _ = emit_llvm_with_resolution_and_options(
                 &lowered,
                 Some(&resolution),

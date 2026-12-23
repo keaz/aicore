@@ -46,6 +46,7 @@
 //! and releasing a zeroed value does nothing, so dropping a suspended frame
 //! can release all of them.
 
+use super::generator_borrow::Alias;
 use super::*;
 use crate::last_use::LastUse;
 use crate::ownership::{category_of_name, MovedParts, ValueCategory};
@@ -103,9 +104,9 @@ pub(super) struct TempSlot {
 /// keeps the value.
 #[derive(Debug, Clone)]
 pub(super) struct ValuePlace {
-    root: Local,
+    pub(super) root: Local,
     /// LLVM field indices from the root to the value.
-    path: Vec<usize>,
+    pub(super) path: Vec<usize>,
     /// The parts of the value that move, for a unique value; the empty path is
     /// the whole value.
     moved: MovedParts,
@@ -128,9 +129,51 @@ impl MemCtx {
         };
         self.places.insert(repr.to_string(), place);
     }
+
+    /// Whether whoever keeps `value` takes it out of its place, which the
+    /// function owns, or copies it.
+    pub(super) fn set_last_use(&mut self, value: &Value, takes: bool) {
+        let place = value.repr.as_ref().and_then(|r| self.places.get_mut(r));
+        if let Some(place) = place {
+            place.last_use = takes.then_some(LastUse {
+                after_operands: false,
+                of_for_loop: false,
+            });
+            place.can_transfer = takes && drop_flag_index(&value.ty).is_none();
+        }
+    }
+
+    pub(super) fn add_alias(&mut self, slot: &str, alias: Alias) {
+        if alias.belong_to_caller(self) {
+            self.borrowed_slots.insert(slot.to_string());
+        }
+        self.aliases.insert(slot.to_string(), alias);
+    }
+
+    /// Whether `ptr` is the slot of a parameter that belongs to the caller, or
+    /// of a name that stands for a part of one.
+    pub(super) fn is_borrowed_slot(&self, ptr: &str) -> bool {
+        self.borrowed_slots.contains(ptr)
+    }
+
+    /// Whether the value at `ptr` is alive during the whole call.
+    pub(super) fn belongs_to_caller(&self, ptr: &str) -> bool {
+        ptr == BY_REF_RECEIVER || self.borrowed_slots.contains(ptr)
+    }
 }
 
 impl ValuePlace {
+    /// The whole value of the owner `root`.
+    pub(super) fn of_owner(root: Local) -> Self {
+        ValuePlace {
+            root,
+            path: Vec::new(),
+            moved: MovedParts::new(),
+            last_use: None,
+            can_transfer: false,
+        }
+    }
+
     /// Whether a change of one place can change the other. A binding that
     /// stands for a part of a matched value can be anywhere.
     fn overlaps(&self, other: &ValuePlace) -> bool {
@@ -148,7 +191,7 @@ pub(super) struct MemCtx {
     /// a local now needs a reference of its own.
     pub(super) operand_hazard: bool,
     /// The places of values, by register.
-    places: BTreeMap<String, ValuePlace>,
+    pub(super) places: BTreeMap<String, ValuePlace>,
     /// Pointers to the locals whose whole value certainly moved away here, so
     /// that no code is needed to release them.
     pub(super) empty_slots: BTreeSet<String>,
@@ -160,6 +203,16 @@ pub(super) struct MemCtx {
     borrowed_slots: BTreeSet<String>,
     /// The registers of string literals, which nobody counts.
     pub(super) literals: BTreeSet<String>,
+    /// The names that borrow, by slot.
+    pub(super) aliases: BTreeMap<String, Alias>,
+    /// The owners of the values that stayed with them, by register, for values
+    /// without a place of their own.
+    pub(super) borrowed: BTreeMap<String, Vec<ValuePlace>>,
+    /// The names of the current pattern that own their value once the guard
+    /// holds. Until then they borrow it.
+    pub(super) guarded_names: Vec<(ir::NodeId, String, Local)>,
+    /// The slots of the iterators that go through a `Vec` in its place.
+    pub(super) vec_views: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1478,7 +1531,10 @@ impl<'a> Generator<'a> {
         let Some(repr) = value.repr.clone() else {
             return value;
         };
-        if fctx.terminated || !self.type_has_shared(&value.ty) {
+        if fctx.terminated
+            || !self.type_has_shared(&value.ty)
+            || fctx.mem.literals.contains(&repr)
+        {
             return value;
         }
         if let Some(position) = innermost_temp(fctx, &value) {
@@ -1697,8 +1753,10 @@ impl<'a> Generator<'a> {
 
     /// Whether the function may leave the slot of `local` empty. A binding that
     /// stands for a part of a matched value has no slot of its own.
-    fn owns_slot(local: &Local, fctx: &FnCtx) -> bool {
+    pub(super) fn owns_slot(local: &Local, fctx: &FnCtx) -> bool {
+        let alias = fctx.mem.aliases.get(&local.ptr);
         local.ptr == BY_REF_RECEIVER
+            || alias.is_some_and(|alias| alias.can_take)
             || fctx.drop_scopes.iter().any(|scope| {
                 scope
                     .locals
@@ -1770,6 +1828,10 @@ impl<'a> Generator<'a> {
                 part.moved.extend(self.moved_parts(node, &part.root, fctx));
             }
             fctx.mem.places.insert(repr.clone(), part);
+        }
+        let borrowed = value.repr.as_ref().and_then(|r| fctx.mem.borrowed.get(r));
+        if let Some(owners) = borrowed.cloned() {
+            fctx.mem.borrowed.insert(repr.clone(), owners);
         }
         Value {
             ty: ty.clone(),
@@ -2237,9 +2299,9 @@ impl<'a> Generator<'a> {
         for (index, (value, _)) in values.iter().enumerate() {
             let is_receiver = index == 0 && receiver.is_some();
             if is_receiver || (!is_borrowed(index) && self.leaves_place(value, fctx)) {
-                let place = known_place(value, fctx);
-                receiver_is_known &= !is_receiver || place.is_some();
-                unstable.extend(place.cloned());
+                let places = self.owners_of(value, fctx);
+                receiver_is_known &= !is_receiver || places.is_some();
+                unstable.extend(places.unwrap_or_default());
             }
         }
         let mut operands = Vec::with_capacity(values.len());
@@ -2248,8 +2310,11 @@ impl<'a> Generator<'a> {
                 operands.push(format!("{}* {receiver}", llvm_slot_type(&param)));
             } else if is_borrowed(index) {
                 let is_stable = receiver_is_known
-                    && known_place(&value, fctx)
-                        .is_some_and(|place| !unstable.iter().any(|other| place.overlaps(other)));
+                    && self.owners_of(&value, fctx).is_some_and(|places| {
+                        let changes =
+                            |place: &ValuePlace| unstable.iter().any(|other| place.overlaps(other));
+                        !places.iter().any(changes)
+                    });
                 let value = self.borrowed_argument(value, is_stable, fctx);
                 operands.push(slot_operand(&value, &param));
             } else {
@@ -2489,7 +2554,12 @@ impl<'a> Generator<'a> {
         let ir::ExprKind::Var(item_name) = &item.kind else {
             return;
         };
-        if let Some(local) = find_local(&fctx.vars, item_name).filter(|local| !local.indirect) {
+        let item = find_local(&fctx.vars, item_name);
+        if item.as_ref().is_some_and(|item| fctx.mem.aliases.contains_key(&item.ptr)) {
+            // The items stay where they are.
+            return;
+        }
+        if let Some(local) = item.filter(|local| !local.indirect) {
             self.release_place(&local.ptr, &local.ty, fctx);
         }
         let step_name = item_name.replace("aic_for_item_", "aic_for_step_");
@@ -2720,7 +2790,7 @@ fn known_place<'f>(value: &Value, fctx: &'f FnCtx) -> Option<&'f ValuePlace> {
 }
 
 /// Position of `value` among the temporaries of the innermost scope.
-fn innermost_temp(fctx: &FnCtx, value: &Value) -> Option<usize> {
+pub(super) fn innermost_temp(fctx: &FnCtx, value: &Value) -> Option<usize> {
     let repr = value.repr.as_ref()?;
     fctx.drop_scopes
         .last()?

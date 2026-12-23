@@ -1,6 +1,6 @@
 //! The calling convention of generated code (ADR 0002, rules 7 to 11).
 //!
-//! [`call_modes`] tells which parameters each function owns. The caller hands
+//! [`call_plan`] tells which parameters each function owns. The caller hands
 //! those over, and the function releases them. All other parameters stay with
 //! the caller, which keeps them alive during the call.
 //!
@@ -11,10 +11,8 @@
 //!   only some instances bind to a unique type.
 //! - `async` functions and `drop` methods own all parameters: the frame of the
 //!   future, and the release code, hand them over.
-//! - A binding of the generated code owns its value even where the analysis lets
-//!   it borrow. So more values go away with a frame in a guaranteed tail call.
-//! - A `for` loop over a `Vec` takes the `Vec`: it moves the elements out when
-//!   nobody else owns them.
+//! - In a guaranteed tail call, only a parameter that belongs to the caller
+//!   certainly outlives the frame.
 //!
 //! Only functions that the program can call are analyzed.
 //!
@@ -33,15 +31,15 @@ use super::*;
 pub type CallModes = BTreeMap<ir::SymbolId, Vec<ParamMode>>;
 
 /// Finds the modes of the functions in `program`, which must have passed
-/// [`check`]. The functions in `exported` can be called from C, so they own
-/// their parameters.
-pub fn call_modes(
+/// [`check`], and the places where they borrow. The functions in `exported` can
+/// be called from C, so they own their parameters.
+pub fn call_plan(
     program: &ir::Program,
     checked: &TypecheckOutput,
     exported: &BTreeSet<ir::SymbolId>,
-) -> CallModes {
+) -> (CallModes, Borrows) {
     let analysis = Analysis::new(program, checked, "", None, None);
-    DataAnalysis::new(&analysis, program, checked, Some(exported)).call_modes()
+    DataAnalysis::new(&analysis, program, checked, Some(exported)).call_plan()
 }
 
 /// The functions that the program can call, as far as names tell. A function

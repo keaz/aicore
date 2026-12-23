@@ -2866,8 +2866,49 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let payload = self.payload_or_empty(payload, has_value, fctx);
+        let payload = self.emit_retain(&payload, fctx);
+        self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx)
+    }
+
+    /// Like `wrap_borrowed_option`, but the payload stays with the container.
+    pub(super) fn wrap_uncounted_option(
+        &mut self,
+        option_ty: &LType,
+        payload: Value,
+        has_value: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let (_, _, some_index, none_index) = self.option_layout_parts(option_ty, span)?;
+        let payload = self.payload_or_empty(payload, has_value, fctx);
+        let option_llvm = llvm_type(option_ty);
+        let [tag, tagged] = [(); 2].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {tag} = select i1 {has_value}, i32 {some_index}, i32 {none_index}"),
+            format!("  {tagged} = insertvalue {option_llvm} zeroinitializer, i32 {tag}, 0"),
+        ]);
+        let mut repr = tagged;
+        if payload.ty != LType::Unit {
+            let option = self.new_temp();
+            fctx.lines.push(format!(
+                "  {option} = insertvalue {option_llvm} {repr}, {} {}, {}",
+                llvm_type(&payload.ty),
+                coerce_repr(&payload, &payload.ty),
+                some_index + 1
+            ));
+            repr = option;
+        }
+        Some(Value {
+            ty: option_ty.clone(),
+            repr: Some(repr),
+        })
+    }
+
+    /// `payload` when `has_value` holds, and an empty value otherwise.
+    fn payload_or_empty(&mut self, payload: Value, has_value: &str, fctx: &mut FnCtx) -> Value {
         if payload.ty == LType::Unit {
-            return self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx);
+            return payload;
         }
         let zero = Value {
             ty: payload.ty.clone(),
@@ -2880,12 +2921,10 @@ impl<'a> Generator<'a> {
             coerce_repr(&payload, &zero.ty),
             coerce_repr(&zero, &zero.ty)
         ));
-        let payload = Value {
+        Value {
             ty: zero.ty,
             repr: Some(chosen),
-        };
-        let payload = self.emit_retain(&payload, fctx);
-        self.wrap_option_with_condition(option_ty, payload, has_value, span, fctx)
+        }
     }
 
     pub(super) fn option_layout_parts(

@@ -40,7 +40,7 @@ mod data;
 mod intrinsics;
 mod report;
 
-pub use calls::{call_modes, CallModes};
+pub use calls::{call_plan, CallModes};
 pub use data::{analyze_data, DataOwnership, Keeper, KeptValue, Share, ShareReason};
 pub use intrinsics::known_summary;
 pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
@@ -95,8 +95,8 @@ const TUPLE_PATTERN: &str = "Tuple";
 
 /// The calls a `for` loop turns into: one before the loop, and one for each
 /// round.
-const FOR_ITERATOR: &str = "aic_for_into_iter";
-const FOR_NEXT: &str = "aic_for_next_iter";
+pub(crate) const FOR_ITERATOR: &str = "aic_for_into_iter";
+pub(crate) const FOR_NEXT: &str = "aic_for_next_iter";
 
 /// Loop bodies are analyzed until the state at the loop head stops changing.
 /// Each round can only add moves, so a few rounds are enough; the limit only
@@ -123,8 +123,52 @@ pub struct Ownership {
     /// The same for data; empty until [`analyze_data`] runs.
     pub data: DataOwnership,
     /// The modes that generated code uses; empty until the caller of the code
-    /// generator adds the result of [`call_modes`].
+    /// generator adds the result of [`call_plan`].
     pub calls: CallModes,
+    /// Where generated code borrows, from [`call_plan`] too.
+    pub borrows: Borrows,
+}
+
+/// Where generated code can use a value of a data type at the place of its
+/// owner. Whatever is missing here owns its value, which is always right.
+/// `last_use.rs` checks each entry against the program that the code generator
+/// gets, and the code generator checks that the owner lives long enough.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Borrows {
+    /// `let` bindings that stand for the place of their value.
+    pub lets: BTreeSet<ir::SymbolId>,
+    /// The same for the names in patterns. For a name in several alternatives
+    /// of an or-pattern, this is the first one.
+    pub patterns: BTreeSet<ir::NodeId>,
+    /// `if` and `match` expressions whose value stays where it is on every
+    /// path.
+    pub branches: BTreeSet<ir::NodeId>,
+    /// Calls whose result is an element in the place where the `Vec` keeps it.
+    /// The `Vec` is the first argument, or the receiver.
+    pub elements: BTreeMap<ir::NodeId, ElementRead>,
+    /// Closures that borrow what they capture.
+    pub closures: BTreeSet<ir::NodeId>,
+    /// The hidden iterators of the `for` loops over a `Vec`.
+    pub loops: BTreeMap<ir::SymbolId, LoopMode>,
+}
+
+/// The functions of `std.vec` that read an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementRead {
+    Get,
+    First,
+    Last,
+}
+
+/// How a `for` loop goes through a `Vec` of data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopMode {
+    /// The `Vec` belongs to someone else, and the loop reads its elements.
+    Borrow,
+    /// The loop owns the `Vec` and reads its elements.
+    Own,
+    /// The loop owns the `Vec` and moves its elements out.
+    HandOver,
 }
 
 /// What a call does with one argument.
@@ -239,6 +283,7 @@ pub fn check(
         moves,
         data: DataOwnership::default(),
         calls: CallModes::new(),
+        borrows: Borrows::default(),
     };
     diagnostics
 }

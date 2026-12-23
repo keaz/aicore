@@ -16,17 +16,28 @@
 //! A backward walk over the tree then tracks which places are still read
 //! later. The pass runs on the program the code generator gets, after contracts
 //! became assertions: these read parameters and results too.
+//!
+//! A binding can stand for a value that something else owns
+//! (`ir::Ownership::borrows`, ADR 0002, rule 5). Each use of such a binding is
+//! a use of the place it stands for too, so nobody takes the value while the
+//! binding is in use, and the last use of the binding can take it when nothing
+//! else reads the place. If the place still changes while the binding is in
+//! use, the binding has to own its value after all.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{BinOp, DISCARD_BINDING};
 use crate::ir;
+use crate::ownership::{Borrows, LoopMode, FOR_ITERATOR, FOR_NEXT};
 
 /// The name of tuples in patterns.
 const TUPLE_PATTERN: &str = "Tuple";
 
 /// The start of the names of the locals that the parser adds for a `for` loop.
 const FOR_LOOP_PREFIX: &str = "aic_for_";
+
+/// The step from a `Vec` to an element.
+const ELEMENT: &str = "[]";
 
 /// How the last use of a value may take it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +57,10 @@ pub struct LastUses {
     roots: BTreeSet<ir::NodeId>,
     /// Closures with the variables they capture as their last use.
     captures: BTreeSet<(ir::NodeId, String)>,
+    /// The names in patterns that own their value and take it out of the
+    /// matched one.
+    bindings: BTreeSet<ir::NodeId>,
+    borrows: Borrows,
 }
 
 impl LastUses {
@@ -63,7 +78,7 @@ impl LastUses {
             .collect();
         let mut marks = Marks::default();
         for func in functions() {
-            analyze_function(func, &mutable_methods, &mut marks);
+            analyze_function(func, &mutable_methods, &program.ownership.borrows, &mut marks);
         }
         marks.into_last_uses()
     }
@@ -77,6 +92,16 @@ impl LastUses {
     /// Whether a field path that starts at the variable `node` is a last use.
     pub fn starts_at(&self, node: ir::NodeId) -> bool {
         self.roots.contains(&node)
+    }
+
+    /// Whether the name `node` in a pattern takes its part of the matched value.
+    pub fn takes_part(&self, node: ir::NodeId) -> bool {
+        self.bindings.contains(&node)
+    }
+
+    /// Where the code generator can borrow.
+    pub fn borrows(&self) -> &Borrows {
+        &self.borrows
     }
 
     /// Whether the closure `node` is the last to use the variable it captures.
@@ -99,6 +124,82 @@ struct Place {
     path: Path,
 }
 
+impl Place {
+    fn whole(var: VarId) -> Self {
+        let path = Path::new();
+        Place { var, path }
+    }
+
+    fn join(&self, path: &[String]) -> Self {
+        let mut joined = self.clone();
+        joined.path.extend(path.iter().cloned());
+        joined
+    }
+
+    fn child(&self, step: impl Into<String>) -> Self {
+        self.join(&[step.into()])
+    }
+}
+
+/// What the uses of a local use besides it.
+#[derive(Debug, Clone, Default)]
+struct Var {
+    /// The places it stands for. Without any, it has a value of its own.
+    origins: Vec<Place>,
+    /// What the closures in its value borrow.
+    captures: Vec<Place>,
+    /// The entries of [`Borrows`] that let it borrow.
+    lenders: Vec<Lender>,
+    /// The node of a name in a pattern that owns its value.
+    binding: Option<ir::NodeId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lender {
+    Let(ir::SymbolId),
+    Pattern(ir::NodeId),
+    Loop(ir::SymbolId),
+    Closure(ir::NodeId),
+}
+
+/// `place` and all places that a use of it uses, see [`Var`].
+fn reached(place: &Place, vars: &[Var]) -> Vec<Place> {
+    let mut found = vec![place.clone()];
+    let mut next = 0;
+    while let Some(place) = found.get(next).cloned() {
+        let var = &vars[place.var];
+        found.extend(var.origins.iter().map(|origin| origin.join(&place.path)));
+        found.extend(var.captures.iter().cloned());
+        next += 1;
+    }
+    found
+}
+
+/// What the value of an expression refers to. Without any place, the
+/// expression has a value of its own.
+#[derive(Debug, Clone, Default)]
+struct Value {
+    places: Vec<Place>,
+    captures: Vec<Place>,
+    closures: Vec<ir::NodeId>,
+}
+
+impl Value {
+    fn at(place: Place) -> Self {
+        Value {
+            places: vec![place],
+            ..Value::default()
+        }
+    }
+
+    fn part(mut self, step: &str) -> Self {
+        for place in &mut self.places {
+            place.path.push(step.to_string());
+        }
+        self
+    }
+}
+
 /// What a use tells the code generator when it turns out to be the last one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Mark {
@@ -109,16 +210,21 @@ enum Mark {
         of_for_loop: bool,
     },
     Capture(ir::NodeId, String),
+    /// The name in a pattern that gets the value.
+    Binding(ir::NodeId),
 }
 
 #[derive(Debug)]
 enum Step {
     /// Reads a place. `None` for a use that can never take the value.
     Use(Place, Option<Mark>),
-    /// Overwrites a place, or declares a local: a loop body declares its locals
-    /// again in each round. The rest of the local stays in use: assigning to a
+    /// Declares a local. A loop body declares its locals again in each round.
+    Declare(VarId),
+    /// Overwrites a place. The rest of the local stays in use: assigning to a
     /// field checks the invariant of the whole struct.
     Assign(Place),
+    /// Changes the value in a place.
+    Change(Place),
     /// Runs one of the branches.
     Choice(Vec<Vec<Step>>),
     /// Repeats until a `Break`.
@@ -181,21 +287,45 @@ fn join(live: &mut Live, other: &Live) {
 /// Every mark with whether all its uses so far were last uses. A node can occur
 /// more than once: contracts are copied to each `return`.
 #[derive(Default)]
-struct Marks(BTreeMap<Mark, bool>);
+struct Marks {
+    marks: BTreeMap<Mark, bool>,
+    borrows: Borrows,
+    /// Those that lost the value they borrow.
+    lost: BTreeSet<Lender>,
+}
 
 impl Marks {
     fn record(&mut self, mark: &Mark, is_last: bool) {
-        match self.0.get_mut(mark) {
+        match self.marks.get_mut(mark) {
             Some(known) => *known &= is_last,
             None => {
-                self.0.insert(mark.clone(), is_last);
+                self.marks.insert(mark.clone(), is_last);
             }
         }
     }
 
     fn into_last_uses(self) -> LastUses {
-        let mut result = LastUses::default();
-        for (mark, is_last) in self.0 {
+        let mut result = LastUses {
+            borrows: self.borrows,
+            ..LastUses::default()
+        };
+        for lender in self.lost {
+            match lender {
+                Lender::Let(symbol) => {
+                    result.borrows.lets.remove(&symbol);
+                }
+                Lender::Pattern(node) => {
+                    result.borrows.patterns.remove(&node);
+                }
+                Lender::Loop(symbol) => {
+                    result.borrows.loops.remove(&symbol);
+                }
+                Lender::Closure(node) => {
+                    result.borrows.closures.remove(&node);
+                }
+            }
+        }
+        for (mark, is_last) in self.marks {
             if !is_last {
                 continue;
             }
@@ -218,18 +348,29 @@ impl Marks {
                 Mark::Capture(node, name) => {
                     result.captures.insert((node, name));
                 }
+                Mark::Binding(node) => {
+                    result.bindings.insert(node);
+                }
             }
         }
         result
     }
 }
 
-fn analyze_function(func: &ir::Function, mutable_methods: &BTreeSet<String>, marks: &mut Marks) {
+fn analyze_function(
+    func: &ir::Function,
+    mutable_methods: &BTreeSet<String>,
+    borrows: &Borrows,
+    marks: &mut Marks,
+) {
     let mut lowering = Lowering {
         mutable_methods,
+        borrows,
+        found: std::mem::take(&mut marks.borrows),
         scopes: vec![BTreeMap::new()],
-        next_var: 0,
+        vars: Vec::new(),
         for_loop_vars: BTreeSet::new(),
+        vec_loops: BTreeSet::new(),
         loops: Vec::new(),
         next_loop: 0,
         closures: Vec::new(),
@@ -237,7 +378,7 @@ fn analyze_function(func: &ir::Function, mutable_methods: &BTreeSet<String>, mar
     };
     let mut at_exit = Live::new();
     for param in &func.params {
-        let var = lowering.declare(&param.name);
+        let var = lowering.declare(&param.name, Var::default());
         if param.mutable_receiver {
             // The caller reads its value after the call.
             at_exit.insert(var, LiveParts::whole());
@@ -245,20 +386,26 @@ fn analyze_function(func: &ir::Function, mutable_methods: &BTreeSet<String>, mar
     }
     let mut steps = Vec::new();
     lowering.block(&func.body, &mut steps);
-    let closures = lowering.closures;
-    walk(&steps, at_exit, marks);
-    for steps in closures {
+    marks.borrows = lowering.found;
+    walk(&steps, &lowering.vars, at_exit, marks);
+    for steps in &lowering.closures {
         // A closure works on copies of what it captured.
-        walk(&steps, Live::new(), marks);
+        walk(steps, &lowering.vars, Live::new(), marks);
     }
 }
 
 /// Turns the body of a function into steps.
 struct Lowering<'a> {
     mutable_methods: &'a BTreeSet<String>,
+    borrows: &'a Borrows,
+    /// The entries of `borrows` that hold for this program.
+    found: Borrows,
     scopes: Vec<BTreeMap<String, VarId>>,
-    next_var: VarId,
+    vars: Vec<Var>,
     for_loop_vars: BTreeSet<VarId>,
+    /// The hidden iterators of the loops that read the elements of a `Vec` in
+    /// their place.
+    vec_loops: BTreeSet<VarId>,
     /// The enclosing loops with their labels.
     loops: Vec<(Option<String>, usize)>,
     next_loop: usize,
@@ -270,9 +417,13 @@ struct Lowering<'a> {
 }
 
 impl Lowering<'_> {
-    fn declare(&mut self, name: &str) -> VarId {
-        let var = self.next_var;
-        self.next_var += 1;
+    fn new_var(&mut self, var: Var) -> VarId {
+        self.vars.push(var);
+        self.vars.len() - 1
+    }
+
+    fn declare(&mut self, name: &str, var: Var) -> VarId {
+        let var = self.new_var(var);
         if name.starts_with(FOR_LOOP_PREFIX) {
             self.for_loop_vars.insert(var);
         }
@@ -283,10 +434,9 @@ impl Lowering<'_> {
         var
     }
 
-    fn declare_local(&mut self, name: &str, steps: &mut Vec<Step>) {
-        let var = self.declare(name);
-        let path = Path::new();
-        steps.push(Step::Assign(Place { var, path }));
+    fn declare_local(&mut self, name: &str, var: Var, steps: &mut Vec<Step>) {
+        let var = self.declare(name, var);
+        steps.push(Step::Declare(var));
     }
 
     fn lookup(&mut self, name: &str) -> Option<VarId> {
@@ -321,39 +471,43 @@ impl Lowering<'_> {
         }
     }
 
-    /// The place whose storage the value of `expr` still refers to. Every other
-    /// expression has a value of its own.
-    fn borrowed_place(&mut self, expr: &ir::Expr) -> Option<Place> {
-        if let Some((place, _)) = self.place(expr) {
-            return Some(place);
+    /// What `value` refers to once the locals from `first` on are gone. A value
+    /// that only they own is handed on by whoever ends them.
+    fn outlive(&self, mut value: Value, first: VarId) -> Value {
+        let mut places = Vec::new();
+        while let Some(place) = value.places.pop() {
+            if place.var < first {
+                places.push(place);
+            } else {
+                let origins = self.vars[place.var].origins.iter();
+                value
+                    .places
+                    .extend(origins.map(|origin| origin.join(&place.path)));
+            }
         }
-        match &expr.kind {
-            ir::ExprKind::FieldAccess { base: expr, .. }
-            | ir::ExprKind::Borrow { expr, .. }
-            | ir::ExprKind::Try { expr } => self.borrowed_place(expr),
-            _ => None,
-        }
+        value.places = places;
+        value
     }
 
-    fn block(&mut self, block: &ir::Block, steps: &mut Vec<Step>) {
+    fn block(&mut self, block: &ir::Block, steps: &mut Vec<Step>) -> Value {
         self.scopes.push(BTreeMap::new());
+        let first = self.vars.len();
         for stmt in &block.stmts {
             self.stmt(stmt, steps);
         }
+        let mut value = Value::default();
         if let Some(tail) = &block.tail {
-            self.expr(tail, steps);
+            value = self.expr(tail, steps);
         }
         self.scopes.pop();
+        self.outlive(value, first)
     }
 
     fn stmt(&mut self, stmt: &ir::Stmt, steps: &mut Vec<Step>) {
         match stmt {
-            ir::Stmt::Let { name, expr, .. } => {
-                self.expr(expr, steps);
-                if name != DISCARD_BINDING {
-                    self.declare_local(name, steps);
-                }
-            }
+            ir::Stmt::Let {
+                symbol, name, expr, ..
+            } => self.bind(*symbol, name, expr, steps),
             ir::Stmt::Assign {
                 target,
                 path,
@@ -361,29 +515,34 @@ impl Lowering<'_> {
                 expr,
                 ..
             } => {
+                let iterator = self.lookup(target);
+                if iterator.is_some_and(|var| self.vec_loops.contains(&var)) {
+                    // The iterator moves on to the next element.
+                    return;
+                }
                 self.expr(expr, steps);
                 let Some(var) = self.lookup(target) else {
                     return;
                 };
-                let fields = path
+                let fields: Path = path
                     .iter()
-                    .map(|step| match step {
+                    .map_while(|step| match step {
                         ir::PlaceProjection::Field { name, .. } => Some(name.clone()),
                         ir::PlaceProjection::Index { .. } => None,
                     })
-                    .collect::<Option<Path>>();
-                steps.push(match fields {
-                    Some(path) if op.is_none() => Step::Assign(Place { var, path }),
-                    _ => Step::Use(
-                        Place {
-                            var,
-                            path: Path::new(),
-                        },
-                        None,
-                    ),
-                });
+                    .collect();
+                let is_whole_path = fields.len() == path.len();
+                let place = Place { var, path: fields };
+                if is_whole_path && op.is_none() {
+                    steps.push(Step::Assign(place));
+                } else {
+                    steps.push(Step::Use(Place::whole(var), None));
+                    steps.push(Step::Change(place));
+                }
             }
-            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => self.expr(expr, steps),
+            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
+                self.expr(expr, steps);
+            }
             ir::Stmt::Return { expr, .. } => {
                 if let Some(expr) = expr {
                     self.expr(expr, steps);
@@ -393,11 +552,60 @@ impl Lowering<'_> {
         }
     }
 
-    fn expr(&mut self, expr: &ir::Expr, steps: &mut Vec<Step>) {
+    fn bind(
+        &mut self,
+        symbol: ir::SymbolId,
+        name: &str,
+        expr: &ir::Expr,
+        steps: &mut Vec<Step>,
+    ) {
+        let first = self.vars.len();
+        let loop_mode = self.borrows.loops.get(&symbol).copied();
+        let source = for_source(expr).filter(|_| loop_mode != Some(LoopMode::HandOver));
+        if let (Some(mode), Some(source)) = (loop_mode, source) {
+            let value = self.expr(source, steps);
+            let mut var = Var::default();
+            if mode == LoopMode::Borrow {
+                // Without a place there is nothing to borrow from.
+                var.origins = value.places;
+                var.lenders.push(Lender::Loop(symbol));
+            }
+            self.found.loops.insert(symbol, mode);
+            self.declare_local(name, var, steps);
+            self.vec_loops.insert(self.vars.len() - 1);
+            return;
+        }
+        let value = self.expr(expr, steps);
+        if name == DISCARD_BINDING {
+            return;
+        }
+        let mut var = Var {
+            captures: value.captures,
+            lenders: value.closures.into_iter().map(Lender::Closure).collect(),
+            ..Var::default()
+        };
+        // What the statement itself makes ends with it.
+        let outlives = |place: &Place| {
+            let mut bases = reached(place, &self.vars).into_iter();
+            bases.all(|base| base.var < first)
+        };
+        if self.borrows.lets.contains(&symbol)
+            && !value.places.is_empty()
+            && value.places.iter().all(outlives)
+        {
+            var.origins = value.places;
+            var.lenders.push(Lender::Let(symbol));
+            self.found.lets.insert(symbol);
+        }
+        self.declare_local(name, var, steps);
+    }
+
+    /// Adds the steps of `expr` and tells what its value refers to.
+    fn expr(&mut self, expr: &ir::Expr, steps: &mut Vec<Step>) -> Value {
         if let Some((place, root)) = self.place(expr) {
             let of_for_loop = self.for_loop_vars.contains(&place.var);
             steps.push(Step::Use(
-                place,
+                place.clone(),
                 Some(Mark::Expr {
                     node: expr.node,
                     root,
@@ -405,7 +613,7 @@ impl Lowering<'_> {
                     of_for_loop,
                 }),
             ));
-            return;
+            return Value::at(place);
         }
         match &expr.kind {
             ir::ExprKind::Int(..)
@@ -418,7 +626,9 @@ impl Lowering<'_> {
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 self.operands(&args.iter().collect::<Vec<_>>(), false, steps);
             }
-            ir::ExprKind::Call { callee, args, .. } => self.call(callee, args, steps),
+            ir::ExprKind::Call { callee, args, .. } => {
+                return self.call(expr.node, callee, args, steps);
+            }
             ir::ExprKind::StructInit { fields, .. } => {
                 let values: Vec<_> = fields.iter().map(|(_, value, _)| value).collect();
                 self.operands(&values, false, steps);
@@ -433,14 +643,23 @@ impl Lowering<'_> {
                 self.expr(rhs, &mut rhs_steps);
                 steps.push(Step::Choice(vec![rhs_steps, Vec::new()]));
             }
-            ir::ExprKind::Binary { lhs, rhs, .. } => self.operands(&[lhs, rhs], false, steps),
-            ir::ExprKind::FieldAccess { base: expr, .. }
-            | ir::ExprKind::Unary { expr, .. }
-            | ir::ExprKind::Borrow { expr, .. }
-            | ir::ExprKind::Await { expr } => self.expr(expr, steps),
-            ir::ExprKind::Try { expr } => {
+            ir::ExprKind::Binary { lhs, rhs, .. } => {
+                self.operands(&[lhs, rhs], false, steps);
+            }
+            ir::ExprKind::FieldAccess { base, field } => {
+                return self.expr(base, steps).part(field);
+            }
+            ir::ExprKind::Borrow { expr, .. } => return self.expr(expr, steps),
+            ir::ExprKind::Unary { expr, .. } | ir::ExprKind::Await { expr } => {
                 self.expr(expr, steps);
+            }
+            ir::ExprKind::Try { expr } => {
+                let value = self.expr(expr, steps);
                 steps.push(Step::Choice(vec![vec![Step::Return], Vec::new()]));
+                // The type decides which of the two it is.
+                let mut payload = value.clone().part("Ok.0");
+                payload.places.extend(value.part("Some.0").places);
+                return payload;
             }
             ir::ExprKind::If {
                 cond,
@@ -448,12 +667,15 @@ impl Lowering<'_> {
                 else_block,
             } => {
                 self.expr(cond, steps);
+                let mut value = Value::default();
                 let branches = [then_block, else_block].map(|block| {
                     let mut branch = Vec::new();
-                    self.block(block, &mut branch);
+                    let result = self.block(block, &mut branch);
+                    self.join_value(expr.node, &mut value, result);
                     branch
                 });
                 steps.push(Step::Choice(branches.into()));
+                return value;
             }
             ir::ExprKind::While { cond, body, label } => {
                 let id = self.open_loop(label);
@@ -487,13 +709,28 @@ impl Lowering<'_> {
                 }
                 steps.push(Step::Return);
             }
-            ir::ExprKind::Match { expr, arms } => self.match_arms(expr, arms, steps),
+            ir::ExprKind::Match {
+                expr: scrutinee,
+                arms,
+            } => return self.match_arms(expr.node, scrutinee, arms, steps),
             ir::ExprKind::Closure { params, body, .. } => {
-                self.closure(expr.node, params, body, steps);
+                return self.closure(expr.node, params, body, steps);
             }
             ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-                self.block(block, steps);
+                return self.block(block, steps);
             }
+        }
+        Value::default()
+    }
+
+    /// Adds what the value of one path of the expression `node` refers to. If
+    /// the expression makes a value of its own, each path hands one over.
+    fn join_value(&mut self, node: ir::NodeId, joined: &mut Value, mut value: Value) {
+        joined.captures.append(&mut value.captures);
+        joined.closures.append(&mut value.closures);
+        if self.borrows.branches.contains(&node) {
+            joined.places.append(&mut value.places);
+            self.found.branches.insert(node);
         }
     }
 
@@ -512,7 +749,13 @@ impl Lowering<'_> {
             .map(|(_, id)| *id)
     }
 
-    fn call(&mut self, callee: &ir::Expr, args: &[ir::Expr], steps: &mut Vec<Step>) {
+    fn call(
+        &mut self,
+        node: ir::NodeId,
+        callee: &ir::Expr,
+        args: &[ir::Expr],
+        steps: &mut Vec<Step>,
+    ) -> Value {
         let mut operands: Vec<&ir::Expr> = Vec::with_capacity(args.len() + 1);
         // A `&mut self` method updates the receiver in its place, so the place
         // stays in use until the call returns.
@@ -523,6 +766,14 @@ impl Lowering<'_> {
                     operands.push(callee);
                 } else {
                     updates_first = self.mutable_methods.contains(last_segment(name));
+                }
+                if let (FOR_NEXT, [iterator]) = (name.as_str(), args) {
+                    if let Some((place, _)) = self.place(iterator) {
+                        if self.vec_loops.contains(&place.var) {
+                            steps.push(Step::Use(place.clone(), None));
+                            return Value::at(place);
+                        }
+                    }
                 }
             }
             ir::ExprKind::FieldAccess { base, field } => {
@@ -535,115 +786,187 @@ impl Lowering<'_> {
             _ => operands.push(callee),
         }
         operands.extend(args);
-        self.operands(&operands, updates_first, steps);
+        let values = self.operands(&operands, updates_first, steps);
+        if let Some(read) = self.borrows.elements.get(&node) {
+            self.found.elements.insert(node, *read);
+            let vec = values.into_iter().next();
+            return vec.unwrap_or_default().part(ELEMENT);
+        }
+        Value::default()
     }
 
     /// Operands are evaluated in order, and the expression then uses their
     /// values together.
-    fn operands(&mut self, operands: &[&ir::Expr], updates_first: bool, steps: &mut Vec<Step>) {
+    fn operands(
+        &mut self,
+        operands: &[&ir::Expr],
+        updates_first: bool,
+        steps: &mut Vec<Step>,
+    ) -> Vec<Value> {
         let mut lowered: Vec<Vec<Step>> = Vec::with_capacity(operands.len());
+        let mut values = Vec::with_capacity(operands.len());
         for operand in operands {
             let mut own = Vec::new();
-            self.expr(operand, &mut own);
+            values.push(self.expr(operand, &mut own));
             lowered.push(own);
         }
-        let mut read_later = BTreeSet::new();
-        let mut is_read_later = vec![false; operands.len()];
-        let mut borrowed = Vec::with_capacity(operands.len());
-        for (index, operand) in operands.iter().enumerate().rev() {
-            let place = self.borrowed_place(operand);
-            is_read_later[index] = place
-                .as_ref()
-                .is_some_and(|place| read_later.contains(&place.var));
-            collect_vars(&lowered[index], &mut read_later);
-            borrowed.push(place);
+        // The places that each value needs until the end.
+        let needed: Vec<Vec<Place>> = values
+            .iter()
+            .map(|value| value.places.iter().chain(&value.captures).cloned().collect())
+            .collect();
+        let mut used_later = BTreeSet::new();
+        let mut is_used_later = vec![false; operands.len()];
+        for (index, places) in needed.iter().enumerate().rev() {
+            is_used_later[index] = places
+                .iter()
+                .flat_map(|place| reached(place, &self.vars))
+                .any(|place| used_later.contains(&place.var));
+            self.collect_vars(&lowered[index], &mut used_later);
         }
-        borrowed.reverse();
 
         let mut after = Vec::new();
-        for (index, own) in lowered.into_iter().enumerate() {
+        for (index, (own, needed)) in lowered.into_iter().zip(needed).enumerate() {
             let updates = updates_first && index == 0;
-            let place = borrowed[index].take();
-            let Some(place) = place.filter(|_| updates || is_read_later[index]) else {
+            if !updates && !is_used_later[index] {
                 steps.extend(own);
                 continue;
-            };
-            let is_place = matches!(own.as_slice(), [Step::Use(_, Some(_))]);
-            for step in own {
-                match step {
-                    Step::Use(place, Some(mut mark)) if is_place => {
-                        steps.push(Step::Use(place.clone(), None));
-                        if let Mark::Expr { after_operands, .. } = &mut mark {
-                            *after_operands = true;
-                        }
-                        after.push(Step::Use(place, (!updates).then_some(mark)));
-                    }
-                    step => steps.push(step),
-                }
             }
-            if !is_place {
-                after.push(Step::Use(place, None));
+            if let [Step::Use(place, Some(mark))] = own.as_slice() {
+                let mut mark = mark.clone();
+                if let Mark::Expr { after_operands, .. } = &mut mark {
+                    *after_operands = true;
+                }
+                steps.push(Step::Use(place.clone(), None));
+                after.push(Step::Use(place.clone(), (!updates).then_some(mark)));
+            } else {
+                steps.extend(own);
+                after.extend(needed.iter().map(|place| Step::Use(place.clone(), None)));
+            }
+            if updates {
+                after.extend(needed.into_iter().map(Step::Change));
             }
         }
         steps.extend(after);
+        values
     }
 
-    fn match_arms(&mut self, scrutinee: &ir::Expr, arms: &[ir::MatchArm], steps: &mut Vec<Step>) {
-        self.expr(scrutinee, steps);
-        // The arms bind parts of the value one after another. Only when an arm
-        // that starts to bind also runs can its bindings take the parts.
-        let one_arm_binds = arms
-            .iter()
-            .all(|arm| arm.guard.is_none() && binds_after_tests(&arm.pattern));
+    fn match_arms(
+        &mut self,
+        node: ir::NodeId,
+        scrutinee: &ir::Expr,
+        arms: &[ir::MatchArm],
+        steps: &mut Vec<Step>,
+    ) -> Value {
+        let matched = self.expr(scrutinee, steps);
+        let mut places = matched.places;
+        if places.is_empty() {
+            // The value of the expression has no other name.
+            let var = self.new_var(Var {
+                captures: matched.captures,
+                lenders: matched.closures.into_iter().map(Lender::Closure).collect(),
+                ..Var::default()
+            });
+            steps.push(Step::Declare(var));
+            places.push(Place::whole(var));
+        }
+        let mut value = Value::default();
         let mut guards = Vec::new();
         let mut bodies = Vec::with_capacity(arms.len());
         for arm in arms {
-            self.scopes.push(BTreeMap::new());
-            let mut body = Vec::new();
+            let first = self.vars.len();
             if let Some(guard) = &arm.guard {
+                // The names borrow until the arm is chosen.
+                self.scopes.push(BTreeMap::new());
                 let mut guard_steps = Vec::new();
-                self.declare_pattern(&arm.pattern, &mut guard_steps);
+                self.declare_pattern(&arm.pattern, &places, true, &mut guard_steps);
                 self.expr(guard, &mut guard_steps);
                 guards.push(Step::Choice(vec![guard_steps, Vec::new()]));
-            } else {
-                self.declare_pattern(&arm.pattern, &mut body);
+                self.scopes.pop();
             }
-            self.expr(&arm.body, &mut body);
-            bodies.push(body);
+            self.scopes.push(BTreeMap::new());
+            let mut body = Vec::new();
+            self.declare_pattern(&arm.pattern, &places, false, &mut body);
+            let result = self.expr(&arm.body, &mut body);
             self.scopes.pop();
+            bodies.push(body);
+            let result = self.outlive(result, first);
+            self.join_value(node, &mut value, result);
         }
-        steps.extend(guards);
-        if !one_arm_binds {
-            if let Some(place) = self.borrowed_place(scrutinee) {
-                steps.push(Step::Use(place, None));
-            }
+        if !guards.is_empty() {
+            // The arms after a guard look at the value again.
+            steps.extend(guards);
+            steps.extend(places.into_iter().map(|place| Step::Use(place, None)));
         }
         steps.push(Step::Choice(bodies));
+        value
     }
 
-    fn declare_pattern(&mut self, pattern: &ir::Pattern, steps: &mut Vec<Step>) {
+    /// The variables that `steps` use.
+    fn collect_vars(&self, steps: &[Step], vars: &mut BTreeSet<VarId>) {
+        for step in steps {
+            match step {
+                Step::Use(place, _) | Step::Assign(place) | Step::Change(place) => {
+                    vars.extend(reached(place, &self.vars).into_iter().map(|used| used.var));
+                }
+                Step::Choice(branches) => {
+                    for branch in branches {
+                        self.collect_vars(branch, vars);
+                    }
+                }
+                Step::Loop(_, body) => self.collect_vars(body, vars),
+                Step::Declare(_) | Step::Break(_) | Step::Continue(_) | Step::Return => {}
+            }
+        }
+    }
+
+    /// Declares the names in `pattern`, which looks at the value in `places`.
+    fn declare_pattern(
+        &mut self,
+        pattern: &ir::Pattern,
+        places: &[Place],
+        borrows: bool,
+        steps: &mut Vec<Step>,
+    ) {
+        let part = |step: &str| -> Vec<Place> {
+            places.iter().map(|place| place.child(step)).collect()
+        };
         match &pattern.kind {
             ir::PatternKind::Var(name) => {
-                self.declare_local(name, steps);
+                self.declare_part(pattern.node, name, places, borrows, steps);
             }
-            ir::PatternKind::Binding { name, pattern } => {
-                self.declare_local(name, steps);
-                self.declare_pattern(pattern, steps);
+            ir::PatternKind::Binding {
+                name,
+                pattern: inner,
+            } => {
+                self.declare_part(pattern.node, name, places, borrows, steps);
+                self.declare_pattern(inner, places, borrows, steps);
             }
             ir::PatternKind::Or { patterns } => {
                 // Every alternative binds the same names.
                 for pattern in patterns {
-                    self.declare_pattern(pattern, steps);
+                    self.declare_pattern(pattern, places, borrows, steps);
                 }
             }
-            ir::PatternKind::Variant { args, .. } => {
-                for pattern in args {
-                    self.declare_pattern(pattern, steps);
+            ir::PatternKind::Variant { name, args } => {
+                let payload = if name == TUPLE_PATTERN {
+                    places.to_vec()
+                } else {
+                    part(&format!("{}.0", last_segment(name)))
+                };
+                if let (true, [arg]) = (name != TUPLE_PATTERN, args.as_slice()) {
+                    self.declare_pattern(arg, &payload, borrows, steps);
+                    return;
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let element = payload.iter().map(|place| place.child(index.to_string()));
+                    let element: Vec<_> = element.collect();
+                    self.declare_pattern(arg, &element, borrows, steps);
                 }
             }
             ir::PatternKind::Struct { fields, .. } => {
                 for field in fields {
-                    self.declare_pattern(&field.pattern, steps);
+                    self.declare_pattern(&field.pattern, &part(&field.name), borrows, steps);
                 }
             }
             ir::PatternKind::Wildcard
@@ -657,17 +980,56 @@ impl Lowering<'_> {
         }
     }
 
+    /// Declares the name `node` in a pattern for the value in `places`.
+    fn declare_part(
+        &mut self,
+        node: ir::NodeId,
+        name: &str,
+        places: &[Place],
+        borrows: bool,
+        steps: &mut Vec<Step>,
+    ) {
+        let known = self.scopes.last().and_then(|scope| scope.get(name));
+        if let Some(var) = known.copied() {
+            // Another alternative of an or-pattern has the name too.
+            match self.vars[var].lenders.first() {
+                Some(_) => self.vars[var].origins.extend(places.iter().cloned()),
+                None => {
+                    // The code generator only knows the first alternative, so
+                    // the name takes its value from all of them or from none.
+                    let mark = self.vars[var].binding.map(Mark::Binding);
+                    steps.extend(places.iter().map(|p| Step::Use(p.clone(), mark.clone())));
+                }
+            }
+            return;
+        }
+        let mut var = Var::default();
+        if borrows || self.borrows.patterns.contains(&node) {
+            var.origins = places.to_vec();
+            var.lenders.push(Lender::Pattern(node));
+            if !borrows {
+                self.found.patterns.insert(node);
+            }
+        } else {
+            var.binding = Some(node);
+            let mark = Mark::Binding(node);
+            let uses = places.iter().map(|place| Step::Use(place.clone(), Some(mark.clone())));
+            steps.extend(uses);
+        }
+        self.declare_local(name, var, steps);
+    }
+
     fn closure(
         &mut self,
         node: ir::NodeId,
         params: &[ir::ClosureParam],
         body: &ir::Block,
         steps: &mut Vec<Step>,
-    ) {
+    ) -> Value {
         self.captured.push((self.scopes.len(), BTreeMap::new()));
         self.scopes.push(BTreeMap::new());
         for param in params {
-            self.declare(&param.name);
+            self.declare(&param.name, Var::default());
         }
         let loops = std::mem::take(&mut self.loops);
         let mut own = Vec::new();
@@ -676,13 +1038,33 @@ impl Lowering<'_> {
         self.scopes.pop();
         let (_, captured) = self.captured.pop().expect("the closure was opened above");
         self.closures.push(own);
-        for (name, var) in captured {
-            let path = Path::new();
-            steps.push(Step::Use(
-                Place { var, path },
-                Some(Mark::Capture(node, name)),
-            ));
+        let borrows = self.borrows.closures.contains(&node);
+        let mut value = Value::default();
+        if borrows {
+            self.found.closures.insert(node);
+            value.closures.push(node);
         }
+        for (name, var) in captured {
+            let place = Place::whole(var);
+            if borrows {
+                steps.push(Step::Use(place.clone(), None));
+                value.captures.push(place);
+            } else {
+                steps.push(Step::Use(place, Some(Mark::Capture(node, name))));
+            }
+        }
+        value
+    }
+}
+
+/// What a `for` loop goes through, if `expr` starts one.
+fn for_source(expr: &ir::Expr) -> Option<&ir::Expr> {
+    match &expr.kind {
+        ir::ExprKind::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
+            (ir::ExprKind::Var(name), [source]) if name == FOR_ITERATOR => Some(source),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -695,44 +1077,9 @@ fn is_name_path(expr: &ir::Expr) -> bool {
     }
 }
 
-/// Whether the code generator binds the names of `pattern` only after all its
-/// tests succeeded, and each part of the value once.
-fn binds_after_tests(pattern: &ir::Pattern) -> bool {
-    let is_name = |pattern: &ir::Pattern| {
-        matches!(
-            pattern.kind,
-            ir::PatternKind::Wildcard | ir::PatternKind::Var(_)
-        )
-    };
-    match &pattern.kind {
-        ir::PatternKind::Variant { name, args } => {
-            name != TUPLE_PATTERN && args.iter().all(is_name)
-        }
-        ir::PatternKind::Bool(_) => true,
-        _ => is_name(pattern),
-    }
-}
-
-/// The variables that `steps` mention.
-fn collect_vars(steps: &[Step], vars: &mut BTreeSet<VarId>) {
-    for step in steps {
-        match step {
-            Step::Use(place, _) | Step::Assign(place) => {
-                vars.insert(place.var);
-            }
-            Step::Choice(branches) => {
-                for branch in branches {
-                    collect_vars(branch, vars);
-                }
-            }
-            Step::Loop(_, body) => collect_vars(body, vars),
-            Step::Break(_) | Step::Continue(_) | Step::Return => {}
-        }
-    }
-}
-
-fn walk(steps: &[Step], at_exit: Live, marks: &mut Marks) {
+fn walk(steps: &[Step], vars: &[Var], at_exit: Live, marks: &mut Marks) {
     let mut walk = Walk {
+        vars,
         at_exit,
         loops: BTreeMap::new(),
         marks,
@@ -742,6 +1089,7 @@ fn walk(steps: &[Step], at_exit: Live, marks: &mut Marks) {
 }
 
 struct Walk<'a> {
+    vars: &'a [Var],
     at_exit: Live,
     /// What is read after each enclosing loop, and by its next round.
     loops: BTreeMap<usize, (Live, Live)>,
@@ -755,16 +1103,29 @@ impl Walk<'_> {
         for step in steps.iter().rev() {
             match step {
                 Step::Use(place, mark) => {
-                    let parts = live.entry(place.var).or_default();
+                    let used = reached(place, self.vars);
                     if let Some(mark) = mark {
-                        self.marks.record(mark, !parts.overlaps(&place.path));
+                        let is_last = |place: &Place| {
+                            let parts = live.get(&place.var);
+                            parts.is_none_or(|parts| !parts.overlaps(&place.path))
+                        };
+                        self.marks.record(mark, used.iter().all(is_last));
                     }
-                    parts.parts.insert(place.path.clone());
+                    for place in used {
+                        let parts = live.entry(place.var).or_default();
+                        parts.parts.insert(place.path);
+                    }
                 }
+                Step::Declare(var) => {
+                    live.remove(var);
+                }
+                Step::Change(place) => self.end_borrows(place, &live),
                 Step::Assign(place) if place.path.is_empty() => {
+                    self.end_borrows(place, &live);
                     live.remove(&place.var);
                 }
                 Step::Assign(place) => {
+                    self.end_borrows(place, &live);
                     live.insert(
                         place.var,
                         LiveParts {
@@ -804,6 +1165,32 @@ impl Walk<'_> {
             }
         }
         live
+    }
+
+    /// The value in `changed` changes. Whatever borrows it and is still in use
+    /// has to own its value.
+    fn end_borrows(&mut self, changed: &Place, live: &Live) {
+        let changed = reached(changed, self.vars);
+        for (var, parts) in live {
+            let borrower = &self.vars[*var];
+            if borrower.lenders.is_empty() {
+                continue;
+            }
+            let whole = parts.all_but.as_ref().map(|_| Path::new());
+            let uses = parts.parts.iter().cloned().chain(whole).any(|path| {
+                let used = reached(&Place { var: *var, path }, self.vars);
+                used[1..].iter().any(|used| {
+                    changed.iter().any(|changed| {
+                        used.var == changed.var
+                            && (used.path.starts_with(&changed.path)
+                                || changed.path.starts_with(&used.path))
+                    })
+                })
+            });
+            if uses {
+                self.marks.lost.extend(borrower.lenders.iter().copied());
+            }
+        }
     }
 }
 

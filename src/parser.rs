@@ -14,6 +14,17 @@ pub const TUPLE_LET_TMP_PREFIX: &str = "__tuple_let_";
 /// struct name follows `__` (`__struct_let_0__Point`).
 pub const STRUCT_LET_TMP_PREFIX: &str = "__struct_let_";
 
+/// Whether `name` is the temporary a destructuring `let` binds its value to.
+pub fn is_destructured_temporary(name: &str) -> bool {
+    [
+        TUPLE_LET_TMP_PREFIX,
+        STRUCT_LET_TMP_PREFIX,
+        crate::ast::LET_ELSE_TMP_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
 /// The operator of an assignment token: `Some(None)` for `=`,
 /// `Some(Some(op))` for a compound operator, `None` for anything else.
 fn assignment_operator(kind: &TokenKind) -> Option<Option<BinOp>> {

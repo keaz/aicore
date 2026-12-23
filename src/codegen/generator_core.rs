@@ -1765,6 +1765,7 @@ impl<'a> Generator<'a> {
             spill_llvm: frame_plan.spill_llvm.clone(),
             spill_ptr,
             spill_types: Vec::new(),
+            borrowed_spills: BTreeSet::new(),
         });
 
         fctx.tail_return_mode = true;
@@ -2116,7 +2117,7 @@ impl<'a> Generator<'a> {
         }
         let frame_llvm = &frame_plan.frame_llvm;
         for (index, ty) in poll.spill_types.iter().enumerate().rev() {
-            if !self.type_has_shared(ty) {
+            if !self.type_has_shared(ty) || poll.borrowed_spills.contains(&index) {
                 continue;
             }
             let ptr = self.new_temp();
@@ -2716,7 +2717,7 @@ impl<'a> Generator<'a> {
             let binding = self.gen_stmt(stmt, fctx);
             self.close_region(None, fctx);
             if let Some(binding) = binding {
-                if is_destructured_temporary(&binding.name) {
+                if crate::parser::is_destructured_temporary(&binding.name) {
                     destructured.push(binding.symbol);
                 }
                 self.bind_let_local(binding, fctx);
@@ -2752,15 +2753,16 @@ impl<'a> Generator<'a> {
             None
         };
 
-        // The block's result outlives its temporaries and locals.
-        let tail = self.close_region(tail, fctx);
-        if !fctx.terminated {
-            let scope_index = fctx.drop_scopes.len().saturating_sub(1);
-            self.emit_scope_drops_at(scope_index, fctx);
-        }
-        fctx.drop_scopes.pop();
+        // The block's result outlives its temporaries and locals. A value with
+        // an owner outside of the block stays there.
+        let mut is_owned = false;
+        let tail = self.close_scope_of_tail(tail, &mut is_owned, fctx);
+        let tail = self.close_scope_of_tail(tail, &mut is_owned, fctx);
         fctx.vars.pop();
         fctx.tail_return_mode = inherited_tail_return_mode;
+        if !is_owned {
+            return tail;
+        }
         tail.map(|value| self.temp_value(value, fctx))
     }
 
@@ -2781,6 +2783,9 @@ impl<'a> Generator<'a> {
                 } else {
                     None
                 };
+                if let Some(binding) = self.gen_vec_loop_start(*symbol, name, expr, fctx) {
+                    return binding;
+                }
                 let discarded = name == DISCARD_BINDING;
                 let diagnostics_before = self.diagnostics.len();
                 let value = self.gen_expr_with_expected(expr, expected.as_ref(), fctx);
@@ -2807,10 +2812,9 @@ impl<'a> Generator<'a> {
                     }
                     return None;
                 };
-                let expected = expected.or_else(|| Some(value.ty.clone()));
-                let Some(expected) = expected else {
-                    return None;
-                };
+                let is_step = generator_borrow::is_vec_loop_step(&value.ty);
+                let expected = expected.filter(|_| !is_step);
+                let expected = expected.unwrap_or_else(|| value.ty.clone());
                 let Some(value) = self.coerce_value_to_expected(value, &expected, *span, fctx)
                 else {
                     return None;
@@ -2833,8 +2837,27 @@ impl<'a> Generator<'a> {
                     // the statement.
                     return None;
                 }
+                if self.last_uses.borrows().lets.contains(symbol)
+                    && self.type_is_counted_data(&value.ty)
+                {
+                    // The name outlives this statement.
+                    let block = fctx.drop_scopes.len().saturating_sub(2);
+                    if let Some(local) = self.borrow_as_local(&value, block, fctx) {
+                        return Some(LetBinding {
+                            symbol: *symbol,
+                            name: name.to_string(),
+                            local,
+                            slot: None,
+                        });
+                    }
+                }
                 let value = self.own_value(value, fctx);
-                let ptr = self.let_slot(*symbol, &expected, fctx);
+                let ptr = if is_step {
+                    // The frame of an `async` function has no room for it.
+                    self.alloc_binding_slot(&expected, fctx)
+                } else {
+                    self.let_slot(*symbol, &expected, fctx)
+                };
                 let repr = if expected == LType::Unit {
                     slot_default_value(&expected)
                 } else {
@@ -2875,6 +2898,10 @@ impl<'a> Generator<'a> {
                     ));
                     return None;
                 };
+                if fctx.mem.vec_views.contains(&local.ptr) {
+                    // The step of the loop already moved the view on.
+                    return None;
+                }
                 let local_ty = local.ty.clone();
                 let Some(value) = self.gen_expr_with_expected(expr, Some(&local_ty), fctx) else {
                     return None;
@@ -2939,7 +2966,7 @@ impl<'a> Generator<'a> {
 
     /// The slot of the `let` local `symbol`: its frame slot in an `async`
     /// function, a stack slot otherwise.
-    fn let_slot(&mut self, symbol: ir::SymbolId, ty: &LType, fctx: &mut FnCtx) -> String {
+    pub(super) fn let_slot(&mut self, symbol: ir::SymbolId, ty: &LType, fctx: &mut FnCtx) -> String {
         if let Some(ptr) = fctx
             .async_poll_ctx
             .as_ref()
@@ -2969,8 +2996,8 @@ impl<'a> Generator<'a> {
             .last_mut()
             .expect("scope")
             .insert(binding.name, binding.local);
-        if let Some(scope) = fctx.drop_scopes.last_mut() {
-            scope.locals.insert(binding.symbol, binding.slot);
+        if let (Some(scope), Some(slot)) = (fctx.drop_scopes.last_mut(), binding.slot) {
+            scope.locals.insert(binding.symbol, slot);
         }
     }
 
@@ -4550,10 +4577,17 @@ impl<'a> Generator<'a> {
         fctx.mem.operand_hazard = self.operand_hazard(expr);
         let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
         fctx.mem.operand_hazard = inherited_hazard;
-        if inherited_hazard && generator_memory::is_place_expr(expr) {
-            return value.map(|value| self.share_value(value, fctx));
+        if !inherited_hazard {
+            return value;
         }
-        value
+        let value = value?;
+        let is_borrowed = generator_memory::is_place_expr(expr)
+            || (self.type_is_counted_data(&value.ty) && self.owners_of(&value, fctx).is_some());
+        Some(if is_borrowed {
+            self.share_value(value, fctx)
+        } else {
+            value
+        })
     }
 
     fn lower_expr_with_expected(
@@ -4804,6 +4838,12 @@ impl<'a> Generator<'a> {
                 symbol,
                 ..
             } => {
+                let read = self
+                    .gen_element_read(expr.node, callee, args, expr.span, fctx)
+                    .or_else(|| self.gen_vec_loop_step(callee, args, expr.span, fctx));
+                if let Some(value) = read {
+                    return value;
+                }
                 if let ir::ExprKind::Var(name) = &callee.kind {
                     if let Some(local) = find_local(&fctx.vars, name) {
                         if matches!(local.ty, LType::Fn(_)) {
@@ -4851,7 +4891,7 @@ impl<'a> Generator<'a> {
                 cond,
                 then_block,
                 else_block,
-            } => self.gen_if(cond, then_block, else_block, expected_ty, fctx),
+            } => self.gen_if(expr.node, cond, then_block, else_block, expected_ty, fctx),
             ir::ExprKind::While { cond, body, label } => {
                 self.gen_while(cond, body, label.as_deref(), fctx)
             }
@@ -4873,7 +4913,7 @@ impl<'a> Generator<'a> {
             ir::ExprKind::Match {
                 expr: scrutinee,
                 arms,
-            } => self.gen_match(scrutinee, arms, expected_ty, fctx),
+            } => self.gen_match(expr.node, scrutinee, arms, expected_ty, fctx),
             ir::ExprKind::StructInit { name, fields } => {
                 self.gen_struct_init(name, fields, expected_ty, expr.span, fctx)
             }
@@ -7158,7 +7198,17 @@ impl<'a> Generator<'a> {
             return None;
         }
         let receiver = self.gen_expr(&args[0], fctx)?;
-        let receiver_name = self.method_receiver_type_name(&receiver, args[0].span)?;
+        self.gen_iterator_of(receiver, args[0].span, fctx)
+    }
+
+    /// The iterator of a `for` loop over `receiver`.
+    pub(super) fn gen_iterator_of(
+        &mut self,
+        receiver: Value,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let receiver_name = self.method_receiver_type_name(&receiver, span)?;
         let iter_assoc = format!("{receiver_name}::iter");
         if self.has_callable_name(&iter_assoc) {
             // `for` desugaring: the checker resolved no call here, so the
@@ -8928,17 +8978,6 @@ fn native_range_element(ty: &LType) -> Option<LType> {
     .then_some(elem)
 }
 
-/// Whether `name` is the temporary a destructuring `let` binds its value to.
-fn is_destructured_temporary(name: &str) -> bool {
-    [
-        crate::parser::TUPLE_LET_TMP_PREFIX,
-        crate::parser::STRUCT_LET_TMP_PREFIX,
-        crate::ast::LET_ELSE_TMP_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
-}
-
 /// Whether `stmt` binds a part of such a temporary.
 fn reads_destructured(stmt: &ir::Stmt) -> bool {
     let ir::Stmt::Let { expr, .. } = stmt else {
@@ -8948,5 +8987,5 @@ fn reads_destructured(stmt: &ir::Stmt) -> bool {
     while let ir::ExprKind::FieldAccess { base, .. } = &place.kind {
         place = base;
     }
-    matches!(&place.kind, ir::ExprKind::Var(name) if is_destructured_temporary(name))
+    matches!(&place.kind, ir::ExprKind::Var(name) if crate::parser::is_destructured_temporary(name))
 }

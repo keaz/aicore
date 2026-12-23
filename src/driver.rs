@@ -86,7 +86,8 @@ impl FrontendOutput {
             }
         }
         let mut lowered = lower_runtime_asserts(&self.ir);
-        lowered.ownership.calls = ownership::call_modes(&self.ir, &self.typecheck, &exported);
+        (lowered.ownership.calls, lowered.ownership.borrows) =
+            ownership::call_plan(&self.ir, &self.typecheck, &exported);
         lowered
     }
 }
