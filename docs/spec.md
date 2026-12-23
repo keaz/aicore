@@ -166,25 +166,25 @@ fn bump(x: Int) -> Result[Int, Int] {
 }
 ```
 
-- Mutability and borrow model (MVP):
+- Mutability and borrow model:
 
-This example is rejected with `E1265` because `x` is assigned while the borrow `r` is active:
+This example is rejected with `E1265` because `r` is used after the assignment to `x`:
 
 ```aic error=E1265
 fn counter() -> Int {
     let mut x = 1;
     let r = &x;
     x = x + 1;
-    x
+    *r
 }
 ```
 
 Rules:
 - `let mut` is required for reassignment.
 - `&mut x` requires `x` to be mutable.
-- Multiple mutable borrows of the same binding are rejected.
-- Assignments while active borrows exist are rejected.
-- Borrows are lexical: borrows introduced in nested blocks do not escape that block.
+- A borrow ends at the last use of its reference.
+- Until then, an assignment to the place, a mutable borrow or a move of it is rejected. With `&mut x`, so is a read.
+- A reference is a parameter or a local name. It cannot be stored, returned, held across `await` or sent to a thread.
 - Tuple values use `(a, b, ...)` and tuple fields project as `.0`, `.1`, ...; single parenthesized expressions remain grouping.
 - Method calls use `value.method(...)`, and associated calls use `Type::method(...)`.
 - Or-pattern alternatives must bind the same names with compatible types.
@@ -210,7 +210,7 @@ Status summary (`current` -> `target`):
 - `#128` tuple types: unit/grouping-only parentheses -> tuple types/literals/patterns/projections.
 - `#130` methods: marker-trait impl declarations only -> inherent methods + method call and associated call syntax.
 - `#136` trait methods: marker traits only -> trait method signatures/impl bodies with method resolution (static dispatch MVP; dyn dispatch optional).
-- `#137` borrow completeness: lexical/local alias checks -> move tracking, cross-call/field-aware borrow reasoning, and stronger ownership diagnostics.
+- `#137` borrow completeness: done with #471 and #472 (move tracking, field-aware and flow-sensitive borrows, references that cannot escape).
 - `#138` generic constraints: inline bounds only -> normalized inline + `where` constraints (with equivalent semantics).
 - `#139` inference: limited local inference and explicit closure parameter types -> broader local deterministic inference while keeping function signatures explicit.
 - `#317` 128-bit integer primitives: fixed-width family up to 64-bit -> add `Int128`/`UInt128` with deterministic literal/range/type-operator semantics.

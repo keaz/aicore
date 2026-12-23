@@ -238,6 +238,33 @@ fn main() -> Int effects { io } capabilities { io } {
 - Any number of children: `struct Folder { name: String, folders: Vec[Folder] }` needs no `Box`.
 - No `Rc`, no `Option::take`, no `mem::replace`: use a part by name, and the compiler moves it when nothing reads it later.
 
+## Changing a Value of the Caller
+
+A method with `&mut self` changes its receiver, and a function with a `RefMut[T]` parameter changes the place that the caller lends with `&mut`:
+
+```aic
+import std.vec;
+
+struct Cart { items: Vec[String], total: Int }
+
+fn add(cart: RefMut[Cart], item: String, price: Int) -> () {
+    cart.items = vec.push(cart.items, item);
+    cart.total += price;
+}
+
+fn main() -> Int {
+    let mut cart = Cart { items: [], total: 0 };
+    add(&mut cart, "pen", 2);
+    add(&mut cart, "book", 9);
+    cart.total
+}
+```
+
+- `*r` is the value: `*count = *count + 1`, `*items = vec.push(*items, x)`. Fields, elements and methods need no `*`.
+- A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
+- A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
+- For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.
+
 ## Rust Habits That Are Not Needed
 
 | Rust | AICore |
@@ -247,10 +274,10 @@ fn main() -> Int effects { io } capabilities { io } {
 | Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1005`. |
 | `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1041`. A closure shares the data it captures and takes over unique values. |
 | `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`), and `value.drop()` is `E1374`. |
-| `fn push(list: &mut Vec<Int>, ..)` | Return the new value: `list = vec.push(list, 1);`. It changes the vector in place when `list` is its only owner. |
+| `fn push(list: &mut Vec<Int>, ..)`, `push(&mut list, ..)` | `fn push(list: RefMut[Vec[Int]], ..)`, `push(&mut list, ..)`, or return the new value: `list = push(list, 1)`. See [Changing a Value of the Caller](#changing-a-value-of-the-caller). |
 | `Rc<T>` for a value with several users | Use the value several times; data is counted already. |
 
-`&x` and `&mut x` exist, but they create a `Ref[T]` or `RefMut[T]`, which has no fields to read (`E1229`). Do not use them to pass arguments.
+`&x` creates a `Ref[T]`, the address of `x`. A parameter of type `T` that is only read is passed in the same way, so do not write `Ref` to save a copy.
 
 ```aic
 import std.string;

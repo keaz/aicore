@@ -49,12 +49,12 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - target must already exist in scope (`E1208`)
   - target must be mutable (`E1266`)
   - assigned value type must match the target binding type (`E1269`)
-- Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), the value in a `Box` (`*b = x`, `(*b).x = 1`), or any mix (`items[i].qty = 4`):
-  - the root binding must be `let mut`, or `self` in a `&mut self` method (`E1266` otherwise)
+- Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), the value in a `Box` (`*b = x`, `(*b).x = 1`), the value behind a `RefMut` (`*r = x`, `r.x = 1`, `r[i] = x`), or any mix (`items[i].qty = 4`):
+  - the root binding must be `let mut`, `self` in a `&mut self` method, or a `RefMut` (`E1266` otherwise)
   - each step must exist on the value's type: fields on structs, numeric elements on tuples, `Int` indexes on `Vec` (`E1228`, `E1297`)
   - the assigned value must match the place's type (`E1269`)
-  - the root must not be borrowed (`E1265`) or, for a value with a resource handle or a `drop` method, moved (`E1277`, see [Memory](./memory.md#ownership-of-resource-handles)); a closure cannot assign through a captured variable (`E1289`)
-  - writes through `Ref`/`RefMut` values are rejected (`E1298`)
+  - no reference to the place may be used later (`E1265`), and the place must not be, for a value with a resource handle or a `drop` method, moved (`E1277`, see [Memory](./memory.md#ownership-of-resource-handles)); a closure cannot assign to a captured variable or a part of it (`E1289`), but through a captured `RefMut` it can
+  - a write through a `Ref` is rejected (`E1298`): it only reads the value
   - an index is any expression, also a block, `if` or `match`: `v[{ let last = v.len() - 1; last }] = x;`
   - order: index expressions left to right, then the right-hand side, then the store
   - a write to a `Vec` element or into a `Box` copies the shared storage first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
@@ -67,7 +67,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - `aic fmt` keeps the compound spelling
 - Methods with a `&mut self` receiver update the caller's value:
   - `value.method(...)` and `Type::method(value, ...)` pass the receiver's storage, so assignments to `self` or its fields inside the method are visible to the caller
-  - the receiver must be a `let mut` binding (or a field of one, or `self` in another `&mut self` method) that is not borrowed (`E1266`, `E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
+  - the receiver must be a `let mut` binding, a `RefMut`, `self` in another `&mut self` method, or a part of one of these (`E1266`), and no reference to it may be used later (`E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
   - a closure cannot call a `&mut self` method on a captured variable (`E1289`)
   - a `&mut self` method cannot be used as a first-class function value (`let f = C::bump;` is `E1303`); methods with a `self` receiver can (`C::get` has type `Fn(C) -> Int`)
   - `&mut self` is not allowed on `async` methods (`E1299`) or on trait methods used through `dyn Trait` (`E1370`), and an impl must use the same receiver form as its trait (`E1108`)

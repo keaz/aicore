@@ -168,30 +168,20 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 ### Type/effect/borrow behavior
 
 - Current behavior:
-  - Borrow checks are local and lexical with deterministic diagnostics (`E1263`-`E1269`).
-  - Checks cover mutable-vs-shared aliasing and assignment-while-borrowed for local bindings.
+  - A borrow ends at the last use of its reference, on every path through branches and loops ([#472](https://github.com/keaz/aicore/issues/472); rules in [Memory](./memory.md#references)). `E1263`-`E1269` report conflicts between places, also between fields.
+  - A `Ref` or `RefMut` parameter is the address of the caller's place. A `RefMut` changes the caller's value, and no copy of it.
+  - A reference is a parameter or a local name. `E1332` reports each way out, so signatures need no lifetimes.
   - Move tracking covers values that hold a resource handle or a future, on every path: `let`, assignment, calls that take a value over, fields, payloads, containers, captures, `return`, branches and loops ([#471](https://github.com/keaz/aicore/issues/471); rules in [Memory](./memory.md#ownership-of-resource-handles)). Other values are shared and never moved: `let y = x;` leaves `x` usable.
   - Each handle is closed once by its owner, and `drop` runs once, in an order that the program text fixes.
-  - Cross-function borrow lifetime reasoning is not implemented.
-- Target behavior (roadmap Wave 3, item 3.4: references and flow-sensitive borrows, [#472](https://github.com/keaz/aicore/issues/472)):
-  - Extend borrow reasoning through function calls, return paths, and struct-field projections.
-  - Reject aliased mutable borrows and illegal shared/mutable overlap across control-flow joins.
-  - Preserve current diagnostics for existing cases and add new diagnostics for newly enforced violations.
 
 ### Expected diagnostics
 
 - Current behavior:
   - `E1263`-`E1269` cover current alias/mutability failures.
   - `E1277` reports the use of a value with a resource handle or a `drop` method after it, or a part of it, moved.
-  - `E1278` reports moves attempted while an overlapping borrow is active.
+  - `E1278` reports moves attempted while a reference to the value is still used.
   - `E1327` reports a move out of something that keeps the value, and `E1328` a generic function that would copy such a value.
-- Target behavior:
-  - Keep existing code meanings stable.
-  - Add dedicated diagnostics (codes `E1332`-`E1336` are reserved for #472) for:
-    - moving out of borrowed content
-    - escaping borrowed references beyond valid lifetime/scope
-    - invalid borrow across function boundary or return
-  - New codes must be registered before release.
+  - `E1332` reports a reference that gets away from its place, `E1333` an argument that overlaps with a `RefMut` argument, `E1334` a place that ends before its reference, `E1335` a `&mut` that would get around an `invariant`, and `E1336` a reference to the number of a handle.
 
 ### Minimal test matrix template
 
@@ -208,11 +198,11 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - [x] Introduce move-state tracking in semantic analysis (`E1277`, `E1278`).
 - [x] Extend move tracking across call boundaries and CFG merges (#471).
-- [ ] Extend the borrow state model across call boundaries and CFG merges (#472).
+- [x] Extend the borrow state model across call boundaries and CFG merges (#472).
 - [x] Add field-level/aggregate ownership interaction checks (partial moves, #471).
-- [ ] Preserve existing error-code behavior and add registered codes for new violations.
-- [ ] Expand compile-fail fixtures to cover every violation class.
-- [ ] Add run-pass cases proving accepted ownership patterns remain valid.
+- [x] Preserve existing error-code behavior and add registered codes for new violations.
+- [x] Expand compile-fail fixtures to cover every violation class (`tests/reference_tests.rs`, `tests/ownership_tests.rs`).
+- [x] Add run-pass cases proving accepted ownership patterns remain valid.
 
 ## Issue #138: Generic constraints and `where` clauses
 

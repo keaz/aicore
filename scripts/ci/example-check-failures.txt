@@ -35,6 +35,7 @@ examples/core/non_generic_type_arguments_invalid.aic E1250 # shows type argument
 examples/core/other_language_syntax_invalid.aic E1322,E1323,E1325,E1326 # shows parse errors (with fixes) for syntax from other languages
 examples/core/pub_crate_boundary/app_invalid/src/main.aic E2102 # shows `pub(crate)` items of a dependency package used from another package
 examples/core/receiver_missing_comma_invalid.aic E1024 # shows methods without the comma after the receiver
+examples/core/references_invalid.aic E1265,E1332,E1333,E1334 # shows references that would outlive their place, and arguments that overlap
 examples/core/shared_import_tails/src/main_invalid.aic E2104 # shows the short alias `util` that two imports (`geometry.util`, `text.util`) share
 examples/core/std_type_without_import_invalid.aic E1313 # shows a std type used without its import
 examples/core/total_functions_invalid.aic E2012,E2013,E2014,E2015 # shows one violation of each `total` function rule

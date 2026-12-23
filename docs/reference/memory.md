@@ -153,7 +153,7 @@ error[E1277]: use of moved value 'scores'
 
 **Results that are the argument.** Some functions return the handle they got: `map.insert(m, k, v)` returns `m`, `fn pass(m) { m }` too. Dropping such a result leaves the argument where it was (`map.insert(m, k, v);` keeps `m`), and keeping it moves the argument (`let n = map.insert(m, k, v);`). A `match` on such a result does not keep it: in `match pass(m) { x => ... }`, `x` is a name for the value in `m`, as in `match m { x => ... }`. So `m` stays usable in the arm, and assigning `m` while `x` is used is `E1277`. Give the result a name first (`let n = pass(m);`) to make it independent of `m`. `set.union(a, b)` returns a new set, so `a` and `b` stay with their owners.
 
-**Names in a `match`.** `x` in `match m { Some(x) => ... }` is a name for the value where it is. When something can put another value there, the name is lost, and its next use is `E1277`: an assignment to `m`, to a part that holds the value or to an element of the vector around it, and a `&mut self` method on `m`. Use `x` before the change.
+**Names in a `match`.** `x` in `match m { Some(x) => ... }` is a name for the value where it is. When something can put another value there, the name is lost, and its next use is `E1277`: an assignment to `m`, to a part that holds the value or to an element of the vector around it, a `&mut self` method on `m`, a call with `&mut m`, and a closure that changes `m` through a reference. Use `x` before the change.
 
 **Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`).
 
@@ -353,27 +353,70 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
 - The release of a value goes through its cells one after the other. It needs the same small amount of stack for a list with a million cells as for a short one. So does the walk through a value that crosses to another thread, and a cell that the value holds twice stays one cell there.
 - Your own recursive functions do need stack for each level. A call in [tail position](#tail-calls) does not, and neither does a loop: `while let Cons(value, rest) = list { ...; list = *rest; }`.
 
+## References
+
+`&x` lends the place `x` to a `Ref[T]`, which reads the value. `&mut x` lends it to a `RefMut[T]`, which can also change it. A reference is the address of the place, so a function with a `RefMut` parameter changes the value of its caller:
+
+```aic
+import std.io;
+import std.vec;
+
+struct Position { x: Int, y: Int }
+
+fn append(items: RefMut[Vec[Int]], item: Int) -> () { *items = vec.push(*items, item); }
+fn step(at: RefMut[Position], dx: Int) -> () { at.x += dx; }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items = [1];
+    let old = items;
+    append(&mut items, 2);
+    let mut at = Position { x: 0, y: 3 };
+    step(&mut at, 5);
+    print_int(vec.vec_len(items) + vec.vec_len(old) + at.x);
+    0
+}
+```
+
+You rarely need a `Ref`. A function that only reads a parameter borrows it already ([How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter)), so `fn total(items: Vec[Int])` costs the same as `fn total(items: Ref[Vec[Int]])`. Use `RefMut` for a function that changes a value of its caller, and `&mut self` for a method that does.
+
+What can be lent:
+
+- A local name, a parameter, a constant, and a field, a tuple element or the contents of a box in one of them: `&x`, `&p.x`, `&t.0`, `&*b`, `&*r`. Anything else is `E1268`: give the value a name first.
+- `&mut` needs a `let mut` binding, `self` in a `&mut self` method, or a `RefMut` (`E1267`).
+- `&mut` of a part of a struct with an `invariant` is `E1335`: an assignment checks the invariant, and one through the reference could not. Lend the whole struct.
+- `&x.handle` for a file, socket, channel or another handle type of `std` is `E1336`. The number also tells whether `x` owns the resource. Read it first (`let id = x.handle;`), or lend `x`.
+
+A borrow ends at the last use of the reference, not at the end of its scope:
+
+- As long as a reference is used later, nothing may change its place: no assignment (`E1265`), no `&mut` (`E1263`), no move (`E1278`). The place may not end either (`E1334`).
+- As long as a `RefMut` is used later, nothing else may read the place (`E1264`).
+- Two places overlap when one is a part of the other. `&mut p.x` and `&mut p.y` do not.
+- A change in a `Box` concerns every reference into the box, also one to another part: after `let n = &(*b).name;`, the change `(*b).size = 1;` ends the borrow of `n`. The box can get a cell of its own for the change. Several `RefMut`s to different parts of one box can be used together, because the first one has given the box its own cell.
+- The use of a closure is a use of the references that it captured. Use a copy of a `RefMut` for the last time before the first one is used again.
+- In a call, an argument may not stay in a place that the same call changes: `append_all(&mut v, v)` is `E1333`. A number is copied, and a computed value is a new one, so `append(&mut v, vec.vec_len(v))` is fine.
+
+A reference is a parameter or a local name and nothing else. `E1332` reports each way in which it could get away from its place:
+
+- stored in a field, a payload, a tuple or a container, or returned
+- used as a type argument: `id(&x)` for `fn id[T](x: T)`
+- captured by a closure that is returned, stored, or kept by the called function. A closure that is only called can use the references around it, also to change a value: `each(items, |n: Int| -> () { *sum = *sum + n; })`
+- used on both sides of an `await`, or a parameter of an `async fn`. The frame of the function can be in another place, and in another thread, after the `await`. Borrow again there.
+- given to another thread
+
+The help names the value type to use. A copy of a value is cheap: it shares the storage.
+
+Memory:
+
+- A change through a `RefMut` keeps the [value semantics](#value-semantics-of-collections): what shares storage with the place does not see it. The storage is copied before the first change when it has a second owner, and later changes work in place. The contents of a box get their own cell when `&mut *b` is taken.
+- What a reference names belongs to its owner. Nothing is moved out from behind a reference (`E1327` for a value with one owner), and the end of a reference releases nothing. `*r = value` releases the old value, and runs its `drop`.
+
+Examples: [`references.aic`](../../examples/core/references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
+
 ## Semantics and Rules
 
 - Bindings are immutable by default.
 - Reassignment requires `let mut` at declaration time.
-- Borrow expressions create reference wrappers:
-  - immutable borrow: `Ref[T]`
-  - mutable borrow: `RefMut[T]`
-- A borrow target must be a local binding or a field path of one (`&x`, `&p.x`); borrowing a call result or other temporary is `E1268`.
-- Borrow conflict checks:
-  - cannot take `&mut x` if `x` has any active borrow
-  - cannot take `&x` while a mutable borrow of `x` is active
-- Mutation safety checks:
-  - cannot assign to immutable binding
-  - cannot assign to binding while any active borrow of that binding exists
-- Direct borrow stored in a local (`let r = &x;`) is tracked as a persistent lexical borrow for that binding scope.
-- Temporary borrows in expression position (for example call arguments) are released after expression evaluation.
-- Borrow checking is block-structured and conservative across control flow:
-  - branch bodies are checked in isolated cloned borrow states
-  - loop bodies are checked under loop-local borrow state snapshots
-- Assignment remains type-checked in addition to mutability/borrow checks.
-- Current model focuses on alias/mutability safety for local bindings; explicit lifetime syntax is not part of the surface language.
+- `&x` and `&mut x` lend a place: see [References](#references). There is no syntax for lifetimes.
 - Moves apply only to values with a resource handle, a future or a `drop` method: see [Ownership of resource handles](#ownership-of-resource-handles).
 - Scope-exit cleanup:
   - locals are cleaned up in reverse lexical order at every scope exit, including early exits (`return`, `break`, `continue`, and the error return of `?`)
@@ -388,7 +431,7 @@ A `Box[T]` ([Types](./types.md#box-and-recursive-types)) is one heap block with 
   - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
   - a value that crosses to another thread is one value with the one that stays: `drop` runs once for both, when the last one goes away
   - a `Drop` impl for a handle type itself (`impl Drop[Map[String, Int]]`) works the same way: `drop` runs for the owner, and the handle is closed after it when it is still open. `Async` and `Set` cannot have one
-  - every other type is `E1375`: a primitive type, `String`, `Vec`, `Option`, `Result`, a tuple, `Fn`, a `dyn` type, a type with a `Ref` in it, and the structs of `std`. Put the value into a struct of your program, `struct Owner { value: .. }`, and implement `Drop` for the struct. An alias of your struct is fine
+  - every other type is `E1375`: a primitive type, `String`, `Vec`, `Option`, `Result`, a tuple, `Fn`, a `dyn` type, and the structs of `std`. Put the value into a struct of your program, `struct Owner { value: .. }`, and implement `Drop` for the struct. An alias of your struct is fine
   - only the owner runs `drop`: a call in the program is `E1374`, see [Calling `drop`](#calling-drop)
 - Resource handle pattern:
 
@@ -698,16 +741,22 @@ The message exists on Linux and macOS, on x86-64 and arm64. On Windows it is not
 
 ## Diagnostic mapping
 
-- `E1263`: conflicting mutable borrow
-- `E1264`: immutable borrow while mutable borrow is active
-- `E1265`: assignment while borrowed, or a `match` guard that changes a matched value with one owner
+- `E1263`: mutable borrow of a place while a reference to it is still used
+- `E1264`: borrow or read of a place while a `RefMut` to it is still used
+- `E1265`: assignment to a place while a reference to it is still used, or a `match` guard that changes a matched value with one owner
 - `E1266`: assignment to immutable binding
-- `E1267`: mutable borrow of immutable binding
+- `E1267`: mutable borrow of an immutable binding, or through a `Ref`
 - `E1268`: borrow target is not a local binding or a field path of one
 - `E1269`: assignment type mismatch
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
-- `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active
-- `E1327`: move of such a value out of something that keeps it
+- `E1278`: move of a value with a resource handle or a `drop` method while a reference to it is still used
+- `E1298`: assignment through a `Ref`
+- `E1327`: move of such a value out of something that keeps it, or from behind a reference
+- `E1332`: a reference that gets away from its place: stored, returned, captured by a closure that something keeps, held across `await`, or given to another thread
+- `E1333`: an argument that overlaps with a `RefMut` argument of the same call
+- `E1334`: a place that ends while a reference to it is still used
+- `E1335`: `&mut` of a part of a struct with an `invariant`
+- `E1336`: reference to the number (`handle`) of a handle type of `std`
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1362`: a `Map` or `Set` should keep such a value
 - `E1328`: a generic function that copies its argument is called with such a value

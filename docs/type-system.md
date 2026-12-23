@@ -24,24 +24,28 @@
 - `await` requires `Async[T]` and is valid only inside `async fn`.
 - Result propagation `expr?` requires `expr: Result[T, E]` and enclosing return type `Result[U, E]`.
 - `?` never performs implicit error conversion; mismatched `E` types are diagnostics.
-- Borrow expressions produce reference wrapper types:
+- Borrow expressions produce references, the address of a place (see [References](reference/memory.md#references)):
   - `&x` => `Ref[T]`
   - `&mut x` => `RefMut[T]`
+  - `*r` is the value in the place; fields, elements, method calls and `match` look through `r`
 - Assignment is type-checked (`name = expr`) and must match binding type.
 - Typed holes (`_`) are accepted in type annotations (parameter, return, let, struct-field positions), infer from usage context, and emit warning `E6003` (not a hard error).
-- Borrow/alias checks (MVP):
-  - mutable borrow requires mutable binding (`E1267`)
-  - conflicting mutable/immutable borrows are rejected (`E1263`, `E1264`)
-  - assignment while borrowed is rejected (`E1265`)
+- Borrow checks (a borrow ends at the last use of its reference, on every path):
+  - mutable borrow requires a mutable binding or a `RefMut` (`E1267`)
+  - a borrow, read, assignment, move or end of a place that conflicts with a reference that is used later is rejected (`E1263`, `E1264`, `E1265`, `E1278`, `E1334`)
+  - an argument may not overlap with a `RefMut` argument of the same call (`E1333`)
+  - a reference is a parameter or a local name; it cannot be stored, returned, kept by a closure, held across `await` or sent to a thread (`E1332`)
+  - `&mut` of a part of a struct with an `invariant` is rejected (`E1335`), and so is a reference to the `handle` field of a `std` handle (`E1336`)
   - assignment to immutable binding is rejected (`E1266`)
-  - borrow target must be a local variable (`E1268`)
+  - a write through a `Ref` is rejected (`E1298`)
+  - borrow target must be a local variable or a part of one (`E1268`)
 - Match-pattern diagnostics:
   - `E1270`: non-`Bool` guard expression
   - `E1271`: or-pattern binding name-set mismatch
   - `E1272`: or-pattern binding type mismatch
 - Move diagnostics, for values that contain a resource handle, a future or a type with a `drop` method (all other values are shared and never moved, see [Memory](reference/memory.md#ownership-of-resource-handles)):
   - `E1277`: use of a value after it, or a part of it, moved: through `let`, assignment, calls, fields, payloads, containers, captures, `return`, and on any path into a join or loop
-  - `E1278`: cannot move while borrowed
+  - `E1278`: cannot move while a reference is still used
   - `E1327`: cannot move out of something that keeps the value
   - `E1328`: a generic function that copies its argument cannot take such a value
 - `null` is forbidden; absence is modeled only via `Option[T]`.
@@ -237,8 +241,7 @@ Type-focused status:
   - Current: trait bounds are marker-only.
   - Target: trait method signatures + impl method conformance + bounded method resolution (static dispatch MVP).
 - `#137` borrow checker completeness
-  - Current: alias/mutability checks for lexical local borrows (`E1263`-`E1269`); flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`).
-  - Target: cross-call borrow reasoning ([#472](https://github.com/keaz/aicore/issues/472)).
+  - Current: flow-sensitive borrow checks for fields, loops, closures and arguments (`E1263`-`E1269`, `E1332`-`E1336`), and flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`). References cannot be stored or returned, so a signature needs no lifetimes.
 - `#157` deterministic drop ordering
   - Current: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
   - Target: cleanup on panic ([#474](https://github.com/keaz/aicore/issues/474)).

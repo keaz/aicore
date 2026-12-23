@@ -22,6 +22,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them
 - `core/box_list.aic`, `core/box_tree.aic`, `core/box_expression_ast.aic` - recursive types through `Box` and `Vec`: a list with a million cells, a search tree, and an expression language with nested patterns and JSON
+- `core/references.aic` - functions that change a value of their caller through a `RefMut`, borrows that end at the last use, and closures with a reference; `core/references_invalid.aic` shows the errors
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run
 - `core/moved_by_call_invalid.aic` - a value that is used after a call took it over, with the line in the called function that keeps it
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch

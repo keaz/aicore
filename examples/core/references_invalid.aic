@@ -1,0 +1,47 @@
+module examples.core.references_invalid;
+
+import std.vec;
+
+// A reference is only valid as long as its place is. So it can be a parameter
+// or a local name, and nothing can keep it (E1332). The help of each error
+// names the value to use instead. `references.aic` has the valid forms.
+
+struct Cursor {
+    // E1332: a reference cannot be stored in a field.
+    target: Ref[Int],
+}
+
+// E1332: a reference cannot be returned.
+fn larger(a: Ref[Int], b: Ref[Int]) -> Ref[Int] {
+    if *a > *b {
+        a
+    } else {
+        b
+    }
+}
+
+fn append(items: RefMut[Vec[Int]], more: Vec[Int]) -> () {
+    for item in more {
+        *items = vec.push(*items, item);
+    }
+}
+
+fn main() -> Int {
+    let mut items = [1, 2];
+
+    // E1265: `first` is used after the assignment.
+    let mut value = 1;
+    let first = &value;
+    value = 2;
+    let sum = *first + value;
+
+    // E1333: the call changes `items` while it reads the same vector.
+    append(&mut items, items);
+
+    // E1334: `inner` ends before the reference to it.
+    let last = {
+        let inner = 3;
+        &inner
+    };
+    sum + *last
+}

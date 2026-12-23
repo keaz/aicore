@@ -1,0 +1,91 @@
+// References (ADR 0002): `&place` and `&mut place` lend a value to a function
+// or to a local name. A `RefMut` parameter changes the value of the caller.
+// A borrow ends at the last use of the reference. See `references_invalid.aic`
+// for what a reference cannot do.
+//
+// A function that only reads a parameter needs no reference: it borrows the
+// value anyway.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Position {
+    x: Int,
+    y: Int,
+}
+
+struct Player {
+    name: String,
+    items: Vec[String],
+    at: Position,
+}
+
+// `*items` is the vector of the caller.
+fn pick_up(items: RefMut[Vec[String]], item: String) -> () {
+    *items = vec.push(*items, item);
+}
+
+// Fields, elements and methods look through a reference.
+fn step(at: RefMut[Position], dx: Int) -> () {
+    at.x += dx;
+}
+
+fn rename(player: RefMut[Player], name: String) -> () {
+    player.name = name;
+    // A part of what the reference names can be lent on.
+    step(&mut player.at, 10);
+}
+
+fn swap[T](a: RefMut[T], b: RefMut[T]) -> () {
+    let old = *a;
+    *a = *b;
+    *b = old;
+}
+
+fn longest(names: Ref[Vec[String]]) -> Int {
+    let mut most = 0;
+    for name in *names {
+        if len(name) > most {
+            most = len(name);
+        };
+    };
+    most
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut player = Player {name: "Ann", items: ["map"], at: Position {x: 1, y: 2}};
+    let before = player;
+
+    pick_up(&mut player.items, "lamp");
+    pick_up(&mut player.items, "rope");
+    rename(&mut player, "Anna");
+    println_str(f"{player.name} {vec.vec_len(player.items)} {player.at.x}");
+    // The copy has its own value: a change copies the vector once.
+    println_str(f"{before.name} {vec.vec_len(before.items)} {before.at.x}");
+
+    // Two parts of one value, at the same time.
+    swap(&mut player.at.x, &mut player.at.y);
+    println_str(f"{player.at.x} {player.at.y}");
+
+    // The last use of `counter` ends the borrow, so `total` can be used again.
+    let mut total = 0;
+    let counter = &mut total;
+    for i in 1..5 {
+        *counter += i;
+    };
+    total = total * 2;
+
+    // A closure can use the reference as long as it does not get away.
+    let bonus = &mut total;
+    let award = |points: Int| -> () {
+        *bonus = *bonus + points;
+    };
+    award(5);
+    award(6);
+
+    let items = &player.items;
+    println_str(f"{total} {longest(items)}");
+    print_int(total + longest(items) + player.at.y);
+    0
+}
