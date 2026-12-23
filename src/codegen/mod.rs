@@ -37,6 +37,7 @@ mod generator_fs_env;
 mod generator_io;
 mod generator_json_box;
 mod generator_json_regex;
+mod generator_map;
 mod generator_match;
 mod generator_memory;
 mod generator_net_tls_buffer;
@@ -1877,6 +1878,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_log_emit_intrinsic",
     "aic_log_set_json_output_intrinsic",
     "aic_log_set_level_intrinsic",
+    "aic_map_clear_intrinsic",
     "aic_map_close_intrinsic",
     "aic_map_contains_key_intrinsic",
     "aic_map_entries_intrinsic",
@@ -4857,6 +4859,7 @@ fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
         ("map", "get") => Some("aic_map_get_intrinsic"),
         ("map", "contains_key") => Some("aic_map_contains_key_intrinsic"),
         ("map", "remove") => Some("aic_map_remove_intrinsic"),
+        ("map", "clear") => Some("aic_map_clear_intrinsic"),
         ("map", "size") => Some("aic_map_size_intrinsic"),
         ("map", "keys") => Some("aic_map_keys_intrinsic"),
         ("map", "values") => Some("aic_map_values_intrinsic"),

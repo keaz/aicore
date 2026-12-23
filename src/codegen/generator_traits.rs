@@ -20,6 +20,7 @@
 //! into a list. The other traits need an `impl` for such a type, so there the
 //! program recurses itself.
 
+use super::generator_map::MapPart;
 use super::*;
 use crate::core_traits::CoreTrait;
 
@@ -293,7 +294,11 @@ impl<'a> Generator<'a> {
         Some(result)
     }
 
-    fn core_impl(&self, core: CoreTrait, ty: &LType) -> Option<&crate::core_traits::CoreImpl> {
+    pub(super) fn core_impl(
+        &self,
+        core: CoreTrait,
+        ty: &LType,
+    ) -> Option<&crate::core_traits::CoreImpl> {
         if !matches!(ty, LType::Struct(_) | LType::Enum(_)) {
             return None;
         }
@@ -381,7 +386,7 @@ impl<'a> Generator<'a> {
 
     /// `push_eq` for code outside of these functions. A comparison that an
     /// `impl Eq` makes while another one runs is complete when it returns.
-    fn push_whole_eq(
+    pub(super) fn push_whole_eq(
         &mut self,
         ty: &LType,
         lhs: &str,
@@ -573,16 +578,8 @@ impl<'a> Generator<'a> {
             lines.push("same:".to_string());
             self.push_loop_end(lines);
         } else if is_named(ty, "Map") {
-            let left = self.push_map_entries(ty, "%v", lines);
-            let right = self.push_map_entries(ty, "%w", lines);
-            if let (Some((entries, left)), Some((_, right))) = (left, right) {
-                // The entries go away below, so no comparison may wait.
-                let same = self.push_whole_eq(&entries, &left, &right, lines);
-                self.push_param_release(&entries, &left, lines);
-                self.push_param_release(&entries, &right, lines);
-                lines.push(format!("  ret i1 {same}"));
-                return;
-            }
+            self.push_map_eq(ty, lines);
+            return;
         } else if let LType::Struct(layout) = ty {
             for (index, part_ty) in field_parts(layout) {
                 let same = equal_parts(self, &part_ty, index, lines);
@@ -647,7 +644,13 @@ impl<'a> Generator<'a> {
     // Ord
 
     /// -1, 0 or 1 as an `i64`.
-    fn push_cmp(&mut self, ty: &LType, lhs: &str, rhs: &str, lines: &mut Vec<String>) -> String {
+    pub(super) fn push_cmp(
+        &mut self,
+        ty: &LType,
+        lhs: &str,
+        rhs: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
         let llvm_ty = llvm_type(ty);
         if *ty == LType::Unit {
             return "0".to_string();
@@ -807,7 +810,7 @@ impl<'a> Generator<'a> {
         mixed
     }
 
-    fn push_hash(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
+    pub(super) fn push_hash(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) -> String {
         let seed = HASH_SEED.to_string();
         if *ty == LType::Unit {
             return self.push_hash_mix(&seed, "0", lines);
@@ -1348,7 +1351,66 @@ impl<'a> Generator<'a> {
         );
     }
 
-    /// The entries of a map as a new `Vec[MapEntry[K, V]]`, sorted by key.
+    /// Two maps are equal when they have as many entries, and `%w` has an equal
+    /// value for each key of `%v`. This needs no order of the keys.
+    fn push_map_eq(&mut self, ty: &LType, lines: &mut Vec<String>) {
+        let span = crate::span::Span::new(0, 0);
+        let Some(types) = self.map_types(ty, "a core trait", span) else {
+            return;
+        };
+        let Some((entries_ty, entries)) = self.push_map_entries(ty, "%v", lines) else {
+            return;
+        };
+        let Some(items) = self.push_items(&entries_ty, &entries, lines) else {
+            return;
+        };
+        let descriptor = self.map_type_operand(&types);
+        let handle = self.push_part(ty, "%w", 0, lines);
+        let handle = self.push_handle_id(&handle, lines);
+        let key_llvm = llvm_slot_type(&types.key);
+        let value_llvm = llvm_slot_type(&types.value);
+        lines.extend([
+            "  %size_slot = alloca i64".to_string(),
+            format!("  %key_slot = alloca {key_llvm}"),
+            format!("  %value_slot = alloca {value_llvm}"),
+            format!("  %key_raw = bitcast {key_llvm}* %key_slot to i8*"),
+            format!("  %value_raw = bitcast {value_llvm}* %value_slot to i8*"),
+        ]);
+        let size = self.push_map_size(&handle, "%size_slot", lines);
+        lines.extend([
+            format!("  %same_size = icmp eq i64 {}, {size}", items.len),
+            "  br i1 %same_size, label %items, label %different".to_string(),
+            "items:".to_string(),
+        ]);
+        self.push_loop_start(&items.len, lines);
+        let item = self.push_item(&items, lines);
+        let key = self.push_part(&items.ty, &item, 0, lines);
+        let value = self.push_part(&items.ty, &item, 1, lines);
+        let hash = self.push_hash(&types.key, &key, lines);
+        lines.extend([
+            format!("  store {key_llvm} {key}, {key_llvm}* %key_slot"),
+            format!(
+                "  %found = call i64 @aic_rt_map_get(i8* {descriptor}, i64 {handle}, i64 {hash}, i8* %key_raw, i8* %value_raw)"
+            ),
+            "  %is_found = icmp ne i64 %found, 0".to_string(),
+            "  br i1 %is_found, label %compare, label %different".to_string(),
+            "compare:".to_string(),
+            format!("  %other = load {value_llvm}, {value_llvm}* %value_slot"),
+        ]);
+        // `%other` goes away below, so no comparison may wait.
+        let same = self.push_whole_eq(&types.value, &value, "%other", lines);
+        self.push_param_release(&types.value, "%other", lines);
+        lines.push(format!("  br i1 {same}, label %same, label %different"));
+        lines.push("same:".to_string());
+        self.push_loop_end(lines);
+        self.push_param_release(&entries_ty, &entries, lines);
+        lines.push("  ret i1 true".to_string());
+        lines.push("different:".to_string());
+        self.push_param_release(&entries_ty, &entries, lines);
+        lines.push("  ret i1 false".to_string());
+    }
+
+    /// The entries of a map as a new `Vec[MapEntry[K, V]]`, in its order.
     fn push_map_entries(
         &mut self,
         ty: &LType,
@@ -1356,25 +1418,24 @@ impl<'a> Generator<'a> {
         lines: &mut Vec<String>,
     ) -> Option<(LType, String)> {
         let span = crate::span::Span::new(0, 0);
-        let (key_ty, value_ty) = self.map_key_value_types(ty, "a core trait", span)?;
+        let types = self.map_types(ty, "a core trait", span)?;
+        let (key_ty, value_ty) = (render_type(&types.key), render_type(&types.value));
         let vec_repr = format!("Vec[MapEntry[{key_ty}, {value_ty}]]");
         let vec_ty = self.parse_type_repr(&vec_repr, span)?;
-        let function = self.map_entries_runtime_fn(&key_ty, &value_ty, span)?;
+        let descriptor = self.map_type_operand(&types);
         self.extern_decls
             .insert("declare void @aic_rt_vec_adopt(i8*, i64)".to_string());
         let llvm_ty = llvm_type(&vec_ty);
         let handle = self.push_part(ty, map, 0, lines);
-        let [items_slot, count_slot, status] = std::array::from_fn(|_| self.new_temp());
-        let [items, count, raw] = std::array::from_fn(|_| self.new_temp());
+        let handle = self.push_handle_id(&handle, lines);
+        let [items_slot, count_slot, raw] = std::array::from_fn(|_| self.new_temp());
+        lines.push(format!("  {items_slot} = alloca i8*"));
+        lines.push(format!("  {count_slot} = alloca i64"));
+        let slots = [&items_slot[..], &count_slot];
+        let (items, count) =
+            self.push_map_items(&descriptor, &handle, MapPart::Entries, slots, lines);
         let [with_ptr, with_len, entries] = std::array::from_fn(|_| self.new_temp());
         lines.extend([
-            format!("  {items_slot} = alloca i8*"),
-            format!("  {count_slot} = alloca i64"),
-            format!(
-                "  {status} = call i64 @{function}(i64 {handle}, i8** {items_slot}, i64* {count_slot})"
-            ),
-            format!("  {items} = load i8*, i8** {items_slot}"),
-            format!("  {count} = load i64, i64* {count_slot}"),
             format!("  call void @aic_rt_vec_adopt(i8* {items}, i64 {count})"),
             format!("  {raw} = ptrtoint i8* {items} to i64"),
             format!("  {with_ptr} = insertvalue {llvm_ty} undef, i64 {raw}, 0"),

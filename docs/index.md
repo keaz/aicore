@@ -5,7 +5,7 @@ Start here if you want the shortest path to the right docs.
 ## Paths
 
 - Project overview, setup and feature status: [README](../README.md) ([status matrix](../README.md#status))
-- Language reference: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [effects](reference/effects.md), [core traits](reference/core-traits.md), [memory](reference/memory.md)
+- Language reference: [syntax](reference/syntax.md) and the full [grammar](grammar.ebnf), [types](reference/types.md), [expressions](reference/expressions.md), [statements](reference/statements.md), [pattern matching](reference/pattern-matching.md), [effects](reference/effects.md), [core traits](reference/core-traits.md), [maps and sets](reference/maps-and-sets.md), [memory](reference/memory.md)
 - Standard library and IO: [Std API index](std-api/index.md), [IO API reference](io-api-reference.md), [IO cookbook](io-cookbook.md)
 - Runnable examples: [examples/README.md](../examples/README.md)
 - Documentation examples and workflows: [docs/examples/README.md](examples/README.md)

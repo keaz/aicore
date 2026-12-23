@@ -293,18 +293,17 @@ fn assert_program_prints_42(source: &str) {
 }
 
 fn assert_unsupported_map_key_diagnostic(source: &str) {
-    // `aic check` rejects key types the runtime cannot store (E1292), so the
-    // program never reaches code generation.
+    // `aic check` rejects key types without `Hash` (E1361), so the program
+    // never reaches code generation.
     let dir = tempdir().expect("tempdir");
     let src = dir.path().join("main.aic");
     fs::write(&src, source).expect("write source");
     let front = run_frontend(&src).expect("frontend");
     assert!(
-        front.diagnostics.iter().any(|d| {
-            d.code == "E1292"
-                && d.message
-                    .contains("supported key types are String, Bytes, Int, UInt64, Bool")
-        }),
+        front
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == "E1361" && d.message.contains("which needs `Hash` and `Eq`") }),
         "diags={:#?}",
         front.diagnostics
     );
@@ -5402,7 +5401,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 }
 
 #[test]
-fn exec_map_string_sso_boundary_behavior_matches_with_and_without_sso() {
+fn exec_map_keeps_short_and_long_strings_when_values_are_replaced() {
     let src = r#"
 import std.io;
 import std.map;
@@ -5447,19 +5446,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 }
 "#;
 
-    let (code_on, stdout_on, stderr_on) = compile_and_run(src);
-    assert_eq!(code_on, 0, "stderr={stderr_on}");
-    assert_eq!(stdout_on, "42\n");
-
-    let (code_off, stdout_off, stderr_off) = compile_and_run_with_setup_and_args_and_input_and_env(
-        src,
-        &[],
-        "",
-        &[("AIC_RT_DISABLE_MAP_SSO", "1")],
-        |_| {},
-    );
-    assert_eq!(code_off, 0, "stderr={stderr_off}");
-    assert_eq!(stdout_off, "42\n");
+    assert_program_prints_42(src);
 }
 
 #[test]

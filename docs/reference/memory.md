@@ -142,7 +142,7 @@ fn main() -> Int {
 
 To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `Drop` is implemented for one concrete type at a time: with `impl Drop[Named[Int]]`, a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
 
-`Map` and `Set` cannot store a handle (`E1292`): keep the handles in a `Vec` and store their indexes.
+`Map` and `Set` cannot store a value with one owner (`E1362`): keep such values in a `Vec` and store their indexes.
 
 ## Ownership of data
 
@@ -267,6 +267,7 @@ fn value_semantics() -> Bool {
 - An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`.
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
+- `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
 - Handle types have reference semantics: `Map[K, V]`, `Set[T]`, `ByteBuffer`, file handles, sockets, and channels refer to a runtime object, so every copy of the handle observes changes made through any copy. `Map`/`Set` functions that return a map return the same handle.
 
 ### Taking values out of a `Vec`
@@ -591,16 +592,6 @@ fn demo() -> Int {
   - [`docs/runtime-performance/tail-call-optimization.md`](../runtime-performance/tail-call-optimization.md)
   - `examples/core/tail_call_optimization.aic`
 
-## Small String Optimization (Map Runtime Storage)
-
-- Runtime map storage in the C runtime applies small-string optimization (SSO) for map string fields.
-- Strings with byte length `<= 23` are stored inline (no per-value heap allocation for stored map entry strings).
-- Strings with byte length `>= 24` remain heap-backed.
-- API behavior is unchanged; this is a runtime storage optimization.
-- Detailed guide and benchmark workflow:
-  - [`docs/runtime-performance/small-string-optimization.md`](../runtime-performance/small-string-optimization.md)
-  - `examples/core/sso_map_workload.aic`
-
 ## Diagnostic mapping
 
 - `E1263`: conflicting mutable borrow
@@ -614,6 +605,7 @@ fn demo() -> Int {
 - `E1278`: move of a value with a resource handle or a `drop` method while an overlapping borrow is active
 - `E1327`: move of such a value out of something that keeps it
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
+- `E1362`: a `Map` or `Set` should keep such a value
 - `E1328`: a generic function that copies its argument is called with such a value
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body

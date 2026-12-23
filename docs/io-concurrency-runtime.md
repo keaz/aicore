@@ -241,7 +241,7 @@ have this effect:
 
 | Object | Several threads at the same time |
 |---|---|
-| `Map`, `Set` | One call at a time. Only calls on the same map wait for each other. Several calls are not one step: another thread can come between `get` and `insert`. Use a `Mutex` for that. |
+| `Map`, `Set` | One call at a time. Only calls on the same map wait for each other. Several calls are not one step: another thread can come between `get` and `insert`. Use a `Mutex` for that. Once a second thread can reach a map, keys and values are copied in full on their way in and out. |
 | `ByteBuffer` | One call at a time. All threads share one position. |
 | `FileHandle` | Calls run one after the other, in any order. `file_close` ends the handle at once; a call that already runs finishes first. |
 | `ProcHandle` | One thread gets the result of `wait`; the others get `UnknownProcess`. `kill` and `is_running` work while another thread waits. |

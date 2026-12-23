@@ -2,7 +2,6 @@ use std::fs;
 use std::process::{Command, Stdio};
 
 use aicore::codegen::{compile_with_clang, emit_llvm};
-use aicore::diagnostics::Diagnostic;
 use aicore::driver::{has_errors, run_frontend};
 use tempfile::tempdir;
 
@@ -37,33 +36,6 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
         String::from_utf8_lossy(&output.stdout).to_string(),
         String::from_utf8_lossy(&output.stderr).to_string(),
     )
-}
-
-fn backend_diagnostics(source: &str) -> Vec<Diagnostic> {
-    let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
-    fs::write(&src, source).expect("write source");
-
-    let front = run_frontend(&src).expect("frontend");
-    // `aic check` rejects these shapes first (E1292); code generation keeps
-    // its own diagnostic as a second line of defense.
-    let frontend_errors = front
-        .diagnostics
-        .iter()
-        .filter(|d| matches!(d.severity, aicore::diagnostics::Severity::Error))
-        .map(|d| d.code.as_str())
-        .collect::<Vec<_>>();
-    assert!(
-        !frontend_errors.is_empty() && frontend_errors.iter().all(|code| *code == "E1292"),
-        "diagnostics: {:#?}",
-        front.diagnostics
-    );
-
-    let lowered = front.lowered();
-    match emit_llvm(&lowered, &src.to_string_lossy()) {
-        Ok(_) => panic!("expected backend diagnostics"),
-        Err(diags) => diags,
-    }
 }
 
 fn assert_prints_42(source: &str) {
@@ -379,72 +351,4 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 "#;
 
     assert_prints_42(src);
-}
-
-#[test]
-fn map_unsupported_shape_keeps_e5011_deterministic() {
-    let src = r#"
-import std.io;
-import std.map;
-
-fn main() -> Int effects { io, env } capabilities { io, env } {
-    let _m: Map[String, Float64] = map.new_map();
-    0
-}
-"#;
-
-    let diags1 = backend_diagnostics(src);
-    let diags2 = backend_diagnostics(src);
-    let summary1: Vec<(String, String)> = diags1
-        .iter()
-        .map(|d| (d.code.clone(), d.message.clone()))
-        .collect();
-    let summary2: Vec<(String, String)> = diags2
-        .iter()
-        .map(|d| (d.code.clone(), d.message.clone()))
-        .collect();
-
-    assert_eq!(summary1, summary2);
-    assert!(summary1.iter().any(|(code, message)| {
-        code == "E5011"
-            && message.contains("supports only map values String, Bytes, Int, Bool, and UInt64")
-    }));
-    assert!(
-        !summary1
-            .iter()
-            .any(|(code, message)| code == "E5001" && message.contains("unknown local variable")),
-        "unsupported map shapes must not cascade into unknown-local diagnostics: {summary1:#?}"
-    );
-}
-
-#[test]
-fn set_unsupported_float_keys_report_e5011_without_unknown_local_cascade() {
-    let src = r#"
-import std.io;
-import std.set;
-
-fn main() -> Int effects { io } capabilities { io } {
-    let s0: Set[Float] = set.new_set();
-    let s1 = set.add(s0, 1.5);
-    if set.has(s1, 1.5) {
-        print_int(42);
-    } else {
-        print_int(0);
-    };
-    0
-}
-"#;
-
-    let diags = backend_diagnostics(src);
-    assert!(diags.iter().any(|d| {
-        d.code == "E5011"
-            && d.message
-                .contains("supports only map keys String, Bytes, Int, UInt64, and Bool")
-    }));
-    assert!(
-        !diags
-            .iter()
-            .any(|d| d.code == "E5001" && d.message.contains("unknown local variable")),
-        "unsupported set key diagnostics must stay focused: {diags:#?}"
-    );
 }

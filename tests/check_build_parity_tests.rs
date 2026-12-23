@@ -665,6 +665,7 @@ fn unit_type_arguments_lower_without_void_values() {
         "enum Wrap[T] { One(T), Two(T, Int) }\nfn pick[A, B](a: A, b: B) -> B { b }\nfn main() -> Int {\n    let w: Wrap[()] = Two((), 3);\n    let e: () = pick(1, ());\n    match w { One(u) => 1, Two(u, k) => k }\n}\n",
         "fn apply[T](f: Fn(T) -> T, x: T) -> T { f(x) }\nfn main() -> Int {\n    let r: () = apply(|x: ()| -> () { x }, ());\n    0\n}\n",
         "import std.vec;\nfn main() -> Int {\n    let mut v: Vec[()] = vec.new_vec();\n    v = vec.push(v, ());\n    v = vec.set(v, 0, ());\n    v[0] = ();\n    let x: () = v[0];\n    let f = vec.first(v);\n    let n = match vec.get(v, 0) { Some(u) => 1, None => 0 };\n    for u in v { let k = u; }\n    vec.vec_len(v) + n\n}\n",
+        "import std.map;\nfn main() -> Int {\n    let mut m: Map[(), ()] = map.new_map();\n    m = map.insert(m, (), ());\n    let u: Option[()] = map.get(m, ());\n    for e in map.entries(m) { let k: () = e.key; };\n    map.size(m)\n}\n",
         "import std.option;\nfn main() -> Int {\n    let o: Option[()] = Some(());\n    let a: () = o.unwrap_or(());\n    let m: Option[Int] = o.map(|u: ()| -> Int { 3 });\n    match o.zip(m) { Some(p) => p.1, None => 0 }\n}\n",
         "import std.json;\nstruct S { u: (), n: Int }\nfn main() -> Int {\n    let e = json.encode(S { u: (), n: 1 });\n    match json.parse(\"{\\\"n\\\":5,\\\"u\\\":null}\") {\n        Ok(v) => {\n            let r: Result[S, JsonError] = json.decode_with(v, None);\n            match r { Ok(s) => s.n, Err(_) => 0 }\n        },\n        Err(_) => 0,\n    }\n}\n",
     ];
@@ -682,18 +683,16 @@ fn unit_type_arguments_lower_without_void_values() {
 
 #[test]
 fn unit_values_keep_their_check_errors() {
-    // `()` values build now, but what the checker rejected stays rejected:
-    // `()` is not a `Map` value type.
+    // `()` values build now, but what the checker rejected stays rejected.
     let cases = [
-        (
-            "import std.map;\nfn main() -> Int {\n    let m: Map[String, ()] = map.new_map();\n    0\n}\n",
-            "E1292",
-        ),
         (
             "struct S { u: () }\nfn main() -> Int {\n    let s = S { u: 1 };\n    0\n}\n",
             "E1226",
         ),
-        ("fn f(u: ()) -> Int { 0 }\nfn main() -> Int { f(1) }\n", "E1214"),
+        (
+            "fn f(u: ()) -> Int { 0 }\nfn main() -> Int { f(1) }\n",
+            "E1214",
+        ),
     ];
     for (source, code) in cases {
         let (front, _path, _dir) = frontend_for_source(source);

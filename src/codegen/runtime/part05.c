@@ -3560,7 +3560,7 @@ static int64_t aic_rt_http_server_query_to_map(const char* query_ptr, size_t que
         *out_handle = 0;
     }
     int64_t handle = 0;
-    if (aic_rt_map_new(1, 1, &handle) != 0) {
+    if (aic_rt_map_new(&aic_rt_map_strings, &handle) != 0) {
         return 9;
     }
     if (out_handle != NULL) {
@@ -3632,7 +3632,7 @@ static int64_t aic_rt_http_server_headers_to_map(
         *out_has_chunked_transfer = 0;
     }
     int64_t handle = 0;
-    if (aic_rt_map_new(1, 1, &handle) != 0) {
+    if (aic_rt_map_new(&aic_rt_map_strings, &handle) != 0) {
         return 9;
     }
     if (out_handle != NULL) {
@@ -4395,7 +4395,7 @@ int64_t aic_rt_http_server_write_response(
     }
 
     AIC_RT_USE_MAP(headers_slot, headers_handle);
-    if (headers_slot == NULL || headers_slot->value_kind != 1) {
+    if (headers_slot == NULL || headers_slot->type != &aic_rt_map_strings) {
         return 3;
     }
 
@@ -4407,7 +4407,7 @@ int64_t aic_rt_http_server_write_response(
         return 1;
     }
 
-    size_t* order = aic_rt_map_sorted_order(headers_slot);
+    uint32_t* order = aic_rt_map_sorted_order(headers_slot);
     if (headers_slot->len > 0 && order == NULL) {
         free(reason);
         return 9;
@@ -4415,11 +4415,11 @@ int64_t aic_rt_http_server_write_response(
 
     size_t headers_bytes = 0;
     for (size_t i = 0; i < headers_slot->len; ++i) {
-        AicMapEntryStorage* entry = &headers_slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
+        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
+        const char* key_ptr = entry->key_ptr;
+        const char* value_ptr = entry->value_ptr;
         if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->str_value_len > 0 && value_ptr == NULL)) {
+            (entry->value_len > 0 && value_ptr == NULL)) {
             continue;
         }
         if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
@@ -4430,15 +4430,15 @@ int64_t aic_rt_http_server_write_response(
             entry->key_len,
             entry->key_len,
             value_ptr,
-            entry->str_value_len,
-            entry->str_value_len
+            entry->value_len,
+            entry->value_len
         );
         if (valid != 0) {
             free(order);
             free(reason);
             return 3;
         }
-        headers_bytes += (size_t)entry->key_len + 2 + (size_t)entry->str_value_len + 2;
+        headers_bytes += (size_t)entry->key_len + 2 + (size_t)entry->value_len + 2;
     }
 
     char status_buf[32];
@@ -4487,11 +4487,11 @@ int64_t aic_rt_http_server_write_response(
     wire[pos++] = '\n';
 
     for (size_t i = 0; i < headers_slot->len; ++i) {
-        AicMapEntryStorage* entry = &headers_slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
+        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
+        const char* key_ptr = entry->key_ptr;
+        const char* value_ptr = entry->value_ptr;
         if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->str_value_len > 0 && value_ptr == NULL)) {
+            (entry->value_len > 0 && value_ptr == NULL)) {
             continue;
         }
         if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
@@ -4501,8 +4501,8 @@ int64_t aic_rt_http_server_write_response(
         pos += (size_t)entry->key_len;
         wire[pos++] = ':';
         wire[pos++] = ' ';
-        memcpy(wire + pos, value_ptr, (size_t)entry->str_value_len);
-        pos += (size_t)entry->str_value_len;
+        memcpy(wire + pos, value_ptr, (size_t)entry->value_len);
+        pos += (size_t)entry->value_len;
         wire[pos++] = '\r';
         wire[pos++] = '\n';
     }
@@ -5147,7 +5147,7 @@ int64_t aic_rt_http_server_async_write_response(
     }
 
     AIC_RT_USE_MAP(headers_slot, headers_handle);
-    if (headers_slot == NULL || headers_slot->value_kind != 1) {
+    if (headers_slot == NULL || headers_slot->type != &aic_rt_map_strings) {
         return 3;
     }
 
@@ -5159,7 +5159,7 @@ int64_t aic_rt_http_server_async_write_response(
         return 1;
     }
 
-    size_t* order = aic_rt_map_sorted_order(headers_slot);
+    uint32_t* order = aic_rt_map_sorted_order(headers_slot);
     if (headers_slot->len > 0 && order == NULL) {
         free(reason);
         return 9;
@@ -5167,11 +5167,11 @@ int64_t aic_rt_http_server_async_write_response(
 
     size_t headers_bytes = 0;
     for (size_t i = 0; i < headers_slot->len; ++i) {
-        AicMapEntryStorage* entry = &headers_slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
+        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
+        const char* key_ptr = entry->key_ptr;
+        const char* value_ptr = entry->value_ptr;
         if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->str_value_len > 0 && value_ptr == NULL)) {
+            (entry->value_len > 0 && value_ptr == NULL)) {
             continue;
         }
         if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
@@ -5182,15 +5182,15 @@ int64_t aic_rt_http_server_async_write_response(
             entry->key_len,
             entry->key_len,
             value_ptr,
-            entry->str_value_len,
-            entry->str_value_len
+            entry->value_len,
+            entry->value_len
         );
         if (valid != 0) {
             free(order);
             free(reason);
             return 3;
         }
-        headers_bytes += (size_t)entry->key_len + 2 + (size_t)entry->str_value_len + 2;
+        headers_bytes += (size_t)entry->key_len + 2 + (size_t)entry->value_len + 2;
     }
 
     char status_buf[32];
@@ -5239,11 +5239,11 @@ int64_t aic_rt_http_server_async_write_response(
     wire[pos++] = '\n';
 
     for (size_t i = 0; i < headers_slot->len; ++i) {
-        AicMapEntryStorage* entry = &headers_slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
+        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
+        const char* key_ptr = entry->key_ptr;
+        const char* value_ptr = entry->value_ptr;
         if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->str_value_len > 0 && value_ptr == NULL)) {
+            (entry->value_len > 0 && value_ptr == NULL)) {
             continue;
         }
         if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
@@ -5253,8 +5253,8 @@ int64_t aic_rt_http_server_async_write_response(
         pos += (size_t)entry->key_len;
         wire[pos++] = ':';
         wire[pos++] = ' ';
-        memcpy(wire + pos, value_ptr, (size_t)entry->str_value_len);
-        pos += (size_t)entry->str_value_len;
+        memcpy(wire + pos, value_ptr, (size_t)entry->value_len);
+        pos += (size_t)entry->value_len;
         wire[pos++] = '\r';
         wire[pos++] = '\n';
     }
@@ -6009,7 +6009,7 @@ static int64_t aic_rt_router_match_locked(
         }
 
         int64_t params_handle = 0;
-        if (aic_rt_map_new(1, 1, &params_handle) != 0) {
+        if (aic_rt_map_new(&aic_rt_map_strings, &params_handle) != 0) {
             return 4;
         }
         int second_match = 0;

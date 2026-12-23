@@ -77,6 +77,20 @@ impl Checker<'_> {
             .or_else(|| self.missing_bound(core, &needs))
     }
 
+    /// Like [`core_trait_failure`](Self::core_trait_failure), but type parameters
+    /// need no bound: the ones that decide go into `params`.
+    pub(super) fn core_trait_gap(
+        &self,
+        core: CoreTrait,
+        ty: &str,
+        params: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        let mut needs = CoreNeeds::default();
+        let gap = self.core_gap(core, ty, &mut needs, &mut BTreeSet::new());
+        params.extend(needs.params);
+        gap
+    }
+
     /// How to give a type of the program the trait.
     fn suggested_impl(&self, core: CoreTrait, ty: &str) -> String {
         let import = if self.module_is_imported_in_current_scope(MODULE) {
@@ -190,6 +204,23 @@ impl Checker<'_> {
             let reason = self.core_gap(core, &part_ty, needs, visited)?;
             Some(format!("{part}: {reason}"))
         })
+    }
+
+    /// The types of the fields or payloads of a struct or enum.
+    pub(super) fn member_types(&self, ty: &str) -> Vec<String> {
+        let parts = match (self.core_struct(ty), self.core_enum(ty)) {
+            (Some(info), _) => {
+                let fields = info.fields.values().map(|ty| (String::new(), *ty));
+                self.applied_parts(ty, &info.generics, fields)
+            }
+            (None, Some(info)) => {
+                let payloads = info.variants.values().flatten();
+                let payloads = payloads.map(|ty| (String::new(), *ty));
+                self.applied_parts(ty, &info.generics, payloads)
+            }
+            (None, None) => Vec::new(),
+        };
+        parts.into_iter().map(|(_, ty)| ty).collect()
     }
 
     /// The parts of `ty` with its type arguments in place of the parameters.

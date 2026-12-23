@@ -1992,46 +1992,31 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_fs_metadata(i8*, i64, i64, i64*, i64*, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_new(i64, i64, i64*)"));
+        .contains("@aic_rt_map_strings = external constant i8"));
+    assert!(output
+        .llvm_ir
+        .contains("declare i64 @aic_rt_map_new(i8*, i64*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_map_close(i64)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_insert_string(i64, i8*, i64, i64, i8*, i64, i64)"));
+        .contains("declare void @aic_rt_map_insert(i8*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_insert_int(i64, i8*, i64, i64, i64)"));
+        .contains("declare i64 @aic_rt_map_get(i8*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_get_string(i64, i8*, i64, i64, i8**, i64*)"));
+        .contains("declare i64 @aic_rt_map_contains(i8*, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_get_int(i64, i8*, i64, i64, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_contains(i64, i8*, i64, i64)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_remove(i64, i8*, i64, i64)"));
+        .contains("declare void @aic_rt_map_remove(i8*, i64, i64, i8*, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_map_size(i64, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_map_keys(i64, i8**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_values_string(i64, i8**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_values_int(i64, i64**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_entries_string(i64, i8**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_map_entries_int(i64, i8**, i64*)"));
+        .contains("declare void @aic_rt_map_items(i8*, i64, i64, i8**, i64*)"));
     assert!(output.llvm_ir.contains("declare i64 @aic_rt_time_now_ms()"));
     assert!(output
         .llvm_ir
@@ -2460,26 +2445,18 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_vec_append("));
     assert!(runtime_c_source().contains("void aic_rt_vec_clear("));
     assert!(runtime_c_source().contains("int64_t aic_rt_fs_metadata("));
-    assert!(runtime_c_source().contains(
-        "int64_t aic_rt_map_new(int64_t key_kind, int64_t value_kind, int64_t* out_handle)"
-    ));
+    assert!(runtime_c_source()
+        .contains("int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_map_close(int64_t handle)"));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_insert_string("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_insert_int("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_get_string("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_get_int("));
+    assert!(runtime_c_source().contains("void aic_rt_map_insert("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_map_get("));
     assert!(runtime_c_source().contains("int64_t aic_rt_map_contains("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_remove("));
+    assert!(runtime_c_source().contains("void aic_rt_map_remove("));
+    assert!(runtime_c_source().contains("void aic_rt_map_clear(int64_t handle)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_map_size("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_keys("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_values_string("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_values_int("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_entries_string("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_map_entries_int("));
-    assert!(runtime_c_source().contains("#define AIC_RT_SSO_INLINE_MAX 23"));
-    assert!(runtime_c_source().contains("char key_inline_buf[AIC_RT_SSO_INLINE_MAX + 1];"));
-    assert!(runtime_c_source().contains("static int aic_rt_map_string_storage_replace("));
-    assert!(runtime_c_source().contains("AIC_RT_DISABLE_MAP_SSO"));
+    assert!(runtime_c_source().contains("void aic_rt_map_items("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_map_insert_string("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_map_get_string("));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_buffer_new(int64_t capacity, int64_t* out_handle)"));
     assert!(runtime_c_source()
@@ -3284,7 +3261,7 @@ typedef struct {
     int64_t (*close)(int64_t handle);
 } Kind;
 
-static int64_t open_map(int64_t* out) { return aic_rt_map_new(1, 1, out); }
+static int64_t open_map(int64_t* out) { return aic_rt_map_new(&aic_rt_map_strings, out); }
 static int64_t use_map(int64_t handle) { int64_t size = 0; return aic_rt_map_size(handle, &size); }
 static int64_t open_buffer(int64_t* out) { return aic_rt_buffer_new(8, out); }
 static int64_t use_buffer(int64_t handle) { int64_t at = 0; return aic_rt_buffer_position(handle, &at); }

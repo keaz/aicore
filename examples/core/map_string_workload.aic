@@ -21,7 +21,7 @@ fn stress_headers(limit: Int, value: String) -> Int effects { env } capabilities
 }
 
 fn main() -> Int effects { io, env } capabilities { io, env } {
-    let limit = match env.get("AIC_SSO_BENCH_ITERS") {
+    let limit = match env.get("AIC_MAP_BENCH_ITERS") {
         Ok(raw) => match parse_int(raw) {
             Ok(value) => if value > 0 { value } else { 5000 },
             Err(_) => 5000,

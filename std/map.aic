@@ -1,8 +1,23 @@
-/// The `std.map` module provides standard-library `map` APIs.
+/// The `std.map` module provides `Map[K, V]`, a hash map.
+///
+/// A key type needs `Hash` and `Eq` (`std.traits`). Integers, `Bool`, `Char`,
+/// `String`, `Bytes`, and tuples and lists of them have both. A struct or enum
+/// needs an `impl Hash`. A value can be of any type that is data: a struct, a
+/// `Vec`, a function value or a `dyn` value, but not a resource handle.
+///
+/// ## Order
+/// `keys`, `values` and `entries` return the entries in ascending key order when
+/// the key type has `Ord`. For other key types, it is the order in which the keys
+/// came into the map: a new value for a key that is there keeps its place, and a
+/// key that was removed comes back at the end. The order never depends on the
+/// hashes, so it is the same in each run and on each platform.
 ///
 /// ## Example
 /// ```aic
 /// import std.map;
+///
+/// let mut stock: Map[String, Int] = map.new_map();
+/// stock = map.insert(stock, "apples", 3);
 /// ```
 module std.map;
 
@@ -114,6 +129,20 @@ intrinsic fn aic_map_contains_key_intrinsic[K, V](m: Map[K, V], key: K) -> Bool;
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_map_remove_intrinsic[K, V](m: Map[K, V], key: K) -> Map[K, V];
 
+/// `aic_map_clear_intrinsic` in `std.map`.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.map` and call `aic_map_clear_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+intrinsic fn aic_map_clear_intrinsic[K, V](m: Map[K, V]) -> Map[K, V];
+
 /// `aic_map_size_intrinsic` in `std.map`.
 ///
 /// ## Example
@@ -170,119 +199,51 @@ intrinsic fn aic_map_values_intrinsic[K, V](m: Map[K, V]) -> Vec[V];
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_map_entries_intrinsic[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]];
 
-/// `new_map` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `new_map` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// A new empty map. The type of the map comes from the annotation or the use:
+/// `let m: Map[String, Int] = map.new_map();`.
 fn new_map[K, V]() -> Map[K, V] {
     aic_map_new_intrinsic()
 }
 
-/// `close_map` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `close_map` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Ends the map and releases its keys and values. A map also ends with its owner.
 fn close_map[K, V](m: Map[K, V]) -> () {
     aic_map_close_intrinsic(m)
 }
 
-/// `insert` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `insert` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Puts `value` under `key` and returns the map. When the map has an equal key,
+/// that key stays and its old value is released.
 fn insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V] {
     aic_map_insert_intrinsic(m, key, value)
 }
 
-/// `get` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `get` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The value under `key`, or `None`. The map keeps its value: a change of the
+/// result does not change the map.
 fn get[K, V](m: Map[K, V], key: K) -> Option[V] {
     aic_map_get_intrinsic(m, key)
 }
 
-/// `contains_key` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `contains_key` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Whether the map has a value under `key`.
 fn contains_key[K, V](m: Map[K, V], key: K) -> Bool {
     aic_map_contains_key_intrinsic(m, key)
 }
 
-/// `remove` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `remove` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Takes `key` and its value out of the map and returns the map.
 fn remove[K, V](m: Map[K, V], key: K) -> Map[K, V] {
     aic_map_remove_intrinsic(m, key)
 }
 
-/// `size` in `std.map`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.map` and call `size` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Takes all keys and values out of the map and returns the map.
+fn clear[K, V](m: Map[K, V]) -> Map[K, V] {
+    aic_map_clear_intrinsic(m)
+}
+
+/// The number of entries.
 fn size[K, V](m: Map[K, V]) -> Int {
     aic_map_size_intrinsic(m)
 }
 
-/// Return keys in deterministic ascending key order.
+/// Return the keys in the order of the map: ascending when `K` has `Ord`, the
+/// order in which they came otherwise.
 fn keys[K, V](m: Map[K, V]) -> Vec[K] {
     aic_map_keys_intrinsic(m)
 }
@@ -292,7 +253,7 @@ fn values[K, V](m: Map[K, V]) -> Vec[V] {
     aic_map_values_intrinsic(m)
 }
 
-/// Return entries in deterministic ascending key order.
+/// Return the entries in the same deterministic order as `keys(m)`.
 fn entries[K, V](m: Map[K, V]) -> Vec[MapEntry[K, V]] {
     aic_map_entries_intrinsic(m)
 }

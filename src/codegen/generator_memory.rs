@@ -327,6 +327,10 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
     Some((index, resource_drop_runtime_fn(action)))
 }
 
+/// The function that closes a map. Another thread can only get a map after a
+/// call of `aic_rt_map_expose`.
+const MAP_CLOSE: &str = "aic_rt_map_close";
+
 impl<'a> Generator<'a> {
     /// Whether a value of `ty` holds a drop flag, its own or that of a part it
     /// stores directly.
@@ -1094,9 +1098,13 @@ impl<'a> Generator<'a> {
     /// The id of the resource that a handle or an alias of it names.
     pub(super) fn emit_handle_id(&mut self, handle: &str, fctx: &mut FnCtx) -> String {
         let mut lines = Vec::new();
-        let id = self.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, &mut lines);
+        let id = self.push_handle_id(handle, &mut lines);
         fctx.lines.extend(lines);
         id
+    }
+
+    pub(super) fn push_handle_id(&mut self, handle: &str, lines: &mut Vec<String>) -> String {
+        self.push_for_valid_handle(handle, "and", !HANDLE_ALIAS_BIT, lines)
     }
 
     /// The variants of `layout` whose payload is shared, by tag.
@@ -1610,6 +1618,10 @@ impl<'a> Generator<'a> {
                 self.declare_runtime("declare void @aic_rt_handle_share(i64, i64 (i64)*)");
                 let handle = self.new_temp();
                 lines.push(format!("  {handle} = extractvalue {llvm_ty} %v, {index}"));
+                if close_fn == MAP_CLOSE {
+                    let id = self.push_handle_id(&handle, &mut lines);
+                    lines.push(format!("  call void @aic_rt_map_expose(i64 {id})"));
+                }
                 let share = format!(
                     "  call void @aic_rt_handle_share(i64 {handle}, i64 (i64)* @{close_fn})"
                 );
@@ -2132,8 +2144,13 @@ impl<'a> Generator<'a> {
             llvm_type(&value.ty),
             coerce_repr(value, &value.ty)
         ));
-        if handle_leaf(&value.ty).is_some_and(|(handle, _)| handle == index) {
+        if let Some((_, close_fn)) = handle_leaf(&value.ty).filter(|(field, _)| *field == index) {
             repr = self.emit_handle_id(&repr, fctx);
+            if close_fn == MAP_CLOSE {
+                // The program can give the number to another thread.
+                fctx.lines
+                    .push(format!("  call void @aic_rt_map_expose(i64 {repr})"));
+            }
         }
         self.track_part(value, &repr, index, ty, node, fctx);
         Value {

@@ -25,6 +25,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching
+- `data/generic_map_keys.aic` - structs and enums as keys of a map, `Vec`, closure and `dyn` values, and the order of a map; `data/generic_map_keys_invalid.aic` shows the errors
 - `io/maps_in_threads.aic` - several tasks that create, fill, read and drop their own maps, sets and buffers at the same time
 - `io/README.md` - IO/runtime examples grouped by subsystem
 - `data/README.md` - bytes, JSON, regex, URL/HTTP, and time examples

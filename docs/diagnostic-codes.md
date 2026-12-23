@@ -15,7 +15,7 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E6007`.
+- Retired: `E1292`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
@@ -93,7 +93,7 @@ Recent core-language additions:
 - `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
-- `E1292`: `Map`/`Set` key or `Map` value type the runtime cannot store (keys and values: `String`, `Bytes`, `Int`, `UInt64`, `Bool`).
+- `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
 - `E1293`: polymorphic recursion: a generic function calls itself with a type argument that grows (`f[T]` -> `f[Option[T]]`).
 - `E1294`: recursive struct or enum without a finite size: it contains itself directly, or through other types, and no `Box` or `Vec` is on the way. The help shows the field with a `Box`.
 - `E1337`: a generic type refers to itself with type arguments that grow at each step (`Grow[Vec[T]]` inside `Grow[T]`), so it needs an endless number of types.
@@ -140,6 +140,8 @@ Recent core-language additions:
 - `E1355`: `<`, `<=`, `>` or `>=` on a type without `Ord` (see [Core Traits](reference/core-traits.md)). A struct or enum needs an `impl Ord`, a type parameter the bound `T: Ord`.
 - `E1356`: a core trait (`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone` of `std.traits`) is implemented for a type that is not a struct or enum of the program.
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
+- `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
+- `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
@@ -317,6 +319,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |
+| `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
+| `E1362` | A `Map` or `Set` should keep a value with one owner, or a reference. | Keep the values in a `Vec` and store the index of each value in the map. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
 | `E1372` | A `#[no_share]` function needs a second owner of a value. | Read the value before something keeps it, or build the second value; remove `#[no_share]` when a copy is fine. |

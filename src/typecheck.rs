@@ -14,6 +14,7 @@ use crate::std_policy::find_deprecated_api;
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
 mod core_traits;
+mod map_elements;
 pub(crate) use core_traits::impl_type_key;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
@@ -522,6 +523,8 @@ struct Checker<'a> {
     // concrete binding (E1291).
     core_params: core_traits::CoreParams,
     core_impls: CoreImpls,
+    /// The types with an `impl Drop`, as `impl_type_key` writes them.
+    drop_targets: BTreeSet<String>,
     generic_call_sites: Vec<GenericCallSite>,
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
@@ -1329,6 +1332,7 @@ impl<'a> Checker<'a> {
             next_synthetic_node: u32::MAX,
             core_params: BTreeMap::new(),
             core_impls: BTreeMap::new(),
+            drop_targets: BTreeSet::new(),
             generic_call_sites: Vec::new(),
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
@@ -1362,6 +1366,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.core_impls = self.collect_core_impls();
+        self.drop_targets = self.collect_drop_targets();
         for (index, item) in self.program.items.iter().enumerate() {
             self.activate_item_file(index);
             self.current_item_index = index;
@@ -2183,82 +2188,6 @@ impl<'a> Checker<'a> {
         first
     }
 
-    /// Rejects `Map`/`Set` instantiations the runtime cannot store (E1292).
-    /// Type parameters and unresolved types are checked where they become
-    /// concrete. Nested type arguments are checked recursively.
-    fn validate_collection_element_types(&mut self, ty: &str, span: crate::span::Span) {
-        self.validate_collection_element_types_in(ty, span, &mut BTreeSet::new());
-    }
-
-    // `seen` stops the walk at a cyclic alias (`type A = Option[A]`), whose
-    // normalized form contains the alias again; `E1318` reports the cycle.
-    fn validate_collection_element_types_in(
-        &mut self,
-        ty: &str,
-        span: crate::span::Span,
-        seen: &mut BTreeSet<String>,
-    ) {
-        let ty = self.normalize_type(ty);
-        if !seen.insert(ty.clone()) {
-            return;
-        }
-        let base = base_type_name(&ty).to_string();
-        let args = extract_generic_args(&ty).unwrap_or_default();
-        let concrete = |checker: &Self, arg: &str| {
-            !contains_unresolved_type(arg) && !checker.type_params_in_scope.contains(arg)
-        };
-        let unqualified = Self::unqualified_name(&base).to_string();
-        if unqualified == "Map" || unqualified == "Set" {
-            if let Some(key) = args.first() {
-                let key = self.normalize_type(key);
-                if concrete(self, &key) && !MAP_KEY_TYPES.contains(&key.as_str()) {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1292",
-                            format!(
-                                "'{}' cannot be used as a {} key; supported key types are {}",
-                                key,
-                                unqualified,
-                                MAP_KEY_TYPES.join(", ")
-                            ),
-                            self.file,
-                            span,
-                        )
-                        .with_help("key the map by a String or Int field of the value instead"),
-                    );
-                }
-            }
-            if unqualified == "Map" {
-                if let Some(value) = args.get(1) {
-                    let value = self.normalize_type(value);
-                    if concrete(self, &value) && !MAP_VALUE_TYPES.contains(&value.as_str()) {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E1292",
-                                format!(
-                                    "'{}' cannot be used as a Map value; supported value types are {}",
-                                    value,
-                                    MAP_VALUE_TYPES.join(", ")
-                                ),
-                                self.file,
-                                span,
-                            )
-                            .with_help(
-                                "store an Int index or String key into a Vec of the values instead",
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        for arg in &args {
-            if base == "Fn" {
-                break;
-            }
-            self.validate_collection_element_types_in(arg, span, seen);
-        }
-    }
-
     /// Byte range of `name` as a whole identifier inside `region` of the
     /// current file: the first occurrence, or the last one when `last`.
     fn identifier_range_in(
@@ -2721,6 +2650,7 @@ impl<'a> Checker<'a> {
     fn finish(mut self) -> TypecheckOutput {
         self.flush_deferred_holes();
         self.check_generic_core_bindings();
+        self.check_generic_map_bindings();
         self.check_generic_json_bindings();
         let generic_instantiations = self
             .instantiation_seen
@@ -17881,10 +17811,6 @@ fn collect_pattern_bindings(pattern: &ir::Pattern, out: &mut BTreeSet<String>) {
 fn is_std_module_name(module: &str) -> bool {
     module == "std" || module.starts_with("std.")
 }
-
-/// Key types `Map`/`Set` support, and value types `Map` supports.
-const MAP_KEY_TYPES: &[&str] = &["String", "Bytes", "Int", "UInt64", "Bool"];
-const MAP_VALUE_TYPES: &[&str] = &["String", "Bytes", "Int", "Bool", "UInt64"];
 
 fn generic_names(generics: &[ir::GenericParam]) -> BTreeSet<String> {
     generics.iter().map(|param| param.name.clone()).collect()

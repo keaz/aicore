@@ -62,7 +62,7 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | Values that cross to another thread are copied in full | ADR 0001 | 4.9 |
 | A small view keeps a large buffer | Seen: 50 vectors of one `Int` each, made by removing items from the front of 20,000, held 13.2 MB | 3.16 |
 | A unique value in the middle of a `Vec` cannot be taken out | `E1327`; `vec.remove_at` returns only the vector | 3.16 |
-| A `Map` cannot store structs, vectors or handles | `E1292` | 4.7 ([#483]) for data; handles stay in a `Vec` |
+| A `Map` cannot store structs, vectors or handles | `E1292` before 4.7, now `E1362` for handles only | Closed for data by 4.7 ([#483]); handles stay in a `Vec` |
 
 A queue that pushes at the end and removes from the front was suspected too, but it is fine: 300,000 turns never held more than 301 bytes.
 
@@ -152,7 +152,7 @@ Each section is the draft of its issue. Copy it into the "Language roadmap task"
 **Scope.**
 
 - Types with a `Drop` impl, and everything that contains them, are unique. `E1277`, `E1278`, `E1327` and `E1328` apply to them. The message says that the type has a `drop` method and which part of the value has it.
-- `Map` and `Set` need no change: they already reject every struct and enum as a value (`E1292`).
+- `Map` and `Set` need no change: they already reject every struct and enum as a value (`E1292`). Since 4.7, a value with a `drop` method is `E1362`.
 - Replace the drop cell by a flag inside the value: set when the value is built, zero after a move. Releasing a value with a zero flag does nothing. Values without fields that need release keep working, for example `struct Lease { id: Int }`.
 - Remove `attach_drop_cell`, `with_drop_cell`, `type_has_drop_cell` and the runtime code behind them. JSON decoding sets the flag instead.
 - Hidden unique values in closures and `dyn` values stay as they are: they belong to the block.

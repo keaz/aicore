@@ -498,6 +498,11 @@ Notes:
 - **4.2** Default bodies report `E1098` today.
 - **4.4** `impl[T] Wrapper[T]` is a parse error today.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
+- **4.7** A `Map` takes every key type with `Hash` and `Eq`, and every value type that is data; a `Set` the same types as members. [Maps and Sets](../reference/maps-and-sets.md) has the rules.
+  - *Order:* ascending keys when the key type has `Ord`, otherwise the order in which the keys came. It never depends on hashes, so it is the same in each run and on each platform. `UInt64` keys from 2^63 on came first before, because they were compared as signed numbers.
+  - *Runtime:* one map for all types, with a hash index. The five kinds of entries, the short strings inside of entries and `AIC_RT_DISABLE_MAP_SSO` are gone. An operation of a large map took O(n) before.
+  - *Memory:* a map owns its keys and values, and `insert` takes them over. In the API baseline, the key and value of `map.insert` and `set.add` change from "borrows" to "takes"; this breaks no program, because a type with one owner could never be stored. When a second thread can reach a map, deep copies go in and out.
+  - Codes `E1361` (no `Hash` or `Eq`) and `E1362` (one owner, or a reference); `E1292` is retired. New function `map.clear`. Examples `examples/data/generic_map_keys.aic` (prints 42 last) and `examples/data/generic_map_keys_invalid.aic`.
 - **4.9** Follows the thread rules of ADR 0002, which replace the concurrency rule of ADR 0001: blocks with one owner are handed over, and `Arc[T]` shares with atomic counts. The JSON copy at thread boundaries is already gone (see the 3.1 note); the fallible constructors are left.
 
 4.1, 4.2, 4.3, 4.4 and 4.8 do not depend on Wave 3. They all touch trait resolution in `src/typecheck.rs`, so run at most two at a time.

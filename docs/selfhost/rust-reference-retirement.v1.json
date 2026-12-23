@@ -125,6 +125,7 @@
         "src/totality.rs",
         "src/typecheck.rs",
         "src/typecheck/core_traits.rs",
+        "src/typecheck/map_elements.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

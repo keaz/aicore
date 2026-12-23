@@ -2100,129 +2100,6 @@ static void aic_rt_string_write_vec_out(char** out_ptr, int64_t* out_count, AicS
     }
 }
 
-typedef struct {
-    const char* key_ptr;
-    int64_t key_len;
-    int64_t key_cap;
-    unsigned char value;
-} AicMapEntryBool;
-
-typedef struct {
-    int64_t key;
-    unsigned char value;
-} AicMapEntryBoolIntKey;
-
-typedef struct {
-    unsigned char key;
-    unsigned char value;
-} AicMapEntryBoolBoolKey;
-
-static int aic_rt_map_valid_slice(const char* ptr, int64_t len) {
-    return len >= 0 && (len == 0 || ptr != NULL);
-}
-
-static const char* aic_rt_map_storage_ptr(
-    const char* heap_ptr,
-    unsigned char is_inline,
-    const char inline_buf[AIC_RT_SSO_INLINE_MAX + 1]
-) {
-    if (is_inline) {
-        return inline_buf;
-    }
-    return heap_ptr;
-}
-
-static int aic_rt_map_sso = 1;
-static pthread_once_t aic_rt_map_sso_once = PTHREAD_ONCE_INIT;
-
-static void aic_rt_map_sso_init(void) {
-    char disable[16];
-    aic_rt_map_sso =
-        aic_rt_env_read("AIC_RT_DISABLE_MAP_SSO", disable, sizeof(disable)) == 0 ||
-        strcmp(disable, "0") == 0 ||
-        strcmp(disable, "false") == 0 ||
-        strcmp(disable, "FALSE") == 0;
-}
-
-/* Read once: a map must not wait for a lock that other maps use. */
-static int aic_rt_map_sso_enabled(void) {
-    (void)pthread_once(&aic_rt_map_sso_once, aic_rt_map_sso_init);
-    return aic_rt_map_sso;
-}
-
-static void aic_rt_map_string_storage_free(
-    char** io_ptr,
-    int64_t* io_len,
-    unsigned char* io_inline,
-    char io_inline_buf[AIC_RT_SSO_INLINE_MAX + 1]
-) {
-    if (io_ptr == NULL || io_len == NULL || io_inline == NULL || io_inline_buf == NULL) {
-        return;
-    }
-    free(*io_ptr);
-    *io_ptr = NULL;
-    *io_len = 0;
-    *io_inline = 0;
-    io_inline_buf[0] = '\0';
-}
-
-static int aic_rt_map_string_storage_replace(
-    char** io_ptr,
-    int64_t* io_len,
-    unsigned char* io_inline,
-    char io_inline_buf[AIC_RT_SSO_INLINE_MAX + 1],
-    const char* src_ptr,
-    int64_t src_len
-) {
-    if (io_ptr == NULL || io_len == NULL || io_inline == NULL || io_inline_buf == NULL) {
-        return 0;
-    }
-    if (!aic_rt_map_valid_slice(src_ptr, src_len)) {
-        return 0;
-    }
-    size_t n = (size_t)src_len;
-    if (aic_rt_map_sso_enabled() && n <= AIC_RT_SSO_INLINE_MAX) {
-        free(*io_ptr);
-        if (n > 0) {
-            memcpy(io_inline_buf, src_ptr, n);
-        }
-        io_inline_buf[n] = '\0';
-        *io_ptr = NULL;
-        *io_len = src_len;
-        *io_inline = 1;
-        return 1;
-    }
-    char* owned = aic_rt_copy_bytes(src_ptr, n);
-    if (owned == NULL) {
-        return 0;
-    }
-    free(*io_ptr);
-    *io_ptr = owned;
-    *io_len = src_len;
-    *io_inline = 0;
-    io_inline_buf[0] = '\0';
-    return 1;
-}
-
-static int aic_rt_map_bool_from_long(int64_t key_value, unsigned char* out_bool) {
-    if (out_bool != NULL) {
-        *out_bool = 0;
-    }
-    if (key_value == 0) {
-        if (out_bool != NULL) {
-            *out_bool = 0;
-        }
-        return 1;
-    }
-    if (key_value == 1) {
-        if (out_bool != NULL) {
-            *out_bool = 1;
-        }
-        return 1;
-    }
-    return 0;
-}
-
 static int aic_rt_map_key_compare_raw(
     const char* a_ptr,
     int64_t a_len,
@@ -2248,85 +2125,41 @@ static int aic_rt_map_key_compare_raw(
     return 0;
 }
 
-static const char* aic_rt_map_entry_key_ptr(const AicMapEntryStorage* entry) {
-    if (entry == NULL) {
-        return NULL;
-    }
-    return aic_rt_map_storage_ptr(entry->key_ptr, entry->key_inline, entry->key_inline_buf);
-}
+/*
+ * Maps.
+ *
+ * The entries are in one array, in the order in which their keys came, and have
+ * the layout of `MapEntry[K, V]`. A second array has the hash of each entry; the
+ * hash 0 marks a removed one. A map with more than AIC_RT_MAP_SMALL places also
+ * has an index: a table of entry numbers with open addressing.
+ *
+ * A map owns its keys and values. Whatever leaves it, by a new value, `remove`
+ * or `close`, is released after the slot is unlocked, because the release of a
+ * closure can close another map.
+ *
+ * Counts of blocks are not atomic, but two threads can use one map. A map that
+ * another thread may reach is therefore `shared`: no block of its entries has an
+ * owner outside of the map. Deep copies go in and out, and they are made under
+ * the lock of the map. The mark never goes away. It is set by the only thread
+ * that has the map, before another one gets it, so a map without the mark can
+ * share its blocks with the values of that thread. All maps that an entry of a
+ * shared map can reach are shared too, so that no second lock is taken while an
+ * entry is copied.
+ *
+ * `hash`, `eq` and `cmp` come from the types and can be code of the program.
+ * `eq` and `cmp` run under the lock.
+ */
+#define AIC_RT_MAP_SMALL 8u
 
-static const char* aic_rt_map_entry_str_value_ptr(const AicMapEntryStorage* entry) {
-    if (entry == NULL) {
-        return NULL;
-    }
-    return aic_rt_map_storage_ptr(
-        entry->str_value_ptr,
-        entry->str_value_inline,
-        entry->str_value_inline_buf
-    );
-}
+/* Shifts a hash of 64 bits down to a place in the index. */
+#define AIC_RT_MAP_SPREAD UINT64_C(0x9E3779B97F4A7C15)
 
-static int aic_rt_map_key_compare_entries(
-    const AicMapSlot* slot,
-    const AicMapEntryStorage* left,
-    const AicMapEntryStorage* right
-) {
-    if (slot == NULL || left == NULL || right == NULL) {
-        return 0;
-    }
-    if (slot->key_kind == 1) {
-        const char* left_key = aic_rt_map_entry_key_ptr(left);
-        const char* right_key = aic_rt_map_entry_key_ptr(right);
-        if ((left->key_len > 0 && left_key == NULL) || (right->key_len > 0 && right_key == NULL)) {
-            return 0;
-        }
-        return aic_rt_map_key_compare_raw(
-            left_key,
-            left->key_len,
-            right_key,
-            right->key_len
-        );
-    }
-    if (slot->key_kind == 2) {
-        if (left->key_int < right->key_int) {
-            return -1;
-        }
-        if (left->key_int > right->key_int) {
-            return 1;
-        }
-        return 0;
-    }
-    if (slot->key_kind == 3) {
-        if (left->key_bool < right->key_bool) {
-            return -1;
-        }
-        if (left->key_bool > right->key_bool) {
-            return 1;
-        }
-        return 0;
-    }
-    return 0;
-}
+int64_t aic_rt_string_hash(const char* ptr, int64_t len);
 
-static void aic_rt_map_free_entry(AicMapEntryStorage* entry) {
-    if (entry == NULL) {
-        return;
-    }
-    aic_rt_map_string_storage_free(
-        &entry->key_ptr,
-        &entry->key_len,
-        &entry->key_inline,
-        entry->key_inline_buf
-    );
-    entry->key_int = 0;
-    entry->key_bool = 0;
-    aic_rt_map_string_storage_free(
-        &entry->str_value_ptr,
-        &entry->str_value_len,
-        &entry->str_value_inline,
-        entry->str_value_inline_buf
-    );
-    entry->int_value = 0;
+static void aic_rt_map_out_of_memory(void) {
+    const char* message = "map: out of memory";
+    int64_t len = (int64_t)strlen(message);
+    aic_rt_panic(message, len, len, 0, 0);
 }
 
 static void aic_rt_map_leave(AicMapSlot** slot) {
@@ -2343,14 +2176,281 @@ static void aic_rt_map_leave(AicMapSlot** slot) {
     AicMapSlot* slot AIC_RT_ON_EXIT(aic_rt_map_leave) = \
         (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, handle)
 
-static AIC_RT_NOINLINE void aic_rt_map_free_entries(AicMapSlot* slot) {
-    for (size_t i = 0; i < slot->len; ++i) {
-        aic_rt_map_free_entry(&slot->entries[i]);
+/* A handle that the program made from a number can name a map of other types. */
+static AIC_RT_INLINE int aic_rt_map_has_type(const AicMapSlot* slot, const AicRtMapType* type) {
+    return slot->type == type || slot->type->id == type->id;
+}
+
+static AIC_RT_INLINE unsigned char* aic_rt_map_key_at(const AicMapSlot* slot, size_t i) {
+    return slot->entries + i * (size_t)slot->type->entry_size;
+}
+
+static AIC_RT_INLINE unsigned char* aic_rt_map_value_at(const AicMapSlot* slot, size_t i) {
+    return aic_rt_map_key_at(slot, i) + slot->type->value_offset;
+}
+
+/* Most keys and values have the size of a number or of a `String`. For them, the
+ * compiler writes the copy in place of a call. */
+static AIC_RT_INLINE void aic_rt_map_copy(void* out, const void* in, int64_t size) {
+    if (size == 8) {
+        memcpy(out, in, 8);
+    } else if (size == (int64_t)sizeof(AicString)) {
+        memcpy(out, in, sizeof(AicString));
+    } else {
+        memcpy(out, in, (size_t)size);
+    }
+}
+
+static void aic_rt_map_elem_release(const AicRtElemOps* ops, void* elem) {
+    if (ops != NULL) {
+        ops->release(elem);
+    }
+}
+
+/* Replaces the value in the slot by a deep copy that nothing else refers to. */
+static void aic_rt_map_elem_isolate(const AicRtElemOps* ops, void* elem, int64_t size) {
+    if (ops == NULL || size <= 0) {
+        return;
+    }
+    unsigned char original[size] __attribute__((aligned(16)));
+    memcpy(original, elem, (size_t)size);
+    ops->clone(elem, original);
+    ops->release(original);
+}
+
+/* Writes a second owner of `elem`, or a deep copy for a shared map, to `out`. */
+static AIC_RT_INLINE void aic_rt_map_elem_copy(
+    const AicRtElemOps* ops,
+    void* out,
+    const void* elem,
+    int64_t size,
+    int shared
+) {
+    if (ops != NULL && shared) {
+        ops->clone(out, elem);
+        return;
+    }
+    aic_rt_map_copy(out, elem, size);
+    if (ops != NULL) {
+        ops->retain(out);
+    }
+}
+
+static int aic_rt_map_is_shared(int64_t handle) {
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_header(&aic_rt_maps, handle);
+    return slot != NULL && atomic_load_explicit(&slot->shared, memory_order_relaxed) != 0;
+}
+
+static AIC_RT_INLINE uint64_t aic_rt_map_hash_mark(int64_t hash) {
+    return hash == 0 ? 1 : (uint64_t)hash;
+}
+
+static AIC_RT_INLINE size_t aic_rt_map_home(const AicMapSlot* slot, uint64_t hash) {
+    return (size_t)((hash * AIC_RT_MAP_SPREAD) >> slot->index_shift);
+}
+
+static AIC_RT_INLINE int aic_rt_map_keys_are_equal(
+    const AicRtMapType* type,
+    const void* left,
+    const void* right
+) {
+    if (type->key_kind == AIC_RT_MAP_KEY_INT || type->key_kind == AIC_RT_MAP_KEY_UINT) {
+        return *(const int64_t*)left == *(const int64_t*)right;
+    }
+    if (type->key_kind == AIC_RT_MAP_KEY_TEXT) {
+        const AicString* a = (const AicString*)left;
+        const AicString* b = (const AicString*)right;
+        return a->len == b->len && (a->len <= 0 || memcmp(a->ptr, b->ptr, (size_t)a->len) == 0);
+    }
+    return type->eq(left, right) != 0;
+}
+
+static int aic_rt_map_compare_keys(const AicRtMapType* type, const void* left, const void* right) {
+    if (type->key_kind == AIC_RT_MAP_KEY_INT) {
+        int64_t a = *(const int64_t*)left;
+        int64_t b = *(const int64_t*)right;
+        return (a > b) - (a < b);
+    }
+    if (type->key_kind == AIC_RT_MAP_KEY_UINT) {
+        uint64_t a = *(const uint64_t*)left;
+        uint64_t b = *(const uint64_t*)right;
+        return (a > b) - (a < b);
+    }
+    if (type->key_kind == AIC_RT_MAP_KEY_TEXT) {
+        const AicString* a = (const AicString*)left;
+        const AicString* b = (const AicString*)right;
+        return aic_rt_map_key_compare_raw(a->ptr, a->len, b->ptr, b->len);
+    }
+    int64_t order = type->cmp(left, right);
+    return (order > 0) - (order < 0);
+}
+
+/* The number of the entry with this key, or -1. */
+static AIC_RT_INLINE int64_t aic_rt_map_find(
+    const AicMapSlot* slot,
+    uint64_t hash,
+    const void* key
+) {
+    const AicRtMapType* type = slot->type;
+    if (slot->index == NULL) {
+        for (size_t i = 0; i < slot->used; ++i) {
+            if (slot->hashes[i] == hash &&
+                aic_rt_map_keys_are_equal(type, aic_rt_map_key_at(slot, i), key)) {
+                return (int64_t)i;
+            }
+        }
+        return -1;
+    }
+    for (size_t at = aic_rt_map_home(slot, hash);; at = (at + 1) & slot->index_mask) {
+        uint32_t number = slot->index[at];
+        if (number == 0) {
+            return -1;
+        }
+        size_t i = (size_t)number - 1;
+        if (slot->hashes[i] == hash &&
+            aic_rt_map_keys_are_equal(type, aic_rt_map_key_at(slot, i), key)) {
+            return (int64_t)i;
+        }
+    }
+}
+
+static AIC_RT_INLINE void aic_rt_map_index_add(AicMapSlot* slot, size_t i) {
+    size_t at = aic_rt_map_home(slot, slot->hashes[i]);
+    while (slot->index[at] != 0) {
+        at = (at + 1) & slot->index_mask;
+    }
+    slot->index[at] = (uint32_t)i + 1;
+}
+
+/* Takes entry `i` out of the index and closes the gap: a later number moves up
+ * when the gap is on the way from its home. */
+static void aic_rt_map_index_remove(AicMapSlot* slot, size_t i) {
+    size_t mask = slot->index_mask;
+    size_t gap = aic_rt_map_home(slot, slot->hashes[i]);
+    while (slot->index[gap] != (uint32_t)i + 1) {
+        gap = (gap + 1) & mask;
+    }
+    for (size_t at = (gap + 1) & mask; slot->index[at] != 0; at = (at + 1) & mask) {
+        size_t home = aic_rt_map_home(slot, slot->hashes[slot->index[at] - 1]);
+        if (((at - home) & mask) >= ((at - gap) & mask)) {
+            slot->index[gap] = slot->index[at];
+            gap = at;
+        }
+    }
+    slot->index[gap] = 0;
+}
+
+/* Moves the entries to new storage without the removed ones. At least a quarter
+ * of it is free, so a map that gets and loses entries does this rarely. */
+static AIC_RT_NOINLINE int aic_rt_map_rebuild(AicMapSlot* slot) {
+    size_t entry_size = (size_t)slot->type->entry_size;
+    size_t cap = AIC_RT_MAP_SMALL;
+    while (cap - cap / 4 <= slot->len) {
+        cap *= 2;
+    }
+    size_t index_len = cap > AIC_RT_MAP_SMALL ? cap * 2 : 0;
+    /* The index holds entry numbers of 32 bits. */
+    if (cap > (size_t)UINT32_MAX / 2 ||
+        entry_size > (SIZE_MAX / 2) / cap - sizeof(uint64_t) - 2 * sizeof(uint32_t)) {
+        return 0;
+    }
+    /* The entries come first: the block has the alignment that they need. */
+    size_t hashes_at = (cap * entry_size + 7) & ~(size_t)7;
+    size_t index_at = hashes_at + cap * sizeof(uint64_t);
+    unsigned char* storage = (unsigned char*)malloc(index_at + index_len * sizeof(uint32_t));
+    if (storage == NULL) {
+        return 0;
+    }
+    AicMapSlot next;
+    memset(&next, 0, sizeof(next));
+    next.type = slot->type;
+    next.entries = storage;
+    next.hashes = (uint64_t*)(void*)(storage + hashes_at);
+    next.cap = cap;
+    if (index_len > 0) {
+        next.index = (uint32_t*)(void*)(storage + index_at);
+        next.index_mask = index_len - 1;
+        next.index_shift = 64;
+        for (size_t len = index_len; len > 1; len /= 2) {
+            next.index_shift -= 1;
+        }
+        memset(next.index, 0, index_len * sizeof(uint32_t));
+    }
+    if (slot->len == slot->used && slot->len > 0) {
+        memcpy(storage, slot->entries, slot->len * entry_size);
+        memcpy(next.hashes, slot->hashes, slot->len * sizeof(uint64_t));
+        next.used = slot->len;
+    } else {
+        for (size_t i = 0; i < slot->used; ++i) {
+            if (slot->hashes[i] != 0) {
+                memcpy(storage + next.used * entry_size, aic_rt_map_key_at(slot, i), entry_size);
+                next.hashes[next.used] = slot->hashes[i];
+                next.used += 1;
+            }
+        }
+    }
+    if (next.index != NULL) {
+        for (size_t i = 0; i < next.used; ++i) {
+            aic_rt_map_index_add(&next, i);
+        }
     }
     free(slot->entries);
-    slot->entries = NULL;
-    slot->len = 0;
-    slot->cap = 0;
+    slot->entries = next.entries;
+    slot->hashes = next.hashes;
+    slot->index = next.index;
+    slot->index_mask = next.index_mask;
+    slot->index_shift = next.index_shift;
+    slot->cap = next.cap;
+    slot->used = next.used;
+    return 1;
+}
+
+int64_t aic_rt_map_new(const AicRtMapType* type, int64_t* out_handle) {
+    *out_handle = 0;
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_kept(&aic_rt_maps, &aic_rt_map_kept);
+    if (slot == NULL) {
+        return 1;
+    }
+    /* A free slot has no entries: `aic_rt_map_close` took them out. */
+    slot->type = type;
+    atomic_store_explicit(&slot->shared, 0, memory_order_relaxed);
+    *out_handle = aic_rt_slot_open(slot);
+    return 0;
+}
+
+/* Moves the entries out of the map, which is empty then. */
+static AicMapSlot aic_rt_map_take_all(AicMapSlot* slot) {
+    AicMapSlot taken;
+    memset(&taken, 0, sizeof(taken));
+    if (slot->entries != NULL) {
+        taken.type = slot->type;
+        taken.entries = slot->entries;
+        taken.hashes = slot->hashes;
+        taken.used = slot->used;
+        slot->entries = NULL;
+        slot->hashes = NULL;
+        slot->index = NULL;
+        slot->len = 0;
+        slot->used = 0;
+        slot->cap = 0;
+    }
+    return taken;
+}
+
+static void aic_rt_map_release_all(AicMapSlot* taken) {
+    if (taken->entries == NULL) {
+        return;
+    }
+    const AicRtMapType* type = taken->type;
+    if (type->key_ops != NULL || type->value_ops != NULL) {
+        for (size_t i = 0; i < taken->used; ++i) {
+            if (taken->hashes[i] != 0) {
+                aic_rt_map_elem_release(type->key_ops, aic_rt_map_key_at(taken, i));
+                aic_rt_map_elem_release(type->value_ops, aic_rt_map_value_at(taken, i));
+            }
+        }
+    }
+    free(taken->entries);
 }
 
 int64_t aic_rt_map_close(int64_t handle) {
@@ -2358,144 +2458,425 @@ int64_t aic_rt_map_close(int64_t handle) {
     if (slot == NULL) {
         return 0;
     }
-    if (slot->entries != NULL) {
-        aic_rt_map_free_entries(slot);
-    }
+    AicMapSlot taken = aic_rt_map_take_all(slot);
     aic_rt_slot_close_locked(&aic_rt_maps, slot, handle);
+    aic_rt_map_release_all(&taken);
     return 0;
 }
 
-static int64_t aic_rt_map_find_string_index(const AicMapSlot* slot, const char* key_ptr, int64_t key_len) {
-    if (slot == NULL || slot->key_kind != 1) {
-        return -1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        const AicMapEntryStorage* entry = &slot->entries[i];
-        if (entry->key_len != key_len) {
-            continue;
-        }
-        const char* entry_key = aic_rt_map_entry_key_ptr(entry);
-        if ((key_len > 0 && entry_key == NULL)) {
-            continue;
-        }
-        if (key_len == 0 || memcmp(entry_key, key_ptr, (size_t)key_len) == 0) {
-            return (int64_t)i;
-        }
-    }
-    return -1;
-}
-
-static int64_t aic_rt_map_find_int_index(const AicMapSlot* slot, int64_t key_value) {
-    if (slot == NULL || slot->key_kind != 2) {
-        return -1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        if (slot->entries[i].key_int == key_value) {
-            return (int64_t)i;
-        }
-    }
-    return -1;
-}
-
-static int64_t aic_rt_map_find_bool_index(const AicMapSlot* slot, unsigned char key_value) {
-    if (slot == NULL || slot->key_kind != 3) {
-        return -1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        if (slot->entries[i].key_bool == key_value) {
-            return (int64_t)i;
-        }
-    }
-    return -1;
-}
-
-static int64_t aic_rt_map_ensure_capacity(AicMapSlot* slot, size_t need) {
+void aic_rt_map_clear(int64_t handle) {
+    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_lock(&aic_rt_maps, handle);
     if (slot == NULL) {
-        return 1;
+        return;
     }
-    if (need <= slot->cap) {
+    AicMapSlot taken = aic_rt_map_take_all(slot);
+    aic_rt_slot_unlock(slot);
+    aic_rt_map_release_all(&taken);
+}
+
+/* The maps that `aic_rt_map_expose` found inside of the map it works on. */
+static _Thread_local struct {
+    int is_running;
+    int64_t* handles;
+    size_t len;
+    size_t cap;
+} aic_rt_exposed_maps;
+
+static void aic_rt_map_expose_entries(int64_t handle) {
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || atomic_load_explicit(&slot->shared, memory_order_relaxed)) {
+        return;
+    }
+    /* First, because an entry can lead back to this map. */
+    atomic_store_explicit(&slot->shared, 1, memory_order_relaxed);
+    const AicRtMapType* type = slot->type;
+    if (type->key_ops == NULL && type->value_ops == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < slot->used; ++i) {
+        if (slot->hashes[i] != 0) {
+            aic_rt_map_elem_isolate(type->key_ops, aic_rt_map_key_at(slot, i), type->key_size);
+            aic_rt_map_elem_isolate(
+                type->value_ops,
+                aic_rt_map_value_at(slot, i),
+                type->value_size
+            );
+        }
+    }
+}
+
+/* Returns 0 when memory runs out. */
+static int aic_rt_map_expose_later(int64_t handle) {
+    if (aic_rt_exposed_maps.len == aic_rt_exposed_maps.cap) {
+        size_t next_cap = aic_rt_exposed_maps.cap == 0 ? 16 : aic_rt_exposed_maps.cap * 2;
+        int64_t* grown = (int64_t*)aic_rt_sys_realloc(
+            aic_rt_exposed_maps.handles,
+            next_cap * sizeof(int64_t)
+        );
+        if (grown == NULL) {
+            return 0;
+        }
+        aic_rt_exposed_maps.handles = grown;
+        aic_rt_exposed_maps.cap = next_cap;
+    }
+    aic_rt_exposed_maps.handles[aic_rt_exposed_maps.len++] = handle;
+    return 1;
+}
+
+/* Another thread can get the map from now on. Generated code calls this before
+ * the handle, or its number, can leave the thread.
+ *
+ * A deep copy of a value with a map comes here while it runs. The copies for
+ * the entries are separate from it: each is complete before its original goes
+ * away, and no block of an entry becomes a part of the other copy. A map inside
+ * of an entry waits until the outer one is done, so maps can hold each other to
+ * any depth. Its handle stays open, because the entry owns it. */
+void aic_rt_map_expose(int64_t handle) {
+    if (aic_rt_map_is_shared(handle)) {
+        return;
+    }
+    if (aic_rt_exposed_maps.is_running && aic_rt_map_expose_later(handle)) {
+        return;
+    }
+    int is_outer = !aic_rt_exposed_maps.is_running;
+    aic_rt_exposed_maps.is_running = 1;
+    AicRtClones clones = aic_rt_clones;
+    memset(&aic_rt_clones, 0, sizeof(aic_rt_clones));
+    aic_rt_map_expose_entries(handle);
+    if (is_outer) {
+        while (aic_rt_exposed_maps.len > 0) {
+            aic_rt_map_expose_entries(aic_rt_exposed_maps.handles[--aic_rt_exposed_maps.len]);
+        }
+        aic_rt_sys_free(aic_rt_exposed_maps.handles);
+        memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
+    }
+    aic_rt_clones = clones;
+}
+
+static void aic_rt_map_swap(unsigned char* left, unsigned char* right, int64_t size) {
+    for (int64_t i = 0; i < size; ++i) {
+        unsigned char byte = left[i];
+        left[i] = right[i];
+        right[i] = byte;
+    }
+}
+
+/* Returns 1 when the map took the key and the value, and 0 when the caller has
+ * to release both: a known key stays, and `value` then holds the old value. */
+static int aic_rt_map_put(
+    const AicRtMapType* type,
+    int64_t handle,
+    uint64_t hash,
+    void* key,
+    void* value
+) {
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || !aic_rt_map_has_type(slot, type)) {
         return 0;
     }
-    size_t next_cap = slot->cap == 0 ? 4 : slot->cap;
-    while (next_cap < need) {
-        if (next_cap > SIZE_MAX / 2) {
-            return 1;
+    int64_t found = aic_rt_map_find(slot, hash, key);
+    if (found >= 0) {
+        unsigned char* place = aic_rt_map_value_at(slot, (size_t)found);
+        if (type->value_size == 8) {
+            int64_t old = *(int64_t*)(void*)place;
+            *(int64_t*)(void*)place = *(int64_t*)value;
+            *(int64_t*)value = old;
+        } else {
+            aic_rt_map_swap(place, (unsigned char*)value, type->value_size);
         }
-        next_cap *= 2;
+        aic_rt_vec_elem_hold(type->value_ops, place);
+        return 0;
     }
-    AicMapEntryStorage* grown = (AicMapEntryStorage*)realloc(
-        slot->entries,
-        next_cap * sizeof(AicMapEntryStorage)
-    );
-    if (grown == NULL) {
-        return 1;
+    if (slot->used == slot->cap && !aic_rt_map_rebuild(slot)) {
+        aic_rt_map_out_of_memory();
+        return 0;
     }
-    if (next_cap > slot->cap) {
-        memset(
-            grown + slot->cap,
-            0,
-            (next_cap - slot->cap) * sizeof(AicMapEntryStorage)
-        );
+    size_t i = slot->used;
+    unsigned char* entry = aic_rt_map_key_at(slot, i);
+    aic_rt_map_copy(entry, key, type->key_size);
+    aic_rt_map_copy(entry + type->value_offset, value, type->value_size);
+    aic_rt_vec_elem_hold(type->key_ops, entry);
+    aic_rt_vec_elem_hold(type->value_ops, entry + type->value_offset);
+    slot->hashes[i] = hash;
+    slot->used += 1;
+    slot->len += 1;
+    if (slot->index != NULL) {
+        aic_rt_map_index_add(slot, i);
     }
-    slot->entries = grown;
-    slot->cap = next_cap;
-    return 0;
+    return 1;
 }
 
-static size_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
-    if (slot == NULL || slot->len == 0) {
+/* Takes over the key and the value in the two slots. */
+void aic_rt_map_insert(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    void* key,
+    void* value
+) {
+    /* Only a thread that has the map alone sets the mark, so it cannot appear
+     * between this look and the lock. */
+    if ((type->key_ops != NULL || type->value_ops != NULL) && aic_rt_map_is_shared(handle)) {
+        aic_rt_map_elem_isolate(type->key_ops, key, type->key_size);
+        aic_rt_map_elem_isolate(type->value_ops, value, type->value_size);
+    }
+    if (!aic_rt_map_put(type, handle, aic_rt_map_hash_mark(hash), key, value)) {
+        aic_rt_map_elem_release(type->key_ops, key);
+        aic_rt_map_elem_release(type->value_ops, value);
+    }
+}
+
+/* Returns 1 and writes the value, which the caller owns, or returns 0 and
+ * writes zeros. */
+int64_t aic_rt_map_get(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    const void* key,
+    void* out_value
+) {
+    AIC_RT_USE_MAP(slot, handle);
+    int64_t found = -1;
+    if (slot != NULL && aic_rt_map_has_type(slot, type)) {
+        found = aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key);
+    }
+    if (found < 0) {
+        if (type->value_size == 8) {
+            memset(out_value, 0, 8);
+        } else {
+            memset(out_value, 0, (size_t)type->value_size);
+        }
+        return 0;
+    }
+    aic_rt_map_elem_copy(
+        type->value_ops,
+        out_value,
+        aic_rt_map_value_at(slot, (size_t)found),
+        type->value_size,
+        atomic_load_explicit(&slot->shared, memory_order_relaxed)
+    );
+    return 1;
+}
+
+int64_t aic_rt_map_contains(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    const void* key
+) {
+    AIC_RT_USE_MAP(slot, handle);
+    return slot != NULL && aic_rt_map_has_type(slot, type) &&
+        aic_rt_map_find(slot, aic_rt_map_hash_mark(hash), key) >= 0;
+}
+
+/* Moves the entry with this key out of the map. */
+static int aic_rt_map_take(
+    const AicRtMapType* type,
+    int64_t handle,
+    uint64_t hash,
+    const void* key,
+    void* out_entry
+) {
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || !aic_rt_map_has_type(slot, type)) {
+        return 0;
+    }
+    int64_t found = aic_rt_map_find(slot, hash, key);
+    if (found < 0) {
+        return 0;
+    }
+    size_t i = (size_t)found;
+    memcpy(out_entry, aic_rt_map_key_at(slot, i), (size_t)type->entry_size);
+    if (slot->index != NULL) {
+        aic_rt_map_index_remove(slot, i);
+    }
+    slot->hashes[i] = 0;
+    slot->len -= 1;
+    while (slot->used > 0 && slot->hashes[slot->used - 1] == 0) {
+        slot->used -= 1;
+    }
+    return 1;
+}
+
+/* `scratch` has room for one entry. */
+void aic_rt_map_remove(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t hash,
+    const void* key,
+    void* scratch
+) {
+    if (aic_rt_map_take(type, handle, aic_rt_map_hash_mark(hash), key, scratch)) {
+        aic_rt_map_elem_release(type->key_ops, scratch);
+        aic_rt_map_elem_release(type->value_ops, (unsigned char*)scratch + type->value_offset);
+    }
+}
+
+int64_t aic_rt_map_size(int64_t handle, int64_t* out_size) {
+    AIC_RT_USE_MAP(slot, handle);
+    *out_size = slot == NULL ? 0 : (int64_t)slot->len;
+    return slot == NULL;
+}
+
+static void aic_rt_map_merge(
+    const AicMapSlot* slot,
+    const uint32_t* from,
+    uint32_t* to,
+    size_t start,
+    size_t middle,
+    size_t end
+) {
+    size_t left = start;
+    size_t right = middle;
+    for (size_t at = start; at < end; ++at) {
+        int takes_left = right >= end ||
+            (left < middle &&
+             aic_rt_map_compare_keys(
+                 slot->type,
+                 aic_rt_map_key_at(slot, from[left]),
+                 aic_rt_map_key_at(slot, from[right])
+             ) <= 0);
+        to[at] = takes_left ? from[left++] : from[right++];
+    }
+}
+
+/* The numbers of the entries in the order of the map: ascending keys, or the
+ * order in which the keys came when their type has no order. NULL for an empty
+ * map and when there is no memory. The caller frees the array. */
+static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
+    size_t len = slot->len;
+    if (len == 0) {
         return NULL;
     }
-    size_t* order = (size_t*)malloc(slot->len * sizeof(size_t));
+    int has_order = slot->type->key_kind != AIC_RT_MAP_KEY_OTHER || slot->type->cmp != NULL;
+    uint32_t* order = (uint32_t*)malloc((has_order ? 2 : 1) * len * sizeof(uint32_t));
     if (order == NULL) {
         return NULL;
     }
-    for (size_t i = 0; i < slot->len; ++i) {
-        order[i] = i;
-    }
-    for (size_t i = 1; i < slot->len; ++i) {
-        size_t current = order[i];
-        size_t j = i;
-        while (j > 0) {
-            size_t prev = order[j - 1];
-            const AicMapEntryStorage* prev_entry = &slot->entries[prev];
-            const AicMapEntryStorage* cur_entry = &slot->entries[current];
-            int cmp = aic_rt_map_key_compare_entries(slot, prev_entry, cur_entry);
-            if (cmp <= 0) {
-                break;
-            }
-            order[j] = prev;
-            j -= 1;
+    size_t count = 0;
+    int is_sorted = 1;
+    for (size_t i = 0; i < slot->used; ++i) {
+        if (slot->hashes[i] == 0) {
+            continue;
         }
-        order[j] = current;
+        if (has_order && is_sorted && count > 0) {
+            const void* previous = aic_rt_map_key_at(slot, order[count - 1]);
+            const void* key = aic_rt_map_key_at(slot, i);
+            is_sorted = aic_rt_map_compare_keys(slot->type, previous, key) <= 0;
+        }
+        order[count++] = (uint32_t)i;
+    }
+    if (is_sorted) {
+        return order;
+    }
+    uint32_t* from = order;
+    uint32_t* to = order + len;
+    for (size_t width = 1; width < len; width *= 2) {
+        for (size_t start = 0; start < len; start += 2 * width) {
+            size_t middle = len - start < width ? len : start + width;
+            size_t end = len - middle < width ? len : middle + width;
+            aic_rt_map_merge(slot, from, to, start, middle, end);
+        }
+        uint32_t* sorted = to;
+        to = from;
+        from = sorted;
+    }
+    if (from != order) {
+        memcpy(order, from, len * sizeof(uint32_t));
     }
     return order;
 }
 
-int64_t aic_rt_map_new(int64_t key_kind, int64_t value_kind, int64_t* out_handle) {
-    if (out_handle != NULL) {
-        *out_handle = 0;
+/* Writes a buffer for a `Vec` with the keys, the values or the entries. The
+ * caller owns its elements. */
+void aic_rt_map_items(
+    const AicRtMapType* type,
+    int64_t handle,
+    int64_t part,
+    unsigned char** out_ptr,
+    int64_t* out_count
+) {
+    *out_ptr = NULL;
+    *out_count = 0;
+    AIC_RT_USE_MAP(slot, handle);
+    if (slot == NULL || !aic_rt_map_has_type(slot, type) || slot->len == 0) {
+        return;
     }
-    if ((key_kind != 1 && key_kind != 2 && key_kind != 3) ||
-        (value_kind != 1 && value_kind != 2 && value_kind != 3 &&
-         value_kind != 4)) {
-        return 1;
+    size_t size = (size_t)(part == AIC_RT_MAP_KEYS ? type->key_size
+        : part == AIC_RT_MAP_VALUES                ? type->value_size
+                                                   : type->entry_size);
+    uint32_t* order = aic_rt_map_sorted_order(slot);
+    unsigned char* items = order == NULL ? NULL : (unsigned char*)calloc(slot->len, size);
+    if (items == NULL) {
+        free(order);
+        aic_rt_map_out_of_memory();
+        return;
     }
-
-    AicMapSlot* slot = (AicMapSlot*)aic_rt_slot_take_kept(&aic_rt_maps, &aic_rt_map_kept);
-    if (slot == NULL) {
-        return 1;
+    int shared = atomic_load_explicit(&slot->shared, memory_order_relaxed);
+    for (size_t at = 0; at < slot->len; ++at) {
+        unsigned char* out = items + at * size;
+        if (part != AIC_RT_MAP_VALUES) {
+            const void* key = aic_rt_map_key_at(slot, order[at]);
+            aic_rt_map_elem_copy(type->key_ops, out, key, type->key_size, shared);
+        }
+        if (part != AIC_RT_MAP_KEYS) {
+            const void* value = aic_rt_map_value_at(slot, order[at]);
+            unsigned char* place = out + (part == AIC_RT_MAP_VALUES ? 0 : type->value_offset);
+            aic_rt_map_elem_copy(type->value_ops, place, value, type->value_size, shared);
+            aic_rt_vec_elem_hold(type->value_ops, place);
+        }
     }
-    /* A free slot has no entries: `aic_rt_map_close` freed them. */
-    slot->key_kind = (int)key_kind;
-    slot->value_kind = (int)value_kind;
-    int64_t handle = aic_rt_slot_open(slot);
-    if (out_handle != NULL) {
-        *out_handle = handle;
-    }
-    return 0;
+    free(order);
+    *out_ptr = items;
+    *out_count = (int64_t)slot->len;
 }
 
+/* `Map[String, String]`, which the HTTP functions build and read. */
+
+static void aic_rt_map_text_retain(void* slot) {
+    aic_rt_retain((void*)(uintptr_t)((AicString*)slot)->ptr);
+}
+
+static void aic_rt_map_text_release(void* slot) {
+    aic_rt_release((void*)(uintptr_t)((AicString*)slot)->ptr, NULL);
+}
+
+static void aic_rt_map_text_clone(void* dst, const void* src) {
+    AicString text = *(const AicString*)src;
+    if (text.ptr != NULL && text.len >= 0) {
+        text.ptr = aic_rt_copy_bytes(text.ptr, (size_t)text.len);
+        text.len = text.ptr == NULL ? 0 : text.len;
+        text.cap = text.len;
+    }
+    *(AicString*)dst = text;
+}
+
+static const AicRtElemOps aic_rt_map_text_ops = {
+    aic_rt_map_text_retain,
+    aic_rt_map_text_release,
+    aic_rt_map_text_clone,
+    NULL,
+    0,
+};
+
+const AicRtMapType aic_rt_map_strings = {
+    0,
+    AIC_RT_MAP_KEY_TEXT,
+    sizeof(AicString),
+    offsetof(AicMapEntryString, value_ptr),
+    sizeof(AicString),
+    sizeof(AicMapEntryString),
+    &aic_rt_map_text_ops,
+    &aic_rt_map_text_ops,
+    NULL,
+    NULL,
+};
+
+static const AicMapEntryString* aic_rt_map_string_entry(const AicMapSlot* slot, uint32_t i) {
+    return (const AicMapEntryString*)(const void*)aic_rt_map_key_at(slot, i);
+}
+
+/* Inserts copies of the two texts. */
 int64_t aic_rt_map_insert_string(
     int64_t handle,
     const char* key_ptr,
@@ -2507,321 +2888,19 @@ int64_t aic_rt_map_insert_string(
 ) {
     (void)key_cap;
     (void)value_cap;
-    if (!aic_rt_map_valid_slice(key_ptr, key_len) ||
-        !aic_rt_map_valid_slice(value_ptr, value_len)) {
+    if (key_len < 0 || value_len < 0 || (key_len > 0 && key_ptr == NULL) ||
+        (value_len > 0 && value_ptr == NULL)) {
         return 1;
     }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
+    AicString key = {aic_rt_copy_bytes(key_ptr, (size_t)key_len), key_len, key_len};
+    AicString value = {aic_rt_copy_bytes(value_ptr, (size_t)value_len), value_len, value_len};
+    if (key.ptr == NULL || value.ptr == NULL) {
+        free((void*)(uintptr_t)key.ptr);
+        free((void*)(uintptr_t)value.ptr);
         return 1;
     }
-
-    int64_t found = aic_rt_map_find_string_index(slot, key_ptr, key_len);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        return aic_rt_map_string_storage_replace(
-                   &entry->str_value_ptr,
-                   &entry->str_value_len,
-                   &entry->str_value_inline,
-                   entry->str_value_inline_buf,
-                   value_ptr,
-                   value_len
-               )
-                   ? 0
-                   : 1;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = 0;
-    entry->key_bool = 0;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = 0;
-    if (!aic_rt_map_string_storage_replace(
-            &entry->key_ptr,
-            &entry->key_len,
-            &entry->key_inline,
-            entry->key_inline_buf,
-            key_ptr,
-            key_len
-        )) {
-        aic_rt_map_free_entry(entry);
-        return 1;
-    }
-    if (!aic_rt_map_string_storage_replace(
-            &entry->str_value_ptr,
-            &entry->str_value_len,
-            &entry->str_value_inline,
-            entry->str_value_inline_buf,
-            value_ptr,
-            value_len
-        )) {
-        aic_rt_map_free_entry(entry);
-        return 1;
-    }
-    slot->len += 1;
-    return 0;
-}
-
-int64_t aic_rt_map_insert_string_int_key(
-    int64_t handle,
-    int64_t key_value,
-    const char* value_ptr,
-    int64_t value_len,
-    int64_t value_cap
-) {
-    (void)value_cap;
-    if (!aic_rt_map_valid_slice(value_ptr, value_len)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
-        return 1;
-    }
-
-    int64_t found = aic_rt_map_find_int_index(slot, key_value);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        return aic_rt_map_string_storage_replace(
-                   &entry->str_value_ptr,
-                   &entry->str_value_len,
-                   &entry->str_value_inline,
-                   entry->str_value_inline_buf,
-                   value_ptr,
-                   value_len
-               )
-                   ? 0
-                   : 1;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = key_value;
-    entry->key_bool = 0;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = 0;
-    if (!aic_rt_map_string_storage_replace(
-            &entry->str_value_ptr,
-            &entry->str_value_len,
-            &entry->str_value_inline,
-            entry->str_value_inline_buf,
-            value_ptr,
-            value_len
-        )) {
-        aic_rt_map_free_entry(entry);
-        return 1;
-    }
-    slot->len += 1;
-    return 0;
-}
-
-int64_t aic_rt_map_insert_string_bool_key(
-    int64_t handle,
-    int64_t key_value,
-    const char* value_ptr,
-    int64_t value_len,
-    int64_t value_cap
-) {
-    (void)value_cap;
-    if (!aic_rt_map_valid_slice(value_ptr, value_len)) {
-        return 1;
-    }
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
-        return 1;
-    }
-
-    int64_t found = aic_rt_map_find_bool_index(slot, bool_key);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        return aic_rt_map_string_storage_replace(
-                   &entry->str_value_ptr,
-                   &entry->str_value_len,
-                   &entry->str_value_inline,
-                   entry->str_value_inline_buf,
-                   value_ptr,
-                   value_len
-               )
-                   ? 0
-                   : 1;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = 0;
-    entry->key_bool = bool_key;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = 0;
-    if (!aic_rt_map_string_storage_replace(
-            &entry->str_value_ptr,
-            &entry->str_value_len,
-            &entry->str_value_inline,
-            entry->str_value_inline_buf,
-            value_ptr,
-            value_len
-        )) {
-        aic_rt_map_free_entry(entry);
-        return 1;
-    }
-    slot->len += 1;
-    return 0;
-}
-
-int64_t aic_rt_map_insert_int(
-    int64_t handle,
-    const char* key_ptr,
-    int64_t key_len,
-    int64_t key_cap,
-    int64_t value
-) {
-    (void)key_cap;
-    if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 1;
-    }
-
-    int64_t found = aic_rt_map_find_string_index(slot, key_ptr, key_len);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        entry->int_value = value;
-        return 0;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = 0;
-    entry->key_bool = 0;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = value;
-    if (!aic_rt_map_string_storage_replace(
-            &entry->key_ptr,
-            &entry->key_len,
-            &entry->key_inline,
-            entry->key_inline_buf,
-            key_ptr,
-            key_len
-        )) {
-        aic_rt_map_free_entry(entry);
-        return 1;
-    }
-    slot->len += 1;
-    return 0;
-}
-
-int64_t aic_rt_map_insert_int_int_key(int64_t handle, int64_t key_value, int64_t value) {
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 1;
-    }
-
-    int64_t found = aic_rt_map_find_int_index(slot, key_value);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        entry->int_value = value;
-        return 0;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = key_value;
-    entry->key_bool = 0;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = value;
-    slot->len += 1;
-    return 0;
-}
-
-int64_t aic_rt_map_insert_int_bool_key(int64_t handle, int64_t key_value, int64_t value) {
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 1;
-    }
-
-    int64_t found = aic_rt_map_find_bool_index(slot, bool_key);
-    if (found >= 0) {
-        AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-        entry->int_value = value;
-        return 0;
-    }
-
-    if (aic_rt_map_ensure_capacity(slot, slot->len + 1) != 0) {
-        return 1;
-    }
-    AicMapEntryStorage* entry = &slot->entries[slot->len];
-    entry->key_ptr = NULL;
-    entry->key_len = 0;
-    entry->key_inline = 0;
-    entry->key_inline_buf[0] = '\0';
-    entry->key_int = 0;
-    entry->key_bool = bool_key;
-    entry->str_value_ptr = NULL;
-    entry->str_value_len = 0;
-    entry->str_value_inline = 0;
-    entry->str_value_inline_buf[0] = '\0';
-    entry->int_value = value;
-    slot->len += 1;
+    int64_t hash = aic_rt_string_hash(key.ptr, key.len);
+    aic_rt_map_insert(&aic_rt_map_strings, handle, hash, &key, &value);
     return 0;
 }
 
@@ -2833,1114 +2912,13 @@ int64_t aic_rt_map_get_string(
     char** out_ptr,
     int64_t* out_len
 ) {
-    (void)key_cap;
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_string_index(slot, key_ptr, key_len);
-    if (found < 0) {
-        return 0;
-    }
-    AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-    const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-    if (entry->str_value_len > 0 && value_ptr == NULL) {
-        return 0;
-    }
-    char* value_owned = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-    if (value_owned == NULL) {
-        return 0;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = value_owned;
-    } else {
-        free(value_owned);
-    }
-    if (out_len != NULL) {
-        *out_len = entry->str_value_len;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_get_string_int_key(
-    int64_t handle,
-    int64_t key_value,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_int_index(slot, key_value);
-    if (found < 0) {
-        return 0;
-    }
-    AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-    const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-    if (entry->str_value_len > 0 && value_ptr == NULL) {
-        return 0;
-    }
-    char* value_owned = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-    if (value_owned == NULL) {
-        return 0;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = value_owned;
-    } else {
-        free(value_owned);
-    }
-    if (out_len != NULL) {
-        *out_len = entry->str_value_len;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_get_string_bool_key(
-    int64_t handle,
-    int64_t key_value,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_bool_index(slot, bool_key);
-    if (found < 0) {
-        return 0;
-    }
-    AicMapEntryStorage* entry = &slot->entries[(size_t)found];
-    const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-    if (entry->str_value_len > 0 && value_ptr == NULL) {
-        return 0;
-    }
-    char* value_owned = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-    if (value_owned == NULL) {
-        return 0;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = value_owned;
-    } else {
-        free(value_owned);
-    }
-    if (out_len != NULL) {
-        *out_len = entry->str_value_len;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_get_int(
-    int64_t handle,
-    const char* key_ptr,
-    int64_t key_len,
-    int64_t key_cap,
-    int64_t* out_value
-) {
-    (void)key_cap;
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_string_index(slot, key_ptr, key_len);
-    if (found < 0) {
-        return 0;
-    }
-    if (out_value != NULL) {
-        *out_value = slot->entries[(size_t)found].int_value;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_get_int_int_key(int64_t handle, int64_t key_value, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_int_index(slot, key_value);
-    if (found < 0) {
-        return 0;
-    }
-    if (out_value != NULL) {
-        *out_value = slot->entries[(size_t)found].int_value;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_get_int_bool_key(int64_t handle, int64_t key_value, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 ||
-        (slot->value_kind != 2 && slot->value_kind != 3 &&
-         slot->value_kind != 4)) {
-        return 0;
-    }
-    int64_t found = aic_rt_map_find_bool_index(slot, bool_key);
-    if (found < 0) {
-        return 0;
-    }
-    if (out_value != NULL) {
-        *out_value = slot->entries[(size_t)found].int_value;
-    }
-    return 1;
-}
-
-int64_t aic_rt_map_contains(int64_t handle, const char* key_ptr, int64_t key_len, int64_t key_cap) {
-    (void)key_cap;
-    if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1) {
-        return 0;
-    }
-    return aic_rt_map_find_string_index(slot, key_ptr, key_len) >= 0 ? 1 : 0;
-}
-
-int64_t aic_rt_map_contains_int(int64_t handle, int64_t key_value) {
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2) {
-        return 0;
-    }
-    return aic_rt_map_find_int_index(slot, key_value) >= 0 ? 1 : 0;
-}
-
-int64_t aic_rt_map_contains_bool(int64_t handle, int64_t key_value) {
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3) {
-        return 0;
-    }
-    return aic_rt_map_find_bool_index(slot, bool_key) >= 0 ? 1 : 0;
-}
-
-int64_t aic_rt_map_remove(int64_t handle, const char* key_ptr, int64_t key_len, int64_t key_cap) {
-    (void)key_cap;
-    if (!aic_rt_map_valid_slice(key_ptr, key_len)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1) {
-        return 1;
-    }
-    int64_t found = aic_rt_map_find_string_index(slot, key_ptr, key_len);
-    if (found < 0) {
-        return 0;
-    }
-    size_t index = (size_t)found;
-    aic_rt_map_free_entry(&slot->entries[index]);
-    for (size_t i = index + 1; i < slot->len; ++i) {
-        slot->entries[i - 1] = slot->entries[i];
-    }
-    slot->len -= 1;
-    if (slot->len < slot->cap) {
-        memset(&slot->entries[slot->len], 0, sizeof(AicMapEntryStorage));
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_remove_int(int64_t handle, int64_t key_value) {
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2) {
-        return 1;
-    }
-    int64_t found = aic_rt_map_find_int_index(slot, key_value);
-    if (found < 0) {
-        return 0;
-    }
-    size_t index = (size_t)found;
-    aic_rt_map_free_entry(&slot->entries[index]);
-    for (size_t i = index + 1; i < slot->len; ++i) {
-        slot->entries[i - 1] = slot->entries[i];
-    }
-    slot->len -= 1;
-    if (slot->len < slot->cap) {
-        memset(&slot->entries[slot->len], 0, sizeof(AicMapEntryStorage));
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_remove_bool(int64_t handle, int64_t key_value) {
-    unsigned char bool_key = 0;
-    if (!aic_rt_map_bool_from_long(key_value, &bool_key)) {
-        return 1;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3) {
-        return 1;
-    }
-    int64_t found = aic_rt_map_find_bool_index(slot, bool_key);
-    if (found < 0) {
-        return 0;
-    }
-    size_t index = (size_t)found;
-    aic_rt_map_free_entry(&slot->entries[index]);
-    for (size_t i = index + 1; i < slot->len; ++i) {
-        slot->entries[i - 1] = slot->entries[i];
-    }
-    slot->len -= 1;
-    if (slot->len < slot->cap) {
-        memset(&slot->entries[slot->len], 0, sizeof(AicMapEntryStorage));
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_size(int64_t handle, int64_t* out_size) {
-    if (out_size != NULL) {
-        *out_size = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL) {
-        return 1;
-    }
-    if (out_size != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_size = INT64_MAX;
-        } else {
-            *out_size = (int64_t)slot->len;
-        }
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_keys(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicString* keys = (AicString*)calloc(slot->len, sizeof(AicString));
-    if (keys == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        if (entry->key_len > 0 && key_ptr == NULL) {
-            free(order);
-            aic_rt_string_free_parts(keys, i);
-            return 1;
-        }
-        char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)entry->key_len);
-        if (key_copy == NULL) {
-            free(order);
-            aic_rt_string_free_parts(keys, i);
-            return 1;
-        }
-        keys[i].ptr = key_copy;
-        keys[i].len = entry->key_len;
-        keys[i].cap = entry->key_len;
-    }
-    free(order);
-    aic_rt_string_write_vec_out(out_ptr, out_count, keys, slot->len);
-    return 0;
-}
-
-int64_t aic_rt_map_keys_int(int64_t handle, int64_t** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    int64_t* keys = (int64_t*)calloc(slot->len, sizeof(int64_t));
-    if (keys == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        keys[i] = slot->entries[order[i]].key_int;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = keys;
-    } else {
-        free(keys);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_keys_bool(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    unsigned char* keys = (unsigned char*)calloc(slot->len, sizeof(unsigned char));
-    if (keys == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        keys[i] = slot->entries[order[i]].key_bool;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)keys;
-    } else {
-        free(keys);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_values_string(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->value_kind != 1) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicString* values = (AicString*)calloc(slot->len, sizeof(AicString));
-    if (values == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-        if (entry->str_value_len > 0 && value_ptr == NULL) {
-            free(order);
-            aic_rt_string_free_parts(values, i);
-            return 1;
-        }
-        char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-        if (value_copy == NULL) {
-            free(order);
-            aic_rt_string_free_parts(values, i);
-            return 1;
-        }
-        values[i].ptr = value_copy;
-        values[i].len = entry->str_value_len;
-        values[i].cap = entry->str_value_len;
-    }
-    free(order);
-    aic_rt_string_write_vec_out(out_ptr, out_count, values, slot->len);
-    return 0;
-}
-
-int64_t aic_rt_map_values_int(int64_t handle, int64_t** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || (slot->value_kind != 2 && slot->value_kind != 4)) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    int64_t* values = (int64_t*)calloc(slot->len, sizeof(int64_t));
-    if (values == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        values[i] = slot->entries[order[i]].int_value;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = values;
-    } else {
-        free(values);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_values_bool(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->value_kind != 3) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    unsigned char* values = (unsigned char*)calloc(slot->len, sizeof(unsigned char));
-    if (values == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        values[i] = slot->entries[order[i]].int_value != 0 ? 1 : 0;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)values;
-    } else {
-        free(values);
-    }
-    return 0;
-}
-
-static void aic_rt_map_free_string_entries(AicMapEntryString* items, size_t count) {
-    if (items == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        free((void*)items[i].key_ptr);
-        free((void*)items[i].value_ptr);
-    }
-    free(items);
-}
-
-static void aic_rt_map_free_int_entries(AicMapEntryInt* items, size_t count) {
-    if (items == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        free((void*)items[i].key_ptr);
-    }
-    free(items);
-}
-
-static void aic_rt_map_free_bool_entries(AicMapEntryBool* items, size_t count) {
-    if (items == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        free((void*)items[i].key_ptr);
-    }
-    free(items);
-}
-
-static void aic_rt_map_free_string_int_key_entries(AicMapEntryStringIntKey* items, size_t count) {
-    if (items == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        free((void*)items[i].value_ptr);
-    }
-    free(items);
-}
-
-static void aic_rt_map_free_string_bool_key_entries(AicMapEntryStringBoolKey* items, size_t count) {
-    if (items == NULL) {
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        free((void*)items[i].value_ptr);
-    }
-    free(items);
-}
-
-int64_t aic_rt_map_entries_string(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 1) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryString* entries = (AicMapEntryString*)calloc(slot->len, sizeof(AicMapEntryString));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-        if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->str_value_len > 0 && value_ptr == NULL)) {
-            free(order);
-            aic_rt_map_free_string_entries(entries, i);
-            return 1;
-        }
-        char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)entry->key_len);
-        char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-        if (key_copy == NULL || value_copy == NULL) {
-            free(key_copy);
-            free(value_copy);
-            free(order);
-            aic_rt_map_free_string_entries(entries, i);
-            return 1;
-        }
-        entries[i].key_ptr = key_copy;
-        entries[i].key_len = entry->key_len;
-        entries[i].key_cap = entry->key_len;
-        entries[i].value_ptr = value_copy;
-        entries[i].value_len = entry->str_value_len;
-        entries[i].value_cap = entry->str_value_len;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        aic_rt_map_free_string_entries(entries, slot->len);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_int(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 ||
-        (slot->value_kind != 2 && slot->value_kind != 4)) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryInt* entries = (AicMapEntryInt*)calloc(slot->len, sizeof(AicMapEntryInt));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        if (entry->key_len > 0 && key_ptr == NULL) {
-            free(order);
-            aic_rt_map_free_int_entries(entries, i);
-            return 1;
-        }
-        char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)entry->key_len);
-        if (key_copy == NULL) {
-            free(order);
-            aic_rt_map_free_int_entries(entries, i);
-            return 1;
-        }
-        entries[i].key_ptr = key_copy;
-        entries[i].key_len = entry->key_len;
-        entries[i].key_cap = entry->key_len;
-        entries[i].value = entry->int_value;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        aic_rt_map_free_int_entries(entries, slot->len);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_bool(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 1 || slot->value_kind != 3) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryBool* entries = (AicMapEntryBool*)calloc(slot->len, sizeof(AicMapEntryBool));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* key_ptr = aic_rt_map_entry_key_ptr(entry);
-        if (entry->key_len > 0 && key_ptr == NULL) {
-            free(order);
-            aic_rt_map_free_bool_entries(entries, i);
-            return 1;
-        }
-        char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)entry->key_len);
-        if (key_copy == NULL) {
-            free(order);
-            aic_rt_map_free_bool_entries(entries, i);
-            return 1;
-        }
-        entries[i].key_ptr = key_copy;
-        entries[i].key_len = entry->key_len;
-        entries[i].key_cap = entry->key_len;
-        entries[i].value = entry->int_value != 0 ? 1 : 0;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        aic_rt_map_free_bool_entries(entries, slot->len);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_string_int_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 1) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryStringIntKey* entries =
-        (AicMapEntryStringIntKey*)calloc(slot->len, sizeof(AicMapEntryStringIntKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-        if (entry->str_value_len > 0 && value_ptr == NULL) {
-            free(order);
-            aic_rt_map_free_string_int_key_entries(entries, i);
-            return 1;
-        }
-        char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-        if (value_copy == NULL) {
-            free(order);
-            aic_rt_map_free_string_int_key_entries(entries, i);
-            return 1;
-        }
-        entries[i].key = entry->key_int;
-        entries[i].value_ptr = value_copy;
-        entries[i].value_len = entry->str_value_len;
-        entries[i].value_cap = entry->str_value_len;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        aic_rt_map_free_string_int_key_entries(entries, slot->len);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_bool_int_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 || slot->value_kind != 3) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryBoolIntKey* entries =
-        (AicMapEntryBoolIntKey*)calloc(slot->len, sizeof(AicMapEntryBoolIntKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        entries[i].key = entry->key_int;
-        entries[i].value = entry->int_value != 0 ? 1 : 0;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        free(entries);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_string_bool_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 1) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryStringBoolKey* entries =
-        (AicMapEntryStringBoolKey*)calloc(slot->len, sizeof(AicMapEntryStringBoolKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        const char* value_ptr = aic_rt_map_entry_str_value_ptr(entry);
-        if (entry->str_value_len > 0 && value_ptr == NULL) {
-            free(order);
-            aic_rt_map_free_string_bool_key_entries(entries, i);
-            return 1;
-        }
-        char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)entry->str_value_len);
-        if (value_copy == NULL) {
-            free(order);
-            aic_rt_map_free_string_bool_key_entries(entries, i);
-            return 1;
-        }
-        entries[i].key = entry->key_bool;
-        entries[i].value_ptr = value_copy;
-        entries[i].value_len = entry->str_value_len;
-        entries[i].value_cap = entry->str_value_len;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        aic_rt_map_free_string_bool_key_entries(entries, slot->len);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_bool_bool_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 || slot->value_kind != 3) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryBoolBoolKey* entries =
-        (AicMapEntryBoolBoolKey*)calloc(slot->len, sizeof(AicMapEntryBoolBoolKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        entries[i].key = entry->key_bool;
-        entries[i].value = entry->int_value != 0 ? 1 : 0;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        free(entries);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_int_int_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 2 ||
-        (slot->value_kind != 2 && slot->value_kind != 4)) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryIntIntKey* entries =
-        (AicMapEntryIntIntKey*)calloc(slot->len, sizeof(AicMapEntryIntIntKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        entries[i].key = entry->key_int;
-        entries[i].value = entry->int_value;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        free(entries);
-    }
-    return 0;
-}
-
-int64_t aic_rt_map_entries_int_bool_key(int64_t handle, char** out_ptr, int64_t* out_count) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    AIC_RT_USE_MAP(slot, handle);
-    if (slot == NULL || slot->key_kind != 3 ||
-        (slot->value_kind != 2 && slot->value_kind != 4)) {
-        return 1;
-    }
-    if (slot->len == 0) {
-        return 0;
-    }
-    size_t* order = aic_rt_map_sorted_order(slot);
-    if (order == NULL) {
-        return 1;
-    }
-    AicMapEntryIntBoolKey* entries =
-        (AicMapEntryIntBoolKey*)calloc(slot->len, sizeof(AicMapEntryIntBoolKey));
-    if (entries == NULL) {
-        free(order);
-        return 1;
-    }
-    for (size_t i = 0; i < slot->len; ++i) {
-        AicMapEntryStorage* entry = &slot->entries[order[i]];
-        entries[i].key = entry->key_bool;
-        entries[i].value = entry->int_value;
-    }
-    free(order);
-    if (out_count != NULL) {
-        if (slot->len > (size_t)INT64_MAX) {
-            *out_count = 0;
-        } else {
-            *out_count = (int64_t)slot->len;
-        }
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = (char*)entries;
-    } else {
-        free(entries);
-    }
-    return 0;
+    AicString key = {key_ptr, key_len, key_cap};
+    AicString value;
+    int64_t hash = aic_rt_string_hash(key_ptr, key_len);
+    int64_t found = aic_rt_map_get(&aic_rt_map_strings, handle, hash, &key, &value);
+    *out_ptr = (char*)(uintptr_t)value.ptr;
+    *out_len = value.len;
+    return found;
 }
 
 static void aic_rt_buffer_leave(AicBufferSlot** slot) {

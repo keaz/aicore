@@ -516,22 +516,6 @@ typedef struct {
     int64_t cap;
 } AicVec;
 
-#define AIC_RT_SSO_INLINE_MAX 23
-
-typedef struct {
-    char* key_ptr;
-    int64_t key_len;
-    unsigned char key_inline;
-    char key_inline_buf[AIC_RT_SSO_INLINE_MAX + 1];
-    int64_t key_int;
-    unsigned char key_bool;
-    char* str_value_ptr;
-    int64_t str_value_len;
-    unsigned char str_value_inline;
-    char str_value_inline_buf[AIC_RT_SSO_INLINE_MAX + 1];
-    int64_t int_value;
-} AicMapEntryStorage;
-
 /* A resource handle names a table slot and one use of it: the lower 32 bits
  * hold the slot index plus one, the upper bits the number of earlier uses. A
  * handle that is closed twice, or used after its close, then never reaches the
@@ -1047,13 +1031,51 @@ static size_t aic_rt_slot_open_count(AicSlotTable* table) {
 }
 #endif
 
+/* How generated code describes the elements of a heap block. */
+typedef struct AicRtElemOps AicRtElemOps;
+
+/* The kinds of keys that the runtime compares itself. */
+enum {
+    AIC_RT_MAP_KEY_OTHER = 0,
+    AIC_RT_MAP_KEY_INT = 1,
+    AIC_RT_MAP_KEY_UINT = 2,
+    AIC_RT_MAP_KEY_TEXT = 3,
+};
+
+/* What `aic_rt_map_items` returns. */
+enum {
+    AIC_RT_MAP_KEYS = 0,
+    AIC_RT_MAP_VALUES = 1,
+    AIC_RT_MAP_ENTRIES = 2,
+};
+
+/* A `Map[K, V]`, see "Maps" in part02.c. Generated code has a constant with this
+ * layout for each type (`map_type_operand`). */
+typedef struct {
+    int64_t id; /* the same for each constant of one type */
+    int64_t key_kind;
+    int64_t key_size;
+    int64_t value_offset;
+    int64_t value_size;
+    int64_t entry_size;
+    const AicRtElemOps* key_ops; /* NULL for plain data */
+    const AicRtElemOps* value_ops;
+    int64_t (*eq)(const void* left, const void* right);
+    int64_t (*cmp)(const void* left, const void* right); /* NULL without `Ord` */
+} AicRtMapType;
+
 typedef struct {
     AicSlotHeader header;
-    int key_kind;
-    int value_kind;
-    size_t len;
+    atomic_int shared;
+    int index_shift;
+    const AicRtMapType* type;
+    unsigned char* entries;
+    uint64_t* hashes;
+    uint32_t* index; /* entry number plus 1, or 0; NULL for a small map */
+    size_t index_mask;
+    size_t len;  /* entries without the removed ones */
+    size_t used; /* entries with the removed ones */
     size_t cap;
-    AicMapEntryStorage* entries;
 } AicMapSlot;
 
 typedef struct {
@@ -1074,37 +1096,6 @@ typedef struct {
     int64_t value_len;
     int64_t value_cap;
 } AicMapEntryString;
-
-typedef struct {
-    const char* key_ptr;
-    int64_t key_len;
-    int64_t key_cap;
-    int64_t value;
-} AicMapEntryInt;
-
-typedef struct {
-    int64_t key;
-    const char* value_ptr;
-    int64_t value_len;
-    int64_t value_cap;
-} AicMapEntryStringIntKey;
-
-typedef struct {
-    unsigned char key;
-    const char* value_ptr;
-    int64_t value_len;
-    int64_t value_cap;
-} AicMapEntryStringBoolKey;
-
-typedef struct {
-    int64_t key;
-    int64_t value;
-} AicMapEntryIntIntKey;
-
-typedef struct {
-    unsigned char key;
-    int64_t value;
-} AicMapEntryIntBoolKey;
 
 typedef struct {
     AicString key;
@@ -1704,13 +1695,13 @@ void aic_rt_heap_free(void* ptr) {
  * (aic_rt_release_is_deferring). The outermost release does the work of the
  * list from the first item on, and what an item adds comes before the rest.
  */
-typedef struct {
+struct AicRtElemOps {
     void (*retain)(void* slot);
     void (*release)(void* slot);
     void (*clone)(void* dst, const void* src);
     void (*hold)(void* slot); /* before a slot gets the element, may be NULL */
     int64_t ordered; /* the program can see when a slot is released */
-} AicRtElemOps;
+};
 
 /* A bit of `committed`: a heap block may refer to the Vec buffer, see "Vec
  * value semantics". */
@@ -1996,7 +1987,7 @@ typedef struct {
     void* dst;
 } AicRtClonePair;
 
-static _Thread_local struct {
+typedef struct {
     int64_t depth;
     AicRtCloneWork* items;
     size_t len;
@@ -2004,7 +1995,9 @@ static _Thread_local struct {
     AicRtClonePair* pairs; /* the copies of shared blocks, a hash table */
     size_t pairs_len;
     size_t pairs_cap; /* a power of two */
-} aic_rt_clones;
+} AicRtClones;
+
+static _Thread_local AicRtClones aic_rt_clones;
 
 /* The entry for the `len` elements at `src`, which is empty when they have no
  * copy yet. */

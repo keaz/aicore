@@ -1,0 +1,34 @@
+// Types that a `Map` or a `Set` cannot store. `aic check` reports E1361 for a
+// key without `Hash`, and E1362 for a value with one owner.
+import std.fs;
+import std.map;
+import std.set;
+
+struct Place {
+    row: Int,
+    col: Int,
+}
+
+// E1361: 'Place' has no `impl Hash`.
+fn places(seen: Set[Place]) -> Int {
+    set.set_size(seen)
+}
+
+// E1361: NaN is not equal to itself, so `Float` has no `Hash`.
+fn prices(names: Map[Float64, String]) -> Int {
+    map.size(names)
+}
+
+// E1362: a file has one owner, and `map.get` returns a copy.
+fn files(open: Map[String, FileHandle]) -> Int {
+    map.size(open)
+}
+
+// E1362: a `Map` is a handle too.
+fn tables(all: Map[String, Map[Int, Int]]) -> Int {
+    map.size(all)
+}
+
+fn main() -> Int {
+    0
+}

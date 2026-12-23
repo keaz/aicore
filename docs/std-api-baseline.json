@@ -5334,6 +5334,14 @@
     {
       "module": "std.map",
       "kind": "fn",
+      "signature": "aic_map_clear_intrinsic[K, V](m: Map[K, V]) -> Map[K, V]",
+      "modes": {
+        "m": "takes_if_result_kept"
+      }
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
       "signature": "aic_map_close_intrinsic[K, V](m: Map[K, V]) -> ()",
       "modes": {
         "m": "takes"
@@ -5370,9 +5378,9 @@
       "kind": "fn",
       "signature": "aic_map_insert_intrinsic[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]",
       "modes": {
-        "key": "borrows",
+        "key": "takes",
         "m": "takes_if_result_kept",
-        "value": "borrows"
+        "value": "takes"
       }
     },
     {
@@ -5416,6 +5424,14 @@
     {
       "module": "std.map",
       "kind": "fn",
+      "signature": "clear[K, V](m: Map[K, V]) -> Map[K, V]",
+      "modes": {
+        "m": "takes_if_result_kept"
+      }
+    },
+    {
+      "module": "std.map",
+      "kind": "fn",
       "signature": "close_map[K, V](m: Map[K, V]) -> ()",
       "modes": {
         "m": "takes"
@@ -5452,9 +5468,9 @@
       "kind": "fn",
       "signature": "insert[K, V](m: Map[K, V], key: K, value: V) -> Map[K, V]",
       "modes": {
-        "key": "borrows",
+        "key": "takes",
         "m": "takes_if_result_kept",
-        "value": "borrows"
+        "value": "takes"
       }
     },
     {
@@ -7843,7 +7859,7 @@
       "signature": "add[T](s: Set[T], value: T) -> Set[T]",
       "modes": {
         "s": "takes_if_result_kept",
-        "value": "borrows"
+        "value": "takes"
       }
     },
     {

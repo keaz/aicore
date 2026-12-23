@@ -406,38 +406,19 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_env_remove(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_env_cwd(i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_env_set_cwd(i8*, i64, i64)\n\n");
-        text.push_str("declare i64 @aic_rt_map_new(i64, i64, i64*)\n");
+        text.push_str("@aic_rt_map_strings = external constant i8\n");
+        text.push_str("declare i64 @aic_rt_map_new(i8*, i64*)\n");
         text.push_str("declare i64 @aic_rt_map_close(i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_string(i64, i8*, i64, i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_string_int_key(i64, i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_string_bool_key(i64, i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_int(i64, i8*, i64, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_int_int_key(i64, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_insert_int_bool_key(i64, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_get_string(i64, i8*, i64, i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_get_string_int_key(i64, i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_get_string_bool_key(i64, i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_get_int(i64, i8*, i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_get_int_int_key(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_get_int_bool_key(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_contains(i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_contains_int(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_contains_bool(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_remove(i64, i8*, i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_remove_int(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_map_remove_bool(i64, i64)\n");
+        text.push_str("declare void @aic_rt_map_clear(i64)\n");
+        text.push_str("declare void @aic_rt_map_expose(i64)\n");
+        text.push_str("declare void @aic_rt_map_insert(i8*, i64, i64, i8*, i8*)\n");
+        text.push_str("declare i64 @aic_rt_map_get(i8*, i64, i64, i8*, i8*)\n");
+        text.push_str("declare i64 @aic_rt_map_contains(i8*, i64, i64, i8*)\n");
+        text.push_str("declare void @aic_rt_map_remove(i8*, i64, i64, i8*, i8*)\n");
         text.push_str("declare i64 @aic_rt_map_size(i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_keys(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_keys_int(i64, i64**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_keys_bool(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_values_string(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_values_int(i64, i64**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_entries_string(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_entries_int(i64, i8**, i64*)\n\n");
-        text.push_str("declare i64 @aic_rt_map_entries_string_int_key(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_entries_string_bool_key(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_entries_int_int_key(i64, i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_map_entries_int_bool_key(i64, i8**, i64*)\n\n");
+        text.push_str("declare void @aic_rt_map_items(i8*, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_map_insert_string(i64, i8*, i64, i64, i8*, i64, i64)\n");
+        text.push_str("declare i64 @aic_rt_map_get_string(i64, i8*, i64, i64, i8**, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_bytes_byte_at(i8*, i64, i64, i64)\n");
         text.push_str("declare void @aic_rt_bytes_from_byte_values(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_bytes_from_u8_values(i8*, i64, i64, i8**, i64*)\n");
@@ -4485,17 +4466,6 @@ impl<'a> Generator<'a> {
         }
         fctx.terminated = true;
         true
-    }
-
-    pub(super) fn struct_int_field_index(
-        &self,
-        layout: &StructLayoutType,
-        field_name: &str,
-    ) -> Option<usize> {
-        layout
-            .fields
-            .iter()
-            .position(|field| field.name == field_name && field.ty == LType::Int)
     }
 
     fn int_literal_type_hint(&self, expr: &ir::Expr, expected_ty: Option<&LType>) -> Option<LType> {

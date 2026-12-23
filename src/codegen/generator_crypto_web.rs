@@ -1271,20 +1271,7 @@ impl<'a> Generator<'a> {
             return None;
         };
 
-        let map_handle_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", map_handle_slot));
-        let map_new_err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_map_new(i64 1, i64 1, i64* {})",
-            map_new_err, map_handle_slot
-        ));
-        let map_handle = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            map_handle, map_handle_slot
-        ));
-
+        let map_handle = self.emit_strings_map_new(fctx);
         let key = self.string_literal("content-type", fctx);
         let value = self.string_literal(content_type, fctx);
         let (kptr, klen, kcap) = self.string_parts(&key, span, fctx)?;

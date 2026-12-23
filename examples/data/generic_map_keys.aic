@@ -1,0 +1,147 @@
+// A `Map` takes every key with `Hash` and `Eq`, and every value that is data.
+// The order of its entries is the same in each run.
+import std.io;
+import std.map;
+import std.set;
+import std.string;
+import std.traits;
+import std.vec;
+
+// `Place` has no `Ord`: its entries stay in the order in which they came.
+struct Place {
+    row: Int,
+    col: Int,
+}
+
+impl Hash[Place] {
+    fn hash(self: Place) -> UInt64 {
+        (self.row, self.col).hash()
+    }
+}
+
+enum Command {
+    Stop,
+    Move(Int),
+    Say(String),
+}
+
+impl Hash[Command] {
+    fn hash(self: Command) -> UInt64 {
+        match self {
+            Stop => 0u64,
+            Move(steps) => steps.hash(),
+            Say(text) => text.hash(),
+        }
+    }
+}
+
+// The `Ord` of the program decides the order: the highest level is first.
+struct Level {
+    number: Int,
+}
+
+impl Hash[Level] {
+    fn hash(self: Level) -> UInt64 {
+        self.number.hash()
+    }
+}
+
+impl Ord[Level] {
+    fn cmp(self: Level, other: Level) -> Ordering {
+        other.number.cmp(self.number)
+    }
+}
+
+trait Shape {
+    fn area(self: Self) -> Int;
+}
+
+struct Square {
+    side: Int,
+}
+
+struct Strip {
+    parts: Vec[Int],
+}
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
+}
+
+impl Shape[Strip] {
+    fn area(self: Strip) -> Int {
+        vec.vec_len(self.parts)
+    }
+}
+
+// One function for all key types with `Hash` and `Eq`.
+fn count[K](keys: Vec[K]) -> Map[K, Int] {
+    let mut found: Map[K, Int] = map.new_map();
+    for key in keys {
+        let before = match map.get(found, key) {
+            Some(n) => n,
+            None => 0,
+        };
+        found = map.insert(found, key, before + 1);
+    };
+    found
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // A struct as the key, a `Vec` as the value.
+    let mut notes: Map[Place, Vec[String]] = map.new_map();
+    notes = map.insert(notes, Place {row: 9, col: 1}, ["first"]);
+    notes = map.insert(notes, Place {row: 2, col: 5}, ["second"]);
+    let old = match map.get(notes, Place {row: 9, col: 1}) {
+        Some(texts) => texts,
+        None => [],
+    };
+    notes = map.insert(notes, Place {row: 9, col: 1}, vec.push(old, "third"));
+    for entry in map.entries(notes) {
+        println_str(f"{entry.key.row}/{entry.key.col}: {entry.value.debug()}");
+    };
+
+    println_str(count(["b", "a", "b"]).debug());
+    println_str(count([(1, true), (0, false), (1, true)]).debug());
+
+    let mut commands: Set[Command] = set.new_set();
+    for command in [Command::Say("hi"), Command::Stop, Command::Move(3), Command::Say("hi")] {
+        commands = set.add(commands, command);
+    };
+    print_int(set.set_size(commands));
+
+    let mut levels: Set[Level] = set.new_set();
+    for number in [3, 12, 7] {
+        levels = set.add(levels, Level {number: number});
+    };
+    for level in set.to_vec(levels) {
+        print_int(level.number);
+    };
+
+    // Function values and `dyn` values own more data. A replaced or removed
+    // value is released at once.
+    let mut actions: Map[String, Fn(Int) -> Int] = map.new_map();
+    for name in ["add", "longer", "add"] {
+        actions = map.insert(actions, name, |x: Int| -> Int {
+            x + string.len(name)
+        });
+    };
+    let sum = match map.get(actions, "add") {
+        Some(action) => action(20),
+        None => 0,
+    };
+
+    let mut shapes: Map[Int, dyn Shape] = map.new_map();
+    shapes = map.insert(shapes, 1, Square {side: 4});
+    shapes = map.insert(shapes, 2, Strip {parts: [1, 1, 1]});
+    let mut area = 0;
+    for shape in map.values(shapes) {
+        area = area + shape.area();
+    };
+    shapes = map.clear(shapes);
+
+    print_int(sum + area + map.size(shapes));
+    0
+}

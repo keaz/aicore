@@ -1,4 +1,7 @@
-/// The `std.set` module provides standard-library `set` APIs.
+/// The `std.set` module provides `Set[T]`, a set of values without duplicates.
+///
+/// A member type needs `Hash` and `Eq`, like the keys of a map. The order of the
+/// members is the order of the keys of a `Map` (see `std.map`).
 ///
 /// ## Example
 /// ```aic
@@ -105,7 +108,8 @@ fn set_size[T](s: Set[T]) -> Int {
     aic_map_size_intrinsic(s.items)
 }
 
-/// Return members in deterministic ascending order.
+/// Return the members in the order of the set: ascending when `T` has `Ord`, the
+/// order in which they came otherwise.
 fn to_vec[T](s: Set[T]) -> Vec[T] {
     aic_map_keys_intrinsic(s.items)
 }

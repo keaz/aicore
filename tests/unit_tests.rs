@@ -3655,6 +3655,13 @@ fn unit_std_map_public_apis_delegate_to_runtime_intrinsics() {
     assert_delegate_call(
         &map_source,
         "std/map.aic",
+        "clear",
+        "aic_map_clear_intrinsic",
+        1,
+    );
+    assert_delegate_call(
+        &map_source,
+        "std/map.aic",
         "size",
         "aic_map_size_intrinsic",
         1,
@@ -11757,7 +11764,6 @@ fn unit_map_set_key_support_is_documented_and_execution_covered() {
         "fn map_u64_bool_backend_paths_work()",
         "fn map_bytes_string_backend_paths_work()",
         "fn map_string_bytes_backend_paths_work()",
-        "fn set_unsupported_float_keys_report_e5011_without_unknown_local_cascade()",
     ] {
         assert!(
             backend_tests.contains(test_name),
@@ -11765,22 +11771,29 @@ fn unit_map_set_key_support_is_documented_and_execution_covered() {
         );
     }
 
-    let io_ref =
-        fs::read_to_string("docs/io-api-reference.md").expect("read docs/io-api-reference.md");
-    assert!(
-        io_ref.contains(
-            "Supported key specializations for map/set paths are `String`, `Bytes`, `Int`, `UInt64`, and `Bool`."
-        ),
-        "io api reference must document expanded map/set key kinds"
-    );
+    let generic_tests =
+        fs::read_to_string("tests/generic_map_tests.rs").expect("read tests/generic_map_tests.rs");
+    for test_name in [
+        "fn keys_and_values_of_any_data_type()",
+        "fn the_order_is_the_same_in_each_run_and_for_each_hash()",
+        "fn types_that_cannot_be_stored_have_a_diagnostic()",
+    ] {
+        assert!(
+            generic_tests.contains(test_name),
+            "map tests must cover keys and values of any data type: {test_name}"
+        );
+    }
 
-    let agent_impl = fs::read_to_string("docs/ai-agent-implementation.md")
-        .expect("read docs/ai-agent-implementation.md");
-    assert!(
-        agent_impl
-            .contains("set/map key paths includes `String`, `Bytes`, `Int`, `UInt64`, and `Bool`"),
-        "ai-agent implementation doc must describe expanded map/set key support"
-    );
+    for path in [
+        "docs/io-api-reference.md",
+        "docs/reference/maps-and-sets.md",
+    ] {
+        let text = fs::read_to_string(path).expect("read the page about maps");
+        assert!(
+            text.contains("needs `Hash` and `Eq`") && text.contains("`E1361`"),
+            "{path} must say which types can be keys"
+        );
+    }
 }
 
 fn json_value_text_for_matching(value: &serde_json::Value) -> String {

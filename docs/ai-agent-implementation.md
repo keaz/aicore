@@ -151,11 +151,6 @@ In `src/codegen/`:
 ### Runtime ABI and debug mapping
 
 - `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap); its data is a counted block (see [Heap Memory](#heap-memory-mem-t2-470))
-- Runtime map entry storage applies small-string optimization (SSO) for map string fields:
-  - inline threshold: `<= 23` bytes
-  - larger strings remain heap-backed
-  - rollout scope is runtime map storage (`AicMapEntryStorage`) without language-level API changes
-  - benchmark toggle: `AIC_RT_DISABLE_MAP_SSO=1` forces heap-only storage path
 - runtime panic ABI: `aic_rt_panic(ptr, len, cap, line, column)`
 - string runtime intrinsics surface deterministic panic payloads for invalid input/alloc/overflow:
   - `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`
@@ -214,7 +209,7 @@ Notes:
   - `Result`: `is_ok`, `is_err`, `ok`, `err`, `unwrap_or`, `unwrap_or_else`, `map`, `map_err`, `map_or`, `and_then`, `or_else`
   - `?` works on both (`check_option_try` / `gen_option_try` for Option); there is no panicking `unwrap`/`expect` until the `panic` effect (VERIFY-T2). See `docs/std-api/option-result.md` (SYNTAX-T6, #453).
   - method chains use standard static method dispatch (`value.map(...).and_then(...).unwrap_or(...)`)
-- Current backend support for set/map key paths includes `String`, `Bytes`, `Int`, `UInt64`, and `Bool`; unsupported key kinds emit deterministic backend diagnostic `E5011` with explicit supported-key guidance.
+- `Map` and `Set` take every key type with `Hash` and `Eq` (`E1361`, `E1362`); see [Generic Maps](#generic-maps-trait-t7-483).
 - `std.fs` now exposes production-facing APIs with typed failures:
   - `read_text`, `write_text`, `append_text`, `copy`, `move`, `delete`
   - `metadata`, `walk_dir`, `temp_file`, `temp_dir`
@@ -1091,7 +1086,7 @@ Pick one of two protocols for a new table:
 
 - Use the `AIC_RT_USE_...` macros (`AIC_RT_USE_MAP`, `AIC_RT_USE_SOCKET`, ...) where they exist: they leave the slot at every way out of the scope. Never keep a slot pointer after that.
 - A slot that is not open belongs to one thread (the one that took it, keeps it, or left it last), which changes `state` with a plain load and store. Every other thread, also one with an old handle, changes `state` only with a compare-exchange from a value that is open for its handle. ThreadSanitizer does not find a mistake here, because all accesses are atomic. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` (`src/codegen/tests.rs`) does.
-- A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. A deep copy (`aic_rt_box_clone`) is allowed.
+- A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. A deep copy (`aic_rt_box_clone`) is allowed. The `eq` and `cmp` of map keys run under the lock too: a key cannot hold a handle, so they do not reach the map.
 - Do not wait for a socket, a process, a task or a timer with a lock.
 - `AIC_RT_ID_TABLE_INIT` is for ids that `std` also gives out as `UInt32` (processes, tasks, payloads, `Arc`): 12 bits for the slot and 18 for the use counter. `aic_rt_id_of_handle` and `aic_rt_handle_of_id` convert. A stale id is recognized until its slot was used 262,144 times more.
 - Each thread keeps one map slot and one buffer slot for itself (`aic_rt_slot_take_kept`), so a loop that creates and drops maps does not touch the shared list. A new kind of thread that runs AICore code has to call `aic_rt_slots_thread_ends` at its end.
@@ -1110,7 +1105,7 @@ Pick one of two protocols for a new table:
 | `aic_rt_shared_owners`, `last_number` in `aic_rt_drop_flag_share` | Lock `aic_rt_shared_owner_lock`. `aic_rt_shared_owner_count` is atomic. |
 | `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
 | `aic_rt_log_level`, `aic_rt_log_json`, `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. The first two get their start value once. |
-| `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_http_*_limit`, `aic_rt_router_route_limit`, `aic_rt_map_sso`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
+| `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_http_*_limit`, `aic_rt_router_route_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
 | `aic_rt_conc_channels` | A lock in each channel. Lock `aic_rt_conc_channel_table_mutex` for taking a slot and for `aic_rt_conc_channel_next`. |
 | `aic_rt_conc_scopes` | Lock `aic_rt_conc_scope_mutex`. |
 | `aic_rt_net_async_queue`, `_queue_head`, `_queue_tail`, `_queue_len`, `aic_rt_net_async_workers`, `_workers_started`, `_worker_count`, `_shutdown_requested` | Lock `aic_rt_net_async_queue_mutex`. |
@@ -1299,6 +1294,20 @@ User-facing rules and their reasons: `docs/reference/core-traits.md`.
 - **`const`.** `src/const_eval.rs` evaluates the operators on literals, with `false < true`.
 
 Verification: `tests/core_traits_tests.rs`; `equality_needs_eq_in_every_part` and `generic_equality_is_checked_per_instantiation` in `src/typecheck.rs`; `core_functions_exist_only_when_used` in `src/codegen/tests.rs`. Examples: `examples/core/core_traits.aic` and `examples/core/core_traits_invalid.aic`.
+
+## Generic Maps (TRAIT-T7, #483)
+
+User-facing rules: `docs/reference/maps-and-sets.md`.
+
+- **One map in the runtime.** `src/codegen/runtime/part02.c`, "Maps", stores the entries of every `Map[K, V]` in one array with the layout of `MapEntry[K, V]`, in the order in which the keys came. A second array has the hashes; the hash 0 marks a removed entry. A map with more than 8 places has an index with open addressing. Read the comment there before you change the map.
+- **Descriptor.** `map_type_operand` (`src/codegen/generator_map.rs`) makes one constant `AicRtMapType` for each map type: sizes, the `AicRtElemOps` of keys and values, and the functions `eq` and `cmp`. The runtime compares `Int`, `UInt64` and `String` keys itself (`key_kind`). `cmp` is null when the key has no `Ord`; the order of arrival is used then. `aic_rt_map_strings` in the runtime is the descriptor of `Map[String, String]`, which HTTP code uses from C.
+- **Hash.** The caller computes the hash with `push_hash` before the call, so an `impl Hash` never runs under the lock of the map. `eq` and `cmp` do.
+- **Ownership.** `aic_rt_map_insert` takes the key and the value over (`known_summary` in `src/ownership/intrinsics.rs`), and `aic_rt_map_get` returns an owned value. Everything that leaves a map is released after the unlock, because the release of a closure can close another map. The runtime calls `hold` for a value that it stores, so a `Vec` of closures cannot become a part of itself (see "Vec value semantics" in `part01.c`).
+- **Threads.** The counts of blocks are not atomic. `aic_rt_map_expose` marks a map as `shared` before a second thread can get it, and makes its blocks its own. From then on deep copies go in and out, under the lock. Generated code calls it in the clone glue of a map and where the program reads the field `handle` (`MAP_CLOSE` in `generator_memory.rs`). Code that gives a map to a thread in another way has to call it too.
+- **Deep and recursive values.** `aic_rt_map_expose` can run inside of a deep copy (a closure that holds a map). It puts the state of that copy (`aic_rt_clones`) aside, because the originals of the entries are released before the outer copy is done. A map inside of an entry waits in `aic_rt_exposed_maps`. `==` of keys and values goes through `push_whole_eq`, because the entries go away after the comparison.
+- **Checker (`src/typecheck/map_elements.rs`).** `map_element_failure` returns `E1361` or `E1362`. `check_generic_map_bindings` starts at `aic_map_new_intrinsic` and checks the calls of all generic functions that lead to it.
+
+Verification: `tests/generic_map_tests.rs`. Examples: `examples/data/generic_map_keys.aic`, `examples/data/generic_map_keys_invalid.aic`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 
@@ -1727,7 +1736,7 @@ Verification: `tests/core_traits_tests.rs`; `equality_needs_eq_in_every_part` an
 - Sites that use the slot helpers: `let` and assignment in `gen_block_with_expected_tail`; parameters in `gen_function_with_signature`, the async entry, `emit_closure_helper`, the function-value adapter and `emit_dyn_wrapper_if_needed`; arguments in `gen_call`'s user paths, `gen_named_function_call_with_receiver`, the self-tail-call path, `gen_fn_value_call` and dyn method calls; function-pointer types in `build_fn_value_from_symbol`, `gen_fn_value_call` and `dyn_wrapper_function_type`; struct and tuple literals (`gen_struct_init`, `gen_tuple_init`); `alloc_entry_slot`; `Vec` element paths in `generator_collections.rs` and `generator_place.rs` (`vec_elem_size` is 1 for `()`); the JSON struct decoder (`json_decode_struct`, `build_struct_value`); and `coerce_value_to_dyn_trait`, which used to reject a `()` value with `E5014` (a trait can be implemented for `()`).
 - `gen_break` allocates no loop result slot for `break ()`: the loop's value is `()`.
 - Extern C functions: a `()` parameter carries no data. The wrapper takes it as `i8 %argN`, and the raw C declaration and call leave it out, so `extern "C" fn abs(u: (), x: Int32) -> Int32` calls `abs(int32_t)`. The checker already listed `()` as a valid extern parameter type (`is_c_abi_compatible_extern_param_type`).
-- The checker was unchanged: `() == ()` stayed `E1291` (it is `true` since TRAIT-T5, #481) and `Map[K, ()]` is still `E1292`. No new diagnostic codes.
+- The checker was unchanged: `() == ()` stayed `E1291` (it is `true` since TRAIT-T5, #481) and `Map[K, ()]` stayed `E1292` (it works since TRAIT-T7, #483). No new diagnostic codes.
 - `tests/check_build_parity_tests.rs` now also fails the whole-repository gate (`every_source_that_passes_check_also_lowers_in_codegen`) when a module uses `void` as a value type (`void_value_uses`), because clang rejects those modules after codegen reported no error.
 - Tests: `tests/execution_tests.rs` (`exec_unit_values_from_the_issue_build_and_run`, `exec_unit_values_in_locals_parameters_fields_and_tuple_elements`, `exec_unit_values_in_closures_function_values_dyn_and_async`, `exec_unit_as_a_type_argument_of_generic_code`, `exec_unit_struct_fields_round_trip_through_json`, `exec_unit_parameters_of_extern_c_functions_are_not_passed`), `tests/check_build_parity_tests.rs` (`void_value_uses_finds_only_value_positions`, `unit_values_in_locals_parameters_fields_and_tuples_lower_without_void_values`, `unit_type_arguments_lower_without_void_values`, `unit_values_keep_their_check_errors`), `src/codegen/tests.rs` (`unit_slots_are_one_byte_and_unit_results_stay_void`, `unit_locals_parameters_fields_and_tuples_use_i8_slots`). Example: `examples/core/unit_values.aic` (runs, prints 42).
 

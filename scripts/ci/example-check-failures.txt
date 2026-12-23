@@ -41,6 +41,7 @@ examples/core/total_functions_invalid.aic E2012,E2013,E2014,E2015 # shows one vi
 examples/core/trait_unsupported_members_invalid.aic E1084,E1085,E1098 # shows unsupported trait members
 examples/core/try_error_type_widening_invalid.aic E1262 # shows `?` on an error type that differs from the function's (widening, `dyn`)
 examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
+examples/data/generic_map_keys_invalid.aic E1361,E1362 # shows types that cannot be keys or values of a map
 examples/e2/cycle_a.aic E2103 # import cycle demonstration (with cycle_b.aic)
 examples/e2/cycle_b.aic E2103 # import cycle demonstration (with cycle_a.aic)
 examples/e2/recovery_bad_file.aic E1041 # parser recovery demonstration
