@@ -508,6 +508,53 @@ fn a_value_with_a_drop_method_has_one_owner() {
 }
 
 #[test]
+fn a_guard_cannot_change_a_matched_value_with_one_owner() {
+    const LEASE: &str = "struct Lease { name: String }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Room { lease: Lease, note: String, n: Int }\nimpl Room { fn rename(&mut self, s: String) -> Bool { self.note = s; true } }\nfn lease(n: Int) -> Lease { Lease { name: f\"l{n}\" } }\nfn room(n: Int) -> Room { Room { lease: lease(n), note: f\"n{n}\", n: n } }\n";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "the whole value",
+            "fn main() -> Int { let mut o = Some(lease(1)); match o { Some(x) if { o = Some(lease(2)); false } => 1, Some(y) => string.len(y.name), None => 0 } }",
+            &["E1265 the guard changes 'o' while the `match` looks at it"],
+        ),
+        (
+            "a part that is shared data",
+            "fn main() -> Int { let mut r = room(1); match r { Room { note: a, .. } if { r.note = \"new\"; true } => string.len(a), _ => 0 } }",
+            &["E1265 the guard changes 'r.note' while the `match` looks at 'r'"],
+        ),
+        (
+            "through a method",
+            "fn main() -> Int { let mut r = room(1); match r { x if r.rename(\"new\") => string.len(x.note), _ => 0 } }",
+            &["E1265 the guard changes 'r' while the `match` looks at it"],
+        ),
+        (
+            "through the name of an outer arm",
+            "fn main() -> Int { let mut o = Some(lease(1)); match o { Some(x) => match x { y if { o = None(); true } => 1, _ => 2 }, None => 0 } }",
+            &["E1265 the guard changes 'o' while the `match` looks at 'x'"],
+        ),
+        (
+            "a part next to the matched one, a number, and another value",
+            "fn main() -> Int { let mut r = room(1); let mut o = Some(lease(2)); let a = match r.lease { x if { r.note = \"new\"; r.n = 2; o = None(); true } => string.len(x.name), _ => 0 }; let b = match r { x if { r.n = 3; true } => string.len(x.note), _ => 0 }; a + b }",
+            &[],
+        ),
+        (
+            "in the arm, and a value that is shared",
+            "fn main() -> Int { let mut r = room(1); let mut s = Some(\"a\"); let a = match r { Room { note: a, .. } if r.n == 1 => { r.note = \"new\"; string.len(a) }, _ => 0 }; match s { Some(x) if { s = None(); true } => string.len(x) + a, _ => 0 } }",
+            &[],
+        ),
+    ];
+    let sources: Vec<String> = cases
+        .iter()
+        .map(|(_, source, _)| format!("{LEASE}{source}"))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .zip(&sources)
+        .map(|((name, _, expected), source)| (*name, source.as_str(), *expected))
+        .collect();
+    check_all(&cases);
+}
+
+#[test]
 fn only_the_owner_runs_drop() {
     const LEASE: &str = "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Desk { lease: Lease }\nfn lease() -> Lease { Lease { id: 1 } }\n";
     let called =

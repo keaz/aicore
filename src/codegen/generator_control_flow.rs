@@ -1823,6 +1823,8 @@ impl<'a> Generator<'a> {
         let is_tail = std::mem::take(&mut fctx.tail_return_mode);
         let scrutinee = self.gen_scrutinee(scrutinee_expr, fctx)?;
         fctx.tail_return_mode = is_tail;
+        // Nothing runs between an arm and the use of its value.
+        fctx.mem.operand_hazard = false;
         let mut branches = self.open_branches(node, fctx);
         let value = self.gen_match_arms(
             scrutinee,

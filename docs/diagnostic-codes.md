@@ -155,7 +155,7 @@ Recent core-language additions:
 - `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.
 - `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while another borrow is active).
 - `E1264`: immutable borrow while mutable borrow is active.
-- `E1265`: assignment while borrow is active.
+- `E1265`: assignment while borrow is active; also a `match` guard that changes the matched value, when that value has a resource handle or a `drop` method.
 - `E1266`: assignment to, or `&mut self` method call on, a binding not declared `let mut` (or `self` without a `&mut self` receiver).
 - `E1267`: mutable borrow of immutable binding.
 - `E1268`: borrow operand is not a local variable or field path (for example `&(1 + 2)`).

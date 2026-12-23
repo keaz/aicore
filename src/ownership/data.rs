@@ -160,6 +160,55 @@ const LOOP_ITEM: &str = "[item ";
 /// The step from a value to one that it only leads to, as an `Arc` does.
 const SHARED_VALUE: &str = "[shared]";
 
+impl Analysis<'_> {
+    /// Whether every part of the type is plain. A type that nothing explains
+    /// counts as data.
+    pub(super) fn is_plain(&self, ty: &str, open: &mut Vec<String>) -> bool {
+        let ty = ty.trim();
+        let short = short_name(ty);
+        if let Some(category) = self.category_of_name(short) {
+            return category == ValueCategory::Plain;
+        }
+        let args = type_args(ty);
+        if matches!(short, "Tuple" | "Option" | "Result") {
+            return args.iter().all(|arg| self.is_plain(arg, open));
+        }
+        // A recursive type needs heap blocks.
+        if short == "Vec" || open.iter().any(|seen| seen == ty) || open.len() > 24 {
+            return false;
+        }
+        open.push(ty.to_string());
+        let parts = self.parts_of(short, &args);
+        let is_plain =
+            parts.is_some_and(|parts| parts.iter().all(|part| self.is_plain(part, open)));
+        open.pop();
+        is_plain
+    }
+
+    /// The types of the fields and payloads of a named type, or the type that it is an
+    /// alias of. `None` if nothing explains the type.
+    fn parts_of(&self, short: &str, args: &[String]) -> Option<Vec<String>> {
+        let mut parts = Vec::new();
+        let mut is_known = false;
+        if let Some((params, target)) = self.alias(short) {
+            is_known = true;
+            parts.push(substitute(target, params, args));
+        } else {
+            for def in self.structs.get(short).into_iter().flatten() {
+                is_known = true;
+                let fields = def.fields.iter();
+                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, args)));
+            }
+            for def in self.enums.get(short).into_iter().flatten() {
+                is_known = true;
+                let payloads = def.variants.iter().filter_map(|(_, ty)| ty.as_ref());
+                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, args)));
+            }
+        }
+        is_known.then_some(parts)
+    }
+}
+
 pub(super) struct DataAnalysis<'a> {
     analysis: &'a Analysis<'a>,
     /// What the functions do with handles.
@@ -342,6 +391,7 @@ impl<'a> DataAnalysis<'a> {
             let mut walk = Liveness {
                 lowering: &lowering,
                 record: true,
+                heads: BTreeMap::new(),
                 owners: owners.clone(),
                 shares: vec![None; lowering.keeps.len()],
                 last_sources: BTreeSet::new(),
@@ -367,37 +417,13 @@ impl<'a> DataAnalysis<'a> {
         let category = match self.analysis.holds(ty, generics) {
             Holds::Yes => ValueCategory::Unique,
             Holds::Generic(_) => ValueCategory::Data,
-            Holds::No if self.is_plain(ty, &mut Vec::new()) => ValueCategory::Plain,
+            Holds::No if self.analysis.is_plain(ty, &mut Vec::new()) => ValueCategory::Plain,
             Holds::No => ValueCategory::Data,
         };
         let mut known = self.known_categories.borrow_mut();
         let types = known.entry(generics.clone()).or_default();
         types.insert(ty.to_string(), category);
         category
-    }
-
-    /// Whether every part of the type is plain. A type that nothing explains
-    /// counts as data.
-    fn is_plain(&self, ty: &str, open: &mut Vec<String>) -> bool {
-        let ty = ty.trim();
-        let short = short_name(ty);
-        if let Some(category) = self.analysis.category_of_name(short) {
-            return category == ValueCategory::Plain;
-        }
-        let args = type_args(ty);
-        if matches!(short, "Tuple" | "Option" | "Result") {
-            return args.iter().all(|arg| self.is_plain(arg, open));
-        }
-        // A recursive type needs heap blocks.
-        if short == "Vec" || open.iter().any(|seen| seen == ty) || open.len() > 24 {
-            return false;
-        }
-        open.push(ty.to_string());
-        let parts = self.parts_of(short, &args);
-        let is_plain =
-            parts.is_some_and(|parts| parts.iter().all(|part| self.is_plain(part, open)));
-        open.pop();
-        is_plain
     }
 
     /// Whether the type has a closure or a `dyn` value in it, which can hold
@@ -419,33 +445,10 @@ impl<'a> DataAnalysis<'a> {
             return false;
         }
         open.push(ty.to_string());
-        let parts = self.parts_of(short, &args).unwrap_or_default();
+        let parts = self.analysis.parts_of(short, &args).unwrap_or_default();
         let found = parts.iter().any(|part| self.can_hide_handle(part, open));
         open.pop();
         found
-    }
-
-    /// The types of the fields and payloads of a named type, or the type that it is an
-    /// alias of. `None` if nothing explains the type.
-    fn parts_of(&self, short: &str, args: &[String]) -> Option<Vec<String>> {
-        let mut parts = Vec::new();
-        let mut is_known = false;
-        if let Some((params, target)) = self.analysis.alias(short) {
-            is_known = true;
-            parts.push(substitute(target, params, args));
-        } else {
-            for def in self.analysis.structs.get(short).into_iter().flatten() {
-                is_known = true;
-                let fields = def.fields.iter();
-                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, args)));
-            }
-            for def in self.analysis.enums.get(short).into_iter().flatten() {
-                is_known = true;
-                let payloads = def.variants.iter().filter_map(|(_, ty)| ty.as_ref());
-                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, args)));
-            }
-        }
-        is_known.then_some(parts)
     }
 
     /// What the result of `symbol` refers to: the element reads of `std.vec`,
@@ -515,6 +518,9 @@ struct Owners {
     /// `if` and `match` expressions whose value something takes. Which place
     /// it comes from is only known on each path.
     branches: BTreeSet<ir::NodeId>,
+    /// `match` expressions with a guard that changes the matched value. The names
+    /// in the arms stand for the value from before.
+    matches: BTreeSet<ir::NodeId>,
     /// The hidden iterators of the `for` loops that move the elements out.
     loops: BTreeSet<BindingKey>,
 }
@@ -876,27 +882,49 @@ impl<'l> Lowering<'l> {
 
     /// The places that own the value which `place` names.
     fn bases(&self, place: &Place) -> Vec<Place> {
-        let origins = &self.locals[place.root].origins;
-        if origins.is_empty() {
-            return vec![place.clone()];
+        let mut bases = Vec::new();
+        self.follow(place, &mut BTreeSet::new(), &mut |place, local| {
+            if local.origins.is_empty() {
+                bases.push(place.clone());
+            }
+            &[]
+        });
+        bases
+    }
+
+    /// Calls `visit` with `place` and each place that it stands for, or that
+    /// `visit` returns for one of them. Each place comes once: two branches
+    /// often lead to the same one, and in a chain of names there would be twice
+    /// as many ways with each name.
+    fn follow<'p>(
+        &'p self,
+        place: &Place,
+        seen: &mut BTreeSet<Place>,
+        visit: &mut impl FnMut(&Place, &'p Local) -> &'p [Place],
+    ) {
+        if !seen.insert(place.clone()) {
+            return;
         }
-        origins
-            .iter()
-            .flat_map(|origin| self.bases(&origin.join(&place.path)))
-            .collect()
+        let local = &self.locals[place.root];
+        let others = visit(place, local);
+        for origin in &local.origins {
+            self.follow(&origin.join(&place.path), seen, visit);
+        }
+        for other in others {
+            self.follow(other, seen, visit);
+        }
     }
 
     /// Every place that is read when `place` is: also those it stands for, and
     /// what a closure in it borrows. Each comes with the binding that leads
     /// there, when it is not `place` itself.
     fn read_with(&self, place: &Place) -> Vec<(Place, Option<RootId>)> {
-        let mut read = vec![(place.clone(), None)];
-        let local = &self.locals[place.root];
-        let origins = local.origins.iter().map(|origin| origin.join(&place.path));
-        for origin in origins.chain(local.captures.iter().cloned()) {
-            let further = self.read_with(&origin).into_iter();
-            read.extend(further.map(|(origin, _)| (origin, Some(place.root))));
-        }
+        let mut read = Vec::new();
+        self.follow(place, &mut BTreeSet::new(), &mut |found, local| {
+            let through = (!read.is_empty()).then_some(place.root);
+            read.push((found.clone(), through));
+            &local.captures
+        });
         read
     }
 
@@ -1681,8 +1709,14 @@ impl<'l> Lowering<'l> {
         out: &mut Vec<Step>,
     ) -> Value {
         let ty = self.expr_type(scrutinee);
-        let value = self.eval(scrutinee, &Need::Borrow, out);
+        let mut value = self.eval(scrutinee, &Need::Borrow, out);
+        if self.owners.matches.contains(&node) {
+            self.keep(&value, Keeper::Operand, out);
+            value = Value::owned();
+        }
         let value = self.settle(value, &ty, out);
+        let bases = value.places.iter().flat_map(|place| self.bases(place));
+        let bases: Vec<_> = bases.collect();
         let mut branches = Vec::new();
         for arm in arms {
             self.open_scope();
@@ -1691,8 +1725,13 @@ impl<'l> Lowering<'l> {
             if let Some(guard) = &arm.guard {
                 // The guard runs before the bodies of the later arms too.
                 let mut guard_steps = Vec::new();
+                let since = self.changes.len();
                 self.eval(guard, &Need::Borrow, &mut guard_steps);
                 out.push(Step::Choice(vec![guard_steps, Vec::new()]));
+                let is_data = self.category(&ty) == ValueCategory::Data;
+                if is_data && self.are_changed(&bases, since) {
+                    self.owners.matches.insert(node);
+                }
             }
             let result = self.eval(&arm.body, need, &mut steps);
             let result = self.leave(result, need, &mut steps);
@@ -1934,11 +1973,11 @@ impl<'l> Lowering<'l> {
             };
             if is_function_value {
                 // The type of a function value does not say what it keeps.
-                self.eval(callee, &Need::Borrow, out);
                 let keeper = Keeper::Call(name);
+                let mut operands = vec![(callee, Operand::Borrow)];
                 let args = args.iter();
-                let args = args.map(|arg| (arg, Operand::Keep(keeper.clone())));
-                self.eval_operands(args.collect(), expr.span, out);
+                operands.extend(args.map(|arg| (arg, Operand::Keep(keeper.clone()))));
+                self.eval_operands(operands, expr.span, out);
                 return self.owned_unless_plain(&ty);
             }
             let analysis = self.data.analysis;
@@ -2214,10 +2253,12 @@ impl<'l> Lowering<'l> {
         for (steps, value, operand, since) in &mut parts {
             let bases = value.places.iter().flat_map(|place| self.bases(place));
             let bases: Vec<_> = bases.collect();
-            let is_changed = self.changes[*since..]
-                .iter()
-                .any(|changed| bases.iter().any(|base| base.overlaps(changed)));
-            if is_changed && !matches!(operand, Operand::Change) {
+            let captured = value.captures.iter().flat_map(|place| self.bases(place));
+            let captured: Vec<_> = captured.collect();
+            if self.are_changed(&captured, *since) {
+                self.owners.closures.extend(&value.closures);
+            }
+            if self.are_changed(&bases, *since) && !matches!(operand, Operand::Change) {
                 let keeper = match operand {
                     Operand::Keep(keeper) => keeper.clone(),
                     _ => Keeper::Operand,
@@ -2272,6 +2313,13 @@ impl<'l> Lowering<'l> {
             }
         }
         values
+    }
+
+    /// Whether one of the changes from the number `since` on is in `places`.
+    fn are_changed(&self, places: &[Place], since: usize) -> bool {
+        self.changes[since..]
+            .iter()
+            .any(|changed| places.iter().any(|place| place.overlaps(changed)))
     }
 
     /// The number of steps to the value that `place` names, from its owner.
@@ -2361,6 +2409,10 @@ struct Liveness<'w, 'l> {
     lowering: &'w Lowering<'l>,
     /// Off while a loop is walked to find out what its next turn reads.
     record: bool,
+    /// What each loop reads from its start on, as far as that is known. A loop
+    /// in another one starts from here in each turn of the outer loop, which can
+    /// only add places. Without this the time grows threefold with each level.
+    heads: BTreeMap<usize, Live>,
     owners: Owners,
     shares: Vec<Option<Share>>,
     /// The iterators of the loops over a `Vec` that nothing else reads later.
@@ -2373,6 +2425,7 @@ impl Liveness<'_, '_> {
     fn run_all(&mut self) {
         // The steps came with these.
         self.owners.closures.extend(&self.lowering.owners.closures);
+        self.owners.matches.extend(&self.lowering.owners.matches);
         let mut end = Live::new();
         for (root, local) in self.lowering.locals.iter().enumerate() {
             if local.kind == LocalKind::MutableSelf {
@@ -2443,19 +2496,24 @@ impl Liveness<'_, '_> {
                     live = joined;
                 }
                 Step::Loop(number, body) => {
-                    let mut head = Live::new();
+                    let mut head = self.heads.remove(number).unwrap_or_default();
                     let record = std::mem::replace(&mut self.record, false);
-                    loop {
+                    let mut before = loop {
                         loops.insert(*number, (live.clone(), head.clone()));
+                        let before = self.run(body, head.clone(), loops, end);
                         let mut next = head.clone();
-                        join_live(&mut next, self.run(body, head.clone(), loops, end));
+                        join_live(&mut next, before.clone());
                         if next == head {
-                            break;
+                            break before;
                         }
                         head = next;
-                    }
+                    };
                     self.record = record;
-                    live = self.run(body, head, loops, end);
+                    if record {
+                        before = self.run(body, head.clone(), loops, end);
+                    }
+                    self.heads.insert(*number, head);
+                    live = before;
                     loops.remove(number);
                 }
                 Step::Break(number) => {

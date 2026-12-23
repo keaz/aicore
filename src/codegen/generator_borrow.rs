@@ -41,6 +41,18 @@ impl Alias {
     }
 }
 
+/// Adds the places that are not in `owners` yet. Two paths often have the same
+/// owner, and in a chain of names the list would double with each name.
+fn add_owners(owners: &mut Vec<ValuePlace>, more: Vec<ValuePlace>) {
+    for place in more {
+        let is_same =
+            |known: &ValuePlace| known.root.ptr == place.root.ptr && known.path == place.path;
+        if !owners.iter().any(is_same) {
+            owners.push(place);
+        }
+    }
+}
+
 /// The value of an `if` or a `match`, which comes from one of several paths.
 #[derive(Debug, Default)]
 pub(super) struct BranchValue {
@@ -101,6 +113,10 @@ impl<'a> Generator<'a> {
     fn outlive_scope(owners: &[ValuePlace], index: usize, fctx: &FnCtx) -> bool {
         owners.iter().all(|owner| {
             let ptr = &owner.root.ptr;
+            if fctx.mem.destructured.contains(ptr) {
+                // This one ends with its statement.
+                return false;
+            }
             fctx.mem.belongs_to_caller(ptr)
                 || fctx.drop_scopes.iter().take(index + 1).any(|scope| {
                     let mut slots = scope.locals.values().chain(&scope.bindings);
@@ -224,7 +240,7 @@ impl<'a> Generator<'a> {
         let place = place.cloned();
         alias.can_take &= place.is_some_and(|place| self.can_take_from(&place, fctx));
         let owners = self.owners_of(value, fctx).unwrap_or_default();
-        alias.owners.extend(owners);
+        add_owners(&mut alias.owners, owners);
         fctx.mem.add_alias(slot, alias);
     }
 
@@ -406,7 +422,7 @@ impl<'a> Generator<'a> {
         let scope = fctx.drop_scopes.len().saturating_sub(1);
         if self.stays_with_owner(&value, scope, fctx) {
             let owners = self.owners_of(&value, fctx).unwrap_or_default();
-            branches.owners.extend(owners);
+            add_owners(&mut branches.owners, owners);
             return value;
         }
         let value = self.own_value(value, fctx);

@@ -216,6 +216,8 @@ pub(super) struct MemCtx {
     pub(super) borrowed: BTreeMap<String, Vec<ValuePlace>>,
     /// The slots of the iterators that go through a `Vec` in its place.
     pub(super) vec_views: BTreeSet<String>,
+    /// The slots of the hidden owners of the values of `let (a, b) = value;`.
+    pub(super) destructured: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -3047,14 +3049,12 @@ impl<'a> Generator<'a> {
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr_may_assign(lhs) || self.expr_may_assign(rhs)
             }
-            ir::ExprKind::Match { expr, arms } => {
-                self.expr_may_assign(expr)
-                    || arms.iter().any(|arm| {
-                        arm.guard
-                            .as_ref()
-                            .is_some_and(|guard| self.expr_may_assign(guard))
-                    })
-            }
+            // Only the guards run between the matched value and its last use.
+            ir::ExprKind::Match { arms, .. } => arms.iter().any(|arm| {
+                arm.guard
+                    .as_ref()
+                    .is_some_and(|guard| self.expr_may_assign(guard))
+            }),
             _ => false,
         }
     }

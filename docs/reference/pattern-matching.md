@@ -102,6 +102,24 @@ fn main() -> Int {
 - Guard rules:
   - guard expression must type-check as `Bool` (`E1270`)
   - guarded arms are typed, but they do not count toward exhaustiveness coverage
+  - a guard can assign the matched variable or a part of it. The names of the arm, and the tests and names of the later arms, keep the value from before the guard. The variable has the new value.
+  - for a matched value with a resource handle or a `drop` method, which has one owner and is not copied, such a guard is an error (`E1265`). Change it in the body of the arm, or compute the condition before the `match`. A number, a `Bool` or another plain part can be assigned. [`match_guard_assigns.aic`](../../examples/core/match_guard_assigns.aic) shows both.
+
+  ```aic
+  import std.io;
+  import std.string;
+
+  fn main() -> Int effects { io } capabilities { io } {
+      let mut best = Some(f"old {1}");
+      match best {
+          Some(x) if { best = Some("new"); string.len(x) > 9 } => println_str(x),
+          Some(y) => println_str(y),       // prints "old 1"
+          None => (),
+      };
+      0
+  }
+  ```
+
 - A non-exhaustive match is an error that lists up to 8 witness patterns of values no unguarded arm matches. The suggested fix inserts one arm per listed witness, `<witness> => unreachable("unhandled pattern: <witness>")`, and adds `effects { panic }` to the function (`aic diag apply-fixes` applies it):
   - `E1246` for `Bool`, `E1247` for `Option`, `E1248` for `Result`, `E1249` for declared enums
   - `E1290` for every other type (tuples, structs, integers, strings, chars)

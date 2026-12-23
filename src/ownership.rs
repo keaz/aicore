@@ -1511,6 +1511,8 @@ struct Walker<'w, 'a> {
     kept_arguments: BTreeMap<ir::NodeId, MovedParts>,
     /// Places that got a new value, in the order of evaluation.
     replaced: Vec<(Place, Span)>,
+    /// The places without a handle that got a new value or were changed.
+    changed: Vec<(Place, Span)>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -1552,6 +1554,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             moves: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
             replaced: Vec::new(),
+            changed: Vec::new(),
         }
     }
 
@@ -2405,6 +2408,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             return;
         }
         let place_ty = self.place_type(&place).unwrap_or_default();
+        self.note_changed(&place, span);
         if !self.holds(&place_ty).any() && !self.holds(&expr_ty).any() {
             if !path.is_empty() {
                 self.use_place(&place, span);
@@ -3027,6 +3031,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         let flow = self.eval(scrutinee, Want::Value);
         let ty = self.expr_type(scrutinee);
         let flow = self.settle(flow, &ty, (4, expr.node.0));
+        let matched = flow.places.keys().map(|place| self.with_origins(place));
+        let matched: Vec<Vec<Place>> = matched.collect();
         let mut pending = std::mem::take(&mut self.state);
         let mut after = State {
             unreachable: true,
@@ -3038,7 +3044,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.open_scope();
             self.bind_pattern(&arm.pattern, &flow, &ty);
             if let Some(guard) = &arm.guard {
+                let since = (self.replaced.len(), self.changed.len());
                 self.eval(guard, Want::Value);
+                for places in &matched {
+                    self.refuse_changed_by_guard(places, since);
+                }
                 let depth = self.scopes.len() - 1;
                 pending.join(self.state_outside(depth));
             }
@@ -3053,6 +3063,51 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.state = after;
         self.close_scope();
         result
+    }
+
+    /// Something puts a new value into `place`, or changes the one there.
+    fn note_changed(&mut self, place: &Place, span: Span) {
+        let ty = self.place_type(place).unwrap_or_default();
+        if !self.holds(&ty).any() && !self.analysis.is_plain(&ty, &mut Vec::new()) {
+            self.changed.push((place.clone(), span));
+        }
+    }
+
+    /// A matched value with one owner stays in its place, the first of
+    /// `places`, which is a part of the others. The names in the arms and the
+    /// tests of the later arms need the value from before the guard. `since`
+    /// is the number of replacements and of changes before that.
+    fn refuse_changed_by_guard(&mut self, places: &[Place], since: (usize, usize)) {
+        if self.state.unreachable {
+            return;
+        }
+        let mut changes = self.replaced[since.0..]
+            .iter()
+            .chain(&self.changed[since.1..]);
+        let change = changes.find(|(changed, _)| {
+            let mut changed = self.with_origins(changed).into_iter();
+            changed.any(|changed| places.iter().any(|place| place.overlaps(&changed)))
+        });
+        let Some((part, at)) = change.cloned() else {
+            return;
+        };
+        let ty = self.place_type(&places[0]).unwrap_or_default();
+        if let Some(Some(params)) = self.holds(&ty).only_if() {
+            self.copies_type_params(&params, at);
+            return;
+        }
+        let name = self.describe(&places[0]);
+        let part = self.describe(&part);
+        let matched = if name == part {
+            "it"
+        } else {
+            &format!("'{name}'")
+        };
+        let message = format!("the guard changes '{part}' while the `match` looks at {matched}");
+        let help = format!(
+            "change '{part}' in the body of the arm, or compute the condition before the `match`"
+        );
+        self.unique_error("E1265", message, at, help, &ty);
     }
 
     /// Gives a value that belongs to the expression a place of its own, so
@@ -3372,6 +3427,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         if let (true, Some(flow)) = (callee.mutable_receiver, flows.first()) {
             // The method can replace any part of the receiver.
+            if let Some(receiver) = self.place_of(operands[0]) {
+                self.note_changed(&receiver, expr.span);
+            }
             for place in flow.places.clone().into_keys() {
                 let mut state = std::mem::take(&mut self.state);
                 self.lose_owner(&place, &mut state, expr.span, None);

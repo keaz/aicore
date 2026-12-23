@@ -1679,6 +1679,217 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_name_that_a_guard_reads_stays_when_the_guard_replaces_its_value() {
+    // The guard reads the name for the last time before it puts a new value
+    // where the name got its own. The next arms still need the old one.
+    assert_guards_output(
+        r#"
+fn second(b: Bool, t: String) -> Bool { b }
+
+fn in_an_argument(k: Int) -> String {
+    let mut best = Some(text("old", k));
+    match best {
+        Some(x) if second(string.len(x) > 9, if true { best = Some(text("new", k)); "a" } else { "b" }) => "wrong arm",
+        Some(y) => f"{y} {or_none(best)}",
+        None => "wrong arm",
+    }
+}
+
+fn puts_the_name_back(k: Int) -> String {
+    let mut best = Some(text("old", k));
+    match best {
+        Some(x) if match (text("a", k), if true { best = Some(x); 1 } else { 2 }) {
+            (a, b) if true => true,
+            _ => true,
+        } => f"{x} {or_none(best)}",
+        _ => "wrong arm",
+    }
+}
+
+fn in_a_guard_of_a_guard(k: Int) -> String {
+    let mut best = Some(text("old", k));
+    match best {
+        Some(x) if match best {
+            Some(y) if { best = Some(y); true } => { best = None(); string.len(y) > 1 },
+            _ => false,
+        } => f"{x} {or_none(best)}",
+        _ => "wrong arm",
+    }
+}
+
+fn in_a_loop(k: Int) -> String {
+    let mut best = Some(text("old", k));
+    let mut line = "";
+    for i in 0..3 {
+        match best {
+            Some(x) if { best = Some(f"{x}+{i}"); i == 1 } => { line = f"{line}{x} "; },
+            Some(y) => { best = None(); line = f"{line}{y} "; best = Some(f"{y}-{i}"); },
+            None => { line = "wrong arm"; },
+        };
+    };
+    f"{line}{or_none(best)}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(in_an_argument(1));
+    println_str(puts_the_name_back(2));
+    println_str(in_a_guard_of_a_guard(3));
+    println_str(in_a_loop(4));
+    0
+}
+"#,
+        &[
+            "old1 new1",
+            "old2 old2",
+            "old3 none",
+            "old4 old4-0 old4-0+1 old4-0+1-2",
+        ],
+    );
+}
+
+#[test]
+fn a_loop_that_assigns_several_parts_of_a_value_compiles() {
+    // The compiler did not end on this one: with each round, the analysis of
+    // last uses went from one form of "all of `p` is read" to another.
+    assert_clean_output(
+        r#"
+import std.io;
+import std.string;
+
+struct Page { name: String, tags: String, best: Option[String] }
+
+fn page(n: Int) -> Page { Page { name: f"n{n}", tags: f"t{n}", best: Some(f"b{n}") } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let first = page(0);
+    let mut p = first;
+    for i in 0..4 {
+        match p.best {
+            Some(x) if if i > 0 { p.name = f"new{i}"; true } else { true } => { p.best = None(); },
+            Some(_) => { p = first; },
+            None => (),
+        };
+        if i % 2 == 0 {
+            p.tags = f"{p.name}+{i}";
+        } else {
+            if i > 2 { continue; } else { () };
+            println_str(p.tags);
+        };
+    };
+    println_str(f"{p.name} {p.tags} {first.name}");
+    0
+}
+"#,
+        &["n0+0", "n0 n0+2 n0"],
+    );
+}
+
+#[test]
+fn nested_loops_and_chains_of_names_do_not_slow_the_compiler_down() {
+    // Each loop once took three times as long as the one around it, and each name
+    // twice as long as the one before: hours for this program.
+    let loops = 20;
+    let mut source = String::from(
+        "import std.io;\nfn show(a: String, b: String, c: Bool) -> () effects { io } capabilities { io } {\nlet n0 = a; let m0 = b;\n",
+    );
+    for i in 1..=40 {
+        let last = i - 1;
+        source.push_str(&format!(
+            "let n{i} = if c {{ n{last} }} else {{ m{last} }}; let m{i} = if c {{ m{last} }} else {{ n{last} }};\n"
+        ));
+    }
+    source.push_str("println_str(f\"{n40} {m40}\");\n}\nfn main() -> Int effects { io } capabilities { io } {\nshow(f\"a{1}\", f\"b{2}\", false);\nlet mut s = f\"a{1}\"; let mut t = s;\n");
+    for i in 0..loops {
+        source.push_str(&format!(
+            "for i{i} in 0..1 {{ let u{i} = s; s = f\"{{t}}{{u{i}}}\";\n"
+        ));
+    }
+    source.push_str("t = s;\n");
+    source.push_str(&"};\n".repeat(loops));
+    source.push_str("println_str(t);\n0\n}\n");
+    assert_clean_output(&source, &["a1 b2", &"a1".repeat(loops + 1)]);
+}
+
+#[test]
+fn names_of_a_value_taken_apart_at_once_keep_their_parts() {
+    // The `let` takes a value apart that no other name has. An assignment in
+    // the head of the `match` does not make it live shorter.
+    assert_users_output(
+        r#"
+fn from_a_match(u: User) -> String {
+    let mut log = "log";
+    let User { tags: tags, .. } = match (1, { log = text("new", 1); 1 }) { (a, b) => u };
+    f"{vec.vec_len(tags)} {tags[0]} {log}"
+}
+
+fn from_a_tuple(k: Int) -> String {
+    let mut s = text("old", k);
+    let mut o = Some(text("some", k));
+    let (a, b) = match (o, if true { o = None(); s = text("new", k); 1 } else { 2 }) { (x, y) => (x, s) };
+    let first = match a { Some(q) => q, None => "none" };
+    f"{first} {b}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let u = user(2);
+    println_str(from_a_match(u));
+    println_str(from_a_tuple(3));
+    show(u.tags);
+    0
+}
+"#,
+        &["2 a2 new1", "some3 new3", "a2;b2;"],
+    );
+}
+
+#[test]
+fn a_closure_keeps_what_a_later_argument_replaces() {
+    assert_users_output(
+        r#"
+fn run(f: Fn(Int) -> String, k: Int) -> String { f(k) }
+
+fn as_an_argument(k: Int) -> String {
+    let mut s = text("old", k);
+    let line = run(|n: Int| -> String { text(s, n) }, if true { s = text("new", k); 1 } else { 2 });
+    f"{line} {s}"
+}
+
+fn called_at_once(k: Int) -> String {
+    let mut s = text("old", k);
+    let line = (|n: Int| -> String { text(s, n) })(if true { s = text("new", k); 1 } else { 2 });
+    f"{line} {s}"
+}
+
+fn through_another_closure(k: Int) -> String {
+    let mut s = text("old", k);
+    let inner = |n: Int| -> String { text(s, n) };
+    let line = run(|n: Int| -> String { text(inner(n), n) }, if true { s = text("new", k); 1 } else { 2 });
+    f"{line} {s}"
+}
+
+fn from_an_arm(k: Int) -> String {
+    let mut s = text("old", k);
+    let mut o = Some(text("some", k));
+    let line = run(
+        match o { Some(x) => |n: Int| -> String { text(x, n) }, None => |n: Int| -> String { text(s, n) } },
+        if true { o = None(); s = text("new", k); 1 } else { 2 },
+    );
+    f"{line} {s}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(as_an_argument(1));
+    println_str(called_at_once(2));
+    println_str(through_another_closure(3));
+    println_str(from_an_arm(4));
+    0
+}
+"#,
+        &["old11 new1", "old21 new2", "old311 new3", "some41 new4"],
+    );
+}
+
+#[test]
 fn a_guard_that_changes_the_matched_value_does_not_change_the_match() {
     assert_guards_output(
         r#"

@@ -105,7 +105,7 @@ error[E1277]: use of moved value 'scores'
       = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
 ```
 
-**Results that are the argument.** Some functions return the handle they got: `map.insert(m, k, v)` returns `m`, `fn pass(m) { m }` too. Dropping such a result leaves the argument where it was (`map.insert(m, k, v);` keeps `m`), and keeping it moves the argument (`let n = map.insert(m, k, v);`). `set.union(a, b)` returns a new set, so `a` and `b` stay with their owners.
+**Results that are the argument.** Some functions return the handle they got: `map.insert(m, k, v)` returns `m`, `fn pass(m) { m }` too. Dropping such a result leaves the argument where it was (`map.insert(m, k, v);` keeps `m`), and keeping it moves the argument (`let n = map.insert(m, k, v);`). A `match` on such a result does not keep it: in `match pass(m) { x => ... }`, `x` is a name for the value in `m`, as in `match m { x => ... }`. So `m` stays usable in the arm, and assigning `m` while `x` is used is `E1277`. Give the result a name first (`let n = pass(m);`) to make it independent of `m`. `set.union(a, b)` returns a new set, so `a` and `b` stay with their owners.
 
 **Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`).
 
@@ -600,7 +600,7 @@ fn demo() -> Int {
 
 - `E1263`: conflicting mutable borrow
 - `E1264`: immutable borrow while mutable borrow is active
-- `E1265`: assignment while borrowed
+- `E1265`: assignment while borrowed, or a `match` guard that changes a matched value with one owner
 - `E1266`: assignment to immutable binding
 - `E1267`: mutable borrow of immutable binding
 - `E1268`: borrow target is not a local binding or a field path of one

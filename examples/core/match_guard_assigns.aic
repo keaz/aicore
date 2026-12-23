@@ -1,0 +1,69 @@
+module examples.core.match_guard_assigns;
+
+// A guard can assign the matched variable. The `match` keeps the value from
+// before: the names of the arm and the tests of the later arms do not change.
+//
+// A value with a `drop` method has one owner, so a guard cannot change it while
+// the `match` looks at it (`E1265`). Its plain parts can change, and the body
+// of an arm can assign everything.
+
+import std.io;
+import std.string;
+
+fn job_title(id: Int) -> String {
+    f"job {id}"
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Lease {
+    owner: String,
+    uses: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"{self.owner} gives the lease back after {self.uses} uses");
+    }
+}
+
+// Takes the job out of the queue in the guard, and still knows its title.
+fn take_next(first: Option[String]) -> String {
+    let mut queue = first;
+    match queue {
+        Some(title) if {
+            queue = None;
+            string.starts_with(title, "job")
+        } => {
+            let is_empty = match queue {
+                Some(_) => false,
+                None => true,
+            };
+            f"{title}, queue empty: {is_empty}"
+        },
+        Some(title) => f"skipped {title}",
+        None => "nothing to do",
+    }
+}
+
+fn use_lease() -> Int effects { io } capabilities { io } {
+    let mut lease = Lease {owner: job_title(7), uses: 0};
+    match lease {
+        Lease { owner, .. } if {
+            lease.uses = 42;
+            string.len(owner) > 0
+        } => println_str(f"{owner} has the lease"),
+        _ => (),
+    };
+    lease.uses
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(take_next(Some(job_title(1))));
+    println_str(take_next(Some("a break")));
+    println_str(take_next(None));
+    println_int(use_lease());
+    0
+}

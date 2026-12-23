@@ -123,7 +123,7 @@ type VarId = usize;
 type Path = Vec<String>;
 
 /// A local, or a field of one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
     var: VarId,
     path: Path,
@@ -167,14 +167,17 @@ enum Lender {
     Closure(ir::NodeId),
 }
 
-/// `place` and all places that a use of it uses, see [`Var`].
+/// `place` and all places that a use of it uses, see [`Var`]. Each place comes
+/// once, because two branches often lead to the same one.
 fn reached(place: &Place, vars: &[Var]) -> Vec<Place> {
     let mut found = vec![place.clone()];
+    let mut seen = BTreeSet::from([place.clone()]);
     let mut next = 0;
     while let Some(place) = found.get(next).cloned() {
         let var = &vars[place.var];
-        found.extend(var.origins.iter().map(|origin| origin.join(&place.path)));
-        found.extend(var.captures.iter().cloned());
+        let origins = var.origins.iter().map(|origin| origin.join(&place.path));
+        let further = origins.chain(var.captures.iter().cloned());
+        found.extend(further.filter(|place| seen.insert(place.clone())));
         next += 1;
     }
     found
@@ -280,6 +283,11 @@ impl LiveParts {
                 None
             }
         };
+        // One form for the whole value. With two of them, the rounds of a loop
+        // could go from one to the other for ever.
+        if self.parts.contains(&Path::new()) {
+            self.all_but = None;
+        }
     }
 }
 
@@ -814,7 +822,23 @@ impl Lowering<'_> {
         let mut values = Vec::with_capacity(operands.len());
         for operand in operands {
             let mut own = Vec::new();
-            values.push(self.expr(operand, &mut own));
+            let mut value = self.expr(operand, &mut own);
+            if !value.closures.is_empty() {
+                // A later operand can change what the closure borrows.
+                let var = self.new_var(Var {
+                    captures: std::mem::take(&mut value.captures),
+                    lenders: value
+                        .closures
+                        .iter()
+                        .copied()
+                        .map(Lender::Closure)
+                        .collect(),
+                    ..Var::default()
+                });
+                own.push(Step::Declare(var));
+                value.captures.push(Place::whole(var));
+            }
+            values.push(value);
             lowered.push(own);
         }
         // The places that each value needs until the end.
@@ -884,11 +908,22 @@ impl Lowering<'_> {
             steps.push(Step::Declare(var));
             places.push(Place::whole(var));
         }
+        let mut first_name = self.vars.len();
+        if arms.iter().any(|arm| arm.guard.is_some()) {
+            // A guard can put a new value into these places. The names of all arms
+            // still stand for the value from before, so its uses count apart.
+            let var = self.new_var(Var {
+                origins: std::mem::take(&mut places),
+                ..Var::default()
+            });
+            steps.push(Step::Declare(var));
+            places.push(Place::whole(var));
+            first_name = var;
+        }
         let mut value = Value::default();
         let mut guards = Vec::new();
         let mut bodies = Vec::with_capacity(arms.len());
         for arm in arms {
-            let first = self.vars.len();
             if let Some(guard) = &arm.guard {
                 // The names borrow until the arm is chosen.
                 self.scopes.push(BTreeMap::new());
@@ -904,7 +939,7 @@ impl Lowering<'_> {
             let result = self.expr(&arm.body, &mut body);
             self.scopes.pop();
             bodies.push(body);
-            let result = self.outlive(result, first);
+            let result = self.outlive(result, first_name);
             self.join_value(node, &mut value, result);
         }
         if !guards.is_empty() {
@@ -1097,6 +1132,7 @@ fn walk(steps: &[Step], vars: &[Var], at_exit: Live, marks: &mut Marks) {
         vars,
         at_exit,
         loops: BTreeMap::new(),
+        heads: BTreeMap::new(),
         marks,
     };
     let live = walk.at_exit.clone();
@@ -1108,6 +1144,10 @@ struct Walk<'a> {
     at_exit: Live,
     /// What is read after each enclosing loop, and by its next round.
     loops: BTreeMap<usize, (Live, Live)>,
+    /// What each loop reads from its start on, as far as that is known. A loop
+    /// in another one starts from here in each round of the outer loop, which
+    /// can only add places. Without this the time grows with each level.
+    heads: BTreeMap<usize, Live>,
     marks: &'a mut Marks,
 }
 
@@ -1162,7 +1202,7 @@ impl Walk<'_> {
                 }
                 Step::Loop(id, body) => {
                     let after = live;
-                    let mut head = Live::new();
+                    let mut head = self.heads.remove(id).unwrap_or_default();
                     // Each round can only add places, and marks recorded in an
                     // earlier round are corrected by the last one.
                     loop {
@@ -1175,6 +1215,7 @@ impl Walk<'_> {
                         head = next;
                     }
                     self.loops.remove(id);
+                    self.heads.insert(*id, head.clone());
                     live = head;
                 }
                 Step::Break(id) => live = self.loops[id].0.clone(),
@@ -1322,6 +1363,39 @@ mod tests {
                 "for x in a { g(*x); }; *a",
             ],
         );
+    }
+
+    #[test]
+    fn parts_that_are_joined_in_any_order_are_the_same() {
+        let path = |text: &str| -> Path { text.split_terminator('.').map(String::from).collect() };
+        let parts = |parts: &[&str], all_but: Option<&str>| LiveParts {
+            parts: parts.iter().map(|part| path(part)).collect(),
+            all_but: all_but.map(path),
+        };
+        let all = [
+            parts(&[], None),
+            parts(&["a"], None),
+            parts(&["a.b", "c"], None),
+            parts(&[], Some("a")),
+            parts(&["a"], Some("a")),
+            parts(&[], Some("a.b")),
+            parts(&["c"], Some("c")),
+            parts(&[""], None),
+        ];
+        let join = |a: &LiveParts, b: &LiveParts| {
+            let mut joined = a.clone();
+            joined.join(b);
+            joined
+        };
+        for a in &all {
+            for b in &all {
+                assert_eq!(join(a, b), join(b, a), "{a:?} {b:?}");
+                assert_eq!(join(&join(a, b), a), join(a, b), "{a:?} {b:?}");
+                for c in &all {
+                    assert_eq!(join(&join(a, b), c), join(a, &join(b, c)));
+                }
+            }
+        }
     }
 
     #[test]

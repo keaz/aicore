@@ -3008,6 +3008,11 @@ impl<'a> Generator<'a> {
     }
 
     fn bind_let_local(&mut self, binding: LetBinding, fctx: &mut FnCtx) {
+        if let Some(slot) = binding.slot.as_ref() {
+            if crate::parser::is_destructured_temporary(&binding.name) {
+                fctx.mem.destructured.insert(slot.ptr.clone());
+            }
+        }
         fctx.vars
             .last_mut()
             .expect("scope")
