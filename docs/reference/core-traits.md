@@ -113,7 +113,7 @@ fn main() -> Int effects { io } capabilities { io } {
 How deep the value can be:
 
 - **`==` works at any depth.** The comparison of two lists with a million items needs no more stack than that of two short ones. It puts what is too deep into a list and compares it later. An `impl Eq` that calls `==` for a part starts a comparison of its own, so there the next rule holds.
-- **`cmp`, `hash`, `display`, `debug` and `clone` need stack for each level**, because the `impl` calls itself, like every other recursive function of the program. A list with 100,000 items works with methods such as the one above. A value that is much deeper runs out of stack, and the program then ends with a signal and without a message. Write such a method as a loop when the depth has no limit. A clear error in place of the signal is roadmap item 3.14.
+- **`cmp`, `hash`, `display`, `debug` and `clone` need stack for each level**, because the `impl` calls itself, like every other recursive function of the program. A list with 100,000 items works with methods such as the one above. A value that is much deeper [runs out of stack](memory.md#running-out-of-stack), which ends the program with a message. Write such a method as a loop when the depth has no limit.
 - A `debug` that builds its text from the texts of the parts copies the inner text once for each level. A loop that adds to one text is faster for a long list.
 
 ## Generic functions

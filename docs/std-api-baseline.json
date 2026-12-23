@@ -9690,6 +9690,11 @@
     },
     {
       "module": "std.vec",
+      "kind": "enum",
+      "signature": "ReserveError { TooLarge, OutOfMemory }"
+    },
+    {
+      "module": "std.vec",
       "kind": "fn",
       "signature": "aic_vec_append_intrinsic[T](left: Vec[T], right: Vec[T]) -> Vec[T]",
       "modes": {
@@ -9852,6 +9857,14 @@
       "module": "std.vec",
       "kind": "fn",
       "signature": "aic_vec_take_intrinsic[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
+      }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "aic_vec_try_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Tuple[Int, Vec[T]]",
       "modes": {
         "v": "takes"
       }
@@ -10107,6 +10120,14 @@
       "module": "std.vec",
       "kind": "fn",
       "signature": "take_at[T](v: Vec[T], index: Int) -> Tuple[Option[T], Vec[T]]",
+      "modes": {
+        "v": "takes"
+      }
+    },
+    {
+      "module": "std.vec",
+      "kind": "fn",
+      "signature": "try_reserve[T](v: Vec[T], additional: Int) -> Result[Vec[T], ReserveError]",
       "modes": {
         "v": "takes"
       }

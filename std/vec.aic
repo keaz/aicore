@@ -20,6 +20,19 @@ struct Vec[T] {
     cap: Int,
 }
 
+/// `ReserveError` is an `enum` in `std.vec`: why `try_reserve` made no room.
+///
+/// ## Example
+/// ```aic
+/// // Use `ReserveError` through `std.vec` APIs.
+/// ```
+enum ReserveError {
+    /// `TooLarge` enum variant: no vector can have so many elements.
+    TooLarge,
+    /// `OutOfMemory` enum variant: there is not enough memory now.
+    OutOfMemory,
+}
+
 /// `ZipPair` is a `struct` in `std.vec`.
 ///
 /// ## Example
@@ -358,6 +371,21 @@ intrinsic fn aic_vec_swap_remove_intrinsic[T](v: Vec[T], index: Int) -> (Option[
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_vec_reserve_intrinsic[T](v: Vec[T], additional: Int) -> Vec[T];
+
+/// `aic_vec_try_reserve_intrinsic` in `std.vec`.
+///
+/// ## Example
+/// ```aic
+/// // Call `try_reserve` instead.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// The number is 0 when there is room, 1 when no vector can have so many
+/// elements, and 2 when there is not enough memory.
+intrinsic fn aic_vec_try_reserve_intrinsic[T](v: Vec[T], additional: Int) -> (Int, Vec[T]);
 
 /// `aic_vec_shrink_to_fit_intrinsic` in `std.vec`.
 ///
@@ -715,6 +743,35 @@ fn clear[T](v: Vec[T]) -> Vec[T] {
 /// Returns module-defined error variants when the operation fails.
 fn reserve[T](v: Vec[T], additional: Int) -> Vec[T] {
     aic_vec_reserve_intrinsic(v, additional)
+}
+
+/// Makes room for `additional` more elements, or returns an error when that
+/// cannot work.
+///
+/// Use it for a number that comes from outside. `reserve`, `push` and all other
+/// functions end the program with a message when there is not enough memory.
+/// A negative number is the same as 0.
+///
+/// ## Example
+/// ```aic
+/// // let items = vec.try_reserve(items, count)?;
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `TooLarge` when no vector can have so many elements, and
+/// `OutOfMemory` when there is not enough memory now.
+fn try_reserve[T](v: Vec[T], additional: Int) -> Result[Vec[T], ReserveError] {
+    let (status, items) = aic_vec_try_reserve_intrinsic(v, additional);
+    if status == 0 {
+        Ok(items)
+    } else if status == 1 {
+        Err(TooLarge)
+    } else {
+        Err(OutOfMemory)
+    }
 }
 
 /// `shrink_to_fit` in `std.vec`.

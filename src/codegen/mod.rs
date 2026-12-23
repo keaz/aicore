@@ -1995,6 +1995,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_vec_slice_intrinsic",
     "aic_vec_swap_remove_intrinsic",
     "aic_vec_take_intrinsic",
+    "aic_vec_try_reserve_intrinsic",
 ];
 
 pub fn builtin_intrinsic_lowerings() -> &'static [&'static str] {

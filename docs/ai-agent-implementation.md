@@ -201,7 +201,7 @@ Notes:
 - `std.fs` public APIs delegate to runtime intrinsic wrappers (`aic_fs_*_intrinsic`) and should not be replaced with constant placeholders.
 - `std.config` composes file + JSON + env capabilities for app config loading (`load_json`, `load_env_prefix`, `get_or_default`, `require`).
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
-- `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
+- `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
 - `std.crypto` provides runtime-backed primitives for MD5/SHA-256/HMAC/PBKDF2 plus hex/base64 encoding, secure random bytes, and constant-time byte comparison.
 - `std.crypto` runtime error mapping is stable (`InvalidInput`, `UnsupportedAlgorithm`, `Internal`) and exercised by positive + negative execution tests.
 - `std.option` and `std.result` expose inherent enum methods:
@@ -1302,6 +1302,20 @@ User-facing rules: "Taking values out of a `Vec`" and the notes on buffers in "V
 - **Help of `E1327`.** `report_kept` in `src/ownership.rs` names the two functions when the owner of the value is a `Vec`.
 
 Verification: the tests from `a_value_leaves_a_vector_and_ends_once` on in `tests/memory_management_tests.rs`; `the_help_for_an_element_names_the_functions_that_take_it` in `tests/ownership_tests.rs`. Example: `examples/core/take_from_vec.aic`.
+
+## Running Out of Memory and Stack (MEM-T15)
+
+User-facing rules: "Running out of memory" and "Running out of stack" in `docs/reference/memory.md`.
+
+- **The rule is in the allocator (`src/codegen/runtime/part01.c`).** `malloc`, `calloc` and `realloc` (the macros for counted blocks) and `aic_rt_sys_*` (the lists and tables of the runtime) never return `NULL`: `aic_rt_out_of_memory` writes a message and calls `_Exit(71)`. So do not test their results. The same function takes a size that cannot exist, as a count and a size.
+- **Not a panic.** `aic_rt_stop` needs no memory, takes no lock and runs no `drop` method. Do not send it through `aic_rt_panic`: a panic that a program can catch must not catch this.
+- **`try` functions.** Only `aic_rt_try_malloc` and `aic_rt_sys_try_*` return `NULL`. Use them when the program gets the error, as in `aic_rt_vec_try_reserve`. The lowering returns its status and the vector as a tuple (`gen_vec_reserve_call`), and `vec.try_reserve` in `std/vec.aic` makes the `Result`.
+- **Input.** A limit on input is still an error of the function that reads it. Test the size before the allocation.
+- **Stack overflow.** `aic_rt_stack_overflow_watch` runs first in `main` (from `aic_rt_stack_ensure_min`) and installs a handler for `SIGSEGV` and `SIGBUS` on a stack of its own. `aic_rt_on_fault` takes the signal for an overflow when the address of the fault is near the stack pointer. All other faults end the process as before.
+- **Threads.** Start a thread that runs code of the program with `aic_rt_task_thread_create`. It gives the thread 8 MiB, a guard of 1 MiB and the stack for the handler. The default of macOS is 512 KiB. Threads that only run code of the runtime can use `pthread_create`.
+- **Test switch.** In a `--check-leaks` build, `AIC_TEST_FAIL_ALLOCATION=n` makes the n-th allocation fail and prints a line that says so. An allocation that goes around the functions above is not counted, so do not call the C library directly.
+
+Verification: `tests/out_of_memory_tests.rs`. It lets each allocation of two programs and seven examples fail in turn. Example: `examples/core/try_reserve.aic`.
 
 ## Type Aliases in the IR (TRAIT-T5, #481)
 

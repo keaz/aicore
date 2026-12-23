@@ -109,6 +109,7 @@ impl<'a> Generator<'a> {
             "aic_vec_shrink_to_fit_intrinsic" => "shrink_to_fit",
             "aic_vec_take_intrinsic" => "take_at",
             "aic_vec_swap_remove_intrinsic" => "swap_remove",
+            "aic_vec_try_reserve_intrinsic" => "try_reserve",
             _ => return None,
         };
         match canonical {
@@ -131,7 +132,9 @@ impl<'a> Generator<'a> {
             "slice" => Some(self.gen_vec_slice_call(args, span, fctx)),
             "append" => Some(self.gen_vec_append_call(args, span, fctx)),
             "clear" => Some(self.gen_vec_clear_call(args, span, fctx)),
-            "reserve" => Some(self.gen_vec_reserve_call(args, span, fctx)),
+            "reserve" | "try_reserve" => {
+                Some(self.gen_vec_reserve_call(canonical, args, span, fctx))
+            }
             "shrink_to_fit" => Some(self.gen_vec_shrink_to_fit_call(args, span, fctx)),
             "take_at" | "swap_remove" => Some(self.gen_vec_take_call(canonical, args, span, fctx)),
             _ => None,
@@ -1453,8 +1456,11 @@ impl<'a> Generator<'a> {
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
 
+    /// `reserve(v, n)`, and `try_reserve(v, n)`, which returns the status of the
+    /// runtime with the vector: 0 when it has room.
     pub(super) fn gen_vec_reserve_call(
         &mut self,
+        name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -1462,7 +1468,7 @@ impl<'a> Generator<'a> {
         if args.len() != 2 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "reserve expects two arguments",
+                format!("{name} expects two arguments"),
                 self.file,
                 span,
             ));
@@ -1473,31 +1479,44 @@ impl<'a> Generator<'a> {
         if additional.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "reserve expects Int additional",
+                format!("{name} expects Int additional"),
                 self.file,
                 args[1].span,
             ));
             return None;
         }
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "reserve", args[0].span)?;
+        let (elem_ty, elem_repr, _elem_kind) =
+            self.vec_element_info(&vec_value.ty, name, args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _err = self.new_temp();
+        let status = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_reserve(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {})",
-            _err,
-            ptr_slot,
-            len_slot,
-            cap_slot,
-            additional.repr.clone().unwrap_or_else(|| "0".to_string()),
-            elem_size,
-            elem_ops
+            "  {status} = call i64 @aic_rt_vec_{name}(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {}, i64 {elem_size}, i8* {elem_ops})",
+            additional.repr.as_deref().unwrap_or("0"),
         ));
-        self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
+        let grown =
+            self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)?;
+        if name == "reserve" {
+            return Some(grown);
+        }
+        let result_ty = self.parse_type_repr(&format!("Tuple[Int, Vec[{elem_repr}]]"), span)?;
+        let result_llvm = llvm_type(&result_ty);
+        let [with_status, result] = [(); 2].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {with_status} = insertvalue {result_llvm} undef, i64 {status}, 0"),
+            format!(
+                "  {result} = insertvalue {result_llvm} {with_status}, {} {}, 1",
+                llvm_type(&grown.ty),
+                coerce_repr(&grown, &grown.ty)
+            ),
+        ]);
+        Some(Value {
+            ty: result_ty,
+            repr: Some(result),
+        })
     }
 
     pub(super) fn gen_vec_shrink_to_fit_call(

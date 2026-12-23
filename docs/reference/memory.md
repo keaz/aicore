@@ -578,12 +578,14 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - `new_vec_with_capacity[T](capacity: Int) -> Vec[T]`
 - `reserve[T](v: Vec[T], additional: Int) -> Vec[T]`
+- `try_reserve[T](v: Vec[T], additional: Int) -> Result[Vec[T], ReserveError]`
 - `shrink_to_fit[T](v: Vec[T]) -> Vec[T]`
 
 Runtime behavior contract:
 
 - `new_vec_with_capacity` pre-allocates backing storage up to `capacity`.
 - `reserve` ensures capacity for `len(v) + additional` without changing length.
+- `try_reserve` does the same as `reserve`, and returns an error when that cannot work (see [Running out of memory](#running-out-of-memory)).
 - `shrink_to_fit` reduces capacity to current length (`cap == len`), preserving values.
 - Growth factor remains 2x when capacity must grow.
 - A removal can reduce the capacity of a large vector (see [Value semantics of collections](#value-semantics-of-collections)).
@@ -602,6 +604,61 @@ fn demo() -> Int {
     vec.vec_cap(v)
 }
 ```
+
+## Running out of memory
+
+An allocation never fails silently. When there is no memory for a value, the program ends at once with exit code **71** and a message that names the size:
+
+```text
+AICore runtime: out of memory: cannot allocate 40000000000000000 bytes
+```
+
+- This is not a panic. No `drop` method runs and no handle is closed, because that could need memory too. Nothing in the program can catch it. Text that the program printed before is not lost.
+- A size that no memory can have ends the program in the same way, such as `vec.reserve(v, 9223372036854775807)`.
+- Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply or an HTTP body that is too long.
+
+**A size from outside.** Do not trust a length that comes from a file or from the network. `vec.try_reserve` asks for the room and returns an error instead of ending the program:
+
+- `TooLarge`: no vector can have so many elements. A vector has at most 2^40 - 1.
+- `OutOfMemory`: there is not enough memory now.
+
+```aic
+import std.vec;
+
+fn read_items(claimed: Int) -> Result[Vec[Int], ReserveError] {
+    let empty: Vec[Int] = [];
+    let mut items = vec.try_reserve(empty, claimed)?;
+    for i in 0..claimed {
+        items = vec.push(items, i * i);
+    };
+    Ok(items)
+}
+```
+
+A copy of the vector that the program keeps is not changed by an error. [`examples/core/try_reserve.aic`](../../examples/core/try_reserve.aic) shows this.
+
+`try_reserve` tells you what the system says. Linux and macOS promise more memory than they have, and stop a process later when it uses too much. So also set a limit of your own for sizes from outside.
+
+**For tests.** In a `--check-leaks` run, `AIC_TEST_FAIL_ALLOCATION=n` makes the n-th allocation of the program fail.
+
+## Running out of stack
+
+Each nested call needs room on the stack of its thread. A recursion that is too deep ends the program with exit code **70** and a message:
+
+```text
+AICore runtime: stack overflow: the program has too many nested calls
+```
+
+As above, no `drop` method runs and nothing in the program can catch it.
+
+| Thread | Stack |
+|---|---|
+| Main thread | 64 MiB, or less when the system does not allow it (`ulimit -Hs`) |
+| Task (`spawn`, `scope_spawn`, ...) | 8 MiB |
+
+A small function needs about 30 to 50 bytes for each call, so the main thread has room for more than 1,000,000 nested calls and a task for more than 100,000. A function with many locals needs more, above all in a debug build. A [tail call](#tail-calls) needs none. For data that can be nested without a limit, use a loop with a `Vec` as the list of open work.
+
+The message exists on Linux and macOS, on x86-64 and arm64. On Windows it is not tested. In other places, and for C code that uses the stack of a thread of its own, the system ends the program with a signal. In a run with `--asan` or `--tsan`, the sanitizer reports the overflow.
 
 ## Tail Calls
 

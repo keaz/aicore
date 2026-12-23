@@ -272,6 +272,7 @@ impl<'a> Generator<'a> {
             "declare i64 @aic_rt_vec_swap_remove(i8**, i64*, i64*, i64, i64, i8*, i8*)\n",
         );
         text.push_str("declare i64 @aic_rt_vec_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
+        text.push_str("declare i64 @aic_rt_vec_try_reserve(i8**, i64*, i64*, i64, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_shrink_to_fit(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str("declare i64 @aic_rt_vec_reverse(i8**, i64*, i64*, i64, i8*)\n");
         text.push_str(

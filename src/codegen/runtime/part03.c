@@ -4471,7 +4471,7 @@ static AicConcTaskSlot* aic_rt_conc_task_take(int mode, int64_t scope_id) {
 /* Starts the thread and only then opens the handle, so nobody can join a task
  * whose `thread` is not set. */
 static int64_t aic_rt_conc_task_start(AicConcTaskSlot* slot, int64_t* out_handle) {
-    if (pthread_create(&slot->thread, NULL, aic_rt_conc_task_main, slot) != 0) {
+    if (aic_rt_task_thread_create(&slot->thread, aic_rt_conc_task_main, slot) != 0) {
         pthread_cond_destroy(&slot->cond);
         pthread_mutex_destroy(&slot->mutex);
         aic_rt_slot_put(&aic_rt_conc_tasks, slot);

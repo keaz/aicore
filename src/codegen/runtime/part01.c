@@ -540,6 +540,283 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
     return (uint32_t)((uint64_t)handle >> 32) == (use & AIC_RT_HANDLE_USE_MASK);
 }
 
+#define AIC_RT_INLINE inline __attribute__((always_inline))
+#define AIC_RT_NOINLINE __attribute__((noinline))
+
+/*
+ * Running out of memory and out of stack.
+ *
+ * An allocation never fails without a message. The allocator itself ends the
+ * process (`aic_rt_out_of_memory`), so no caller has to test the result. This
+ * is not a panic: a `drop` method could need memory, so none runs, and nothing
+ * in the program can catch it. Sizes that no memory can have take the same way.
+ *
+ * Only the functions with `try` in their name return NULL. They are for sizes
+ * that the program asks about, such as `vec.try_reserve`.
+ */
+#define AIC_RT_EXIT_STACK_OVERFLOW 70
+#define AIC_RT_EXIT_OUT_OF_MEMORY 71
+
+/* Ends the process with a message. It needs no memory, and a signal handler can
+ * call it. */
+static _Noreturn void aic_rt_stop(const char* message, int exit_code) {
+    size_t rest = strlen(message);
+    while (rest > 0) {
+#ifdef _WIN32
+        int written = _write(2, message, (unsigned)rest);
+#else
+        ssize_t written = write(STDERR_FILENO, message, rest);
+#endif
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written <= 0) {
+            break;
+        }
+        message += written;
+        rest -= (size_t)written;
+    }
+    /* The program has printed this before. Another thread can have the lock of
+     * the stream and wait for this one, so do not wait for the lock. */
+#ifdef _WIN32
+    (void)_fflush_nolock(stdout);
+#else
+    if (ftrylockfile(stdout) == 0) {
+        (void)fflush(stdout);
+    }
+#endif
+    _Exit(exit_code);
+}
+
+/* There is no memory for `count` times `size` bytes. */
+static _Noreturn AIC_RT_NOINLINE void aic_rt_out_of_memory(
+    size_t count,
+    size_t size
+) {
+    char message[128];
+    if (count != 0 && size > SIZE_MAX / count) {
+        (void)snprintf(
+            message,
+            sizeof(message),
+            "AICore runtime: out of memory: cannot allocate %zu times %zu bytes\n",
+            count,
+            size
+        );
+    } else {
+        (void)snprintf(
+            message,
+            sizeof(message),
+            "AICore runtime: out of memory: cannot allocate %zu bytes\n",
+            count * size
+        );
+    }
+    aic_rt_stop(message, AIC_RT_EXIT_OUT_OF_MEMORY);
+}
+
+#ifdef AIC_RT_CHECK_LEAKS
+/* For tests: AIC_TEST_FAIL_ALLOCATION=n makes the n-th allocation fail. */
+static int aic_rt_allocation_must_fail(void) {
+    static _Atomic int64_t failing = -1; /* its number, or 0 */
+    static _Atomic int64_t last = 0;
+    int64_t number = atomic_load_explicit(&failing, memory_order_relaxed);
+    if (number < 0) {
+        /* The first allocation comes before the second thread. */
+        const char* text = getenv("AIC_TEST_FAIL_ALLOCATION");
+        number = text == NULL ? 0 : strtoll(text, NULL, 10);
+        number = number < 0 ? 0 : number;
+        atomic_store_explicit(&failing, number, memory_order_relaxed);
+    }
+    if (number == 0 ||
+        atomic_fetch_add_explicit(&last, 1, memory_order_relaxed) + 1 != number) {
+        return 0;
+    }
+    (void)fprintf(stderr, "AICore runtime: allocation %" PRId64 " fails for a test\n", number);
+    return 1;
+}
+#else
+#define aic_rt_allocation_must_fail() 0
+#endif
+
+/* The allocator of the C library. The runtime uses it for its own lists and
+ * tables. Values of the program live in counted blocks, see there: `malloc` and
+ * `free` get another meaning below. */
+static AIC_RT_INLINE void* aic_rt_sys_try_malloc(size_t size) {
+    return aic_rt_allocation_must_fail() ? NULL : malloc(size);
+}
+
+static AIC_RT_INLINE void* aic_rt_sys_try_calloc(size_t count, size_t size) {
+    return aic_rt_allocation_must_fail() ? NULL : calloc(count, size);
+}
+
+static AIC_RT_INLINE void* aic_rt_sys_try_realloc(void* ptr, size_t size) {
+    return aic_rt_allocation_must_fail() ? NULL : realloc(ptr, size);
+}
+
+static void* aic_rt_sys_malloc(size_t size) {
+    void* ptr = aic_rt_sys_try_malloc(size);
+    if (ptr == NULL && size != 0) {
+        aic_rt_out_of_memory(1, size);
+    }
+    return ptr;
+}
+
+static void* aic_rt_sys_calloc(size_t count, size_t size) {
+    void* ptr = aic_rt_sys_try_calloc(count, size);
+    if (ptr == NULL && count != 0 && size != 0) {
+        aic_rt_out_of_memory(count, size);
+    }
+    return ptr;
+}
+
+static void* aic_rt_sys_realloc(void* ptr, size_t size) {
+    void* grown = aic_rt_sys_try_realloc(ptr, size);
+    if (grown == NULL && size != 0) {
+        aic_rt_out_of_memory(1, size);
+    }
+    return grown;
+}
+
+static void aic_rt_sys_free(void* ptr) {
+    free(ptr);
+}
+
+/*
+ * A recursion that is too deep reaches the end of its stack, and the system
+ * sends a signal. The handler runs on a stack of its own, writes a message and
+ * ends the process. It takes the signal for a stack overflow when the address
+ * of the fault is near the stack pointer, so it needs no limits of any stack.
+ * All other faults end the process as they do without a handler.
+ *
+ * The main thread and tasks have the handler, because only they run code of the
+ * program. In builds with a sanitizer, the sanitizer reports the overflow.
+ */
+static const char aic_rt_stack_overflow_message[] =
+    "AICore runtime: stack overflow: the program has too many nested calls\n";
+
+/* The stack of a task, and the room below it that a large frame cannot skip. */
+#define AIC_RT_TASK_STACK_BYTES ((size_t)8 * 1024 * 1024)
+#define AIC_RT_STACK_GUARD_BYTES ((size_t)1024 * 1024)
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define AIC_RT_HAS_SANITIZER 1
+#endif
+#endif
+
+#if (defined(__APPLE__) || defined(__linux__)) && \
+    (defined(__aarch64__) || defined(__x86_64__)) && !defined(AIC_RT_HAS_SANITIZER)
+#define AIC_RT_SIGNAL_STACK_BYTES ((size_t)64 * 1024)
+
+static uintptr_t aic_rt_stack_pointer_of(const ucontext_t* context) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    return (uintptr_t)__darwin_arm_thread_state64_get_sp(context->uc_mcontext->__ss);
+#elif defined(__APPLE__)
+    return (uintptr_t)context->uc_mcontext->__ss.__rsp;
+#elif defined(__aarch64__)
+    return (uintptr_t)context->uc_mcontext.sp;
+#else
+    return (uintptr_t)context->uc_mcontext.gregs[REG_RSP];
+#endif
+}
+
+static void aic_rt_on_fault(int signo, siginfo_t* info, void* context) {
+    uintptr_t at = (uintptr_t)info->si_addr;
+    uintptr_t stack_pointer = aic_rt_stack_pointer_of((const ucontext_t*)context);
+    /* A call writes right below the stack pointer, a new frame above it. */
+    if (at + 4096 >= stack_pointer && at < stack_pointer + AIC_RT_STACK_GUARD_BYTES) {
+        aic_rt_stop(aic_rt_stack_overflow_message, AIC_RT_EXIT_STACK_OVERFLOW);
+    }
+    /* The same instruction runs again, now without the handler. */
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = SIG_DFL;
+    (void)sigaction(signo, &action, NULL);
+}
+
+/* Gives the thread the stack for the handler, or takes it away (NULL). */
+static void aic_rt_signal_stack_use(unsigned char* stack) {
+    stack_t signal_stack;
+    memset(&signal_stack, 0, sizeof(signal_stack));
+    signal_stack.ss_sp = stack;
+    signal_stack.ss_size = AIC_RT_SIGNAL_STACK_BYTES;
+    signal_stack.ss_flags = stack == NULL ? SS_DISABLE : 0;
+    (void)sigaltstack(&signal_stack, NULL);
+}
+
+static void aic_rt_stack_overflow_watch(void) {
+    static unsigned char stack[AIC_RT_SIGNAL_STACK_BYTES] __attribute__((aligned(16)));
+    aic_rt_signal_stack_use(stack);
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = aic_rt_on_fault;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    (void)sigaction(SIGSEGV, &action, NULL);
+    (void)sigaction(SIGBUS, &action, NULL);
+}
+
+typedef struct {
+    void* (*run)(void*);
+    void* arg;
+} AicTaskThread;
+
+static void* aic_rt_task_thread_main(void* raw) {
+    unsigned char stack[AIC_RT_SIGNAL_STACK_BYTES] __attribute__((aligned(16)));
+    AicTaskThread task = *(AicTaskThread*)raw;
+    aic_rt_sys_free(raw);
+    aic_rt_signal_stack_use(stack);
+    void* result = task.run(task.arg);
+    aic_rt_signal_stack_use(NULL);
+    return result;
+}
+#elif defined(_WIN32)
+static LONG WINAPI aic_rt_on_exception(EXCEPTION_POINTERS* info) {
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        aic_rt_stop(aic_rt_stack_overflow_message, AIC_RT_EXIT_STACK_OVERFLOW);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void aic_rt_stack_overflow_watch(void) {
+    (void)AddVectoredExceptionHandler(1, aic_rt_on_exception);
+}
+#else
+static void aic_rt_stack_overflow_watch(void) {
+    (void)aic_rt_stack_overflow_message;
+}
+#endif
+
+/* Starts a thread that runs code of the program. Returns 0, or an error number
+ * when there is no thread. */
+static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), void* arg) {
+#ifdef _WIN32
+    return pthread_create(thread, NULL, run, arg);
+#else
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (error != 0) {
+        return error;
+    }
+    (void)pthread_attr_setguardsize(&attributes, AIC_RT_STACK_GUARD_BYTES);
+    (void)pthread_attr_setstacksize(
+        &attributes,
+        AIC_RT_TASK_STACK_BYTES + AIC_RT_STACK_GUARD_BYTES
+    );
+#ifdef AIC_RT_SIGNAL_STACK_BYTES
+    AicTaskThread* task = (AicTaskThread*)aic_rt_sys_malloc(sizeof(AicTaskThread));
+    task->run = run;
+    task->arg = arg;
+    error = pthread_create(thread, &attributes, aic_rt_task_thread_main, task);
+    if (error != 0) {
+        aic_rt_sys_free(task);
+    }
+#else
+    error = pthread_create(thread, &attributes, run, arg);
+#endif
+    (void)pthread_attr_destroy(&attributes);
+    return error;
+#endif
+}
+
 /*
  * Tables of slots that every thread can use.
  *
@@ -572,9 +849,6 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
  * moment: it changes `state` only with a compare-exchange from a value that is
  * open for its handle.
  */
-#define AIC_RT_INLINE inline __attribute__((always_inline))
-#define AIC_RT_NOINLINE __attribute__((noinline))
-
 #define AIC_RT_SLOT_LIVE UINT64_C(0x80000000)
 #define AIC_RT_SLOT_USERS UINT64_C(0x7fffffff)
 #define AIC_RT_SLOT_FIRST_BLOCK_BITS 6
@@ -642,17 +916,14 @@ static void* aic_rt_slot_at(AicSlotTable* table, int64_t index) {
     return base + offset * table->slot_size;
 }
 
-static int aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
+static void aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
     size_t offset = 0;
     unsigned block = aic_rt_slot_block_of(index, &offset);
     if (atomic_load_explicit(&table->blocks[block], memory_order_acquire) != NULL) {
-        return 1;
+        return;
     }
     size_t slots = (size_t)1 << (block + AIC_RT_SLOT_FIRST_BLOCK_BITS);
-    unsigned char* fresh = (unsigned char*)calloc(slots, table->slot_size);
-    if (fresh == NULL) {
-        return 0;
-    }
+    unsigned char* fresh = (unsigned char*)aic_rt_sys_calloc(slots, table->slot_size);
     unsigned char* expected = NULL;
     if (!atomic_compare_exchange_strong_explicit(
             &table->blocks[block],
@@ -662,14 +933,13 @@ static int aic_rt_slot_reserve_block(AicSlotTable* table, int64_t index) {
             memory_order_acquire
         )) {
         /* Another thread added the block first. */
-        free(fresh);
+        aic_rt_sys_free(fresh);
     }
-    return 1;
 }
 
 /* Takes a slot that no other thread can reach, or returns NULL when `limit`
- * slots are in use or memory is exhausted. The caller fills the slot in and
- * then calls `aic_rt_slot_open`. */
+ * slots are in use. The caller fills the slot in and then calls
+ * `aic_rt_slot_open`. */
 static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
     for (;;) {
         uint64_t head = atomic_load_explicit(&table->free_head, memory_order_acquire);
@@ -694,9 +964,7 @@ static void* aic_rt_slot_take(AicSlotTable* table, int64_t limit) {
         if (len >= limit) {
             return NULL;
         }
-        if (!aic_rt_slot_reserve_block(table, len)) {
-            return NULL;
-        }
+        aic_rt_slot_reserve_block(table, len);
         if (atomic_compare_exchange_strong_explicit(
                 &table->len,
                 &len,
@@ -1122,22 +1390,6 @@ static int aic_rt_signal_mask_initialized = 0;
 static int aic_rt_signal_registered = 0;
 #endif
 
-static void* aic_rt_sys_malloc(size_t size) {
-    return malloc(size);
-}
-
-static void* aic_rt_sys_calloc(size_t count, size_t size) {
-    return calloc(count, size);
-}
-
-static void* aic_rt_sys_realloc(void* ptr, size_t size) {
-    return realloc(ptr, size);
-}
-
-static void aic_rt_sys_free(void* ptr) {
-    free(ptr);
-}
-
 /*
  * The environment of the process.
  *
@@ -1409,12 +1661,12 @@ static void aic_rt_leak_register_atexit(void) {
     }
 }
 
-static void* aic_rt_track_alloc(size_t bytes, const char* site, int line) {
+static void* aic_rt_track_try_alloc(size_t bytes, const char* site, int line) {
     size_t payload = bytes == 0 ? 1 : bytes;
     if (payload > SIZE_MAX - AIC_RT_TRACK_PREFIX) {
         return NULL;
     }
-    AicRtTrack* track = (AicRtTrack*)aic_rt_sys_malloc(AIC_RT_TRACK_PREFIX + payload);
+    AicRtTrack* track = (AicRtTrack*)aic_rt_sys_try_malloc(AIC_RT_TRACK_PREFIX + payload);
     if (track == NULL) {
         return NULL;
     }
@@ -1445,15 +1697,21 @@ static void* aic_rt_track_alloc(size_t bytes, const char* site, int line) {
     return ptr;
 }
 
+static void* aic_rt_track_alloc(size_t bytes, const char* site, int line) {
+    void* ptr = aic_rt_track_try_alloc(bytes, site, line);
+    if (ptr == NULL) {
+        aic_rt_out_of_memory(1, bytes);
+    }
+    return ptr;
+}
+
 static void* aic_rt_track_calloc(size_t count, size_t bytes, const char* site, int line) {
     if (count != 0 && bytes > SIZE_MAX / count) {
-        return NULL;
+        aic_rt_out_of_memory(count, bytes);
     }
     size_t total = count * bytes;
     void* ptr = aic_rt_track_alloc(total, site, line);
-    if (ptr != NULL) {
-        memset(ptr, 0, total == 0 ? 1 : total);
-    }
+    memset(ptr, 0, total == 0 ? 1 : total);
     return ptr;
 }
 
@@ -1519,9 +1777,6 @@ static void* aic_rt_track_realloc(void* ptr, size_t bytes, const char* site, int
     }
     AicRtTrack* track = aic_rt_track_expect_live(ptr, "realloc");
     void* grown = aic_rt_track_alloc(bytes, site, line);
-    if (grown == NULL) {
-        return NULL;
-    }
     memcpy(grown, ptr, track->bytes < bytes ? track->bytes : bytes);
     *aic_rt_block_of(grown) = *aic_rt_block_of(ptr);
     aic_rt_track_free(ptr);
@@ -1618,11 +1873,11 @@ static void aic_rt_leak_report_if_needed(void) {
     _Exit(1);
 }
 #else
-static void* aic_rt_block_alloc(size_t bytes) {
+static AIC_RT_INLINE void* aic_rt_block_try_alloc(size_t bytes) {
     if (bytes > SIZE_MAX - AIC_RT_BLOCK_HEADER) {
         return NULL;
     }
-    AicRtBlock* block = (AicRtBlock*)aic_rt_sys_malloc(AIC_RT_BLOCK_HEADER + bytes);
+    AicRtBlock* block = (AicRtBlock*)aic_rt_sys_try_malloc(AIC_RT_BLOCK_HEADER + bytes);
     if (block == NULL) {
         return NULL;
     }
@@ -1631,17 +1886,21 @@ static void* aic_rt_block_alloc(size_t bytes) {
     return block + 1;
 }
 
+static void* aic_rt_block_alloc(size_t bytes) {
+    void* ptr = aic_rt_block_try_alloc(bytes);
+    if (ptr == NULL) {
+        aic_rt_out_of_memory(1, bytes);
+    }
+    return ptr;
+}
+
 static void* aic_rt_block_calloc(size_t count, size_t bytes) {
-    if (count != 0 && bytes > SIZE_MAX / count) {
-        return NULL;
+    AicRtBlock* block = NULL;
+    if (count == 0 || bytes <= (SIZE_MAX - AIC_RT_BLOCK_HEADER) / count) {
+        block = (AicRtBlock*)aic_rt_sys_try_calloc(1, AIC_RT_BLOCK_HEADER + count * bytes);
     }
-    size_t total = count * bytes;
-    if (total > SIZE_MAX - AIC_RT_BLOCK_HEADER) {
-        return NULL;
-    }
-    AicRtBlock* block = (AicRtBlock*)aic_rt_sys_calloc(1, AIC_RT_BLOCK_HEADER + total);
     if (block == NULL) {
-        return NULL;
+        aic_rt_out_of_memory(count, bytes);
     }
     block->count = 1;
     return block + 1;
@@ -1657,12 +1916,17 @@ static void* aic_rt_block_realloc(void* ptr, size_t bytes) {
     if (ptr == NULL) {
         return aic_rt_block_alloc(bytes);
     }
-    if (bytes > SIZE_MAX - AIC_RT_BLOCK_HEADER) {
-        return NULL;
+    AicRtBlock* grown = NULL;
+    if (bytes <= SIZE_MAX - AIC_RT_BLOCK_HEADER) {
+        grown = (AicRtBlock*)aic_rt_sys_try_realloc(
+            aic_rt_block_of(ptr),
+            AIC_RT_BLOCK_HEADER + bytes
+        );
     }
-    AicRtBlock* grown =
-        (AicRtBlock*)aic_rt_sys_realloc(aic_rt_block_of(ptr), AIC_RT_BLOCK_HEADER + bytes);
-    return grown == NULL ? NULL : (void*)(grown + 1);
+    if (grown == NULL) {
+        aic_rt_out_of_memory(1, bytes);
+    }
+    return grown + 1;
 }
 #endif
 
@@ -1693,11 +1957,13 @@ void aic_rt_heap_free(void* ptr) {
 
 #ifdef AIC_RT_CHECK_LEAKS
 #define malloc(size) aic_rt_track_alloc((size), __FILE__, __LINE__)
+#define aic_rt_try_malloc(size) aic_rt_track_try_alloc((size), __FILE__, __LINE__)
 #define calloc(count, size) aic_rt_track_calloc((count), (size), __FILE__, __LINE__)
 #define realloc(ptr, size) aic_rt_track_realloc((ptr), (size), __FILE__, __LINE__)
 #define free(ptr) aic_rt_track_free((ptr))
 #else
 #define malloc(size) aic_rt_block_alloc((size))
+#define aic_rt_try_malloc(size) aic_rt_block_try_alloc((size))
 #define calloc(count, size) aic_rt_block_calloc((count), (size))
 #define realloc(ptr, size) aic_rt_block_realloc((ptr), (size))
 #define free(ptr) aic_rt_block_free((ptr))
@@ -3759,7 +4025,7 @@ static void aic_rt_vec_drop_buffer(
 static size_t aic_rt_vec_grown_capacity(size_t current, size_t need) {
     size_t next_cap = current < 4 ? 4 : current;
     while (next_cap < need) {
-        if (next_cap > SIZE_MAX / 2) {
+        if (next_cap > (size_t)AIC_RT_VEC_CAP_MASK / 2) {
             return need;
         }
         next_cap *= 2;
@@ -3767,13 +4033,33 @@ static size_t aic_rt_vec_grown_capacity(size_t current, size_t need) {
     return next_cap;
 }
 
-/* Allocates a buffer of `cap` slots, none of them initialized. Returns NULL on
- * overflow or allocation failure. */
+/* Whether a Vec can have a buffer of `cap` slots. No object may have more than
+ * PTRDIFF_MAX bytes. */
+static int aic_rt_vec_capacity_exists(size_t cap, size_t elem_size) {
+    return cap <= (size_t)AIC_RT_VEC_CAP_MASK && cap <= (size_t)PTRDIFF_MAX / elem_size;
+}
+
+/* Allocates a buffer of `cap` slots, none of them initialized. */
 static unsigned char* aic_rt_vec_alloc_buffer(size_t cap, size_t elem_size) {
-    if (cap == 0 || (uint64_t)cap > (uint64_t)AIC_RT_VEC_CAP_MASK || cap > SIZE_MAX / elem_size) {
-        return NULL;
+    if (!aic_rt_vec_capacity_exists(cap, elem_size)) {
+        aic_rt_out_of_memory(cap, elem_size);
     }
     return (unsigned char*)malloc(cap * elem_size);
+}
+
+/* Puts copies of the first `keep` elements at `src` into the new buffer `out`. */
+static void aic_rt_vec_fill_buffer(
+    unsigned char* out,
+    const unsigned char* src,
+    size_t keep,
+    size_t elem_size,
+    const AicRtElemOps* ops
+) {
+    if (keep > 0 && src != NULL) {
+        memcpy(out, src, keep * elem_size);
+        aic_rt_vec_elems_retain(ops, out, keep, elem_size);
+    }
+    aic_rt_block_of(out)->meta.committed = (int64_t)keep;
 }
 
 /* Allocates a buffer of `cap` slots that starts with copies of the first
@@ -3785,34 +4071,25 @@ static unsigned char* aic_rt_vec_copy_buffer(
     size_t elem_size,
     const AicRtElemOps* ops
 ) {
-    if (cap < keep) {
-        return NULL;
-    }
     unsigned char* out = aic_rt_vec_alloc_buffer(cap, elem_size);
-    if (out == NULL) {
-        return NULL;
-    }
-    if (keep > 0 && src != NULL) {
-        memcpy(out, src, keep * elem_size);
-        aic_rt_vec_elems_retain(ops, out, keep, elem_size);
-    }
-    aic_rt_block_of(out)->meta.committed = (int64_t)keep;
+    aic_rt_vec_fill_buffer(out, src, keep, elem_size, ops);
     return out;
 }
 
-/* Gives the value a new buffer with `cap` slots. The elements move there when
- * the caller holds the only reference to the old buffer, and are copied when
- * not. Returns 0, with the value as it was, when memory runs out. */
-static int aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
+/* Gives the value the new buffer `out` with `cap` slots. The elements move there
+ * when the caller holds the only reference to the old buffer, and are copied
+ * when not. */
+static void aic_rt_vec_move_into(
+    AicVecParts* value,
+    unsigned char* out,
+    size_t cap,
+    const AicRtElemOps* ops
+) {
     int unique = value->base != NULL && aic_rt_is_unique(value->base);
     if (unique) {
         aic_rt_vec_trim_tail(value, ops);
     }
-    unsigned char* out =
-        aic_rt_vec_copy_buffer(value->ptr, value->len, cap, value->elem, unique ? NULL : ops);
-    if (out == NULL) {
-        return 0;
-    }
+    aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
         /* The elements moved; only skipped ones are left in the old buffer. */
         aic_rt_block_of(value->base)->meta.committed = (int64_t)value->offset;
@@ -3822,6 +4099,10 @@ static int aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps
     value->base = out;
     value->cap = cap;
     value->offset = 0;
+}
+
+static int aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
+    aic_rt_vec_move_into(value, aic_rt_vec_alloc_buffer(cap, value->elem), cap, ops);
     return 1;
 }
 
@@ -4487,6 +4768,45 @@ int64_t aic_rt_vec_reserve(
     if (!aic_rt_vec_take(&value, aic_rt_vec_grown_capacity(value.cap, need), ops)) {
         return 1;
     }
+    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    return 0;
+}
+
+/* Like aic_rt_vec_reserve, for a size that can be too large. Returns 0 when
+ * there is room, 1 when no Vec can have so many elements, and 2 when there is no
+ * memory. In the last two cases the value stays as it was. */
+int64_t aic_rt_vec_try_reserve(
+    unsigned char** io_ptr,
+    int64_t* io_len,
+    int64_t* io_cap,
+    int64_t additional,
+    int64_t elem_size,
+    const AicRtElemOps* ops
+) {
+    AicVecParts value;
+    if (additional <= 0 || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+        return 0;
+    }
+    size_t need = value.len + (size_t)additional;
+    if (need <= value.cap) {
+        return 0;
+    }
+    if (!aic_rt_vec_capacity_exists(need, value.elem)) {
+        return 1;
+    }
+    size_t cap = aic_rt_vec_grown_capacity(value.cap, need);
+    unsigned char* out = NULL;
+    if (aic_rt_vec_capacity_exists(cap, value.elem)) {
+        out = (unsigned char*)aic_rt_try_malloc(cap * value.elem);
+    }
+    if (out == NULL && cap != need) {
+        cap = need;
+        out = (unsigned char*)aic_rt_try_malloc(cap * value.elem);
+    }
+    if (out == NULL) {
+        return 2;
+    }
+    aic_rt_vec_move_into(&value, out, cap, ops);
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return 0;
 }

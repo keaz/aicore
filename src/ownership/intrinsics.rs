@@ -287,6 +287,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_vec_reverse_intrinsic"
         | "aic_vec_clear_intrinsic"
         | "aic_vec_reserve_intrinsic"
+        | "aic_vec_try_reserve_intrinsic"
         | "aic_vec_shrink_to_fit_intrinsic"
         | "aic_vec_take_intrinsic"
         | "aic_vec_swap_remove_intrinsic"

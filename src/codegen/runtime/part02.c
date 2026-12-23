@@ -1014,7 +1014,9 @@ void aic_rt_env_set_args(int argc, char** argv) {
 #endif
 }
 
+/* The program calls this first. */
 void aic_rt_stack_ensure_min(int64_t min_bytes) {
+    aic_rt_stack_overflow_watch();
 #if defined(_WIN32)
     (void)min_bytes;
 #else

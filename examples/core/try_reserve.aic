@@ -1,0 +1,42 @@
+import std.io;
+import std.traits;
+import std.vec;
+
+// A program that gets a length from outside should not trust it. With
+// `vec.reserve`, a length that is too large ends the program with a message.
+// `vec.try_reserve` returns an error instead.
+fn read_items(claimed: Int) -> Result[Vec[Int], ReserveError] {
+    let empty: Vec[Int] = [];
+    let mut items = vec.try_reserve(empty, claimed)?;
+    for i in 0..claimed {
+        items = vec.push(items, i * i);
+    };
+    Ok(items)
+}
+
+fn describe(claimed: Int) -> String {
+    match read_items(claimed) {
+        Ok(items) => f"{claimed} items: {items.debug()}",
+        Err(TooLarge) => f"{claimed} items: too many for a vector",
+        Err(OutOfMemory) => f"{claimed} items: not enough memory",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for claimed in [5, 0, 5000000000000000] {
+        println_str(describe(claimed));
+    };
+
+    // The vector is still there after an error, when the program keeps it.
+    let kept = [1, 2, 3];
+    match vec.try_reserve(kept, 5000000000000000) {
+        Ok(_) => println_str("unexpected"),
+        Err(_) => println_str(f"still {kept.debug()}"),
+    };
+    let mut total = 0;
+    for value in kept {
+        total = total + value * 7;
+    };
+    print_int(total);
+    0
+}
