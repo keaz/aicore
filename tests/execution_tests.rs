@@ -2009,6 +2009,33 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// The arithmetic on `Int128` makes clang use another instruction selector for
+/// `main` than for `show`. They passed the `Bool` fields on the stack in
+/// different sizes, and the program crashed on Apple arm64.
+#[test]
+fn exec_bool_fields_on_the_stack_keep_their_place() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+struct Row { a: Vec[Int], b: Vec[Int], c: Vec[Int], x: Bool, y: Bool, z: Bool, name: String }
+
+fn show(row: Row) -> String { f"{row.x} {row.y} {row.z} {row.name}" }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let v = [1];
+    let n = v.len();
+    let name = f"row {n}";
+    println_str(show(Row { a: v, b: v, c: v, x: n == 1, y: n == 2, z: n == 1, name: name }));
+    println_str(f"{5i128 * (n as Int128)}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "true false true row 1\n5\n");
+}
+
 #[test]
 fn exec_struct_methods_associated_and_instance_calls() {
     let src = r#"

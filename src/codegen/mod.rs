@@ -2362,6 +2362,21 @@ pub struct CompileOptions {
     pub link: LinkOptions,
 }
 
+impl CompileOptions {
+    fn optimization_flags(&self) -> Vec<&'static str> {
+        let mut flags = vec![self.opt_level.clang_flag()];
+        // At -O0 clang selects instructions for Apple arm64 with GlobalISel, and
+        // with another selector for the functions that GlobalISel cannot handle.
+        // The two pass a `Bool` in a struct on the stack in 1 and in 4 bytes, so
+        // a call between them gives the callee wrong values.
+        if self.opt_level == OptimizationLevel::O0 && target_is_macos(self.target_triple.as_deref())
+        {
+            flags.push("-fno-global-isel");
+        }
+        flags
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RuntimeInstrumentationOptions {
     pub check_leaks: bool,
@@ -2542,7 +2557,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             }
             if wasm_target {
                 command
-                    .arg(options.opt_level.clang_flag())
+                    .args(options.optimization_flags())
                     .arg("-nostdlib")
                     .arg(&ll_path)
                     .arg("-Wl,--no-entry")
@@ -2559,7 +2574,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 }
                 command.arg(&tls_flags.define_flag);
                 command
-                    .arg(options.opt_level.clang_flag())
+                    .args(options.optimization_flags())
                     .arg(&ll_path)
                     .arg(&runtime_path);
                 if options.static_link {
@@ -2608,7 +2623,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 command.arg(flag);
             }
             command
-                .arg(options.opt_level.clang_flag())
+                .args(options.optimization_flags())
                 .arg("-c")
                 .arg(&ll_path)
                 .arg("-o")
@@ -2628,7 +2643,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 clang_module.arg(flag);
             }
             clang_module
-                .arg(options.opt_level.clang_flag())
+                .args(options.optimization_flags())
                 .arg("-c")
                 .arg(&ll_path)
                 .arg("-o")
@@ -2655,7 +2670,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             }
             clang_runtime.arg(&tls_flags.define_flag);
             clang_runtime
-                .arg(options.opt_level.clang_flag())
+                .args(options.optimization_flags())
                 .arg("-c")
                 .arg(&runtime_path)
                 .arg("-o")

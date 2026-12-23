@@ -1230,6 +1230,12 @@ Verification: `an_impl_for_an_alias_is_one_for_its_type` and `an_alias_keeps_its
 
 Verification: `values_become_trait_objects_inside_new_containers` in `tests/check_build_parity_tests.rs`; `examples/core/dyn_trait_objects.aic`.
 
+## Debug Builds on Apple arm64 (TRAIT-T5, #481)
+
+clang gets `-fno-global-isel` at `-O0` (`CompileOptions::optimization_flags` in `src/codegen/mod.rs`). Without it, clang selects instructions with GlobalISel and falls back to another selector for a function that GlobalISel cannot handle, such as one with an `Int128` product. The two pass a `Bool` in a struct on the stack in different sizes, so a call between them gave the callee wrong values. The flag costs about 0.14 s for each debug build. `--release` builds were never affected.
+
+Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/execution_tests.rs`.
+
 ## String Ergonomics (SYNTAX-T12, #463)
 
 - Language surface: `String + String`, string ordering, raw (`r"..."`, `r#"..."#`) and multiline (`"""..."""`) literals, interpolation of numbers, `Bool` and `Char`; `std.string` gains `byte_count`, `char_count` and `compare` (`byte_len`/`concat` would clash with `std.bytes` names in modules that import both). Rules: `docs/reference/expressions.md`, `docs/reference/syntax.md`.
