@@ -700,6 +700,9 @@ struct Analysis<'a> {
     tracked: Vec<ir::SymbolId>,
     /// The functions whose summaries were read, see `solve_summaries`.
     summaries_read: RefCell<BTreeSet<ir::SymbolId>>,
+    /// The moves in each function without an error, from the last time that
+    /// `solve_summaries` looked at it. Then all summaries it reads were final.
+    moves_without_error: BTreeMap<ir::SymbolId, BTreeMap<ir::NodeId, MovedParts>>,
     /// Answers of `holds`, by the type parameters in scope and the type, for each
     /// entry of `own_names`.
     known_holds: RefCell<Vec<HashMap<BTreeSet<String>, HashMap<String, Holds>>>>,
@@ -775,6 +778,7 @@ impl<'a> Analysis<'a> {
             kept_at: BTreeMap::new(),
             tracked: Vec::new(),
             summaries_read: RefCell::default(),
+            moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),
             own_names: std::iter::once(("", &NO_NAMES))
                 .chain(
@@ -1026,6 +1030,11 @@ impl<'a> Analysis<'a> {
         while let Some((_, symbol)) = pending.pop_first() {
             let walked = Walker::analyze(self, &self.functions[&symbol], false);
             let (found, kept_at) = (walked.summary, walked.kept_at);
+            if walked.has_error {
+                self.moves_without_error.remove(&symbol);
+            } else {
+                self.moves_without_error.insert(symbol, walked.moves);
+            }
             for callee in self.summaries_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
@@ -1042,10 +1051,15 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn report(&self) -> (Vec<Diagnostic>, BTreeMap<ir::NodeId, MovedParts>) {
+    fn report(&mut self) -> (Vec<Diagnostic>, BTreeMap<ir::NodeId, MovedParts>) {
         let mut diagnostics = Vec::new();
         let mut moves = BTreeMap::new();
+        let mut known = std::mem::take(&mut self.moves_without_error);
         for symbol in &self.tracked {
+            if let Some(found) = known.remove(symbol) {
+                moves.extend(found);
+                continue;
+            }
             let found = Walker::analyze(self, &self.functions[symbol], true);
             diagnostics.extend(found.diagnostics.into_values());
             moves.extend(found.moves);
@@ -1605,6 +1619,8 @@ struct Walker<'w, 'a> {
     /// Where the function keeps its parameters: the first place for each.
     kept_at: BTreeMap<KeptParam, KeptAt>,
     diagnostics: BTreeMap<(usize, String, String), Diagnostic>,
+    /// Whether there is an error, also when `report` is off.
+    has_error: bool,
     moves: BTreeMap<ir::NodeId, MovedParts>,
     /// Arguments that the result of their call takes along, because something
     /// keeps the result. This is known only after the code behind the call was
@@ -1653,6 +1669,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             },
             kept_at: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
+            has_error: false,
             moves: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
             replaced: Vec::new(),
@@ -1904,6 +1921,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         span: Span,
         help: String,
     ) -> Option<&mut Diagnostic> {
+        self.has_error |= !self.state.unreachable;
         if !self.report || self.state.unreachable {
             return None;
         }
