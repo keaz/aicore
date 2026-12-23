@@ -375,7 +375,7 @@ Notes:
 - **3.4** References never keep heap data alive and never point into reference-counted storage beyond the borrow (ADR rule 7).
 - **3.5** Includes per-request recovery in `std.http_server`.
 
-Order of work: two lanes at the same time, first 3.12, 3.13, 4.9, 3.15, 3.16, 4.7 and second 3.9, 3.10, 3.3, 3.4, 3.5, 3.14; then 3.17. The [ownership implementation plan](ownership-implementation-plan.md) lists the known limits of the memory management and what closes each one. It has the scope, tests and acceptance criteria of 3.6 to 3.17, and what changes for 3.3, 3.4, 3.5 and 4.9. 3.10 can run in parallel with 3.8 or later. Wave 4 items that do not need memory work can run alongside.
+Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second 3.9, 3.3, 3.4, 3.5, 3.14, and third 3.10, 4.7, 3.16; then 3.17. The [ownership implementation plan](ownership-implementation-plan.md) lists the known limits of the memory management and what closes each one. It has the scope, tests and acceptance criteria of 3.6 to 3.17, and what changes for 3.3, 3.4, 3.5 and 4.9. 3.10 can run in parallel with 3.8 or later. Wave 4 items that do not need memory work can run alongside.
 
 ### Wave 3 progress
 

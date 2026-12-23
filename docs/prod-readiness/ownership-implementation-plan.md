@@ -30,12 +30,13 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 
 Order of work, changed on 2026-12-23 after the [review of limits](#limits-and-how-they-are-addressed): 3.8, 3.12, 3.13, 3.9, 3.3, 3.4, 3.5, 3.14, 3.10, 4.9, 3.15, 3.16, 4.7 ([#483]), 3.17. 3.12 comes first after 3.8 because it fixes a crash in programs that are correct. 3.13 comes before 3.9 so that the largest change to code generation is made under the new gates.
 
-From 2026-12-23 on, two sessions work at the same time, so the order above is split into two lanes. The lanes mostly change different files:
+From 2026-12-23 on, three sessions work at the same time, so the order above is split into three lanes. The lanes mostly change different files:
 
-- **Runtime, concurrency and test gates:** 3.12, 3.13, 4.9, 3.15, 3.16, 4.7.
-- **Analysis and code generation:** 3.9, 3.10, 3.3, 3.4, 3.5, 3.14.
+- **Runtime, concurrency and test gates:** 3.12, 3.13, 4.9, 3.15.
+- **Analysis and code generation:** 3.9, 3.3, 3.4, 3.5, 3.14.
+- **Tools, diagnostics and library:** 3.10, 4.7, 3.16.
 
-3.17 comes last. 4.9 waits for 3.9. 3.10 comes right after 3.9, so that people and AI agents can see who takes a value before `Box` and references arrive. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
+3.17 comes last. 4.9 and 3.16 wait for 3.9, and 4.7 waits for 3.12. 3.10 starts early, so that people and AI agents can see who takes a value before `Box` and references arrive. Because 3.9 starts before the gates of 3.13 exist, it counts as finished only when these gates pass on it.
 
 3.10 can run in parallel with 3.8 or later. 3.3 and 3.4 do not depend on each other, but both change `src/typecheck.rs` and `src/codegen/generator_memory.rs`, so run them one after the other. 3.11 is optional: decide after measuring 3.9.
 
