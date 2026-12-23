@@ -51,11 +51,13 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Ok(value) => value,
         Err(_) => empty_reader(),
     };
-    // The reader keeps its head, so read the fields in place.
-    let head_ok = if len(reader.head.method) == 4 &&
-        len(reader.head.path) == 7 &&
+    // The reader keeps its head: this one is for whoever handles the request.
+    let head = request_stream_head(reader);
+    let head_ok = if len(head.method) == 4 &&
+        len(head.path) == 7 &&
+        map.contains_key(head.headers, "host") &&
         reader.head.content_length == 11 &&
-        reader.head.chunked == false {
+        head.chunked == false {
         1
     } else {
         0

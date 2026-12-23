@@ -350,11 +350,15 @@ fn read_request_stream(
     }
 }
 
-/// `request_stream_head` in `std.http_server`.
+/// The method, path, query, headers and body length of the request. The reader
+/// keeps its own head, so it can read the body afterwards. The result has maps of
+/// its own: use `reader.head.path` and the other fields directly when that is
+/// enough.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.http_server` and call `request_stream_head` with module-specific arguments.
+/// let head = request_stream_head(reader);
+/// let step = request_stream_read_next(reader)?;
 /// ```
 ///
 /// ## Effects
@@ -363,7 +367,14 @@ fn read_request_stream(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn request_stream_head(reader: RequestBodyReader) -> RequestHead {
-    reader.head
+    RequestHead {
+        method: reader.head.method,
+        path: reader.head.path,
+        query: http_server_copy_fields(reader.head.query),
+        headers: http_server_copy_fields(reader.head.headers),
+        content_length: reader.head.content_length,
+        chunked: reader.head.chunked,
+    }
 }
 
 /// `request_stream_done` in `std.http_server`.
@@ -758,6 +769,18 @@ fn http_server_request_head_from_request(
         content_length: bytes.byte_len(body),
         chunked: chunked,
     }
+}
+
+/// `http_server_copy_fields` builds a second map with the same entries: a map has one owner.
+fn http_server_copy_fields(fields: Map[String, String]) -> Map[String, String] {
+    let entries = map.entries(fields);
+    let mut copy: Map[String, String] = map.new_map();
+    let mut index = 0;
+    while index < entries.len {
+        copy = map.insert(copy, entries[index].key, entries[index].value);
+        index = index + 1;
+    };
+    copy
 }
 
 /// `http_server_streaming_response_wire_text` renders the HTTP status line and headers for fixed-length streaming responses.
