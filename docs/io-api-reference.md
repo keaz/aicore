@@ -629,9 +629,9 @@ Notes:
   - `AIC_RT_LIMIT_NET_ASYNC_QUEUE` (default/max: `64`)
   - `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default: `1`, max: `32`, clamped to the async op limit)
   - `AIC_RT_LIMIT_TLS_ASYNC_OPS` (default/max: `256`)
-  - `AIC_RT_LIMIT_CONC_TASKS` (default/max: `128`)
-  - `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
-  - Task slots are freed on join. Channels and locks close with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#channels-and-locks-close-themselves`).
+  - `AIC_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
+  - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
+  - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
 - `tcp_recv` and async recv wait paths return `NetError::ConnectionClosed` on peer EOF/close.
 - `async_cancel_*` keeps peer-close distinct by surfacing `NetError::Cancelled` on cancelled waits.
 - `dns_lookup_all` returns de-duplicated numeric addresses sorted lexicographically for deterministic failover iteration.

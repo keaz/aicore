@@ -1455,7 +1455,7 @@ fn main() -> Int {
 }
 
 #[test]
-fn channels_and_locks_have_many_owners() {
+fn channels_locks_and_tasks_have_many_owners() {
     // The last one closes the object, so a copy is never an error. A type of the
     // program with the same name follows its parts.
     let shared = r#"
@@ -1464,9 +1464,26 @@ fn keep(tx: Sender[Holder], rx: Receiver[Holder], m: Mutex[Holder], rw: RwLock[H
     let again = vec.push(all, (tx, rx, m, rw));
     again.len + all.len
 }
+fn keep_more(task: Task[Holder], n: AtomicInt, b: AtomicBool, tl: ThreadLocal[Holder]) -> Int {
+    let all = vec.vec_of((task, n, b, tl));
+    let again = vec.push(all, (task, n, b, tl));
+    again.len + all.len
+}
 fn main() -> Int { 0 }
 "#;
     assert_eq!(errors(shared), Vec::<String>::new());
+    let pools = r#"
+module app.main;
+import std.pool;
+import std.vec;
+fn keep(pool: Pool[Int]) -> Int {
+    let all = vec.vec_of(pool);
+    let again = vec.push(all, pool);
+    again.len + all.len
+}
+fn main() -> Int { 0 }
+"#;
+    assert_eq!(program_errors(pools), Vec::<String>::new());
     let source = r#"
 module app.main;
 import std.map;

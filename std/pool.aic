@@ -47,6 +47,10 @@ struct PoolConfig {
 
 /// `Pool` is a `struct` in `std.pool`.
 ///
+/// All copies of a `Pool` stand for one pool. The last copy that goes away closes the
+/// pool: its manager task destroys every connection and ends. `close_pool` does the
+/// same early, and waits for the manager.
+///
 /// ## Example
 /// ```aic
 /// // Use `Pool` through `std.pool` APIs.
@@ -109,11 +113,11 @@ struct PoolState[T] {
     destroyed: Int,
 }
 
-/// What a `Pool` value stands for. `Pool.handle` is the id of an `RwLock` with it,
-/// which the manager owns, so that a pool stays open until `close_pool`.
+/// What a `Pool` value stands for. `Pool.handle` is the id of an `RwLock` with it.
+/// The `Pool` values own the lock, and the last one that goes away drops the link.
 struct PoolLink[T] {
     requests: Sender[PoolRequest[T]],
-    manager: Int,
+    manager: Task[Int],
     acquire_timeout_ms: Int,
 }
 
@@ -1258,9 +1262,9 @@ fn wait_backoff_tick() -> () effects { concurrency } {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `ConnectionFailed` when the pool cannot start: no task is free, a limit of
-/// `AIC_RT_LIMIT_CONC_...` is reached, or more than 4,096 channels are open, because
-/// the id of a lease has room for the first 4,096 channels only.
+/// Returns `ConnectionFailed` when the pool cannot start: the system starts no
+/// thread, a limit of `AIC_RT_LIMIT_CONC_...` is reached, or more than 4,096 channels
+/// are open, because the id of a lease has room for the first 4,096 channels only.
 fn new_pool[T](
     config: PoolConfig,
     create: Fn() -> Result[T, PoolError],
@@ -1282,25 +1286,19 @@ fn new_pool[T](
     let Ok(guard) = try_new_mutex(0) else {
         return Err(ConnectionFailed());
     };
-    let Ok(shared) = try_new_rwlock(PoolLink {
-        requests: req_tx,
-        manager: 0,
-        acquire_timeout_ms: cfg.acquire_timeout_ms,
-    }) else {
-        return Err(ConnectionFailed());
-    };
+    // The manager does not own the link: the last `Pool` that goes away drops it,
+    // and with it the last sender. The manager then ends.
     match try_spawn_named("pool-manager", || -> Int {
-        let _open = shared;
         pool_manager_loop(request_id, req_rx, guard, cfg, create, health_check, destroy)
     }) {
-        Ok(manager) => match write_lock(shared) {
-            Ok(link) => {
-                unlock_guard(guard_set(link, PoolLink {
-                    requests: req_tx,
-                    manager: manager.handle,
-                    acquire_timeout_ms: cfg.acquire_timeout_ms,
-                }));
-                Ok(Pool { handle: shared.handle })
+        Ok(manager) => match try_new_rwlock(PoolLink {
+            requests: req_tx,
+            manager: manager,
+            acquire_timeout_ms: cfg.acquire_timeout_ms,
+        }) {
+            Ok(shared) => {
+                let id = aic_conc_detach_intrinsic(shared);
+                Ok(aic_conc_own_handle_intrinsic(Pool { handle: id }))
             },
             Err(_) => {
                 let _closed = close_sender(req_tx);
@@ -1584,6 +1582,7 @@ fn close_pool[T](pool: Pool[T]) -> () effects { concurrency } {
     let _ack = recv_timeout(reply.1, 50);
     let _closed_reply = close_receiver(reply.1);
     let _closed = close_sender(link.requests);
-    let manager: Task[Int] = Task { handle: link.manager };
-    let _joined = join_task(manager);
+    let _joined = join_task(link.manager);
+    let shared: RwLock[PoolLink[T]] = RwLock { handle: pool.handle };
+    let _no_link = close_rwlock(shared);
 }

@@ -7675,7 +7675,7 @@
     {
       "module": "std.pool",
       "kind": "struct",
-      "signature": "PoolLink[T] { requests: Sender[PoolRequest[T]], manager: Int, acquire_timeout_ms: Int }"
+      "signature": "PoolLink[T] { requests: Sender[PoolRequest[T]], manager: Task[Int], acquire_timeout_ms: Int }"
     },
     {
       "module": "std.pool",

@@ -1,9 +1,10 @@
-//! Channels and locks of `std.concurrent`, whose values share one object.
+//! The types of `std.concurrent` whose values share one object: channels, locks,
+//! tasks, atomics and thread-locals. The `Pool` of `std.pool` is one of them.
 //!
-//! A `Sender`, `Receiver`, `Mutex` or `RwLock` is only the handle of an object
-//! in the runtime, which counts the values that own it. Each copy adds one, and
-//! the last value to go closes the object. A handle with the alias bit is not
-//! counted, like that of every other resource type.
+//! A value of such a type is only the handle of an object in the runtime, which
+//! counts the values that own it. Each copy adds one, and the last value to go
+//! ends the object. A handle with the alias bit is not counted, like that of
+//! every other resource type.
 //!
 //! A `MutexGuard` holds the value of a lock until it goes away. The runtime then
 //! gives the value back to the lock and unlocks it. The right to do that is the
@@ -49,14 +50,26 @@ pub(super) fn counted_handle(ty: &LType) -> Option<CountedHandle> {
     };
     let name = short_base_name(&layout.repr);
     let is_handle = field.name == "handle" && field.ty == LType::Int && !layout.drop_flag;
-    if !is_handle || !COUNTED_TYPES.contains(&name) || !layout.repr.ends_with(']') {
+    let is_generic = !matches!(name, "AtomicBool" | "AtomicInt");
+    if !is_handle || !COUNTED_TYPES.contains(&name) || layout.repr.ends_with(']') != is_generic {
         return None;
     }
     let (retain_fn, end_fn) = match name {
         "Sender" => ("aic_rt_conc_sender_retain", "aic_rt_conc_sender_end"),
         "Receiver" => ("aic_rt_conc_receiver_retain", "aic_rt_conc_receiver_end"),
         "Mutex" => ("aic_rt_conc_mutex_retain", "aic_rt_conc_mutex_end"),
-        "RwLock" => ("aic_rt_conc_rwlock_retain", "aic_rt_conc_rwlock_end"),
+        // The handle of a pool is that of the lock around its link.
+        "RwLock" | "Pool" => ("aic_rt_conc_rwlock_retain", "aic_rt_conc_rwlock_end"),
+        "Task" => ("aic_rt_conc_task_retain", "aic_rt_conc_task_end"),
+        "AtomicInt" => (
+            "aic_rt_conc_atomic_int_retain",
+            "aic_rt_conc_atomic_int_end",
+        ),
+        "AtomicBool" => (
+            "aic_rt_conc_atomic_bool_retain",
+            "aic_rt_conc_atomic_bool_end",
+        ),
+        "ThreadLocal" => ("aic_rt_conc_tl_retain", "aic_rt_conc_tl_end"),
         _ => return None,
     };
     Some(CountedHandle { retain_fn, end_fn })

@@ -625,7 +625,10 @@ impl<'a> Generator<'a> {
                 .clone()
                 .unwrap_or_else(|| default_value(&value.ty))
         ));
-        if generator_memory::handle_leaf(&value.ty).is_some() {
+        // The handle of a second name has the alias bit.
+        let is_handle = generator_memory::handle_leaf(&value.ty).is_some()
+            || generator_shared_objects::counted_handle(&value.ty).is_some();
+        if is_handle {
             return Some(self.emit_handle_id(&handle, fctx));
         }
         Some(handle)

@@ -126,7 +126,7 @@ AICore uses option (c). The next section is the contract.
 
 The type decides the category. For a generic type it depends on the arguments: `Vec[Int]` is data, `Vec[FileHandle]` is unique.
 
-`Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are data since MEM-T16: a second owner shares the channel or lock, which counts its owners and closes with the last one. Sockets, listeners, TLS streams, processes and routers are resource handles since MEM-T16 and unique, like files. Tasks and scopes stay plain ids until the last part of MEM-T16, as in MEM-T3.
+`Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are data since MEM-T16: a second owner shares the channel or lock, which counts its owners and closes with the last one. The same is true for `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]`; a task without an owner runs to its end and drops its result. Sockets, listeners, TLS streams, processes and routers are resource handles since MEM-T16 and unique, like files. Only `Scope` stays a plain id, as in MEM-T3: `scoped` ends the scope.
 
 ### Rules
 

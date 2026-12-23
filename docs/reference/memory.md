@@ -45,9 +45,11 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **Channels and locks count their owners.** `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are shared values: copies are allowed, also in other threads, and every copy counts. The last `Sender` closes the channel for sending, the last `Receiver` also drops the values that are still in it, and the last `Mutex[T]` or `RwLock[T]` drops the value inside. A `MutexGuard[T]` has one owner and gives the lock back when it goes away. [Channels and Locks Close Themselves](../io-concurrency-runtime.md#channels-and-locks-close-themselves) has the details.
 
+**So do tasks, atomics, thread-locals and pools.** `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` are shared values too. A task whose last `Task[T]` goes away runs to its end, and then drops its result. The last `Pool[T]` closes the pool. [Tasks, Atomics and Thread-Locals End by Themselves](../io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves) has the details.
+
 **Cycles.** A channel or lock that holds a copy of itself is never closed: a `Mutex` in the struct that the same mutex protects, or a message in a channel that carries the receiver of this channel. This is a leak and not a memory error. `--check-leaks` reports it with its type. Break the cycle by hand with `close_lock`, `close_rwlock` or `close_receiver`, or by replacing the value in the lock. Other values cannot form a cycle. The usual message with its own reply channel is no cycle.
 
-**What you still close yourself.** Tasks and scopes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Join or cancel them. A `Map`, `Set`, `FileHandle`, `TcpStream` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
+**What you still end yourself.** An async operation of `std.fs`, `std.net` or `std.tls` (`AsyncFsTextOp`, `AsyncIntOp`, ...) is a plain id: wait for each one that you submit. Join a task when its work matters, because the program does not wait for tasks when `main` returns. No other type needs a close call. Calling one early is allowed; for a type with one owner it takes the handle over.
 
 **Second names.** A handle literal such as `TcpListener { handle: listener.handle }` makes a second name for a resource that something else owns. It never closes the resource, and it does not keep it open. Writing the field, `l.handle = id`, does the same as `l = TcpListener { handle: id }`: the old value goes, and `l` is a second name. Use one when a task works with a socket that stays with its owner:
 
@@ -553,7 +555,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - `aic run --check-leaks <input>` runs the program with a checking runtime. It tracks every heap block and reports:
   - **leaks**: blocks that are still live when the program ends
-  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. Plain ids that you close yourself (tasks, sockets, ...) are not
+  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. A task that nobody joined gets up to 5 seconds to end; one that still runs then is reported as `Task`, with everything that it uses. The async operations of `std.net` and `std.tls` are not in the report
   - **memory errors**: a block that is released twice, used after it was freed, or written after it was freed. A correct compiler and runtime cause none, so report one as a bug, unless your own C code caused it
 - Normal mode (`aic run` without `--check-leaks`) keeps tracking disabled.
 - On clean runs, exit behavior is unchanged. A program that stops with a panic or an explicit exit is not checked for leaks.
@@ -578,7 +580,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free` or `unknown_pointer`.
-- The runtime keeps the values of thread-locals until the process ends. They are released before the check and are not reported as leaks.
+- The values of thread-locals in the main thread are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
   - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.
   - `AIC_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:

@@ -6184,6 +6184,11 @@ static int aic_rt_report_open_handles(void) {
         {"RwLock", 0},
         {"IntRwLock", 0},
         {"Arc", 0},
+        {"Task", 0},
+        {"Scope", 0},
+        {"AtomicInt", 0},
+        {"AtomicBool", 0},
+        {"ThreadLocal", 0},
     };
     const size_t kinds = sizeof(open) / sizeof(open[0]);
     open[0].count = aic_rt_slot_open_count(&aic_rt_maps);
@@ -6215,6 +6220,11 @@ static int aic_rt_report_open_handles(void) {
     aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[11].count, &open[12].count);
     aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[13].count, &open[14].count);
     open[15].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
+    open[16].count = aic_rt_slot_open_count(&aic_rt_conc_tasks);
+    open[17].count = aic_rt_slot_open_count(&aic_rt_conc_scopes);
+    open[18].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_ints);
+    open[19].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_bools);
+    open[20].count = aic_rt_slot_open_count(&aic_rt_conc_tls);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

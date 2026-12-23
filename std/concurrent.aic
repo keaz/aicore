@@ -75,6 +75,9 @@ trait Sync[T];
 
 /// `Task` is a `struct` in `std.concurrent`.
 ///
+/// Copies share one task. When the last one goes away, the task runs to its end and
+/// drops its result.
+///
 /// ## Example
 /// ```aic
 /// // Use `Task` through `std.concurrent` APIs.
@@ -84,6 +87,9 @@ struct Task[T] {
 }
 
 /// `Scope` is a `struct` in `std.concurrent`.
+///
+/// A name for a scope of `try_scoped`, which waits for the tasks of the scope and
+/// then ends it.
 ///
 /// ## Example
 /// ```aic
@@ -162,6 +168,8 @@ struct Arc[T] {
 
 /// `AtomicInt` is a `struct` in `std.concurrent`.
 ///
+/// Copies share one number, which goes away with the last copy.
+///
 /// ## Example
 /// ```aic
 /// // Use `AtomicInt` through `std.concurrent` APIs.
@@ -172,6 +180,8 @@ struct AtomicInt {
 
 /// `AtomicBool` is a `struct` in `std.concurrent`.
 ///
+/// Copies share one value, which goes away with the last copy.
+///
 /// ## Example
 /// ```aic
 /// // Use `AtomicBool` through `std.concurrent` APIs.
@@ -181,6 +191,8 @@ struct AtomicBool {
 }
 
 /// `ThreadLocal` is a `struct` in `std.concurrent`.
+///
+/// Copies share one thread-local, which goes away with the last copy.
 ///
 /// ## Example
 /// ```aic
@@ -610,10 +622,13 @@ intrinsic fn aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, Co
 intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
 /// `aic_conc_detach_intrinsic` in `std.concurrent`.
 ///
-/// Takes a channel, mutex or reader-writer lock from its owner and returns its
-/// id. From now on the resource counts its owners and closes with the last one.
+/// Takes a channel, a mutex or a reader-writer lock, also that of a `Pool`, from its
+/// owner and returns its id. From now on the resource counts its owners and closes with the last one.
 /// It starts with one owner, for a channel with one sender and one receiver. The
 /// caller makes them from the id with `aic_conc_own_handle_intrinsic`.
+///
+/// For a `Task` it returns the id of the task. A task without a `Task` keeps its
+/// result until a join through the id, also when it ends before.
 ///
 /// ## Example
 /// ```aic
@@ -2206,7 +2221,8 @@ fn recv_bytes_timeout(
 
 /// `try_spawn` in `std.concurrent`.
 ///
-/// Starts a task that runs `f`. The task owns `f` and what it captured.
+/// Starts a task that runs `f`. The task owns `f` and what it captured. Without a
+/// join it runs to its end, unless the program ends before.
 ///
 /// ## Example
 /// ```aic
@@ -2259,6 +2275,8 @@ fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 
 /// `join_value` in `std.concurrent`.
 ///
+/// Waits for the end of the task and returns its result. One join gets it.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `join_value` with module-specific arguments.
@@ -2268,7 +2286,8 @@ fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Returns `NotFound` when the result is taken already, `Cancelled` for a cancelled
+/// task and `Panic` for one that failed.
 fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency } {
     aic_conc_join_value_intrinsic(task)
 }
@@ -2353,7 +2372,8 @@ fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency }
 
 /// `try_scoped` in `std.concurrent`.
 ///
-/// Runs `f` with a new scope, and waits for the tasks of the scope.
+/// Runs `f` with a new scope, and waits for the tasks of the scope, also for those
+/// whose `Task` is gone.
 ///
 /// ## Example
 /// ```aic
@@ -2469,6 +2489,8 @@ fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concur
 
 /// `scope_join_all` in `std.concurrent`.
 ///
+/// Waits for all tasks of the scope that nobody joined.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `scope_join_all` with module-specific arguments.
@@ -2478,7 +2500,7 @@ fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concur
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Returns the first error of a task that was cancelled or failed.
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency } {
     aic_conc_scope_join_all_intrinsic(scope)
 }
@@ -2958,7 +2980,7 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_arc_new_value_intrinsic(value) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(Arc { handle: handle })),
@@ -3081,10 +3103,10 @@ fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, Concurrency
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } {
     match aic_conc_atomic_int_intrinsic(initial) {
-        Ok(handle) => Ok(AtomicInt { handle: handle }),
+        Ok(handle) => Ok(aic_conc_own_handle_intrinsic(AtomicInt { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -3213,10 +3235,10 @@ fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concu
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } {
     match aic_conc_atomic_bool_intrinsic(initial) {
-        Ok(handle) => Ok(AtomicBool { handle: handle }),
+        Ok(handle) => Ok(aic_conc_own_handle_intrinsic(AtomicBool { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -3308,10 +3330,10 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_tl_new_intrinsic(init) {
-        Ok(handle) => Ok(ThreadLocal { handle: handle }),
+        Ok(handle) => Ok(aic_conc_own_handle_intrinsic(ThreadLocal { handle: handle })),
         Err(err) => Err(err),
     }
 }
@@ -3337,6 +3359,8 @@ fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency } {
 
 /// `tl_get` in `std.concurrent`.
 ///
+/// Returns the value of this thread, and makes it on the first use.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `tl_get` with module-specific arguments.
@@ -3346,11 +3370,12 @@ fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency } {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Ends the program with a message when the thread-local does not exist.
 fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency } {
     let fetched: Result[T, ConcurrencyError] = aic_conc_tl_get_intrinsic(tl.handle);
     match fetched {
         Ok(value) => value,
+        // Not reached: without a value the runtime ends the program with a message.
         Err(_) => tl_get(tl),
     }
 }
@@ -3449,7 +3474,7 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
@@ -3627,7 +3652,7 @@ fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concur
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when the runtime table for these objects is full.
+/// Returns `Io` when the system or a limit variable allows no more of them.
 fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {

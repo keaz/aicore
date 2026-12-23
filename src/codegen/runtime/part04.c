@@ -19,7 +19,7 @@ int64_t aic_rt_conc_rwlock_close(int64_t handle) {
 }
 
 void aic_rt_conc_rwlock_retain(int64_t handle) {
-    aic_rt_conc_lock_retain(&aic_rt_conc_rwlocks, handle);
+    aic_rt_owner_added(&aic_rt_conc_rwlocks, handle);
 }
 
 int64_t aic_rt_conc_rwlock_end(int64_t handle) {
@@ -45,7 +45,7 @@ void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
         close_fn == aic_rt_conc_rwlock_close ? &aic_rt_conc_rwlocks : &aic_rt_conc_mutexes;
     AicConcLockSlot* slot = aic_rt_conc_lock_enter(table, handle, &status);
     if (slot != NULL) {
-        atomic_store(&slot->owners, 1);
+        atomic_store(&slot->owned_slot.owners, 1);
         slot->counted = 1;
         aic_rt_conc_lock_leave(table, slot);
     }
@@ -334,11 +334,12 @@ int64_t aic_rt_conc_atomic_int_new(int64_t initial, int64_t* out_handle) {
     }
     AicConcAtomicIntSlot* slot = (AicConcAtomicIntSlot*)aic_rt_slot_take(
         &aic_rt_conc_atomic_ints,
-        AIC_RT_CONC_ATOMIC_INT_CAP
+        AIC_RT_SLOT_MAX
     );
     if (slot == NULL) {
         return 7;
     }
+    atomic_store(&slot->owned_slot.owners, 1);
     atomic_store_explicit(&slot->value, initial, memory_order_seq_cst);
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
@@ -422,9 +423,16 @@ int64_t aic_rt_conc_atomic_int_cas(int64_t handle, int64_t expected, int64_t des
     return 0;
 }
 
-int64_t aic_rt_conc_atomic_int_close(int64_t handle) {
-    AIC_RT_USE_ATOMIC_INT(slot, handle);
-    return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
+void aic_rt_conc_atomic_int_retain(int64_t handle) {
+    aic_rt_owner_added(&aic_rt_conc_atomic_ints, handle);
+}
+
+int64_t aic_rt_conc_atomic_int_end(int64_t handle) {
+    if (aic_rt_owner_is_last(&aic_rt_conc_atomic_ints, handle)) {
+        AIC_RT_USE_ATOMIC_INT(slot, handle);
+        return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
+    }
+    return 0;
 }
 
 int64_t aic_rt_conc_atomic_bool_new(int64_t initial, int64_t* out_handle) {
@@ -434,11 +442,12 @@ int64_t aic_rt_conc_atomic_bool_new(int64_t initial, int64_t* out_handle) {
     int normalized = initial != 0 ? 1 : 0;
     AicConcAtomicBoolSlot* slot = (AicConcAtomicBoolSlot*)aic_rt_slot_take(
         &aic_rt_conc_atomic_bools,
-        AIC_RT_CONC_ATOMIC_BOOL_CAP
+        AIC_RT_SLOT_MAX
     );
     if (slot == NULL) {
         return 7;
     }
+    atomic_store(&slot->owned_slot.owners, 1);
     atomic_store_explicit(&slot->value, normalized, memory_order_seq_cst);
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
@@ -489,9 +498,16 @@ int64_t aic_rt_conc_atomic_bool_swap(int64_t handle, int64_t desired, int64_t* o
     return 0;
 }
 
-int64_t aic_rt_conc_atomic_bool_close(int64_t handle) {
-    AIC_RT_USE_ATOMIC_BOOL(slot, handle);
-    return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
+void aic_rt_conc_atomic_bool_retain(int64_t handle) {
+    aic_rt_owner_added(&aic_rt_conc_atomic_bools, handle);
+}
+
+int64_t aic_rt_conc_atomic_bool_end(int64_t handle) {
+    if (aic_rt_owner_is_last(&aic_rt_conc_atomic_bools, handle)) {
+        AIC_RT_USE_ATOMIC_BOOL(slot, handle);
+        return slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
+    }
+    return 0;
 }
 
 /* `entry_env` is a box with the initializer; the slot owns it. */
@@ -505,17 +521,12 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
     }
 
     AicConcThreadLocalSlot* slot =
-        (AicConcThreadLocalSlot*)aic_rt_slot_take(&aic_rt_conc_tls, AIC_RT_CONC_TL_CAP);
+        (AicConcThreadLocalSlot*)aic_rt_slot_take(&aic_rt_conc_tls, AIC_RT_SLOT_MAX);
     if (slot == NULL) {
         aic_rt_box_release((void*)(intptr_t)entry_env);
         return 7;
     }
-    int key_rc = pthread_key_create(&slot->key, aic_rt_conc_tl_value_destroy);
-    if (key_rc != 0) {
-        aic_rt_slot_put(&aic_rt_conc_tls, slot);
-        aic_rt_box_release((void*)(intptr_t)entry_env);
-        return aic_rt_conc_map_errno(key_rc);
-    }
+    atomic_store(&slot->owned_slot.owners, 1);
     slot->value_size = value_size;
     slot->init_fn = (AicConcEntryFn)(intptr_t)entry_fn;
     slot->init_env = (void*)(intptr_t)entry_env;
@@ -527,72 +538,88 @@ int64_t aic_rt_conc_tl_new(int64_t entry_fn, int64_t entry_env, int64_t value_si
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
+/* How long the leak report waits for the end of tasks that nobody joined. They end
+ * with the program, but what they still use is not a leak. */
+#define AIC_RT_LEAK_TASK_WAIT_MS 5000
+
 /* Releases what the runtime keeps for the whole run of the program, before the
- * leak report: the values of thread-locals have no owner that could close
- * them. */
+ * leak report. */
 static void aic_rt_release_process_values(void) {
 #ifndef _WIN32
     aic_rt_proc_forget_left();
 #endif
     free(aic_rt_mock_stdin_data);
     aic_rt_mock_stdin_data = NULL;
-    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_tls); ++i) {
-        AicConcThreadLocalSlot* slot =
-            aic_rt_conc_get_tl(aic_rt_slot_handle_at(&aic_rt_conc_tls, i));
-        if (slot == NULL || !aic_rt_slot_end(slot)) {
-            continue;
-        }
-        aic_rt_conc_tl_value_destroy(pthread_getspecific(slot->key));
-        (void)pthread_setspecific(slot->key, NULL);
-        aic_rt_box_release(slot->init_env);
-        slot->init_env = NULL;
+    aic_rt_conc_thread_values_end();
+    for (int64_t waited = 0;
+         atomic_load(&aic_rt_conc_thread_count) > 0 && waited < AIC_RT_LEAK_TASK_WAIT_MS;
+         ++waited) {
+        aic_rt_time_sleep_ms(1);
     }
 }
 #endif
 
-int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
-    if (out_value_raw != NULL) {
-        *out_value_raw = 0;
-    }
-
-    AicConcThreadLocalSlot* slot = aic_rt_conc_get_tl(handle);
+/* A thread-local without a value in this thread: runs the initializer. */
+static int64_t aic_rt_conc_tl_init(int64_t handle) {
+    AIC_RT_USE_TL(slot, handle);
     if (slot == NULL) {
         return 1;
     }
-
-    AicConcThreadLocalValue* value =
-        (AicConcThreadLocalValue*)pthread_getspecific(slot->key);
-    if (value == NULL) {
-        int64_t init_rc = aic_rt_conc_tl_init_current(slot);
-        if (init_rc != 0) {
-            return init_rc;
-        }
-        value = (AicConcThreadLocalValue*)pthread_getspecific(slot->key);
-        if (value == NULL) {
-            return 7;
-        }
-    }
-    if (slot->value_size > 0 && value->block == NULL) {
+    void* block = (void*)(intptr_t)slot->init_fn(slot->init_env);
+    if (slot->value_size > 0 && block == NULL) {
         return 7;
     }
-    if (out_value_raw != NULL) {
-        if (slot->value_size > 0) {
-            *out_value_raw = (int64_t)(intptr_t)value->block;
-        } else {
-            *out_value_raw = 0;
+    return aic_rt_conc_tl_put(handle, block);
+}
+
+/* The value stays with the runtime. The caller makes a copy of it. `tl_get` returns
+ * a value and no error, so there is nothing to go on with when there is none. */
+int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
+    AicConcThreadLocalValue* value = NULL;
+    if (aic_rt_slot_get(&aic_rt_conc_tls, handle) != NULL) {
+        value = aic_rt_conc_tl_find(handle);
+        if (value == NULL && aic_rt_conc_tl_init(handle) == 0) {
+            value = aic_rt_conc_tl_find(handle);
         }
     }
+    if (value == NULL) {
+        static const char message[] = "tl_get: the thread-local does not exist";
+        int64_t len = (int64_t)sizeof(message) - 1;
+        aic_rt_panic(message, len, len, 0, 0);
+    }
+    *out_value_raw = (int64_t)(intptr_t)value->block;
     return 0;
 }
 
 /* Takes ownership of the box `block`. */
 int64_t aic_rt_conc_tl_set(int64_t handle, void* block, int64_t value_size) {
-    AicConcThreadLocalSlot* slot = aic_rt_conc_get_tl(handle);
-    if (slot == NULL) {
+    AIC_RT_USE_TL(slot, handle);
+    if (slot == NULL || value_size != slot->value_size) {
         aic_rt_box_release(block);
-        return 1;
+        return slot == NULL ? 1 : 4;
     }
-    return aic_rt_conc_tl_set_current(slot, block, value_size);
+    return aic_rt_conc_tl_put(handle, block);
+}
+
+void aic_rt_conc_tl_retain(int64_t handle) {
+    aic_rt_owner_added(&aic_rt_conc_tls, handle);
+}
+
+/* The last owner releases the value of its own thread. The other threads do that
+ * themselves, see AicConcThreadLocals. */
+int64_t aic_rt_conc_tl_end(int64_t handle) {
+    if (!aic_rt_owner_is_last(&aic_rt_conc_tls, handle)) {
+        return 0;
+    }
+    AIC_RT_USE_TL(slot, handle);
+    AicConcThreadLocalValue* value = aic_rt_conc_tl_find(handle);
+    void* block = value == NULL ? NULL : value->block;
+    if (value != NULL) {
+        *value = (AicConcThreadLocalValue){0, NULL};
+    }
+    int status = slot != NULL && aic_rt_slot_end(slot) ? 0 : 1;
+    aic_rt_box_release(block);
+    return status;
 }
 #endif
 

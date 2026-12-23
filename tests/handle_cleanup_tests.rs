@@ -1283,6 +1283,412 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     );
 }
 
+/// Tasks and scopes. `Work` owns a sender, so `gone` waits until the result of a
+/// task is released.
+const TASK_PRELUDE: &str = r#"
+struct Work { r: Res, over: Sender[Int] }
+fn gone(rx: Receiver[Int]) -> String effects { concurrency } capabilities { concurrency } {
+    match recv(rx) { Ok(n) => f"got {n}", Err(e) => match e { Closed => "over", _ => "error" } }
+}
+fn code(e: ConcurrencyError) -> String {
+    match e { NotFound => "not found", Timeout => "timeout", Cancelled => "cancelled", InvalidInput => "invalid", Panic => "panic", _ => "other" }
+}
+fn start(name: String, go: Receiver[Int], over: Sender[Int]) -> Task[Work] effects { io, concurrency } capabilities { io, concurrency } {
+    spawn(|| -> Work { let _n = recv(go); println_str(f"run {name}"); Work { r: open(name), over: over } })
+}
+fn signal() -> (Sender[Int], Receiver[Int]) effects { concurrency } capabilities { concurrency } { channel() }
+"#;
+
+fn assert_task_output(source: &str, expected: &str) {
+    let dir = tempdir().expect("tempdir");
+    let imports = "import std.fs;\nimport std.pool;\nimport std.time;";
+    let source = format!("{imports}{PRELUDE}{TASK_PRELUDE}{source}");
+    assert_program(dir.path(), &source, expected);
+}
+
+#[test]
+fn a_task_without_an_owner_runs_to_its_end_and_releases_its_result() {
+    assert_task_output(
+        r#"
+fn before_its_end() -> () effects { io, concurrency } capabilities { io, concurrency } {
+    let (go, wait) = signal();
+    let (over, ends) = signal();
+    { let task = start("a", wait, over); println_str("dropped a"); };
+    let _sent = send(go, 1);
+    println_str(gone(ends));
+}
+fn unused() -> () effects { io, concurrency } capabilities { io, concurrency } {
+    let (go, wait) = signal();
+    let (over, ends) = signal();
+    start("b", wait, over);
+    let _sent = send(go, 1);
+    println_str(gone(ends));
+}
+fn after_its_end() -> () effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let (go, wait) = signal();
+    let (over, ends) = signal();
+    let task = start("c", wait, over);
+    let second = task;
+    let _sent = send(go, 1);
+    sleep_ms(100);
+    println_str(f"still there {second.handle > 0}");
+}
+fn cancelled() -> () effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let (over, ends) = signal();
+    let (begun, begins) = signal();
+    {
+        let task = spawn(|| -> Work { let _sent = send(begun, 1); sleep_ms(50); Work { r: open("d"), over: over } });
+        let _n = recv(begins);
+        match cancel_value_task(task) { Ok(_) => println_str("cancel"), Err(e) => println_str(code(e)) };
+    };
+    println_str(gone(ends));
+}
+// A handle in a struct literal is a second name of the task and no owner.
+fn joined() -> () effects { io, concurrency } capabilities { io, concurrency } {
+    let (go, wait) = signal();
+    let (over, ends) = signal();
+    let task = start("e", wait, over);
+    let _sent = send(go, 1);
+    let name: Task[Work] = Task { handle: task.handle };
+    match join_value(name) { Ok(w) => println_str(f"joined {w.r.name}"), Err(e) => println_str(code(e)) };
+    match join_value(task) { Ok(_) => println_str("again"), Err(e) => println_str(code(e)) };
+    match cancel_value_task(task) { Ok(_) => println_str("cancel"), Err(e) => println_str(code(e)) };
+    println_str(gone(ends));
+}
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    before_its_end();
+    unused();
+    after_its_end();
+    cancelled();
+    joined();
+    0
+}
+"#,
+        "dropped a; run a; close a; over; run b; close b; over; run c; still there true; close c; \
+         cancel; close d; over; run e; joined e; close e; not found; not found; over",
+    );
+}
+
+#[test]
+fn a_scope_waits_for_tasks_without_an_owner() {
+    assert_task_output(
+        r#"
+fn first() -> Receiver[Int] effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let (over, ends) = signal();
+    let n = scoped(|scope: Scope| -> Int {
+        scope_spawn(scope, || -> Work { sleep_ms(50); println_str("run a"); Work { r: open("a"), over: over } });
+        println_str("body ends");
+        5
+    });
+    println_str(f"scope {n}");
+    ends
+}
+fn report(result: Result[Bool, ConcurrencyError]) -> () effects { io } capabilities { io } {
+    match result { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) }
+}
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    println_str(gone(first()));
+    // The scope still learns that one of its tasks was cancelled.
+    scoped(|scope: Scope| -> Int {
+        { let slow = scope_spawn(scope, || -> Int { sleep_ms(20); 1 }); cancel_value_task(slow); };
+        report(scope_join_all(scope));
+        report(scope_join_all(scope));
+        match try_scope_spawn(scope, || -> Int { 1 }) { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) };
+        0
+    });
+    match spawn_group([3, 4], 1) { Ok(v) => println_str(f"{v[0]} {v[1]}"), Err(e) => println_str(code(e)) };
+    match spawn_group([1, -1, 2], 1) { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) };
+    0
+}
+"#,
+        "body ends; run a; close a; scope 5; over; cancelled; ok; cancelled; 6 8; panic",
+    );
+}
+
+#[test]
+fn atomics_and_thread_locals_close_with_their_last_owner() {
+    assert_task_output(
+        r#"
+fn local() -> ThreadLocal[Res] effects { io, concurrency } capabilities { io, concurrency } {
+    let here = thread_local(|| -> Res { open("local") });
+    let task = spawn(|| -> Int { println_str(f"task {tl_get(here).name}"); 1 });
+    let _joined = join_value(task);
+    println_str("joined");
+    here
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    {
+        let here = local();
+        println_str(f"main {tl_get(here).name}");
+        tl_set(here, open("second"));
+        println_str(tl_get(here).name);
+    };
+    println_str("gone");
+    let sum = atomic_int(0);
+    let on = atomic_bool(true);
+    let mut tasks: Vec[Task[Int]] = [];
+    for i in 0..8 {
+        tasks = vec.push(tasks, spawn(|| -> Int {
+            for k in 0..500 { atomic_add(sum, 1); };
+            if atomic_swap_bool(on, false) { 1 } else { 0 }
+        }));
+    };
+    let mut swapped = 0;
+    for task in tasks { swapped = swapped + match join_value(task) { Ok(n) => n, Err(_) => 100 }; };
+    println_str(f"{atomic_load(sum)} {swapped}");
+    0
+}
+"#,
+        "task local; close local; joined; main local; close local; second; close second; gone; 4000 1",
+    );
+}
+
+#[test]
+fn tl_get_without_a_thread_local_ends_the_program() {
+    // It has no error to return, and it called itself for ever.
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    let source = r#"
+import std.concurrent;
+import std.io;
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let gone: ThreadLocal[String] = ThreadLocal { handle: 999 };
+    println_str(tl_get(gone));
+    0
+}
+"#;
+    std::fs::write(&file, source).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("run aic");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
+    assert!(
+        stderr.contains("tl_get: the thread-local does not exist"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn there_is_no_fixed_number_of_tasks_scopes_atomics_and_locks() {
+    assert_task_output(
+        r#"
+fn after_each_other(count: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut good = 0;
+    let first = { let a = atomic_int(0); a.handle % 65536 };
+    let mut slot = 0;
+    for i in 0..count {
+        spawn(|| -> String { f"nobody reads {i}" });
+        let a = atomic_int(i);
+        let b = atomic_bool(true);
+        let t = thread_local(|| -> Int { i });
+        let rw = new_rwlock(i);
+        let inside = scoped(|scope: Scope| -> Int { let _task = scope_spawn(scope, || -> Int { i }); i });
+        let read = match read_lock(rw) { Ok(n) => n, Err(_) => -1 };
+        slot = a.handle % 65536;
+        if atomic_load(a) == i && atomic_load_bool(b) && tl_get(t) == i && inside == i && read == i { good = good + 1; };
+    };
+    // Each atomic uses the place of the one before.
+    if slot == first { good } else { 0 }
+}
+fn waits(stop: AtomicInt, n: Int) -> Task[Int] effects { concurrency, time } capabilities { concurrency, time } {
+    spawn(|| -> Int { while atomic_load(stop) == 0 { sleep_ms(5); }; n })
+}
+fn at_the_same_time(count: Int) -> Int effects { concurrency, time } capabilities { concurrency, time } {
+    let stop = atomic_int(0);
+    let mut tasks: Vec[Task[Int]] = [];
+    let mut numbers: Vec[AtomicInt] = [];
+    let mut flags: Vec[AtomicBool] = [];
+    let mut locals: Vec[ThreadLocal[Int]] = [];
+    for i in 0..count {
+        tasks = vec.push(tasks, waits(stop, i));
+        numbers = vec.push(numbers, atomic_int(i));
+        flags = vec.push(flags, atomic_bool(true));
+        locals = vec.push(locals, thread_local(|| -> Int { i }));
+    };
+    let mut good = 0;
+    for i in 0..count {
+        if atomic_load(numbers[i]) == i && atomic_load_bool(flags[i]) && tl_get(locals[i]) == i { good = good + 1; };
+    };
+    atomic_store(stop, 1);
+    for i in 0..count {
+        match join_value(tasks[i]) { Ok(n) => if n == i { good = good + 1; } else { () }, Err(_) => () };
+    };
+    good
+}
+fn scopes(depth: Int) -> Int effects { concurrency } capabilities { concurrency } {
+    if depth == 0 { 0 } else { scoped(|scope: Scope| -> Int { 1 + scopes(depth - 1) }) }
+}
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    print_int(after_each_other(10500));
+    print_int(at_the_same_time(1000));
+    print_int(scopes(1000));
+    0
+}
+"#,
+        "10500; 2000; 1000",
+    );
+}
+
+#[test]
+fn an_operation_of_std_fs_keeps_its_result_until_the_wait() {
+    // The operation is only the id of its task.
+    assert_task_output(
+        r#"
+fn submitted(path: String) -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+    match async_read_text_submit(path) { Ok(op) => op.handle, Err(_) => 0 }
+}
+fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, concurrency, time } {
+    let mut good = 0;
+    for i in 0..300 {
+        let id = submitted("/dev/null");
+        if i % 30 == 0 { sleep_ms(5); };
+        match async_wait_text(AsyncFsTextOp { handle: id }, 10000) { Ok(text) => if text == "" { good = good + 1; } else { () }, Err(_) => () };
+    };
+    print_int(good);
+    0
+}
+"#,
+        "300",
+    );
+}
+
+#[test]
+fn a_pool_closes_with_its_last_owner() {
+    assert_task_output(
+        r#"
+fn numbers(made: AtomicInt, ended: AtomicInt) -> Result[Pool[Int], PoolError] effects { concurrency } capabilities { concurrency } {
+    let config = PoolConfig {
+        min_size: 2, max_size: 4, acquire_timeout_ms: 10000,
+        idle_timeout_ms: 0, max_lifetime_ms: 0, health_check_ms: 0,
+    };
+    new_pool(config, || -> Result[Int, PoolError] { Ok(atomic_add(made, 1)) }, |n: Int| -> Bool { true }, |n: Int| -> () { atomic_add(ended, 1); })
+}
+fn uses(made: AtomicInt, ended: AtomicInt) -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(pool) = numbers(made, ended) else { return 0; };
+    let second = pool;
+    match acquire(second) { Ok(conn) => { release(conn); 1 }, Err(_) => 0 }
+}
+fn lease(made: AtomicInt, ended: AtomicInt) -> Result[PooledConn[Int], PoolError] effects { concurrency } capabilities { concurrency } {
+    acquire(numbers(made, ended)?)
+}
+fn reaches(ended: AtomicInt, count: Int) -> String effects { concurrency, time } capabilities { concurrency, time } {
+    let mut tries = 0;
+    while atomic_load(ended) < count && tries < 10000 { sleep_ms(1); tries = tries + 1; };
+    f"ended {atomic_load(ended)}"
+}
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let made = atomic_int(0);
+    let ended = atomic_int(0);
+    println_str(f"used {uses(made, ended)}");
+    println_str(reaches(ended, 2));
+    let open = lease(made, ended);
+    println_str(reaches(ended, 4));
+    match open { Ok(conn) => release(conn), Err(_) => println_str("no lease") };
+    let mut good = 0;
+    for i in 0..200 { good = good + uses(made, ended); };
+    println_str(f"used {good}");
+    println_str(reaches(ended, 404));
+
+    let Ok(pool) = numbers(made, ended) else { return 1; };
+    close_pool(pool);
+    println_str(f"ended {atomic_load(ended)}");
+    close_pool(pool);
+    println_str(match acquire(pool) { Ok(_) => "open", Err(e) => match e { Closed => "closed", _ => "error" } });
+    println_str(f"total {pool_stats(pool).total}");
+    0
+}
+"#,
+        "used 1; ended 2; ended 4; used 200; ended 404; ended 406; closed; total 0",
+    );
+}
+
+/// The objects in the leak report of the program.
+fn reported_handles(dir: &Path, source: &str) -> serde_json::Value {
+    let file = dir.join("main.aic");
+    std::fs::write(&file, format!("{NET_PRELUDE}{source}")).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .current_dir(dir)
+        .arg("run")
+        .arg(&file)
+        .arg("--check-leaks")
+        .output()
+        .expect("run aic");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report = stderr
+        .lines()
+        .find(|line| line.contains("open_handle_detected"))
+        .unwrap_or_else(|| panic!("no report in {output:?}"));
+    let report: serde_json::Value = serde_json::from_str(report).expect("report json");
+    report["handles"].clone()
+}
+
+#[test]
+fn the_leak_report_names_every_kind_of_object() {
+    // The program ends while a task still has one of each.
+    let source = r#"
+fn holds_all(begun: Sender[Int], input: Receiver[Int]) -> Int effects { net, proc, env, concurrency } capabilities { net, proc, env, concurrency } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let socket = udp();
+    let process = child("exit 0");
+    let paths = routes();
+    let lock = new_mutex(1);
+    let table = new_rwlock(1);
+    let shared = arc_new(1);
+    let number = atomic_int(1);
+    let flag = atomic_bool(true);
+    let local = thread_local(|| -> Int { 1 });
+    scoped(|scope: Scope| -> Int { let _sent = send(begun, 1); let _n = recv(input); 1 })
+}
+fn main() -> Int effects { net, proc, env, concurrency } capabilities { net, proc, env, concurrency } {
+    let (begun, begins): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let (go, input): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let task = try_spawn(|| -> Int { let own = go; holds_all(begun, input) });
+    let _n = recv(begins);
+    0
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    assert_eq!(
+        reported_handles(dir.path(), source),
+        serde_json::json!({
+            "Arc": 1, "AtomicBool": 1, "AtomicInt": 1, "Channel": 2, "Mutex": 1, "ProcHandle": 1,
+            "Router": 1, "RwLock": 1, "Scope": 1, "Task": 1, "TcpListener": 1, "TcpStream": 2,
+            "ThreadLocal": 1, "UdpSocket": 1,
+        })
+    );
+}
+
+#[test]
+fn the_leak_report_names_a_tls_stream() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    let (begun, begins): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let (go, input): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let task = try_spawn(|| -> Int {
+        let own = go;
+        let both = pair(listener());
+        let _sent = send(begun, 1);
+        let _n = recv(input);
+        let client = both.0;
+        client.handle
+    });
+    let _n = recv(begins);
+    0
+}
+"#;
+    assert_eq!(
+        reported_handles(dir.path(), &format!("{TLS_PRELUDE}{source}")),
+        serde_json::json!({"Channel": 2, "Task": 1, "TlsStream": 2})
+    );
+}
+
 #[test]
 fn a_last_use_hands_the_value_over_without_a_visible_change() {
     assert_output(

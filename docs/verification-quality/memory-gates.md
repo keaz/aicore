@@ -71,7 +71,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 - For a report, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
 - On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.
-- `make test-tsan` ignores threads that nobody joined (`report_thread_leaks=0`): a task that is cancelled and then forgotten is not a race.
 
 ## Cost
 

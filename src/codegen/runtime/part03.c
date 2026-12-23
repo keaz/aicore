@@ -3708,21 +3708,52 @@ int64_t aic_rt_proc_pipe_chain(
 #if defined(_WIN32) && !defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
 #error "AIC runtime Windows support requires AIC_RT_WINDOWS_SHARED_RUNTIME before part03 concurrency runtime"
 #else
-#define AIC_RT_CONC_TASK_CAP 128
-#define AIC_RT_CONC_SCOPE_CAP 128
-#define AIC_RT_CONC_ATOMIC_INT_CAP 4096
-#define AIC_RT_CONC_ATOMIC_BOOL_CAP 4096
-#define AIC_RT_CONC_TL_CAP 4096
+/* How many operations of `async_read_text_submit` and its family run at the same
+ * time, unless AIC_RT_LIMIT_FS_ASYNC_OPS says something else. Each one has a
+ * thread. */
+#define AIC_RT_FS_ASYNC_OPS 128
 
 typedef int64_t (*AicConcEntryFn)(void*);
 
+/* The start of the slot of an object that any number of values own. Generated code
+ * adds one to `owners` for each copy, and ends the object with the last one. */
 typedef struct {
     AicSlotHeader header;
-    int finished;
-    int cancelled;
+    _Atomic int64_t owners;
+} AicOwnedSlot;
+
+typedef struct AicConcScopeSlot AicConcScopeSlot;
+
+/*
+ * Tasks.
+ *
+ * Every `Task` value is an owner. A task without owners runs to its end, and then
+ * nobody can ask for its result, so its thread releases it. Some code of std keeps
+ * only the id of a task (`owned` is 0): then a join ends the task.
+ *
+ * Whoever sets `taken` releases the result and joins or detaches the thread: the
+ * first thread that waits for the task and sees it finished, the last owner of a
+ * task whose thread has ended, or that thread itself when nobody else is left.
+ * After that the task is `over`. The slot is free again when no owner is left, and
+ * the last thread has left the slot. The thread of the task has entered it too.
+ */
+typedef struct AicConcTaskSlot {
+    AicOwnedSlot owned_slot;
+    int owned;
+    int detached; /* std keeps the id, so the result waits for a join */
+    int dropped;
+    int finished; /* there is a result */
+    int exited;   /* the thread does not run code of the program any more */
+    int taken;
+    int over; /* the result and the thread are gone */
+    int64_t waiting; /* threads that wait for the end of the task */
+    atomic_int cancelled;
     int panic;
     int mode;
-    int64_t scope_id;
+    int is_fs_operation;
+    AicConcScopeSlot* scope;
+    struct AicConcTaskSlot* previous_in_scope;
+    struct AicConcTaskSlot* next_in_scope;
     int64_t input_value;
     int64_t delay_ms;
     int64_t result;
@@ -3733,6 +3764,19 @@ typedef struct {
     pthread_mutex_t mutex;
     pthread_cond_t cond;
 } AicConcTaskSlot;
+
+/* A scope has a list of its tasks that are not over, and each of them has entered
+ * the slot of the scope. The mutex is made once and stays with the slot. */
+struct AicConcScopeSlot {
+    AicSlotHeader header;
+    int ready;
+    int closed;
+    atomic_int cancelled;
+    int64_t error; /* of a task without owners, for the next join of the scope */
+    AicConcTaskSlot* first;
+    AicConcTaskSlot* last;
+    pthread_mutex_t mutex;
+};
 
 /*
  * Channels and locks.
@@ -3769,22 +3813,15 @@ typedef struct {
 /* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
  * it does not hold the lock, and only a writer sets `locked`. */
 typedef struct {
-    AicSlotHeader header;
+    AicOwnedSlot owned_slot;
     int ready;
     int closed;
     int counted;
     int locked;
-    _Atomic int64_t owners;
     int64_t value;
     pthread_mutex_t mutex;
     pthread_cond_t unlocked;
 } AicConcLockSlot;
-
-typedef struct {
-    int active;
-    int cancelled;
-    int64_t parent;
-} AicConcScopeSlot;
 
 /* A value of a program that a table owns. It lies in `bytes`, so that storing it
  * allocates nothing, or in `box` when it is too large for that. `ops` is NULL
@@ -3812,56 +3849,70 @@ typedef struct {
 } AicConcArcSlot;
 
 typedef struct {
-    AicSlotHeader header;
+    AicOwnedSlot owned_slot;
     _Atomic int64_t value;
 } AicConcAtomicIntSlot;
 
 typedef struct {
-    AicSlotHeader header;
+    AicOwnedSlot owned_slot;
     atomic_int value;
 } AicConcAtomicBoolSlot;
 
 typedef struct {
-    AicSlotHeader header;
+    AicOwnedSlot owned_slot;
     int64_t value_size;
     AicConcEntryFn init_fn;
     void* init_env;
-    pthread_key_t key;
 } AicConcThreadLocalSlot;
 
-/* `block` is a box that owns the value, NULL for `()`. */
+/* The value of one thread-local in one thread. `handle` is 0 without a value.
+ * `block` is a box that owns the value, NULL for `()`. */
 typedef struct {
+    int64_t handle;
     void* block;
 } AicConcThreadLocalValue;
 
-/* The threads that use a task, a channel, a lock or an atomic enter its slot. The
- * slot of a payload or an `Arc` is locked for each use. Thread-locals keep their
- * slot until the program ends. */
+/* The values of one thread, at the index of the slot of their thread-local. When a
+ * thread-local ends, only the threads themselves can release their values, because
+ * most counts belong to one thread. A thread does that when a new thread-local
+ * needs the place, and at its end. */
+typedef struct {
+    int64_t len;
+    AicConcThreadLocalValue* values;
+} AicConcThreadLocals;
+
+/* The threads that use a task, a scope, a channel, a lock or an atomic enter its
+ * slot. The slot of a payload or an `Arc` is locked for each use. */
 static AicSlotTable aic_rt_conc_tasks = AIC_RT_ID_TABLE_INIT(AicConcTaskSlot);
 static AicSlotTable aic_rt_conc_channels = AIC_RT_ID_TABLE_INIT(AicConcChannelSlot);
 static AicSlotTable aic_rt_conc_mutexes = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot);
 static AicSlotTable aic_rt_conc_rwlocks = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot);
-static AicConcScopeSlot aic_rt_conc_scopes[AIC_RT_CONC_SCOPE_CAP];
+static AicSlotTable aic_rt_conc_scopes = AIC_RT_ID_TABLE_INIT(AicConcScopeSlot);
 static AicSlotTable aic_rt_conc_payloads = AIC_RT_ID_TABLE_INIT(AicConcPayloadSlot);
 static AicSlotTable aic_rt_conc_arcs = AIC_RT_ID_TABLE_INIT(AicConcArcSlot);
 static AicSlotTable aic_rt_conc_atomic_ints = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicIntSlot);
 static AicSlotTable aic_rt_conc_atomic_bools = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicBoolSlot);
 static AicSlotTable aic_rt_conc_tls = AIC_RT_SLOT_TABLE_INIT(AicConcThreadLocalSlot);
-static pthread_mutex_t aic_rt_conc_scope_mutex = PTHREAD_MUTEX_INITIALIZER;
-static int64_t aic_rt_conc_task_limit = AIC_RT_CONC_TASK_CAP;
+static pthread_key_t aic_rt_conc_tl_key; /* the AicConcThreadLocals of a thread */
+static int aic_rt_conc_tl_key_error = 0;
+static pthread_once_t aic_rt_conc_tl_once = PTHREAD_ONCE_INIT;
+static int64_t aic_rt_conc_task_limit = AIC_RT_SLOT_MAX;
+static _Atomic int64_t aic_rt_conc_task_count = 0; /* tasks that are not over */
+static _Atomic int64_t aic_rt_conc_thread_count = 0;
+static _Atomic int64_t aic_rt_fs_async_count = 0;
 static int64_t aic_rt_conc_channel_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_conc_mutex_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_conc_arc_limit = AIC_RT_SLOT_MAX;
-static int64_t aic_rt_fs_async_op_limit = AIC_RT_CONC_TASK_CAP;
+static int64_t aic_rt_fs_async_op_limit = AIC_RT_FS_ASYNC_OPS;
 static atomic_int aic_rt_fs_async_shutdown_requested = 0;
 static pthread_once_t aic_rt_conc_limits_once = PTHREAD_ONCE_INIT;
 
 static void aic_rt_conc_limits_init(void) {
     aic_rt_conc_task_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_CONC_TASKS",
-        AIC_RT_CONC_TASK_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_CONC_TASK_CAP
+        AIC_RT_SLOT_MAX
     );
     aic_rt_conc_channel_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_CONC_CHANNELS",
@@ -3883,7 +3934,7 @@ static void aic_rt_conc_limits_init(void) {
     );
     aic_rt_fs_async_op_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_FS_ASYNC_OPS",
-        aic_rt_conc_task_limit,
+        aic_rt_conc_task_limit < AIC_RT_FS_ASYNC_OPS ? aic_rt_conc_task_limit : AIC_RT_FS_ASYNC_OPS,
         1,
         aic_rt_conc_task_limit
     );
@@ -3893,7 +3944,24 @@ static void aic_rt_conc_limits_ensure(void) {
     (void)pthread_once(&aic_rt_conc_limits_once, aic_rt_conc_limits_init);
 }
 
-/* The last thread that leaves a joined task releases its slot. */
+/* Generated code sets this bit in the handle of a second name, which is no owner. It
+ * is not in the handles that generated code passes on, only in stored values. */
+#define AIC_RT_HANDLE_ALIAS (INT64_C(1) << 62)
+
+/* A copy of a value that owns the object. */
+static void aic_rt_owner_added(AicSlotTable* table, int64_t handle) {
+    AicOwnedSlot* slot = (AicOwnedSlot*)aic_rt_slot_get(table, handle);
+    if (slot != NULL) {
+        (void)atomic_fetch_add_explicit(&slot->owners, 1, memory_order_relaxed);
+    }
+}
+
+/* An owner goes away. Returns 1 for the last one, which has to end the object. */
+static int aic_rt_owner_is_last(AicSlotTable* table, int64_t handle) {
+    AicOwnedSlot* slot = (AicOwnedSlot*)aic_rt_slot_get(table, handle);
+    return slot != NULL && atomic_fetch_sub(&slot->owners, 1) == 1;
+}
+
 static void aic_rt_conc_task_leave(AicConcTaskSlot** slot) {
     if (*slot != NULL && aic_rt_slot_leave(*slot)) {
         pthread_cond_destroy(&(*slot)->cond);
@@ -3903,23 +3971,23 @@ static void aic_rt_conc_task_leave(AicConcTaskSlot** slot) {
     *slot = NULL;
 }
 
-/* Declares `slot` as the entered task of `handle` until the end of the scope,
- * or NULL when it was joined already. */
+/* Declares `slot` as the entered task of `handle` until the end of the scope, or
+ * NULL when that task is over and has no owner. */
 #define AIC_RT_USE_TASK(slot, handle) \
     AicConcTaskSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_task_leave) = \
         (AicConcTaskSlot*)aic_rt_slot_enter(&aic_rt_conc_tasks, aic_rt_handle_of_id(handle))
 
-static int64_t aic_rt_fs_async_active_count(void) {
-    int64_t active = 0;
-    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
-    for (int64_t i = 0; i < len; ++i) {
-        AIC_RT_USE_TASK(slot, aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i)));
-        if (slot != NULL && strncmp(slot->thread_name, "fs.", 3) == 0) {
-            active += 1;
-        }
+static void aic_rt_conc_scope_leave(AicConcScopeSlot** slot) {
+    if (*slot != NULL && aic_rt_slot_leave(*slot)) {
+        aic_rt_slot_put(&aic_rt_conc_scopes, *slot);
     }
-    return active;
+    *slot = NULL;
 }
+
+/* The same for a scope that is open. */
+#define AIC_RT_USE_SCOPE(slot, handle) \
+    AicConcScopeSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_scope_leave) = \
+        (AicConcScopeSlot*)aic_rt_slot_enter(&aic_rt_conc_scopes, aic_rt_handle_of_id(handle))
 
 static int64_t aic_rt_conc_map_errno(int err) {
     switch (err) {
@@ -3952,105 +4020,6 @@ static int aic_rt_conc_make_deadline(int64_t timeout_ms, struct timespec* out_de
         out_deadline->tv_nsec = out_deadline->tv_nsec % 1000000000L;
     }
     return 0;
-}
-
-static int64_t aic_rt_conc_scope_new_internal(int64_t parent_scope, int64_t* out_scope) {
-    if (out_scope != NULL) {
-        *out_scope = 0;
-    }
-    if (parent_scope < 0) {
-        return 4;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_scope_mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-    if (parent_scope > 0) {
-        if (parent_scope > AIC_RT_CONC_SCOPE_CAP ||
-            !aic_rt_conc_scopes[parent_scope - 1].active) {
-            pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-            return 4;
-        }
-    }
-    for (int64_t i = 0; i < AIC_RT_CONC_SCOPE_CAP; ++i) {
-        if (!aic_rt_conc_scopes[i].active) {
-            aic_rt_conc_scopes[i].active = 1;
-            aic_rt_conc_scopes[i].cancelled = 0;
-            aic_rt_conc_scopes[i].parent = parent_scope;
-            if (out_scope != NULL) {
-                *out_scope = i + 1;
-            }
-            pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-            return 0;
-        }
-    }
-    pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-    return 7;
-}
-
-static int aic_rt_conc_scope_is_cancelled(int64_t scope_id) {
-    if (scope_id <= 0) {
-        return 0;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_scope_mutex);
-    if (lock_rc != 0) {
-        return 0;
-    }
-    int64_t current = scope_id;
-    while (current > 0 && current <= AIC_RT_CONC_SCOPE_CAP) {
-        AicConcScopeSlot* slot = &aic_rt_conc_scopes[current - 1];
-        if (!slot->active) {
-            break;
-        }
-        if (slot->cancelled) {
-            pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-            return 1;
-        }
-        current = slot->parent;
-    }
-    pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-    return 0;
-}
-
-static void aic_rt_conc_scope_cancel_internal(int64_t scope_id) {
-    if (scope_id <= 0) {
-        return;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_scope_mutex);
-    if (lock_rc != 0) {
-        return;
-    }
-    if (scope_id <= AIC_RT_CONC_SCOPE_CAP && aic_rt_conc_scopes[scope_id - 1].active) {
-        aic_rt_conc_scopes[scope_id - 1].cancelled = 1;
-    }
-    pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-}
-
-static void aic_rt_conc_scope_release_internal(int64_t scope_id) {
-    if (scope_id <= 0) {
-        return;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_scope_mutex);
-    if (lock_rc != 0) {
-        return;
-    }
-    if (scope_id <= AIC_RT_CONC_SCOPE_CAP) {
-        memset(&aic_rt_conc_scopes[scope_id - 1], 0, sizeof(AicConcScopeSlot));
-    }
-    pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-}
-
-static int aic_rt_conc_scope_is_active(int64_t scope_id) {
-    if (scope_id <= 0 || scope_id > AIC_RT_CONC_SCOPE_CAP) {
-        return 0;
-    }
-    int lock_rc = pthread_mutex_lock(&aic_rt_conc_scope_mutex);
-    if (lock_rc != 0) {
-        return 0;
-    }
-    int active = aic_rt_conc_scopes[scope_id - 1].active;
-    pthread_mutex_unlock(&aic_rt_conc_scope_mutex);
-    return active;
 }
 
 /* What an operation returns when no open object has `handle`: 6 (`Closed`) for an
@@ -4159,10 +4128,6 @@ static int64_t aic_rt_conc_wait(
     return rc == 0 ? 0 : aic_rt_conc_map_errno(rc);
 }
 
-static AicConcThreadLocalSlot* aic_rt_conc_get_tl(int64_t handle) {
-    return (AicConcThreadLocalSlot*)aic_rt_slot_get(&aic_rt_conc_tls, handle);
-}
-
 static void aic_rt_conc_atomic_int_leave(AicConcAtomicIntSlot** slot) {
     if (*slot != NULL && aic_rt_slot_leave(*slot)) {
         aic_rt_slot_put(&aic_rt_conc_atomic_ints, *slot);
@@ -4182,59 +4147,109 @@ static void aic_rt_conc_atomic_bool_leave(AicConcAtomicBoolSlot** slot) {
     AicConcAtomicBoolSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_atomic_bool_leave) = \
         (AicConcAtomicBoolSlot*)aic_rt_slot_enter(&aic_rt_conc_atomic_bools, handle)
 
-static void aic_rt_conc_tl_value_destroy(void* raw_value) {
-    AicConcThreadLocalValue* value = (AicConcThreadLocalValue*)raw_value;
-    if (value == NULL) {
+static void aic_rt_conc_tl_leave(AicConcThreadLocalSlot** slot) {
+    if (*slot != NULL && aic_rt_slot_leave(*slot)) {
+        void* init_env = (*slot)->init_env;
+        (*slot)->init_env = NULL;
+        aic_rt_slot_put(&aic_rt_conc_tls, *slot);
+        /* This can run a `drop` method. */
+        aic_rt_box_release(init_env);
+    }
+    *slot = NULL;
+}
+
+#define AIC_RT_USE_TL(slot, handle) \
+    AicConcThreadLocalSlot* slot AIC_RT_ON_EXIT(aic_rt_conc_tl_leave) = \
+        (AicConcThreadLocalSlot*)aic_rt_slot_enter(&aic_rt_conc_tls, handle)
+
+/* Releases the values of the thread that ends. A `drop` method can use a
+ * thread-local again, so this takes a few rounds, as many as POSIX gives to the
+ * destructors of a thread. */
+static void aic_rt_conc_tl_thread_ends(void* raw) {
+    AicConcThreadLocals* locals = (AicConcThreadLocals*)raw;
+    if (locals == NULL || pthread_setspecific(aic_rt_conc_tl_key, locals) != 0) {
         return;
     }
-    aic_rt_box_release(value->block);
-    value->block = NULL;
-    free(value);
-    /* At the end of a thread this runs after `aic_rt_conc_task_main`, and a
-     * `drop` method can have opened a map again. */
+    int found = 1;
+    for (int round = 0; found && round < 4; ++round) {
+        found = 0;
+        for (int64_t i = 0; i < locals->len; ++i) {
+            AicConcThreadLocalValue value = locals->values[i];
+            if (value.handle != 0) {
+                locals->values[i] = (AicConcThreadLocalValue){0, NULL};
+                found = 1;
+                aic_rt_box_release(value.block);
+            }
+        }
+    }
+    (void)pthread_setspecific(aic_rt_conc_tl_key, NULL);
+    free(locals->values);
+    free(locals);
     aic_rt_slots_thread_ends();
 }
 
-/* Takes ownership of `block`. */
-static int64_t aic_rt_conc_tl_set_current(
-    AicConcThreadLocalSlot* slot,
-    void* block,
-    int64_t value_size
-) {
-    if (slot == NULL || value_size != slot->value_size || (value_size > 0 && block == NULL)) {
-        aic_rt_box_release(block);
-        return 4;
-    }
-
-    AicConcThreadLocalValue* next =
-        (AicConcThreadLocalValue*)malloc(sizeof(AicConcThreadLocalValue));
-    if (next == NULL) {
-        aic_rt_box_release(block);
-        return 7;
-    }
-    next->block = block;
-
-    AicConcThreadLocalValue* previous =
-        (AicConcThreadLocalValue*)pthread_getspecific(slot->key);
-    int set_rc = pthread_setspecific(slot->key, next);
-    if (set_rc != 0) {
-        aic_rt_conc_tl_value_destroy(next);
-        return aic_rt_conc_map_errno(set_rc);
-    }
-    aic_rt_conc_tl_value_destroy(previous);
-    return 0;
+static void aic_rt_conc_tl_key_init(void) {
+    /* The key only helps threads that are not tasks. The thread of a task releases
+     * its values before anybody learns that the task is over. */
+    aic_rt_conc_tl_key_error =
+        pthread_key_create(&aic_rt_conc_tl_key, aic_rt_conc_tl_thread_ends);
 }
 
-/* All threads run the same initializer: what it captured has shared counts. */
-static int64_t aic_rt_conc_tl_init_current(AicConcThreadLocalSlot* slot) {
-    if (slot == NULL || slot->init_fn == NULL) {
-        return 4;
+static AicConcThreadLocals* aic_rt_conc_tl_values(void) {
+    (void)pthread_once(&aic_rt_conc_tl_once, aic_rt_conc_tl_key_init);
+    return aic_rt_conc_tl_key_error != 0
+        ? NULL
+        : (AicConcThreadLocals*)pthread_getspecific(aic_rt_conc_tl_key);
+}
+
+/* Releases what the runtime keeps for this thread. */
+static void aic_rt_conc_thread_values_end(void) {
+    aic_rt_conc_tl_thread_ends(aic_rt_conc_tl_values());
+    aic_rt_slots_thread_ends();
+}
+
+static int64_t aic_rt_conc_tl_index(int64_t handle) {
+    return (int64_t)((uint64_t)handle & UINT32_MAX) - 1;
+}
+
+/* The value of this thread, or NULL. It stays there until the thread sets another
+ * one or uses a new thread-local. */
+static AicConcThreadLocalValue* aic_rt_conc_tl_find(int64_t handle) {
+    AicConcThreadLocals* locals = aic_rt_conc_tl_values();
+    int64_t index = aic_rt_conc_tl_index(handle);
+    if (locals == NULL || index < 0 || index >= locals->len ||
+        locals->values[index].handle != handle) {
+        return NULL;
     }
-    void* value = (void*)(intptr_t)slot->init_fn(slot->init_env);
-    if (slot->value_size > 0 && value == NULL) {
-        return 7;
+    return &locals->values[index];
+}
+
+/* Takes over `block` as the value of this thread. */
+static int64_t aic_rt_conc_tl_put(int64_t handle, void* block) {
+    AicConcThreadLocals* locals = aic_rt_conc_tl_values();
+    if (locals == NULL) {
+        locals = (AicConcThreadLocals*)calloc(1, sizeof(AicConcThreadLocals));
+        int error = pthread_setspecific(aic_rt_conc_tl_key, locals);
+        if (error != 0) {
+            free(locals);
+            aic_rt_box_release(block);
+            return aic_rt_conc_map_errno(error);
+        }
     }
-    return aic_rt_conc_tl_set_current(slot, value, slot->value_size);
+    int64_t index = aic_rt_conc_tl_index(handle);
+    if (index >= locals->len) {
+        int64_t len = locals->len * 2 > index + 4 ? locals->len * 2 : index + 4;
+        size_t added = (size_t)(len - locals->len) * sizeof(AicConcThreadLocalValue);
+        locals->values = (AicConcThreadLocalValue*)
+            realloc(locals->values, (size_t)len * sizeof(AicConcThreadLocalValue));
+        memset(locals->values + locals->len, 0, added);
+        locals->len = len;
+    }
+    void* before = locals->values[index].block;
+    locals->values[index] = (AicConcThreadLocalValue){handle, block};
+    /* This can run a `drop` method that uses thread-locals, so it comes last. */
+    aic_rt_box_release(before);
+    return 0;
 }
 
 static void* aic_rt_conc_value_ptr(AicConcValue* value) {
@@ -4411,120 +4426,157 @@ static void aic_rt_conc_set_thread_name(const char* name) {
 #endif
 }
 
-static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
-    if (slot->mode == 1) {
-        pthread_mutex_lock(&slot->mutex);
-        if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
-            void* entry_env = slot->entry_env;
-            slot->entry_env = NULL;
-            slot->cancelled = 1;
-            slot->finished = 1;
-            pthread_cond_broadcast(&slot->cond);
-            pthread_mutex_unlock(&slot->mutex);
-            aic_rt_box_release(entry_env);
-            return;
-        }
-        AicConcEntryFn entry_fn = slot->entry_fn;
-        void* entry_env = slot->entry_env;
-        slot->entry_env = NULL;
-        pthread_mutex_unlock(&slot->mutex);
+static int aic_rt_conc_task_is_cancelled(AicConcTaskSlot* slot) {
+    return atomic_load(&slot->cancelled) ||
+        (slot->scope != NULL && atomic_load(&slot->scope->cancelled));
+}
 
-        if (entry_fn == NULL) {
-            aic_rt_box_release(entry_env);
-            pthread_mutex_lock(&slot->mutex);
-            slot->panic = 1;
-            slot->finished = 1;
-            pthread_cond_broadcast(&slot->cond);
-            pthread_mutex_unlock(&slot->mutex);
-            return;
-        }
+static int64_t aic_rt_conc_task_error(AicConcTaskSlot* slot) {
+    return atomic_load(&slot->cancelled) ? 3 : slot->panic ? 5 : 0;
+}
 
-        int64_t result = entry_fn(entry_env);
-        aic_rt_box_release(entry_env);
-        void* unused = NULL;
-        pthread_mutex_lock(&slot->mutex);
-        if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
-            slot->cancelled = 1;
-            unused = (void*)(intptr_t)result;
-        } else {
-            slot->result = result;
+/* The result and the thread of the task are gone. `error` is what nobody saw. */
+static void aic_rt_conc_task_set_over(AicConcTaskSlot* slot, int64_t error) {
+    AicConcScopeSlot* scope AIC_RT_ON_EXIT(aic_rt_conc_scope_leave) = slot->scope;
+    if (scope != NULL) {
+        slot->scope = NULL;
+        pthread_mutex_lock(&scope->mutex);
+        AicConcTaskSlot* previous = slot->previous_in_scope;
+        AicConcTaskSlot* next = slot->next_in_scope;
+        *(previous == NULL ? &scope->first : &previous->next_in_scope) = next;
+        *(next == NULL ? &scope->last : &next->previous_in_scope) = previous;
+        if (scope->error == 0) {
+            scope->error = error;
         }
-        slot->finished = 1;
-        pthread_cond_broadcast(&slot->cond);
-        pthread_mutex_unlock(&slot->mutex);
-        /* This can run a `drop` method, which must not wait for this lock. */
-        aic_rt_box_release(unused);
-        return;
+        pthread_mutex_unlock(&scope->mutex);
     }
-
-    int64_t remaining = slot->delay_ms;
-    while (remaining > 0) {
-        int64_t step = remaining > 10 ? 10 : remaining;
-        aic_rt_time_sleep_ms(step);
-        remaining -= step;
-
-        pthread_mutex_lock(&slot->mutex);
-        int cancelled = slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id);
-        pthread_mutex_unlock(&slot->mutex);
-        if (cancelled) {
-            pthread_mutex_lock(&slot->mutex);
-            slot->cancelled = 1;
-            slot->finished = 1;
-            pthread_cond_broadcast(&slot->cond);
-            pthread_mutex_unlock(&slot->mutex);
-            return;
-        }
-    }
-
+    (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
+    (void)atomic_fetch_sub(&aic_rt_fs_async_count, slot->is_fs_operation);
     pthread_mutex_lock(&slot->mutex);
-    if (slot->cancelled || aic_rt_conc_scope_is_cancelled(slot->scope_id)) {
-        slot->cancelled = 1;
-        slot->finished = 1;
-        pthread_cond_broadcast(&slot->cond);
-        pthread_mutex_unlock(&slot->mutex);
-        return;
+    slot->over = 1;
+    int has_owner = slot->owned;
+    pthread_cond_broadcast(&slot->cond);
+    pthread_mutex_unlock(&slot->mutex);
+    if (!has_owner) {
+        (void)aic_rt_slot_end(slot);
     }
-    if (slot->input_value < 0) {
-        slot->panic = 1;
+}
+
+/* This can run a `drop` method, so the task is not locked. */
+static void aic_rt_conc_task_release_result(AicConcTaskSlot* slot) {
+    if (slot->mode == 1) {
+        aic_rt_box_release((void*)(intptr_t)slot->result);
+    }
+    slot->result = 0;
+}
+
+/* `result` is a box for a task that runs a closure. */
+static void aic_rt_conc_task_finish(AicConcTaskSlot* slot, int64_t result, int panic) {
+    void* unused = NULL;
+    pthread_mutex_lock(&slot->mutex);
+    if (aic_rt_conc_task_is_cancelled(slot)) {
+        atomic_store(&slot->cancelled, 1);
+        unused = slot->mode == 1 ? (void*)(intptr_t)result : NULL;
     } else {
-        slot->result = slot->input_value * 2;
+        slot->result = result;
+        slot->panic = panic;
     }
     slot->finished = 1;
     pthread_cond_broadcast(&slot->cond);
     pthread_mutex_unlock(&slot->mutex);
+    aic_rt_box_release(unused);
 }
 
-/* The slot stays in use until a join has seen the thread end. */
+/* The last step of the thread. When nobody can ask for the result, the thread
+ * clears up behind itself. */
+static void aic_rt_conc_task_exit(AicConcTaskSlot* slot) {
+    pthread_mutex_lock(&slot->mutex);
+    slot->exited = 1;
+    int is_unwanted = slot->dropped && !slot->taken && slot->waiting == 0;
+    slot->taken |= is_unwanted;
+    pthread_mutex_unlock(&slot->mutex);
+    if (!is_unwanted) {
+        return;
+    }
+    aic_rt_conc_task_release_result(slot);
+    aic_rt_conc_thread_values_end();
+    /* The last owner was a value, so the start of the thread is complete, and
+     * `thread` is set. */
+    (void)pthread_detach(slot->thread);
+    aic_rt_conc_task_set_over(slot, aic_rt_conc_task_error(slot));
+}
+
+static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
+    if (slot->mode == 1) {
+        void* entry_env = slot->entry_env;
+        int64_t result = 0;
+        slot->entry_env = NULL;
+        if (aic_rt_conc_task_is_cancelled(slot)) {
+            atomic_store(&slot->cancelled, 1);
+        } else {
+            result = slot->entry_fn(entry_env);
+        }
+        /* What the closure captured is gone when a join returns. */
+        aic_rt_box_release(entry_env);
+        aic_rt_conc_task_finish(slot, result, 0);
+        return;
+    }
+    int64_t remaining = slot->delay_ms;
+    while (remaining > 0 && !aic_rt_conc_task_is_cancelled(slot)) {
+        int64_t step = remaining > 10 ? 10 : remaining;
+        aic_rt_time_sleep_ms(step);
+        remaining -= step;
+    }
+    int is_negative = slot->input_value < 0;
+    aic_rt_conc_task_finish(slot, is_negative ? 0 : slot->input_value * 2, is_negative);
+}
+
+/* The thread has entered the slot of its task. */
 static void* aic_rt_conc_task_main(void* raw_slot) {
     AicConcTaskSlot* slot = (AicConcTaskSlot*)raw_slot;
     aic_rt_conc_set_thread_name(slot->thread_name);
     aic_rt_conc_task_run(slot);
-    aic_rt_slots_thread_ends();
+    aic_rt_conc_thread_values_end();
+    aic_rt_conc_task_exit(slot);
+    aic_rt_conc_task_leave(&slot);
+    (void)atomic_fetch_sub(&aic_rt_conc_thread_count, 1);
     return NULL;
 }
 
 /* Takes a slot for a task that is not started yet. */
-static AicConcTaskSlot* aic_rt_conc_task_take(int mode, int64_t scope_id) {
+static AicConcTaskSlot* aic_rt_conc_task_take(int mode) {
     aic_rt_conc_limits_ensure();
-    AicConcTaskSlot* slot =
-        (AicConcTaskSlot*)aic_rt_slot_take(&aic_rt_conc_tasks, aic_rt_conc_task_limit);
-    if (slot == NULL) {
+    AicConcTaskSlot* slot = NULL;
+    if (atomic_fetch_add(&aic_rt_conc_task_count, 1) < aic_rt_conc_task_limit) {
+        slot = (AicConcTaskSlot*)aic_rt_slot_take(&aic_rt_conc_tasks, AIC_RT_SLOT_MAX);
+    }
+    int has_mutex = slot != NULL && pthread_mutex_init(&slot->mutex, NULL) == 0;
+    if (!has_mutex || pthread_cond_init(&slot->cond, NULL) != 0) {
+        if (has_mutex) {
+            pthread_mutex_destroy(&slot->mutex);
+        }
+        if (slot != NULL) {
+            aic_rt_slot_put(&aic_rt_conc_tasks, slot);
+        }
+        (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
         return NULL;
     }
-    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
-        return NULL;
-    }
-    if (pthread_cond_init(&slot->cond, NULL) != 0) {
-        pthread_mutex_destroy(&slot->mutex);
-        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
-        return NULL;
-    }
+    atomic_store(&slot->owned_slot.owners, 1);
+    slot->owned = 1;
+    slot->detached = 0;
+    slot->dropped = 0;
     slot->finished = 0;
-    slot->cancelled = 0;
+    slot->exited = 0;
+    slot->taken = 0;
+    slot->over = 0;
+    slot->waiting = 0;
+    atomic_store(&slot->cancelled, 0);
     slot->panic = 0;
     slot->mode = mode;
-    slot->scope_id = scope_id;
+    slot->is_fs_operation = 0;
+    slot->scope = NULL;
+    slot->previous_in_scope = NULL;
+    slot->next_in_scope = NULL;
     slot->input_value = 0;
     slot->delay_ms = 0;
     slot->result = 0;
@@ -4534,43 +4586,101 @@ static AicConcTaskSlot* aic_rt_conc_task_take(int mode, int64_t scope_id) {
     return slot;
 }
 
-/* Starts the thread and only then opens the handle, so nobody can join a task
- * whose `thread` is not set. */
-static int64_t aic_rt_conc_task_start(AicConcTaskSlot* slot, int64_t* out_handle) {
-    if (aic_rt_task_thread_create(&slot->thread, aic_rt_conc_task_main, slot) != 0) {
-        pthread_cond_destroy(&slot->cond);
-        pthread_mutex_destroy(&slot->mutex);
-        aic_rt_slot_put(&aic_rt_conc_tasks, slot);
+/* Starts the thread of a task without a scope, or in a scope whose mutex the caller
+ * has locked. */
+static int64_t aic_rt_conc_task_start(
+    AicConcTaskSlot* new_task,
+    AicConcScopeSlot* scope,
+    int64_t* out_handle
+) {
+    new_task->is_fs_operation = strncmp(new_task->thread_name, "fs.", 3) == 0;
+    (void)atomic_fetch_add(&aic_rt_fs_async_count, new_task->is_fs_operation);
+    (void)atomic_fetch_add(&aic_rt_conc_thread_count, 1);
+    if (scope != NULL) {
+        /* The scope cannot end, because the caller has entered it. */
+        new_task->scope = (AicConcScopeSlot*)aic_rt_slot_enter(
+            &aic_rt_conc_scopes,
+            aic_rt_slot_handle_at(&aic_rt_conc_scopes, (int64_t)scope->header.index)
+        );
+    }
+    int64_t slot_handle = aic_rt_slot_open(new_task);
+    int64_t handle = aic_rt_id_of_handle(slot_handle);
+    AicConcTaskSlot* for_thread =
+        (AicConcTaskSlot*)aic_rt_slot_enter(&aic_rt_conc_tasks, slot_handle);
+    if (aic_rt_task_thread_create(&new_task->thread, aic_rt_conc_task_main, for_thread) != 0) {
+        (void)atomic_fetch_sub(&aic_rt_conc_thread_count, 1);
+        (void)atomic_fetch_sub(&aic_rt_fs_async_count, new_task->is_fs_operation);
+        (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
+        aic_rt_conc_scope_leave(&new_task->scope);
+        (void)aic_rt_slot_end(for_thread);
+        aic_rt_conc_task_leave(&for_thread);
         return 7;
     }
-    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (scope != NULL) {
+        new_task->previous_in_scope = scope->last;
+        *(scope->last == NULL ? &scope->first : &scope->last->next_in_scope) = new_task;
+        scope->last = new_task;
+    }
     if (out_handle != NULL) {
         *out_handle = handle;
     }
     return 0;
 }
 
-static int64_t aic_rt_conc_spawn_with_scope(int64_t value, int64_t delay_ms, int64_t scope_id, int64_t* out_handle) {
+/* The same, with a check of the scope that `scope_id` names. 0 is no scope. */
+static int64_t aic_rt_conc_task_start_in(
+    AicConcTaskSlot* new_task,
+    int64_t scope_id,
+    int64_t* out_handle
+) {
+    if (scope_id == 0) {
+        return aic_rt_conc_task_start(new_task, NULL, out_handle);
+    }
+    int64_t status = 4;
+    AIC_RT_USE_SCOPE(scope, scope_id);
+    if (scope != NULL && pthread_mutex_lock(&scope->mutex) == 0) {
+        status = scope->closed ? 4 : atomic_load(&scope->cancelled) ? 3 : 0;
+        if (status == 0) {
+            status = aic_rt_conc_task_start(new_task, scope, out_handle);
+            new_task = NULL;
+        }
+        pthread_mutex_unlock(&scope->mutex);
+    }
+    if (new_task != NULL) {
+        (void)atomic_fetch_sub(&aic_rt_conc_task_count, 1);
+        pthread_cond_destroy(&new_task->cond);
+        pthread_mutex_destroy(&new_task->mutex);
+        aic_rt_slot_put(&aic_rt_conc_tasks, new_task);
+    }
+    return status;
+}
+
+/* A task that a `Task` owns, or one of which the caller only keeps the id. */
+static int64_t aic_rt_conc_spawn_with_scope(
+    int64_t value,
+    int64_t delay_ms,
+    int64_t scope_id,
+    int owned,
+    int64_t* out_handle
+) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
     if (delay_ms < 0) {
         return 4;
     }
-    if (scope_id > 0 && aic_rt_conc_scope_is_cancelled(scope_id)) {
-        return 3;
-    }
-    AicConcTaskSlot* slot = aic_rt_conc_task_take(0, scope_id);
+    AicConcTaskSlot* slot = aic_rt_conc_task_take(0);
     if (slot == NULL) {
         return 7;
     }
+    slot->owned = owned;
     slot->input_value = value;
     slot->delay_ms = delay_ms;
-    return aic_rt_conc_task_start(slot, out_handle);
+    return aic_rt_conc_task_start_in(slot, scope_id, out_handle);
 }
 
 int64_t aic_rt_conc_spawn(int64_t value, int64_t delay_ms, int64_t* out_handle) {
-    return aic_rt_conc_spawn_with_scope(value, delay_ms, 0, out_handle);
+    return aic_rt_conc_spawn_with_scope(value, delay_ms, 0, 1, out_handle);
 }
 
 static int64_t aic_rt_conc_start_thread(
@@ -4590,18 +4700,14 @@ static int64_t aic_rt_conc_start_thread(
     if (name_len < 0) {
         return 4;
     }
-    if (scope_id > 0 && aic_rt_conc_scope_is_cancelled(scope_id)) {
-        return 3;
-    }
-
-    AicConcTaskSlot* slot = aic_rt_conc_task_take(1, scope_id);
+    AicConcTaskSlot* slot = aic_rt_conc_task_take(1);
     if (slot == NULL) {
         return 7;
     }
     slot->entry_fn = (AicConcEntryFn)(intptr_t)entry_fn;
     slot->entry_env = (void*)(intptr_t)entry_env;
     aic_rt_conc_task_set_name(slot, name_ptr, name_len);
-    return aic_rt_conc_task_start(slot, out_handle);
+    return aic_rt_conc_task_start_in(slot, scope_id, out_handle);
 }
 
 /* `entry_env` is a box with the closure to run. It belongs to the thread, or
@@ -4639,11 +4745,36 @@ int64_t aic_rt_conc_spawn_fn_named(
 }
 
 int64_t aic_rt_conc_scope_new(int64_t* out_scope) {
-    return aic_rt_conc_scope_new_internal(0, out_scope);
+    if (out_scope != NULL) {
+        *out_scope = 0;
+    }
+    AicConcScopeSlot* slot =
+        (AicConcScopeSlot*)aic_rt_slot_take(&aic_rt_conc_scopes, AIC_RT_SLOT_MAX);
+    if (slot == NULL) {
+        return 7;
+    }
+    if (!slot->ready) {
+        int error = pthread_mutex_init(&slot->mutex, NULL);
+        if (error != 0) {
+            aic_rt_slot_put(&aic_rt_conc_scopes, slot);
+            return aic_rt_conc_map_errno(error);
+        }
+        slot->ready = 1;
+    }
+    slot->closed = 0;
+    atomic_store(&slot->cancelled, 0);
+    slot->error = 0;
+    slot->first = NULL;
+    slot->last = NULL;
+    int64_t scope_id = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (out_scope != NULL) {
+        *out_scope = scope_id;
+    }
+    return 0;
 }
 
 int64_t aic_rt_conc_scope_spawn_fn(int64_t scope_id, int64_t entry_fn, int64_t entry_env, int64_t* out_handle) {
-    if (!aic_rt_conc_scope_is_active(scope_id)) {
+    if (scope_id == 0) {
         if (out_handle != NULL) {
             *out_handle = 0;
         }
@@ -4703,63 +4834,82 @@ static int64_t aic_rt_conc_join_internal(
     if (slot == NULL) {
         return 1;
     }
-
-    int lock_rc = pthread_mutex_lock(&slot->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
+    struct timespec deadline;
+    int error = use_timeout ? aic_rt_conc_make_deadline(timeout_ms, &deadline) : 0;
+    if (error == 0) {
+        error = pthread_mutex_lock(&slot->mutex);
     }
-    if (use_timeout) {
-        struct timespec deadline;
-        int deadline_rc = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-        if (deadline_rc != 0) {
-            pthread_mutex_unlock(&slot->mutex);
-            return aic_rt_conc_map_errno(deadline_rc);
-        }
-        while (!slot->finished) {
-            int wait_rc = pthread_cond_timedwait(&slot->cond, &slot->mutex, &deadline);
-#ifdef ETIMEDOUT
-            if (wait_rc == ETIMEDOUT) {
-                pthread_mutex_unlock(&slot->mutex);
-                return 2;
-            }
-#endif
-            if (wait_rc != 0) {
-                pthread_mutex_unlock(&slot->mutex);
-                return aic_rt_conc_map_errno(wait_rc);
-            }
-        }
-    } else {
-        while (!slot->finished) {
-            int wait_rc = pthread_cond_wait(&slot->cond, &slot->mutex);
-            if (wait_rc != 0) {
-                pthread_mutex_unlock(&slot->mutex);
-                return aic_rt_conc_map_errno(wait_rc);
-            }
-        }
+    if (error != 0) {
+        return aic_rt_conc_map_errno(error);
     }
-
-    int cancelled = slot->cancelled;
-    int panic = slot->panic;
-    int mode = slot->mode;
-    int64_t result = slot->result;
+    /* The scope of a task waits until another thread has released the result, and
+     * not only until the task is finished. */
+    slot->waiting += 1;
+    while (error == 0 &&
+           (use == AIC_CONC_RESULT_DISCARD && slot->taken ? !slot->over : !slot->finished)) {
+        error = use_timeout
+            ? pthread_cond_timedwait(&slot->cond, &slot->mutex, &deadline)
+            : pthread_cond_wait(&slot->cond, &slot->mutex);
+    }
+    slot->waiting -= 1;
+    if (!slot->finished || slot->taken) {
+        /* When it is taken, another thread was faster. */
+        int64_t status = slot->finished ? 1 : aic_rt_conc_map_errno(error);
+        pthread_mutex_unlock(&slot->mutex);
+        return status;
+    }
+    slot->taken = 1;
     pthread_mutex_unlock(&slot->mutex);
 
-    if (!aic_rt_slot_end(slot)) {
-        /* Another thread joined the task first. */
-        return 1;
+    (void)pthread_join(slot->thread, NULL);
+    int64_t status = aic_rt_conc_task_error(slot);
+    if (status == 0) {
+        status = aic_rt_conc_deliver_result(slot->mode, slot->result, use, out_value);
     }
-    int join_rc = pthread_join(slot->thread, NULL);
-    if (join_rc != 0) {
-        return 7;
-    }
+    aic_rt_conc_task_set_over(slot, 0);
+    return status;
+}
 
-    if (cancelled) {
-        return 3;
+/* A copy of a `Task`. */
+void aic_rt_conc_task_retain(int64_t handle) {
+    aic_rt_owner_added(&aic_rt_conc_tasks, aic_rt_handle_of_id(handle));
+}
+
+/* A `Task` goes away. The task runs on without the last one. */
+int64_t aic_rt_conc_task_end(int64_t handle) {
+    if (!aic_rt_owner_is_last(&aic_rt_conc_tasks, aic_rt_handle_of_id(handle))) {
+        return 0;
     }
-    if (panic) {
-        return 5;
+    AIC_RT_USE_TASK(slot, handle);
+    if (slot == NULL) {
+        return 0;
     }
-    return aic_rt_conc_deliver_result(mode, result, use, out_value);
+    pthread_mutex_lock(&slot->mutex);
+    slot->owned = 0;
+    slot->dropped = !slot->detached;
+    int is_over = slot->over;
+    int is_unwanted = slot->dropped && slot->exited && !slot->taken && slot->waiting == 0;
+    slot->taken |= is_unwanted;
+    pthread_mutex_unlock(&slot->mutex);
+    if (is_unwanted) {
+        (void)pthread_join(slot->thread, NULL);
+        aic_rt_conc_task_release_result(slot);
+        aic_rt_conc_task_set_over(slot, aic_rt_conc_task_error(slot));
+    } else if (is_over) {
+        (void)aic_rt_slot_end(slot);
+    }
+    return 0;
+}
+
+/* std keeps the id of the task and no `Task`: a join through the id ends it. */
+void aic_rt_conc_task_disown(int64_t handle) {
+    AIC_RT_USE_TASK(slot, handle);
+    if (slot != NULL) {
+        pthread_mutex_lock(&slot->mutex);
+        slot->detached = 1;
+        pthread_mutex_unlock(&slot->mutex);
+        (void)aic_rt_conc_task_end(handle);
+    }
 }
 
 int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value) {
@@ -4860,6 +5010,7 @@ int64_t aic_rt_conc_join_timeout(int64_t handle, int64_t timeout_ms, int64_t* ou
     return 2;
 }
 
+/* Cancelling a task of a scope cancels the scope. */
 int64_t aic_rt_conc_cancel(int64_t handle, int64_t* out_cancelled) {
     if (out_cancelled != NULL) {
         *out_cancelled = 0;
@@ -4868,25 +5019,22 @@ int64_t aic_rt_conc_cancel(int64_t handle, int64_t* out_cancelled) {
     if (slot == NULL) {
         return 1;
     }
-    int64_t scope_id = 0;
-    int propagate_scope_cancel = 0;
     int lock_rc = pthread_mutex_lock(&slot->mutex);
     if (lock_rc != 0) {
         return aic_rt_conc_map_errno(lock_rc);
     }
+    int is_taken = slot->taken;
     if (!slot->finished) {
-        slot->cancelled = 1;
-        scope_id = slot->scope_id;
-        propagate_scope_cancel = 1;
+        atomic_store(&slot->cancelled, 1);
+        if (slot->scope != NULL) {
+            atomic_store(&slot->scope->cancelled, 1);
+        }
         if (out_cancelled != NULL) {
             *out_cancelled = 1;
         }
     }
     pthread_mutex_unlock(&slot->mutex);
-    if (propagate_scope_cancel && scope_id > 0) {
-        aic_rt_conc_scope_cancel_internal(scope_id);
-    }
-    return 0;
+    return is_taken ? 1 : 0;
 }
 
 int64_t aic_rt_fs_async_submit_allowed(int64_t* out_allowed) {
@@ -4897,7 +5045,7 @@ int64_t aic_rt_fs_async_submit_allowed(int64_t* out_allowed) {
     if (atomic_load(&aic_rt_fs_async_shutdown_requested) != 0) {
         return 0;
     }
-    if (aic_rt_fs_async_active_count() >= aic_rt_fs_async_op_limit) {
+    if (atomic_load(&aic_rt_fs_async_count) >= aic_rt_fs_async_op_limit) {
         return 2;
     }
     if (out_allowed != NULL) {
@@ -4921,9 +5069,6 @@ int64_t aic_rt_fs_async_pressure(
     int64_t* out_queue_limit
 ) {
     aic_rt_conc_limits_ensure();
-    if (out_active != NULL) {
-        *out_active = 0;
-    }
     if (out_queue_depth != NULL) {
         *out_queue_depth = 0;
     }
@@ -4934,64 +5079,62 @@ int64_t aic_rt_fs_async_pressure(
         *out_queue_limit = 0;
     }
 
-    int64_t active = aic_rt_fs_async_active_count();
-
     if (out_active != NULL) {
-        *out_active = active;
+        *out_active = atomic_load(&aic_rt_fs_async_count);
     }
     return 0;
 }
 
-int64_t aic_rt_conc_scope_join_all(int64_t scope_id) {
-    aic_rt_conc_limits_ensure();
-    if (!aic_rt_conc_scope_is_active(scope_id)) {
-        return 4;
-    }
-    int64_t handles[AIC_RT_CONC_TASK_CAP];
-    int64_t handle_count = 0;
-    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
-    for (int64_t i = 0; i < len; ++i) {
-        int64_t handle = aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i));
-        AIC_RT_USE_TASK(slot, handle);
-        if (slot != NULL && slot->scope_id == scope_id) {
-            handles[handle_count] = handle;
-            handle_count += 1;
+/* Waits for the tasks of the scope, also for those that start in the meantime. */
+static int64_t aic_rt_conc_scope_wait(AicConcScopeSlot* scope) {
+    int64_t first_error = 0;
+    for (;;) {
+        pthread_mutex_lock(&scope->mutex);
+        first_error = first_error == 0 ? scope->error : first_error;
+        scope->error = 0;
+        /* A task in the list is not over, so its handle is open. */
+        int64_t handle = scope->first == NULL ? 0 : aic_rt_slot_handle_at(
+            &aic_rt_conc_tasks,
+            (int64_t)scope->first->owned_slot.header.index
+        );
+        pthread_mutex_unlock(&scope->mutex);
+        if (handle == 0) {
+            return first_error;
+        }
+        int64_t status = aic_rt_conc_join_discard(aic_rt_id_of_handle(handle));
+        if (status != 0 && status != 1 && first_error == 0) {
+            first_error = status;
         }
     }
-    int64_t first_err = 0;
-    for (int64_t i = 0; i < handle_count; ++i) {
-        int64_t rc = aic_rt_conc_join_discard(handles[i]);
-        if (rc != 0 && rc != 1 && first_err == 0) {
-            first_err = rc;
-        }
-    }
-    return first_err;
 }
 
+int64_t aic_rt_conc_scope_join_all(int64_t scope_id) {
+    AIC_RT_USE_SCOPE(scope, scope_id);
+    return scope == NULL ? 4 : aic_rt_conc_scope_wait(scope);
+}
+
+/* The tasks of the scope read the flag of the scope. */
 int64_t aic_rt_conc_scope_cancel(int64_t scope_id) {
-    aic_rt_conc_limits_ensure();
-    if (!aic_rt_conc_scope_is_active(scope_id)) {
+    AIC_RT_USE_SCOPE(scope, scope_id);
+    if (scope == NULL) {
         return 4;
     }
-    aic_rt_conc_scope_cancel_internal(scope_id);
-    int64_t len = aic_rt_slot_table_len(&aic_rt_conc_tasks);
-    for (int64_t i = 0; i < len; ++i) {
-        int64_t handle = aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_tasks, i));
-        AIC_RT_USE_TASK(slot, handle);
-        if (slot != NULL && slot->scope_id == scope_id) {
-            int64_t out_cancelled = 0;
-            (void)aic_rt_conc_cancel(handle, &out_cancelled);
-        }
-    }
+    atomic_store(&scope->cancelled, 1);
     return 0;
 }
 
 int64_t aic_rt_conc_scope_close(int64_t scope_id) {
-    if (!aic_rt_conc_scope_is_active(scope_id)) {
+    AIC_RT_USE_SCOPE(scope, scope_id);
+    if (scope == NULL) {
         return 4;
     }
-    aic_rt_conc_scope_release_internal(scope_id);
-    return 0;
+    pthread_mutex_lock(&scope->mutex);
+    scope->closed = 1;
+    pthread_mutex_unlock(&scope->mutex);
+    /* A thread that is not in the scope can have started a task after the last
+     * join. */
+    (void)aic_rt_conc_scope_wait(scope);
+    return aic_rt_slot_end(scope) ? 0 : 4;
 }
 
 int64_t aic_rt_conc_spawn_group(
@@ -5024,65 +5167,38 @@ int64_t aic_rt_conc_spawn_group(
         return 4;
     }
     const int64_t* values = (const int64_t*)(const void*)values_ptr;
-    int64_t* handles = (int64_t*)calloc(count, sizeof(int64_t));
-    if (handles == NULL) {
-        return 7;
-    }
-    int64_t* results = (int64_t*)malloc(count * sizeof(int64_t));
-    if (results == NULL) {
-        free(handles);
-        return 7;
-    }
-
     int64_t scope_id = 0;
-    int64_t scope_rc = aic_rt_conc_scope_new_internal(0, &scope_id);
-    if (scope_rc != 0) {
-        free(handles);
-        free(results);
-        return scope_rc;
+    int64_t status = aic_rt_conc_scope_new(&scope_id);
+    if (status != 0) {
+        return status;
     }
-
-    for (size_t i = 0; i < count; ++i) {
-        int64_t handle = 0;
-        int64_t spawn_rc = aic_rt_conc_spawn_with_scope(values[i], delay_ms, scope_id, &handle);
-        if (spawn_rc != 0) {
-            aic_rt_conc_scope_cancel_internal(scope_id);
-            for (size_t j = 0; j < i; ++j) {
-                if (handles[j] > 0) {
-                    int64_t cancelled = 0;
-                    (void)aic_rt_conc_cancel(handles[j], &cancelled);
-                    (void)aic_rt_conc_join_discard(handles[j]);
-                }
-            }
-            aic_rt_conc_scope_release_internal(scope_id);
-            free(handles);
-            free(results);
-            return spawn_rc;
+    int64_t* handles = (int64_t*)malloc(count * sizeof(int64_t));
+    int64_t* results = (int64_t*)malloc(count * sizeof(int64_t));
+    size_t started = 0;
+    while (status == 0 && started < count) {
+        status = aic_rt_conc_spawn_with_scope(
+            values[started],
+            delay_ms,
+            scope_id,
+            0,
+            &handles[started]
+        );
+        started += status == 0;
+    }
+    /* The first error cancels the others, and each task that started is joined. */
+    for (size_t i = 0; i < started; ++i) {
+        if (status != 0) {
+            (void)aic_rt_conc_scope_cancel(scope_id);
         }
-        handles[i] = handle;
+        int64_t joined = aic_rt_conc_join(handles[i], &results[i]);
+        status = status == 0 ? joined : status;
     }
-
-    for (size_t i = 0; i < count; ++i) {
-        int64_t rc = aic_rt_conc_join(handles[i], &results[i]);
-        handles[i] = 0;
-        if (rc != 0) {
-            aic_rt_conc_scope_cancel_internal(scope_id);
-            for (size_t j = i + 1; j < count; ++j) {
-                if (handles[j] > 0) {
-                    int64_t cancelled = 0;
-                    (void)aic_rt_conc_cancel(handles[j], &cancelled);
-                    (void)aic_rt_conc_join_discard(handles[j]);
-                }
-            }
-            aic_rt_conc_scope_release_internal(scope_id);
-            free(handles);
-            free(results);
-            return rc;
-        }
-    }
-
-    aic_rt_conc_scope_release_internal(scope_id);
+    (void)aic_rt_conc_scope_close(scope_id);
     free(handles);
+    if (status != 0) {
+        free(results);
+        return status;
+    }
     *out_values_ptr = results;
     *out_count = (int64_t)count;
     return 0;
@@ -5117,7 +5233,8 @@ int64_t aic_rt_conc_select_first(
         return 7;
     }
     for (size_t i = 0; i < count; ++i) {
-        pending[i] = task_handles[i];
+        /* A second name of a task has a bit that is not in the id. */
+        pending[i] = task_handles[i] & ~AIC_RT_HANDLE_ALIAS;
     }
 
     int64_t started_ms = aic_rt_time_monotonic_ms();
@@ -5551,7 +5668,7 @@ static AicConcLockSlot* aic_rt_conc_lock_enter(
 }
 
 static void aic_rt_conc_lock_leave(AicSlotTable* table, AicConcLockSlot* slot) {
-    int is_over = slot->closed && (!slot->counted || atomic_load(&slot->owners) == 0);
+    int is_over = slot->closed && (!slot->counted || atomic_load(&slot->owned_slot.owners) == 0);
     pthread_mutex_unlock(&slot->mutex);
     if (is_over) {
         (void)aic_rt_slot_end(slot);
@@ -5649,16 +5766,8 @@ static int64_t aic_rt_conc_lock_close(AicSlotTable* table, int64_t handle) {
     return 0;
 }
 
-static void aic_rt_conc_lock_retain(AicSlotTable* table, int64_t handle) {
-    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_get(table, handle);
-    if (slot != NULL) {
-        (void)atomic_fetch_add_explicit(&slot->owners, 1, memory_order_relaxed);
-    }
-}
-
 static int64_t aic_rt_conc_lock_owner_ends(AicSlotTable* table, int64_t handle) {
-    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_get(table, handle);
-    if (slot != NULL && atomic_fetch_sub(&slot->owners, 1) == 1) {
+    if (aic_rt_owner_is_last(table, handle)) {
         (void)aic_rt_conc_lock_close(table, handle);
     }
     return 0;
@@ -5687,7 +5796,7 @@ int64_t aic_rt_conc_mutex_close(int64_t handle) {
 }
 
 void aic_rt_conc_mutex_retain(int64_t handle) {
-    aic_rt_conc_lock_retain(&aic_rt_conc_mutexes, handle);
+    aic_rt_owner_added(&aic_rt_conc_mutexes, handle);
 }
 
 int64_t aic_rt_conc_mutex_end(int64_t handle) {

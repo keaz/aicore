@@ -33,6 +33,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `io/shared_values.aic` - a list that goes through a channel 1,000 times without a copy, one list that eight threads read, and one list in a mutex that four threads extend; `io/lock_guard_invalid.aic` shows the error for a guard that is used after `unlock_guard`
 - `io/channels_close_themselves.aic` - producers and consumers that end because the last sender goes away, a lock that `?` gives back, and 6,000 channels and locks at the same time, without a close call
 - `io/sockets_close_themselves.aic` - a server that gives each stream to a task, routes in the same struct as the listener, and a client that reads until the end, without a close call; `io/socket_moved_invalid.aic` shows the error for a socket that is used after a call or a task took it
+- `io/tasks_end_by_themselves.aic` - 500 tasks whose result nobody reads, a scope that waits for its tasks, and a pool that closes with its last copy, without a join or a close call
 - `io/README.md` - IO/runtime examples grouped by subsystem
 - `data/README.md` - bytes, JSON, regex, URL/HTTP, and time examples
 

@@ -70,7 +70,17 @@ pub const HANDLE_TYPES: &[&str] = &[
 
 /// The std types whose values share one object of the runtime. The object
 /// counts them, and the last one to go away closes it.
-pub const COUNTED_TYPES: &[&str] = &["Mutex", "Receiver", "RwLock", "Sender"];
+pub const COUNTED_TYPES: &[&str] = &[
+    "AtomicBool",
+    "AtomicInt",
+    "Mutex",
+    "Pool",
+    "Receiver",
+    "RwLock",
+    "Sender",
+    "Task",
+    "ThreadLocal",
+];
 
 /// Whether a program can implement `Drop` for this handle type of `std`. Not
 /// for `Async`, because generated code runs no `drop` for a future, and not

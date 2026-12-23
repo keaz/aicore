@@ -168,10 +168,8 @@ test-e8-concurrency-stress:
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored
 
-# A task that is cancelled and never joined leaves its thread behind, which is
-# not a race.
 test-tsan: export AIC_TSAN := 1
-test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66:report_thread_leaks=0
+test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66
 test-tsan:
 	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)

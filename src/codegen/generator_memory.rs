@@ -2626,7 +2626,8 @@ impl<'a> Generator<'a> {
     /// `aic_*_own_handle_intrinsic(h)` returns `h` as the owner, and
     /// `aic_conc_detach_intrinsic(h)` takes a channel or lock from its owner. It
     /// returns the id for the values that share the object from then on, which
-    /// have to be made with the other call: one for each kind of them.
+    /// have to be made with the other call: one for each kind of them. For a
+    /// `Task` it returns the id of a task that a join through the id ends.
     pub(super) fn gen_handle_builtin_call(
         &mut self,
         name: &str,
@@ -2659,6 +2660,7 @@ impl<'a> Generator<'a> {
         let handle_and_close = match handle_leaf(&value.ty) {
             // Nothing takes an object from the values that share it.
             None if !detach => handle_index(&value.ty).map(|index| (index, "")),
+            None => counted_handle(&value.ty).map(|counted| (0, counted.end_fn)),
             found => found,
         };
         let Some((index, close_fn)) = handle_and_close else {
@@ -2680,6 +2682,12 @@ impl<'a> Generator<'a> {
             });
             return Some(Some(owner));
         }
+        let is_counted = counted_handle(&value.ty).is_some();
+        let value = if is_counted {
+            self.own_value(value, fctx)
+        } else {
+            value
+        };
         let handle = self.new_temp();
         fctx.lines.push(format!(
             "  {handle} = extractvalue {} {}, {index}",
@@ -2687,6 +2695,22 @@ impl<'a> Generator<'a> {
             coerce_repr(&value, &value.ty)
         ));
         let id = self.emit_handle_id(&handle, fctx);
+        if is_counted {
+            // The count of this value stays with the object, and the caller makes
+            // an owner out of the id. A task goes on without an owner: the runtime
+            // takes the count away, unless `value` is a second name of the task.
+            if close_fn == "aic_rt_conc_task_end" {
+                self.declare_runtime("declare void @aic_rt_conc_task_disown(i64)");
+                let call = format!("  call void @aic_rt_conc_task_disown(i64 {handle})");
+                let mut lines = Vec::new();
+                self.push_if_owned(&handle, vec![call], &mut lines);
+                fctx.lines.extend(lines);
+            }
+            return Some(Some(Value {
+                ty: LType::Int,
+                repr: Some(id),
+            }));
+        }
         self.declare_runtime("declare void @aic_rt_handle_detach(i64, i64 (i64)*)");
         fctx.lines.push(format!(
             "  call void @aic_rt_handle_detach(i64 {id}, i64 (i64)* @{close_fn})"

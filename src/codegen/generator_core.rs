@@ -353,12 +353,10 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_conc_atomic_int_add(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_atomic_int_sub(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_atomic_int_cas(i64, i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_atomic_int_close(i64)\n");
         text.push_str("declare i64 @aic_rt_conc_atomic_bool_new(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_atomic_bool_load(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_atomic_bool_store(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_conc_atomic_bool_swap(i64, i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_atomic_bool_close(i64)\n\n");
+        text.push_str("declare i64 @aic_rt_conc_atomic_bool_swap(i64, i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_conc_tl_new(i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_tl_get(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_tl_set(i64, i8*, i64)\n\n");

@@ -24,7 +24,7 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 
 ### Concurrency
 
-- Join or cancel+join every spawned task.
+- Join every task whose work must be done before the program ends. Other tasks need no join: they release everything at their end.
 - Channels and locks close with their last copy.
 - The tables of files, sockets, processes, channels and locks grow as needed. The limits of the system still count, for example the number of open files.
 - Use `send_int` for backpressure-aware writes (blocks until capacity or timeout).

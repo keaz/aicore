@@ -2650,7 +2650,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_shutdown(void)"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_pressure("));
     assert!(runtime_c_source().contains("AIC_RT_TLS_ASYNC_OP_CAP"));
-    assert!(runtime_c_source().contains("if (wait_rc == ETIMEDOUT)"));
+    assert!(runtime_c_source().contains("return wait_rc == ETIMEDOUT ? 8 : 7;"));
     assert!(runtime_c_source().contains("op->claimed = 0;"));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_close("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_peer_subject("));

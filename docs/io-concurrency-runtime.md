@@ -254,6 +254,40 @@ shows this.
   functions).
 - `IntChannel`, `IntMutex` and `IntRwLock` have one owner, which closes them.
 
+## Tasks, Atomics and Thread-Locals End by Themselves
+
+`Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` count their copies
+in the same way. No program has to join a task only to free something.
+[`examples/io/tasks_end_by_themselves.aic`](../examples/io/tasks_end_by_themselves.aic)
+shows this.
+
+| What goes away | What happens |
+|---|---|
+| The last `Task[T]` | The task runs to its end. Then its result is dropped, in the thread of the task. A result that is there already is dropped at once. This is no cancel: call `cancel_value_task` first to end the task early. |
+| A `Scope` | It has no owner. `scoped` and `try_scoped` wait for all tasks of the scope before they return, also for those without a `Task`. When such a task was cancelled or failed, the next `scope_join_all` returns the error. |
+| The last `AtomicInt` or `AtomicBool` | The number is gone. |
+| The last `ThreadLocal[T]` | The value of this thread is dropped. Another thread drops its own value when it ends, or when a new thread-local takes the place. |
+| The last `Pool[T]` | The manager of the pool destroys all connections, and ends. |
+
+- The result of a task goes to one `join`. Every later one, and a `cancel_value_task`,
+  gets `NotFound`.
+- `Task { handle: id }` is a second name and no owner. When the last owner is gone, a
+  join through a second name gets `NotFound`, unless it waited already before the end
+  of the task.
+- The thread-local values of a task are dropped before a join of the task returns.
+- **The program does not wait for tasks.** When `main` returns, tasks that still run
+  end at once, in the middle of their work, and no `drop` method runs for them. Join
+  every task whose work matters. A run with `--check-leaks` waits up to 5 seconds for
+  them, and then reports those that still run as `Task`.
+- The async operations of `std.fs` (`AsyncFsTextOp`, ...) are plain ids. Wait for each
+  one, also after a cancel: its result stays until then.
+- Tasks, scopes, atomics and thread-locals have no fixed number. Each task has a thread,
+  so the system sets a limit, often a few thousand. `try_spawn` returns `Io` then. Set
+  `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
+  is not joined or dropped yet.
+- `tl_get` of a thread-local that does not exist, for example `ThreadLocal { handle: 0 }`,
+  ends the program with a panic, because it has no error to return.
+
 ## Objects and Threads
 
 Every task can create, use and close its own objects while other tasks do the
@@ -287,7 +321,7 @@ threads. A line of `print` or of the log is never mixed with another line.
 The runtime takes its locks in this order. Not every call needs all of them, and
 no call takes them in another order.
 
-1. The lock of the queue of async operations, or the lock of the scopes.
+1. The lock of the queue of async operations, or the lock of a scope.
 2. The lock of one object: a channel, an async operation, a router, a TLS
    stream, an `Arc` or a payload.
 3. The lock of a map or buffer, and the lock for the non-blocking mode of
@@ -424,7 +458,7 @@ Sunset policy:
 ## Runtime Semantics
 
 - Generic task scheduler:
-  - Runtime uses host threads with bounded handle tables and payload slots. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
+  - Runtime uses one host thread for each task. The tables of handles and payloads grow as needed. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
   - Fixed-width wrapper surfaces expose those non-negative domains as `ConcurrencyHandleU32` and `ConcurrencyPayloadIdU32`.
   - `try_spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
   - `join(task)` / `join_value(task)` block until completion and return the result of the closure itself, without a copy.
@@ -602,9 +636,9 @@ Codegen lowers to these runtime symbols:
 ## Platform Limitations
 
 - All platforms:
-  - At most 128 tasks can exist at the same time (`AIC_RT_LIMIT_CONC_TASKS` can
-    only lower this). Channels, locks and `Arc` values have no fixed limit; see
-    [Channels and Locks Close Themselves](#channels-and-locks-close-themselves).
+  - No object of this module has a fixed limit. The system limits the number of
+    threads, and so of tasks that run at the same time; see
+    [Tasks, Atomics and Thread-Locals End by Themselves](#tasks-atomics-and-thread-locals-end-by-themselves).
 - Linux/macOS:
   - Full channel/task/mutex runtime behavior is implemented.
 - Windows:

@@ -141,9 +141,15 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 
 ## Channel Usage
 
-- A pool has a manager task. The manager owns the lock that holds the request
-  channel, and `Pool.handle` is the id of this lock. So a pool stays open until
-  `close_pool(...)`, also when the `Pool` value goes away.
+- A pool has a manager task. `Pool.handle` is the id of a lock that holds the request
+  channel, and all copies of the `Pool` own this lock. When the last copy goes away, the
+  channel closes, and the manager destroys every connection and ends.
+- `close_pool(...)` closes the pool early, for all copies, and waits for the manager.
+  Without it, `destroy` can still run a short time after the last `Pool` is gone. So call
+  `close_pool(...)` when the program ends right after that, or when `destroy` must be
+  done before the next step.
+- A connection that is in use when the pool closes is destroyed too. `release(...)` and
+  `discard(...)` do nothing then.
 - Every `acquire(...)` round and every `pool_stats(...)` call opens a reply channel,
   which closes itself at the end of the call. A process can make any number of
   these calls.

@@ -1097,7 +1097,7 @@ Pick one of two protocols for a new table:
 
 | Variables | Why they are safe |
 |---|---|
-| `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_channels`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; atomics and thread-locals are never closed, and their values are atomic or belong to one thread. |
+| `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_channels`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; the value of an atomic is atomic, and those of a thread-local belong to one thread each. |
 | `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
 | `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
 | `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
@@ -1108,7 +1108,9 @@ Pick one of two protocols for a new table:
 | `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
 | `aic_rt_log_level`, `aic_rt_log_json`, `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. The first two get their start value once. |
 | `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_http_*_limit`, `aic_rt_router_route_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
-| `aic_rt_conc_scopes` | Lock `aic_rt_conc_scope_mutex`. |
+| `aic_rt_conc_scopes` | A slot table of ids. The list of tasks, `closed` and `error` of a scope have the lock of the scope; `cancelled` is atomic. |
+| `aic_rt_conc_task_count`, `aic_rt_conc_thread_count`, `aic_rt_fs_async_count` | Atomic. |
+| `aic_rt_conc_tl_key`, `aic_rt_conc_tl_key_error` | Once. |
 | `aic_rt_net_async_queue`, `_queue_head`, `_queue_tail`, `_queue_len`, `aic_rt_net_async_workers`, `_workers_started`, `_worker_count`, `_shutdown_requested` | Lock `aic_rt_net_async_queue_mutex`. |
 | The non-blocking mode of a socket (`nonblocking_users`, `nonblocking_before` in its slot) | Lock `aic_rt_net_nonblocking_mutex`. |
 | Every `pthread_mutex_t`, `pthread_cond_t`, `pthread_once_t`, `atomic_flag` | Made for several threads. |
@@ -1165,7 +1167,7 @@ Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `
 
 User-facing rules: [Channels and Locks Close Themselves](io-concurrency-runtime.md#channels-and-locks-close-themselves). The code: `src/codegen/generator_shared_objects.rs`, `src/codegen/runtime/part03.c` and `part04.c`.
 
-**Counted types.** `COUNTED_TYPES` in `src/ownership.rs` lists `Mutex`, `Receiver`, `RwLock` and `Sender`. Their category is data, so the analysis allows copies. `is_counted_declared` checks the shape of the declaration, because a program can have a type with the same name; the generated code does the same in `counted_handle`.
+**Counted types.** `COUNTED_TYPES` in `src/ownership.rs` lists `Mutex`, `Receiver`, `RwLock`, `Sender` and the types of the [next section](#tasks-scopes-atomics-and-thread-locals-mem-t16). Their category is data, so the analysis allows copies. `is_counted_declared` checks the shape of the declaration, because a program can have a type with the same name; the generated code does the same in `counted_handle`.
 
 - The value is the id. A copy calls `aic_rt_conc_{sender,receiver,mutex,rwlock}_retain`, and the end of a value calls `..._end` through `aic_rt_handle_release`. An alias (`HANDLE_ALIAS_BIT`) and id 0 do neither. The counts are atomics in the slot of the object, so an owner can go away on any thread.
 - A struct literal is an alias, as for other handles, and so is a value whose field `handle` was written (`assign_at` in `generator_place.rs`). A type of the program with the name and shape of a std handle gets the same code, so this rule also keeps its values from ending an object of std. `std.concurrent` makes the owners: it creates an `IntChannel`, `IntMutex` or `IntRwLock` with one owner, `aic_conc_detach_intrinsic` makes the object counted with one owner of each kind, and `aic_conc_own_handle_intrinsic` turns the literal into that owner. So exactly one owner for each count, and only there.
@@ -1189,6 +1191,21 @@ User-facing rules: [Channels and Locks Close Themselves](io-concurrency-runtime.
 **A new counted type** needs an entry in `COUNTED_TYPES`, in `counted_handle`, and in the leak report (`aic_rt_report_open_handles` in `part05.c`).
 
 Verification: `the_last_copy_closes_a_channel_or_a_lock`, `a_channel_closes_with_its_last_copy_in_another_thread` and `a_guard_gives_its_lock_back_on_every_way_out` in `tests/handle_cleanup_tests.rs`; `channels_and_locks_have_many_owners` in `tests/ownership_tests.rs`; `one_slot_serves_100_000_channels_and_locks`, `a_channel_that_holds_its_own_receiver_is_reported` and `a_lock_that_protects_itself_is_reported` in `tests/memory_management_tests.rs`. Example: `examples/io/channels_close_themselves.aic`.
+
+## Tasks, Scopes, Atomics and Thread-Locals (MEM-T16)
+
+User-facing rules: [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal` and `Pool` are in `COUNTED_TYPES`, so everything about counted types above holds for them.
+
+- **Slots with a count.** Their slots start with an `AicOwnedSlot`: the slot header and the number of owners. `aic_rt_owner_added` and `aic_rt_owner_is_last` work for all of them.
+- **The life of a task.** The comment of `AicConcTaskSlot` in `part03.c` has the rules. A task is *finished* when it has a result, *exited* when its thread runs no code of the program any more, *taken* when one thread has the duty to release the result and to end the thread, and *over* when that is done. The one that takes it is the first join, the last owner after the exit, or the thread itself. Nobody holds a lock while a result is released, because that can run a `drop` method.
+- **Ids of tasks.** `std.fs` keeps only the id of a task (`AsyncFsTextOp`). It gets it with `aic_conc_detach_intrinsic(task)`: the task then keeps its result for a join through the id, which also ends the task. Never store `task.handle` in `std` for later.
+- **Scopes.** A scope has a list of its tasks that are not over, and each of them has entered the slot of the scope. A join of the scope joins the first task in the list until the list is empty. A task without owners leaves its error in the scope. `scope_cancel` sets one flag, which the tasks read.
+- **Thread-locals.** One key of the system holds an array for each thread, with the value at the index of the slot of its thread-local. Another thread cannot release these values, because the counts of heap blocks belong to one thread. So `aic_rt_conc_tl_end` releases only the value of the calling thread. A task releases its values in `aic_rt_conc_thread_values_end`, before a join returns.
+- **`Pool`.** `Pool.handle` is the id of an `RwLock` with a `PoolLink`, so `counted_handle` uses the functions of `RwLock`. The link owns a sender of the request channel and the `Task` of the manager. The manager owns neither, and ends when it gets `Closed`.
+- **Second names.** `extract_named_handle_from_value` removes the alias bit of a `Task` before its handle goes to the runtime. An intrinsic that takes the handles in a `Vec` has to remove `AIC_RT_HANDLE_ALIAS` itself, as `aic_rt_conc_select_first` does.
+- **A cancelled TLS read.** The worker reads from the stream and stores the text while it holds the lock of the operation. So a cancel comes before the read, or it comes too late. The read does not block.
+
+Verification: `a_task_without_an_owner_runs_to_its_end_and_releases_its_result`, `a_scope_waits_for_tasks_without_an_owner`, `atomics_and_thread_locals_close_with_their_last_owner`, `tl_get_without_a_thread_local_ends_the_program`, `there_is_no_fixed_number_of_tasks_scopes_atomics_and_locks`, `an_operation_of_std_fs_keeps_its_result_until_the_wait`, `a_pool_closes_with_its_last_owner`, `the_leak_report_names_every_kind_of_object` and `a_cancelled_tls_read_leaves_the_data_in_the_stream` in `tests/handle_cleanup_tests.rs`. Example: `examples/io/tasks_end_by_themselves.aic`.
 
 ## Sockets, Processes and Routers (MEM-T16)
 
