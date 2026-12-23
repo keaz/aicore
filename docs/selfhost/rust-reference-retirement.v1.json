@@ -180,7 +180,8 @@
         "src/sandbox.rs",
         "src/std_policy.rs",
         "src/telemetry.rs",
-        "src/toolchain.rs"
+        "src/toolchain.rs",
+        "src/work_dir.rs"
       ],
       "removal_allowed": false,
       "replacement_owner": "post-retirement host tooling or narrowed Rust host crate with documented non-reference role",
