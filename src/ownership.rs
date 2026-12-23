@@ -64,6 +64,10 @@ pub const HANDLE_TYPES: &[&str] = &[
     "TlsStream",
 ];
 
+/// The std types whose values share one object of the runtime. The object
+/// counts them, and the last one to go away closes it.
+pub const COUNTED_TYPES: &[&str] = &["Mutex", "Receiver", "RwLock", "Sender"];
+
 /// Whether a program can implement `Drop` for this handle type of `std`. Not
 /// for `Async`, because generated code runs no `drop` for a future, and not
 /// for `Set`, because its functions move the map inside out of it.
@@ -94,6 +98,7 @@ pub fn category_of_name(name: &str) -> Option<ValueCategory> {
     }
     match name {
         "String" | "Fn" | "dyn" => Some(ValueCategory::Data),
+        _ if COUNTED_TYPES.contains(&name) => Some(ValueCategory::Data),
         "()" | "!" | "Bool" | "Char" | "Int" | "ISize" | "USize" | "Int8" | "Int16" | "Int32"
         | "Int64" | "Int128" | "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "UInt128"
         | "Float" | "Float32" | "Float64" | "Ref" | "RefMut" => Some(ValueCategory::Plain),
@@ -146,14 +151,23 @@ pub struct Ownership {
 }
 
 impl Ownership {
-    /// Drops all facts that save the count of a copy: borrowed parameters,
+    /// Uses no fact that saves the count of a copy: borrowed parameters,
     /// borrowed names and the values that a last use hands over (`last_use.rs`
-    /// reads the flag). Then a value of a data type is released only when each
-    /// of its owners has let go of it, whatever the analysis found out. The
-    /// memory gates compare every program with this build of it.
+    /// and the code generator read the flag). Then a value of a data type is
+    /// released only when each of its owners has let go of it, whatever the
+    /// analysis found out. The memory gates compare every program with this
+    /// build of it.
+    ///
+    /// A program can see when the last copy of a channel or a lock goes. So the
+    /// facts about values that hold one stay in use (`borrows_value` and
+    /// `type_is_transferable` in the code generator), and these values end at
+    /// the same time in both builds.
     pub fn count_every_copy(&mut self) {
-        self.calls.clear();
-        self.borrows = Borrows::default();
+        for mode in self.calls.values_mut().flatten() {
+            if *mode == ParamMode::Use {
+                *mode = ParamMode::Count;
+            }
+        }
         self.counts_every_copy = true;
     }
 }
@@ -208,6 +222,9 @@ pub enum ParamMode {
     Use,
     /// The callee takes the value over.
     Take,
+    /// The callee only uses the value, but gets a copy of its own. Only
+    /// [`Ownership::count_every_copy`] makes this mode, for generated code.
+    Count,
 }
 
 /// What a function does with the handles it gets and returns.
@@ -1087,12 +1104,27 @@ impl<'a> Analysis<'a> {
             .any(|(name, _)| name == "RwLockWriteGuardKind")
     }
 
+    /// Whether every type with the name `short` has the shape of the one in
+    /// `std.concurrent`.
+    fn is_counted_declared(&self, short: &str) -> bool {
+        self.structs.get(short).is_some_and(|defs| {
+            defs.iter().all(|def| {
+                def.generics.len() == 1
+                    && matches!(def.fields.as_slice(), [(name, ty)] if name == "handle" && ty == "Int")
+            })
+        })
+    }
+
     /// [`category_of_name`], unless the program declares a type with the name
-    /// of a primitive one: then the parts of that type decide. Nothing closes a
-    /// lock guard, so only this analysis has to know about [`LOCK_RIGHT`].
+    /// of a primitive one: then the parts of that type decide.
     fn category_of_name(&self, short: &str) -> Option<ValueCategory> {
         if short == LOCK_RIGHT && self.is_lock_right_declared() {
             return Some(ValueCategory::Unique);
+        }
+        if COUNTED_TYPES.contains(&short) {
+            return self
+                .is_counted_declared(short)
+                .then_some(ValueCategory::Data);
         }
         let category = category_of_name(short)?;
         let is_declared = self.structs.contains_key(short) || self.enums.contains_key(short);

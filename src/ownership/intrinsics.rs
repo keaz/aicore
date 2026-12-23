@@ -273,6 +273,7 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_conc_mutex_close_intrinsic"
         | "aic_conc_rwlock_close_intrinsic"
         | "aic_conc_detach_intrinsic"
+        | "aic_conc_guard_end_intrinsic"
         | "aic_fs_file_close_intrinsic"
         | "aic_io_file_close_intrinsic"
         | "aic_io_tcp_close_intrinsic"

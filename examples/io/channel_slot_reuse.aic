@@ -6,8 +6,8 @@ struct FakeConn {
     id: Int,
 }
 
-// Opens and closes `rounds` channels one after another. The runtime table has
-// 128 slots, so this only succeeds because closed channels give their slot back.
+// Opens and closes `rounds` channels one after another. A closed channel gives
+// its slot in the runtime back.
 fn churn_channels(rounds: Int) -> Int effects { concurrency } capabilities { concurrency } {
     let mut ok = 0;
     let mut i = 0;

@@ -611,7 +611,9 @@ intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
 /// `aic_conc_detach_intrinsic` in `std.concurrent`.
 ///
 /// Takes a channel, mutex or reader-writer lock from its owner and returns its
-/// id. Nothing closes the resource automatically from then on.
+/// id. From now on the resource counts its owners and closes with the last one.
+/// It starts with one owner, for a channel with one sender and one receiver. The
+/// caller makes them from the id with `aic_conc_own_handle_intrinsic`.
 ///
 /// ## Example
 /// ```aic
@@ -624,6 +626,22 @@ intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
 /// ## Errors
 /// This function does not fail.
 intrinsic fn aic_conc_detach_intrinsic[T](handle: T) -> Int effects { concurrency };
+/// `aic_conc_guard_end_intrinsic` in `std.concurrent`.
+///
+/// Ends a guard: its lock gets the value back and opens. The same happens to a
+/// guard that goes out of scope.
+///
+/// ## Example
+/// ```aic
+/// // Import `std.concurrent` and call `aic_conc_guard_end_intrinsic` with module-specific arguments.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// This function does not fail.
+intrinsic fn aic_conc_guard_end_intrinsic[T](guard: MutexGuard[T]) -> () effects { concurrency };
 /// `aic_conc_mutex_int_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -1300,10 +1318,7 @@ fn take_payload_string_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
-    match conc_int_to_u32_result(payload_id) {
-        Ok(payload_id_u32) => take_payload_string_u32(payload_id_u32),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    take_payload_string_int(payload_id)
 }
 
 /// `take_payload_bytes` in `std.concurrent`.
@@ -1437,13 +1452,7 @@ fn store_payload_for_channel_u32[T](
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
-    match store_payload_for_channel_u32(value) {
-        Ok(payload_id_u32) => match conc_u32_to_int_result(payload_id_u32) {
-            Ok(payload_id) => Ok(payload_id),
-            Err(err) => Err(map_concurrency_to_channel_error(err)),
-        },
-        Err(err) => Err(err),
-    }
+    store_payload_for_channel_int(value)
 }
 
 /// `none_from_receiver` in `std.concurrent`.
@@ -1512,10 +1521,7 @@ fn take_payload_for_channel[T](
     payload_id: Int,
     hint: Receiver[T],
 ) -> Result[T, ChannelError] effects { concurrency } {
-    match conc_int_to_u32_result(payload_id) {
-        Ok(payload_id_u32) => take_payload_for_channel_u32(payload_id_u32, hint),
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    take_payload_for_channel_int(payload_id, hint)
 }
 
 /// `decode_payload_for_receiver` in `std.concurrent`.
@@ -1762,7 +1768,8 @@ fn decode_rwlock_write_payload[T](
 
 /// `try_channel` in `std.concurrent`.
 ///
-/// Creates a channel with room for one value.
+/// Creates a channel with room for one value. It closes with the last `Sender` or
+/// the last `Receiver`.
 ///
 /// ## Example
 /// ```aic
@@ -1773,7 +1780,8 @@ fn decode_rwlock_write_payload[T](
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns `Io` when every runtime channel slot is in use.
+/// Returns `Io` when the channel cannot be created, for example because
+/// `AIC_RT_LIMIT_CONC_CHANNELS` channels are open.
 fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
     try_buffered_channel(1)
 }
@@ -1791,8 +1799,7 @@ fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effect
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
-    let id = channel_handle_or_zero(1);
-    (Sender { handle: id }, Receiver { handle: id })
+    buffered_channel(1)
 }
 
 /// `buffered_channel` in `std.concurrent`.
@@ -1808,23 +1815,18 @@ fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency } {
-    let id = channel_handle_or_zero(capacity);
-    (Sender { handle: id }, Receiver { handle: id })
-}
-
-/// The handle for the constructors without a `Result`: `0` after a failure.
-fn channel_handle_or_zero(capacity: Int) -> Int effects { concurrency } {
-    match aic_conc_channel_int_buffered_intrinsic(capacity) {
-        Ok(ch) => aic_conc_detach_intrinsic(ch),
-        Err(_) => 0,
+    match try_buffered_channel::[T](capacity) {
+        Ok(ch) => ch,
+        Err(_) => (Sender { handle: 0 }, Receiver { handle: 0 }),
     }
 }
 
 /// `try_buffered_channel` in `std.concurrent`.
 ///
-/// Like `buffered_channel`, but reports a failure instead of returning handle
-/// `0`: `InvalidInput` for a capacity outside `1..=1048576`, and `Io` when every
-/// runtime channel slot is in use.
+/// Creates a channel with room for `capacity` values. It closes with the last
+/// `Sender` or the last `Receiver`. Reports a failure instead of returning handle
+/// `0`: `InvalidInput` for a capacity outside `1..=1048576`, and `Io` when the
+/// channel cannot be created.
 ///
 /// ## Example
 /// ```aic
@@ -1841,8 +1843,8 @@ fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), Co
         Ok(ch) => {
             let id = aic_conc_detach_intrinsic(ch);
             Ok((
-                Sender { handle: id },
-                Receiver { handle: id },
+                aic_conc_own_handle_intrinsic(Sender { handle: id }),
+                aic_conc_own_handle_intrinsic(Receiver { handle: id }),
             ))
         },
         Err(err) => Err(err),
@@ -1872,8 +1874,8 @@ fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Rece
 
 /// `close_sender` in `std.concurrent`.
 ///
-/// Closes the channel for sending. Values already buffered can still be
-/// received; the runtime releases the channel slot once the last one is taken.
+/// Closes the channel for sending, for all copies of `tx`. Values already buffered
+/// can still be received. The last `Sender` that goes away does the same.
 ///
 /// ## Example
 /// ```aic
@@ -1891,9 +1893,9 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 
 /// `close_receiver` in `std.concurrent`.
 ///
-/// Closes the channel and discards every value still buffered in it, so the
-/// runtime releases the channel slot. Closing a channel whose slot was already
-/// released returns `Ok(true)`.
+/// Closes the channel, for all copies of `rx`, and drops every value still
+/// buffered in it. The last `Receiver` that goes away does the same. Closing a
+/// channel again returns `Ok(true)`.
 ///
 /// ## Example
 /// ```aic
@@ -1909,8 +1911,7 @@ fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects 
     let closed = aic_conc_close_channel_intrinsic(IntChannel { handle: rx.handle });
     match closed {
         Ok(_) => if true {
-            // Drop the payloads still buffered. Taking the last one lets the
-            // runtime release the channel slot.
+            // Drop the payloads still buffered.
             let mut draining = true;
             while draining {
                 match aic_conc_try_recv_int_intrinsic(IntChannel { handle: rx.handle }) {
@@ -3436,7 +3437,8 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 
 /// `try_new_mutex` in `std.concurrent`.
 ///
-/// Moves `value` behind a lock. Nothing is copied.
+/// Moves `value` behind a lock. Nothing is copied. The last copy of the lock
+/// closes it and drops the value.
 ///
 /// ## Example
 /// ```aic
@@ -3451,7 +3453,10 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
-            Ok(raw) => Ok(Mutex { handle: aic_conc_detach_intrinsic(raw) }),
+            Ok(raw) => {
+                let id = aic_conc_detach_intrinsic(raw);
+                Ok(aic_conc_own_handle_intrinsic(Mutex { handle: id }))
+            },
             Err(err) => {
                 let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                 Err(err)
@@ -3569,6 +3574,9 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 
 /// `unlock_guard` in `std.concurrent`.
 ///
+/// Puts the value of the guard back and opens the lock. A guard that goes out of
+/// scope does the same.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `unlock_guard` with module-specific arguments.
@@ -3580,34 +3588,16 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
-    let ended = g;
-    let payload_id = match aic_conc_payload_store_value_intrinsic(ended.value) {
-        Ok(id) => id,
-        Err(_) => 0,
-    };
-    let is_rwlock_write = match ended.guard_kind {
-        RwLockWriteGuardKind => true,
-        _ => false,
-    };
-    let unlocked = if is_rwlock_write {
-        aic_conc_rwlock_write_unlock_intrinsic(IntRwLock { handle: ended.handle }, payload_id)
-    } else {
-        aic_conc_mutex_unlock_intrinsic(IntMutex { handle: ended.handle }, payload_id)
-    };
-    match unlocked {
-        Ok(_) => (),
-        Err(_) => {
-            // The lock did not take the value over.
-            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-        },
-    }
+    aic_conc_guard_end_intrinsic(g)
 }
 
 /// `close_lock` in `std.concurrent`.
 ///
-/// Closes a `Mutex[T]` and drops its value. A thread that waits for the lock,
-/// and every later `lock`, gets `Closed`. While a guard holds the value, the
-/// mutex closes at once and `unlock_guard` drops the value.
+/// Closes a `Mutex[T]` for all its copies and drops its value. The last copy that
+/// goes away does the same, so a program needs this only to close early. A thread
+/// that waits for the lock, and every later `lock`, gets `Closed`. While a guard
+/// holds the value, the mutex closes at once and the end of the guard drops the
+/// value.
 ///
 /// ## Example
 /// ```aic
@@ -3620,21 +3610,13 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
 /// ## Errors
 /// Returns `NotFound` when the handle names no mutex.
 fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    let handle = m.handle;
-    match aic_conc_mutex_lock_intrinsic(IntMutex { handle: handle }, 0) {
-        Ok(payload_id) => {
-            let closed = aic_conc_mutex_close_intrinsic(IntMutex { handle: handle });
-            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-            closed
-        },
-        // A guard still holds the value and gives it up later.
-        Err(_) => aic_conc_mutex_close_intrinsic(IntMutex { handle: handle }),
-    }
+    aic_conc_mutex_close_intrinsic(IntMutex { handle: m.handle })
 }
 
 /// `try_new_rwlock` in `std.concurrent`.
 ///
-/// Moves `value` behind a lock. Nothing is copied.
+/// Moves `value` behind a lock. Nothing is copied. The last copy of the lock
+/// closes it and drops the value.
 ///
 /// ## Example
 /// ```aic
@@ -3649,7 +3631,10 @@ fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concur
 fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
-            Ok(raw) => Ok(RwLock { handle: aic_conc_detach_intrinsic(raw) }),
+            Ok(raw) => {
+                let id = aic_conc_detach_intrinsic(raw);
+                Ok(aic_conc_own_handle_intrinsic(RwLock { handle: id }))
+            },
             Err(err) => {
                 let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                 Err(err)
@@ -3724,6 +3709,9 @@ fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effec
 
 /// `close_rwlock` in `std.concurrent`.
 ///
+/// Closes an `RwLock[T]` for all its copies and drops its value, like `close_lock`
+/// for a `Mutex[T]`.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `close_rwlock` with module-specific arguments.
@@ -3735,18 +3723,5 @@ fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effec
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    let handle = rw.handle;
-    match aic_conc_rwlock_write_lock_intrinsic(IntRwLock { handle: handle }, 0) {
-        Ok(payload_id) => {
-            let closed = aic_conc_rwlock_close_intrinsic(IntRwLock { handle: handle });
-            let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-            let _unlocked = aic_conc_rwlock_write_unlock_intrinsic(
-                IntRwLock { handle: handle },
-                0,
-            );
-            closed
-        },
-        // A reader or writer still holds the lock and gives its value up later.
-        Err(_) => aic_conc_rwlock_close_intrinsic(IntRwLock { handle: handle }),
-    }
+    aic_conc_rwlock_close_intrinsic(IntRwLock { handle: rw.handle })
 }

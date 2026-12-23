@@ -44,6 +44,7 @@ mod generator_memory;
 mod generator_net_tls_buffer;
 mod generator_path_proc;
 mod generator_place;
+mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_traits;
@@ -1777,6 +1778,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_char_is_whitespace_intrinsic",
     "aic_char_to_int_intrinsic",
     "aic_conc_detach_intrinsic",
+    "aic_conc_guard_end_intrinsic",
     "aic_conc_own_handle_intrinsic",
     "aic_env_all_vars_intrinsic",
     "aic_env_arch_intrinsic",
@@ -5467,7 +5469,7 @@ fn resource_drop_runtime_fn(action: ResourceDropAction) -> &'static str {
         ResourceDropAction::NetTcpClose => "aic_rt_net_tcp_close",
         ResourceDropAction::NetTlsClose => "aic_rt_tls_close",
         ResourceDropAction::BufferClose => "aic_rt_buffer_close",
-        ResourceDropAction::ConcurrencyCloseChannel => "aic_rt_conc_close_channel",
+        ResourceDropAction::ConcurrencyCloseChannel => "aic_rt_conc_channel_end",
         ResourceDropAction::ConcurrencyCloseMutex => "aic_rt_conc_mutex_close",
         ResourceDropAction::ConcurrencyCloseRwLock => "aic_rt_conc_rwlock_close",
         ResourceDropAction::ConcurrencyArcRelease => "aic_rt_conc_arc_release",

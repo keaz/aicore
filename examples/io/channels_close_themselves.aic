@@ -1,0 +1,112 @@
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+// Nothing in this program closes a channel or a lock. A `Sender`, `Receiver`,
+// `Mutex` or `RwLock` can have many copies, also in other threads, and the last
+// copy that goes away closes the object and releases what is still in it.
+
+fn producer(out: Sender[String], name: String) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut sent = 0;
+    for i in 0..50 {
+        sent = match send(out, f"{name} {i}") {
+            Ok(_) => sent + 1,
+            Err(_) => sent,
+        };
+    };
+    sent
+}
+
+// Reads until the last sender is gone.
+fn consumer(input: Receiver[String], seen: Mutex[Vec[String]]) -> Int effects { concurrency } capabilities { concurrency } {
+    let mut count = 0;
+    loop {
+        match recv(input) {
+            Ok(message) => match add(seen, message) {
+                Ok(_) => { count = count + 1; },
+                Err(_) => { break; },
+            },
+            Err(_) => { break; },
+        };
+    };
+    count
+}
+
+// The guard gives the lock back at the end of the function, also when `?`
+// returns early.
+fn add(seen: Mutex[Vec[String]], message: String) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(seen)?;
+    guard.value = vec.push(guard.value, message);
+    Ok(guard.value.len)
+}
+
+// Four producers and two consumers share one channel. Returns how many messages
+// arrived.
+fn share_one_channel() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let nothing: Vec[String] = [];
+    let seen = try_new_mutex(nothing)?;
+    let mut consumers: Vec[Task[Int]] = [];
+    let mut producers: Vec[Task[Int]] = [];
+    {
+        let (out, input) = try_buffered_channel::[String](8)?;
+        for i in 0..2 {
+            consumers = vec.push(consumers, try_spawn(|| -> Int { consumer(input, seen) })?);
+        };
+        for i in 0..4 {
+            producers = vec.push(producers, try_spawn(|| -> Int { producer(out, f"p{i}") })?);
+        };
+        // The two ends of this function go away here. The threads have theirs.
+    }
+    for task in producers {
+        join_value(task)?;
+    };
+    let mut received = 0;
+    for task in consumers {
+        received = received + join_value(task)?;
+    };
+    let guard = lock(seen)?;
+    Ok(if guard.value.len == received { received } else { 0 })
+}
+
+// The receiver goes first, with three messages in the channel. Returns 1 when
+// the sender hears about it.
+fn receiver_leaves() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let out = {
+        let (out, input) = try_buffered_channel::[String](8)?;
+        for i in 0..3 {
+            send(out, f"unread {i}");
+        };
+        out
+    };
+    Ok(match send(out, "late") {
+        Ok(_) => 0,
+        Err(Closed) => 1,
+        Err(_) => 0,
+    })
+}
+
+// 2,000 of each kind at the same time, and none of them is closed by hand.
+fn many() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut ends: Vec[(Sender[Int], Receiver[Int])] = [];
+    let mut locks: Vec[Mutex[Int]] = [];
+    let mut tables: Vec[RwLock[String]] = [];
+    for i in 0..2000 {
+        ends = vec.push(ends, try_buffered_channel::[Int](1)?);
+        locks = vec.push(locks, try_new_mutex(i)?);
+        tables = vec.push(tables, try_new_rwlock(f"table {i}")?);
+    };
+    Ok(ends.len + locks.len + tables.len)
+}
+
+fn or_zero(result: Result[Int, ConcurrencyError]) -> Int {
+    match result {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    println_str(f"{or_zero(share_one_channel())} {or_zero(receiver_leaves())} {or_zero(many())}");
+    0
+}

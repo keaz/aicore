@@ -141,16 +141,19 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 
 ## Channel Usage
 
-- `new_pool(...)` keeps one request channel open for the life of the pool. Every
-  `acquire(...)` round and every `pool_stats(...)` call opens a reply channel and
-  closes it before returning, which releases its runtime slot. A process can make
-  any number of these calls; only channels open at the same time count against the
-  128-slot runtime table (see `docs/io-concurrency-runtime.md#channel-slot-lifetime`).
+- A pool has a manager task. The manager owns the lock that holds the request
+  channel, and `Pool.handle` is the id of this lock. So a pool stays open until
+  `close_pool(...)`, also when the `Pool` value goes away.
+- Every `acquire(...)` round and every `pool_stats(...)` call opens a reply channel,
+  which closes itself at the end of the call. A process can make any number of
+  these calls.
 - When the caller gave up on a reply channel, the manager's late `send` on it fails
   with `Closed` even if a new channel already reuses the slot, so the manager
   reclaims the lease.
-- If the channel table is full, `new_pool(...)` returns `ConnectionFailed` and
-  `acquire(...)` returns `Closed`.
+- `new_pool(...)` returns `ConnectionFailed` when it cannot start: with an open
+  limit (`AIC_RT_LIMIT_CONC_...`), when no task is free, or when more than 4,096
+  channels are open at the same time. `acquire(...)` returns `Closed` when it gets
+  no reply channel.
 
 ## Validation
 

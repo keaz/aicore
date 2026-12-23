@@ -1066,7 +1066,7 @@ Verification: `tests/memory_management_tests.rs`; `debug_runtime_detects_misuse_
 
 What each gate finds, how to work with a failure, and the limits: [Memory gates](verification-quality/memory-gates.md).
 
-- **Reference build.** `aic run --count-every-copy` (hidden) calls `Ownership::count_every_copy` before code generation. It clears `calls` and `borrows`, and `LastUses::of_program` returns no last use. A new result of the analysis that saves a count has to be turned off there too, or no gate can find a mistake in it.
+- **Reference build.** `aic run --count-every-copy` (hidden) calls `Ownership::count_every_copy` before code generation. Parameters that are only used get the mode `Count` (the callee has a copy of its own), and `borrows_value` and `type_is_transferable` in the code generator refuse every borrow and every last use. Values that hold a channel or a lock are the exception, because a program can see when their last copy goes: they work as in the normal build. A new result of the analysis that saves a count has to be turned off for this build too, or no gate can find a mistake in it.
 - **Sanitizers.** `RuntimeInstrumentationOptions` has `check_leaks`, `asan` and `tsan`. `add_function_attribute` gives every generated function the attribute that clang needs to instrument it. Functions that the generator writes in another form than a line that starts with `define ` would not be checked.
 - **`aic run`** starts a small shell next to the program (`spawn_guard` in `src/sandbox.rs`). The shell waits for the end of a pipe that only `aic` holds, and stops the program then, so a killed `aic run` leaves no program behind.
 - **Gate scripts.** `scripts/ci/example_programs.py` has what all gates share: which examples run, one scratch folder and one process group for each run, time limits, and the compiled runtime. `leak-gate.py`, `sanitizer-gate.py` and `memory-fuzz.py` use it.
@@ -1084,20 +1084,20 @@ Pick one of two protocols for a new table:
 | Protocol | For | Calls |
 |---|---|---|
 | One thread at a time | objects whose calls only work in memory: maps, buffers, payloads, `Arc` | `aic_rt_slot_lock`, `aic_rt_slot_unlock`, `aic_rt_slot_close_locked`. The user count in the state of the slot is the lock, so one compare-exchange checks the handle and takes it. |
-| Counted users | objects whose calls can block: files, processes, sockets, TLS streams, async operations, tasks, locks | `aic_rt_slot_enter`, `aic_rt_slot_leave`, `aic_rt_slot_close`. The check and the count are one atomic step. The last thread that leaves a closed slot releases the object and calls `aic_rt_slot_put`. An object that needs one, has a lock of its own. |
+| Counted users | objects whose calls can block: files, processes, sockets, TLS streams, async operations, tasks, channels, locks | `aic_rt_slot_enter`, `aic_rt_slot_leave`, `aic_rt_slot_close`. The check and the count are one atomic step. The last thread that leaves a closed slot releases the object and calls `aic_rt_slot_put`. An object that needs one, has a lock of its own. |
 
 - Use the `AIC_RT_USE_...` macros (`AIC_RT_USE_MAP`, `AIC_RT_USE_SOCKET`, ...) where they exist: they leave the slot at every way out of the scope. Never keep a slot pointer after that.
 - A slot that is not open belongs to one thread (the one that took it, keeps it, or left it last), which changes `state` with a plain load and store. Every other thread, also one with an old handle, changes `state` only with a compare-exchange from a value that is open for its handle. ThreadSanitizer does not find a mistake here, because all accesses are atomic. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` (`src/codegen/tests.rs`) does.
 - A slot lock is not recursive. While one is held, run no code that can close or open an object of the program: release the old value (`aic_rt_box_release`) after the unlock. Making a second owner of a value and handing it over with `AIC_RT_SHARE` are allowed, because they run no code of the program. `AIC_RT_SEND` can run a `drop` method. The `eq` and `cmp` of map keys run under the lock too: a key cannot hold a handle, so they do not reach the map.
 - Do not wait for a socket, a process, a task or a timer with a lock.
-- `AIC_RT_ID_TABLE_INIT` is for ids that `std` also gives out as `UInt32` (processes, tasks, payloads, `Arc`): 12 bits for the slot and 18 for the use counter. `aic_rt_id_of_handle` and `aic_rt_handle_of_id` convert. A stale id is recognized until its slot was used 262,144 times more.
+- `AIC_RT_ID_TABLE_INIT` is for ids that `std` also gives out as `UInt32` (processes, tasks, channels, payloads, `Arc`): 12 bits for the slot and 18 for the use counter. A slot after the first 4,096 has the full handle with bit 61 (`AIC_RT_ID_LONG`) as its id, which does not fit into a `UInt32`. `aic_rt_id_of_handle` and `aic_rt_handle_of_id` convert. A stale id is recognized until its slot was used 262,144 times more.
 - Each thread keeps one map slot and one buffer slot for itself (`aic_rt_slot_take_kept`), so a loop that creates and drops maps does not touch the shared list. A new kind of thread that runs AICore code has to call `aic_rt_slots_thread_ends` at its end.
 
 **All variables of the runtime.** Every `static` variable that is not `const` is in this list. Add a new one here with its reason. *Once* means that `pthread_once` writes it before the first read.
 
 | Variables | Why they are safe |
 |---|---|
-| `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; atomics and thread-locals are never closed, and their values are atomic or belong to one thread. |
+| `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_channels`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops`, `aic_rt_routers` | Slot tables, atomics only. The slots follow a protocol above; atomics and thread-locals are never closed, and their values are atomic or belong to one thread. |
 | `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
 | `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
 | `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
@@ -1108,7 +1108,6 @@ Pick one of two protocols for a new table:
 | `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
 | `aic_rt_log_level`, `aic_rt_log_json`, `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. The first two get their start value once. |
 | `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_http_*_limit`, `aic_rt_router_route_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
-| `aic_rt_conc_channels` | A lock in each channel. Lock `aic_rt_conc_channel_table_mutex` for taking a slot and for `aic_rt_conc_channel_next`. |
 | `aic_rt_conc_scopes` | Lock `aic_rt_conc_scope_mutex`. |
 | `aic_rt_net_async_queue`, `_queue_head`, `_queue_tail`, `_queue_len`, `aic_rt_net_async_workers`, `_workers_started`, `_worker_count`, `_shutdown_requested` | Lock `aic_rt_net_async_queue_mutex`. |
 | The non-blocking mode of a socket (`nonblocking_users`, `nonblocking_before` in its slot) | Lock `aic_rt_net_nonblocking_mutex`. |
@@ -1154,13 +1153,42 @@ A block that the value holds more than once gets one copy (`aic_rt_walk_find_cop
 
 **Tables.** `AicConcValue` holds a value of a payload or an `Arc` in the slot itself (up to 64 bytes) or in a block. `aic_rt_conc_payload_store_value` and `aic_rt_conc_arc_new_value` take the value over, also when they fail: then they release it. `aic_rt_conc_payload_take_value` moves it out, and `aic_rt_conc_arc_get_value` makes a second owner. Nothing goes through JSON.
 
-**Guards.** `MutexGuard` has one owner because its field `guard_kind` has the type `GuardKind`, which `Analysis::category_of_name` in `src/ownership.rs` treats as a type with one owner (`LOCK_RIGHT`). Only the analysis knows this. The generated code sees a plain enum, because nothing closes a guard.
+**Guards.** See [Channels and Locks](#channels-and-locks-mem-t16).
 
 **A new way between threads** has to hand the value over before another thread can see it: use `emit_value_for_runtime` for a value and `gen_thread_entry` for a closure.
 
 **A new type with storage** needs a case in `type_has_blocks`, `push_hand_over` and `push_share`.
 
 Verification: `sending_*`, `an_arc_gives_its_value_to_threads_without_a_copy`, `a_change_of_a_shared_value_stays_in_its_thread`, `every_kind_of_value_can_cross_threads`, `a_waiting_future_can_share_storage_with_another_thread` and `a_constructor_that_fails_returns_an_error_and_drops_its_value` in `tests/memory_management_tests.rs`; `a_lock_guard_gives_its_lock_back_once` in `tests/ownership_tests.rs`; `make test-tsan`; `make examples-tsan-check`. Examples: `examples/io/shared_values.aic`, `examples/io/lock_guard_invalid.aic`.
+
+## Channels and Locks (MEM-T16)
+
+User-facing rules: [Channels and Locks Close Themselves](io-concurrency-runtime.md#channels-and-locks-close-themselves). The code: `src/codegen/generator_shared_objects.rs`, `src/codegen/runtime/part03.c` and `part04.c`.
+
+**Counted types.** `COUNTED_TYPES` in `src/ownership.rs` lists `Mutex`, `Receiver`, `RwLock` and `Sender`. Their category is data, so the analysis allows copies. `is_counted_declared` checks the shape of the declaration, because a program can have a type with the same name; the generated code does the same in `counted_handle`.
+
+- The value is the id. A copy calls `aic_rt_conc_{sender,receiver,mutex,rwlock}_retain`, and the end of a value calls `..._end` through `aic_rt_handle_release`. An alias (`HANDLE_ALIAS_BIT`) and id 0 do neither. The counts are atomics in the slot of the object, so an owner can go away on any thread.
+- A struct literal is an alias, as for other handles. `std.concurrent` makes the owners: it creates an `IntChannel`, `IntMutex` or `IntRwLock` with one owner, `aic_conc_detach_intrinsic` makes the object counted with one owner of each kind, and `aic_conc_own_handle_intrinsic` turns the literal into that owner. So exactly one owner for each count, and only there.
+- The last use of such a value hands it over when it is taken (`own_value`), so an element that leaves a `Vec` is not kept by the old `Vec`. A last use that only borrows does not end it (`borrowed_argument`): the channel or lock stays open to the end of the scope. The reference build of the memory gates does the same.
+- A `Vec` that shares its buffer gets one of its own before an element with a channel or lock is removed (`aic_rt_vec_start_removal`, `AIC_RT_ELEM_LEAVES`). Otherwise the element would stay in the buffer for as long as the vector that no longer has it. Elements that are or hold a closure do not say what they captured, so there it can still happen.
+- The runtime does not know whether the number in a queue or lock is a payload id or a plain `Int`. `slot->counted` says so: only a counted object releases what it holds.
+- `aic_rt_conc_channel_leave` and `aic_rt_conc_lock_leave` return the slot when the object is closed, its owners are gone and no thread is in it.
+- The payloads of a queue are released after the lock of the channel is free, because a `drop` method can use the same channel.
+
+**Guards.** The field `guard_kind` of a `MutexGuard` has the type `GuardKind`, which the analysis treats as a type with one owner (`LOCK_RIGHT`). In generated code this enum has a hidden drop flag, the right to unlock:
+
+| Flag | Meaning |
+|---|---|
+| 0 | Moved away or a second reference: the end does nothing. |
+| 1 (`DROP_FLAG_SET`) | The end gives the value back and unlocks. `filled_guard` sets it for a new guard and for a new `value`. |
+| -1 (`GUARD_EMPTY`) | The value moved out (`note_guards_emptied`): the end closes the lock. |
+| above 1 | Shared with a second owner, as for other drop flags. |
+
+`gen_guard_end_call` stores the value and calls `aic_rt_conc_guard_end`. `unlock_guard` is `aic_conc_guard_end_intrinsic`, which takes its argument. A plain `let g2 = g` in `std` would only be a second name, and the guard of the caller would end later.
+
+**A new counted type** needs an entry in `COUNTED_TYPES`, in `counted_handle`, and in the leak report (`aic_rt_report_open_handles` in `part05.c`).
+
+Verification: `the_last_copy_closes_a_channel_or_a_lock`, `a_channel_closes_with_its_last_copy_in_another_thread` and `a_guard_gives_its_lock_back_on_every_way_out` in `tests/handle_cleanup_tests.rs`; `channels_and_locks_have_many_owners` in `tests/ownership_tests.rs`; `one_slot_serves_100_000_channels_and_locks`, `a_channel_that_holds_its_own_receiver_is_reported` and `a_lock_that_protects_itself_is_reported` in `tests/memory_management_tests.rs`. Example: `examples/io/channels_close_themselves.aic`.
 
 ## Handle Ownership and Last Use (MEM-T3, #471)
 
@@ -1181,7 +1209,7 @@ User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`
 - So a handle is closed at most once even if the analysis is imprecise; a missing move entry shows up as an open handle or a use after close, not as a double close.
 - **Drop flag.** A user type with a `Drop` impl has a hidden last field of type `i64` (`layout.drop_flag`, `drop_flag_index`). `set_drop_flag` sets it to 1 when a value is built, also by the JSON decoder; everything that builds such a value has to call it. It is 0 in a moved value, in an alias, and in the value that `drop` receives. The release glue (`push_owner_drop`) calls `drop` when the flag is set, and `drop` then owns the fields; with a flag of 0 it only releases the fields. A handle type with a `Drop` impl needs no flag, because its id says who owns it.
 - A second owner of a value shares the duty to run `drop`: `push_share_drop_flags` calls `aic_rt_drop_flag_share` on the flags of the source before the copy, which gives both the same number above 1. The release glue asks `aic_rt_drop_flag_ends` for such a number, and the last one runs `drop`.
-- `aic_vec_take_intrinsic(v, i)` moves an element out of a `Vec`; `vec.take_at`, iterators and deques use it. `aic_vec_swap_remove_intrinsic` is the same for `vec.swap_remove`. `aic_conc_own_handle_intrinsic`, `aic_io_own_handle_intrinsic` and `aic_tls_own_handle_intrinsic` turn a literal around a raw id (`Arc { handle: id }`, an alias) into the owner. `aic_conc_detach_intrinsic` does the opposite for the plain ids in `Sender`, `Receiver`, `Mutex` and `RwLock`.
+- `aic_vec_take_intrinsic(v, i)` moves an element out of a `Vec`; `vec.take_at`, iterators and deques use it. `aic_vec_swap_remove_intrinsic` is the same for `vec.swap_remove`. `aic_conc_own_handle_intrinsic`, `aic_io_own_handle_intrinsic` and `aic_tls_own_handle_intrinsic` turn a literal around a raw id (`Arc { handle: id }`, an alias) into the owner. `aic_conc_detach_intrinsic` takes a channel or lock from its unique owner and makes it counted, see [Channels and Locks](#channels-and-locks-mem-t16).
 - A second owner of a value registers itself in the runtime (`aic_rt_handle_share`), and the last owner closes the resource.
 
 **Last use (`src/last_use.rs`).** The pass runs when the generator starts, after contracts became assertions. It turns each function into a tree of steps in evaluation order and walks it backward with the places that are still read later. It knows names and control flow only, no types.

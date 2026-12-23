@@ -21,10 +21,12 @@ The first four are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs 
 
 `aic run --count-every-copy` is a hidden option. It turns off the three results of the analysis: which parameters are borrowed (`CallModes`), which names and captures are borrowed (`Borrows`), and what the last use of a value takes over (`LastUses`). Every copy is then counted, so no mistake in these results can reach the program. That makes its output the right one.
 
+Values that hold a channel or a lock are the exception. The last copy closes the channel or lock, and the program can see that, so these values are borrowed and handed over as in the normal build. Otherwise a program that reads until its channel closes would wait for ever in the reference build. For these values, only the leak check and the sanitizers find a mistake.
+
 - `examples-leak-check` and `memory-fuzz` compare the output of a program with that of its reference build. The output has the order in which `drop` methods run.
 - This comparison is the most important check. A borrow that ends too late can read memory that is valid but has another value. Then `--check-leaks` and `--asan` report nothing.
 - Two differences are allowed. A `dyn` value can hide a type with a `drop` method. Its names can borrow or share it, so `drop` can run earlier or later. The random programs mark these lines with `~`, and the gate compares them without their order. The other one is the capacity of a vector: `vec.take_at` and `vec.pop` give room back only when the vector has one owner. A program that prints a capacity is in `SHOWS_COUNTS` in `scripts/ci/leak-gate.py`.
-- `Ownership::count_every_copy` (`src/ownership.rs`) is the switch. When you add a result of the analysis that saves a count, turn it off there too.
+- `Ownership::count_every_copy` (`src/ownership.rs`) is the switch. When you add a result of the analysis that saves a count, turn it off for this build too.
 
 ## Random programs
 

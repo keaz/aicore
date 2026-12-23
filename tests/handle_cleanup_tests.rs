@@ -466,8 +466,6 @@ async fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn concurrency_values_close_with_their_last_owner() {
-    // The `Arc` ends with its second owner. Nothing owns a mutex or a
-    // reader-writer lock, so what they hold is closed when the process ends.
     assert_output(
         r#"
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
@@ -495,7 +493,168 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 }
 "#,
         "look arc 0; look m1 0; close m1; unlocked; look rw 0; take 1; close sent; 2; end; \
-         close arc; close m2; close rw",
+         close rw; close m2; close arc",
+    );
+}
+
+#[test]
+fn the_last_copy_closes_a_channel_or_a_lock() {
+    // The queue is read to its end after the last sender, and is closed with
+    // the last receiver. A guard whose value went away closes its lock.
+    assert_output(
+        r#"
+fn sends(tx: Sender[Res], name: String) -> () effects { io, concurrency } capabilities { io, concurrency } {
+    match send(tx, open(name)) { Ok(_) => (), Err(_) => println_str(f"not sent {name}") };
+}
+fn receives(rx: Receiver[Res]) -> () effects { io, concurrency } capabilities { io, concurrency } {
+    match recv(rx) { Ok(r) => println_str(f"got {r.name}"), Err(Closed) => println_str("closed"), Err(_) => println_str("other") };
+}
+fn half() -> Receiver[Res] effects { io, concurrency } capabilities { io, concurrency } {
+    let (tx, rx): (Sender[Res], Receiver[Res]) = buffered_channel(4);
+    let second = tx;
+    sends(tx, "one");
+    sends(second, "two");
+    rx
+}
+fn other_half() -> Sender[Res] effects { io, concurrency } capabilities { io, concurrency } {
+    let (tx, rx): (Sender[Res], Receiver[Res]) = buffered_channel(4);
+    sends(tx, "left");
+    println_str("back");
+    tx
+}
+fn locks() -> Mutex[Res] effects { io, concurrency } capabilities { io, concurrency } {
+    let m = new_mutex(open("m"));
+    let other = new_mutex(open("n"));
+    match lock(m) {
+        Ok(guard) => println_str(f"locked {guard.value.name}"),
+        Err(_) => println_str("no lock"),
+    };
+    match try_lock(m) {
+        Ok(guard) => { let next = guard_set(guard, open("m2")); println_str(f"set {next.value.name}"); },
+        Err(_) => println_str("no lock"),
+    };
+    m
+}
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let rx = half();
+    receives(rx); receives(rx); receives(rx);
+    let tx = other_half();
+    sends(tx, "late");
+    println_str("locks");
+    let m = locks();
+    match lock(m) { Ok(guard) => { let r = guard.value; println_str(f"took {r.name}") }, Err(_) => println_str("no lock") };
+    match lock(m) { Ok(guard) => println_str("again"), Err(Closed) => println_str("closed"), Err(_) => println_str("other") };
+    let rw = new_rwlock(open("rw"));
+    let rw2 = rw;
+    match read_lock(rw) { Ok(r) => look(r), Err(_) => println_str("no read") };
+    match write_lock(rw2) { Ok(g) => look(g.value), Err(_) => println_str("no write") };
+    println_str("end");
+    0
+}
+"#,
+        "got one; close one; got two; close two; closed; back; close left; close late; \
+         not sent late; locks; locked m; set m2; close m; close n; took m2; close m2; closed; \
+         look rw 0; look rw 0; end; close rw",
+    );
+}
+
+#[test]
+fn a_channel_closes_with_its_last_copy_in_another_thread() {
+    // Only the worker has the receiver, and it stops when `tx` is gone.
+    assert_output(
+        r#"
+fn worker(rx: Receiver[Res], done: Sender[Int]) -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut n = 0;
+    loop { match recv(rx) { Ok(r) => { n = n + 1; }, Err(_) => { break; } }; };
+    match send(done, n) { Ok(_) => n, Err(_) => -1 }
+}
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let (done, results): (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let started = {
+        let (tx, rx): (Sender[Res], Receiver[Res]) = buffered_channel(4);
+        let started = try_spawn(|| -> Int { worker(rx, done) });
+        for i in 0..3 { match send(tx, open(f"r{i}")) { Ok(_) => (), Err(_) => println_str("not sent") }; };
+        started
+    };
+    match recv(results) { Ok(n) => print_int(n), Err(_) => println_str("no result") };
+    match started { Ok(task) => match join_value(task) { Ok(n) => print_int(n), Err(_) => println_str("not joined") }, Err(_) => println_str("not started") };
+    0
+}
+"#,
+        "close r0; close r1; close r2; 3; 3",
+    );
+}
+
+#[test]
+fn a_guard_gives_its_lock_back_on_every_way_out() {
+    assert_output(
+        r#"
+fn add(log: Mutex[Vec[Int]], value: Int) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(log)?;
+    guard.value = vec.push(guard.value, value);
+    let n = guard.value.len;
+    unlock_guard(guard);
+    Ok(n)
+}
+fn early(log: Mutex[Vec[Int]]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(log)?;
+    guard.value = vec.push(guard.value, 100);
+    let Err(e) = add_none() else { return Ok(0); };
+    Err(e)
+}
+fn add_none() -> Result[Int, ConcurrencyError] { Err(Timeout()) }
+fn put(names: Mutex[Map[String, String]], name: String) -> Int effects { concurrency } capabilities { concurrency } {
+    match lock(names) {
+        Ok(g) => {
+            let next = map.insert(g.value, name, name);
+            let n = map.size(next);
+            unlock_guard(guard_set(g, next));
+            n
+        },
+        Err(_) => -1,
+    }
+}
+fn peek(g: MutexGuard[Vec[Int]]) -> Int { g.value.len }
+fn held(m: Mutex[Res]) -> Option[MutexGuard[Res]] effects { concurrency } capabilities { concurrency } {
+    match lock(m) { Ok(g) => Some(g), Err(_) => None() }
+}
+fn state[T](m: Mutex[T]) -> String effects { concurrency } capabilities { concurrency } {
+    match try_lock(m) { Ok(_) => "free", Err(Timeout) => "held", Err(Closed) => "closed", Err(_) => "other" }
+}
+struct Desk { guard: MutexGuard[Res], n: Int }
+fn cond(m: Mutex[Res], takes: Bool) -> () effects { io, concurrency } capabilities { io, concurrency } {
+    match lock(m) {
+        Ok(g) => {
+            if takes { let r = vec.vec_of(g.value); println_str(f"took {r.len}"); } else { println_str("left"); };
+        },
+        Err(_) => println_str("no lock"),
+    }
+}
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let log = new_mutex([1]);
+    match add(log, 2) { Ok(n) => print_int(n), Err(_) => println_str("no") };
+    match early(log) { Ok(n) => print_int(n), Err(_) => println_str("early") };
+    match add(log, 3) { Ok(n) => print_int(n), Err(_) => println_str("no") };
+    match lock(log) { Ok(g) => { let n = peek(g); let s = state(log); println_str(f"{n} {s}"); }, Err(_) => println_str("no") };
+    println_str(state(log));
+    let names: Mutex[Map[String, String]] = new_mutex(map.new_map());
+    print_int(put(names, "a")); print_int(put(names, "b")); print_int(put(names, "a"));
+    let one = new_mutex(open("one"));
+    match held(one) { Some(g) => { let desk = Desk { guard: g, n: 1 }; let list = [desk]; println_str(f"{list.len} {state(one)}"); }, None => println_str("none") };
+    println_str(state(one));
+    cond(one, false);
+    println_str(state(one));
+    cond(one, true);
+    println_str(state(one));
+    let rw = new_rwlock(open("rw"));
+    let ok = match write_lock(rw) { Ok(g) => { let mut h = g; h.value = open("rw2"); let blocked = try_new_mutex(1); true }, Err(_) => false };
+    match read_lock(rw) { Ok(r) => println_str(f"{ok} {r.name}"), Err(_) => println_str("no read") };
+    println_str("end");
+    0
+}
+"#,
+        "2; early; 4; 4 held; free; 1; 2; 2; 1 held; free; left; free; took 1; close one; \
+         closed; close rw; true rw2; end; close rw2",
     );
 }
 

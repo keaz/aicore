@@ -48,6 +48,9 @@
 
 use super::generator_borrow::Alias;
 use super::generator_box::is_box_type;
+use super::generator_shared_objects::{
+    counted_handle, ends_as_a_whole, guard_value_type, is_guard_kind,
+};
 use super::*;
 use crate::last_use::LastUse;
 use crate::ownership::{category_of_name, MovedParts, ValueCategory};
@@ -145,7 +148,7 @@ impl MemCtx {
                 after_operands: false,
                 of_for_loop: false,
             });
-            place.can_transfer = takes && drop_flag_index(&value.ty).is_none();
+            place.can_transfer = takes && !ends_as_a_whole(&value.ty);
         }
     }
 
@@ -278,6 +281,8 @@ pub(super) enum Content {
     Unique,
     /// One of these, or a closure or `dyn` value that may hold one.
     PossiblyUnique,
+    /// A value that closes a channel or a lock when it is the last one.
+    Counted,
     /// A drop flag.
     DropFlag,
 }
@@ -289,6 +294,7 @@ impl Content {
         match self {
             Content::Unique => unique,
             Content::PossiblyUnique => unique || matches!(ty, LType::Fn(_) | LType::DynTrait(_)),
+            Content::Counted => counted_handle(ty).is_some(),
             Content::DropFlag => drop_flag_index(ty).is_some(),
         }
     }
@@ -302,6 +308,7 @@ fn leaf_category(ty: &LType) -> Option<ValueCategory> {
         LType::String => category_of_name("String"),
         LType::Fn(_) => category_of_name("Fn"),
         LType::DynTrait(_) => category_of_name("dyn"),
+        LType::Struct(_) if counted_handle(ty).is_some() => Some(ValueCategory::Data),
         LType::Struct(layout) => {
             // A struct of the program can have the name of a std handle.
             handle_leaf(ty)?;
@@ -339,6 +346,14 @@ pub(super) fn handle_leaf(ty: &LType) -> Option<(usize, &'static str)> {
         .iter()
         .position(|field| field.name == "handle" && field.ty == LType::Int)?;
     Some((index, resource_drop_runtime_fn(action)))
+}
+
+/// The field with a handle that can have the alias bit.
+fn handle_index(ty: &LType) -> Option<usize> {
+    match handle_leaf(ty) {
+        Some((index, _)) => Some(index),
+        None => counted_handle(ty).map(|_| 0),
+    }
 }
 
 /// Another thread can only get a map after a call of `aic_rt_map_expose`.
@@ -415,7 +430,15 @@ impl<'a> Generator<'a> {
     /// it is released. A closure or a `dyn` value can hold anything. One that a
     /// `for` loop steps through goes from one hidden local to the next, and is
     /// released when the loop ends either way.
+    ///
+    /// A sender, receiver or lock goes with the value too: a channel closes when
+    /// the thread that got the last sender is done with it, and an element that
+    /// leaves a `Vec` is not kept by the old `Vec`. The program can see that, so
+    /// it is the same in the build that counts every copy.
     fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
+        if self.program.ownership.counts_every_copy && !self.type_is_counted(ty) {
+            return false;
+        }
         let visible = if of_for_loop {
             Content::Unique
         } else {
@@ -521,10 +544,12 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Gives the type a drop flag when it has a `Drop` impl.
+    /// Gives the type a drop flag when it has a `Drop` impl, or stands for the
+    /// right to unlock of a guard.
     pub(super) fn with_drop_flag(&mut self, mut ty: LType) -> LType {
         // The id of a handle already says whether a value owns it.
-        if self.drop_impl_method_for_type(&ty).is_none() || handle_leaf(&ty).is_some() {
+        let has_drop = self.drop_impl_method_for_type(&ty).is_some() || is_guard_kind(&ty);
+        if !has_drop || handle_leaf(&ty).is_some() {
             return ty;
         }
         match &mut ty {
@@ -544,7 +569,7 @@ impl<'a> Generator<'a> {
         self.parse_type_repr(&elem, span)
     }
 
-    fn declare_runtime(&mut self, decl: &str) {
+    pub(super) fn declare_runtime(&mut self, decl: &str) {
         if !self.extern_decls.contains(decl) {
             self.extern_decls.insert(decl.to_string());
         }
@@ -608,7 +633,7 @@ impl<'a> Generator<'a> {
         repr.to_string()
     }
 
-    fn push_release(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_release(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
         if let Some(block) = self.push_block_pointer(ty, repr, lines) {
             let contents = if matches!(ty, LType::String) {
                 BlockContents::Bytes
@@ -806,6 +831,10 @@ impl<'a> Generator<'a> {
             LType::Struct(_) if is_vec_type(ty) => {
                 self.push_vec_count_glue(GlueKind::Retain, ty, &mut lines);
             }
+            LType::Struct(_) if counted_handle(ty).is_some() => {
+                let counted = counted_handle(ty).expect("a counted type");
+                self.push_counted_handle(GlueKind::Retain, counted, &llvm_ty, &mut lines);
+            }
             LType::Struct(_) if handle_leaf(ty).is_some() => {
                 let (index, _) = handle_leaf(ty).expect("a handle type");
                 let handle = self.new_temp();
@@ -898,6 +927,13 @@ impl<'a> Generator<'a> {
             }
             LType::Struct(_) if is_vec_type(ty) => {
                 self.push_vec_count_glue(GlueKind::Release, ty, &mut lines);
+            }
+            LType::Struct(_) if counted_handle(ty).is_some() => {
+                let counted = counted_handle(ty).expect("a counted type");
+                self.push_counted_handle(GlueKind::Release, counted, &llvm_ty, &mut lines);
+            }
+            LType::Struct(_) if guard_value_type(ty).is_some() => {
+                self.push_guard_end(ty, &mut lines);
             }
             LType::Struct(_) if handle_leaf(ty).is_some() => {
                 let (index, close_fn) = handle_leaf(ty).expect("a handle type");
@@ -1074,7 +1110,12 @@ impl<'a> Generator<'a> {
     }
 
     /// Runs `body` only for a valid handle without the alias bit.
-    fn push_if_owned(&mut self, handle: &str, body: Vec<String>, lines: &mut Vec<String>) {
+    pub(super) fn push_if_owned(
+        &mut self,
+        handle: &str,
+        body: Vec<String>,
+        lines: &mut Vec<String>,
+    ) {
         let from_zero = self.new_temp();
         let owned = self.new_temp();
         let owned_label = self.new_label("handle_owned");
@@ -1227,7 +1268,7 @@ impl<'a> Generator<'a> {
 
     /// Lets the release of `value`, which runs a `drop` method, wait in a box
     /// of its own while the runtime puts off the work that comes before it.
-    fn push_deferral(&mut self, ty: &LType, value: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_deferral(&mut self, ty: &LType, value: &str, lines: &mut Vec<String>) {
         self.declare_runtime("declare i64 @aic_rt_release_is_deferring()");
         self.declare_runtime("declare i8* @aic_rt_box_alloc(i64, i8*)");
         self.declare_runtime("declare void @aic_rt_box_release(i8*)");
@@ -1411,8 +1452,13 @@ impl<'a> Generator<'a> {
     }
 
     /// Whether the program can see when a value of `ty` is released, as 0 or 1:
-    /// that can run a `drop` method or close a resource.
+    /// that can run a `drop` method or close a resource. 2 stands for a value
+    /// that must not stay in the buffer of a `Vec` that it was removed from
+    /// (`AIC_RT_ELEM_LEAVES`), because it keeps a channel or a lock open.
     fn release_order_is_visible(&mut self, ty: &LType) -> i64 {
+        if self.type_is_counted(ty) {
+            return 2;
+        }
         i64::from(self.type_may_be_unique(ty))
     }
 
@@ -2151,6 +2197,7 @@ impl<'a> Generator<'a> {
             let ptr = self.place_ptr(place, fctx);
             let taken = self.take_slot(&ptr, ty, fctx);
             self.note_moved(place, fctx);
+            self.note_guards_emptied(place, fctx);
             return taken;
         }
         let Some(place) = Self::exact_place(place, fctx) else {
@@ -2213,6 +2260,7 @@ impl<'a> Generator<'a> {
             part_place.path.extend(&indices);
             let ptr = self.place_ptr(&part_place, fctx);
             let part = self.take_slot(&ptr, &ty, fctx);
+            self.note_guards_emptied(&part_place, fctx);
             let indices = indices
                 .iter()
                 .map(usize::to_string)
@@ -2324,7 +2372,7 @@ impl<'a> Generator<'a> {
                 path: Vec::new(),
                 moved,
                 last_use: last_use.filter(|_| can_transfer),
-                can_transfer: can_transfer && drop_flag_index(&local.ty).is_none(),
+                can_transfer: can_transfer && !ends_as_a_whole(&local.ty),
             },
         );
     }
@@ -2419,7 +2467,7 @@ impl<'a> Generator<'a> {
             llvm_type(&value.ty),
             coerce_repr(value, &value.ty)
         ));
-        if handle_leaf(&value.ty).is_some_and(|(handle, _)| handle == index) {
+        if handle_index(&value.ty) == Some(index) {
             repr = self.emit_handle_id(&repr, fctx);
             if is_map_handle(&value.ty) {
                 // The program can give the number to another thread.
@@ -2455,8 +2503,7 @@ impl<'a> Generator<'a> {
                 root: place.root.clone(),
                 path: place.path.clone(),
                 last_use: place.last_use.or(path_end).filter(|_| place.can_transfer),
-                // `drop` reads the whole value.
-                can_transfer: place.can_transfer && drop_flag_index(ty).is_none(),
+                can_transfer: place.can_transfer && !ends_as_a_whole(ty),
                 moved: place
                     .moved
                     .iter()
@@ -2519,6 +2566,7 @@ impl<'a> Generator<'a> {
             let ptr = self.place_ptr(&place, fctx);
             self.clear_slot(&ptr, &value.ty, fctx);
             self.note_moved(&place, fctx);
+            self.note_guards_emptied(&place, fctx);
         }
     }
 
@@ -2553,7 +2601,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
         change: impl FnOnce(&mut Self, &str, &mut Vec<String>) -> String,
     ) -> Value {
-        let (Some((index, _)), Some(repr)) = (handle_leaf(&value.ty), value.repr.clone()) else {
+        let (Some(index), Some(repr)) = (handle_index(&value.ty), value.repr.clone()) else {
             return value;
         };
         let llvm_ty = llvm_type(&value.ty);
@@ -2575,8 +2623,9 @@ impl<'a> Generator<'a> {
 
     /// The two runtime calls that std uses to say who owns a resource:
     /// `aic_*_own_handle_intrinsic(h)` returns `h` as the owner, and
-    /// `aic_conc_detach_intrinsic(h)` takes `h` from its owner and returns the
-    /// id of the resource, which nobody closes automatically from then on.
+    /// `aic_conc_detach_intrinsic(h)` takes a channel or lock from its owner. It
+    /// returns the id for the values that share the object from then on, which
+    /// have to be made with the other call: one for each kind of them.
     pub(super) fn gen_handle_builtin_call(
         &mut self,
         name: &str,
@@ -2605,7 +2654,12 @@ impl<'a> Generator<'a> {
         else {
             return Some(None);
         };
-        let Some((index, close_fn)) = handle_leaf(&value.ty) else {
+        let handle_and_close = match handle_leaf(&value.ty) {
+            // Nothing takes an object from the values that share it.
+            None if !detach => handle_index(&value.ty).map(|index| (index, "")),
+            found => found,
+        };
+        let Some((index, close_fn)) = handle_and_close else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
                 format!(
@@ -2896,6 +2950,12 @@ impl<'a> Generator<'a> {
     /// or a closure or `dyn` value that may hold one.
     fn type_may_be_unique(&mut self, ty: &LType) -> bool {
         self.type_contains(ty, Content::PossiblyUnique, &mut BTreeSet::new())
+            || self.type_is_counted(ty)
+    }
+
+    /// Whether a value of `ty` is or holds a sender, a receiver or a lock.
+    pub(super) fn type_is_counted(&mut self, ty: &LType) -> bool {
+        self.type_contains(ty, Content::Counted, &mut BTreeSet::new())
     }
 
     /// What the function with the LLVM name `llvm_name` does with its
@@ -2958,6 +3018,11 @@ impl<'a> Generator<'a> {
                     });
                 let value = self.borrowed_argument(value, is_stable, fctx);
                 operands.push(slot_operand(&value, &param));
+            } else if modes.get(index) == Some(&ParamMode::Count) && self.type_is_counted(&value.ty)
+            {
+                // The value stays here for as long as without the copy.
+                let copy = self.emit_retain(&value, fctx);
+                operands.push(slot_operand(&copy, &param));
             } else {
                 operands.push(self.owned_argument(value, &param, callee, index, fctx));
             }
@@ -2995,7 +3060,9 @@ impl<'a> Generator<'a> {
             let copy = self.emit_retain(&value, fctx);
             return self.temp_value(copy, fctx);
         }
-        if !self.type_is_unique(&value.ty) && self.leaves_place(&value, fctx) {
+        // A channel or lock that is only used stays open to the end of the scope.
+        let ends_here = !self.type_is_unique(&value.ty) && !self.type_is_counted(&value.ty);
+        if ends_here && self.leaves_place(&value, fctx) {
             let value = self.own_operand(value, fctx);
             return self.temp_value(value, fctx);
         }

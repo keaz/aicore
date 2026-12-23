@@ -86,7 +86,8 @@ impl<'a> Generator<'a> {
             self.bind_address(name, ty, slot, fctx);
             return None;
         }
-        let borrows = self.last_uses.borrows().patterns.contains(&node);
+        let can_borrow = self.last_uses.borrows().patterns.contains(&node);
+        let borrows = self.borrows_value(can_borrow, &value.ty);
         if (borrows || has_guard) && self.type_is_counted_data(&value.ty) {
             let scope = fctx.drop_scopes.len() - 1;
             if let Some(local) = self.borrow_as_local(&value, scope, fctx) {
@@ -447,6 +448,7 @@ impl<'a> Generator<'a> {
         };
         let value = self.literal_handle(value, fctx);
         let value = self.set_drop_flag(value, fctx);
+        let value = self.filled_guard(value, fctx);
         Some(self.temp_value(value, fctx))
     }
 

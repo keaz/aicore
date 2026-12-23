@@ -6156,8 +6156,24 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
 }
 
 #ifdef AIC_RT_CHECK_LEAKS
+#if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
+static void aic_rt_count_open_locks(AicSlotTable* table, size_t* counted, size_t* single) {
+    for (int64_t i = 0; i < aic_rt_slot_table_len(table); ++i) {
+        int64_t status = 0;
+        AicConcLockSlot* slot =
+            aic_rt_conc_lock_enter(table, aic_rt_slot_handle_at(table, i), &status);
+        if (slot != NULL) {
+            *(slot->counted ? counted : single) += 1;
+            aic_rt_conc_lock_leave(table, slot);
+        }
+    }
+}
+#endif
+
 /* Reports the resources whose owner never closed them. A socket of a plain
- * `Int` and a detached lock or channel have no owner, so they do not count. */
+ * `Int` has no owner, so it does not count. A channel or a lock that an owner of
+ * its own keeps open, for example a `Mutex` inside of the value that it
+ * protects, is in the report too. */
 static int aic_rt_report_open_handles(void) {
     struct {
         const char* kind;
@@ -6168,8 +6184,11 @@ static int aic_rt_report_open_handles(void) {
         {"FileHandle", 0},
         {"TcpReader", 0},
         {"TlsStream", 0},
+        {"Channel", 0},
         {"IntChannel", 0},
+        {"Mutex", 0},
         {"IntMutex", 0},
+        {"RwLock", 0},
         {"IntRwLock", 0},
         {"Arc", 0},
     };
@@ -6183,31 +6202,21 @@ static int aic_rt_report_open_handles(void) {
         open[3].count += slot != NULL && atomic_load(&slot->owned);
     }
     open[4].count = aic_rt_slot_open_count(&aic_rt_tls_streams);
-    aic_rt_conc_channel_table_ensure();
-    for (int64_t i = 0; i < AIC_RT_CONC_CHANNEL_CAP; ++i) {
-        AicConcChannelSlot* slot = &aic_rt_conc_channels[i];
-        if (slot->ready && pthread_mutex_lock(&slot->mutex) == 0) {
-            open[5].count += slot->active && !slot->closed && !slot->detached;
-            pthread_mutex_unlock(&slot->mutex);
+    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_channels); ++i) {
+        int64_t status = 0;
+        AicConcChannelSlot* slot = aic_rt_conc_channel_enter(
+            aic_rt_id_of_handle(aic_rt_slot_handle_at(&aic_rt_conc_channels, i)),
+            &status
+        );
+        if (slot != NULL) {
+            open[5].count += slot->counted;
+            open[6].count += !slot->counted && !slot->closed;
+            aic_rt_conc_channel_leave(slot);
         }
     }
-    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_mutexes); ++i) {
-        AicConcMutexSlot* slot =
-            aic_rt_conc_get_mutex(aic_rt_slot_handle_at(&aic_rt_conc_mutexes, i));
-        if (slot != NULL && pthread_mutex_lock(&slot->mutex) == 0) {
-            open[6].count += !slot->closed && !slot->detached;
-            pthread_mutex_unlock(&slot->mutex);
-        }
-    }
-    for (int64_t i = 0; i < aic_rt_slot_table_len(&aic_rt_conc_rwlocks); ++i) {
-        AicConcRwLockSlot* slot =
-            aic_rt_conc_get_rwlock(aic_rt_slot_handle_at(&aic_rt_conc_rwlocks, i));
-        if (slot != NULL && pthread_mutex_lock(&slot->meta_mutex) == 0) {
-            open[7].count += !slot->closed && !slot->detached;
-            pthread_mutex_unlock(&slot->meta_mutex);
-        }
-    }
-    open[8].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
+    aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[7].count, &open[8].count);
+    aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[9].count, &open[10].count);
+    open[11].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

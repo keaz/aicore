@@ -8629,7 +8629,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn exec_channel_slots_are_reclaimed_after_close() {
-    // Creates and closes far more channels than the 128-slot runtime table, and
+    // Creates and closes far more channels than are open at the same time, and
     // buffers more payloads than the 4096-slot payload table, in one process.
     let src = r#"
 import std.concurrent;
@@ -8905,8 +8905,9 @@ fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurre
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn exec_channel_stale_handle_after_slot_reuse_fails_closed() {
-    // A handle kept after its channel was released must not reach the new channel
-    // that reuses the slot: operations fail with Closed and the new channel stays empty.
+    // An id kept after its channel was released must not reach the new channel
+    // that reuses the slot: operations fail with Closed and the new channel stays
+    // empty. A `Sender` made of an id is no owner of the channel.
     let src = r#"
 import std.concurrent;
 import std.io;
@@ -8932,20 +8933,18 @@ fn chan_code(err: ChannelError) -> Int {
     }
 }
 
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    let old: (Sender[Int], Receiver[Int]) = buffered_channel(4);
-    let old_slot = (old.0.handle - 1) % 128;
-    let _closed_old = close_receiver(old.1);
+fn id_of_a_channel() -> Int effects { concurrency } capabilities { concurrency } {
+    let ends: (Sender[Int], Receiver[Int]) = buffered_channel(4);
+    ends.0.handle
+}
 
-    // Churn until a new channel lands in the released slot.
-    let mut fresh: (Sender[Int], Receiver[Int]) = buffered_channel(4);
-    let mut tries = 0;
-    while (fresh.0.handle - 1) % 128 != old_slot && tries < 1000 {
-        let _c = close_receiver(fresh.1);
-        fresh = buffered_channel(4);
-        tries = tries + 1;
-    };
-    let reused = (fresh.0.handle - 1) % 128 == old_slot && fresh.0.handle != old.0.handle;
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let id = id_of_a_channel();
+    let old: (Sender[Int], Receiver[Int]) = (Sender { handle: id }, Receiver { handle: id });
+
+    // The first 4096 slots have ids with the slot in the low 12 bits.
+    let fresh: (Sender[Int], Receiver[Int]) = buffered_channel(4);
+    let reused = fresh.0.handle % 4096 == id % 4096 && fresh.0.handle != id;
 
     let stale_send = match send(old.0, 99) {
         Ok(_) => 0,
@@ -8975,7 +8974,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let fresh_value = match recv(fresh.1) { Ok(v) => v, Err(_) => -1 };
     let _cf = close_receiver(fresh.1);
 
-    let missing = match close_channel(IntChannel { handle: 128 * 5000 + 1 }) {
+    let missing = match close_channel(IntChannel { handle: 4096 * 5000 + 9 }) {
         Ok(_) => 0,
         Err(err) => conc_code(err),
     };
@@ -9001,8 +9000,8 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn exec_channel_exhaustion_reports_error_and_recovers() {
-    // 128 simultaneously open channels fill the table. The next creation fails
-    // with Io (or handle 0 from `buffered_channel`) until a channel is closed.
+    // The program sets a limit of 128 channels. The next creation fails with Io
+    // (or handle 0 from `buffered_channel`) until the last end of a channel goes.
     let src = r#"
 import std.concurrent;
 import std.io;
@@ -9050,11 +9049,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     };
 
     // Free one slot; creation works again.
-    let first_rx = match vec.get(open, 0) {
-        Some(rx) => rx,
-        None => Receiver { handle: 0 },
-    };
-    let _c = close_receiver(first_rx);
+    open = vec.remove_at(open, 0);
     let again: Result[(Sender[Int], Receiver[Int]), ConcurrencyError] = try_buffered_channel(1);
     let again_ok = match again {
         Ok(ch) => if true {
@@ -9065,19 +9060,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         },
         Err(_) => 0,
     };
-    let mut idx = 1;
-    while idx < open.len {
-        match vec.get(open, idx) {
-            Some(rx) => if true {
-                let _cr = close_receiver(rx);
-                ()
-            } else {
-                ()
-            },
-            None => (),
-        };
-        idx = idx + 1;
-    };
+    open = vec.new_vec();
     let after: Result[(Sender[Int], Receiver[Int]), ConcurrencyError] = try_buffered_channel(1);
     let after_ok = match after { Ok(_) => 1, Err(_) => 0 };
 
@@ -9090,7 +9073,9 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let envs = [("AIC_RT_LIMIT_CONC_CHANNELS", "128")];
+    let (code, stdout, stderr) =
+        compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "128\n7\n0\n4\n1\n1\n", "stderr={stderr}");
 }

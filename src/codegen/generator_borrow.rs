@@ -75,6 +75,13 @@ impl<'a> Generator<'a> {
         self.type_has_shared(ty) && !self.type_is_unique(ty)
     }
 
+    /// Whether a value of `ty` is borrowed where the analysis found that it can
+    /// be. The build that counts every copy borrows only what holds a channel or
+    /// a lock, see `Ownership::count_every_copy`.
+    pub(super) fn borrows_value(&mut self, can_borrow: bool, ty: &LType) -> bool {
+        can_borrow && (!self.program.ownership.counts_every_copy || self.type_is_counted(ty))
+    }
+
     /// The places that own `value`, or `None` when they are not known. A
     /// temporary without storage has none.
     pub(super) fn owners_of(&self, value: &Value, fctx: &FnCtx) -> Option<Vec<ValuePlace>> {
@@ -416,7 +423,8 @@ impl<'a> Generator<'a> {
         branches: &mut BranchValue,
         fctx: &mut FnCtx,
     ) -> Value {
-        if !branches.borrows || !self.type_is_counted_data(&value.ty) {
+        if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
+        {
             return self.own_value(value, fctx);
         }
         let scope = fctx.drop_scopes.len().saturating_sub(1);
@@ -445,7 +453,8 @@ impl<'a> Generator<'a> {
         branches: BranchValue,
         fctx: &mut FnCtx,
     ) -> Value {
-        if !branches.borrows || !self.type_is_counted_data(&value.ty) {
+        if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
+        {
             self.remove_marker(&branches, None, fctx);
             return self.temp_value(value, fctx);
         }
@@ -614,8 +623,11 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec = self.gen_expr(source, fctx)?;
-        if !is_vec_type(&vec.ty) || self.type_is_unique(&vec.ty) {
-            // An instance of a generic function for values with one owner.
+        if !is_vec_type(&vec.ty)
+            || self.type_is_unique(&vec.ty)
+            || !self.borrows_value(true, &vec.ty)
+        {
+            // Such as an instance of a generic function for values with one owner.
             return Some(self.gen_other_loop_start(symbol, name, vec, source.span, fctx));
         }
         let scope = fctx.drop_scopes.len().saturating_sub(2);

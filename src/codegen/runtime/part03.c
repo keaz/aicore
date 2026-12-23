@@ -3629,12 +3629,7 @@ int64_t aic_rt_proc_pipe_chain(
 #error "AIC runtime Windows support requires AIC_RT_WINDOWS_SHARED_RUNTIME before part03 concurrency runtime"
 #else
 #define AIC_RT_CONC_TASK_CAP 128
-#define AIC_RT_CONC_CHANNEL_CAP 128
-#define AIC_RT_CONC_MUTEX_CAP 128
-#define AIC_RT_CONC_RWLOCK_CAP 128
 #define AIC_RT_CONC_SCOPE_CAP 128
-#define AIC_RT_CONC_PAYLOAD_CAP 4096
-#define AIC_RT_CONC_ARC_CAP 4096
 #define AIC_RT_CONC_ATOMIC_INT_CAP 4096
 #define AIC_RT_CONC_ATOMIC_BOOL_CAP 4096
 #define AIC_RT_CONC_TL_CAP 4096
@@ -3659,22 +3654,28 @@ typedef struct {
     pthread_cond_t cond;
 } AicConcTaskSlot;
 
-// Channel handles carry a slot index and a generation:
-// handle = generation * AIC_RT_CONC_CHANNEL_CAP + slot_index + 1.
-// A slot is released once it is closed, its buffer is empty and no operation
-// waits on it; the release bumps the generation, so old copies of the handle
-// stop matching the slot and behave like a closed channel. Generations wrap at
-// AIC_RT_CONC_CHANNEL_GEN_LIMIT, which keeps every handle at or below 2^30.
-#define AIC_RT_CONC_CHANNEL_GEN_LIMIT (INT64_C(1) << 23)
-
+/*
+ * Channels and locks.
+ *
+ * `IntChannel`, `IntMutex` and `IntRwLock` have one owner, as a file has. The
+ * generic types of `std` are made of them (see aic_rt_handle_detach), and any
+ * number of values can own one object: `senders` and `receivers` count the
+ * `Sender` and `Receiver` values of a channel, `owners` the `Mutex` or `RwLock`
+ * values of a lock. Generated code calls a `retain` function for each copy
+ * and an `end` function when one goes away. The last one to go closes the object
+ * and releases what is in it.
+ *
+ * A thread that works with an object has entered its slot. The slot is free
+ * again when the object is closed, has no owner left, and the last thread has
+ * left it. Its mutex and its conditions are made once and stay with the slot.
+ */
 typedef struct {
+    AicSlotHeader header;
     int ready;
-    int active;
     int closed;
-    int detached; /* see aic_rt_handle_detach */
-    int wrapped;
-    int64_t generation;
-    int64_t waiters;
+    int counted;
+    _Atomic int64_t senders;
+    _Atomic int64_t receivers;
     int64_t* values;
     int64_t cap;
     int64_t len;
@@ -3685,25 +3686,19 @@ typedef struct {
     pthread_cond_t not_full;
 } AicConcChannelSlot;
 
+/* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
+ * it does not hold the lock, and only a writer sets `locked`. */
 typedef struct {
     AicSlotHeader header;
+    int ready;
     int closed;
+    int counted;
     int locked;
-    int detached; /* see aic_rt_handle_detach */
+    _Atomic int64_t owners;
     int64_t value;
     pthread_mutex_t mutex;
-    pthread_cond_t cond;
-} AicConcMutexSlot;
-
-typedef struct {
-    AicSlotHeader header;
-    int closed;
-    int write_locked;
-    int detached; /* see aic_rt_handle_detach */
-    int64_t value;
-    pthread_rwlock_t rwlock;
-    pthread_mutex_t meta_mutex;
-} AicConcRwLockSlot;
+    pthread_cond_t unlocked;
+} AicConcLockSlot;
 
 typedef struct {
     int active;
@@ -3759,26 +3754,24 @@ typedef struct {
     void* block;
 } AicConcThreadLocalValue;
 
-/* The threads that use a task, an atomic or a thread-local enter its slot. The
- * slot of a payload or an `Arc` is locked for each use. Mutexes, reader-writer
- * locks and thread-locals keep their slot until the program ends. */
+/* The threads that use a task, a channel, a lock or an atomic enter its slot. The
+ * slot of a payload or an `Arc` is locked for each use. Thread-locals keep their
+ * slot until the program ends. */
 static AicSlotTable aic_rt_conc_tasks = AIC_RT_ID_TABLE_INIT(AicConcTaskSlot);
-static AicConcChannelSlot aic_rt_conc_channels[AIC_RT_CONC_CHANNEL_CAP];
-static AicSlotTable aic_rt_conc_mutexes = AIC_RT_SLOT_TABLE_INIT(AicConcMutexSlot);
-static AicSlotTable aic_rt_conc_rwlocks = AIC_RT_SLOT_TABLE_INIT(AicConcRwLockSlot);
+static AicSlotTable aic_rt_conc_channels = AIC_RT_ID_TABLE_INIT(AicConcChannelSlot);
+static AicSlotTable aic_rt_conc_mutexes = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot);
+static AicSlotTable aic_rt_conc_rwlocks = AIC_RT_SLOT_TABLE_INIT(AicConcLockSlot);
 static AicConcScopeSlot aic_rt_conc_scopes[AIC_RT_CONC_SCOPE_CAP];
 static AicSlotTable aic_rt_conc_payloads = AIC_RT_ID_TABLE_INIT(AicConcPayloadSlot);
 static AicSlotTable aic_rt_conc_arcs = AIC_RT_ID_TABLE_INIT(AicConcArcSlot);
 static AicSlotTable aic_rt_conc_atomic_ints = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicIntSlot);
 static AicSlotTable aic_rt_conc_atomic_bools = AIC_RT_SLOT_TABLE_INIT(AicConcAtomicBoolSlot);
 static AicSlotTable aic_rt_conc_tls = AIC_RT_SLOT_TABLE_INIT(AicConcThreadLocalSlot);
-static pthread_mutex_t aic_rt_conc_channel_table_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_once_t aic_rt_conc_channel_table_once = PTHREAD_ONCE_INIT;
-static int64_t aic_rt_conc_channel_next = 0;
 static pthread_mutex_t aic_rt_conc_scope_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int64_t aic_rt_conc_task_limit = AIC_RT_CONC_TASK_CAP;
-static int64_t aic_rt_conc_channel_limit = AIC_RT_CONC_CHANNEL_CAP;
-static int64_t aic_rt_conc_mutex_limit = AIC_RT_CONC_MUTEX_CAP;
+static int64_t aic_rt_conc_channel_limit = AIC_RT_SLOT_MAX;
+static int64_t aic_rt_conc_mutex_limit = AIC_RT_SLOT_MAX;
+static int64_t aic_rt_conc_arc_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_fs_async_op_limit = AIC_RT_CONC_TASK_CAP;
 static atomic_int aic_rt_fs_async_shutdown_requested = 0;
 static pthread_once_t aic_rt_conc_limits_once = PTHREAD_ONCE_INIT;
@@ -3792,15 +3785,21 @@ static void aic_rt_conc_limits_init(void) {
     );
     aic_rt_conc_channel_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_CONC_CHANNELS",
-        AIC_RT_CONC_CHANNEL_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_CONC_CHANNEL_CAP
+        AIC_RT_SLOT_MAX
     );
     aic_rt_conc_mutex_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_CONC_MUTEXES",
-        AIC_RT_CONC_MUTEX_CAP,
+        AIC_RT_SLOT_MAX,
         1,
-        AIC_RT_CONC_MUTEX_CAP
+        AIC_RT_SLOT_MAX
+    );
+    aic_rt_conc_arc_limit = aic_rt_env_parse_bounded_long(
+        "AIC_RT_LIMIT_CONC_ARCS",
+        AIC_RT_SLOT_MAX,
+        1,
+        AIC_RT_SLOT_MAX
     );
     aic_rt_fs_async_op_limit = aic_rt_env_parse_bounded_long(
         "AIC_RT_LIMIT_FS_ASYNC_OPS",
@@ -3974,123 +3973,77 @@ static int aic_rt_conc_scope_is_active(int64_t scope_id) {
     return active;
 }
 
-#define AIC_RT_CONC_CHANNEL_LIVE 0
-#define AIC_RT_CONC_CHANNEL_RETIRED 1
-#define AIC_RT_CONC_CHANNEL_MISSING 2
-
-static void aic_rt_conc_channel_table_init(void) {
-    for (int64_t i = 0; i < AIC_RT_CONC_CHANNEL_CAP; ++i) {
-        AicConcChannelSlot* slot = &aic_rt_conc_channels[i];
-        memset(slot, 0, sizeof(*slot));
-        if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-            continue;
-        }
-        if (pthread_cond_init(&slot->not_empty, NULL) != 0) {
-            pthread_mutex_destroy(&slot->mutex);
-            continue;
-        }
-        if (pthread_cond_init(&slot->not_full, NULL) != 0) {
-            pthread_cond_destroy(&slot->not_empty);
-            pthread_mutex_destroy(&slot->mutex);
-            continue;
-        }
-        slot->ready = 1;
-    }
+/* What an operation returns when no open object has `handle`: 6 (`Closed`) for an
+ * object that is gone, and 1 (`NotFound`) for a number that none ever had. */
+static int64_t aic_rt_conc_gone_status(AicSlotTable* table, int64_t handle) {
+    return aic_rt_slot_was_used(table, handle) ? 6 : 1;
 }
 
-static void aic_rt_conc_channel_table_ensure(void) {
-    aic_rt_conc_limits_ensure();
-    (void)pthread_once(&aic_rt_conc_channel_table_once, aic_rt_conc_channel_table_init);
+static int aic_rt_conc_channel_prepare(AicConcChannelSlot* slot) {
+    if (slot->ready) {
+        return 1;
+    }
+    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
+        return 0;
+    }
+    if (pthread_cond_init(&slot->not_empty, NULL) != 0) {
+        pthread_mutex_destroy(&slot->mutex);
+        return 0;
+    }
+    if (pthread_cond_init(&slot->not_full, NULL) != 0) {
+        pthread_cond_destroy(&slot->not_empty);
+        pthread_mutex_destroy(&slot->mutex);
+        return 0;
+    }
+    slot->ready = 1;
+    return 1;
 }
 
-// Locks the slot named by `handle`. Returns AIC_RT_CONC_CHANNEL_LIVE with the
-// slot mutex held, AIC_RT_CONC_CHANNEL_RETIRED when the handle belongs to a
-// channel whose slot was already released, or AIC_RT_CONC_CHANNEL_MISSING when
-// the handle was never issued. A lock failure is reported through `out_lock_rc`.
-static int aic_rt_conc_channel_lock(
-    int64_t handle,
-    AicConcChannelSlot** out_slot,
-    int* out_lock_rc
-) {
-    *out_slot = NULL;
-    *out_lock_rc = 0;
-    aic_rt_conc_channel_table_ensure();
-    if (handle <= 0 || handle > AIC_RT_CONC_CHANNEL_CAP * AIC_RT_CONC_CHANNEL_GEN_LIMIT) {
-        return AIC_RT_CONC_CHANNEL_MISSING;
+/* Enters the slot of a channel and locks it. Every call that does not return
+ * NULL needs one `aic_rt_conc_channel_leave`. */
+static AicConcChannelSlot* aic_rt_conc_channel_enter(int64_t id, int64_t* out_status) {
+    int64_t handle = aic_rt_handle_of_id(id);
+    AicConcChannelSlot* slot =
+        (AicConcChannelSlot*)aic_rt_slot_enter(&aic_rt_conc_channels, handle);
+    if (slot == NULL) {
+        *out_status = aic_rt_conc_gone_status(&aic_rt_conc_channels, handle);
+        return NULL;
     }
-    int64_t index = (handle - 1) % AIC_RT_CONC_CHANNEL_CAP;
-    int64_t generation = (handle - 1) / AIC_RT_CONC_CHANNEL_CAP;
-    if (index >= aic_rt_conc_channel_limit) {
-        return AIC_RT_CONC_CHANNEL_MISSING;
-    }
-    AicConcChannelSlot* slot = &aic_rt_conc_channels[index];
-    if (!slot->ready) {
-        return AIC_RT_CONC_CHANNEL_MISSING;
-    }
-    int lock_rc = pthread_mutex_lock(&slot->mutex);
-    if (lock_rc != 0) {
-        *out_lock_rc = lock_rc;
-        return AIC_RT_CONC_CHANNEL_MISSING;
-    }
-    int state;
-    if (generation == slot->generation) {
-        state = slot->active ? AIC_RT_CONC_CHANNEL_LIVE : AIC_RT_CONC_CHANNEL_MISSING;
-    } else if (generation < slot->generation || slot->wrapped) {
-        state = AIC_RT_CONC_CHANNEL_RETIRED;
-    } else {
-        state = AIC_RT_CONC_CHANNEL_MISSING;
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
-        pthread_mutex_unlock(&slot->mutex);
-        return state;
-    }
-    *out_slot = slot;
-    return AIC_RT_CONC_CHANNEL_LIVE;
+    (void)pthread_mutex_lock(&slot->mutex);
+    return slot;
 }
 
-// Releases the slot once nothing can use it again: the channel is closed, its
-// buffer is empty and no operation waits on it. Must hold `slot->mutex`.
-static void aic_rt_conc_channel_release_if_idle_locked(AicConcChannelSlot* slot) {
-    if (!slot->active || !slot->closed || slot->len != 0 || slot->waiters != 0) {
-        return;
-    }
-    free(slot->values);
-    slot->values = NULL;
-    slot->cap = 0;
-    slot->len = 0;
-    slot->head = 0;
-    slot->tail = 0;
-    slot->closed = 0;
-    slot->active = 0;
-    slot->generation += 1;
-    if (slot->generation >= AIC_RT_CONC_CHANNEL_GEN_LIMIT) {
-        slot->generation = 0;
-        slot->wrapped = 1;
-    }
-}
-
-static void aic_rt_conc_channel_unlock(AicConcChannelSlot* slot) {
-    aic_rt_conc_channel_release_if_idle_locked(slot);
+/* Unlocks and leaves the slot, and ends the channel once it is closed and nobody
+ * can use it: no value owns it, or an `IntChannel` has no number left. */
+static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
+    int is_over = slot->closed &&
+        (slot->counted ? atomic_load(&slot->senders) == 0 && atomic_load(&slot->receivers) == 0
+                       : slot->len == 0);
     pthread_mutex_unlock(&slot->mutex);
+    if (is_over) {
+        (void)aic_rt_slot_end(slot);
+    }
+    if (aic_rt_slot_leave(slot)) {
+        free(slot->values);
+        slot->values = NULL;
+        aic_rt_slot_put(&aic_rt_conc_channels, slot);
+    }
 }
 
-static int aic_rt_conc_channel_wait(
-    AicConcChannelSlot* slot,
+/* Waits for a signal of `cond`, whose mutex is `mutex`. Returns 0 or the status
+ * of the operation that has to stop. */
+static int64_t aic_rt_conc_wait(
     pthread_cond_t* cond,
+    pthread_mutex_t* mutex,
     const struct timespec* deadline
 ) {
-    slot->waiters += 1;
-    int wait_rc = pthread_cond_timedwait(cond, &slot->mutex, deadline);
-    slot->waiters -= 1;
-    return wait_rc;
-}
-
-static AicConcMutexSlot* aic_rt_conc_get_mutex(int64_t handle) {
-    return (AicConcMutexSlot*)aic_rt_slot_get(&aic_rt_conc_mutexes, handle);
-}
-
-static AicConcRwLockSlot* aic_rt_conc_get_rwlock(int64_t handle) {
-    return (AicConcRwLockSlot*)aic_rt_slot_get(&aic_rt_conc_rwlocks, handle);
+    int rc = pthread_cond_timedwait(cond, mutex, deadline);
+#ifdef ETIMEDOUT
+    if (rc == ETIMEDOUT) {
+        return 2;
+    }
+#endif
+    return rc == 0 ? 0 : aic_rt_conc_map_errno(rc);
 }
 
 static AicConcThreadLocalSlot* aic_rt_conc_get_tl(int64_t handle) {
@@ -4256,7 +4209,7 @@ static int64_t aic_rt_conc_value_move(AicConcValue* value, void* out, int64_t si
 /* Puts `value` into a slot of the table, or releases it when that is full. */
 static int64_t aic_rt_conc_payload_put(AicConcValue* value, int64_t* out_payload_id) {
     AicConcPayloadSlot* slot =
-        (AicConcPayloadSlot*)aic_rt_slot_take(&aic_rt_conc_payloads, AIC_RT_CONC_PAYLOAD_CAP);
+        (AicConcPayloadSlot*)aic_rt_slot_take(&aic_rt_conc_payloads, AIC_RT_SLOT_MAX);
     if (slot == NULL) {
         aic_rt_conc_value_release(value);
         return 7;
@@ -5128,7 +5081,7 @@ int64_t aic_rt_conc_select_first(
 }
 
 int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
-    aic_rt_conc_channel_table_ensure();
+    aic_rt_conc_limits_ensure();
     if (out_handle != NULL) {
         *out_handle = 0;
     }
@@ -5137,227 +5090,148 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
     }
 
     int64_t* values = (int64_t*)malloc((size_t)capacity * sizeof(int64_t));
-    if (values == NULL) {
+    AicConcChannelSlot* slot = (AicConcChannelSlot*)
+        aic_rt_slot_take(&aic_rt_conc_channels, aic_rt_conc_channel_limit);
+    if (slot == NULL) {
+        free(values);
         return 7;
     }
-
-    int table_rc = pthread_mutex_lock(&aic_rt_conc_channel_table_mutex);
-    if (table_rc != 0) {
+    if (!aic_rt_conc_channel_prepare(slot)) {
+        aic_rt_slot_put(&aic_rt_conc_channels, slot);
         free(values);
-        return aic_rt_conc_map_errno(table_rc);
+        return 7;
     }
-    // Scan from the slot after the last allocation so released slots are reused
-    // round-robin. That spreads generations evenly and keeps a released handle
-    // away from its slot for as long as possible.
-    int64_t limit = aic_rt_conc_channel_limit;
-    int64_t start = aic_rt_conc_channel_next % limit;
-    for (int64_t step = 0; step < limit; ++step) {
-        int64_t index = (start + step) % limit;
-        AicConcChannelSlot* slot = &aic_rt_conc_channels[index];
-        if (!slot->ready) {
-            continue;
-        }
-        if (pthread_mutex_lock(&slot->mutex) != 0) {
-            continue;
-        }
-        if (slot->active) {
-            pthread_mutex_unlock(&slot->mutex);
-            continue;
-        }
-        slot->active = 1;
-        slot->closed = 0;
-        slot->detached = 0;
-        slot->waiters = 0;
-        slot->values = values;
-        slot->cap = capacity;
-        slot->len = 0;
-        slot->head = 0;
-        slot->tail = 0;
-        int64_t handle = slot->generation * AIC_RT_CONC_CHANNEL_CAP + index + 1;
-        pthread_mutex_unlock(&slot->mutex);
-        aic_rt_conc_channel_next = index + 1;
-        pthread_mutex_unlock(&aic_rt_conc_channel_table_mutex);
-        if (out_handle != NULL) {
-            *out_handle = handle;
-        }
-        return 0;
+    slot->closed = 0;
+    slot->counted = 0;
+    slot->values = values;
+    slot->cap = capacity;
+    slot->len = 0;
+    slot->head = 0;
+    slot->tail = 0;
+    int64_t handle = aic_rt_id_of_handle(aic_rt_slot_open(slot));
+    if (out_handle != NULL) {
+        *out_handle = handle;
     }
-    pthread_mutex_unlock(&aic_rt_conc_channel_table_mutex);
-    free(values);
-    return 7;
+    return 0;
 }
 
 int64_t aic_rt_conc_channel_int_buffered(int64_t capacity, int64_t* out_handle) {
     return aic_rt_conc_channel_int(capacity, out_handle);
 }
 
+/* Both need the lock of the slot. */
+static void aic_rt_conc_channel_put(AicConcChannelSlot* slot, int64_t value) {
+    slot->values[slot->tail] = value;
+    slot->tail = (slot->tail + 1) % slot->cap;
+    slot->len += 1;
+    pthread_cond_signal(&slot->not_empty);
+}
+
+static int64_t aic_rt_conc_channel_take(AicConcChannelSlot* slot) {
+    int64_t value = slot->values[slot->head];
+    slot->head = (slot->head + 1) % slot->cap;
+    slot->len -= 1;
+    pthread_cond_signal(&slot->not_full);
+    return value;
+}
+
 int64_t aic_rt_conc_send_int(int64_t handle, int64_t value, int64_t timeout_ms) {
     if (timeout_ms < 0) {
         return 4;
     }
-    AicConcChannelSlot* slot = NULL;
-    int lock_rc = 0;
-    int state = aic_rt_conc_channel_lock(handle, &slot, &lock_rc);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
+    int64_t status = 0;
+    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot == NULL) {
+        return status;
     }
-    if (state == AIC_RT_CONC_CHANNEL_RETIRED) {
-        return 6;
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
-        return 1;
-    }
-
     struct timespec deadline;
-    int deadline_rc = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        aic_rt_conc_channel_unlock(slot);
-        return aic_rt_conc_map_errno(deadline_rc);
+    status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
+    if (status != 0) {
+        status = aic_rt_conc_map_errno((int)status);
     }
-
-    while (slot->len >= slot->cap) {
+    while (status == 0 && !slot->closed && slot->len >= slot->cap) {
+        status = aic_rt_conc_wait(&slot->not_full, &slot->mutex, &deadline);
+    }
+    if (status == 0) {
         if (slot->closed) {
-            aic_rt_conc_channel_unlock(slot);
-            return 6;
-        }
-        int wait_rc = aic_rt_conc_channel_wait(slot, &slot->not_full, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            aic_rt_conc_channel_unlock(slot);
-            return 2;
-        }
-#endif
-        if (wait_rc != 0) {
-            aic_rt_conc_channel_unlock(slot);
-            return aic_rt_conc_map_errno(wait_rc);
+            status = 6;
+        } else {
+            aic_rt_conc_channel_put(slot, value);
         }
     }
-    if (slot->closed) {
-        aic_rt_conc_channel_unlock(slot);
-        return 6;
-    }
-
-    slot->values[slot->tail] = value;
-    slot->tail = (slot->tail + 1) % slot->cap;
-    slot->len += 1;
-    pthread_cond_signal(&slot->not_empty);
-    aic_rt_conc_channel_unlock(slot);
-    return 0;
+    aic_rt_conc_channel_leave(slot);
+    return status;
 }
 
 int64_t aic_rt_conc_try_send_int(int64_t handle, int64_t value) {
-    AicConcChannelSlot* slot = NULL;
-    int lock_rc = 0;
-    int state = aic_rt_conc_channel_lock(handle, &slot, &lock_rc);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
+    int64_t status = 0;
+    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot == NULL) {
         return 6;
     }
-
     if (slot->closed) {
-        aic_rt_conc_channel_unlock(slot);
-        return 6;
+        status = 6;
+    } else if (slot->len >= slot->cap) {
+        status = 8;
+    } else {
+        aic_rt_conc_channel_put(slot, value);
     }
-    if (slot->len >= slot->cap) {
-        aic_rt_conc_channel_unlock(slot);
-        return 8;
-    }
-
-    slot->values[slot->tail] = value;
-    slot->tail = (slot->tail + 1) % slot->cap;
-    slot->len += 1;
-    pthread_cond_signal(&slot->not_empty);
-    aic_rt_conc_channel_unlock(slot);
-    return 0;
+    aic_rt_conc_channel_leave(slot);
+    return status;
 }
 
 int64_t aic_rt_conc_recv_int(int64_t handle, int64_t timeout_ms, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (timeout_ms < 0) {
-        return 4;
-    }
+    int64_t value = 0;
+    int64_t status = 0;
     AicConcChannelSlot* slot = NULL;
-    int lock_rc = 0;
-    int state = aic_rt_conc_channel_lock(handle, &slot, &lock_rc);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
+    if (timeout_ms < 0) {
+        status = 4;
+    } else {
+        slot = aic_rt_conc_channel_enter(handle, &status);
     }
-    if (state == AIC_RT_CONC_CHANNEL_RETIRED) {
-        return 6;
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
-        return 1;
-    }
-
-    struct timespec deadline;
-    int deadline_rc = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        aic_rt_conc_channel_unlock(slot);
-        return aic_rt_conc_map_errno(deadline_rc);
-    }
-
-    while (slot->len == 0) {
-        if (slot->closed) {
-            aic_rt_conc_channel_unlock(slot);
-            return 6;
+    if (slot != NULL) {
+        struct timespec deadline;
+        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
+        if (status != 0) {
+            status = aic_rt_conc_map_errno((int)status);
         }
-        int wait_rc = aic_rt_conc_channel_wait(slot, &slot->not_empty, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            aic_rt_conc_channel_unlock(slot);
-            return 2;
+        while (status == 0 && !slot->closed && slot->len == 0) {
+            status = aic_rt_conc_wait(&slot->not_empty, &slot->mutex, &deadline);
         }
-#endif
-        if (wait_rc != 0) {
-            aic_rt_conc_channel_unlock(slot);
-            return aic_rt_conc_map_errno(wait_rc);
+        if (status == 0) {
+            /* A closed channel first gives out what is still in it. */
+            if (slot->len > 0) {
+                value = aic_rt_conc_channel_take(slot);
+            } else {
+                status = 6;
+            }
         }
+        aic_rt_conc_channel_leave(slot);
     }
-
-    int64_t value = slot->values[slot->head];
-    slot->head = (slot->head + 1) % slot->cap;
-    slot->len -= 1;
-    pthread_cond_signal(&slot->not_full);
-    aic_rt_conc_channel_unlock(slot);
     if (out_value != NULL) {
         *out_value = value;
     }
-    return 0;
+    return status;
 }
 
 int64_t aic_rt_conc_try_recv_int(int64_t handle, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
+    int64_t value = 0;
+    int64_t status = 0;
+    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot == NULL) {
+        status = 6;
+    } else {
+        if (slot->len > 0) {
+            value = aic_rt_conc_channel_take(slot);
+        } else {
+            status = slot->closed ? 6 : 9;
+        }
+        aic_rt_conc_channel_leave(slot);
     }
-    AicConcChannelSlot* slot = NULL;
-    int lock_rc = 0;
-    int state = aic_rt_conc_channel_lock(handle, &slot, &lock_rc);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
-        return 6;
-    }
-
-    if (slot->len == 0) {
-        int closed = slot->closed;
-        aic_rt_conc_channel_unlock(slot);
-        return closed ? 6 : 9;
-    }
-
-    int64_t value = slot->values[slot->head];
-    slot->head = (slot->head + 1) % slot->cap;
-    slot->len -= 1;
-    pthread_cond_signal(&slot->not_full);
-    aic_rt_conc_channel_unlock(slot);
     if (out_value != NULL) {
         *out_value = value;
     }
-    return 0;
+    return status;
 }
 
 int64_t aic_rt_conc_select_recv_int(
@@ -5433,49 +5307,124 @@ int64_t aic_rt_conc_select_recv_int(
     }
 }
 
-int64_t aic_rt_conc_close_channel(int64_t handle) {
-    AicConcChannelSlot* slot = NULL;
-    int lock_rc = 0;
-    int state = aic_rt_conc_channel_lock(handle, &slot, &lock_rc);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
-    }
-    if (state == AIC_RT_CONC_CHANNEL_RETIRED) {
-        return 0;
-    }
-    if (state != AIC_RT_CONC_CHANNEL_LIVE) {
-        return 1;
-    }
+static void aic_rt_conc_channel_set_closed(AicConcChannelSlot* slot) {
     slot->closed = 1;
     pthread_cond_broadcast(&slot->not_empty);
     pthread_cond_broadcast(&slot->not_full);
-    aic_rt_conc_channel_unlock(slot);
+}
+
+int64_t aic_rt_conc_close_channel(int64_t handle) {
+    int64_t status = 0;
+    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot == NULL) {
+        return status == 6 ? 0 : status;
+    }
+    aic_rt_conc_channel_set_closed(slot);
+    aic_rt_conc_channel_leave(slot);
     return 0;
 }
 
-int64_t aic_rt_conc_mutex_int(int64_t initial, int64_t* out_handle) {
-    aic_rt_conc_limits_ensure();
+/* The owner of an `IntChannel` goes. Nobody reads the numbers in it any more. */
+int64_t aic_rt_conc_channel_end(int64_t handle) {
+    int64_t status = 0;
+    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot != NULL) {
+        aic_rt_conc_channel_set_closed(slot);
+        slot->len = 0;
+        aic_rt_conc_channel_leave(slot);
+    }
+    return 0;
+}
+
+/* The channel of a `Sender` or `Receiver` that counts, so it stays open during the
+ * call. */
+static AicConcChannelSlot* aic_rt_conc_owned_channel(int64_t id) {
+    return (AicConcChannelSlot*)
+        aic_rt_slot_get(&aic_rt_conc_channels, aic_rt_handle_of_id(id));
+}
+
+void aic_rt_conc_sender_retain(int64_t handle) {
+    AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
+    if (slot != NULL) {
+        (void)atomic_fetch_add_explicit(&slot->senders, 1, memory_order_relaxed);
+    }
+}
+
+void aic_rt_conc_receiver_retain(int64_t handle) {
+    AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
+    if (slot != NULL) {
+        (void)atomic_fetch_add_explicit(&slot->receivers, 1, memory_order_relaxed);
+    }
+}
+
+/* With the last sender, the receivers get what is still in the channel and then
+ * `Closed`. */
+int64_t aic_rt_conc_sender_end(int64_t handle) {
+    AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
+    if (slot != NULL && atomic_fetch_sub(&slot->senders, 1) == 1) {
+        (void)aic_rt_conc_close_channel(handle);
+    }
+    return 0;
+}
+
+int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
+
+/* With the last receiver, the messages in the channel go too. */
+int64_t aic_rt_conc_receiver_end(int64_t handle) {
+    AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
+    if (slot == NULL || atomic_fetch_sub(&slot->receivers, 1) != 1) {
+        return 0;
+    }
+    int64_t status = 0;
+    slot = aic_rt_conc_channel_enter(handle, &status);
+    if (slot == NULL) {
+        return 0;
+    }
+    int64_t* values = slot->values;
+    int64_t cap = slot->cap;
+    int64_t head = slot->head;
+    int64_t len = slot->len;
+    slot->values = NULL;
+    slot->cap = 0;
+    slot->len = 0;
+    aic_rt_conc_channel_set_closed(slot);
+    aic_rt_conc_channel_leave(slot);
+    /* This can run `drop` methods, so the channel is not locked any more. */
+    for (int64_t i = 0; i < len; ++i) {
+        (void)aic_rt_conc_payload_drop(values[(head + i) % cap], NULL);
+    }
+    free(values);
+    return 0;
+}
+
+static int64_t aic_rt_conc_lock_new(
+    AicSlotTable* table,
+    int64_t limit,
+    int64_t initial,
+    int64_t* out_handle
+) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-
-    AicConcMutexSlot* slot =
-        (AicConcMutexSlot*)aic_rt_slot_take(&aic_rt_conc_mutexes, aic_rt_conc_mutex_limit);
+    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_take(table, limit);
     if (slot == NULL) {
         return 7;
     }
-    if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
-        aic_rt_slot_put(&aic_rt_conc_mutexes, slot);
-        return 7;
-    }
-    if (pthread_cond_init(&slot->cond, NULL) != 0) {
-        pthread_mutex_destroy(&slot->mutex);
-        aic_rt_slot_put(&aic_rt_conc_mutexes, slot);
-        return 7;
+    if (!slot->ready) {
+        if (pthread_mutex_init(&slot->mutex, NULL) != 0) {
+            aic_rt_slot_put(table, slot);
+            return 7;
+        }
+        if (pthread_cond_init(&slot->unlocked, NULL) != 0) {
+            pthread_mutex_destroy(&slot->mutex);
+            aic_rt_slot_put(table, slot);
+            return 7;
+        }
+        slot->ready = 1;
     }
     slot->closed = 0;
+    slot->counted = 0;
     slot->locked = 0;
-    slot->detached = 0;
     slot->value = initial;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
@@ -5484,50 +5433,162 @@ int64_t aic_rt_conc_mutex_int(int64_t initial, int64_t* out_handle) {
     return 0;
 }
 
-int64_t aic_rt_conc_mutex_lock(int64_t handle, int64_t timeout_ms, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (timeout_ms < 0) {
-        return 4;
-    }
-    AicConcMutexSlot* slot = aic_rt_conc_get_mutex(handle);
+/* Enters the slot of a lock and locks the slot, but not what it stands for. Every
+ * call that does not return NULL needs one `aic_rt_conc_lock_leave`. */
+static AicConcLockSlot* aic_rt_conc_lock_enter(
+    AicSlotTable* table,
+    int64_t handle,
+    int64_t* out_status
+) {
+    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_enter(table, handle);
     if (slot == NULL) {
-        return 1;
+        *out_status = aic_rt_conc_gone_status(table, handle);
+        return NULL;
     }
+    (void)pthread_mutex_lock(&slot->mutex);
+    return slot;
+}
 
-    int lock_rc = pthread_mutex_lock(&slot->mutex);
-    if (lock_rc != 0) {
-        return aic_rt_conc_map_errno(lock_rc);
+static void aic_rt_conc_lock_leave(AicSlotTable* table, AicConcLockSlot* slot) {
+    int is_over = slot->closed && (!slot->counted || atomic_load(&slot->owners) == 0);
+    pthread_mutex_unlock(&slot->mutex);
+    if (is_over) {
+        (void)aic_rt_slot_end(slot);
     }
-    struct timespec deadline;
-    int deadline_rc = aic_rt_conc_make_deadline(timeout_ms, &deadline);
-    if (deadline_rc != 0) {
-        pthread_mutex_unlock(&slot->mutex);
-        return aic_rt_conc_map_errno(deadline_rc);
+    if (aic_rt_slot_leave(slot)) {
+        aic_rt_slot_put(table, slot);
     }
+}
 
-    while (slot->locked && !slot->closed) {
-        int wait_rc = pthread_cond_timedwait(&slot->cond, &slot->mutex, &deadline);
-#ifdef ETIMEDOUT
-        if (wait_rc == ETIMEDOUT) {
-            pthread_mutex_unlock(&slot->mutex);
-            return 2;
+/* Waits until nobody holds the lock. Whoever takes it then (`exclusive`) has the
+ * value until the unlock. A reader gets a second owner of the value. */
+static int64_t aic_rt_conc_lock_wait(
+    AicSlotTable* table,
+    int64_t handle,
+    int64_t timeout_ms,
+    int exclusive,
+    int64_t* out_value
+) {
+    int64_t value = 0;
+    int64_t status = 0;
+    AicConcLockSlot* slot = NULL;
+    if (timeout_ms < 0) {
+        status = 4;
+    } else {
+        slot = aic_rt_conc_lock_enter(table, handle, &status);
+    }
+    if (slot != NULL) {
+        struct timespec deadline;
+        status = aic_rt_conc_make_deadline(timeout_ms, &deadline);
+        if (status != 0) {
+            status = aic_rt_conc_map_errno((int)status);
         }
-#endif
-        if (wait_rc != 0) {
-            pthread_mutex_unlock(&slot->mutex);
-            return aic_rt_conc_map_errno(wait_rc);
+        while (status == 0 && slot->locked && !slot->closed) {
+            status = aic_rt_conc_wait(&slot->unlocked, &slot->mutex, &deadline);
         }
+        if (status == 0) {
+            if (slot->closed) {
+                status = 6;
+            } else if (exclusive) {
+                slot->locked = 1;
+                value = slot->value;
+                slot->value = 0;
+            } else {
+                status = aic_rt_conc_payload_share_internal(slot->value, &value);
+            }
+        }
+        aic_rt_conc_lock_leave(table, slot);
+    }
+    if (out_value != NULL) {
+        *out_value = value;
+    }
+    return status;
+}
+
+/* Gives the lock its value back. The lock takes `value` over when this returns
+ * 0. */
+static int64_t aic_rt_conc_lock_give_back(AicSlotTable* table, int64_t handle, int64_t value) {
+    int64_t status = 0;
+    AicConcLockSlot* slot = aic_rt_conc_lock_enter(table, handle, &status);
+    if (slot == NULL) {
+        return status;
     }
     if (slot->closed) {
-        pthread_mutex_unlock(&slot->mutex);
-        return 6;
+        status = 6;
+    } else if (!slot->locked) {
+        status = 4;
+    } else {
+        slot->value = value;
+        slot->locked = 0;
+        /* Readers and writers wait for the same signal. */
+        pthread_cond_broadcast(&slot->unlocked);
     }
-    slot->locked = 1;
-    if (out_value != NULL) {
-        *out_value = slot->value;
+    aic_rt_conc_lock_leave(table, slot);
+    return status;
+}
+
+/* Closes the lock. The value of a `Mutex` or `RwLock` goes with it, unless a guard
+ * has it. */
+static int64_t aic_rt_conc_lock_close(AicSlotTable* table, int64_t handle) {
+    int64_t status = 0;
+    AicConcLockSlot* slot = aic_rt_conc_lock_enter(table, handle, &status);
+    if (slot == NULL) {
+        return status == 6 ? 0 : status;
     }
-    pthread_mutex_unlock(&slot->mutex);
+    int64_t payload_id = slot->counted ? slot->value : 0;
+    slot->value = 0;
+    slot->closed = 1;
+    slot->locked = 0;
+    pthread_cond_broadcast(&slot->unlocked);
+    aic_rt_conc_lock_leave(table, slot);
+    if (payload_id != 0) {
+        /* This can run a `drop` method, so the slot is not locked any more. */
+        (void)aic_rt_conc_payload_drop(payload_id, NULL);
+    }
     return 0;
+}
+
+static void aic_rt_conc_lock_retain(AicSlotTable* table, int64_t handle) {
+    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_get(table, handle);
+    if (slot != NULL) {
+        (void)atomic_fetch_add_explicit(&slot->owners, 1, memory_order_relaxed);
+    }
+}
+
+static int64_t aic_rt_conc_lock_owner_ends(AicSlotTable* table, int64_t handle) {
+    AicConcLockSlot* slot = (AicConcLockSlot*)aic_rt_slot_get(table, handle);
+    if (slot != NULL && atomic_fetch_sub(&slot->owners, 1) == 1) {
+        (void)aic_rt_conc_lock_close(table, handle);
+    }
+    return 0;
+}
+
+int64_t aic_rt_conc_mutex_int(int64_t initial, int64_t* out_handle) {
+    aic_rt_conc_limits_ensure();
+    return aic_rt_conc_lock_new(
+        &aic_rt_conc_mutexes,
+        aic_rt_conc_mutex_limit,
+        initial,
+        out_handle
+    );
+}
+
+int64_t aic_rt_conc_mutex_lock(int64_t handle, int64_t timeout_ms, int64_t* out_value) {
+    return aic_rt_conc_lock_wait(&aic_rt_conc_mutexes, handle, timeout_ms, 1, out_value);
+}
+
+int64_t aic_rt_conc_mutex_unlock(int64_t handle, int64_t value) {
+    return aic_rt_conc_lock_give_back(&aic_rt_conc_mutexes, handle, value);
+}
+
+int64_t aic_rt_conc_mutex_close(int64_t handle) {
+    return aic_rt_conc_lock_close(&aic_rt_conc_mutexes, handle);
+}
+
+void aic_rt_conc_mutex_retain(int64_t handle) {
+    aic_rt_conc_lock_retain(&aic_rt_conc_mutexes, handle);
+}
+
+int64_t aic_rt_conc_mutex_end(int64_t handle) {
+    return aic_rt_conc_lock_owner_ends(&aic_rt_conc_mutexes, handle);
 }

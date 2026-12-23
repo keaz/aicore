@@ -199,8 +199,8 @@ fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { co
 
 ## Constructors
 
-The runtime has room for a limited number of objects, so each function that
-creates one returns a `Result`: `try_channel`, `try_buffered_channel`,
+The runtime can have no room for a new object, so each function that creates one
+returns a `Result`: `try_channel`, `try_buffered_channel`,
 `try_spawn`, `try_spawn_named`, `try_scoped`, `try_scope_spawn`, `try_arc_new`,
 `try_arc_clone`, `try_atomic_int`, `try_atomic_bool`, `try_thread_local`,
 `try_new_mutex` and `try_new_rwlock`. `Io` means that there is no room. A value
@@ -214,31 +214,45 @@ or closure that the function got is dropped then.
   they return an object with handle `0`, and every operation on it fails later,
   far from the cause. `std.pool` and the examples use the `try_` functions.
 
-## Channel Slot Lifetime
+## Channels and Locks Close Themselves
 
-The runtime keeps channels in a table of 128 slots (`AIC_RT_LIMIT_CONC_CHANNELS`
-can lower this). That bounds how many channels are open at the same time, not how
-many a process creates over its life:
+`Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` can have any number of copies, in
+several threads. The channel or lock counts them, and the last copy that goes away
+closes it. A program needs no close call.
+[`examples/io/channels_close_themselves.aic`](../examples/io/channels_close_themselves.aic)
+shows this.
 
-- A slot is released when the channel is closed, its buffer is empty and no
-  `send`/`recv` is waiting on it. Released slots are reused, so a long-running
-  process can open and close channels without limit.
-- `close_sender(tx)` and `close_channel(ch)` close the channel for sending.
-  Values already buffered can still be received; the slot is released when the
-  last one is taken. A closed channel that still holds values keeps its slot.
-- `close_receiver(rx)` closes the channel and discards every value still buffered,
-  dropping the payloads, so the slot is released right away (or as soon as a
-  blocked `send`/`recv` wakes up and returns `Closed`).
-- Channel handles are `generation * 128 + slot + 1`. Releasing a slot advances
-  its generation, so an old copy of a handle never reaches the channel that
-  reuses the slot. Operations on a released handle behave like a closed, empty
-  channel: `send`/`try_send`/`recv`/`try_recv` fail with `Closed`, and closing it
-  again returns `Ok(true)`. A handle that was never issued fails with `NotFound`
-  (`Closed` for the `try_*` paths), as before. Handles stay at or below `2^30`;
-  the generation wraps after 8,388,608 reuses of one slot, and slots are reused
-  round-robin to keep that far away.
-- When all slots are open, `try_buffered_channel(...)` and `channel_int(...)`
-  return `Err(Io)`.
+| What goes away | What happens |
+|---|---|
+| The last `Sender` | The receivers get the values that are still in the channel, and then `Closed`. A waiting receiver wakes up. So a worker that reads until `Closed` ends when its producers are done. |
+| The last `Receiver` | The values in the channel are dropped, and senders get `Closed`. A waiting sender wakes up. |
+| The last `Mutex[T]` or `RwLock[T]` | The value is dropped. While a guard holds the lock, this happens at the end of the guard. |
+| A `MutexGuard[T]` | The lock gets its value back and opens, as with `unlock_guard`. This also happens on an early return or `?`. |
+
+- A copy counts wherever it is: in a local, a field, a container, a closure, a task
+  or a message. A copy in a local goes away at the end of its scope. When its last use
+  gives it away, for example to the closure of a task or to `send`, the new owner has
+  it from then on.
+- A receiver waits for ever when a `Sender` that nobody uses is still there, often in
+  the function that started the threads. Make the channel in a block of its own, so
+  that both ends of this function go away before you wait.
+- `close_sender`, `close_receiver`, `close_lock` and `close_rwlock` close the object
+  early, for all copies. Every operation on another copy fails with `Closed` then,
+  and closing it again returns `Ok(true)`.
+- When you move the value out of a guard (`let value = guard.value;` with a value
+  that has one owner), the guard has nothing to give back, so its end closes the lock.
+- A channel or lock can hold a copy of itself, for example a `Mutex` in the struct
+  that the same mutex protects. Such a cycle is never closed. `--check-leaks` reports
+  it by type. Close it with `close_lock` or `close_receiver`.
+- The number of channels, locks and `Arc` values has no fixed limit. Set
+  `AIC_RT_LIMIT_CONC_CHANNELS`, `AIC_RT_LIMIT_CONC_MUTEXES` or
+  `AIC_RT_LIMIT_CONC_ARCS` to get the error `Io` when more are open at the same time.
+- `handle` is an id. Reading it makes no owner, and neither does
+  `Sender { handle: id }`: keep the `Sender` itself. An id of a closed object is
+  refused, also when another object uses its slot: the channel operations return
+  `Closed`. An id that was never issued gives `NotFound` (`Closed` for the `try_*`
+  functions).
+- `IntChannel`, `IntMutex` and `IntRwLock` have one owner, which closes them.
 
 ## Objects and Threads
 
@@ -273,8 +287,7 @@ threads. A line of `print` or of the log is never mixed with another line.
 The runtime takes its locks in this order. Not every call needs all of them, and
 no call takes them in another order.
 
-1. The lock of the queue of async operations, or the lock of the channel table
-   or of the scopes.
+1. The lock of the queue of async operations, or the lock of the scopes.
 2. The lock of one object: a channel, an async operation, a router, a TLS
    stream, an `Arc` or a payload.
 3. The lock of a map or buffer, and the lock for the non-blocking mode of
@@ -389,9 +402,9 @@ Legacy-to-preferred mapping:
 - `try_recv_int(ch)` -> `try_recv(Receiver { handle: ch.handle })`
 - `select_recv_int(ch1, ch2, timeout)` -> `select2(Receiver { handle: ch1.handle }, Receiver { handle: ch2.handle }, timeout)`
 
-- `close_channel(ch)` -> `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
+- `close_channel(ch)` -> nothing: the channel [closes itself](#channels-and-locks-close-themselves). To close it early, `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 - `mutex_int` / `lock_int` / `unlock_int` -> `try_new_mutex(value)` / `lock(m)` / `unlock_guard(g)`
-- `close_mutex(m)` -> `close_lock(m)`
+- `close_mutex(m)` -> nothing, or `close_lock(m)` to close it early
 - the constructors without `try_` -> the ones with it, see [Constructors](#constructors)
 
 More changes for old code:
@@ -435,7 +448,7 @@ Sunset policy:
   - `channel_int`, `buffered_channel_int`, and `channel_int_buffered` create bounded buffered channels.
   - Capacity must be positive and within runtime limits.
 - Generic channel payload transport:
-  - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the channel is closed.
+  - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the last receiver goes away.
   - Channel runtime transports payload IDs across thread boundaries.
   - `ConcurrencyPayloadIdU32` wrappers provide the fixed-width view; legacy `Int` payload-id paths remain for ABI parity.
   - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` move the value out of its payload slot.
@@ -476,14 +489,14 @@ Sunset policy:
   - Negative task input (`value < 0`) is treated as runtime task panic.
   - `join_task` returns `Err(Panic)` for that task.
 - Channel shutdown:
-  - `close_channel` transitions channel to closed state and wakes blocked producers/consumers.
+  - The last `Sender`, the last `Receiver` and `close_channel` close the channel and wake blocked producers/consumers.
   - Blocking receives on empty closed channel return `Err(Closed)`.
 - Locking and liveness:
   - `lock_int` uses bounded wait via `timeout_ms` and returns `Err(Timeout)` if lock cannot be acquired.
   - `Mutex[T]` stores typed payloads via concurrency payload slots and exposes updates through `MutexGuard[T]`.
   - `MutexGuard[T].guard_kind` uses typed discriminator `GuardKind` (`MutexGuardKind` or `RwLockWriteGuardKind`) instead of raw sentinel integers.
   - `RwLock[T]` supports concurrent read access and exclusive write access.
-  - `lock` and `write_lock` move the value into the guard, and `unlock_guard` moves it back. A guard has one owner: a use after `unlock_guard`, or of the old guard after `guard_set`, is `E1277`. `read_lock` returns a value that shares the storage of the stored one.
+  - `lock` and `write_lock` move the value into the guard, and `unlock_guard` moves it back. A guard has one owner: a use after `unlock_guard`, or of the old guard after `guard_set`, is `E1277`. A guard that goes out of scope gives its lock back too. `read_lock` returns a value that shares the storage of the stored one.
 - Arc shared ownership:
   - `try_arc_new` moves its value behind a handle. `arc_get` returns a value that shares the storage of the stored one, for every size at the same cost.
   - `try_arc_clone` increments the Arc refcount under the lock of that Arc.
@@ -589,12 +602,9 @@ Codegen lowers to these runtime symbols:
 ## Platform Limitations
 
 - All platforms:
-  - At most 128 channels can be open at the same time
-    (`AIC_RT_LIMIT_CONC_CHANNELS` can only lower this). Closed channels release
-    their slot for reuse; see [Channel Slot Lifetime](#channel-slot-lifetime).
-    A channel closed with `close_sender`/`close_channel` that still holds
-    undelivered values keeps its slot until they are received; use
-    `close_receiver` to discard them.
+  - At most 128 tasks can exist at the same time (`AIC_RT_LIMIT_CONC_TASKS` can
+    only lower this). Channels, locks and `Arc` values have no fixed limit; see
+    [Channels and Locks Close Themselves](#channels-and-locks-close-themselves).
 - Linux/macOS:
   - Full channel/task/mutex runtime behavior is implemented.
 - Windows:

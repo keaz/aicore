@@ -18,8 +18,9 @@ same each time:
   pattern, so this finds a plain read of such a block, which the runtime cannot
   see.
 - With `--count-every-copy`, also without leaks. This build borrows nothing and
-  hands nothing over, so it is right even where the analysis is wrong. The
-  output has the order in which `drop` methods run.
+  hands nothing over, except values that hold a channel or a lock, so it is
+  right even where the analysis is wrong. The output has the order in which
+  `drop` methods run.
 
 Programs in NOT_COMPARED print something else in each run. Programs in
 SHOWS_COUNTS print something that depends on the number of owners, which the

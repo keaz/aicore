@@ -86,7 +86,8 @@ impl<'a> Generator<'a> {
                     let name = binding.name;
                     let names = fctx.vars.last_mut().expect("scope");
                     names.insert(name.clone(), local.clone());
-                    if !self.last_uses.borrows().patterns.contains(&node) {
+                    let can_borrow = self.last_uses.borrows().patterns.contains(&node);
+                    if !self.borrows_value(can_borrow, &local.ty) {
                         guarded.push(GuardedName { node, name, local });
                     }
                     continue;

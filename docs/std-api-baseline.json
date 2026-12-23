@@ -1494,6 +1494,14 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_guard_end_intrinsic[T](guard: MutexGuard[T]) -> () effects { concurrency }",
+      "modes": {
+        "guard": "takes"
+      }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_join_intrinsic(task: Task[Int]) -> Result[Int, ConcurrencyError] effects { concurrency }"
     },
     {
@@ -1877,11 +1885,6 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "channel_closed() -> ChannelError"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "channel_handle_or_zero(capacity: Int) -> Int effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -4065,6 +4068,14 @@
     {
       "module": "std.http_server",
       "kind": "fn",
+      "signature": "http_server_copy_fields(fields: Map[String, String]) -> Map[String, String]",
+      "modes": {
+        "fields": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
       "signature": "http_server_header_lines(headers: Map[String, String]) -> String",
       "modes": {
         "headers": "borrows"
@@ -4183,7 +4194,7 @@
       "kind": "fn",
       "signature": "request_stream_head(reader: RequestBodyReader) -> RequestHead",
       "modes": {
-        "reader": "takes_if_result_kept"
+        "reader": "borrows"
       }
     },
     {
@@ -7092,11 +7103,6 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "encode_pool_handle(request_handle: Int, manager_handle: Int, acquire_timeout_ms: Int) -> Int"
-    },
-    {
-      "module": "std.pool",
-      "kind": "fn",
       "signature": "find_entry_index[T](entries: Vec[PoolEntry[T]], lease: Int) -> Int",
       "modes": {
         "entries": "borrows"
@@ -7125,11 +7131,6 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_acquire_timeout_ms(pool_handle: Int) -> Int"
-    },
-    {
-      "module": "std.pool",
-      "kind": "fn",
       "signature": "pool_closed_error() -> PoolError"
     },
     {
@@ -7152,17 +7153,12 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_manager_handle(pool_handle: Int) -> Int"
+      "signature": "pool_link[T](pool: Pool[T]) -> Option[PoolLink[T]] effects { concurrency }"
     },
     {
       "module": "std.pool",
       "kind": "fn",
       "signature": "pool_manager_loop[T](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn[Result[T, PoolError]], health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> Int effects { concurrency }"
-    },
-    {
-      "module": "std.pool",
-      "kind": "fn",
-      "signature": "pool_request_handle(pool_handle: Int) -> Int"
     },
     {
       "module": "std.pool",
@@ -7259,6 +7255,11 @@
     {
       "module": "std.pool",
       "kind": "fn",
+      "signature": "pool_stats_none() -> PoolStats"
+    },
+    {
+      "module": "std.pool",
+      "kind": "fn",
       "signature": "pool_timeout_error() -> PoolError"
     },
     {
@@ -7293,11 +7294,6 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "timeout_field_base() -> Int"
-    },
-    {
-      "module": "std.pool",
-      "kind": "fn",
       "signature": "wait_backoff_tick() -> () effects { concurrency }"
     },
     {
@@ -7319,6 +7315,11 @@
       "module": "std.pool",
       "kind": "struct",
       "signature": "PoolEntry[T] { lease: Int, value: T, created_ms: Int, idle_ms: Int, health_ms: Int }"
+    },
+    {
+      "module": "std.pool",
+      "kind": "struct",
+      "signature": "PoolLink[T] { requests: Sender[PoolRequest[T]], manager: Int, acquire_timeout_ms: Int }"
     },
     {
       "module": "std.pool",

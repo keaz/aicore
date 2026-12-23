@@ -65,9 +65,6 @@ pub struct LastUses {
 
 impl LastUses {
     pub fn of_program(program: &ir::Program) -> Self {
-        if program.ownership.counts_every_copy {
-            return LastUses::default();
-        }
         let functions = || {
             program.items.iter().flat_map(|item| match item {
                 ir::Item::Function(func) => std::slice::from_ref(func),
@@ -88,7 +85,11 @@ impl LastUses {
                 &mut marks,
             );
         }
-        marks.into_last_uses()
+        let mut last_uses = marks.into_last_uses();
+        if program.ownership.counts_every_copy {
+            last_uses.borrows.elements.clear();
+        }
+        last_uses
     }
 
     /// Whether the value of the expression `node`, a variable or a field path,

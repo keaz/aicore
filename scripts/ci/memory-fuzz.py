@@ -4,7 +4,8 @@
 Each program runs three times:
 
 - `--count-every-copy --check-leaks`: the reference. It borrows nothing and
-  hands nothing over at a last use, so no mistake of the analysis can reach it.
+  hands nothing over at a last use, except values that hold a channel or a
+  lock, so no mistake of the analysis can reach it.
 - `--check-leaks`: the program as users get it. Its output, with the order of
   the `drop` methods, must be the same.
 - `--asan`: the same program with AddressSanitizer, which sees each use of a

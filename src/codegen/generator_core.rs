@@ -329,6 +329,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_conc_try_recv_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_select_recv_int(i64, i64, i64, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_close_channel(i64)\n");
+        text.push_str("declare i64 @aic_rt_conc_channel_end(i64)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_lock(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_unlock(i64, i64)\n");
@@ -2859,8 +2860,8 @@ impl<'a> Generator<'a> {
                     // the statement.
                     return None;
                 }
-                if self.last_uses.borrows().lets.contains(symbol)
-                    && self.type_is_counted_data(&value.ty)
+                let can_borrow = self.last_uses.borrows().lets.contains(symbol);
+                if self.borrows_value(can_borrow, &value.ty) && self.type_is_counted_data(&value.ty)
                 {
                     // The name outlives this statement.
                     let block = fctx.drop_scopes.len().saturating_sub(2);
@@ -6082,6 +6083,9 @@ impl<'a> Generator<'a> {
         {
             return result;
         }
+        if builtin_name == "aic_conc_guard_end_intrinsic" {
+            return self.gen_guard_end_call(args, span, fctx);
+        }
         if let Some(result) = self.gen_fs_builtin_call(builtin_name, args, span, fctx) {
             return result;
         }
@@ -8614,8 +8618,8 @@ impl<'a> Generator<'a> {
 
         let env_ty = LType::Struct(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
-        let borrows =
-            self.last_uses.borrows().closures.contains(&node) && !self.type_is_unique(&env_ty);
+        let can_borrow = self.last_uses.borrows().closures.contains(&node);
+        let borrows = self.borrows_value(can_borrow, &env_ty) && !self.type_is_unique(&env_ty);
         let mut env = "undef".to_string();
         for (idx, (name, local)) in captures.iter().enumerate() {
             let slot_llvm = llvm_slot_type(&local.ty);

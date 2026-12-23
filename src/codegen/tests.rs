@@ -1053,7 +1053,7 @@ if file.handle + channel.handle + mutex.handle == 6 { 0 } else { 1 }
         closed_handles(&llvm, function_body(&llvm, "aic_main")),
         [
             "aic_rt_conc_mutex_close",
-            "aic_rt_conc_close_channel",
+            "aic_rt_conc_channel_end",
             "aic_rt_fs_file_close"
         ]
     );

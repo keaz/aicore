@@ -126,7 +126,7 @@ AICore uses option (c). The next section is the contract.
 
 The type decides the category. For a generic type it depends on the arguments: `Vec[Int]` is data, `Vec[FileHandle]` is unique.
 
-Plain ids that several threads use (`Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, sockets, listeners, processes) stay plain until [#495], as in MEM-T3.
+`Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are data since MEM-T16: a second owner shares the channel or lock, which counts its owners and closes with the last one. Other plain ids that several threads use (tasks, sockets, listeners, processes) stay plain until the next part of MEM-T16, as in MEM-T3.
 
 ### Rules
 
@@ -147,7 +147,7 @@ Plain ids that several threads use (`Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]
 9. **A mutation is in place when the owner is the only one.** Otherwise it copies first. The append rule for a `Vec` with a shared buffer is unchanged.
 10. **Nothing is taken while it is borrowed.** So a count of one, in the hands of an owner, means that nobody else can see the block. In-place mutation, reuse of a block and handing a block to another thread all rely on this.
 11. **Data is released early, unique values at a fixed point.** A local that holds data and whose last use is a borrow is released right after that statement. A unique value is released at the end of its owner's scope, in reverse order of declaration, so that `drop` and close run at a place that the source shows.
-12. **There are no cycles.** Data cannot be changed through another owner, so it cannot come to point at itself. No cycle collector is needed.
+12. **There are no cycles.** Data cannot be changed through another owner, so it cannot come to point at itself. No cycle collector is needed. There is one exception since MEM-T16: a lock or channel can hold a copy of itself, because its content changes through every copy. Such a cycle is never released. It is a leak, not a memory error, and `--check-leaks` reports it by type.
 
 ### By construct
 

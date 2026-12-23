@@ -427,11 +427,12 @@ impl<'a> DataAnalysis<'a> {
     }
 
     /// Whether the type has a closure or a `dyn` value in it, which can hold
-    /// anything.
+    /// anything, or a value that may be the last one to keep a channel or a lock
+    /// open. The end of such a value can be seen, so it does not come early.
     fn can_hide_handle(&self, ty: &str, open: &mut Vec<String>) -> bool {
         let ty = ty.trim();
         let short = short_name(ty);
-        if short == "Fn" || ty.starts_with("dyn ") {
+        if short == "Fn" || ty.starts_with("dyn ") || COUNTED_TYPES.contains(&short) {
             return true;
         }
         let args = type_args(ty);

@@ -2,7 +2,15 @@
 
 Status: resolved by #500 (CORR-T12). This page records the design and the
 evidence. User-facing rules are in
-[`docs/io-concurrency-runtime.md#channel-slot-lifetime`](../io-concurrency-runtime.md#channel-slot-lifetime).
+[`docs/io-concurrency-runtime.md#channels-and-locks-close-themselves`](../io-concurrency-runtime.md#channels-and-locks-close-themselves).
+
+Changed by MEM-T16 (step 3.15 of the roadmap): channels are in a slot table that
+grows ([Runtime Tables and Threads](../ai-agent-implementation.md#runtime-tables-and-threads-mem-t13)),
+and a `Sender` or `Receiver` counts as an owner of its channel. A slot is free again
+when the last owner of both ends is gone, not when the channel is closed and empty.
+An id has 12 bits for the slot and 18 bits for its use counter, so it is still at
+most `2^30`. Channels beyond the first 4,096 open ones have larger ids. The rest of
+this page describes the design of #500.
 
 ## Problem (before the fix)
 
@@ -97,8 +105,8 @@ Execution tests in `tests/execution_tests.rs`:
   reuses a released slot, `send`, `try_send`, `recv_timeout` and `send_int` on the
   old handle fail with `Closed`, closing it again returns `Ok`, the new channel
   stays empty and still works, and a never-issued handle returns `NotFound`.
-- `exec_channel_exhaustion_reports_error_and_recovers`: 128 open channels fill the
-  table; the next `try_buffered_channel` fails with `Io`, `buffered_channel`
+- `exec_channel_exhaustion_reports_error_and_recovers`: 128 open channels reach the
+  limit that the test sets; the next `try_buffered_channel` fails with `Io`, `buffered_channel`
   returns handle `0`, capacity `0` fails with `InvalidInput`, and creation works
   again after one channel is closed.
 - `exec_channel_blocked_receiver_releases_slot_after_close`: 150 rounds of a task

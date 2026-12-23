@@ -878,24 +878,32 @@ typedef struct {
     {.slot_size = sizeof(type), .use_mask = AIC_RT_HANDLE_USE_MASK}
 
 /*
- * `std` hands out the ids of processes, tasks, payloads and shared values as
+ * `std` hands out the ids of processes, tasks, channels and shared values as
  * `UInt32` numbers too, and some of these must not be above 2^31 - 1. Such an id
  * holds the slot index in 12 bits and the use counter above them. The counter
- * of these tables has only 18 bits.
+ * of these tables has only 18 bits. A slot beyond the first AIC_RT_ID_SLOTS has
+ * no short id: its id is the handle with a mark, and no `UInt32` can hold it.
  */
 #define AIC_RT_ID_SLOTS INT64_C(4096)
 #define AIC_RT_ID_USE_MASK UINT32_C(0x3ffff)
+#define AIC_RT_ID_LONG (INT64_C(1) << 61)
 #define AIC_RT_ID_TABLE_INIT(type) \
     {.slot_size = sizeof(type), .use_mask = AIC_RT_ID_USE_MASK}
 
 static int64_t aic_rt_id_of_handle(int64_t handle) {
-    return handle <= 0
-        ? 0
-        : (handle >> 32) * AIC_RT_ID_SLOTS + (int64_t)((uint64_t)handle & UINT32_MAX);
+    if (handle <= 0) {
+        return 0;
+    }
+    int64_t slot = (int64_t)((uint64_t)handle & UINT32_MAX);
+    return slot <= AIC_RT_ID_SLOTS ? (handle >> 32) * AIC_RT_ID_SLOTS + slot
+                                   : handle | AIC_RT_ID_LONG;
 }
 
 /* The slot handle of an id, or 0, which no slot has. */
 static int64_t aic_rt_handle_of_id(int64_t id) {
+    if (id > AIC_RT_ID_LONG) {
+        return id - AIC_RT_ID_LONG;
+    }
     if (id <= 0 || id > ((int64_t)AIC_RT_ID_USE_MASK + 1) * AIC_RT_ID_SLOTS) {
         return 0;
     }
@@ -1261,7 +1269,17 @@ static void aic_rt_slot_unlock(void* slot) {
     atomic_store_explicit(&header->state, state - 1, memory_order_release);
 }
 
-/* The slot of an open handle in a table whose slots are never closed. */
+/* Whether a slot with the index of `handle` was in use before. A handle of it
+ * that is not open names an object that is gone. */
+static int aic_rt_slot_was_used(AicSlotTable* table, int64_t handle) {
+    return aic_rt_handle_index(
+               handle,
+               atomic_load_explicit(&table->len, memory_order_acquire)
+           ) >= 0;
+}
+
+/* The slot of an open handle that stays open while the caller works with it: its
+ * table never closes a slot, or the caller has an owner of the object. */
 static void* aic_rt_slot_get(AicSlotTable* table, int64_t handle) {
     AicSlotHeader* slot = aic_rt_slot_header(table, handle);
     if (slot == NULL ||
@@ -1985,6 +2003,10 @@ struct AicRtElemOps {
     void (*hold)(void* slot); /* before a slot gets the element, may be NULL */
     int64_t ordered; /* the program can see when a slot is released */
 };
+
+/* A value of `ordered`: a removed element does not wait for the end of the
+ * buffer, because it keeps a channel or a lock open. */
+#define AIC_RT_ELEM_LEAVES 2
 
 /* A bit of `committed`: a heap block may refer to the Vec buffer, see "Vec
  * value semantics". */
@@ -4052,6 +4074,22 @@ static AIC_RT_INLINE void aic_rt_vec_take(
 /* A removal gives back the room of buffers of this many bytes and more. */
 #define AIC_RT_VEC_LARGE_BYTES 1024
 
+/* Prepares a removal that leaves the removed element in the buffer, and returns
+ * whether the caller holds the only reference to it. When another value reads
+ * the buffer and the elements hold a channel or a lock, the value gets a buffer
+ * of its own first. In the common one, the element would stay for as long as the
+ * value that no longer has it. */
+static int aic_rt_vec_start_removal(AicVecParts* value, const AicRtElemOps* ops) {
+    if (aic_rt_is_unique(value->base)) {
+        return 1;
+    }
+    if (ops == NULL || ops->ordered != AIC_RT_ELEM_LEAVES) {
+        return 0;
+    }
+    aic_rt_vec_take(value, value->cap, ops);
+    return 1;
+}
+
 /* Stores a value that an element was removed from. When it uses less than a
  * quarter of a large buffer that no other value reads, its elements move to a
  * buffer with room for twice as many. They move again after as many pushes, or
@@ -4400,8 +4438,9 @@ void aic_rt_vec_pop(
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || value.len == 0) {
         return;
     }
+    int unique = aic_rt_vec_start_removal(&value, ops);
     value.len -= 1;
-    if (aic_rt_is_unique(value.base)) {
+    if (unique) {
         aic_rt_vec_trim_tail(&value, ops);
     }
     aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
@@ -4509,7 +4548,7 @@ void aic_rt_vec_remove_at(
     }
     size_t idx = (size_t)index;
     size_t remaining = value.len - 1;
-    int unique = aic_rt_is_unique(value.base) != 0;
+    int unique = aic_rt_vec_start_removal(&value, ops);
     if (idx == remaining) {
         /* Dropping the last element only shortens the value. */
         value.len = remaining;
@@ -4569,9 +4608,10 @@ int64_t aic_rt_vec_take_at(
     if (index < 0 || (size_t)index >= value.len) {
         return 0;
     }
+    int unique = aic_rt_vec_start_removal(&value, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     memcpy(out_value, slot, value.elem);
-    if (aic_rt_is_unique(value.base)) {
+    if (unique) {
         /* A zeroed slot holds nothing. */
         memset(slot, 0, value.elem);
     } else {
@@ -4586,6 +4626,7 @@ int64_t aic_rt_vec_take_at(
         aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
         return 1;
     }
+    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
     return 1;
 }

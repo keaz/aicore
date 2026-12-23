@@ -40,7 +40,11 @@ String literals and other constants are static data. They are not counted and ne
 
 An `Async[T]` value has one owner too. A future that is never awaited is dropped with its owner, which releases and closes what it captured. So has a value of a type with a `drop` method: its owner runs `drop` exactly once, at the same moments.
 
-**What you still close yourself.** `Sender`, `Receiver`, `Mutex[T]`, `RwLock[T]`, tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function, for example `close_lock` for a `Mutex[T]` and `close_rwlock` for an `RwLock[T]`: it also drops the value inside. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
+**Channels and locks count their owners.** `Sender`, `Receiver`, `Mutex[T]` and `RwLock[T]` are shared values: copies are allowed, also in other threads, and every copy counts. The last `Sender` closes the channel for sending, the last `Receiver` also drops the values that are still in it, and the last `Mutex[T]` or `RwLock[T]` drops the value inside. A `MutexGuard[T]` has one owner and gives the lock back when it goes away. [Channels and Locks Close Themselves](../io-concurrency-runtime.md#channels-and-locks-close-themselves) has the details.
+
+**Cycles.** A channel or lock that holds a copy of itself is never closed: a `Mutex` in the struct that the same mutex protects, or a message in a channel that carries the receiver of this channel. This is a leak and not a memory error. `--check-leaks` reports it with its type. Break the cycle by hand with `close_lock`, `close_rwlock` or `close_receiver`, or by replacing the value in the lock. Other values cannot form a cycle. The usual message with its own reply channel is no cycle.
+
+**What you still close yourself.** Tasks, scopes, sockets, listeners and processes are plain ids: copies of them are allowed, because several threads use them, and nothing closes them automatically. Call their close function. A `Map`, `Set`, `FileHandle` or other handle of the list above needs no close call; calling one early is allowed and takes the handle over.
 
 A handle literal such as `Map { handle: other.handle }` makes a second reference to a resource that something else owns. It is never closed automatically.
 
@@ -71,7 +75,7 @@ A copy on another thread is as independent as any other copy. What it costs depe
 - To send a value without a copy, give the last use of it to `send`: `send(tx, words)` copies nothing when `words` is not read again, and copies its storage when the sender keeps it.
 - Change a value of a mutex in its guard, `guard.value = vec.push(guard.value, line);`. The guard is the only owner, so the change is made in place. The walk of `unlock_guard` still visits every element, so keep a value that changes often small, or give each thread its own and combine them at the end.
 - A `Map` or `Set` has one owner, and the storage of its entries is marked as soon as the map takes one of these ways. Entries that come later are marked too. So `insert` and `get` copy nothing, also when several threads use the map.
-- A guard has one owner, also when its value is plain data: `unlock_guard(guard)` takes it, and every later use of the guard is `E1277`. `guard_set(guard, value)` moves the lock into the guard that it returns. A guard that goes away without `unlock_guard` keeps the lock.
+- A guard has one owner, also when its value is plain data: `unlock_guard(guard)` takes it, and every later use of the guard is `E1277`. `guard_set(guard, value)` moves the lock into the guard that it returns. A guard that goes away without `unlock_guard`, for example at a `?`, gives the lock back too. When its value moved out before, the lock closes.
 - The reference count of marked storage changes with an atomic operation, and storage keeps its mark until it is freed. All other counts are plain numbers of one thread. A program without threads has no atomic operation.
 - The rule for data races: two threads never use the same storage, unless it is marked, and nobody changes marked storage. `aic run --tsan` checks that.
 
@@ -284,7 +288,7 @@ fn value_semantics() -> Bool {
   - `sort` is a stable O(n log n) merge sort that returns a new vector.
 - A buffer is freed with the last `Vec` that uses it. A view that front removal made keeps the whole buffer alive.
 - A removal (`pop`, `remove_at`, `take_at`, `swap_remove`) that leaves less than a quarter of a large buffer in use gives the rest back: the elements move to a buffer with room for twice as many. A buffer is large from 1,024 bytes on. The elements move again only after as many pushes as there are elements, or after half of them left, so each removal still costs O(1) on average, and a queue of steady length never moves for this reason. While another value shares the buffer, the vector keeps it. Room that `reserve` or `new_vec_with_capacity` made can go too, so reserve again after a removal. `clear` keeps the buffer.
-- An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`.
+- An element that `pop`, `clear` or `remove_at` removes stays in the buffer as long as another `Vec` shares it: it is freed with the buffer, or when its slot is written again. In `items = vec.pop(items);` the old `items` still shares the buffer during the call, so the popped element goes away with `items`. An element that holds a channel or a lock does not stay: when another `Vec` shares the buffer, the removal copies the vector first, O(n), so the last copy of a `Sender` still closes its channel.
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
 - `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
@@ -530,7 +534,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - `aic run --check-leaks <input>` runs the program with a checking runtime. It tracks every heap block and reports:
   - **leaks**: blocks that are still live when the program ends
-  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Plain ids that you close yourself (`Sender`, `Mutex[T]`, sockets, ...) are not listed; the values that wait in an open channel are reported as leaks
+  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. Plain ids that you close yourself (tasks, sockets, ...) are not
   - **memory errors**: a block that is released twice, used after it was freed, or written after it was freed. A correct compiler and runtime cause none, so report one as a bug, unless your own C code caused it
 - Normal mode (`aic run` without `--check-leaks`) keeps tracking disabled.
 - On clean runs, exit behavior is unchanged. A program that stops with a panic or an explicit exit is not checked for leaks.
@@ -555,7 +559,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - A memory error stops the program at once with a non-zero exit and a record with `"code":"memory_error_detected"`. Its `kind` is `double_free`, `use_after_free`, `write_after_free` or `unknown_pointer`.
-- The runtime keeps some objects until the process ends: the routes of `std.router`, the values of thread-locals, and the values of mutexes and reader-writer locks that the program does not close. They are released before the check and are not reported as leaks.
+- The runtime keeps some objects until the process ends: the routes of `std.router` and the values of thread-locals. They are released before the check and are not reported as leaks.
 - More output, on stderr, for `--check-leaks` runs:
   - `AIC_LEAK_TRACE=1` lists every live block with its allocation site and size.
   - `AIC_LEAK_STATS=1` prints the number of allocations and the largest amount of live heap memory. A loop that runs in constant memory has the same `peak_bytes` for any number of turns:

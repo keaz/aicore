@@ -109,6 +109,14 @@ struct PoolState[T] {
     destroyed: Int,
 }
 
+/// What a `Pool` value stands for. `Pool.handle` is the id of an `RwLock` with it,
+/// which the manager owns, so that a pool stays open until `close_pool`.
+struct PoolLink[T] {
+    requests: Sender[PoolRequest[T]],
+    manager: Int,
+    acquire_timeout_ms: Int,
+}
+
 /// `AcquireReq` is a `struct` in `std.pool`.
 ///
 /// ## Example
@@ -273,26 +281,9 @@ fn acquire_result_timeout[T]() -> Result[PooledConn[T], PoolError] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn id_base() -> Int {
-    // Above the largest channel handle (2^30), so a request channel handle
-    // always fits below this field.
+    // Above the ids of the first 4096 channel slots, which are below 2^30. The
+    // id of the request channel fits below the lease.
     2147483648
-}
-
-/// `timeout_field_base` in `std.pool`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.pool` and call `timeout_field_base` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn timeout_field_base() -> Int {
-    // 2^39: above the manager field (task handle <= 128 times `id_base()`).
-    549755813888
 }
 
 /// `clamp_non_negative` in `std.pool`.
@@ -361,73 +352,6 @@ fn normalized_config(config: PoolConfig) -> PoolConfig {
         max_lifetime_ms: clamp_non_negative(config.max_lifetime_ms),
         health_check_ms: clamp_non_negative(config.health_check_ms),
     }
-}
-
-/// `encode_pool_handle` in `std.pool`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.pool` and call `encode_pool_handle` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn encode_pool_handle(request_handle: Int, manager_handle: Int, acquire_timeout_ms: Int) -> Int {
-    request_handle + (manager_handle * id_base()) + (acquire_timeout_ms * timeout_field_base())
-}
-
-/// `pool_request_handle` in `std.pool`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.pool` and call `pool_request_handle` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn pool_request_handle(pool_handle: Int) -> Int {
-    let no_timeout = pool_handle % timeout_field_base();
-    no_timeout % id_base()
-}
-
-/// `pool_manager_handle` in `std.pool`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.pool` and call `pool_manager_handle` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn pool_manager_handle(pool_handle: Int) -> Int {
-    let no_timeout = pool_handle % timeout_field_base();
-    no_timeout / id_base()
-}
-
-/// `pool_acquire_timeout_ms` in `std.pool`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.pool` and call `pool_acquire_timeout_ms` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn pool_acquire_timeout_ms(pool_handle: Int) -> Int {
-    let timeout = pool_handle / timeout_field_base();
-    clamp_non_negative(timeout)
 }
 
 /// `encode_conn_handle` in `std.pool`.
@@ -1347,20 +1271,51 @@ fn new_pool[T](
     };
     let req_tx = chans.0;
     let req_rx = chans.1;
+    let request_id = req_tx.handle;
+    if request_id >= id_base() {
+        return Err(ConnectionFailed());
+    } else {
+        ();
+    };
     let Ok(guard) = try_new_mutex(0) else {
-        let _closed = close_receiver(req_rx);
+        return Err(ConnectionFailed());
+    };
+    let Ok(shared) = try_new_rwlock(PoolLink {
+        requests: req_tx,
+        manager: 0,
+        acquire_timeout_ms: cfg.acquire_timeout_ms,
+    }) else {
         return Err(ConnectionFailed());
     };
     match try_spawn_named("pool-manager", || -> Int {
-        pool_manager_loop(req_tx.handle, req_rx, guard, cfg, create, health_check, destroy)
+        let _open = shared;
+        pool_manager_loop(request_id, req_rx, guard, cfg, create, health_check, destroy)
     }) {
-        Ok(manager) => Ok(Pool {
-            handle: encode_pool_handle(req_tx.handle, manager.handle, cfg.acquire_timeout_ms),
-        }),
-        Err(_) => {
-            let _closed = close_receiver(req_rx);
-            Err(ConnectionFailed())
+        Ok(manager) => match write_lock(shared) {
+            Ok(link) => {
+                unlock_guard(guard_set(link, PoolLink {
+                    requests: req_tx,
+                    manager: manager.handle,
+                    acquire_timeout_ms: cfg.acquire_timeout_ms,
+                }));
+                Ok(Pool { handle: shared.handle })
+            },
+            Err(_) => {
+                let _closed = close_sender(req_tx);
+                let _joined = join_task(manager);
+                Err(ConnectionFailed())
+            },
         },
+        Err(_) => Err(ConnectionFailed()),
+    }
+}
+
+/// The link of an open pool. A closed pool has none.
+fn pool_link[T](pool: Pool[T]) -> Option[PoolLink[T]] effects { concurrency } {
+    let shared: RwLock[PoolLink[T]] = RwLock { handle: pool.handle };
+    match read_lock(shared) {
+        Ok(link) => Some(link),
+        Err(_) => None(),
     }
 }
 
@@ -1377,121 +1332,117 @@ fn new_pool[T](
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency } {
-    let request_handle = pool_request_handle(pool.handle);
-    if request_handle <= 0 {
-        Err(Closed())
-    } else {
-        let tx: Sender[PoolRequest[T]] = Sender {
-            handle: request_handle,
+    let Some(link) = pool_link(pool) else {
+        return acquire_result_err(pool_closed_error());
+    };
+    let tx = link.requests;
+    // `remaining` counts 1 ms waits. Each round sends exactly one Acquire
+    // request and waits for its reply on that request's own channel; a new
+    // request is sent only after the previous one has been answered with
+    // MaxSizeReached. Sending a fresh request on every short timeout would let
+    // a slow manager grant leases to replies nobody is waiting for.
+    let mut remaining = link.acquire_timeout_ms;
+    let mut done = false;
+    let mut out: Result[PooledConn[T], PoolError] = acquire_result_timeout();
+    while !done {
+        // Without a channel for the reply, for example because the runtime
+        // channel table is full, do not send a request.
+        let Ok(reply_ch) = try_buffered_channel::[Result[PooledConn[T], PoolError]](1) else {
+            return acquire_result_err(pool_closed_error());
         };
-        // `remaining` counts 1 ms waits. Each round sends exactly one Acquire
-        // request and waits for its reply on that request's own channel; a new
-        // request is sent only after the previous one has been answered with
-        // MaxSizeReached. Sending a fresh request on every short timeout would let
-        // a slow manager grant leases to replies nobody is waiting for.
-        let mut remaining = pool_acquire_timeout_ms(pool.handle);
-        let mut done = false;
-        let mut out: Result[PooledConn[T], PoolError] = acquire_result_timeout();
-        while !done {
-            // Without a channel for the reply, for example because the runtime
-            // channel table is full, do not send a request.
-            let Ok(reply_ch) = try_buffered_channel::[Result[PooledConn[T], PoolError]](1) else {
-                return acquire_result_err(pool_closed_error());
-            };
-            let reply_tx = reply_ch.0;
-            let reply_rx = reply_ch.1;
-            let sent: Result[Bool, ChannelError] = send(
-                tx,
-                Acquire(AcquireReq {
-                    reply: reply_tx,
-                }),
-            );
-            match sent {
-                Ok(_) => if true {
-                    let mut waiting = true;
-                    let mut answered = false;
-                    let mut retry = false;
-                    while waiting {
-                        let step = if remaining > 0 { 1 } else { 0 };
-                        let recv_out: Result[Result[PooledConn[T], PoolError], ChannelError] =
-                            recv_timeout(reply_rx, step);
-                        let next = match recv_out {
-                            Ok(reply) => match reply {
-                                Ok(conn) => (false, true, false, acquire_result_ok(conn), remaining),
-                                Err(err) => match err {
-                                    MaxSizeReached => if remaining <= 0 {
-                                        (false, true, false, acquire_result_timeout(), remaining)
-                                    } else {
-                                        (false, true, true, acquire_result_timeout(), remaining - 1)
-                                    },
-                                    _ => (false, true, false, acquire_result_err(err), remaining),
-                                },
-                            },
+        let reply_tx = reply_ch.0;
+        let reply_rx = reply_ch.1;
+        let sent: Result[Bool, ChannelError] = send(
+            tx,
+            Acquire(AcquireReq {
+                reply: reply_tx,
+            }),
+        );
+        match sent {
+            Ok(_) => if true {
+                let mut waiting = true;
+                let mut answered = false;
+                let mut retry = false;
+                while waiting {
+                    let step = if remaining > 0 { 1 } else { 0 };
+                    let recv_out: Result[Result[PooledConn[T], PoolError], ChannelError] =
+                        recv_timeout(reply_rx, step);
+                    let next = match recv_out {
+                        Ok(reply) => match reply {
+                            Ok(conn) => (false, true, false, acquire_result_ok(conn), remaining),
                             Err(err) => match err {
-                                Closed => (
-                                    false,
-                                    true,
-                                    false,
-                                    acquire_result_err(pool_closed_error()),
-                                    remaining,
-                                ),
-                                _ => if remaining <= 0 {
-                                    (false, false, false, acquire_result_timeout(), remaining)
+                                MaxSizeReached => if remaining <= 0 {
+                                    (false, true, false, acquire_result_timeout(), remaining)
                                 } else {
-                                    (true, false, false, acquire_result_timeout(), remaining - 1)
+                                    (false, true, true, acquire_result_timeout(), remaining - 1)
                                 },
+                                _ => (false, true, false, acquire_result_err(err), remaining),
                             },
-                        };
-                        waiting = next.0;
-                        answered = next.1;
-                        retry = next.2;
-                        out = next.3;
-                        remaining = next.4;
-                    };
-                    if answered {
-                        let _closed_reply_rx = close_receiver(reply_rx);
-                        ()
-                    } else {
-                        // Timed out with the request still pending. Closing the reply
-                        // channel makes a later manager send fail, and the manager then
-                        // reclaims the lease. A reply sent before the close is still
-                        // buffered: take it and release it so the lease is not lost.
-                        let _closed_reply_tx = close_sender(reply_tx);
-                        let late: Result[Result[PooledConn[T], PoolError], ChannelError] =
-                            try_recv(reply_rx);
-                        match late {
-                            Ok(reply) => match reply {
-                                Ok(conn) => release(conn),
-                                Err(_) => (),
+                        },
+                        Err(err) => match err {
+                            Closed => (
+                                false,
+                                true,
+                                false,
+                                acquire_result_err(pool_closed_error()),
+                                remaining,
+                            ),
+                            _ => if remaining <= 0 {
+                                (false, false, false, acquire_result_timeout(), remaining)
+                            } else {
+                                (true, false, false, acquire_result_timeout(), remaining - 1)
                             },
-                            Err(_) => (),
-                        };
-                        let _closed_reply_rx = close_receiver(reply_rx);
-                        ()
+                        },
                     };
-                    if retry {
-                        wait_backoff_tick();
-                        ()
-                    } else {
-                        done = true;
-                        ()
-                    };
+                    waiting = next.0;
+                    answered = next.1;
+                    retry = next.2;
+                    out = next.3;
+                    remaining = next.4;
+                };
+                if answered {
+                    let _closed_reply_rx = close_receiver(reply_rx);
                     ()
                 } else {
-                    ()
-                },
-                Err(_) => if true {
+                    // Timed out with the request still pending. Closing the reply
+                    // channel makes a later manager send fail, and the manager then
+                    // reclaims the lease. A reply sent before the close is still
+                    // buffered: take it and release it so the lease is not lost.
+                    let _closed_reply_tx = close_sender(reply_tx);
+                    let late: Result[Result[PooledConn[T], PoolError], ChannelError] =
+                        try_recv(reply_rx);
+                    match late {
+                        Ok(reply) => match reply {
+                            Ok(conn) => release(conn),
+                            Err(_) => (),
+                        },
+                        Err(_) => (),
+                    };
                     let _closed_reply_rx = close_receiver(reply_rx);
-                    out = acquire_result_err(pool_closed_error());
+                    ()
+                };
+                if retry {
+                    wait_backoff_tick();
+                    ()
+                } else {
                     done = true;
                     ()
-                } else {
-                    ()
-                },
-            };
+                };
+                ()
+            } else {
+                ()
+            },
+            Err(_) => if true {
+                let _closed_reply_rx = close_receiver(reply_rx);
+                out = acquire_result_err(pool_closed_error());
+                done = true;
+                ()
+            } else {
+                ()
+            },
         };
-        out
-    }
+    };
+    out
 }
 
 /// `release` in `std.pool`.
@@ -1571,59 +1522,35 @@ fn discard[T](conn: PooledConn[T]) -> () effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency } {
-    let request_handle = pool_request_handle(pool.handle);
-    if request_handle <= 0 {
-        PoolStats {
-            total: 0,
-            idle: 0,
-            in_use: 0,
-            created: 0,
-            destroyed: 0,
-        }
-    } else {
-        let tx: Sender[PoolRequest[T]] = Sender {
-            handle: request_handle,
-        };
-        let Ok(reply) = try_buffered_channel::[PoolStats](1) else {
-            return PoolStats {
-                total: 0,
-                idle: 0,
-                in_use: 0,
-                created: 0,
-                destroyed: 0,
-            };
-        };
-        let reply_tx = reply.0;
-        let reply_rx = reply.1;
-        let stats_req: PoolRequest[T] = Stats(StatsReq {
-            reply: reply_tx,
-        });
-        let sent = send(
-            tx,
-            stats_req,
-        );
-        let out = match sent {
-            Ok(_) => match recv_timeout(reply_rx, 20) {
-                Ok(stats) => stats,
-                Err(_) => PoolStats {
-                    total: 0,
-                    idle: 0,
-                    in_use: 0,
-                    created: 0,
-                    destroyed: 0,
-                },
-            },
-            Err(_) => PoolStats {
-                total: 0,
-                idle: 0,
-                in_use: 0,
-                created: 0,
-                destroyed: 0,
-            },
-        };
-        let _closed_reply_rx = close_receiver(reply_rx);
-        let _closed_reply_tx = close_sender(reply_tx);
-        out
+    let Some(link) = pool_link(pool) else {
+        return pool_stats_none();
+    };
+    let Ok(reply) = try_buffered_channel::[PoolStats](1) else {
+        return pool_stats_none();
+    };
+    let stats_req: PoolRequest[T] = Stats(StatsReq {
+        reply: reply.0,
+    });
+    let sent = send(link.requests, stats_req);
+    let out = match sent {
+        Ok(_) => match recv_timeout(reply.1, 20) {
+            Ok(stats) => stats,
+            Err(_) => pool_stats_none(),
+        },
+        Err(_) => pool_stats_none(),
+    };
+    let _closed_reply = close_receiver(reply.1);
+    out
+}
+
+/// The answer of a pool that is closed or does not answer.
+fn pool_stats_none() -> PoolStats {
+    PoolStats {
+        total: 0,
+        idle: 0,
+        in_use: 0,
+        created: 0,
+        destroyed: 0,
     }
 }
 
@@ -1640,42 +1567,21 @@ fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_pool[T](pool: Pool[T]) -> () effects { concurrency } {
-    let request_handle = pool_request_handle(pool.handle);
-    if request_handle > 0 {
-        let tx: Sender[PoolRequest[T]] = Sender {
-            handle: request_handle,
-        };
-        let reply: (Sender[Bool], Receiver[Bool]) = match try_buffered_channel::[Bool](1) {
-            Ok(ch) => ch,
-            // The manager closes the pool also when nobody can get its answer.
-            Err(_) => (
-                Sender { handle: 0 },
-                Receiver { handle: 0 },
-            ),
-        };
-        let reply_tx = reply.0;
-        let reply_rx = reply.1;
-        let close_req: PoolRequest[T] = Close(CloseReq {
-            reply: reply_tx,
-        });
-        let _sent = send(
-            tx,
-            close_req,
-        );
-        let _ack = recv_timeout(reply_rx, 50);
-        let _closed_reply_rx = close_receiver(reply_rx);
-        let _closed_reply_tx = close_sender(reply_tx);
-        let _closed = close_sender(tx);
-    } else {
-        ();
+    let Some(link) = pool_link(pool) else {
+        return ();
     };
-    let manager_handle = pool_manager_handle(pool.handle);
-    if manager_handle > 0 {
-        let manager: Task[Int] = Task {
-            handle: manager_handle,
-        };
-        let _joined = join_task(manager);
-    } else {
-        ();
+    let reply: (Sender[Bool], Receiver[Bool]) = match try_buffered_channel::[Bool](1) {
+        Ok(ch) => ch,
+        // The manager closes the pool also when nobody can get its answer.
+        Err(_) => (Sender { handle: 0 }, Receiver { handle: 0 }),
     };
+    let close_req: PoolRequest[T] = Close(CloseReq {
+        reply: reply.0,
+    });
+    let _sent = send(link.requests, close_req);
+    let _ack = recv_timeout(reply.1, 50);
+    let _closed_reply = close_receiver(reply.1);
+    let _closed = close_sender(link.requests);
+    let manager: Task[Int] = Task { handle: link.manager };
+    let _joined = join_task(manager);
 }

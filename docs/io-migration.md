@@ -132,6 +132,16 @@ New error: a `MutexGuard` has one owner. A program that uses a guard after `unlo
 
 Behavior that did not change: a copy of a value on another thread is independent. It costs less now, see [Values that cross threads](reference/memory.md#values-that-cross-threads).
 
+### 8. `std.concurrent`: channels and locks close themselves
+
+A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the last one closes the channel or lock. See [Channels and Locks Close Themselves](io-concurrency-runtime.md#channels-and-locks-close-themselves). Every program still compiles, and a close call by hand is still correct. Three things behave differently:
+
+- **A receiver whose senders are all gone gets `Closed`.** Before, it waited for ever. The same is true for a sender without receivers.
+- **An id does not keep the object open.** A program that stores only `tx.handle` and later makes `Sender { handle: id }` from it has to store the `Sender` itself.
+- **A guard that goes out of scope gives its lock back.** Before, the lock stayed taken.
+
+`std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them. `Pool.handle` is an id without other numbers in it.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |

@@ -575,6 +575,9 @@ impl<'a> Generator<'a> {
                     "  {field_ptr} = getelementptr inbounds {llvm_ty}, {llvm_ty}* {ptr}, i32 0, i32 {index}"
                 ));
                 self.assign_at(&field_ptr, &field_ty, rest, value, span, fctx)?;
+                if rest.is_empty() && name == "value" {
+                    self.note_guard_filled(ptr, ty, fctx);
+                }
                 self.recheck_struct_invariant(ptr, ty, span, fctx)
             }
             ir::PlaceProjection::Index {

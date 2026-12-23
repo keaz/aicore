@@ -818,6 +818,7 @@ fn data_facts(source: &str) -> Vec<String> {
             let modes = modes.iter().map(|mode| match mode {
                 ParamMode::Use => "borrow",
                 ParamMode::Take => "take",
+                ParamMode::Count => "count",
             });
             facts.push(format!(
                 "{}: {}",
@@ -1364,4 +1365,37 @@ fn main() -> Int {
         .expect("compiler thread")
         .expect("frontend");
     assert!(front.diagnostics.is_empty(), "{:#?}", front.diagnostics);
+}
+
+#[test]
+fn channels_and_locks_have_many_owners() {
+    // The last one closes the object, so a copy is never an error. A type of the
+    // program with the same name follows its parts.
+    let shared = r#"
+fn keep(tx: Sender[Holder], rx: Receiver[Holder], m: Mutex[Holder], rw: RwLock[Holder]) -> Int {
+    let all = vec.vec_of((tx, rx, m, rw));
+    let again = vec.push(all, (tx, rx, m, rw));
+    again.len + all.len
+}
+fn main() -> Int { 0 }
+"#;
+    assert_eq!(errors(shared), Vec::<String>::new());
+    let source = r#"
+module app.main;
+import std.map;
+struct Sender[T] { value: T }
+fn close(tx: Sender[Map[Int, Int]]) -> Int { map.close_map(tx.value); 1 }
+fn main() -> Int {
+    let mine: Sender[Map[Int, Int]] = Sender { value: map.new_map() };
+    close(mine) + map.size(mine.value)
+}
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, source).expect("write source");
+    let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
+        .expect("compiler thread")
+        .expect("frontend");
+    let codes: Vec<&str> = front.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["E1277"], "{:#?}", front.diagnostics);
 }

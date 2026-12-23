@@ -11743,6 +11743,7 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
         "AIC_RT_LIMIT_CONC_TASKS",
         "AIC_RT_LIMIT_CONC_CHANNELS",
         "AIC_RT_LIMIT_CONC_MUTEXES",
+        "AIC_RT_LIMIT_CONC_ARCS",
     ] {
         assert!(
             rt_part03.contains(key),

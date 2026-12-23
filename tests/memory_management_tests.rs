@@ -1209,6 +1209,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         ("AIC_RT_LIMIT_CONC_TASKS", "1"),
         ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
         ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+        ("AIC_RT_LIMIT_CONC_ARCS", "4096"),
     ];
     let output = run_with_leak_check(&source, &[], &limits);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1328,14 +1329,18 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
-fn an_open_channel_is_reported_as_a_leak() {
+fn a_channel_that_holds_its_own_receiver_is_reported() {
+    // The message owns the channel and the channel owns the message, so neither
+    // goes away. The `Arc` in it stays open too.
     let output = run_with_leak_check(
         r#"
 import std.concurrent;
 
+struct Message { text: String, number: Arc[Int], back: Receiver[Message] }
+
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let (tx, rx): (Sender[String], Receiver[String]) = buffered_channel(2);
-    send(tx, f"left behind {1}");
+    let (tx, rx): (Sender[Message], Receiver[Message]) = buffered_channel(2);
+    send(tx, Message { text: f"left behind {1}", number: arc_new(5), back: rx });
     0
 }
 "#,
@@ -1346,19 +1351,29 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
     assert!(stderr.contains("\"memory_leak_detected\""), "{stderr}");
     assert!(stderr.contains("left behind"), "{stderr}");
+    let handles = open_handles(&stderr);
+    assert_eq!(handles, serde_json::json!({"Arc": 1, "Channel": 1}));
 }
 
 #[test]
-fn an_open_handle_is_reported() {
-    // The `Arc` has no owner that could close it while it waits in the channel.
+fn a_lock_that_protects_itself_is_reported() {
     let output = run_with_leak_check(
         r#"
 import std.concurrent;
 
+struct Node { me: Option[Mutex[Node]], other: Option[RwLock[Node]] }
+
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let (tx, rx): (Sender[Arc[Int]], Receiver[Arc[Int]]) = buffered_channel(2);
-    send(tx, arc_new(5));
-    send(tx, arc_new(6));
+    let m = new_mutex(Node { me: None(), other: None() });
+    match lock(m) {
+        Ok(guard) => unlock_guard(guard_set(guard, Node { me: Some(m), other: None() })),
+        Err(_) => (),
+    };
+    let rw = new_rwlock(Node { me: None(), other: None() });
+    match write_lock(rw) {
+        Ok(guard) => unlock_guard(guard_set(guard, Node { me: None(), other: Some(rw) })),
+        Err(_) => (),
+    };
     0
 }
 "#,
@@ -1367,13 +1382,304 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
+    let handles = open_handles(&stderr);
+    assert_eq!(handles, serde_json::json!({"Mutex": 1, "RwLock": 1}));
+}
+
+/// The kinds and numbers in the report of open handles.
+fn open_handles(stderr: &str) -> serde_json::Value {
     let report = stderr
         .lines()
         .find(|line| line.contains("open_handle_detected"))
         .unwrap_or_else(|| panic!("no report in {stderr}"));
     let report: serde_json::Value = serde_json::from_str(report).expect("report json");
-    assert_eq!(report["count"], 2);
-    assert_eq!(report["handles"]["Arc"], 2);
+    report["handles"].clone()
+}
+
+#[test]
+fn one_slot_serves_100_000_channels_and_locks() {
+    // The limits allow one of each, so each one has to be gone before the next.
+    let output = run_with_leak_check(
+        r#"
+import std.concurrent;
+import std.io;
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut made = 0;
+    for i in 0..100000 {
+        let Ok(ends) = try_buffered_channel::[String](2) else { break; };
+        send(ends.0, "unread");
+        let Ok(number) = try_new_mutex(i) else { break; };
+        let copy = number;
+        made = match lock(copy) { Ok(guard) => made + guard.value - i + 1, Err(_) => made };
+    };
+    print_int(made);
+    0
+}
+"#,
+        &[],
+        &[
+            ("AIC_RT_LIMIT_CONC_CHANNELS", "1"),
+            ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "100000\n",
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_sender_that_leaves_a_list_or_goes_to_a_thread_closes_its_channel() {
+    // The old list does not keep the element, and `main` does not keep the
+    // sender that the task got.
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+struct Peer { name: String, out: Sender[Int] }
+fn say(r: Receiver[Int]) -> String effects { concurrency } capabilities { concurrency } { match try_recv(r) { Ok(n) => f"{n}", Err(Empty) => "empty", Err(Closed) => "closed", Err(_) => "other" } }
+fn without_second(peers: Vec[Peer]) -> Vec[Peer] { vec.remove_at(peers, 1) }
+fn two(peers: Vec[Peer]) -> (Vec[Peer], Int) { let n = peers.len; (without_second(peers), n) }
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut peers: Vec[Peer] = [];
+    let mut inputs: Vec[Receiver[Int]] = [];
+    for i in 0..4 {
+        let Ok(ends) = try_buffered_channel::[Int](2) else { return 1; };
+        peers = vec.push(peers, Peer { name: f"p{i}", out: ends.0 });
+        inputs = vec.push(inputs, ends.1);
+    };
+    println_str(f"{say(inputs[0])} {say(inputs[1])} {say(inputs[2])} {say(inputs[3])}");
+    peers = without_second(peers);
+    println_str(f"{say(inputs[0])} {say(inputs[1])} {say(inputs[2])} {say(inputs[3])}");
+    peers = vec.remove_at(peers, 0);
+    println_str(f"{say(inputs[0])} {say(inputs[1])} {say(inputs[2])} {say(inputs[3])}");
+    let (rest, n) = two(peers);
+    println_str(f"{rest.len} {n} {say(inputs[0])} {say(inputs[1])} {say(inputs[2])} {say(inputs[3])}");
+    let Ok(e) = try_buffered_channel::[Int](2) else { return 1; };
+    let mine = e.0;
+    let Ok(task) = try_spawn(|| -> Int { match send(mine, 5) { Ok(_) => 1, Err(_) => 0 } }) else { return 2; };
+    let _j = join_value(task);
+    println_str(f"{say(e.1)} {say(e.1)}");
+    0
+}
+"#,
+        &[
+            "empty empty empty empty",
+            "empty closed empty empty",
+            "closed closed empty empty",
+            "1 2 closed closed empty closed",
+            "5 closed",
+        ],
+    );
+}
+
+#[test]
+fn an_element_that_leaves_a_shared_list_closes_its_channel() {
+    // `all` still has the element when it leaves `outs`. When `all` ends, the
+    // buffer that both used must not keep it.
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+fn say(r: Receiver[Int]) -> String effects { concurrency } capabilities { concurrency } { match try_recv(r) { Ok(n) => f"{n}", Err(Empty) => "o", Err(Closed) => "c", Err(_) => "other" } }
+fn state(rs: Vec[Receiver[Int]]) -> String effects { concurrency } capabilities { concurrency } { let mut s = ""; for r in rs { s = f"{s}{say(r)}"; }; s }
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut outs: Vec[Sender[Int]] = [];
+    let mut inputs: Vec[Receiver[Int]] = [];
+    for i in 0..5 {
+        let Ok(ends) = try_buffered_channel::[Int](2) else { return 1; };
+        outs = vec.push(outs, ends.0);
+        inputs = vec.push(inputs, ends.1);
+    };
+    { let all = outs; outs = vec.remove_at(outs, 0); println_str(f"held {state(inputs)} {all.len}"); };
+    println_str(f"first {state(inputs)} {outs.len}");
+    { let all = outs; outs = vec.pop(outs); println_str(f"held {state(inputs)} {all.len}"); };
+    println_str(f"last {state(inputs)} {outs.len}");
+    { let all = outs; let taken = vec.take_at(outs, 0); outs = taken.1; println_str(f"held {state(inputs)} {all.len}"); };
+    println_str(f"taken {state(inputs)} {outs.len}");
+    { let all = outs; let taken = vec.take_at(outs, 1); outs = taken.1; println_str(f"held {state(inputs)} {all.len}"); };
+    println_str(f"taken last {state(inputs)} {outs.len}");
+    0
+}
+"#,
+        &[
+            "held ooooo 5",
+            "first coooo 4",
+            "held coooo 4",
+            "last coooc 3",
+            "held coooc 3",
+            "taken ccooc 2",
+            "held ccooc 2",
+            "taken last ccocc 1",
+        ],
+    );
+}
+
+#[test]
+fn a_channel_closes_at_the_same_use_when_every_copy_is_counted() {
+    // The gates compare the output of these two builds. A receiver that waits
+    // for the end of its channel would never return in one of them.
+    let source = r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+struct Peer { name: String, out: Sender[Int] }
+enum Link { Up(Sender[Int]), Down }
+fn say(r: Receiver[Int]) -> String effects { concurrency } capabilities { concurrency } { match try_recv(r) { Ok(n) => f"{n}", Err(Empty) => "open", Err(Closed) => "closed", Err(_) => "other" } }
+fn uses(tx: Sender[Int]) -> Int effects { concurrency } capabilities { concurrency } { match send(tx, 1) { Ok(_) => 1, Err(_) => 0 } }
+fn keeps(tx: Sender[Int]) -> Vec[Sender[Int]] { [tx] }
+fn pair() -> (Sender[Int], Receiver[Int]) effects { concurrency, panic } capabilities { concurrency } {
+    match try_buffered_channel::[Int](2) { Ok(ends) => ends, Err(_) => panic("no channel") }
+}
+fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurrency } {
+    let (a, ra) = pair();
+    println_str(f"call that uses {uses(a)} {say(ra)} {say(ra)}");
+    let (b, rb) = pair();
+    { let kept = keeps(b); };
+    println_str(f"call that keeps {say(rb)}");
+    let (c, rc) = pair();
+    { let name = c; println_str(f"name {say(rc)}"); };
+    println_str(f"after the name {say(rc)}");
+    let (d, rd) = pair();
+    let (e, re) = pair();
+    { let either = if say(rd) == "open" { d } else { e }; };
+    println_str(f"branch {say(rd)} {say(re)}");
+    let (f, rf) = pair();
+    let peer = Peer { name: "p", out: f };
+    { let out = peer.out; };
+    println_str(f"field {say(rf)}");
+    let (g, rg) = pair();
+    let link = Up(g);
+    let n = match link { Up(s) => { let t = s; 1 }, Down => 0 };
+    println_str(f"match {n} {say(rg)}");
+    let (h, rh) = pair();
+    { let run = || -> Int { uses(h) }; let n = run(); };
+    println_str(f"closure {say(rh)} {say(rh)}");
+    let (i, ri) = pair();
+    let Ok(task) = try_spawn(|| -> Int { uses(i) }) else { return 3; };
+    let mut got = 0;
+    while true { match recv(ri) { Ok(n) => { got = got + n; }, Err(_) => { break; } }; };
+    let joined = join_value(task);
+    println_str(f"task {got}");
+    0
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let output = |option: Option<&str>| {
+        let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+            .arg("run")
+            .arg(&file)
+            .arg("--check-leaks")
+            .args(option)
+            .output()
+            .expect("run aic");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{option:?} stderr={stderr}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let normal = output(None);
+    assert!(normal.contains("call that keeps closed\n"), "{normal}");
+    assert!(normal.ends_with("task 1\n"), "{normal}");
+    assert_eq!(normal, output(Some("--count-every-copy")));
+}
+
+#[test]
+fn more_than_4096_channels_and_locks_are_open_at_the_same_time() {
+    // Their ids are longer than those of the first 4,096.
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn first(text: String, rx: Receiver[String]) -> String effects { concurrency } capabilities { concurrency } {
+    match try_recv(rx) { Ok(got) => f"{text} {got}", Err(_) => f"{text} nothing" }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let mut ends: Vec[(Sender[String], Receiver[String])] = [];
+    let mut locks: Vec[Mutex[String]] = [];
+    let mut tables: Vec[RwLock[String]] = [];
+    for i in 0..5000 {
+        let Ok(pair) = try_buffered_channel::[String](1) else { return 1; };
+        send(pair.0, f"m{i}");
+        ends = vec.push(ends, pair);
+        let Ok(m) = try_new_mutex(f"l{i}") else { return 2; };
+        locks = vec.push(locks, m);
+        let Ok(rw) = try_new_rwlock(f"r{i}") else { return 3; };
+        tables = vec.push(tables, rw);
+    };
+    let mut wrong = 0;
+    for i in 0..5000 {
+        let got = first("got", ends[i].1);
+        let held = match lock(locks[i]) { Ok(guard) => guard.value, Err(_) => "" };
+        let read = match read_lock(tables[i]) { Ok(text) => text, Err(_) => "" };
+        if got != f"got m{i}" || held != f"l{i}" || read != f"r{i}" { wrong = wrong + 1; };
+    };
+    println_str(f"{ends.len} {locks.len} {tables.len} {wrong}");
+    0
+}
+"#,
+        &["5000 5000 5000 0"],
+    );
+}
+
+#[test]
+fn a_pool_gives_its_mutex_back() {
+    // It closes with the pool, and when the pool cannot start.
+    let source = r#"
+import std.concurrent;
+import std.io;
+import std.pool;
+
+fn numbers() -> Result[Pool[Int], PoolError] effects { concurrency } capabilities { concurrency } {
+    let config = PoolConfig {
+        min_size: 1, max_size: 2, acquire_timeout_ms: 500,
+        idle_timeout_ms: 1000, max_lifetime_ms: 1000, health_check_ms: 1000,
+    };
+    new_pool(config, || -> Result[Int, PoolError] { Ok(5) }, |n: Int| -> Bool { true }, |n: Int| -> () { () })
+}
+
+fn the_mutex_is_free() -> Bool effects { concurrency } capabilities { concurrency } {
+    match try_new_mutex(1) { Ok(m) => match close_lock(m) { Ok(closed) => closed, Err(_) => false }, Err(_) => false }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    println_str(match numbers() { Ok(pool) => { close_pool(pool); "closed" }, Err(_) => "no pool" });
+    println_str(f"{the_mutex_is_free()}");
+
+    let Ok(ends) = try_buffered_channel::[Int](1) else { return 1; };
+    let rx = ends.1;
+    let Ok(waiting) = try_spawn(|| -> Int { match recv(rx) { Ok(n) => n, Err(_) => 0 } }) else { return 1; };
+    println_str(match numbers() { Ok(_) => "a second task", Err(_) => "no pool" });
+    println_str(f"{the_mutex_is_free()}");
+    send(ends.0, 7);
+    print_int(match join_value(waiting) { Ok(n) => n, Err(_) => 0 });
+    let _closed = close_receiver(rx);
+    0
+}
+"#;
+    let limits = [
+        ("AIC_RT_LIMIT_CONC_TASKS", "1"),
+        ("AIC_RT_LIMIT_CONC_MUTEXES", "1"),
+    ];
+    let output = run_with_leak_check(source, &[], &limits);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        ["closed", "true", "no pool", "true", "7"],
+        "{stderr}"
+    );
 }
 
 #[test]
