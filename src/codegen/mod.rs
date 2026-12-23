@@ -3902,6 +3902,8 @@ struct Generator<'a> {
     enum_templates_by_module: BTreeMap<(String, String), EnumTemplate>,
     variant_ctors: BTreeMap<String, Vec<VariantCtor>>,
     drop_impl_methods: BTreeMap<String, String>,
+    /// Whether any type of the program names a trait object.
+    uses_dyn: bool,
     generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
     generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
     /// Bare function names that more than one function declares (a user

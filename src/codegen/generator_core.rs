@@ -69,6 +69,7 @@ impl<'a> Generator<'a> {
             enum_templates_by_module,
             variant_ctors,
             drop_impl_methods,
+            uses_dyn: program.types.iter().any(|ty| ty.repr.contains("dyn ")),
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),
             shared_fn_names: BTreeSet::new(),
@@ -6117,8 +6118,19 @@ impl<'a> Generator<'a> {
         }
 
         let sig_hint = exact_sig.clone().or_else(|| self.fn_sig(name).cloned());
+        let dyn_params = match expected_ty {
+            Some(expected) if exact_sig.is_none() => {
+                self.dyn_params_of_generic_call(name, call_symbol, expected, span)
+            }
+            _ => BTreeMap::new(),
+        };
         let mut values = Vec::new();
         for (idx, expr) in args.iter().enumerate() {
+            if let Some(param) = dyn_params.get(&idx) {
+                let value = self.gen_expr_with_expected(expr, Some(param), fctx)?;
+                values.push(self.coerce_value_to_expected(value, param, expr.span, fctx)?);
+                continue;
+            }
             // A checker hint (the argument's type once the call's generics
             // are fixed) is exact; the signature's parameter type may still
             // contain the callee's type variables.
@@ -7752,6 +7764,59 @@ impl<'a> Generator<'a> {
             }
         }
         self.instantiate_generic_instance_on_demand(name, symbol, values, expected_ret, span)
+    }
+
+    /// Whether `ty` is a trait object or has one as a type argument.
+    pub(super) fn mentions_dyn(&self, ty: &LType) -> bool {
+        self.uses_dyn && render_type(ty).contains("dyn ")
+    }
+
+    /// The parameters of the generic function `name` whose type the result
+    /// decides, by index: a trait object, or a type that contains one. Such an
+    /// argument can have the type that implements the trait, so the arguments
+    /// alone would give the wrong instance.
+    fn dyn_params_of_generic_call(
+        &mut self,
+        name: &str,
+        symbol: Option<ir::SymbolId>,
+        expected: &LType,
+        span: crate::span::Span,
+    ) -> BTreeMap<usize, LType> {
+        let mut found = BTreeMap::new();
+        if !self.mentions_dyn(expected) {
+            return found;
+        }
+        let program = self.program;
+        let functions = program.items.iter().flat_map(|item| match item {
+            ir::Item::Function(func) => std::slice::from_ref(func),
+            ir::Item::Impl(def) => def.methods.as_slice(),
+            _ => &[],
+        });
+        let Some(func) = functions
+            .filter(|func| func.name == name && !func.generics.is_empty())
+            .find(|func| symbol.is_none_or(|symbol| func.symbol == symbol))
+        else {
+            return found;
+        };
+        let _module_guard = self.type_module_guard_for_symbol(func.symbol);
+        let generics: Vec<_> = func.generics.iter().map(|it| it.name.clone()).collect();
+        let mut bindings = BTreeMap::new();
+        if let Some(ret) = self.type_map.get(&func.ret_type) {
+            infer_generic_bindings(ret, &render_type(expected), &generics, &mut bindings);
+        }
+        bindings.retain(|_, bound: &mut String| bound.contains("dyn "));
+        for (index, param) in func.params.iter().enumerate() {
+            let Some(raw) = self.type_map.get(&param.ty).cloned() else {
+                continue;
+            };
+            let uses = |generic: &&String| type_uses_generic(&raw, generic);
+            let used: Vec<_> = generics.iter().filter(uses).collect();
+            if !used.is_empty() && used.iter().all(|generic| bindings.contains_key(*generic)) {
+                let concrete = substitute_type_vars(&raw, &bindings);
+                found.extend(self.parse_type_repr(&concrete, span).map(|ty| (index, ty)));
+            }
+        }
+        found
     }
 
     pub(super) fn instantiate_generic_instance_on_demand(

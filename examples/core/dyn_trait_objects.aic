@@ -32,6 +32,11 @@ fn score_opt(v: Option[dyn Handler]) -> Int {
     }
 }
 
+// The return type decides the type of the list, so its elements can differ.
+fn defaults() -> Vec[dyn Handler] {
+    [PlusTwo { base: -8 }, PlusOne { base: 5 }]
+}
+
 fn main() -> Int effects { io, env } capabilities { io, env } {
     let mut handlers: Vec[dyn Handler] = vec.new_vec();
     handlers = vec.push(handlers, PlusOne { base: 40 });
@@ -43,6 +48,10 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     };
 
     let bonus = score_opt(Some(PlusTwo { base: 8 }));
-    print_int(first + bonus);
+    let mut rest = 0;
+    for h in defaults() {
+        rest = rest + h.value();
+    }
+    print_int(first + bonus + rest);
     0
 }

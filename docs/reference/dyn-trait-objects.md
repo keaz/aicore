@@ -40,7 +40,10 @@ fn main() -> Int {
 
 ## Collections and wrappers
 
-`dyn Trait` can be used inside container types such as `Vec` and `Option`.
+`dyn Trait` can be used inside container types such as `Vec`, `Option`, `Result`, tuples and generic structs.
+
+- A new container takes values of different types: `let v: Vec[dyn Handler] = [A { base: 1 }, B { base: 2 }];`. The type that the context expects decides, so the annotation, the parameter type or the return type must name `dyn Handler`. The same holds for `Some(..)`, `Ok(..)`, `Err(..)`, a tuple, the variants of an enum, a generic struct and a generic function whose result has the type.
+- A container that exists already is not converted. With `let a = [A { base: 1 }];`, `let v: Vec[dyn Handler] = a;` is `E1204` and passing `a` for a `Vec[dyn Handler]` is `E1214`. Annotate the first name, or build a new container from the elements.
 
 ```aic
 import std.vec;
@@ -68,10 +71,7 @@ fn total(v: Option[dyn Handler]) -> Int {
 }
 
 fn build() -> Vec[dyn Handler] {
-    let mut items: Vec[dyn Handler] = vec.new_vec();
-    items = vec.push(items, A { base: 10 });
-    items = vec.push(items, B { base: 20 });
-    items
+    [A { base: 10 }, B { base: 20 }]
 }
 
 fn main() -> Int {

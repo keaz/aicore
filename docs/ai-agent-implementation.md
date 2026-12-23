@@ -1223,6 +1223,13 @@ Verification: the tests from `a_value_leaves_a_vector_and_ends_once` on in `test
 
 Verification: `an_impl_for_an_alias_is_one_for_its_type` and `an_alias_keeps_its_meaning_out_of_other_modules` in `tests/check_build_parity_tests.rs`; `drop_is_only_for_types_that_run_it` in `tests/ownership_tests.rs`; `a_drop_method_of_an_alias_runs_for_the_type` in `tests/handle_cleanup_tests.rs`.
 
+## Trait Objects Inside New Containers (TRAIT-T5, #481)
+
+- **Checker (`src/typecheck.rs`).** `dyn_bindings_from_result` binds the type parameters that the expected type of a call makes a trait object before the arguments are checked. Otherwise the first argument would bind them (`[Dog { .. }, Cat { .. }]` was `E1214`). `becomes_trait_object` does the same for `Some`, `Ok`, `Err` and tuple elements. `type_argument_compatible` accepts a trait object only for the same trait object: a `Vec[Dog]` for a `Vec[dyn Speak]` passed the check and was `E5007` in code generation.
+- **Code generation.** `dyn_params_of_generic_call` finds the parameters whose type the expected result decides, so the arguments are converted before the instance is chosen. `gen_vec_of_call` and `gen_vec_push_call` do this for the list intrinsics, `trait_object_field_value` for struct fields and tuple elements. `uses_dyn` skips the work in programs without trait objects.
+
+Verification: `values_become_trait_objects_inside_new_containers` in `tests/check_build_parity_tests.rs`; `examples/core/dyn_trait_objects.aic`.
+
 ## String Ergonomics (SYNTAX-T12, #463)
 
 - Language surface: `String + String`, string ordering, raw (`r"..."`, `r#"..."#`) and multiline (`"""..."""`) literals, interpolation of numbers, `Bool` and `Char`; `std.string` gains `byte_count`, `char_count` and `compare` (`byte_len`/`concat` would clash with `std.bytes` names in modules that import both). Rules: `docs/reference/expressions.md`, `docs/reference/syntax.md`.

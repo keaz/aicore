@@ -8361,6 +8361,12 @@ impl<'a> Checker<'a> {
                     let generic_set = sig.generic_params.iter().cloned().collect::<BTreeSet<_>>();
                     let mut generic_bindings =
                         self.explicit_type_args(expr, &sig.generic_params, &rendered_path);
+                    if let Some(expected) = expected_ty {
+                        let from_result = self.dyn_bindings_from_result(&sig, expected);
+                        for (generic, bound) in from_result {
+                            generic_bindings.entry(generic).or_insert(bound);
+                        }
+                    }
                     let mut arg_types = vec!["<?>".to_string(); args.len()];
                     let mut arg_diag_ranges = vec![(0usize, 0usize); args.len()];
                     for (arg_idx, arg) in args.iter().enumerate() {
@@ -10097,6 +10103,9 @@ impl<'a> Checker<'a> {
                             contract_mode,
                             expected_item,
                         );
+                        let value_ty = expected_item
+                            .filter(|expected| self.becomes_trait_object(expected, &value_ty))
+                            .map_or(value_ty.clone(), str::to_string);
                         indexed.insert(index, (value_ty, *span));
                     }
 
@@ -14034,10 +14043,18 @@ impl<'a> Checker<'a> {
         None
     }
 
+    /// Whether a value of type `found` turns into the trait object `expected`.
+    fn becomes_trait_object(&self, expected: &str, found: &str) -> bool {
+        parse_dyn_trait_name(expected).is_some()
+            && parse_dyn_trait_name(found).is_none()
+            && self.types_compatible(expected, found)
+    }
+
     /// The payload type a `Some`, `Ok` or `Err` value takes: the type the
     /// context expects when the payload is an integer that widens
     /// losslessly into it (`Some(small)` where `Option[Int]` is expected is
-    /// an `Option[Int]`), the payload's own type otherwise.
+    /// an `Option[Int]`) or a value that becomes a trait object, the payload's
+    /// own type otherwise.
     fn builtin_constructor_payload_type(&self, expected: Option<&str>, found: &str) -> String {
         if let Some(expected) = expected.filter(|expected| !contains_unresolved_type(expected)) {
             let expected_norm = self.normalize_type(expected);
@@ -14049,6 +14066,9 @@ impl<'a> Checker<'a> {
                 if integer_conversion_is_lossless(expected_kind, found_kind) {
                     return expected_norm;
                 }
+            }
+            if self.becomes_trait_object(&expected_norm, &found_norm) {
+                return expected_norm;
             }
         }
         found.to_string()
@@ -15774,6 +15794,23 @@ impl<'a> Checker<'a> {
         expanded
     }
 
+    /// The type parameters of `sig` that the expected type of the call makes a
+    /// trait object, or a type with one in it. The arguments cannot bind them:
+    /// each can have its own type that implements the trait
+    /// (`[Dog { .. }, Cat { .. }]` for a `Vec[dyn Speak]`).
+    fn dyn_bindings_from_result(&self, sig: &FnSig, expected: &str) -> BTreeMap<String, String> {
+        let mut bindings = BTreeMap::new();
+        let expected = self.normalize_type(expected);
+        if sig.generic_params.is_empty() || !expected.contains("dyn ") {
+            return bindings;
+        }
+        let generics = sig.generic_params.iter().cloned().collect();
+        let ret = self.normalize_type(&sig.ret);
+        infer_generic_bindings(&ret, &expected, &generics, &mut bindings);
+        bindings.retain(|_, bound| bound.contains("dyn ") && !contains_unresolved_type(bound));
+        bindings
+    }
+
     fn types_compatible(&self, expected: &str, found: &str) -> bool {
         let expected_norm = self.normalize_type(expected);
         let found_norm = self.normalize_type(found);
@@ -15832,11 +15869,16 @@ impl<'a> Checker<'a> {
     /// integer width: lossless widening converts a value, so a `UInt8` value
     /// is accepted where `Int` is expected, but a `Vec[UInt8]` is not a
     /// `Vec[Int]` (code generation has no conversion for the container).
+    /// The same holds for a trait object: a `Vec[Dog]` is not a
+    /// `Vec[dyn Speak]`.
     fn type_argument_compatible(&self, expected: &str, found: &str) -> bool {
         if let (Some(expected_kind), Some(found_kind)) =
             (parse_integer_kind(expected), parse_integer_kind(found))
         {
             return integer_kinds_match_exact(expected_kind, found_kind);
+        }
+        if parse_dyn_trait_name(expected).is_some() && parse_dyn_trait_name(found).is_none() {
+            return matches!(found, "<?>" | NEVER_TYPE);
         }
         self.types_compatible_with_dyn(expected, found)
     }

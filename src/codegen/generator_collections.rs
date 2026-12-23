@@ -1363,7 +1363,7 @@ impl<'a> Generator<'a> {
             "get" => Some(self.gen_vec_get_call(args, span, fctx)),
             "first" => Some(self.gen_vec_first_call(args, span, fctx)),
             "last" => Some(self.gen_vec_last_call(args, span, fctx)),
-            "push" => Some(self.gen_vec_push_call(args, span, fctx)),
+            "push" => Some(self.gen_vec_push_call(args, span, expected_ty, fctx)),
             "pop" => Some(self.gen_vec_pop_call(args, span, fctx)),
             "set" => Some(self.gen_vec_set_call(args, span, fctx)),
             "insert" => Some(self.gen_vec_insert_call(args, span, fctx)),
@@ -1765,7 +1765,14 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let value = self.gen_expr(&args[0], fctx)?;
+        let dyn_elem = match expected_ty.filter(|ty| self.mentions_dyn(ty)) {
+            Some(expected) => Some(self.vec_element_info(expected, "vec_of", span)?.0),
+            None => None,
+        };
+        let mut value = self.gen_expr_with_expected(&args[0], dyn_elem.as_ref(), fctx)?;
+        if let Some(elem) = &dyn_elem {
+            value = self.coerce_value_to_expected(value, elem, args[0].span, fctx)?;
+        }
         let canonical_name = match name {
             "aic_vec_of_intrinsic" => "vec_of",
             _ => name,
@@ -2172,6 +2179,7 @@ impl<'a> Generator<'a> {
         &mut self,
         args: &[ir::Expr],
         span: crate::span::Span,
+        expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if args.len() != 2 {
@@ -2183,7 +2191,10 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let vec_value = self.gen_expr(&args[0], fctx)?;
+        // `[Dog { .. }]` for a `Vec[dyn Speak]`: the elements do not tell the
+        // type of the Vec.
+        let vec_expected = expected_ty.filter(|ty| self.mentions_dyn(ty));
+        let vec_value = self.gen_expr_with_expected(&args[0], vec_expected, fctx)?;
         let (elem_ty, elem_repr, _elem_kind) =
             self.vec_element_info(&vec_value.ty, "push", args[0].span)?;
         let value = self.gen_expr_with_expected(&args[1], Some(&elem_ty), fctx)?;

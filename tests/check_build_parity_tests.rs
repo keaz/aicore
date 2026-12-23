@@ -1341,3 +1341,52 @@ fn an_alias_keeps_its_meaning_out_of_other_modules() {
         assert!(found, "{source}\n{:#?}", front.diagnostics);
     }
 }
+
+#[test]
+fn values_become_trait_objects_inside_new_containers() {
+    const SPEAK: &str = "import std.vec;\ntrait Speak { fn speak(self: Self) -> Int; }\nstruct Dog { n: Int }\nstruct Cat { n: Int }\nimpl Speak[Dog] { fn speak(self: Dog) -> Int { self.n } }\nimpl Speak[Cat] { fn speak(self: Cat) -> Int { self.n * 2 } }\nstruct Cell[T] { v: T }\nenum Pick[T] { One(T), Two(T, T) }\nfn first[T](a: T, b: T) -> T { a }\n";
+    let accepted = [
+        "fn main() -> Int { let v: Vec[dyn Speak] = [Dog { n: 1 }, Cat { n: 2 }]; v.len }\n",
+        "fn all() -> Vec[dyn Speak] { [Cat { n: 2 }] }\nfn main() -> Int { all().len }\n",
+        "fn count(v: Vec[dyn Speak]) -> Int { v.len }\nfn main() -> Int { count([Dog { n: 1 }, Dog { n: 2 }]) + count([]) }\n",
+        "fn main() -> Int { let v: Vec[dyn Speak] = vec.push(vec.push(vec.new_vec(), Dog { n: 1 }), Cat { n: 2 }); v.len }\n",
+        "fn main() -> Int { let v: Vec[Vec[dyn Speak]] = [[Dog { n: 1 }], []]; v.len }\n",
+        "fn main() -> Int { let s: dyn Speak = first(Dog { n: 1 }, Cat { n: 2 }); s.speak() }\n",
+        "fn main() -> Int { let c: Cell[dyn Speak] = Cell { v: Dog { n: 1 } }; c.v.speak() }\n",
+        "fn main() -> Int { let t: (dyn Speak, Int) = (Dog { n: 1 }, 2); t.0.speak() + t.1 }\n",
+        "fn main() -> Int { let p: Pick[dyn Speak] = Two(Dog { n: 1 }, Cat { n: 2 }); match p { One(a) => a.speak(), Two(a, b) => a.speak() + b.speak() } }\n",
+        "fn get(ok: Bool) -> Result[dyn Speak, Int] { if ok { Ok(Dog { n: 1 }) } else { Err(1) } }\nfn main() -> Int { let o: Option[dyn Speak] = Some(Cat { n: 2 }); match o { Some(c) => c.speak(), None => match get(true) { Ok(d) => d.speak(), Err(e) => e } } }\n",
+    ];
+    for body in accepted {
+        let source = format!("{SPEAK}{body}");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let refused = [
+        // An existing container is not converted. These passed the check and
+        // failed in code generation.
+        ("fn main() -> Int { let dogs = [Dog { n: 1 }]; let v: Vec[dyn Speak] = dogs; v.len }\n", "E1204"),
+        ("fn count(v: Option[dyn Speak]) -> Int { 1 }\nfn main() -> Int { let dog = Some(Dog { n: 1 }); count(dog) }\n", "E1214"),
+        // A type without the trait.
+        ("fn main() -> Int { let v: Vec[dyn Speak] = [Dog { n: 1 }, 5]; v.len }\n", "E1214"),
+    ];
+    for (body, code) in refused {
+        let source = format!("{SPEAK}{body}");
+        let (front, _path, _dir) = frontend_for_source(&source);
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+    }
+}

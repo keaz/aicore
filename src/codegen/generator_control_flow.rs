@@ -383,6 +383,7 @@ impl<'a> Generator<'a> {
         for (idx, field) in layout.fields.iter().enumerate() {
             let provided_value = provided.get(&field.name).map(|(value, field_span)| {
                 let value = self.widen_integer_field_value(value, &field.ty, *field_span, fctx);
+                let value = self.trait_object_field_value(&value, &field.ty, *field_span, fctx);
                 (self.own_operand(value, fctx), *field_span)
             });
             let rendered = if let Some((value, field_span)) = provided_value.as_ref() {
@@ -446,6 +447,22 @@ impl<'a> Generator<'a> {
         let value = self.literal_handle(value, fctx);
         let value = self.set_drop_flag(value, fctx);
         Some(self.temp_value(value, fctx))
+    }
+
+    /// A field or tuple element that is a trait object takes any value whose
+    /// type implements the trait.
+    fn trait_object_field_value(
+        &mut self,
+        value: &Value,
+        field_ty: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let is_object = matches!(field_ty, LType::DynTrait(_));
+        let object = is_object
+            .then(|| self.coerce_value_to_expected(value.clone(), field_ty, span, fctx))
+            .flatten();
+        object.unwrap_or_else(|| value.clone())
     }
 
     /// A struct field value converted to the field type when it is an
@@ -552,9 +569,10 @@ impl<'a> Generator<'a> {
 
         let mut acc = "undef".to_string();
         for (idx, field) in layout.fields.iter().enumerate() {
-            let provided_value = provided
-                .get(&idx)
-                .map(|(value, field_span)| (self.own_operand(value.clone(), fctx), *field_span));
+            let provided_value = provided.get(&idx).map(|(value, field_span)| {
+                let value = self.trait_object_field_value(value, &field.ty, *field_span, fctx);
+                (self.own_operand(value, fctx), *field_span)
+            });
             let rendered = if let Some((value, field_span)) = provided_value.as_ref() {
                 if value.ty != field.ty {
                     self.diagnostics.push(Diagnostic::error(
