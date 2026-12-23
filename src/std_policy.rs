@@ -31,21 +31,21 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "channel_int",
-        replacement: "std.concurrent.channel[Int]",
+        replacement: "std.concurrent.try_channel[Int]",
         since: "0.2.0",
         note: "prefer generic sender/receiver channel API",
     },
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "buffered_channel_int",
-        replacement: "std.concurrent.buffered_channel[Int]",
+        replacement: "std.concurrent.try_buffered_channel[Int]",
         since: "0.2.0",
         note: "prefer generic sender/receiver channel API",
     },
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "channel_int_buffered",
-        replacement: "std.concurrent.buffered_channel[Int]",
+        replacement: "std.concurrent.try_buffered_channel[Int]",
         since: "0.2.0",
         note: "prefer generic sender/receiver channel API",
     },
@@ -80,7 +80,7 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     DeprecatedApi {
         module: "std.concurrent",
         symbol: "mutex_int",
-        replacement: "std.concurrent.new_mutex[Int]",
+        replacement: "std.concurrent.try_new_mutex[Int]",
         since: "0.2.0",
         note: "prefer generic mutex API",
     },
@@ -97,6 +97,188 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
         replacement: "std.concurrent.unlock_guard[Int]",
         since: "0.2.0",
         note: "prefer generic mutex API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "channel",
+        replacement: "std.concurrent.try_channel",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "buffered_channel",
+        replacement: "std.concurrent.try_buffered_channel",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "buffered_channel_u32",
+        replacement: "std.concurrent.try_buffered_channel_u32",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "bytes_channel",
+        replacement: "std.concurrent.try_channel[Bytes]",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "buffered_bytes_channel",
+        replacement: "std.concurrent.try_buffered_channel[Bytes]",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "buffered_bytes_channel_u32",
+        replacement: "std.concurrent.try_buffered_channel_u32[Bytes]",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "spawn",
+        replacement: "std.concurrent.try_spawn",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "spawn_named",
+        replacement: "std.concurrent.try_spawn_named",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "scoped",
+        replacement: "std.concurrent.try_scoped",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "scope_spawn",
+        replacement: "std.concurrent.try_scope_spawn",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "arc_new",
+        replacement: "std.concurrent.try_arc_new",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "arc_clone",
+        replacement: "std.concurrent.try_arc_clone",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "atomic_int",
+        replacement: "std.concurrent.try_atomic_int",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "atomic_bool",
+        replacement: "std.concurrent.try_atomic_bool",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "thread_local",
+        replacement: "std.concurrent.try_thread_local",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "new_mutex",
+        replacement: "std.concurrent.try_new_mutex",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "new_rwlock",
+        replacement: "std.concurrent.try_new_rwlock",
+        since: "0.2.0",
+        note: "returns an error instead of a handle that does not work",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "channel_int_u32",
+        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "buffered_channel_int_u32",
+        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "channel_int_buffered_u32",
+        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "select_recv_int",
+        replacement: "std.concurrent.select2",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "select_recv_int_u32",
+        replacement: "std.concurrent.select2",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "close_channel",
+        replacement: "std.concurrent.close_sender",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "close_mutex",
+        replacement: "std.concurrent.try_new_mutex[Int]",
+        since: "0.2.0",
+        note: "prefer the generic API",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "json_encode_payload",
+        replacement: "std.concurrent.store_payload_for_channel",
+        since: "0.2.0",
+        note: "values cross threads without JSON",
+    },
+    DeprecatedApi {
+        module: "std.concurrent",
+        symbol: "json_stringify_payload",
+        replacement: "std.concurrent.store_payload_for_channel",
+        since: "0.2.0",
+        note: "values cross threads without JSON",
     },
 ];
 
@@ -521,7 +703,7 @@ mod tests {
     fn finds_deprecated_concurrency_migration_entries() {
         let channel = find_deprecated_api("std.concurrent", "channel_int")
             .expect("channel_int deprecation entry");
-        assert_eq!(channel.replacement, "std.concurrent.channel[Int]");
+        assert_eq!(channel.replacement, "std.concurrent.try_channel[Int]");
         let send =
             find_deprecated_api("std.concurrent", "send_int").expect("send_int deprecation entry");
         assert_eq!(send.replacement, "std.concurrent.send[Int]");
@@ -530,13 +712,39 @@ mod tests {
         assert_eq!(recv.replacement, "std.concurrent.recv[Int]");
         let mutex = find_deprecated_api("std.concurrent", "mutex_int")
             .expect("mutex_int deprecation entry");
-        assert_eq!(mutex.replacement, "std.concurrent.new_mutex[Int]");
+        assert_eq!(mutex.replacement, "std.concurrent.try_new_mutex[Int]");
         let lock =
             find_deprecated_api("std.concurrent", "lock_int").expect("lock_int deprecation entry");
         assert_eq!(lock.replacement, "std.concurrent.lock[Int]");
         let unlock = find_deprecated_api("std.concurrent", "unlock_int")
             .expect("unlock_int deprecation entry");
         assert_eq!(unlock.replacement, "std.concurrent.unlock_guard[Int]");
+    }
+
+    #[test]
+    fn a_constructor_with_a_zero_handle_names_its_fallible_form() {
+        for (name, replacement) in [
+            ("channel", "try_channel"),
+            ("buffered_channel", "try_buffered_channel"),
+            ("bytes_channel", "try_channel[Bytes]"),
+            ("spawn", "try_spawn"),
+            ("spawn_named", "try_spawn_named"),
+            ("scoped", "try_scoped"),
+            ("scope_spawn", "try_scope_spawn"),
+            ("arc_new", "try_arc_new"),
+            ("arc_clone", "try_arc_clone"),
+            ("atomic_int", "try_atomic_int"),
+            ("atomic_bool", "try_atomic_bool"),
+            ("thread_local", "try_thread_local"),
+            ("new_mutex", "try_new_mutex"),
+            ("new_rwlock", "try_new_rwlock"),
+        ] {
+            let entry = find_deprecated_api("std.concurrent", name).expect(name);
+            assert_eq!(entry.replacement, format!("std.concurrent.{replacement}"));
+            let base = replacement.split('[').next().expect("name");
+            assert!(find_deprecated_api("std.concurrent", base).is_none());
+        }
+        assert!(find_deprecated_api("std.proc", "spawn").is_none());
     }
 
     #[test]

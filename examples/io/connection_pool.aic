@@ -49,7 +49,10 @@ fn wait_for_idle_reap(pool: Pool[FakeConn], baseline: Int) -> Bool effects { con
 }
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    let created = atomic_int(0);
+    let Ok(created) = try_atomic_int(0) else {
+        print_int(0);
+        return 0;
+    };
 
     let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);

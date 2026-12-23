@@ -64,14 +64,14 @@ fn append_rwlock_value(rw: RwLock[Vec[Int]], value: Int) -> Int effects { concur
     }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
     let t1 = unwrap_task(spawn_task(10, 20));
     let t2 = unwrap_task(spawn_task(11, 5));
-    let pair: (Sender[Int], Receiver[Int]) = buffered_channel(4);
+    let pair = try_buffered_channel::[Int](4)?;
     let tx = pair.0;
     let rx = pair.1;
-    let m: Mutex[Int] = new_mutex(0);
-    let rw: RwLock[Vec[Int]] = new_rwlock(vec.vec_of(40));
+    let m: Mutex[Int] = try_new_mutex(0)?;
+    let rw: RwLock[Vec[Int]] = try_new_rwlock(vec.vec_of(40))?;
     let m_set: Mutex[Int] = Mutex { handle: m.handle };
     let m_read: Mutex[Int] = Mutex { handle: m.handle };
     let rw_write: RwLock[Vec[Int]] = RwLock { handle: rw.handle };
@@ -115,10 +115,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     let _close_rx = close_receiver(rx);
     let _close_rw = close_rwlock(rw_close);
 
-    if sent1 + sent2 == 2 && total == 42 && write_ok == 1 && rw_tail == 2 {
-        print_int(42);
-    } else {
-        print_int(0);
+    Ok(sent1 + sent2 == 2 && total == 42 && write_ok == 1 && rw_tail == 2)
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

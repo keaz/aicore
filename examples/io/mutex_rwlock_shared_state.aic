@@ -55,15 +55,15 @@ fn rwlock_write(rw: RwLock[Vec[Int]]) -> Int effects { concurrency, env } capabi
     }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
     let base_map: Map[String, Int] = map.new_map();
     let seeded_map = map.insert(base_map, "count", 1);
-    let map_mutex: Mutex[Map[String, Int]] = new_mutex(seeded_map);
+    let map_mutex: Mutex[Map[String, Int]] = try_new_mutex(seeded_map)?;
 
     let map_write_ok = map_mutex_write(map_mutex);
     let map_value = map_mutex_read(map_mutex);
 
-    let rw: RwLock[Vec[Int]] = new_rwlock(vec.vec_of(40));
+    let rw: RwLock[Vec[Int]] = try_new_rwlock(vec.vec_of(40))?;
     let write_ok = rwlock_write(rw);
     let rw_tail = match read_lock(rw) {
         Ok(values) => match vec.get(values, 1) {
@@ -74,10 +74,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     };
     let _close_rw = close_rwlock(rw);
 
-    if map_write_ok + write_ok == 2 && map_value == 42 && rw_tail == 2 {
-        print_int(42);
-    } else {
-        print_int(0);
+    Ok(map_write_ok + write_ok == 2 && map_value == 42 && rw_tail == 2)
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

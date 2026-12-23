@@ -12,7 +12,7 @@ fn churn_channels(rounds: Int) -> Int effects { concurrency } capabilities { con
     let mut ok = 0;
     let mut i = 0;
     while i < rounds {
-        let ch: (Sender[String], Receiver[String]) = buffered_channel(1);
+        let Ok(ch) = try_buffered_channel::[String](1) else { return ok; };
         let sent = match send(ch.0, "job") {
             Ok(_) => true,
             Err(_) => false,
@@ -35,10 +35,10 @@ fn churn_channels(rounds: Int) -> Int effects { concurrency } capabilities { con
 // A copy of a handle kept after its channel closed stays closed, even after
 // another channel reuses the slot.
 fn stale_handle_is_closed() -> Bool effects { concurrency } capabilities { concurrency } {
-    let old: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let Ok(old) = try_buffered_channel::[Int](1) else { return false; };
     let _closed = close_receiver(old.1);
     let _churn = churn_channels(200);
-    let fresh: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let Ok(fresh) = try_buffered_channel::[Int](1) else { return false; };
     let stale_send_closed = match send(old.0, 1) {
         Ok(_) => false,
         Err(err) => match err {
@@ -59,7 +59,7 @@ fn stale_handle_is_closed() -> Bool effects { concurrency } capabilities { concu
 
 // Every acquire and pool_stats call opens a reply channel.
 fn pool_cycles(cycles: Int) -> Bool effects { concurrency } capabilities { concurrency } {
-    let created = atomic_int(0);
+    let Ok(created) = try_atomic_int(0) else { return false; };
     let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn { id: prior + 1 })

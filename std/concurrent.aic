@@ -1381,7 +1381,13 @@ fn json_stringify_payload(encoded: JsonValue) -> Result[String, ChannelError] {
 fn json_encode_payload[T](value: T) -> Result[String, ChannelError] {
     let encoded_result: Result[JsonValue, JsonError] = aic_json_serde_encode_intrinsic(value);
     match encoded_result {
-        Ok(encoded) => json_stringify_payload(encoded),
+        Ok(encoded) => {
+            let payload_result: Result[String, JsonError] = aic_json_stringify_intrinsic(encoded);
+            match payload_result {
+                Ok(payload) => Ok(payload),
+                Err(_) => Err(channel_closed()),
+            }
+        },
         Err(_) => Err(channel_closed()),
     }
 }
@@ -1754,6 +1760,24 @@ fn decode_rwlock_write_payload[T](
     }
 }
 
+/// `try_channel` in `std.concurrent`.
+///
+/// Creates a channel with room for one value.
+///
+/// ## Example
+/// ```aic
+/// // match try_channel() { Ok(ch) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when every runtime channel slot is in use.
+fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
+    try_buffered_channel(1)
+}
+
 /// `channel` in `std.concurrent`.
 ///
 /// ## Example
@@ -1767,19 +1791,8 @@ fn decode_rwlock_write_payload[T](
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
-    match aic_conc_channel_int_buffered_intrinsic(1) {
-        Ok(ch) => {
-            let id = aic_conc_detach_intrinsic(ch);
-            (
-                Sender { handle: id },
-                Receiver { handle: id },
-            )
-        },
-        Err(_) => (
-            Sender { handle: 0 },
-            Receiver { handle: 0 },
-        ),
-    }
+    let id = channel_handle_or_zero(1);
+    (Sender { handle: id }, Receiver { handle: id })
 }
 
 /// `buffered_channel` in `std.concurrent`.
@@ -1795,18 +1808,15 @@ fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency } {
+    let id = channel_handle_or_zero(capacity);
+    (Sender { handle: id }, Receiver { handle: id })
+}
+
+/// The handle for the constructors without a `Result`: `0` after a failure.
+fn channel_handle_or_zero(capacity: Int) -> Int effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(capacity) {
-        Ok(ch) => {
-            let id = aic_conc_detach_intrinsic(ch);
-            (
-                Sender { handle: id },
-                Receiver { handle: id },
-            )
-        },
-        Err(_) => (
-            Sender { handle: 0 },
-            Receiver { handle: 0 },
-        ),
+        Ok(ch) => aic_conc_detach_intrinsic(ch),
+        Err(_) => 0,
     }
 }
 
@@ -1839,22 +1849,20 @@ fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), Co
     }
 }
 
+/// `try_buffered_channel_u32` in `std.concurrent`.
+fn try_buffered_channel_u32[T](
+    capacity: ConcurrencyCapacityU32,
+) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
+    match conc_u32_to_int_result(capacity) {
+        Ok(capacity_int) => try_buffered_channel(capacity_int),
+        Err(err) => Err(err),
+    }
+}
+
 /// `buffered_channel_u32` in `std.concurrent`.
 fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency } {
-    match conc_u32_to_int_result(capacity) {
-        Ok(capacity_int) => match aic_conc_channel_int_buffered_intrinsic(capacity_int) {
-            Ok(ch) => {
-                let id = aic_conc_detach_intrinsic(ch);
-                (
-                    Sender { handle: id },
-                    Receiver { handle: id },
-                )
-            },
-            Err(_) => (
-                Sender { handle: 0 },
-                Receiver { handle: 0 },
-            ),
-        },
+    match try_buffered_channel_u32::[T](capacity) {
+        Ok(ch) => ch,
         Err(_) => (
             Sender { handle: 0 },
             Receiver { handle: 0 },
@@ -1878,7 +1886,7 @@ fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Rece
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    close_channel(IntChannel { handle: tx.handle })
+    aic_conc_close_channel_intrinsic(IntChannel { handle: tx.handle })
 }
 
 /// `close_receiver` in `std.concurrent`.
@@ -1898,7 +1906,7 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    let closed = close_channel(IntChannel { handle: rx.handle });
+    let closed = aic_conc_close_channel_intrinsic(IntChannel { handle: rx.handle });
     match closed {
         Ok(_) => if true {
             // Drop the payloads still buffered. Taking the last one lets the
@@ -1962,7 +1970,13 @@ fn buffered_bytes_channel(capacity: Int) -> (Sender[Bytes], Receiver[Bytes]) eff
 
 /// `buffered_bytes_channel_u32` in `std.concurrent`.
 fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } {
-    buffered_channel_u32(capacity)
+    match try_buffered_channel_u32::[Bytes](capacity) {
+        Ok(ch) => ch,
+        Err(_) => (
+            Sender { handle: 0 },
+            Receiver { handle: 0 },
+        ),
+    }
 }
 
 /// `send_cleanup_error` in `std.concurrent`.
@@ -2017,17 +2031,7 @@ fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { conc
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] effects { concurrency } {
-    match aic_conc_payload_store_intrinsic(value.data) {
-        Ok(payload_id) => match aic_conc_send_int_intrinsic(
-            IntChannel { handle: tx.handle },
-            payload_id,
-            default_blocking_timeout_ms(),
-        ) {
-            Ok(_) => Ok(true),
-            Err(err) => Err(send_cleanup_error(payload_id, err)),
-        },
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    send(tx, value)
 }
 
 /// `try_send_cleanup_error` in `std.concurrent`.
@@ -2082,13 +2086,7 @@ fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { 
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] effects { concurrency } {
-    match aic_conc_payload_store_intrinsic(value.data) {
-        Ok(payload_id) => match aic_conc_try_send_int_intrinsic(IntChannel { handle: tx.handle }, payload_id) {
-            Ok(_) => Ok(true),
-            Err(err) => Err(try_send_cleanup_error(payload_id, err)),
-        },
-        Err(err) => Err(map_concurrency_to_channel_error(err)),
-    }
+    try_send(tx, value)
 }
 
 /// `recv` in `std.concurrent`.
@@ -2205,6 +2203,24 @@ fn recv_bytes_timeout(
     }
 }
 
+/// `try_spawn` in `std.concurrent`.
+///
+/// Starts a task that runs `f`. The task owns `f` and what it captured.
+///
+/// ## Example
+/// ```aic
+/// // match try_spawn(|| -> Int { 42 }) { Ok(task) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime cannot start another task.
+fn try_spawn[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+    aic_conc_spawn_fn_intrinsic(f)
+}
+
 /// `spawn` in `std.concurrent`.
 ///
 /// ## Example
@@ -2218,8 +2234,8 @@ fn recv_bytes_timeout(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn spawn[T](f: Fn() -> T) -> Task[T] effects { concurrency } {
-    match aic_conc_spawn_fn_intrinsic(f) {
-        Ok(task) => Task { handle: task.handle },
+    match try_spawn(f) {
+        Ok(value) => value,
         Err(_) => Task { handle: 0 },
     }
 }
@@ -2297,6 +2313,24 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
     conc_int_to_u32_result(a.handle)
 }
 
+/// `try_spawn_named` in `std.concurrent`.
+///
+/// Like `try_spawn`, for a thread with a name.
+///
+/// ## Example
+/// ```aic
+/// // match try_spawn_named("worker", || -> Int { 42 }) { Ok(task) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime cannot start another task.
+fn try_spawn_named[T](name: String, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+    aic_conc_spawn_fn_named_intrinsic(name, f)
+}
+
 /// `spawn_named` in `std.concurrent`.
 ///
 /// ## Example
@@ -2310,9 +2344,30 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency } {
-    match aic_conc_spawn_fn_named_intrinsic(name, f) {
-        Ok(task) => Task { handle: task.handle },
+    match try_spawn_named(name, f) {
+        Ok(value) => value,
         Err(_) => Task { handle: 0 },
+    }
+}
+
+/// `try_scoped` in `std.concurrent`.
+///
+/// Runs `f` with a new scope, and waits for the tasks of the scope.
+///
+/// ## Example
+/// ```aic
+/// // match try_scoped(|scope: Scope| -> Int { 42 }) { Ok(value) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime has no room for another scope. `f` does not run then.
+fn try_scoped[T](f: Fn(Scope) -> T) -> Result[T, ConcurrencyError] effects { concurrency } {
+    match aic_conc_scope_new_intrinsic() {
+        Ok(created_scope) => Ok(scoped_run_with_scope(created_scope, f)),
+        Err(err) => Err(err),
     }
 }
 
@@ -2357,6 +2412,25 @@ fn scoped_run_with_scope[T](created_scope: Scope, f: Fn(Scope) -> T) -> T effect
     value
 }
 
+/// `try_scope_spawn` in `std.concurrent`.
+///
+/// Like `try_spawn`, for a task that ends before its scope does.
+///
+/// ## Example
+/// ```aic
+/// // match try_scope_spawn(scope, || -> Int { 42 }) { Ok(task) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime cannot start another task, `Cancelled` when the
+/// scope is cancelled, and `InvalidInput` when it is closed.
+fn try_scope_spawn[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+    aic_conc_scope_spawn_fn_intrinsic(scope, f)
+}
+
 /// `scope_spawn` in `std.concurrent`.
 ///
 /// ## Example
@@ -2370,8 +2444,8 @@ fn scoped_run_with_scope[T](created_scope: Scope, f: Fn(Scope) -> T) -> T effect
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn scope_spawn[T](scope: Scope, f: Fn() -> T) -> Task[T] effects { concurrency } {
-    match aic_conc_scope_spawn_fn_intrinsic(scope, f) {
-        Ok(task) => Task { handle: task.handle },
+    match try_scope_spawn(scope, f) {
+        Ok(value) => value,
         Err(_) => Task { handle: 0 },
     }
 }
@@ -2695,7 +2769,7 @@ fn select_recv_int_u32(
     ch2: IntChannel,
     timeout_ms: Int,
 ) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency } {
-    match select_recv_int(ch1, ch2, timeout_ms) {
+    match aic_conc_select_recv_int_intrinsic(ch1, ch2, timeout_ms) {
         Err(err) => Err(err),
         Ok(selection) => match conc_int_to_u32_result(selection.channel_index) {
             Ok(index) => Ok(IntChannelSelectionU32 {
@@ -2720,7 +2794,7 @@ fn select_recv_int_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectResult[A, B] effects { concurrency } {
-    match select_recv_int(
+    match aic_conc_select_recv_int_intrinsic(
         IntChannel { handle: rx1.handle },
         IntChannel { handle: rx2.handle },
         timeout_ms,
@@ -2870,6 +2944,27 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
     aic_conc_close_channel_intrinsic(ch)
 }
 
+/// `try_arc_new` in `std.concurrent`.
+///
+/// Moves `value` behind a handle that several threads can own. Nothing is copied.
+///
+/// ## Example
+/// ```aic
+/// // match try_arc_new(value) { Ok(shared) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } {
+    match aic_conc_arc_new_value_intrinsic(value) {
+        Ok(handle) => Ok(aic_conc_own_handle_intrinsic(Arc { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
 /// `arc_new` in `std.concurrent`.
 ///
 /// ## Example
@@ -2883,9 +2978,30 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
-    match aic_conc_arc_new_value_intrinsic(value) {
-        Ok(handle) => aic_conc_own_handle_intrinsic(Arc { handle: handle }),
+    match try_arc_new(value) {
+        Ok(value) => value,
         Err(_) => Arc { handle: 0 },
+    }
+}
+
+/// `try_arc_clone` in `std.concurrent`.
+///
+/// Another owner of the value behind `a`.
+///
+/// ## Example
+/// ```aic
+/// // match try_arc_clone(shared) { Ok(other) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `NotFound` when `a` has no value.
+fn try_arc_clone[T](a: Arc[T]) -> Result[Arc[T], ConcurrencyError] effects { concurrency } {
+    match aic_conc_arc_clone_intrinsic(a.handle) {
+        Ok(handle) => Ok(aic_conc_own_handle_intrinsic(Arc { handle: handle })),
+        Err(err) => Err(err),
     }
 }
 
@@ -2902,8 +3018,8 @@ fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency } {
-    match aic_conc_arc_clone_intrinsic(a.handle) {
-        Ok(handle) => aic_conc_own_handle_intrinsic(Arc { handle: handle }),
+    match try_arc_clone(a) {
+        Ok(value) => value,
         Err(_) => Arc { handle: 0 },
     }
 }
@@ -2951,6 +3067,27 @@ fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, Concurrency
     }
 }
 
+/// `try_atomic_int` in `std.concurrent`.
+///
+/// Creates an `Int` that several threads can change without a lock.
+///
+/// ## Example
+/// ```aic
+/// // match try_atomic_int(0) { Ok(value) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } {
+    match aic_conc_atomic_int_intrinsic(initial) {
+        Ok(handle) => Ok(AtomicInt { handle: handle }),
+        Err(err) => Err(err),
+    }
+}
+
 /// `atomic_int` in `std.concurrent`.
 ///
 /// ## Example
@@ -2964,8 +3101,8 @@ fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, Concurrency
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn atomic_int(initial: Int) -> AtomicInt effects { concurrency } {
-    match aic_conc_atomic_int_intrinsic(initial) {
-        Ok(handle) => AtomicInt { handle: handle },
+    match try_atomic_int(initial) {
+        Ok(value) => value,
         Err(_) => AtomicInt { handle: 0 },
     }
 }
@@ -3062,6 +3199,27 @@ fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concu
     }
 }
 
+/// `try_atomic_bool` in `std.concurrent`.
+///
+/// Creates a `Bool` that several threads can change without a lock.
+///
+/// ## Example
+/// ```aic
+/// // match try_atomic_bool(false) { Ok(value) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } {
+    match aic_conc_atomic_bool_intrinsic(initial) {
+        Ok(handle) => Ok(AtomicBool { handle: handle }),
+        Err(err) => Err(err),
+    }
+}
+
 /// `atomic_bool` in `std.concurrent`.
 ///
 /// ## Example
@@ -3075,8 +3233,8 @@ fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concu
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn atomic_bool(initial: Bool) -> AtomicBool effects { concurrency } {
-    match aic_conc_atomic_bool_intrinsic(initial) {
-        Ok(handle) => AtomicBool { handle: handle },
+    match try_atomic_bool(initial) {
+        Ok(value) => value,
         Err(_) => AtomicBool { handle: 0 },
     }
 }
@@ -3135,6 +3293,28 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
     }
 }
 
+/// `try_thread_local` in `std.concurrent`.
+///
+/// Creates a value that each thread has for itself. `init` makes it on the first use
+/// in a thread.
+///
+/// ## Example
+/// ```aic
+/// // match try_thread_local(|| -> Int { 0 }) { Ok(tl) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency } {
+    match aic_conc_tl_new_intrinsic(init) {
+        Ok(handle) => Ok(ThreadLocal { handle: handle }),
+        Err(err) => Err(err),
+    }
+}
+
 /// `thread_local` in `std.concurrent`.
 ///
 /// ## Example
@@ -3148,9 +3328,8 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency } {
-    let created: Result[Int, ConcurrencyError] = aic_conc_tl_new_intrinsic(init);
-    match created {
-        Ok(handle) => ThreadLocal { handle: handle },
+    match try_thread_local(init) {
+        Ok(value) => value,
         Err(_) => ThreadLocal { handle: 0 },
     }
 }
@@ -3255,6 +3434,33 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
     aic_conc_mutex_close_intrinsic(mutex)
 }
 
+/// `try_new_mutex` in `std.concurrent`.
+///
+/// Moves `value` behind a lock. Nothing is copied.
+///
+/// ## Example
+/// ```aic
+/// // match try_new_mutex(value) { Ok(m) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } {
+    match aic_conc_payload_store_value_intrinsic(value) {
+        Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
+            Ok(raw) => Ok(Mutex { handle: aic_conc_detach_intrinsic(raw) }),
+            Err(err) => {
+                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+                Err(err)
+            },
+        },
+        Err(err) => Err(err),
+    }
+}
+
 /// `new_mutex` in `std.concurrent`.
 ///
 /// ## Example
@@ -3268,14 +3474,8 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } {
-    match aic_conc_payload_store_value_intrinsic(value) {
-        Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
-            Ok(raw) => Mutex { handle: aic_conc_detach_intrinsic(raw) },
-            Err(_) => {
-                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-                Mutex { handle: 0 }
-            },
-        },
+    match try_new_mutex(value) {
+        Ok(value) => value,
         Err(_) => Mutex { handle: 0 },
     }
 }
@@ -3380,18 +3580,19 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
-    let payload_id = match aic_conc_payload_store_value_intrinsic(g.value) {
+    let ended = g;
+    let payload_id = match aic_conc_payload_store_value_intrinsic(ended.value) {
         Ok(id) => id,
         Err(_) => 0,
     };
-    let is_rwlock_write = match g.guard_kind {
+    let is_rwlock_write = match ended.guard_kind {
         RwLockWriteGuardKind => true,
         _ => false,
     };
     let unlocked = if is_rwlock_write {
-        aic_conc_rwlock_write_unlock_intrinsic(IntRwLock { handle: g.handle }, payload_id)
+        aic_conc_rwlock_write_unlock_intrinsic(IntRwLock { handle: ended.handle }, payload_id)
     } else {
-        aic_conc_mutex_unlock_intrinsic(IntMutex { handle: g.handle }, payload_id)
+        aic_conc_mutex_unlock_intrinsic(IntMutex { handle: ended.handle }, payload_id)
     };
     match unlocked {
         Ok(_) => (),
@@ -3399,6 +3600,33 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
             // The lock did not take the value over.
             let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
         },
+    }
+}
+
+/// `try_new_rwlock` in `std.concurrent`.
+///
+/// Moves `value` behind a lock. Nothing is copied.
+///
+/// ## Example
+/// ```aic
+/// // match try_new_rwlock(value) { Ok(m) => ..., Err(err) => ... }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Io` when the runtime table for these objects is full.
+fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } {
+    match aic_conc_payload_store_value_intrinsic(value) {
+        Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
+            Ok(raw) => Ok(RwLock { handle: aic_conc_detach_intrinsic(raw) }),
+            Err(err) => {
+                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
+                Err(err)
+            },
+        },
+        Err(err) => Err(err),
     }
 }
 
@@ -3415,14 +3643,8 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } {
-    match aic_conc_payload_store_value_intrinsic(value) {
-        Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
-            Ok(raw) => RwLock { handle: aic_conc_detach_intrinsic(raw) },
-            Err(_) => {
-                let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
-                RwLock { handle: 0 }
-            },
-        },
+    match try_new_rwlock(value) {
+        Ok(value) => value,
         Err(_) => RwLock { handle: 0 },
     }
 }

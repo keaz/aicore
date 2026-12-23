@@ -1,0 +1,18 @@
+import std.concurrent;
+import std.vec;
+
+// A guard gives its lock back once. After `unlock_guard(guard)` another thread
+// can hold the lock, so the guard has no value to change or to store any more.
+
+fn add_twice(log: Mutex[Vec[Int]], value: Int) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(log)?;
+    guard.value = vec.push(guard.value, value);
+    unlock_guard(guard);
+    let count = guard.value.len; // E1277: 'unlock_guard' took the guard
+    Ok(count)
+}
+
+fn main() -> Int effects { concurrency } capabilities { concurrency } {
+    let Ok(log) = try_new_mutex([1]) else { return 1; };
+    match add_twice(log, 2) { Ok(count) => count, Err(_) => 1 }
+}

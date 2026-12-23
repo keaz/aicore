@@ -7,15 +7,15 @@ fn worker(tl: ThreadLocal[Int], value: Int) -> Int effects { concurrency } capab
     tl_get(tl)
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
-    let init_runs = atomic_int(0);
-    let tl = thread_local(|| -> Int {
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
+    let init_runs = try_atomic_int(0)?;
+    let tl = try_thread_local(|| -> Int {
         let _old = atomic_add(init_runs, 1);
         5
-    });
+    })?;
 
-    let t1: Task[Int] = spawn_named("tl-example-1", || -> Int { worker(tl, 11) });
-    let t2: Task[Int] = spawn_named("tl-example-2", || -> Int { worker(tl, 22) });
+    let t1: Task[Int] = try_spawn_named("tl-example-1", || -> Int { worker(tl, 11) })?;
+    let t2: Task[Int] = try_spawn_named("tl-example-2", || -> Int { worker(tl, 22) })?;
 
     let main_first = tl_get(tl);
     let main_second = tl_get(tl);
@@ -29,10 +29,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     };
     let runs = atomic_load(init_runs);
 
-    if v1 == 11 && v2 == 22 && main_first == 5 && main_second == 5 && runs == 3 {
-        print_int(42);
-    } else {
-        print_int(0);
+    Ok(v1 == 11 && v2 == 22 && main_first == 5 && main_second == 5 && runs == 3)
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

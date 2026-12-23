@@ -47,7 +47,7 @@ fn bytes_values_ok(data: Bytes) -> Int effects { env } capabilities { env } {
 }
 
 fn channel_string_ok() -> Int effects { concurrency } capabilities { concurrency } {
-    let pair: (Sender[String], Receiver[String]) = buffered_channel(2);
+    let Ok(pair) = try_buffered_channel::[String](2) else { return 0; };
     let tx = pair.0;
     let rx = pair.1;
     let sent = match send(tx, "alpha") {
@@ -75,7 +75,7 @@ fn channel_vec_ok() -> Int effects { concurrency, env } capabilities { concurren
     payload = vec.push(payload, 5);
     payload = vec.push(payload, 6);
 
-    let pair: (Sender[Vec[Int]], Receiver[Vec[Int]]) = buffered_channel(2);
+    let Ok(pair) = try_buffered_channel::[Vec[Int]](2) else { return 0; };
     let tx = pair.0;
     let rx = pair.1;
     let sent = match send(tx, payload) {
@@ -98,7 +98,7 @@ fn channel_vec_ok() -> Int effects { concurrency, env } capabilities { concurren
 }
 
 fn channel_struct_ok() -> Int effects { concurrency } capabilities { concurrency } {
-    let pair: (Sender[Job], Receiver[Job]) = buffered_channel(2);
+    let Ok(pair) = try_buffered_channel::[Job](2) else { return 0; };
     let tx = pair.0;
     let rx = pair.1;
     let sent = match send(tx, Job { id: 9, label: "worker" }) {
@@ -121,7 +121,7 @@ fn channel_struct_ok() -> Int effects { concurrency } capabilities { concurrency
 }
 
 fn channel_bytes_ok() -> Int effects { concurrency, env } capabilities { concurrency, env } {
-    let pair: (Sender[Bytes], Receiver[Bytes]) = buffered_bytes_channel(2);
+    let Ok(pair) = try_buffered_channel::[Bytes](2) else { return 0; };
     let tx = pair.0;
     let rx = pair.1;
     let mut raw: Vec[UInt8] = vec.new_vec();

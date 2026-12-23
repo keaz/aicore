@@ -67,9 +67,11 @@ fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, 
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
         )
     );
-    let task: Task[Int] = spawn_named("prod-t1-smoke", || -> Int { 42 });
-    let join_ok = match join_value(task) {
-        Ok(value) => bool_to_int(value == 42),
+    let join_ok = match try_spawn_named("prod-t1-smoke", || -> Int { 42 }) {
+        Ok(task) => match join_value(task) {
+            Ok(value) => bool_to_int(value == 42),
+            Err(_) => 0,
+        },
         Err(_) => 0,
     };
 

@@ -65,32 +65,36 @@ fn expected(id: Int, rounds: Int) -> Int {
     rounds * (id * 100 * 10 + 45 + 5 + id)
 }
 
-fn result_of(joined: Result[Int, ConcurrencyError]) -> Int {
-    match joined {
-        Ok(value) => value,
+// Waits for the task. -1 when it could not start or did not end well.
+fn result_of(started: Result[Task[Int], ConcurrencyError]) -> Int effects { concurrency } capabilities { concurrency } {
+    match started {
+        Ok(task) => match join_value(task) {
+            Ok(value) => value,
+            Err(_) => -1,
+        },
         Err(_) => -1,
     }
 }
 
 fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     let rounds = 200;
-    let first = spawn(|| -> Int {
+    let first = try_spawn(|| -> Int {
         work(1, rounds)
     });
-    let second = spawn(|| -> Int {
+    let second = try_spawn(|| -> Int {
         work(2, rounds)
     });
-    let third = spawn(|| -> Int {
+    let third = try_spawn(|| -> Int {
         work(3, rounds)
     });
-    let fourth = spawn(|| -> Int {
+    let fourth = try_spawn(|| -> Int {
         work(4, rounds)
     });
 
-    let a = result_of(join_value(first));
-    let b = result_of(join_value(second));
-    let c = result_of(join_value(third));
-    let d = result_of(join_value(fourth));
+    let a = result_of(first);
+    let b = result_of(second);
+    let c = result_of(third);
+    let d = result_of(fourth);
 
     if a == expected(1, rounds) && b == expected(2, rounds) && c == expected(3, rounds) && d == expected(4, rounds) {
         println_int(a + b + c + d);

@@ -1,0 +1,121 @@
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+// Values that cross threads. A channel hands a value over without a copy, an
+// `Arc` lets several threads read one value, and a `Mutex` lets them change it.
+
+fn names(count: Int) -> Vec[String] {
+    let mut out: Vec[String] = [];
+    for i in 0..count {
+        out = vec.push(out, f"name-{i}");
+    };
+    out
+}
+
+fn total_length(words: Vec[String]) -> Int {
+    let mut sum = 0;
+    for word in words {
+        sum = sum + len(word);
+    };
+    sum
+}
+
+// The list goes to the other end of the channel and comes back `rounds` times.
+// It has one owner, so each step moves it.
+fn send_in_circles(start: Vec[String], rounds: Int) -> Result[Vec[String], ChannelError] effects { concurrency } capabilities { concurrency } {
+    let Ok(pair) = try_buffered_channel::[Vec[String]](1) else { return Err(Closed()); };
+    let (tx, rx) = pair;
+    let mut list = start;
+    for _ in 0..rounds {
+        send(tx, list)?;
+        list = recv(rx)?;
+    };
+    let _closed = close_receiver(rx);
+    Ok(list)
+}
+
+// Eight threads read one list. `arc_get` returns the shared list itself. A
+// thread that changes it gets a copy of its own, and the others do not see that.
+fn read_from_eight_threads(list: Vec[String]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let shared = try_arc_new(list)?;
+    let mut tasks: Vec[Task[Int]] = [];
+    for id in 0..8 {
+        let own = try_arc_clone(shared)?;
+        let task = try_spawn(|| -> Int {
+            let mut sum = 0;
+            for _ in 0..50 {
+                match arc_get(own) {
+                    Ok(words) => { sum = sum + total_length(words); },
+                    Err(_) => (),
+                };
+            };
+            match arc_get(own) {
+                Ok(words) => sum + vec.push(words, f"thread {id}").len,
+                Err(_) => sum,
+            }
+        })?;
+        tasks = vec.push(tasks, task);
+    };
+    let mut sum = 0;
+    for task in tasks {
+        sum = sum + join_value(task)?;
+    };
+    let words = arc_get(shared)?;
+    Ok(sum + words.len)
+}
+
+// The guard has the list of the mutex while the lock is held, so `push` changes
+// it in place.
+fn append(log: Mutex[Vec[String]], line: String) -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(log)?;
+    guard.value = vec.push(guard.value, line);
+    unlock_guard(guard);
+    Ok(true)
+}
+
+fn collect_lines(threads: Int, lines: Int) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let start: Vec[String] = [];
+    let log = try_new_mutex(start)?;
+    let mut tasks: Vec[Task[Int]] = [];
+    for id in 0..threads {
+        let task = try_spawn(|| -> Int {
+            let mut written = 0;
+            for line in 0..lines {
+                match append(log, f"{id}: {line}") {
+                    Ok(_) => { written = written + 1; },
+                    Err(_) => (),
+                };
+            };
+            written
+        })?;
+        tasks = vec.push(tasks, task);
+    };
+    let mut written = 0;
+    for task in tasks {
+        written = written + join_value(task)?;
+    };
+    let guard = lock(log)?;
+    let kept = guard.value.len;
+    unlock_guard(guard);
+    if kept == written { Ok(kept) } else { Ok(-1) }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let list = match send_in_circles(names(20), 1000) {
+        Ok(back) => back,
+        Err(_) => [],
+    };
+    // 20 names have 130 characters.
+    let sent = total_length(list);
+
+    // 8 * (50 * 130 + 21) + 20
+    let read = match read_from_eight_threads(list) { Ok(sum) => sum, Err(_) => -1 };
+
+    // 4 * 100
+    let written = match collect_lines(4, 100) { Ok(kept) => kept, Err(_) => -1 };
+
+    println_str(f"{sent} {read} {written}");
+    0
+}

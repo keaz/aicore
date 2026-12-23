@@ -52,6 +52,7 @@ examples/e7/suggest_effects_demo.aic E2001,E2005,E2009 # input for `aic suggest-
 examples/e8/conformance_pack/diagnostics/missing_effect.aic E2001,E2009 # conformance pack negative case
 examples/effects_reject.aic E2001,E2005,E2009 # shows effect errors
 examples/io/effect_misuse_fs.aic E2001,E2009 # shows a missing fs effect
+examples/io/lock_guard_invalid.aic E1277 # shows a use of a lock guard after `unlock_guard` took it
 examples/verify/capability_missing_invalid.aic E2009 # shows a missing capability
 examples/verify/file_protocol_invalid.aic E2006,E6001 # shows a file handle protocol violation
 examples/verify/fs_protocol_invalid.aic E2006 # shows an fs protocol violation

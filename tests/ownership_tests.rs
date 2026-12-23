@@ -1294,3 +1294,74 @@ fn no_share_refuses_every_second_owner() {
         );
     }
 }
+
+#[test]
+fn a_lock_guard_gives_its_lock_back_once() {
+    // The ways to change the value of a lock.
+    for body in [
+        "guard.value = map.insert(guard.value, \"a\", 1); unlock_guard(guard); 0",
+        "let next = map.insert(guard.value, \"a\", 1); unlock_guard(guard_set(guard, next)); 0",
+        "let next = map.insert(guard.value, \"a\", 1);
+         unlock_guard(MutexGuard { handle: guard.handle, guard_kind: guard.guard_kind, value: next }); 0",
+        "let n = map.size(guard.value); unlock_guard(guard); n",
+        "if flag() { unlock_guard(guard); } else { unlock_guard(guard); } 0",
+    ] {
+        let source = guarded("Map[String, Int]", body);
+        assert_eq!(errors(&source), Vec::<String>::new(), "{body}");
+    }
+
+    // A guard of plain values has one owner too.
+    for (body, moved) in [
+        ("unlock_guard(guard); unlock_guard(guard); 0", "guard"),
+        ("unlock_guard(guard); guard.value", "guard.value"),
+        ("let other = guard; unlock_guard(guard); 0", "guard"),
+        (
+            "let next = guard_set(guard, 1); unlock_guard(guard); 0",
+            "guard",
+        ),
+        (
+            "if flag() { unlock_guard(guard); } unlock_guard(guard); 0",
+            "guard",
+        ),
+        (
+            "let mut i = 0; while i < 2 { unlock_guard(guard); i = i + 1; } 0",
+            "guard",
+        ),
+    ] {
+        let found = errors(&guarded("Int", body));
+        assert_eq!(found.len(), 1, "{body}: {found:#?}");
+        let message = format!("E1277 use of moved value '{moved}'");
+        assert!(found[0].starts_with(&message), "{body}: {found:#?}");
+    }
+}
+
+fn guarded(ty: &str, body: &str) -> String {
+    format!(
+        "fn f(start: MutexGuard[{ty}]) -> Int effects {{ concurrency, env }} capabilities {{ concurrency, env }} {{
+            let mut guard = start;
+            {body}
+        }}
+        fn main() -> Int {{ 0 }}"
+    )
+}
+
+#[test]
+fn a_type_of_the_program_with_the_name_of_the_lock_right_is_plain() {
+    let source = r#"
+module app.main;
+enum GuardKind { Dog, Fence }
+fn keep(kind: GuardKind) -> GuardKind { kind }
+fn main() -> Int {
+    let kind = Dog();
+    let copy = keep(kind);
+    match kind { Dog => match copy { Dog => 0, Fence => 1 }, Fence => 2 }
+}
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, source).expect("write source");
+    let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
+        .expect("compiler thread")
+        .expect("frontend");
+    assert!(front.diagnostics.is_empty(), "{:#?}", front.diagnostics);
+}

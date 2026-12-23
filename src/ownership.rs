@@ -101,6 +101,10 @@ pub fn category_of_name(name: &str) -> Option<ValueCategory> {
     }
 }
 
+/// The type of the field `guard_kind` of a `MutexGuard`. This field stands for
+/// the right to give the lock back, so it has one owner, and the guard with it.
+const LOCK_RIGHT: &str = "GuardKind";
+
 /// The name of tuples in patterns.
 const TUPLE_PATTERN: &str = "Tuple";
 
@@ -1075,9 +1079,21 @@ impl<'a> Analysis<'a> {
         found
     }
 
+    /// Whether `GuardKind` is the type of `std.concurrent` and not one of the
+    /// program.
+    fn is_lock_right_declared(&self) -> bool {
+        let defs = self.enums.get(LOCK_RIGHT).into_iter().flatten();
+        defs.flat_map(|def| &def.variants)
+            .any(|(name, _)| name == "RwLockWriteGuardKind")
+    }
+
     /// [`category_of_name`], unless the program declares a type with the name
-    /// of a primitive one: then the parts of that type decide.
+    /// of a primitive one: then the parts of that type decide. Nothing closes a
+    /// lock guard, so only this analysis has to know about [`LOCK_RIGHT`].
     fn category_of_name(&self, short: &str) -> Option<ValueCategory> {
+        if short == LOCK_RIGHT && self.is_lock_right_declared() {
+            return Some(ValueCategory::Unique);
+        }
         let category = category_of_name(short)?;
         let is_declared = self.structs.contains_key(short) || self.enums.contains_key(short);
         let is_primitive =

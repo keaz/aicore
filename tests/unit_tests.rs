@@ -6153,7 +6153,7 @@ fn unit_concurrency_docs_include_fixed_width_capacity_and_index_wrappers() {
         "concurrency runtime docs must include typed guard-kind variants"
     );
     assert!(
-        runtime_doc.contains("fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency }"),
+        runtime_doc.contains("fn try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }"),
         "concurrency runtime docs must include fixed-width generic channel wrapper"
     );
     assert!(
@@ -7545,7 +7545,8 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     ));
     assert!(source.contains("match store_payload_for_channel(value)"));
     assert!(source.contains("take_payload_for_channel(payload_id, rx)"));
-    assert!(source.contains("match aic_conc_payload_store_intrinsic(value.data)"));
+    assert!(source.contains("    send(tx, value)\n"));
+    assert!(source.contains("    try_send(tx, value)\n"));
     assert!(source.contains("Ok(payload) => Ok(Bytes { data: payload })"));
 
     assert_delegate_call(
@@ -8862,7 +8863,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     assert!(warnings.iter().any(|d| d
         .help
         .iter()
-        .any(|h| h.contains("std.concurrent.channel[Int]"))));
+        .any(|h| h.contains("std.concurrent.try_channel[Int]"))));
     assert!(warnings.iter().any(|d| d
         .help
         .iter()
@@ -8874,7 +8875,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     assert!(warnings.iter().any(|d| d
         .help
         .iter()
-        .any(|h| h.contains("std.concurrent.new_mutex[Int]"))));
+        .any(|h| h.contains("std.concurrent.try_new_mutex[Int]"))));
     assert!(warnings.iter().any(|d| d
         .help
         .iter()
@@ -8883,6 +8884,83 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
         .help
         .iter()
         .any(|h| h.contains("std.concurrent.unlock_guard[Int]"))));
+}
+
+#[test]
+fn unit_fallible_concurrency_constructors_check_send_and_are_not_deprecated() {
+    let dir = tempdir().expect("tempdir");
+    let main = dir.path().join("main.aic");
+    fs::write(
+        &main,
+        r#"module app.main;
+import std.concurrent;
+import std.pool;
+
+fn work() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let (tx, rx) = try_channel::[Int]()?;
+    let shared = try_arc_new(3)?;
+    let task = try_spawn(|| -> Int { 4 })?;
+    let _sent = send(tx, join_value(task)?);
+    let _closed = close_receiver(rx);
+    arc_get(shared)
+}
+
+fn main() -> Int effects { concurrency } capabilities { concurrency } {
+    match work() { Ok(n) => n, Err(_) => 0 }
+}
+"#,
+    )
+    .expect("write main");
+    let out = run_frontend(&main).expect("frontend");
+    assert!(!has_errors(&out.diagnostics), "{:#?}", out.diagnostics);
+    // Also the modules of std use the constructors that return a `Result`.
+    let deprecated: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "E6001")
+        .collect();
+    assert!(deprecated.is_empty(), "{deprecated:#?}");
+
+    // One old function of std calls another. Only the call in the program is
+    // reported.
+    fs::write(
+        &main,
+        "module app.main;\nimport std.concurrent;\n\nfn main() -> Int effects { concurrency } capabilities { concurrency } {\n    bytes_channel().0.handle\n}\n",
+    )
+    .expect("write main");
+    let out = run_frontend(&main).expect("frontend");
+    let deprecated: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "E6001")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        deprecated,
+        ["deprecated API 'std.concurrent.bytes_channel' is used"]
+    );
+
+    for call in [
+        "try_spawn(|| -> Fn() -> Int { || -> Int { 1 } })",
+        "try_spawn_named(\"task\", || -> Fn() -> Int { || -> Int { 1 } })",
+        "try_scope_spawn(Scope { handle: 1 }, || -> Fn() -> Int { || -> Int { 1 } })",
+    ] {
+        fs::write(
+            &main,
+            format!(
+                "module app.main;\nimport std.concurrent;\n\nfn main() -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{\n    let _task = {call};\n    0\n}}\n"
+            ),
+        )
+        .expect("write main");
+        let out = run_frontend(&main).expect("frontend");
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.code == "E1258" && d.message.contains("Send")),
+            "{call}: {:#?}",
+            out.diagnostics
+        );
+    }
 }
 
 #[test]

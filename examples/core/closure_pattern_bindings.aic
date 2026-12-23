@@ -66,9 +66,10 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
     // A task closure that locks a mutex inline and calls module-qualified
     // functions (`map.insert`, `map.get`).
-    let shared: Arc[Mutex[Int]] = arc_new(new_mutex(20));
-    let worker_shared = arc_clone(shared);
-    let task = spawn_named("adder", || -> Int {
+    let Ok(mutex) = try_new_mutex(20) else { return 1; };
+    let Ok(shared) = try_arc_new(mutex) else { return 1; };
+    let Ok(worker_shared) = try_arc_clone(shared) else { return 1; };
+    let started = try_spawn_named("adder", || -> Int {
         let deltas = map.insert(map.new_map(), "delta", 22);
         let delta = match map.get(deltas, "delta") { Some(d) => d, None => 0 };
         match arc_get(worker_shared) {
@@ -83,6 +84,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
             Err(_) => -2,
         }
     });
+    let Ok(task) = started else { return 1; };
     let result = match join_value(task) { Ok(v) => v, Err(_) => -3 };
     print_int(result);
     0

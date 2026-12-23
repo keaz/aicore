@@ -49,16 +49,16 @@ fn read_mutex(counter: Mutex[Int]) -> Int effects { concurrency } capabilities {
     }
 }
 
-fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concurrency, env, time } {
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env, time } capabilities { concurrency, env, time } {
     let threads = 10;
     let iterations = 1000;
 
-    let atomic_counter = atomic_int(0);
+    let atomic_counter = try_atomic_int(0)?;
     let atomic_started = monotonic_ms();
     let mut atomic_tasks: Vec[Task[Int]] = vec.new_vec();
     let mut i = 0;
     while i < threads {
-        let t: Task[Int] = spawn_named("atomic-worker", || -> Int { bump_atomic(atomic_counter, iterations) });
+        let t: Task[Int] = try_spawn_named("atomic-worker", || -> Int { bump_atomic(atomic_counter, iterations) })?;
         atomic_tasks = vec.push(atomic_tasks, t);
         i = i + 1;
     };
@@ -77,12 +77,12 @@ fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concu
     let atomic_total = atomic_load(atomic_counter);
     let atomic_elapsed = monotonic_ms() - atomic_started;
 
-    let mutex_counter = new_mutex(0);
+    let mutex_counter = try_new_mutex(0)?;
     let mutex_started = monotonic_ms();
     let mut mutex_tasks: Vec[Task[Int]] = vec.new_vec();
     let mut j = 0;
     while j < threads {
-        let t: Task[Int] = spawn_named("mutex-worker", || -> Int { bump_mutex(mutex_counter, iterations) });
+        let t: Task[Int] = try_spawn_named("mutex-worker", || -> Int { bump_mutex(mutex_counter, iterations) })?;
         mutex_tasks = vec.push(mutex_tasks, t);
         j = j + 1;
     };
@@ -102,14 +102,18 @@ fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concu
     let mutex_elapsed = monotonic_ms() - mutex_started;
 
     let benchmark_measured = if atomic_elapsed >= 0 && mutex_elapsed >= 0 { 1 } else { 0 };
-    if atomic_joined == threads
+    Ok(atomic_joined == threads
         && mutex_joined == threads
         && atomic_total == threads * iterations
         && mutex_total == threads * iterations
-        && benchmark_measured == 1 {
-        print_int(42);
-    } else {
-        print_int(0);
+        && benchmark_measured == 1)
+}
+
+fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concurrency, env, time } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

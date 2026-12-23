@@ -1881,6 +1881,11 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "channel_handle_or_zero(capacity: Int) -> Int effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
     },
     {
@@ -2024,7 +2029,7 @@
       "kind": "fn",
       "signature": "guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]",
       "modes": {
-        "g": "borrows",
+        "g": "takes_if_result_kept",
         "value": "takes_if_result_kept"
       }
     },
@@ -2418,12 +2423,64 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "try_arc_clone[T](a: Arc[T]) -> Result[Arc[T], ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "a": "borrows"
+      }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "try_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_channel[T]() -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }",
+      "modes": {
+        "value": "takes"
+      }
     },
     {
       "module": "std.concurrent",
@@ -2442,6 +2499,16 @@
       "modes": {
         "ch": "borrows"
       }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_scope_spawn[T](scope: Scope, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_scoped[T](f: Fn[Scope, T]) -> Result[T, ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2468,6 +2535,21 @@
       "modes": {
         "ch": "borrows"
       }
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_spawn[T](f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_spawn_named[T](name: String, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "try_thread_local[T](init: Fn[T]) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",

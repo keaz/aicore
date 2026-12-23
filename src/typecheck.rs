@@ -8527,7 +8527,11 @@ impl<'a> Checker<'a> {
                         sig.ret = NEVER_TYPE.to_string();
                     }
                     if let Some(module_name) = resolved_module.as_deref() {
-                        if let Some(entry) = find_deprecated_api(module_name, &resolved_name) {
+                        // A module of std can build one old function on another.
+                        // No program can change that.
+                        let entry = find_deprecated_api(module_name, &resolved_name)
+                            .filter(|_| !self.module_matches_current(module_name));
+                        if let Some(entry) = entry {
                             self.diagnostics.push(
                                 Diagnostic::warning(
                                     "E6001",
@@ -15898,7 +15902,14 @@ impl<'a> Checker<'a> {
         }
         if !matches!(
             resolved_name,
-            "send" | "try_send" | "spawn" | "spawn_named" | "scope_spawn"
+            "send"
+                | "try_send"
+                | "spawn"
+                | "try_spawn"
+                | "spawn_named"
+                | "try_spawn_named"
+                | "scope_spawn"
+                | "try_scope_spawn"
         ) {
             return;
         }

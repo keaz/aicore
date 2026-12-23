@@ -1342,21 +1342,25 @@ fn new_pool[T](
     destroy: Fn(T) -> (),
 ) -> Result[Pool[T], PoolError] effects { concurrency } {
     let cfg = normalized_config(config);
-    let chans: (Sender[PoolRequest[T]], Receiver[PoolRequest[T]]) =
-        buffered_channel(request_capacity(cfg));
+    let Ok(chans) = try_buffered_channel::[PoolRequest[T]](request_capacity(cfg)) else {
+        return Err(ConnectionFailed());
+    };
     let req_tx = chans.0;
     let req_rx = chans.1;
-    let guard = new_mutex(0);
-    let manager = spawn_named("pool-manager", || -> Int {
+    let Ok(guard) = try_new_mutex(0) else {
+        let _closed = close_receiver(req_rx);
+        return Err(ConnectionFailed());
+    };
+    match try_spawn_named("pool-manager", || -> Int {
         pool_manager_loop(req_tx.handle, req_rx, guard, cfg, create, health_check, destroy)
-    });
-    if manager.handle <= 0 || req_tx.handle <= 0 {
-        let _closed = close_sender(req_tx);
-        Err(ConnectionFailed())
-    } else {
-        Ok(Pool {
+    }) {
+        Ok(manager) => Ok(Pool {
             handle: encode_pool_handle(req_tx.handle, manager.handle, cfg.acquire_timeout_ms),
-        })
+        }),
+        Err(_) => {
+            let _closed = close_receiver(req_rx);
+            Err(ConnectionFailed())
+        },
     }
 }
 
@@ -1389,24 +1393,19 @@ fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concu
         let mut done = false;
         let mut out: Result[PooledConn[T], PoolError] = acquire_result_timeout();
         while !done {
-            let reply_ch: (
-                Sender[Result[PooledConn[T], PoolError]],
-                Receiver[Result[PooledConn[T], PoolError]],
-            ) = buffered_channel(1);
+            // Without a channel for the reply, for example because the runtime
+            // channel table is full, do not send a request.
+            let Ok(reply_ch) = try_buffered_channel::[Result[PooledConn[T], PoolError]](1) else {
+                return acquire_result_err(pool_closed_error());
+            };
             let reply_tx = reply_ch.0;
             let reply_rx = reply_ch.1;
-            // Handle 0 means the runtime channel table is full. Do not send a
-            // request whose reply cannot be delivered.
-            let sent: Result[Bool, ChannelError] = if reply_tx.handle <= 0 {
-                Err(Closed())
-            } else {
-                send(
-                    tx,
-                    Acquire(AcquireReq {
-                        reply: reply_tx,
-                    }),
-                )
-            };
+            let sent: Result[Bool, ChannelError] = send(
+                tx,
+                Acquire(AcquireReq {
+                    reply: reply_tx,
+                }),
+            );
             match sent {
                 Ok(_) => if true {
                     let mut waiting = true;
@@ -1585,7 +1584,15 @@ fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency } {
         let tx: Sender[PoolRequest[T]] = Sender {
             handle: request_handle,
         };
-        let reply: (Sender[PoolStats], Receiver[PoolStats]) = buffered_channel(1);
+        let Ok(reply) = try_buffered_channel::[PoolStats](1) else {
+            return PoolStats {
+                total: 0,
+                idle: 0,
+                in_use: 0,
+                created: 0,
+                destroyed: 0,
+            };
+        };
         let reply_tx = reply.0;
         let reply_rx = reply.1;
         let stats_req: PoolRequest[T] = Stats(StatsReq {
@@ -1638,7 +1645,14 @@ fn close_pool[T](pool: Pool[T]) -> () effects { concurrency } {
         let tx: Sender[PoolRequest[T]] = Sender {
             handle: request_handle,
         };
-        let reply: (Sender[Bool], Receiver[Bool]) = buffered_channel(1);
+        let reply: (Sender[Bool], Receiver[Bool]) = match try_buffered_channel::[Bool](1) {
+            Ok(ch) => ch,
+            // The manager closes the pool also when nobody can get its answer.
+            Err(_) => (
+                Sender { handle: 0 },
+                Receiver { handle: 0 },
+            ),
+        };
         let reply_tx = reply.0;
         let reply_rx = reply.1;
         let close_req: PoolRequest[T] = Close(CloseReq {

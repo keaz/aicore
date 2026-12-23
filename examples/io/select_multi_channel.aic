@@ -11,11 +11,11 @@ fn channel_err_code(err: ChannelError) -> Int {
     }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
-    let pair_data: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
+    let pair_data = try_buffered_channel::[Int](1)?;
     let tx_data = pair_data.0;
     let rx_data = pair_data.1;
-    let pair_quit: (Sender[Bool], Receiver[Bool]) = buffered_channel(1);
+    let pair_quit = try_buffered_channel::[Bool](1)?;
     let tx_quit = pair_quit.0;
     let rx_quit = pair_quit.1;
 
@@ -35,9 +35,9 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Closed => 0,
     };
 
-    let c0: (Sender[Int], Receiver[Int]) = buffered_channel(1);
-    let c1: (Sender[Int], Receiver[Int]) = buffered_channel(1);
-    let c2: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let c0 = try_buffered_channel::[Int](1)?;
+    let c1 = try_buffered_channel::[Int](1)?;
+    let c2 = try_buffered_channel::[Int](1)?;
     let _s0 = send(c0.0, 11);
     let _s1 = send(c1.0, 22);
     let _s2 = send(c2.0, 33);
@@ -62,7 +62,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         };
     };
 
-    let timeout_pair: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let timeout_pair = try_buffered_channel::[Int](1)?;
     let timeout_ok = match select_any(vec.vec_of(timeout_pair.1), 0) {
         Ok(_) => 0,
         Err(err) => if channel_err_code(err) == 4 { 1 } else { 0 },
@@ -76,10 +76,14 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         let _closed = close_receiver(receiver);
     };
 
-    if data_selected + quit_selected + timeout_ok == 3 && sum == 66 {
-        print_int(42);
-    } else {
-        print_int(0);
+    Ok(data_selected + quit_selected + timeout_ok == 3 && sum == 66)
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

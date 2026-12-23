@@ -9,7 +9,7 @@ fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
     }
 }
 
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+fn run() -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let legacy = unwrap_channel(channel_int(1));
     let legacy_send = match send_int(legacy, 11, 1000) {
         Ok(_) => 1,
@@ -21,7 +21,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     };
     let _legacy_close = close_channel(legacy);
 
-    let pair: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let pair = try_buffered_channel::[Int](1)?;
     let tx = pair.0;
     let rx = pair.1;
     let generic_send = match send(tx, 31) {
@@ -35,10 +35,14 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let _close_tx = close_sender(tx);
     let _close_rx = close_receiver(rx);
 
-    if legacy_send + legacy_recv + generic_send + generic_recv == 4 {
-        print_int(42);
-    } else {
-        print_int(0);
+    Ok(legacy_send + legacy_recv + generic_send + generic_recv == 4)
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    match run() {
+        Ok(true) => print_int(42),
+        // A check failed, or the runtime had no room for another object.
+        _ => print_int(0),
     };
     0
 }

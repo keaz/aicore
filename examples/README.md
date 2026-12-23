@@ -28,6 +28,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching
 - `data/generic_map_keys.aic` - structs and enums as keys of a map, `Vec`, closure and `dyn` values, and the order of a map; `data/generic_map_keys_invalid.aic` shows the errors
 - `io/maps_in_threads.aic` - several tasks that create, fill, read and drop their own maps, sets and buffers at the same time
+- `io/shared_values.aic` - a list that goes through a channel 1,000 times without a copy, one list that eight threads read, and one list in a mutex that four threads extend; `io/lock_guard_invalid.aic` shows the error for a guard that is used after `unlock_guard`
 - `io/README.md` - IO/runtime examples grouped by subsystem
 - `data/README.md` - bytes, JSON, regex, URL/HTTP, and time examples
 
