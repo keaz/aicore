@@ -46,6 +46,8 @@ impl Alias {
 pub(super) struct BranchValue {
     /// The value can stay with its owner.
     borrows: bool,
+    /// The function returns the value: each path can end in a tail call.
+    pub(super) is_tail: bool,
     /// The owners on all paths so far.
     owners: Vec<ValuePlace>,
     /// Where a path without a known owner leaves its value.
@@ -365,6 +367,7 @@ impl<'a> Generator<'a> {
         let borrows = self.last_uses.borrows().branches.contains(&node);
         let mut branches = BranchValue {
             borrows,
+            is_tail: std::mem::take(&mut fctx.tail_return_mode),
             ..BranchValue::default()
         };
         if borrows {

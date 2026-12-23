@@ -15360,6 +15360,70 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_tail_call_in_a_match_arm_handles_three_million_steps() {
+    let src = r#"
+import std.io;
+
+fn count(n: Int, acc: Int) -> Int {
+    match n {
+        0 => acc,
+        _ => count(n - 1, acc + 1),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io  } {
+    print_int(count(3000000, 0));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "3000000\n");
+}
+
+#[test]
+fn exec_calls_in_the_branches_of_an_operand_are_no_tail_calls() {
+    let src = r#"
+import std.io;
+
+fn id(n: Int) -> Int { n }
+
+fn in_match(n: Int, acc: Int) -> Int {
+    1 + match n {
+        0 => { acc },
+        _ => { in_match(n - 1, acc) },
+    }
+}
+
+fn in_argument(n: Int, acc: Int) -> Int {
+    id(if n == 0 { acc } else { in_argument(n - 1, acc + 2) }) + 1
+}
+
+fn in_condition(n: Int, acc: Bool) -> Bool {
+    if match n { 0 => { acc }, _ => { in_condition(n - 1, acc) }, } { false } else { true }
+}
+
+fn in_scrutinee(n: Int, acc: Int) -> Int {
+    match if n == 0 { acc } else { in_scrutinee(n - 1, acc) } {
+        5 => 6,
+        _ => 5,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io  } {
+    print_int(in_match(10, 0));
+    print_int(in_argument(10, 0));
+    print_int(if in_condition(2, true) { 1 } else { 0 });
+    print_int(in_scrutinee(3, 0));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "11\n31\n0\n6\n");
+}
+
+#[test]
 fn exec_non_tail_recursion_semantics_are_unchanged() {
     let src = r#"
 import std.io;

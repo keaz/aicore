@@ -1615,7 +1615,9 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let is_tail = std::mem::take(&mut fctx.tail_return_mode);
         let cond = self.gen_expr(cond_expr, fctx)?;
+        fctx.tail_return_mode = is_tail;
         if cond.ty != LType::Bool {
             self.diagnostics.push(Diagnostic::error(
                 "E5015",
@@ -1648,7 +1650,9 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", then_label));
         fctx.current_label = then_label.clone();
         self.open_region(fctx);
+        fctx.tail_return_mode = branches.is_tail;
         let then_value = self.gen_block_with_expected_tail(then_block, expected_ty, fctx);
+        fctx.tail_return_mode = false;
         let then_value = then_value.map(|value| self.branch_value(value, &mut branches, fctx));
         self.close_region(None, fctx);
         let then_terminated = fctx.terminated;
@@ -1692,7 +1696,9 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", else_label));
         fctx.current_label = else_label.clone();
         self.open_region(fctx);
+        fctx.tail_return_mode = branches.is_tail;
         let else_value = self.gen_block_with_expected_tail(else_block, expected_ty, fctx);
+        fctx.tail_return_mode = false;
         let else_value = else_value.map(|value| self.branch_value(value, &mut branches, fctx));
         self.close_region(None, fctx);
         let else_terminated = fctx.terminated;
@@ -1801,7 +1807,9 @@ impl<'a> Generator<'a> {
         expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        let is_tail = std::mem::take(&mut fctx.tail_return_mode);
         let scrutinee = self.gen_scrutinee(scrutinee_expr, fctx)?;
+        fctx.tail_return_mode = is_tail;
         let mut branches = self.open_branches(node, fctx);
         let value = self.gen_match_arms(
             scrutinee,
@@ -1812,6 +1820,24 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
         Some(self.close_branches(value, branches, fctx))
+    }
+
+    /// The body of a match arm. It returns nothing when it ends in a tail call.
+    pub(super) fn gen_arm_body(
+        &mut self,
+        body: &ir::Expr,
+        expected_ty: Option<&LType>,
+        branches: &BranchValue,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        fctx.tail_return_mode = branches.is_tail;
+        let value = if self.try_emit_musttail_tail_expr_return(body, fctx) {
+            None
+        } else {
+            self.gen_expr_with_expected(body, expected_ty, fctx)
+        };
+        fctx.tail_return_mode = false;
+        value
     }
 
     fn gen_match_arms(
@@ -1906,7 +1932,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", then_label));
         self.open_region(fctx);
         self.bind_bool_match_pattern(true_pattern, true, fctx);
-        let tv = self.gen_expr_with_expected(&true_arm.body, expected_ty, fctx);
+        let tv = self.gen_arm_body(&true_arm.body, expected_ty, branches, fctx);
         let t_term = fctx.terminated;
         if !t_term {
             if let Some(tv) = tv {
@@ -1932,7 +1958,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{}:", else_label));
         self.open_region(fctx);
         self.bind_bool_match_pattern(false_pattern, false, fctx);
-        let ev = self.gen_expr_with_expected(&false_arm.body, expected_ty, fctx);
+        let ev = self.gen_arm_body(&false_arm.body, expected_ty, branches, fctx);
         let e_term = fctx.terminated;
         if !e_term {
             if let Some(ev) = ev {
@@ -2082,7 +2108,7 @@ impl<'a> Generator<'a> {
                 fctx.current_label = body_label;
             }
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
                 true_terminated = false;
@@ -2132,7 +2158,7 @@ impl<'a> Generator<'a> {
                 fctx.current_label = body_label;
             }
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
                 false_terminated = false;
@@ -2284,7 +2310,7 @@ impl<'a> Generator<'a> {
                 fctx,
             )?;
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
                 terminated_all = false;
@@ -2466,7 +2492,7 @@ impl<'a> Generator<'a> {
                     self.own_guarded_names(guarded, fctx);
                 }
 
-                let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+                let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
                 let arm_terminated = fctx.terminated;
                 if !arm_terminated {
                     terminated_all = false;
@@ -2602,7 +2628,7 @@ impl<'a> Generator<'a> {
             self.open_region(fctx);
             self.bind_tuple_match_pattern(arm, &arm.pattern, &scrutinee, fctx)?;
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
                 if let Some(value) = arm_value {
@@ -2739,7 +2765,7 @@ impl<'a> Generator<'a> {
                 self.own_guarded_names(guarded, fctx);
             }
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             let arm_terminated = fctx.terminated;
             if !arm_terminated {
                 terminated_all = false;

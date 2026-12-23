@@ -6,6 +6,7 @@ This runtime/compiler path enables automatic tail-call optimization (TCO) for el
 
 - Self recursion in tail position (for example `fib_tail(n - 1, b, a + b)` as the branch/function tail expression)
 - Mutual recursion in tail position (for example `even` tail-calls `odd`, and `odd` tail-calls `even`)
+- A branch of an `if` or an arm of a `match` whose value the function returns, with or without a block (for example `_ => count(n - 1, acc + 1)`)
 - No source-level annotation is required
 
 Current lowering strategy emits LLVM `musttail` when the caller/callee signatures match exactly.
@@ -13,7 +14,7 @@ Current lowering strategy emits LLVM `musttail` when the caller/callee signature
 ## What Is Not Optimized
 
 - Non-tail recursion (for example `1 + recurse(n - 1)`)
-- Calls that are not in direct return position
+- Calls that are not in direct return position, also when they end a block inside an operand (for example `1 + match n { 0 => { a }, _ => { f(n - 1, a) } }`)
 - Signature-mismatched calls
 
 ## Agent-Friendly Rules

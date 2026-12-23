@@ -4584,7 +4584,17 @@ impl<'a> Generator<'a> {
     ) -> Option<Value> {
         let inherited_hazard = fctx.mem.operand_hazard;
         fctx.mem.operand_hazard = self.operand_hazard(expr);
+        // Only these can end with a part that is in tail position too.
+        let is_tail = fctx.tail_return_mode;
+        fctx.tail_return_mode &= matches!(
+            expr.kind,
+            ir::ExprKind::If { .. }
+                | ir::ExprKind::Match { .. }
+                | ir::ExprKind::Block { .. }
+                | ir::ExprKind::UnsafeBlock { .. }
+        );
         let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
+        fctx.tail_return_mode = is_tail;
         fctx.mem.operand_hazard = inherited_hazard;
         if !inherited_hazard {
             return value;

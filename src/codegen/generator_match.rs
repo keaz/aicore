@@ -116,7 +116,7 @@ impl<'a> Generator<'a> {
             // No other arm looks at the value from here on.
             self.own_guarded_names(guarded, fctx);
 
-            let arm_value = self.gen_expr_with_expected(&arm.body, expected_ty, fctx);
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
             if !fctx.terminated {
                 terminated_all = false;
                 if let Some(value) = arm_value {
