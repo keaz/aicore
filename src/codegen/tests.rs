@@ -305,6 +305,49 @@ if is_even(10) { 1 } else { 0 }
 }
 
 #[test]
+fn borrowed_arguments_are_not_counted() {
+    let src = r#"
+import std.string;
+
+fn text_size(text: String) -> Int { len(text) }
+
+fn count_down(text: String, n: Int, total: Int) -> Int {
+    if n == 0 { total } else { count_down(text, n - 1, total + text_size(text)) }
+}
+
+fn measure(text: String) -> Int {
+    let mut total = 0;
+    for i in 0..10 { total = total + text_size(text); };
+    total + count_down(text, 10, 0)
+}
+
+fn main() -> Int { measure(f"text {1}") }
+"#;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("borrowed.aic");
+    fs::write(&file, src).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics={:#?}",
+        front.diagnostics
+    );
+    let output = emit_llvm(&front.lowered(), "borrowed.aic").expect("llvm");
+    for name in ["@aic_text_size(", "@aic_count_down(", "@aic_measure("] {
+        let block = find_define_block(&output.llvm_ir, name);
+        assert!(
+            !block.contains("retain") && !block.contains("release"),
+            "{name} counts references:\n{block}"
+        );
+    }
+    let count_down = find_define_block(&output.llvm_ir, "@aic_count_down(");
+    assert!(
+        count_down.contains("musttail call i64 @aic_count_down("),
+        "{count_down}"
+    );
+}
+
+#[test]
 fn non_tail_recursion_does_not_emit_musttail() {
     let src = r#"
 fn countdown(n: Int) -> Int {

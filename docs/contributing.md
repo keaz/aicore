@@ -73,6 +73,9 @@ leaks, releases a block twice or uses a freed block. A new example must close
 the resource handles it opens. An example that stops with a panic on purpose
 needs an entry in `NOT_CHECKED`, with the reason. `LEAK_ALLOWLIST` is only for
 leaks that a tracked issue covers.
+The gate also runs each program without `--check-leaks` and compares the
+output. A program that prints something else in every run, such as the time,
+needs an entry in `NOT_COMPARED`, with the reason.
 
 These gates are safe to run at the same time from several checkouts or
 worktrees. `scripts/ci/examples.sh` and the Makefile targets keep every

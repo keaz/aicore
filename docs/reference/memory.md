@@ -16,7 +16,8 @@ There are two kinds of cleanup.
 - when an assignment replaces it: `name = f"{i}";` and `p.name = "x";` free the old value after the new one is computed
 - at the end of the statement, when no local holds it: an argument such as `f"{i}"` in `print_str(f"{i}")`, the result of an expression statement, a discarded value, and the parts of `let (a, _) = f();` that `_` skips
 - at the end of each turn, for the item of a `for` loop and the locals of a loop body
-- when the callee returns, for its parameters
+- when the callee returns, for the parameters that it [takes](#ownership-of-data). A parameter that it only reads stays with the caller
+- at the end of the statement, for a local without a `drop` method, closure or `dyn` value in it, when a call that only reads it is its last use. So a large value does not wait for the end of the function
 - when the last copy of a closure goes away, for what the closure captured
 - when an async frame completes or is dropped, for its captured values, locals and temporaries
 - when a handle removes or replaces a stored value, or is closed, for what a `Map`, `Set`, channel, mutex, `RwLock` or `Arc` stores
@@ -133,11 +134,15 @@ To use a value in two places, pass it to functions that only read it, or read wh
 
 *Data* is every value that lives in heap blocks and has no handle and no `drop` method in any part: `String`, `Bytes`, `Vec`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
 
-- **Borrow.** A function borrows a parameter that its body only reads. The caller stays the owner. A local name for a part of a value (`let n = user.name;`, a pattern binding, the item of a `for` loop) and a closure that does not leave its scope borrow too, as long as the value they come from stays the same.
+- **Borrow.** A function borrows a parameter that its body only reads. The caller stays the owner, and the call costs nothing for the value: no count changes. A local name for a part of a value (`let n = user.name;`, a pattern binding, the item of a `for` loop) and a closure that does not leave its scope borrow too, as long as the value they come from stays the same.
 - **Take.** A function takes a parameter that its body keeps on some path: returns, stores, captures in a closure that leaves the scope, or passes to a function that takes it. The last use of a value hands it over, without a second owner.
 - **Share.** Something keeps a value that is still needed elsewhere. The value gets a second owner.
 
-A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends.
+A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
+
+A call through a closure or function value takes its arguments, because the type does not say what the function does. So does an `async fn`. A method call on a `dyn` value takes an argument when one implementation does. A C function borrows. In a tail call between functions that call each other, the callee takes what belongs to the frame that ends. The functions of a program that is built as an object file or library own all their parameters, because C code can call them.
+
+[`examples/core/borrowed_parameters.aic`](../../examples/core/borrowed_parameters.aic) has functions of both kinds.
 
 `aic check --report-shares` lists the shares:
 

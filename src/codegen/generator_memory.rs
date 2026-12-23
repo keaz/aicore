@@ -2208,6 +2208,14 @@ impl<'a> Generator<'a> {
         calls.get(&symbol).map_or(&[], Vec::as_slice)
     }
 
+    /// Releases the parameter `name` of a wrapper, which owns it, after a call
+    /// of a function that only borrows it.
+    pub(super) fn push_param_release(&mut self, ty: &LType, name: &str, lines: &mut Vec<String>) {
+        if self.type_has_shared(ty) {
+            self.push_release(ty, name, lines);
+        }
+    }
+
     /// The operands for a call of `callee`, whose arguments are all evaluated.
     /// `modes` tells which ones the function takes over. The others stay
     /// valid until the call returns: a temporary waits for the end of the

@@ -912,6 +912,186 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     );
 }
 
+/// Two implementations: `Viewer` only reads its arguments, `Keeper` keeps them.
+const READERS: &str = r#"
+import std.io;
+import std.string;
+import std.vec;
+
+trait Score { fn score(self: Self, text: String) -> Int; }
+trait Rate[T] { fn rate(self: T, text: String) -> Int; }
+
+struct Viewer { name: String }
+struct Keeper { name: String }
+
+fn view(name: String, text: String) -> Int { len(name) * 10 + len(text) }
+fn keep(name: String, text: String) -> Int {
+    let kept = [text, name];
+    len(kept[1]) * 10 + len(kept[0])
+}
+
+impl Score[Viewer] { fn score(self: Viewer, text: String) -> Int { view(self.name, text) } }
+impl Score[Keeper] { fn score(self: Keeper, text: String) -> Int { keep(self.name, text) } }
+impl Rate[Viewer] { fn rate(self: Viewer, text: String) -> Int { view(self.name, text) } }
+impl Rate[Keeper] { fn rate(self: Keeper, text: String) -> Int { keep(self.name, text) } }
+
+fn text(n: Int) -> String { f"text {n}" }
+"#;
+
+#[test]
+fn every_kind_of_call_agrees_with_the_function_on_who_owns_an_argument() {
+    assert_clean_output(
+        &format!(
+            "{READERS}{}",
+            r#"
+fn through_value(f: Fn(String, String) -> Int, value: String) -> Int { f(value, value) + f(text(1), value) }
+fn through_bound[T: Rate](item: T, value: String) -> Int { item.rate(value) + item.rate(text(10)) }
+fn through_dyn(item: dyn Score, value: String) -> Int { item.score(value) + item.score(text(10)) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let value = text(100);
+    println_int(view(value, value) + view(text(1), "literal"));
+    println_int(keep(value, value) + keep(text(1), "literal"));
+    println_int(through_value(view, value) + through_value(keep, value));
+    println_int(through_bound(Viewer { name: text(1) }, value));
+    println_int(through_bound(Keeper { name: text(1) }, value));
+    println_int(through_dyn(Viewer { name: text(1) }, value));
+    println_int(through_dyn(Keeper { name: text(1) }, value));
+    println_str(value);
+    0
+}
+"#
+        ),
+        &["155", "155", "312", "135", "135", "135", "135", "text 100"],
+    );
+}
+
+#[test]
+fn one_value_can_be_borrowed_changed_and_taken_in_the_same_call() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Log { text: String, seen: Vec[String] }
+
+impl Log {
+    fn add(&mut self, text: String) -> Int {
+        self.text = f"{self.text}+{text}";
+        self.seen = vec.push(self.seen, text);
+        len(text)
+    }
+    fn restart(&mut self, old: Vec[String]) -> Int {
+        self.seen = vec.new_vec();
+        self.text = "";
+        old.len * 10 + len(old[0])
+    }
+}
+
+fn extend(taken: Vec[String], read: Vec[String]) -> Vec[String] {
+    let longer = vec.push(taken, "end");
+    vec.push(longer, f"{read.len}{read[0]}")
+}
+fn extend_other(read: Vec[String], taken: Vec[String]) -> Vec[String] { extend(taken, read) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut log = Log { text: f"text {1}", seen: [f"seen {1}"] };
+    println_int(log.add(log.text));
+    println_int(log.add(log.seen[0]));
+    println_int(log.restart(log.seen));
+    println_str(f"[{log.text}] {log.seen.len}");
+    let items = [f"item {1}"];
+    println_str(extend(items, items)[2]);
+    println_str(extend_other(items, items)[2]);
+    println_int(items.len);
+    let last = [f"last {1}"];
+    println_str(extend(last, last)[2]);
+    0
+}
+"#,
+        &["6", "6", "36", "[] 0", "1item 1", "1item 1", "1", "1last 1"],
+    );
+}
+
+#[test]
+fn functions_that_call_each_other_borrow_and_take_in_constant_stack() {
+    assert_clean_output(
+        r#"
+import std.io;
+import std.string;
+
+fn down(n: Int, label: String, trail: String) -> Int {
+    if n == 0 { len(label) * 100 + len(trail) } else { up(n - 1, label, f"{trail}d") }
+}
+fn up(n: Int, label: String, trail: String) -> Int {
+    if n == 0 { len(label) * 100 + len(trail) } else { down(n - 1, label, f"{label}{n % 10}") }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let label = f"label {1}";
+    println_int(down(1000001, label, "start"));
+    println_str(label);
+    0
+}
+"#,
+        &["709", "label 1"],
+    );
+}
+
+#[test]
+fn a_part_moved_out_of_a_borrowed_parameter_stays_with_the_caller() {
+    assert_drop_order(
+        r#"
+struct Pair { first: Noisy, label: String }
+
+fn look(pair: Pair) -> Int effects { io } capabilities { io } {
+    let first = pair.first;
+    println_str(f"look {first.name}");
+    len(pair.label)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let pair = Pair { first: make("a"), label: "x" };
+    println_int(look(pair));
+    println_int(look(pair));
+    0
+}
+"#,
+        &["look a", "1", "look a", "1", "drop a"],
+    );
+}
+
+#[test]
+fn a_borrowed_argument_is_released_after_its_last_use() {
+    let source = r#"
+import std.env;
+import std.io;
+import std.string;
+
+fn size(text: String) -> Int { len(text) }
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let mode = match env.arg_at(1) { Some(v) => v, None => "" };
+    let large = string.repeat("x", 1000000);
+    let mut total = size(large);
+    if mode == "2" {
+        let other = string.repeat("y", 1000000);
+        total = total + size(other);
+    };
+    print_int(total);
+    0
+}
+"#;
+    let (one, _, one_peak) = memory_usage(source, "1");
+    let (two, _, two_peak) = memory_usage(source, "2");
+    assert_eq!((one.as_str(), two.as_str()), ("1000000", "2000000"));
+    assert!(
+        two_peak < one_peak + 1000,
+        "the first text is still there: {one_peak} and {two_peak} bytes"
+    );
+}
+
 #[test]
 fn long_loops_do_not_use_more_stack() {
     assert_clean_output(

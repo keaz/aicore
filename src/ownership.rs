@@ -557,6 +557,8 @@ struct Analysis<'a> {
 /// it calls, and functions that call each other form one group.
 struct CallOrder {
     group: BTreeMap<ir::SymbolId, usize>,
+    /// The functions that the calls in each body can reach.
+    callees: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>>,
 }
 
 impl CallOrder {
@@ -736,6 +738,7 @@ impl<'a> Analysis<'a> {
         }
         CallOrder {
             group: call_groups(&callees),
+            callees,
         }
     }
 

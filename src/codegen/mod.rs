@@ -2085,6 +2085,9 @@ struct EnumVariantType {
 struct DynTraitMethodInfo {
     name: String,
     params: Vec<LType>,
+    /// What a call does with `self`, which stays in the box, and with `params`:
+    /// it takes what any implementation takes.
+    modes: Vec<ParamMode>,
     ret: LType,
 }
 

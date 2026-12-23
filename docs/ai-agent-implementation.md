@@ -1034,7 +1034,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 - `gen_expr` returns a value that is valid until the innermost `DropScope` ends: borrowed from a place, or an owned temporary registered with `temp_value`.
 - Whoever keeps a value takes it with `own_value`, which hands over a temporary, takes a value out of the place it moves from, or adds a reference. Use `own_operand` when every operand of the expression is already evaluated: it can also take the last use of a variable that another operand reads. Never call `own_value` on a new owned value that was not registered: it would add a second reference, which nobody releases.
 - Code that runs conditionally or repeatedly is generated between `open_region` and `close_region`. Coerce the result to the slot's type before `close_region`.
-- A call result is owned by the caller. A function owns its parameters. Runtime functions and `extern "C"` functions borrow their arguments. `&mut self` is a pointer and is not counted.
+- A call result is owned by the caller. A function owns the parameters that it takes and borrows the others, see [Borrowed Parameters](#borrowed-parameters-mem-t9). Runtime functions and `extern "C"` functions borrow their arguments. `&mut self` is a pointer and is not counted.
 - `operand_hazard` marks an operand that is followed by one that can assign to a local: it needs a reference of its own.
 - In an `async fn`, temporaries live in frame slots that are zero unless they own a value, so dropping a suspended frame releases all of them. Clear the slot when the value is handed over.
 - A scope ends with its temporaries (newest first), then its locals in reverse lexical order. One release per value covers both layers.
@@ -1055,7 +1055,7 @@ User-facing rules: `docs/reference/memory.md`. The module documentation of `src/
 
 A handle of a runtime table is `(use << 32) | (index + 1)`, so a stale handle does not reach the object that took over its slot.
 
-**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
+**Checking runtime.** `aic run --check-leaks` compiles the runtime with `AIC_RT_CHECK_LEAKS=1`. It keeps a list of live blocks, holds freed blocks back for a while, and stops with `memory_error_detected` on a double release, a use after free or a write after free. `AIC_LEAK_TRACE=1` lists live blocks and `AIC_LEAK_STATS=1` prints allocations and peak use. `scripts/ci/leak-gate.py` (`make examples-leak-check`) runs every example this way; its `LEAK_ALLOWLIST` is empty and stays empty. The gate runs each program once more without the option and compares the output, which finds a plain read of a released block; `NOT_COMPARED` lists the programs whose output changes from run to run. At exit the runtime also names the resources that no owner closed (`open_handle_detected`), because an empty map holds no heap block; ids that went through `aic_rt_handle_detach` are left out.
 
 **Library artifacts.** `add_library_memory_fallback` (`src/codegen/mod.rs`) gives `obj` and `lib` modules weak definitions of the counting functions they call, like the panic fallback. A change of the header must change `LIBRARY_MEMORY_FALLBACKS` too.
 
@@ -1099,7 +1099,7 @@ Verification: `tests/ownership_tests.rs` (every move path with its diagnostic, f
 
 ## Ownership of Data (MEM-T7)
 
-User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md). The analysis changes no program: only `aic check --report-shares` runs it, through `FrontendOutput::share_report`. Without the flag it costs nothing, except that the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
+User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules come from [ADR 0002](adr/0002-ownership-memory-model.md). The report comes from `aic check --report-shares`, through `FrontendOutput::share_report`. Generated code uses the modes of the parameters, see [Borrowed Parameters](#borrowed-parameters-mem-t9). `aic check` without the flag does not run the analysis; the checker also records the types of plain expressions (`TypecheckOutput::plain_expr_types`).
 
 - **Type categories (`ownership::category_of_name`).** Plain, data or unique, by the name of a type that no declaration explains. This is the only list: the handle pass (`Analysis::holds`), the data analysis (`DataAnalysis::category`) and the code generator (`leaf_category` in `src/codegen/generator_memory.rs`) all use it. Types with a `drop` method are unique; `Analysis::has_drop` decides that before the names do.
 - **Data analysis (`src/ownership/data.rs`).** `analyze_data` turns a function into `Step`s in evaluation order (`Lowering`), then walks them backward with the places that are read later (`Liveness`). A value that something keeps is taken when no later step reads it; otherwise it is a share. A binding or closure starts as a borrow of the place it comes from. When that place changes or moves while the binding is in use, the binding goes into `Owners` and the function is turned into steps again.
@@ -1110,6 +1110,18 @@ User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules 
 - When you add an expression kind to the IR, add it to `Lowering::eval` in evaluation order, as in `src/last_use.rs`.
 
 Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` on in `tests/ownership_tests.rs` (one for each rule), `check_report_shares_*` in `tests/e7_cli_tests.rs`, and `examples/core/ownership_shares.aic`, whose report `make examples-check` compares with `examples/core/ownership_shares.report.txt`.
+
+## Borrowed Parameters (MEM-T9)
+
+A direct call passes a borrowed argument without a count, and the callee does not release it. The rule that keeps this safe: caller and callee read the same modes, `ir::Program::ownership.calls`, and a function without an entry takes everything.
+
+- **Modes (`src/ownership/calls.rs`).** `FrontendOutput::lowered_for` computes them for every program that goes to the code generator, with the solver of the data analysis. They differ from the modes of the report in these points: an `async fn`, a `drop` method and a function that C can call (`obj` and `lib` artifacts, except `std`) take everything; a `for` loop takes the vector it runs over; a guaranteed tail call takes what does not outlive the frame. Code that calls `lower_runtime_asserts` directly gets no modes, so everything takes.
+- **Callee.** `bind_borrowed_slot` puts the parameter into `MemCtx::borrowed_slots`. Nothing is released, moved or handed over through such a slot. Whoever keeps the value adds a reference (`own_value`), and a part that moves out of it is copied (`moved_parts`). So a mode that says `Use` for a value that the body keeps costs a count, not a crash.
+- **Caller.** All direct calls go through `call_operands`. `borrowed_argument` passes a temporary or a value from a place as it is. It adds a reference, released at the end of the statement, when the value can disappear during the call: another argument of the same call takes it, the receiver of a `&mut self` method overlaps it, or its place is unknown. The last use of a local moves the value into a temporary, which releases it after the statement.
+- **Calls with an unknown target.** A call through a function value hands every argument over; the adapter of a named function (`ensure_fn_value_adapter`) releases those the function borrows. A call of a `dyn` method uses the join of the modes of all implementations (`DynTraitMethodInfo::modes`), and the wrapper in the vtable releases what its own implementation only borrows. The box keeps its value during the call, so the wrapper retains `self` only for a method that takes it. A call through a trait bound is a direct call of the instance.
+- **Tail calls.** `try_emit_musttail_call` can release nothing after the call. It passes a borrowed argument only when it `outlives_frame`: a literal, or a part of a borrowed parameter.
+
+Verification: `borrowed_arguments_are_not_counted` in `src/codegen/tests.rs`; the tests from `every_kind_of_call_agrees_with_the_function_on_who_owns_an_argument` to `a_borrowed_argument_is_released_after_its_last_use` in `tests/memory_management_tests.rs`; `make examples-leak-check`. Example: `examples/core/borrowed_parameters.aic`.
 
 ## String Ergonomics (SYNTAX-T12, #463)
 

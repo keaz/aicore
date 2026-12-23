@@ -1,0 +1,70 @@
+module examples.core.borrowed_parameters;
+
+// Functions that only read their parameters borrow them.
+//
+// The caller keeps its value and the call does not count a reference, so a
+// long loop can pass strings, vectors and structs to small functions at no
+// cost. A function that keeps or returns a parameter takes it: the caller
+// hands the value over, or shares it when it still needs the value.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Sensor {
+    name: String,
+    readings: Vec[Int],
+}
+
+// These functions only read.
+fn is_long(text: String) -> Bool {
+    len(text) > 5
+}
+
+fn first(values: Vec[Int]) -> Int {
+    values[0]
+}
+
+fn weight(sensor: Sensor) -> Int {
+    len(sensor.name) + sensor.readings.len
+}
+
+// This function takes `names`: the result is the same vector, one longer.
+fn add_name(names: Vec[String], name: String) -> Vec[String] {
+    vec.push(names, name)
+}
+
+// This function takes `names` and only reads `other`.
+fn add_count(names: Vec[String], other: Vec[String]) -> Vec[String] {
+    vec.push(names, f"{other.len} names")
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let label = f"sensor {1}";
+    let sensor = Sensor {name: label, readings: [2, 3, 5]};
+
+    let mut total = 0;
+    for i in 0..1000000 {
+        if is_long(label) {
+            total += first(sensor.readings) + weight(sensor) + i % 2;
+        };
+    };
+
+    let mut names: Vec[String] = vec.new_vec();
+    for i in 0..3 {
+        names = add_name(names, f"name {i}");
+    };
+
+    // The call takes `names` and borrows it too, so the two share the vector
+    // until `vec.push` makes a copy.
+    let counted = add_count(names, names);
+
+    println_str(f"{names.len} {counted.len} {counted[3]}");
+    println_int(total);
+    if total == 13500000 && names.len == 3 && counted[3] == "3 names" {
+        print_int(42);
+    } else {
+        print_int(0);
+    };
+    0
+}

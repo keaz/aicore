@@ -7,6 +7,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/core_language_tour.aic` - broad syntax and type-system tour
 - `core/traits_and_dispatch_tour.aic` - traits, impls, and dispatch patterns
 - `core/constant_memory.aic` - a long-running loop over strings, vectors, structs and closures in constant memory
+- `core/borrowed_parameters.aic` - functions that only read their parameters, called in a long loop, next to functions that take them
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)

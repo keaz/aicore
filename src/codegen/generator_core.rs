@@ -6749,6 +6749,7 @@ impl<'a> Generator<'a> {
             method_index.insert(name.clone(), methods.len());
             methods.push(DynTraitMethodInfo {
                 name,
+                modes: vec![ParamMode::Use; param_tys.len() + 1],
                 params: param_tys,
                 ret,
             });
@@ -6785,7 +6786,18 @@ impl<'a> Generator<'a> {
             };
             let mut methods_for_impl = BTreeMap::new();
             for method in &impl_def.methods {
-                methods_for_impl.insert(method_base_name(&method.name).to_string(), method.symbol);
+                let name = method_base_name(&method.name);
+                methods_for_impl.insert(name.to_string(), method.symbol);
+                let Some(index) = method_index.get(name) else {
+                    continue;
+                };
+                let info: &mut DynTraitMethodInfo = &mut methods[*index];
+                let modes = self.modes_of_symbol(method.symbol);
+                for (index, mode) in info.modes.iter_mut().enumerate().skip(1) {
+                    if modes.get(index) != Some(&ParamMode::Use) {
+                        *mode = ParamMode::Take;
+                    }
+                }
             }
             impl_methods.insert(target_repr, methods_for_impl);
         }
@@ -6847,8 +6859,13 @@ impl<'a> Generator<'a> {
             self_val, concrete_llvm, concrete_llvm, self_ptr
         ));
 
-        // The method owns `self`; the box keeps its own reference.
-        let self_val = self.push_retain(concrete_ty, &self_val, &mut lines);
+        let modes = self.modes_of(impl_llvm_name).to_vec();
+        let self_val = if modes.first() == Some(&ParamMode::Use) {
+            self_val
+        } else {
+            // The method owns `self`; the box keeps its own reference.
+            self.push_retain(concrete_ty, &self_val, &mut lines)
+        };
 
         let mut call_args = vec![format!("{} {}", concrete_llvm, self_val)];
         call_args.extend(
@@ -6859,13 +6876,13 @@ impl<'a> Generator<'a> {
                 .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx + 1)),
         );
 
-        if method.ret == LType::Unit {
+        let result = if method.ret == LType::Unit {
             lines.push(format!(
                 "  call void @{}({})",
                 impl_llvm_name,
                 call_args.join(", ")
             ));
-            lines.push("  ret void".to_string());
+            "void".to_string()
         } else {
             let out = self.new_temp();
             lines.push(format!(
@@ -6875,8 +6892,17 @@ impl<'a> Generator<'a> {
                 impl_llvm_name,
                 call_args.join(", ")
             ));
-            lines.push(format!("  ret {} {}", ret_llvm, out));
+            format!("{ret_llvm} {out}")
+        };
+        for (idx, ty) in method.params.iter().enumerate() {
+            // Another implementation takes the argument, so the caller handed
+            // it over.
+            let index = idx + 1;
+            if method.modes[index] == ParamMode::Take && modes.get(index) == Some(&ParamMode::Use) {
+                self.push_param_release(ty, &format!("%arg{index}"), &mut lines);
+            }
         }
+        lines.push(format!("  ret {result}"));
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
     }
@@ -7002,7 +7028,8 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        let mut call_args = Vec::new();
+        let receiver_ty = receiver.ty.clone();
+        let mut operands = vec![(receiver, receiver_ty.clone())];
         for (arg, expected_ty) in args.iter().zip(method.params.iter()) {
             let value = self.gen_expr_with_expected(arg, Some(expected_ty), fctx)?;
             let value = self.coerce_value_to_expected(value, expected_ty, arg.span, fctx)?;
@@ -7019,23 +7046,20 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            call_args.push(self.own_value(value, fctx));
+            operands.push((value, expected_ty.clone()));
         }
+        let call_args = self.call_operands(operands, None, &method.modes, None, fctx);
 
         let obj_slot = self.new_temp();
         fctx.lines.push(format!(
             "  {} = alloca {}",
             obj_slot,
-            llvm_type(&receiver.ty)
+            llvm_type(&receiver_ty)
         ));
         fctx.lines.push(format!(
-            "  store {} {}, {}* {}",
-            llvm_type(&receiver.ty),
-            receiver
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&receiver.ty)),
-            llvm_type(&receiver.ty),
+            "  store {}, {}* {}",
+            call_args[0],
+            llvm_type(&receiver_ty),
             obj_slot
         ));
 
@@ -7043,8 +7067,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = getelementptr {}, {}* {}, i32 0, i32 0",
             data_ptr_ptr,
-            llvm_type(&receiver.ty),
-            llvm_type(&receiver.ty),
+            llvm_type(&receiver_ty),
+            llvm_type(&receiver_ty),
             obj_slot
         ));
         let data_ptr = self.new_temp();
@@ -7055,8 +7079,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = getelementptr {}, {}* {}, i32 0, i32 1",
             vtable_ptr_ptr,
-            llvm_type(&receiver.ty),
-            llvm_type(&receiver.ty),
+            llvm_type(&receiver_ty),
+            llvm_type(&receiver_ty),
             obj_slot
         ));
         let vtable_ptr = self.new_temp();
@@ -7087,12 +7111,7 @@ impl<'a> Generator<'a> {
         ));
 
         let mut rendered_args = vec![format!("i8* {}", data_ptr)];
-        rendered_args.extend(
-            call_args
-                .iter()
-                .zip(method.params.iter())
-                .map(|(arg, ty)| slot_operand(arg, ty)),
-        );
+        rendered_args.extend(call_args.into_iter().skip(1));
 
         if method.ret == LType::Unit {
             fctx.lines.push(format!(
@@ -8108,9 +8127,9 @@ impl<'a> Generator<'a> {
         lines.push("entry:".to_string());
         lines.push("  ; adapter ignores closure env for plain functions".to_string());
         lines.push("  %env.ignore = ptrtoint i8* %env to i64".to_string());
-        if sig.ret == LType::Unit {
+        let result = if sig.ret == LType::Unit {
             lines.push(format!("  call void @{}({})", target, call_args));
-            lines.push("  ret void".to_string());
+            "void".to_string()
         } else {
             let tmp = self.new_temp();
             lines.push(format!(
@@ -8120,8 +8139,16 @@ impl<'a> Generator<'a> {
                 target,
                 call_args
             ));
-            lines.push(format!("  ret {} {}", llvm_type(&sig.ret), tmp));
+            format!("{} {}", llvm_type(&sig.ret), tmp)
+        };
+        // A call of a function value hands all arguments over.
+        let modes = self.modes_of(target).to_vec();
+        for (index, ty) in sig.params.iter().enumerate() {
+            if modes.get(index) == Some(&ParamMode::Use) {
+                self.push_param_release(ty, &format!("%arg{index}"), &mut lines);
+            }
         }
+        lines.push(format!("  ret {result}"));
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
         self.fn_value_adapters.insert(key, adapter.clone());

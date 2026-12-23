@@ -16,6 +16,12 @@
 //! - A `for` loop over a `Vec` takes the `Vec`: it moves the elements out when
 //!   nobody else owns them.
 //!
+//! Only functions that the program can call are analyzed.
+//!
+//! A call through a function value hands all arguments over, and a call of a
+//! `dyn` method those that any implementation takes. The code generator adds a
+//! wrapper where the function itself only borrows some of them.
+//!
 //! The code generator is right with any modes, as long as the caller and the
 //! function agree. A mode that is wrong costs a reference count, not a crash.
 
@@ -35,36 +41,40 @@ pub fn call_modes(
     exported: &BTreeSet<ir::SymbolId>,
 ) -> CallModes {
     let analysis = Analysis::new(program, checked, "", None, None);
-    let mut owning = exported.clone();
-    owning.extend(functions_without_wrapper(&analysis));
-    DataAnalysis::new(&analysis, program, checked, Some(owning)).call_modes()
+    DataAnalysis::new(&analysis, program, checked, Some(exported)).call_modes()
 }
 
-/// The functions that something calls without knowing them: function values and
-/// the methods of traits. Such a call hands all arguments over.
-fn functions_without_wrapper(analysis: &Analysis) -> BTreeSet<ir::SymbolId> {
-    let mut found: BTreeSet<_> = analysis.trait_methods.values().flatten().copied().collect();
-    let plain: BTreeSet<_> = analysis
-        .checked
-        .plain_expr_types
-        .iter()
-        .map(|(node, _)| *node)
-        .collect();
-    for info in analysis.functions.values() {
-        let mut callees = BTreeSet::new();
-        visit_block(&info.func.body, &mut |expr| match &expr.kind {
-            ir::ExprKind::Call { callee, .. } => {
-                callees.insert(callee.node);
+/// The functions that the program can call, as far as names tell. A function
+/// that is missing here owns its parameters, which is right for every caller.
+pub(super) fn reached_functions(
+    analysis: &Analysis,
+    order: &CallOrder,
+    exported: &BTreeSet<ir::SymbolId>,
+) -> BTreeSet<ir::SymbolId> {
+    let mut pending: Vec<_> = exported.iter().copied().collect();
+    pending.extend(analysis.function_named("main"));
+    pending.extend(analysis.trait_methods.values().flatten());
+    pending.extend(
+        analysis
+            .functions
+            .iter()
+            .filter_map(|(symbol, info)| info.drops.then_some(*symbol)),
+    );
+    let mut reached = BTreeSet::new();
+    while let Some(symbol) = pending.pop() {
+        let Some(info) = analysis.functions.get(&symbol) else {
+            continue;
+        };
+        if !reached.insert(symbol) {
+            continue;
+        }
+        pending.extend(order.callees.get(&symbol).into_iter().flatten());
+        visit_block(&info.func.body, &mut |expr| {
+            // A function that is used as a value has no call.
+            if let ir::ExprKind::Var(name) = &expr.kind {
+                pending.extend(analysis.function_named(name));
             }
-            ir::ExprKind::Var(name) if !callees.contains(&expr.node) => {
-                let ty = analysis.checked.expr_types.get(&expr.node);
-                let is_function = ty.map_or(!plain.contains(&expr.node), |ty| ty.starts_with("Fn"));
-                if is_function {
-                    found.extend(analysis.function_named(name));
-                }
-            }
-            _ => {}
         });
     }
-    found
+    reached
 }

@@ -161,7 +161,10 @@ pub(super) struct DataAnalysis<'a> {
     params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
     /// Set when the modes are for generated code, see `calls.rs`: the functions
     /// that own all their parameters.
-    owning: Option<BTreeSet<ir::SymbolId>>,
+    owning: Option<&'a BTreeSet<ir::SymbolId>>,
+    /// Set with `owning`: the functions that the program can call. The others
+    /// are not analyzed and own their parameters.
+    reached: Option<BTreeSet<ir::SymbolId>>,
     /// The functions whose modes were read, see `solve`.
     params_read: RefCell<BTreeSet<ir::SymbolId>>,
     known_categories: RefCell<HashMap<BTreeSet<String>, HashMap<String, ValueCategory>>>,
@@ -181,10 +184,12 @@ impl<'a> DataAnalysis<'a> {
         analysis: &'a Analysis<'a>,
         program: &'a ir::Program,
         checked: &TypecheckOutput,
-        owning: Option<BTreeSet<ir::SymbolId>>,
+        owning: Option<&'a BTreeSet<ir::SymbolId>>,
     ) -> Self {
+        let order = analysis.call_order();
         DataAnalysis {
-            order: analysis.call_order(),
+            reached: owning.map(|owning| calls::reached_functions(analysis, &order, owning)),
+            order,
             plain_types: checked.plain_expr_types.iter().copied().collect(),
             analysis,
             handles: &program.ownership.functions,
@@ -221,8 +226,9 @@ impl<'a> DataAnalysis<'a> {
                     *mode = ParamMode::Take;
                 }
             }
-            if let Some(owning) = &self.owning {
-                if func.is_async || info.drops || owning.contains(symbol) {
+            let is_reached = self.reached.as_ref().is_none_or(|it| it.contains(symbol));
+            if let Some(owning) = self.owning {
+                if func.is_async || info.drops || owning.contains(symbol) || !is_reached {
                     params.fill(ParamMode::Take);
                 }
                 let summary = self.handles.get(symbol);
@@ -233,7 +239,7 @@ impl<'a> DataAnalysis<'a> {
                 }
             }
             self.params.insert(*symbol, params);
-            if !func.is_intrinsic && !func.is_extern {
+            if is_reached && !func.is_intrinsic && !func.is_extern {
                 pending.insert((self.order.group_of(*symbol), *symbol));
             }
         }
