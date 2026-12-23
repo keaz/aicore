@@ -9074,9 +9074,6 @@ static int64_t aic_rt_fs_push_string_item(
         return 5;
     }
     char* text_copy = aic_rt_fs_copy_slice(text, (int64_t)text_len);
-    if (text_copy == NULL && text_len > 0) {
-        return 5;
-    }
     (*items)[*len].ptr = text_copy;
     (*items)[*len].len = (int64_t)text_len;
     (*items)[*len].cap = (int64_t)text_len;

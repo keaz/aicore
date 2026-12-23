@@ -80,7 +80,7 @@ void aic_rt_string_substring(
     int64_t clamped_start = start < 0 ? 0 : start;
     int64_t clamped_end = end < 0 ? 0 : end;
     if (clamped_end <= clamped_start) {
-        aic_rt_string_write_empty_or_panic("substring", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
 
@@ -114,17 +114,12 @@ void aic_rt_string_substring(
         end_byte = clamped_end <= scalar_index ? cursor : n;
     }
     if (end_byte <= start_byte) {
-        aic_rt_string_write_empty_or_panic("substring", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
 
     size_t part_len = end_byte - start_byte;
-    char* out = aic_rt_string_copy_or_panic(
-        "substring",
-        "substring-copy-allocation",
-        s_ptr + start_byte,
-        part_len
-    );
+    char* out = aic_rt_copy_bytes(s_ptr + start_byte, part_len);
     aic_rt_write_string_out(out_ptr, out_len, out);
 }
 
@@ -156,16 +151,11 @@ void aic_rt_string_byte_substring(
         clamped_end = s_len;
     }
     if (clamped_end <= clamped_start) {
-        aic_rt_string_write_empty_or_panic("byte_substring", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     size_t part_len = (size_t)(clamped_end - clamped_start);
-    char* out = aic_rt_string_copy_or_panic(
-        "byte_substring",
-        "substring-copy-allocation",
-        s_ptr + clamped_start,
-        part_len
-    );
+    char* out = aic_rt_copy_bytes(s_ptr + clamped_start, part_len);
     aic_rt_write_string_out(out_ptr, out_len, out);
 }
 
@@ -199,12 +189,7 @@ int64_t aic_rt_string_char_at(
             return 0;
         }
         if (scalar_index == index) {
-            char* out = aic_rt_string_copy_or_panic(
-                "char_at",
-                "char-copy-allocation",
-                s_ptr + cursor,
-                width
-            );
+            char* out = aic_rt_copy_bytes(s_ptr + cursor, width);
             aic_rt_write_string_out(out_ptr, out_len, out);
             return 1;
         }
@@ -246,10 +231,6 @@ void aic_rt_string_concat(
     size_t left = aic_rt_string_slice_valid(lhs_ptr, lhs_len) ? (size_t)lhs_len : 0;
     size_t right = aic_rt_string_slice_valid(rhs_ptr, rhs_len) ? (size_t)rhs_len : 0;
     char* joined = (char*)malloc(left + right + 1);
-    if (joined == NULL) {
-        aic_rt_string_runtime_panic("concat", "ALLOC_FAILURE", "output-allocation");
-        return;
-    }
     if (left > 0) {
         memcpy(joined, lhs_ptr, left);
     }
@@ -288,13 +269,7 @@ void aic_rt_string_i128_to_string(__int128 value, int64_t is_unsigned, char** ou
     if (negative) {
         buffer[--pos] = '-';
     }
-    aic_rt_string_write_out_or_panic(
-        "display",
-        "output-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(buffer + pos, sizeof(buffer) - 1 - pos)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer + pos, sizeof(buffer) - 1 - pos));
 }
 
 void aic_rt_string_from_char(int32_t code, char** out_ptr, int64_t* out_len) {
@@ -316,13 +291,7 @@ void aic_rt_string_from_char(int32_t code, char** out_ptr, int64_t* out_len) {
         buffer[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
         buffer[n++] = (char)(0x80 | (c & 0x3F));
     }
-    aic_rt_string_write_out_or_panic(
-        "display",
-        "output-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(buffer, n)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, n));
 }
 
 int64_t aic_rt_bytes_byte_at(const char* data_ptr, int64_t data_len, int64_t data_cap, int64_t index) {
@@ -354,7 +323,7 @@ void aic_rt_bytes_from_byte_values(
 
     size_t count = (size_t)values_len;
     if (count == 0) {
-        aic_rt_string_write_empty_or_panic("bytes_from_ints", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     if (count > SIZE_MAX - 1 || count > (size_t)INT64_MAX) {
@@ -364,10 +333,6 @@ void aic_rt_bytes_from_byte_values(
 
     const int64_t* values = (const int64_t*)values_ptr;
     char* out = (char*)malloc(count + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("bytes_from_ints", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
 
     for (size_t i = 0; i < count; ++i) {
         int64_t value = values[i];
@@ -409,7 +374,7 @@ void aic_rt_bytes_from_u8_values(
     }
 
     if (values_len == 0) {
-        aic_rt_string_write_empty_or_panic("bytes_from_u8", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
 
@@ -420,10 +385,6 @@ void aic_rt_bytes_from_u8_values(
     }
 
     char* out = (char*)malloc(count + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("bytes_from_u8", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
 
     memcpy(out, values_ptr, count);
     out[count] = '\0';
@@ -481,20 +442,11 @@ void aic_rt_string_split(
     }
 
     AicString* items = (AicString*)calloc(part_count, sizeof(AicString));
-    if (items == NULL) {
-        aic_rt_string_runtime_panic("split", "ALLOC_FAILURE", "segment-vector-allocation");
-        return;
-    }
 
     size_t out_index = 0;
     size_t cursor = 0;
     if (delim_len == 0) {
         char* only = aic_rt_copy_bytes(s_ptr, text_len);
-        if (only == NULL) {
-            aic_rt_string_free_parts(items, out_index);
-            aic_rt_string_runtime_panic("split", "ALLOC_FAILURE", "single-segment-allocation");
-            return;
-        }
         items[0].ptr = only;
         items[0].len = (int64_t)text_len;
         items[0].cap = (int64_t)text_len;
@@ -505,11 +457,6 @@ void aic_rt_string_split(
             size_t end = pos < 0 ? text_len : (size_t)pos;
             size_t seg_len = end >= cursor ? (end - cursor) : 0;
             char* seg = aic_rt_copy_bytes(s_ptr + cursor, seg_len);
-            if (seg == NULL) {
-                aic_rt_string_free_parts(items, out_index);
-                aic_rt_string_runtime_panic("split", "ALLOC_FAILURE", "segment-allocation");
-                return;
-            }
             items[out_index].ptr = seg;
             items[out_index].len = (int64_t)seg_len;
             items[out_index].cap = (int64_t)seg_len;
@@ -558,17 +505,8 @@ int64_t aic_rt_string_split_first(
     size_t right_start = (size_t)pos + delim_len;
     size_t right_len = right_start <= text_len ? text_len - right_start : 0;
     AicString* items = (AicString*)calloc(2, sizeof(AicString));
-    if (items == NULL) {
-        return 0;
-    }
     char* left = aic_rt_copy_bytes(s_ptr, left_len);
     char* right = aic_rt_copy_bytes(s_ptr + right_start, right_len);
-    if (left == NULL || right == NULL) {
-        free(left);
-        free(right);
-        free(items);
-        return 0;
-    }
     items[0].ptr = left;
     items[0].len = (int64_t)left_len;
     items[0].cap = (int64_t)left_len;
@@ -600,13 +538,7 @@ void aic_rt_string_trim(
     size_t start = 0;
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &end);
-    aic_rt_string_write_out_or_panic(
-        "trim",
-        "trim-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(s_ptr + start, end - start)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, end - start));
 }
 
 void aic_rt_string_trim_start(
@@ -630,13 +562,7 @@ void aic_rt_string_trim_start(
     size_t start = 0;
     size_t ignored_end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &ignored_end);
-    aic_rt_string_write_out_or_panic(
-        "trim_start",
-        "trim-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(s_ptr + start, (size_t)s_len - start)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, (size_t)s_len - start));
 }
 
 void aic_rt_string_trim_end(
@@ -660,13 +586,7 @@ void aic_rt_string_trim_end(
     size_t ignored_start = 0;
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &ignored_start, &end);
-    aic_rt_string_write_out_or_panic(
-        "trim_end",
-        "trim-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(s_ptr, end)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, end));
 }
 
 void aic_rt_string_to_upper(
@@ -690,10 +610,6 @@ void aic_rt_string_to_upper(
     size_t n = (size_t)s_len;
     if (!aic_rt_string_utf8_is_valid(s_ptr, n)) {
         char* out = (char*)malloc(n + 1);
-        if (out == NULL) {
-            aic_rt_string_runtime_panic("to_upper", "ALLOC_FAILURE", "ascii-fallback-allocation");
-            return;
-        }
         for (size_t i = 0; i < n; ++i) {
             char ch = s_ptr[i];
             if (ch >= 'a' && ch <= 'z') {
@@ -712,10 +628,6 @@ void aic_rt_string_to_upper(
     }
     size_t max_out = n * 4 + 1;
     char* out = (char*)malloc(max_out);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("to_upper", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
     size_t cursor = 0;
     size_t out_cursor = 0;
     while (cursor < n) {
@@ -763,10 +675,6 @@ void aic_rt_string_to_lower(
     size_t n = (size_t)s_len;
     if (!aic_rt_string_utf8_is_valid(s_ptr, n)) {
         char* out = (char*)malloc(n + 1);
-        if (out == NULL) {
-            aic_rt_string_runtime_panic("to_lower", "ALLOC_FAILURE", "ascii-fallback-allocation");
-            return;
-        }
         for (size_t i = 0; i < n; ++i) {
             char ch = s_ptr[i];
             if (ch >= 'A' && ch <= 'Z') {
@@ -785,10 +693,6 @@ void aic_rt_string_to_lower(
     }
     size_t max_out = n * 4 + 1;
     char* out = (char*)malloc(max_out);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("to_lower", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
     size_t cursor = 0;
     size_t out_cursor = 0;
     while (cursor < n) {
@@ -844,13 +748,7 @@ void aic_rt_string_replace(
         return;
     }
     if (from_len == 0) {
-        aic_rt_string_write_out_or_panic(
-            "replace",
-            "copy-source-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes(s_ptr, (size_t)s_len)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, (size_t)s_len));
         return;
     }
 
@@ -868,13 +766,7 @@ void aic_rt_string_replace(
         cursor = (size_t)pos + from_n;
     }
     if (matches == 0) {
-        aic_rt_string_write_out_or_panic(
-            "replace",
-            "copy-source-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes(s_ptr, text_len)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, text_len));
         return;
     }
 
@@ -898,10 +790,6 @@ void aic_rt_string_replace(
     }
 
     char* out = (char*)malloc(out_bytes + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("replace", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
     size_t in_pos = 0;
     size_t out_pos = 0;
     while (in_pos <= text_len) {
@@ -954,7 +842,7 @@ void aic_rt_string_repeat(
         return;
     }
     if (count == 0 || s_len <= 0) {
-        aic_rt_string_write_empty_or_panic("repeat", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     size_t n = (size_t)s_len;
@@ -969,10 +857,6 @@ void aic_rt_string_repeat(
         return;
     }
     char* out = (char*)malloc(out_bytes + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("repeat", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
     size_t pos = 0;
     for (size_t i = 0; i < reps; ++i) {
         memcpy(out + pos, s_ptr, n);
@@ -985,15 +869,6 @@ void aic_rt_string_repeat(
 static int64_t aic_rt_string_parse_int_error(const char* message, char** out_err_ptr, int64_t* out_err_len) {
     size_t message_len = strlen(message);
     char* out = aic_rt_copy_bytes(message, message_len);
-    if (out == NULL) {
-        if (out_err_ptr != NULL) {
-            *out_err_ptr = NULL;
-        }
-        if (out_err_len != NULL) {
-            *out_err_len = 0;
-        }
-        return 1;
-    }
     if (out_err_ptr != NULL) {
         *out_err_ptr = out;
     } else {
@@ -1081,15 +956,6 @@ int64_t aic_rt_string_parse_int(
 static int64_t aic_rt_string_parse_float_error(const char* message, char** out_err_ptr, int64_t* out_err_len) {
     size_t message_len = strlen(message);
     char* out = aic_rt_copy_bytes(message, message_len);
-    if (out == NULL) {
-        if (out_err_ptr != NULL) {
-            *out_err_ptr = NULL;
-        }
-        if (out_err_len != NULL) {
-            *out_err_len = 0;
-        }
-        return 1;
-    }
     if (out_err_ptr != NULL) {
         *out_err_ptr = out;
     } else {
@@ -1130,9 +996,6 @@ int64_t aic_rt_string_parse_float(
     }
 
     char* text = aic_rt_copy_bytes(s_ptr + start, end - start);
-    if (text == NULL) {
-        return aic_rt_string_parse_float_error("invalid float: allocation failed", out_err_ptr, out_err_len);
-    }
     errno = 0;
     char* tail = NULL;
     double parsed = strtod(text, &tail);
@@ -1168,13 +1031,7 @@ void aic_rt_string_int_to_string(int64_t value, char** out_ptr, int64_t* out_len
         aic_rt_string_runtime_panic("int_to_string", "INTERNAL", "snprintf-failed");
         return;
     }
-    aic_rt_string_write_out_or_panic(
-        "int_to_string",
-        "output-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(buffer, (size_t)written)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, (size_t)written));
 }
 
 void aic_rt_string_float_to_string(double value, char** out_ptr, int64_t* out_len) {
@@ -1185,32 +1042,14 @@ void aic_rt_string_float_to_string(double value, char** out_ptr, int64_t* out_le
         *out_len = 0;
     }
     if (isnan(value)) {
-        aic_rt_string_write_out_or_panic(
-            "float_to_string",
-            "output-copy-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes("NaN", 3)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("NaN", 3));
         return;
     }
     if (isinf(value)) {
         if (value < 0.0) {
-            aic_rt_string_write_out_or_panic(
-                "float_to_string",
-                "output-copy-allocation",
-                out_ptr,
-                out_len,
-                aic_rt_copy_bytes("-inf", 4)
-            );
+            aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("-inf", 4));
         } else {
-            aic_rt_string_write_out_or_panic(
-                "float_to_string",
-                "output-copy-allocation",
-                out_ptr,
-                out_len,
-                aic_rt_copy_bytes("inf", 3)
-            );
+            aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("inf", 3));
         }
         return;
     }
@@ -1232,32 +1071,14 @@ void aic_rt_string_float_to_string(double value, char** out_ptr, int64_t* out_le
         buffer[written++] = '0';
         buffer[written] = '\0';
     }
-    aic_rt_string_write_out_or_panic(
-        "float_to_string",
-        "output-copy-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes(buffer, (size_t)written)
-    );
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, (size_t)written));
 }
 
 void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_len) {
     if (value != 0) {
-        aic_rt_string_write_out_or_panic(
-            "bool_to_string",
-            "output-copy-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes("true", 4)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("true", 4));
     } else {
-        aic_rt_string_write_out_or_panic(
-            "bool_to_string",
-            "output-copy-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes("false", 5)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("false", 5));
     }
 }
 
@@ -1313,10 +1134,6 @@ void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
             cap = cap > INT64_MAX / 2 ? needed : cap * 2;
         }
         char* data = (char*)malloc((size_t)cap);
-        if (data == NULL) {
-            aic_rt_string_runtime_panic("debug", "ALLOC_FAILURE", "output-allocation");
-            return;
-        }
         if (text->len > 0) {
             memcpy(data, text->data, (size_t)text->len);
         }
@@ -1495,9 +1312,6 @@ void aic_rt_char_chars(
     }
 
     int32_t* codepoints = (int32_t*)calloc(count, sizeof(int32_t));
-    if (codepoints == NULL) {
-        return;
-    }
 
     cursor = 0;
     size_t index = 0;
@@ -1543,7 +1357,7 @@ void aic_rt_char_from_chars(
 
     size_t count = (size_t)chars_len;
     if (count == 0) {
-        aic_rt_string_write_empty_or_panic("char_from_chars", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     if (count > (SIZE_MAX - 1) / 4) {
@@ -1552,10 +1366,6 @@ void aic_rt_char_from_chars(
     }
 
     char* out = (char*)malloc(count * 4 + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("char_from_chars", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
 
     const int32_t* codepoints = (const int32_t*)chars_ptr;
     size_t out_pos = 0;
@@ -1618,7 +1428,7 @@ void aic_rt_string_join(
         return;
     }
     if (parts_len == 0) {
-        aic_rt_string_write_empty_or_panic("join", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     if (parts_ptr == NULL) {
@@ -1657,10 +1467,6 @@ void aic_rt_string_join(
     }
 
     char* out = (char*)malloc(total + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("join", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
     size_t pos = 0;
     for (size_t i = 0; i < count; ++i) {
         size_t part_len = (size_t)parts[i].len;
@@ -1771,10 +1577,6 @@ void aic_rt_string_format(
     }
 
     char* out = (char*)malloc(total + 1);
-    if (out == NULL) {
-        aic_rt_string_runtime_panic("format", "ALLOC_FAILURE", "output-buffer-allocation");
-        return;
-    }
 
     size_t out_pos = 0;
     in_pos = 0;
@@ -1862,11 +1664,6 @@ void aic_rt_path_join(
 #endif
     size_t out_n = left_n + (need_sep ? 1 : 0) + right_n;
     char* out = (char*)malloc(out_n + 1);
-    if (out == NULL) {
-        free(left);
-        free(right);
-        return;
-    }
     size_t pos = 0;
     memcpy(out + pos, left, left_n);
     pos += left_n;
@@ -2104,10 +1901,6 @@ static char* aic_rt_proc_read_text_file(const char* path, int64_t* out_len) {
         return NULL;
     }
     char* buffer = (char*)malloc((size_t)size + 1);
-    if (buffer == NULL) {
-        fclose(f);
-        return NULL;
-    }
     size_t read_n = fread(buffer, 1, (size_t)size, f);
     fclose(f);
     buffer[read_n] = '\0';
@@ -2129,9 +1922,6 @@ static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_pa
     }
     size_t n = strlen(tmp);
     char* out = (char*)malloc(n + 1);
-    if (out == NULL) {
-        return 4;
-    }
     memcpy(out, tmp, n + 1);
     FILE* f = fopen(out, "wb");
     if (f != NULL) {
@@ -2141,16 +1931,9 @@ static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_pa
     return 0;
 #else
     char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
-    if (tmp == NULL) {
-        return 4;
-    }
     const char* eff = (prefix != NULL && prefix[0] != '\0') ? prefix : "aic_proc_";
     size_t needed = strlen(tmp) + 1 + strlen(eff) + 6 + 1;
     char* tmpl = (char*)malloc(needed);
-    if (tmpl == NULL) {
-        aic_rt_sys_free(tmp);
-        return 4;
-    }
     snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, eff);
     aic_rt_sys_free(tmp);
     int fd = mkstemp(tmpl);
@@ -2282,10 +2065,6 @@ static int64_t aic_rt_proc_build_windows_env_block(
         total += (size_t)items[i].len + 1;
     }
     char* block = (char*)malloc(total);
-    if (block == NULL) {
-        FreeEnvironmentStringsA(current);
-        return 4;
-    }
     size_t pos = 0;
     for (const char* entry = current; *entry != '\0'; entry += strlen(entry) + 1) {
         if (!aic_rt_proc_env_name_overridden(entry, items, count_n)) {
@@ -2326,9 +2105,6 @@ static int64_t aic_rt_proc_run_windows_command(
 
     size_t command_len = strlen(command_line);
     char* mutable_command = (char*)malloc(command_len + 1);
-    if (mutable_command == NULL) {
-        return 4;
-    }
     memcpy(mutable_command, command_line, command_len + 1);
 
     STARTUPINFOA startup;
@@ -2462,15 +2238,6 @@ static int64_t aic_rt_proc_run_shell_with_options(
     size_t body_n = strlen(command) + strlen(stdin_path) +
                     strlen(stdout_path) + strlen(stderr_path) + 64;
     char* body = (char*)malloc(body_n);
-    if (body == NULL) {
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return 4;
-    }
 
     size_t pos = 0;
     int written_n = snprintf(
@@ -2496,16 +2263,6 @@ static int64_t aic_rt_proc_run_shell_with_options(
 
     size_t command_n = 11 + pos + 1;
     char* command_line = (char*)malloc(command_n);
-    if (command_line == NULL) {
-        free(body);
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return 4;
-    }
     memcpy(command_line, "cmd.exe /C ", 11);
     memcpy(command_line + 11, body, pos);
     command_line[11 + pos] = '\0';
@@ -2606,9 +2363,6 @@ static char** aic_rt_proc_build_env(const AicString* items, int64_t count) {
         text += (size_t)items[i].len + 1;
     }
     char** block = (char**)aic_rt_sys_malloc((present + count_n + 1) * sizeof(char*) + text);
-    if (block == NULL) {
-        return NULL;
-    }
     char* cursor = (char*)(block + present + count_n + 1);
     size_t len = 0;
     for (size_t i = 0; i < present; ++i) {
@@ -2825,9 +2579,7 @@ static int64_t aic_rt_proc_run_shell_with_options(
     if (env_count > 0) {
         child_env = aic_rt_proc_build_env(env_items, env_count);
     }
-    if (env_count > 0 && child_env == NULL) {
-        start_errno = ENOMEM;
-    } else if (pipe(setup_pipe) != 0) {
+    if (pipe(setup_pipe) != 0) {
         start_errno = errno;
     } else {
         for (int i = 0; i < 2; ++i) {
@@ -3038,13 +2790,6 @@ static int64_t aic_rt_proc_run_shell(
 
     size_t wrapped_n = strlen(command) + strlen(stdout_path) + strlen(stderr_path) + 40;
     char* wrapped = (char*)malloc(wrapped_n);
-    if (wrapped == NULL) {
-        remove(stdout_path);
-        remove(stderr_path);
-        free(stdout_path);
-        free(stderr_path);
-        return 4;
-    }
     snprintf(
         wrapped,
         wrapped_n,
@@ -3267,11 +3012,6 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
 #ifdef _WIN32
     size_t wrapped_n = strlen(command) + 12;
     char* wrapped = (char*)malloc(wrapped_n);
-    if (wrapped == NULL) {
-        free(command);
-        aic_rt_slot_put(&aic_rt_procs, slot);
-        return 4;
-    }
     snprintf(wrapped, wrapped_n, "cmd.exe /C %s", command);
 
     STARTUPINFOA startup;
@@ -3511,11 +3251,6 @@ int64_t aic_rt_proc_pipe(
     }
     size_t command_n = strlen(left) + strlen(right) + 8;
     char* command = (char*)malloc(command_n);
-    if (command == NULL) {
-        free(left);
-        free(right);
-        return 4;
-    }
     snprintf(command, command_n, "%s | %s", left, right);
     free(left);
     free(right);
@@ -3674,9 +3409,6 @@ int64_t aic_rt_proc_pipe_chain(
         }
     }
     char* command = (char*)malloc(total + 1);
-    if (command == NULL) {
-        return 4;
-    }
     size_t pos = 0;
     for (size_t i = 0; i < count; ++i) {
         size_t stage_len = (size_t)stages[i].len;
@@ -4256,21 +3988,11 @@ static void* aic_rt_conc_value_ptr(AicConcValue* value) {
     return value->box != NULL ? value->box : value->bytes;
 }
 
-/* Runs no code of the program, so a slot lock may be held. Returns 0, with
- * nothing in `out`, when memory runs out. */
-static int aic_rt_conc_value_alloc(AicConcValue* out, int64_t size, const AicRtBoxOps* ops) {
-    out->ops = NULL;
-    out->box = NULL;
-    out->size = 0;
-    if (size > AIC_RT_CONC_VALUE_BYTES) {
-        out->box = aic_rt_box_alloc(size, ops);
-        if (out->box == NULL) {
-            return 0;
-        }
-    }
+/* Runs no code of the program, so a slot lock may be held. */
+static void aic_rt_conc_value_alloc(AicConcValue* out, int64_t size, const AicRtBoxOps* ops) {
     out->ops = ops;
+    out->box = size > AIC_RT_CONC_VALUE_BYTES ? aic_rt_box_alloc(size, ops) : NULL;
     out->size = size;
-    return 1;
 }
 
 /* This can run a `drop` method: no lock may be held. */
@@ -4285,27 +4007,20 @@ static void aic_rt_conc_value_release(AicConcValue* value) {
     value->size = 0;
 }
 
-/* Takes over the value at `src`, and hands its blocks over. The value is
- * released when there is no memory for it. */
-static int aic_rt_conc_value_take(
+/* Takes over the value at `src`, and hands its blocks over. */
+static void aic_rt_conc_value_take(
     AicConcValue* out,
     void* src,
     int64_t size,
     const AicRtBoxOps* ops,
     int64_t mode
 ) {
-    if (!aic_rt_conc_value_alloc(out, size, ops)) {
-        if (ops != NULL && ops->release != NULL) {
-            ops->release(src);
-        }
-        return 0;
-    }
+    aic_rt_conc_value_alloc(out, size, ops);
     if (size > 0) {
         void* value = aic_rt_conc_value_ptr(out);
         memcpy(value, src, (size_t)size);
         aic_rt_contents_hand_over(value, ops, mode);
     }
-    return 1;
 }
 
 /* Writes a second owner of the value to `out`. Its blocks are shared, so this
@@ -4364,9 +4079,7 @@ int64_t aic_rt_conc_payload_store_value(
         return 4;
     }
     AicConcValue stored;
-    if (!aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SEND)) {
-        return 7;
-    }
+    aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SEND);
     return aic_rt_conc_payload_put(&stored, out_payload_id);
 }
 
@@ -4382,17 +4095,15 @@ static int64_t aic_rt_conc_payload_share_internal(int64_t payload_id, int64_t* o
         return 1;
     }
     AicConcValue copy;
-    int has_memory = aic_rt_conc_value_alloc(&copy, src->value.size, src->value.ops);
-    if (has_memory) {
-        aic_rt_contents_hand_over(
-            aic_rt_conc_value_ptr(&src->value),
-            src->value.ops,
-            AIC_RT_SHARE
-        );
-        aic_rt_conc_value_share(&src->value, aic_rt_conc_value_ptr(&copy));
-    }
+    aic_rt_conc_value_alloc(&copy, src->value.size, src->value.ops);
+    aic_rt_contents_hand_over(
+        aic_rt_conc_value_ptr(&src->value),
+        src->value.ops,
+        AIC_RT_SHARE
+    );
+    aic_rt_conc_value_share(&src->value, aic_rt_conc_value_ptr(&copy));
     aic_rt_slot_unlock(src);
-    return has_memory ? aic_rt_conc_payload_put(&copy, out_payload_id) : 7;
+    return aic_rt_conc_payload_put(&copy, out_payload_id);
 }
 
 static void aic_rt_conc_task_set_name(
@@ -4810,9 +4521,6 @@ static int64_t aic_rt_conc_deliver_result(
     }
     if (mode != 1) {
         int64_t* boxed = (int64_t*)aic_rt_box_alloc((int64_t)sizeof(int64_t), NULL);
-        if (boxed == NULL) {
-            return 7;
-        }
         *boxed = result;
         box = boxed;
     }
@@ -5229,9 +4937,6 @@ int64_t aic_rt_conc_select_first(
     }
     const int64_t* task_handles = (const int64_t*)(const void*)tasks_ptr;
     int64_t* pending = (int64_t*)malloc(count * sizeof(int64_t));
-    if (pending == NULL) {
-        return 7;
-    }
     for (size_t i = 0; i < count; ++i) {
         /* A second name of a task has a bit that is not in the id. */
         pending[i] = task_handles[i] & ~AIC_RT_HANDLE_ALIAS;

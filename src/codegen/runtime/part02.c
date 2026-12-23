@@ -1098,9 +1098,6 @@ int64_t aic_rt_env_arg_at(int64_t index, char** out_ptr, int64_t* out_len) {
     const char* value = aic_rt_argv[index] == NULL ? "" : aic_rt_argv[index];
     size_t len = strlen(value);
     char* owned = aic_rt_env_copy_bytes(value, len);
-    if (owned == NULL) {
-        return 0;
-    }
     aic_rt_env_write_string_out(out_ptr, out_len, owned);
     return 1;
 }
@@ -1600,38 +1597,8 @@ static void aic_rt_write_string_out(char** out_ptr, int64_t* out_len, char* owne
     }
 }
 
-static char* aic_rt_string_copy_or_panic(
-    const char* api,
-    const char* detail,
-    const char* src,
-    size_t len
-) {
-    (void)api;
-    (void)detail;
-    return aic_rt_copy_bytes(src, len);
-}
-
-static void aic_rt_string_write_out_or_panic(
-    const char* api,
-    const char* detail,
-    char** out_ptr,
-    int64_t* out_len,
-    char* owned
-) {
-    if (owned == NULL) {
-        aic_rt_string_runtime_panic(api, "ALLOC_FAILURE", detail);
-    }
-    aic_rt_write_string_out(out_ptr, out_len, owned);
-}
-
-static void aic_rt_string_write_empty_or_panic(const char* api, char** out_ptr, int64_t* out_len) {
-    aic_rt_string_write_out_or_panic(
-        api,
-        "empty-allocation",
-        out_ptr,
-        out_len,
-        aic_rt_copy_bytes("", 0)
-    );
+static void aic_rt_write_empty_string_out(char** out_ptr, int64_t* out_len) {
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("", 0));
 }
 
 static int aic_rt_string_is_space(char ch) {
@@ -4067,17 +4034,11 @@ void aic_rt_string_bytes_to_string_lossy(
 
     size_t n = (size_t)data_len;
     if (n == 0) {
-        aic_rt_string_write_empty_or_panic("bytes_to_string_lossy", out_ptr, out_len);
+        aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
     if (aic_rt_string_utf8_is_valid(data_ptr, n)) {
-        aic_rt_string_write_out_or_panic(
-            "bytes_to_string_lossy",
-            "utf8-copy-allocation",
-            out_ptr,
-            out_len,
-            aic_rt_copy_bytes(data_ptr, n)
-        );
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(data_ptr, n));
         return;
     }
     if (n > (SIZE_MAX - 1) / 3) {

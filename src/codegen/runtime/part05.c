@@ -422,9 +422,6 @@ static int64_t aic_rt_json_decode_string_token(
         return AIC_RT_JSON_ERR_INVALID_STRING;
     }
     char* out = (char*)malloc(len + 1);
-    if (out == NULL) {
-        return AIC_RT_JSON_ERR_INTERNAL;
-    }
     size_t out_pos = 0;
     *pos += 1;
     while (*pos < len) {
@@ -532,7 +529,7 @@ static int64_t aic_rt_json_decode_string_token(
     return AIC_RT_JSON_ERR_INVALID_STRING;
 }
 
-static int64_t aic_rt_json_escape_string(
+static void aic_rt_json_escape_string(
     const char* src,
     size_t len,
     char** out_ptr,
@@ -567,9 +564,6 @@ static int64_t aic_rt_json_escape_string(
         }
     }
     char* out = (char*)malloc(needed + 1);
-    if (out == NULL) {
-        return 7;
-    }
     size_t pos = 0;
     out[pos++] = '"';
     for (size_t i = 0; i < len; ++i) {
@@ -628,7 +622,6 @@ static int64_t aic_rt_json_escape_string(
     if (out_len != NULL) {
         *out_len = (int64_t)pos;
     }
-    return 0;
 }
 
 static void aic_rt_json_free_entries(AicJsonObjectEntry* entries, size_t count) {
@@ -644,7 +637,7 @@ static void aic_rt_json_free_entries(AicJsonObjectEntry* entries, size_t count) 
     free(entries);
 }
 
-static int64_t aic_rt_json_upsert_entry(
+static void aic_rt_json_upsert_entry(
     AicJsonObjectEntry** entries_ptr,
     size_t* count_ptr,
     size_t* cap_ptr,
@@ -667,16 +660,13 @@ static int64_t aic_rt_json_upsert_entry(
             entries[i].value_len = value_len;
             entries[i].value_kind = value_kind;
             entries[i].value_owned = value_owned;
-            return 0;
+            return;
         }
     }
     if (count == *cap_ptr) {
         size_t next_cap = (*cap_ptr == 0) ? 4 : (*cap_ptr * 2);
         AicJsonObjectEntry* resized =
             (AicJsonObjectEntry*)realloc(entries, next_cap * sizeof(AicJsonObjectEntry));
-        if (resized == NULL) {
-            return 7;
-        }
         entries = resized;
         *entries_ptr = entries;
         *cap_ptr = next_cap;
@@ -687,7 +677,6 @@ static int64_t aic_rt_json_upsert_entry(
     entries[count].value_kind = value_kind;
     entries[count].value_owned = value_owned;
     *count_ptr = count + 1;
-    return 0;
 }
 
 static int64_t aic_rt_json_collect_object_entries(
@@ -759,7 +748,7 @@ static int64_t aic_rt_json_collect_object_entries(
         }
         size_t value_end = pos;
 
-        int64_t upsert = aic_rt_json_upsert_entry(
+        aic_rt_json_upsert_entry(
             &entries,
             &count,
             &cap,
@@ -769,11 +758,6 @@ static int64_t aic_rt_json_collect_object_entries(
             value_kind,
             0
         );
-        if (upsert != 0) {
-            free(key);
-            aic_rt_json_free_entries(entries, count);
-            return upsert;
-        }
 
         aic_rt_json_skip_ws(text, len, &pos);
         if (pos >= len) {
@@ -861,9 +845,6 @@ int64_t aic_rt_json_parse(
         return parse_rc;
     }
     char* out = aic_rt_copy_bytes(text_ptr, (size_t)text_len);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -900,9 +881,6 @@ int64_t aic_rt_json_stringify(
         return parse_rc;
     }
     char* out = aic_rt_copy_bytes(raw_ptr, (size_t)raw_len);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -927,9 +905,6 @@ int64_t aic_rt_json_encode_int(int64_t value, char** out_ptr, int64_t* out_len) 
         return 7;
     }
     char* out = aic_rt_copy_bytes(buf, (size_t)written);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -969,9 +944,6 @@ int64_t aic_rt_json_encode_float(double value, char** out_ptr, int64_t* out_len)
         buf[written] = '\0';
     }
     char* out = aic_rt_copy_bytes(buf, (size_t)written);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -986,9 +958,6 @@ int64_t aic_rt_json_encode_float(double value, char** out_ptr, int64_t* out_len)
 int64_t aic_rt_json_encode_bool(int64_t value, char** out_ptr, int64_t* out_len) {
     if (value != 0) {
         char* out_true = aic_rt_copy_bytes("true", 4);
-        if (out_true == NULL) {
-            return 7;
-        }
         if (out_ptr != NULL) {
             *out_ptr = out_true;
         } else {
@@ -1000,9 +969,6 @@ int64_t aic_rt_json_encode_bool(int64_t value, char** out_ptr, int64_t* out_len)
         return 0;
     }
     char* out_false = aic_rt_copy_bytes("false", 5);
-    if (out_false == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out_false;
     } else {
@@ -1031,20 +997,12 @@ int64_t aic_rt_json_encode_string(
         }
         return 6;
     }
-    return aic_rt_json_escape_string(value_ptr, (size_t)value_len, out_ptr, out_len);
+    aic_rt_json_escape_string(value_ptr, (size_t)value_len, out_ptr, out_len);
+    return 0;
 }
 
 int64_t aic_rt_json_encode_null(char** out_ptr, int64_t* out_len) {
     char* out = aic_rt_copy_bytes("null", 4);
-    if (out == NULL) {
-        if (out_ptr != NULL) {
-            *out_ptr = NULL;
-        }
-        if (out_len != NULL) {
-            *out_len = 0;
-        }
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -1089,9 +1047,6 @@ int64_t aic_rt_json_decode_int(
         }
     }
     char* number = aic_rt_copy_bytes(raw_ptr + start, end - start);
-    if (number == NULL) {
-        return 7;
-    }
     errno = 0;
     char* tail = NULL;
     long long parsed = strtoll(number, &tail, 10);
@@ -1137,9 +1092,6 @@ int64_t aic_rt_json_decode_float(
         return 4;
     }
     char* number = aic_rt_copy_bytes(raw_ptr + start, end - start);
-    if (number == NULL) {
-        return 7;
-    }
     errno = 0;
     char* tail = NULL;
     double parsed = strtod(number, &tail);
@@ -1252,15 +1204,6 @@ int64_t aic_rt_json_decode_string(
 
 int64_t aic_rt_json_object_empty(char** out_ptr, int64_t* out_len) {
     char* out = aic_rt_copy_bytes("{}", 2);
-    if (out == NULL) {
-        if (out_ptr != NULL) {
-            *out_ptr = NULL;
-        }
-        if (out_len != NULL) {
-            *out_len = 0;
-        }
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -1321,12 +1264,6 @@ int64_t aic_rt_json_object_set(
     char* object_copy = aic_rt_copy_bytes(object_ptr, (size_t)object_len);
     char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)key_len);
     char* value_copy = aic_rt_copy_bytes(value_ptr, (size_t)value_len);
-    if (object_copy == NULL || key_copy == NULL || value_copy == NULL) {
-        free(object_copy);
-        free(key_copy);
-        free(value_copy);
-        return 7;
-    }
 
     AicJsonObjectEntry* entries = NULL;
     size_t count = 0;
@@ -1341,7 +1278,7 @@ int64_t aic_rt_json_object_set(
     }
 
     size_t cap = count;
-    int64_t upsert_rc = aic_rt_json_upsert_entry(
+    aic_rt_json_upsert_entry(
         &entries,
         &count,
         &cap,
@@ -1351,13 +1288,6 @@ int64_t aic_rt_json_object_set(
         value_kind,
         1
     );
-    if (upsert_rc != 0) {
-        free(object_copy);
-        free(key_copy);
-        free(value_copy);
-        aic_rt_json_free_entries(entries, count);
-        return upsert_rc;
-    }
 
     qsort(entries, count, sizeof(AicJsonObjectEntry), aic_rt_json_entry_cmp);
 
@@ -1366,33 +1296,16 @@ int64_t aic_rt_json_object_set(
     if (count > 0) {
         key_json = (char**)calloc(count, sizeof(char*));
         key_json_len = (int64_t*)calloc(count, sizeof(int64_t));
-        if (key_json == NULL || key_json_len == NULL) {
-            free(object_copy);
-            free(key_json);
-            free(key_json_len);
-            aic_rt_json_free_entries(entries, count);
-            return 7;
-        }
     }
 
     size_t total_len = 2;
     for (size_t i = 0; i < count; ++i) {
-        int64_t escape_rc = aic_rt_json_escape_string(
+        aic_rt_json_escape_string(
             entries[i].key,
             strlen(entries[i].key),
             &key_json[i],
             &key_json_len[i]
         );
-        if (escape_rc != 0) {
-            free(object_copy);
-            for (size_t j = 0; j <= i; ++j) {
-                free(key_json[j]);
-            }
-            free(key_json);
-            free(key_json_len);
-            aic_rt_json_free_entries(entries, count);
-            return escape_rc;
-        }
         if (count > 0) {
             total_len += (size_t)key_json_len[i] + 1 + entries[i].value_len;
             if (i + 1 < count) {
@@ -1402,16 +1315,6 @@ int64_t aic_rt_json_object_set(
     }
 
     char* out = (char*)malloc(total_len + 1);
-    if (out == NULL) {
-        free(object_copy);
-        for (size_t i = 0; i < count; ++i) {
-            free(key_json[i]);
-        }
-        free(key_json);
-        free(key_json_len);
-        aic_rt_json_free_entries(entries, count);
-        return 7;
-    }
 
     size_t pos = 0;
     out[pos++] = '{';
@@ -1494,11 +1397,6 @@ int64_t aic_rt_json_object_get(
 
     char* object_copy = aic_rt_copy_bytes(object_ptr, (size_t)object_len);
     char* key_copy = aic_rt_copy_bytes(key_ptr, (size_t)key_len);
-    if (object_copy == NULL || key_copy == NULL) {
-        free(object_copy);
-        free(key_copy);
-        return 7;
-    }
 
     AicJsonObjectEntry* entries = NULL;
     size_t count = 0;
@@ -1514,12 +1412,6 @@ int64_t aic_rt_json_object_get(
     for (size_t i = 0; i < count; ++i) {
         if (strcmp(entries[i].key, key_copy) == 0) {
             char* out = aic_rt_copy_bytes(entries[i].value_ptr, entries[i].value_len);
-            if (out == NULL) {
-                free(object_copy);
-                free(key_copy);
-                aic_rt_json_free_entries(entries, count);
-                return 7;
-            }
             if (out_ptr != NULL) {
                 *out_ptr = out;
             } else {
@@ -1879,9 +1771,6 @@ int64_t aic_rt_regex_find(
     char* out = aic_rt_copy_bytes(text + start, end - start);
     free(text);
     regfree(&compiled);
-    if (out == NULL) {
-        return 6;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -1954,11 +1843,6 @@ int64_t aic_rt_regex_captures(
         return 5;
     }
     regmatch_t* matches = (regmatch_t*)calloc(raw_match_count, sizeof(regmatch_t));
-    if (matches == NULL) {
-        free(text);
-        regfree(&compiled);
-        return 6;
-    }
 
     int rc = regexec(&compiled, text, raw_match_count, matches, 0);
 #ifdef REG_NOMATCH
@@ -1985,12 +1869,6 @@ int64_t aic_rt_regex_captures(
     size_t full_start = (size_t)matches[0].rm_so;
     size_t full_end = (size_t)matches[0].rm_eo;
     char* full = aic_rt_copy_bytes(text + full_start, full_end - full_start);
-    if (full == NULL) {
-        free(matches);
-        free(text);
-        regfree(&compiled);
-        return 6;
-    }
 
     size_t group_count = raw_match_count - 1;
     if (group_count > (size_t)INT64_MAX) {
@@ -2003,13 +1881,6 @@ int64_t aic_rt_regex_captures(
     AicString* groups = NULL;
     if (group_count > 0) {
         groups = (AicString*)calloc(group_count, sizeof(AicString));
-        if (groups == NULL) {
-            free(full);
-            free(matches);
-            free(text);
-            regfree(&compiled);
-            return 6;
-        }
     }
 
     for (size_t i = 0; i < group_count; ++i) {
@@ -2021,14 +1892,6 @@ int64_t aic_rt_regex_captures(
             part_end = (size_t)group.rm_eo;
         }
         char* part = aic_rt_copy_bytes(text + part_start, part_end - part_start);
-        if (part == NULL) {
-            aic_rt_string_free_parts(groups, i);
-            free(full);
-            free(matches);
-            free(text);
-            regfree(&compiled);
-            return 6;
-        }
         groups[i].ptr = part;
         groups[i].len = (int64_t)(part_end - part_start);
         groups[i].cap = (int64_t)(part_end - part_start);
@@ -2119,9 +1982,6 @@ int64_t aic_rt_regex_replace(
             free(text);
             free(replacement);
             regfree(&compiled);
-            if (out_copy == NULL) {
-                return 6;
-            }
             if (out_ptr != NULL) {
                 *out_ptr = out_copy;
             } else {
@@ -2177,12 +2037,6 @@ int64_t aic_rt_regex_replace(
     }
 
     char* out = (char*)malloc(out_bytes + 1);
-    if (out == NULL) {
-        free(text);
-        free(replacement);
-        regfree(&compiled);
-        return 6;
-    }
     if (prefix > 0) {
         memcpy(out, text, prefix);
     }
@@ -2299,16 +2153,13 @@ static int aic_rt_url_host_needs_brackets(const char* host, size_t host_len) {
     return 0;
 }
 
-static int64_t aic_rt_url_copy_out(
+static void aic_rt_url_copy_out(
     const char* ptr,
     size_t len,
     char** out_ptr,
     int64_t* out_len
 ) {
     char* out = aic_rt_copy_bytes(ptr, len);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -2317,7 +2168,6 @@ static int64_t aic_rt_url_copy_out(
     if (out_len != NULL) {
         *out_len = (int64_t)len;
     }
-    return 0;
 }
 
 int64_t aic_rt_url_parse(
@@ -2517,83 +2367,28 @@ int64_t aic_rt_url_parse(
         return 1;
     }
 
-    int64_t rc = aic_rt_url_copy_out(text_ptr, scheme_end, out_scheme_ptr, out_scheme_len);
-    if (rc != 0) {
-        return rc;
-    }
-    rc = aic_rt_url_copy_out(text_ptr + host_start, host_end - host_start, out_host_ptr, out_host_len);
-    if (rc != 0) {
-        free(out_scheme_ptr != NULL ? *out_scheme_ptr : NULL);
-        if (out_scheme_ptr != NULL) {
-            *out_scheme_ptr = NULL;
-        }
-        return rc;
-    }
+    aic_rt_url_copy_out(text_ptr, scheme_end, out_scheme_ptr, out_scheme_len);
+    aic_rt_url_copy_out(text_ptr + host_start, host_end - host_start, out_host_ptr, out_host_len);
     if (out_port != NULL) {
         *out_port = parsed_port;
     }
     if (path_default) {
-        rc = aic_rt_url_copy_out("/", 1, out_path_ptr, out_path_len);
+        aic_rt_url_copy_out("/", 1, out_path_ptr, out_path_len);
     } else {
-        rc = aic_rt_url_copy_out(text_ptr + path_start, path_end - path_start, out_path_ptr, out_path_len);
+        aic_rt_url_copy_out(text_ptr + path_start, path_end - path_start, out_path_ptr, out_path_len);
     }
-    if (rc != 0) {
-        free(out_scheme_ptr != NULL ? *out_scheme_ptr : NULL);
-        free(out_host_ptr != NULL ? *out_host_ptr : NULL);
-        if (out_scheme_ptr != NULL) {
-            *out_scheme_ptr = NULL;
-        }
-        if (out_host_ptr != NULL) {
-            *out_host_ptr = NULL;
-        }
-        return rc;
-    }
-    rc = aic_rt_url_copy_out(
+    aic_rt_url_copy_out(
         query_len_value > 0 ? text_ptr + query_start : "",
         query_len_value,
         out_query_ptr,
         out_query_len
     );
-    if (rc != 0) {
-        free(out_scheme_ptr != NULL ? *out_scheme_ptr : NULL);
-        free(out_host_ptr != NULL ? *out_host_ptr : NULL);
-        free(out_path_ptr != NULL ? *out_path_ptr : NULL);
-        if (out_scheme_ptr != NULL) {
-            *out_scheme_ptr = NULL;
-        }
-        if (out_host_ptr != NULL) {
-            *out_host_ptr = NULL;
-        }
-        if (out_path_ptr != NULL) {
-            *out_path_ptr = NULL;
-        }
-        return rc;
-    }
-    rc = aic_rt_url_copy_out(
+    aic_rt_url_copy_out(
         fragment_len_value > 0 ? text_ptr + fragment_start : "",
         fragment_len_value,
         out_fragment_ptr,
         out_fragment_len
     );
-    if (rc != 0) {
-        free(out_scheme_ptr != NULL ? *out_scheme_ptr : NULL);
-        free(out_host_ptr != NULL ? *out_host_ptr : NULL);
-        free(out_path_ptr != NULL ? *out_path_ptr : NULL);
-        free(out_query_ptr != NULL ? *out_query_ptr : NULL);
-        if (out_scheme_ptr != NULL) {
-            *out_scheme_ptr = NULL;
-        }
-        if (out_host_ptr != NULL) {
-            *out_host_ptr = NULL;
-        }
-        if (out_path_ptr != NULL) {
-            *out_path_ptr = NULL;
-        }
-        if (out_query_ptr != NULL) {
-            *out_query_ptr = NULL;
-        }
-        return rc;
-    }
     return 0;
 }
 
@@ -2667,11 +2462,6 @@ int64_t aic_rt_url_normalize(
 
     char* scheme = aic_rt_copy_bytes(scheme_ptr, (size_t)scheme_len);
     char* host = aic_rt_copy_bytes(host_ptr, (size_t)host_len);
-    if (scheme == NULL || host == NULL) {
-        free(scheme);
-        free(host);
-        return 7;
-    }
     for (size_t i = 0; i < (size_t)scheme_len; ++i) {
         scheme[i] = aic_rt_ascii_lower(scheme[i]);
     }
@@ -2717,11 +2507,6 @@ int64_t aic_rt_url_normalize(
     }
 
     char* out = (char*)malloc(total + 1U);
-    if (out == NULL) {
-        free(scheme);
-        free(host);
-        return 7;
-    }
     size_t pos = 0;
     memcpy(out + pos, scheme, (size_t)scheme_len);
     pos += (size_t)scheme_len;
@@ -2828,9 +2613,6 @@ int64_t aic_rt_url_net_addr(
     }
     size_t total = (size_t)host_len + 1U + (size_t)written + (needs_brackets ? 2U : 0U);
     char* out = (char*)malloc(total + 1U);
-    if (out == NULL) {
-        return 7;
-    }
     size_t pos = 0;
     if (needs_brackets) {
         out[pos++] = '[';
@@ -2884,9 +2666,6 @@ static int aic_rt_http_is_token_char(char ch) {
 static int64_t aic_rt_http_copy_const(const char* text, char** out_ptr, int64_t* out_len) {
     size_t len = strlen(text);
     char* out = aic_rt_copy_bytes(text, len);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -3128,9 +2907,6 @@ int64_t aic_rt_http_validate_target(const char* target_ptr, int64_t target_len, 
     }
     if (rc == 6) {
         return 6;
-    }
-    if (rc == 7) {
-        return 7;
     }
     return 5;
 }
@@ -3706,9 +3482,6 @@ static int64_t aic_rt_http_server_headers_to_map(
         }
 
         char* lower_name = aic_rt_copy_bytes(raw_name_ptr, raw_name_len);
-        if (lower_name == NULL) {
-            return 9;
-        }
         for (size_t i = 0; i < raw_name_len; ++i) {
             lower_name[i] = aic_rt_ascii_lower(lower_name[i]);
         }
@@ -3848,9 +3621,6 @@ static int64_t aic_rt_http_server_read_request_parts(
 
     size_t max_payload = (size_t)max_bytes;
     char* payload = (char*)malloc(max_payload + 1);
-    if (payload == NULL) {
-        return 9;
-    }
     size_t payload_n = 0;
     payload[0] = '\0';
 
@@ -4120,10 +3890,6 @@ static int64_t aic_rt_http_server_read_request_parts(
     }
 
     char* method_owned = aic_rt_copy_bytes(method_ptr, method_len);
-    if (method_owned == NULL) {
-        free(payload);
-        return 9;
-    }
 
     char* path_owned = NULL;
     const char* query_src = NULL;
@@ -4140,11 +3906,6 @@ static int64_t aic_rt_http_server_read_request_parts(
             path_owned = aic_rt_copy_bytes("/", 1);
         } else {
             path_owned = aic_rt_copy_bytes(target_ptr, path_len);
-        }
-        if (path_owned == NULL) {
-            free(method_owned);
-            free(payload);
-            return 9;
         }
         if (qmark < target_len) {
             query_src = target_ptr + qmark + 1;
@@ -4180,17 +3941,11 @@ static int64_t aic_rt_http_server_read_request_parts(
             free(query_owned);
             free(method_owned);
             free(payload);
-            return parse_rc == 7 ? 9 : 4;
+            return 4;
         }
-        if (path_owned == NULL || path_len_long <= 0) {
+        if (path_len_long <= 0) {
             free(path_owned);
             path_owned = aic_rt_copy_bytes("/", 1);
-            if (path_owned == NULL) {
-                free(query_owned);
-                free(method_owned);
-                free(payload);
-                return 9;
-            }
         }
         query_src = query_owned;
         query_len = query_len_long > 0 ? (size_t)query_len_long : 0;
@@ -4241,12 +3996,6 @@ static int64_t aic_rt_http_server_read_request_parts(
             return 7;
         }
         body_owned = (char*)malloc(decoded_len + 1);
-        if (body_owned == NULL) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 9;
-        }
         int copy_rc = aic_rt_http_server_chunked_parse(
             payload + body_start,
             available_body,
@@ -4289,12 +4038,6 @@ static int64_t aic_rt_http_server_read_request_parts(
             return 7;
         }
         body_owned = aic_rt_copy_bytes(payload + body_start, body_len);
-        if (body_owned == NULL) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 9;
-        }
     }
     free(payload);
 
@@ -4402,16 +4145,11 @@ int64_t aic_rt_http_server_write_response(
     char* reason = NULL;
     int64_t reason_len = 0;
     int64_t reason_rc = aic_rt_http_status_reason(status, &reason, &reason_len);
-    if (reason_rc != 0 || reason == NULL) {
-        free(reason);
+    if (reason_rc != 0) {
         return 1;
     }
 
     uint32_t* order = aic_rt_map_sorted_order(headers_slot);
-    if (headers_slot->len > 0 && order == NULL) {
-        free(reason);
-        return 9;
-    }
 
     size_t headers_bytes = 0;
     for (size_t i = 0; i < headers_slot->len; ++i) {
@@ -4469,11 +4207,6 @@ int64_t aic_rt_http_server_write_response(
     }
 
     char* wire = (char*)malloc(total + 1);
-    if (wire == NULL) {
-        free(order);
-        free(reason);
-        return 9;
-    }
 
     size_t pos = 0;
     memcpy(wire + pos, "HTTP/1.1 ", 9);
@@ -4599,9 +4332,6 @@ static int64_t aic_rt_http_server_async_read_request_parts(
 
     size_t max_payload = (size_t)max_bytes;
     char* payload = (char*)malloc(max_payload + 1);
-    if (payload == NULL) {
-        return 9;
-    }
     size_t payload_n = 0;
     payload[0] = '\0';
 
@@ -4872,10 +4602,6 @@ static int64_t aic_rt_http_server_async_read_request_parts(
     }
 
     char* method_owned = aic_rt_copy_bytes(method_ptr, method_len);
-    if (method_owned == NULL) {
-        free(payload);
-        return 9;
-    }
 
     char* path_owned = NULL;
     const char* query_src = NULL;
@@ -4892,11 +4618,6 @@ static int64_t aic_rt_http_server_async_read_request_parts(
             path_owned = aic_rt_copy_bytes("/", 1);
         } else {
             path_owned = aic_rt_copy_bytes(target_ptr, path_len);
-        }
-        if (path_owned == NULL) {
-            free(method_owned);
-            free(payload);
-            return 9;
         }
         if (qmark < target_len) {
             query_src = target_ptr + qmark + 1;
@@ -4932,17 +4653,11 @@ static int64_t aic_rt_http_server_async_read_request_parts(
             free(query_owned);
             free(method_owned);
             free(payload);
-            return parse_rc == 7 ? 9 : 4;
+            return 4;
         }
-        if (path_owned == NULL || path_len_long <= 0) {
+        if (path_len_long <= 0) {
             free(path_owned);
             path_owned = aic_rt_copy_bytes("/", 1);
-            if (path_owned == NULL) {
-                free(query_owned);
-                free(method_owned);
-                free(payload);
-                return 9;
-            }
         }
         query_src = query_owned;
         query_len = query_len_long > 0 ? (size_t)query_len_long : 0;
@@ -4993,12 +4708,6 @@ static int64_t aic_rt_http_server_async_read_request_parts(
             return 7;
         }
         body_owned = (char*)malloc(decoded_len + 1);
-        if (body_owned == NULL) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 9;
-        }
         int copy_rc = aic_rt_http_server_chunked_parse(
             payload + body_start,
             available_body,
@@ -5041,12 +4750,6 @@ static int64_t aic_rt_http_server_async_read_request_parts(
             return 7;
         }
         body_owned = aic_rt_copy_bytes(payload + body_start, body_len);
-        if (body_owned == NULL) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 9;
-        }
     }
     free(payload);
 
@@ -5154,16 +4857,11 @@ int64_t aic_rt_http_server_async_write_response(
     char* reason = NULL;
     int64_t reason_len = 0;
     int64_t reason_rc = aic_rt_http_status_reason(status, &reason, &reason_len);
-    if (reason_rc != 0 || reason == NULL) {
-        free(reason);
+    if (reason_rc != 0) {
         return 1;
     }
 
     uint32_t* order = aic_rt_map_sorted_order(headers_slot);
-    if (headers_slot->len > 0 && order == NULL) {
-        free(reason);
-        return 9;
-    }
 
     size_t headers_bytes = 0;
     for (size_t i = 0; i < headers_slot->len; ++i) {
@@ -5221,11 +4919,6 @@ int64_t aic_rt_http_server_async_write_response(
     }
 
     char* wire = (char*)malloc(total + 1);
-    if (wire == NULL) {
-        free(order);
-        free(reason);
-        return 9;
-    }
 
     size_t pos = 0;
     memcpy(wire + pos, "HTTP/1.1 ", 9);
@@ -5899,17 +5592,10 @@ static int64_t aic_rt_router_add_locked(
     }
 
     char* method_owned = aic_rt_copy_bytes(method_ptr, (size_t)method_len);
-    if (method_owned == NULL) {
-        return 4;
-    }
     for (int64_t i = 0; i < method_len; ++i) {
         method_owned[i] = aic_rt_router_ascii_upper(method_owned[i]);
     }
     char* pattern_owned = aic_rt_copy_bytes(pattern_ptr, (size_t)pattern_len);
-    if (pattern_owned == NULL) {
-        free(method_owned);
-        return 4;
-    }
 
     if (slot->len == slot->cap) {
         slot->cap = slot->cap == 0 ? 8 : slot->cap * 2;

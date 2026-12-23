@@ -112,7 +112,7 @@ static int64_t aic_rt_conc_string_value(const char* ptr, int64_t len, AicString*
     out->ptr = aic_rt_string_clone(ptr, len);
     out->len = len;
     out->cap = len;
-    return out->ptr == NULL ? 7 : 0;
+    return 0;
 }
 
 int64_t aic_rt_conc_payload_store(
@@ -213,9 +213,7 @@ int64_t aic_rt_conc_arc_new_value(
     }
     aic_rt_conc_limits_ensure();
     AicConcValue stored;
-    if (!aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SHARE)) {
-        return 7;
-    }
+    aic_rt_conc_value_take(&stored, value, size, ops, AIC_RT_SHARE);
     AicConcArcSlot* slot =
         (AicConcArcSlot*)aic_rt_slot_take(&aic_rt_conc_arcs, aic_rt_conc_arc_limit);
     if (slot == NULL) {
@@ -566,9 +564,6 @@ static int64_t aic_rt_conc_tl_init(int64_t handle) {
         return 1;
     }
     void* block = (void*)(intptr_t)slot->init_fn(slot->init_env);
-    if (slot->value_size > 0 && block == NULL) {
-        return 7;
-    }
     return aic_rt_conc_tl_put(handle, block);
 }
 
@@ -1158,14 +1153,7 @@ static int64_t aic_rt_net_split_host_port(const char* addr, char** out_host, cha
     }
 
     char* host = aic_rt_copy_bytes(host_ptr, host_len);
-    if (host == NULL) {
-        return 7;
-    }
     char* port = aic_rt_copy_bytes(port_ptr, strlen(port_ptr));
-    if (port == NULL) {
-        free(host);
-        return 7;
-    }
     *out_host = host;
     *out_port = port;
     return 0;
@@ -1234,9 +1222,6 @@ static char* aic_rt_net_format_sockaddr(const struct sockaddr* addr, socklen_t a
     int need_brackets = strchr(host, ':') != NULL;
     size_t out_n = host_n + serv_n + (need_brackets ? 3 : 1);
     char* out = (char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return NULL;
-    }
     if (need_brackets) {
         snprintf(out, out_n + 1, "[%s]:%s", host, serv);
     } else {
@@ -1866,10 +1851,6 @@ static int aic_rt_net_async_progress_locked(
 
     size_t cap = (size_t)op->arg1;
     char* buffer = (char*)malloc(cap + 1);
-    if (buffer == NULL) {
-        *out_err = 7;
-        return 1;
-    }
     int recv_flags = 0;
 #ifdef MSG_DONTWAIT
     recv_flags |= MSG_DONTWAIT;
@@ -2263,9 +2244,6 @@ int64_t aic_rt_net_async_send_submit(
         return 6;
     }
     char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    if (payload_len > 0 && payload == NULL) {
-        return 7;
-    }
     return aic_rt_net_async_submit(
         AIC_RT_NET_ASYNC_OP_SEND,
         handle,
@@ -2973,9 +2951,6 @@ int64_t aic_rt_net_tcp_recv(
         if (buffer == NULL) {
             buffer = (char*)malloc(cap + 1);
         }
-        if (buffer == NULL) {
-            return 7;
-        }
         n = recv(slot->fd, buffer, cap, AIC_RT_NET_RECV_FLAGS);
         int err = n < 0 ? aic_rt_net_last_socket_error() : 0;
         if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
@@ -3632,9 +3607,6 @@ int64_t aic_rt_net_udp_recv_from(
         if (payload == NULL) {
             payload = (char*)malloc(cap + 1);
         }
-        if (payload == NULL) {
-            return 7;
-        }
         from_len = (socklen_t)sizeof(from);
         got = recvfrom(
             slot->fd,
@@ -3805,9 +3777,6 @@ int64_t aic_rt_net_dns_lookup(
     char* first = aic_rt_copy_bytes(items[0].ptr, (size_t)items[0].len);
     int64_t first_len = items[0].len;
     aic_rt_fs_free_string_items(items, count);
-    if (first == NULL && first_len > 0) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = first;
     } else {
@@ -3901,10 +3870,6 @@ int64_t aic_rt_net_dns_reverse(
         return aic_rt_net_map_gai_error(name_rc);
     }
     char* out = aic_rt_copy_bytes(name, strlen(name));
-    if (out == NULL) {
-        freeaddrinfo(infos);
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -4369,9 +4334,6 @@ static int64_t aic_rt_tls_recv_some(
 #else
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = (char*)malloc((size_t)max_bytes + 1);
-    if (buffer == NULL) {
-        return 7;
-    }
     for (;;) {
         /* Reads before it waits: another reader can have moved the data from the
          * socket into the SSL object. */
@@ -4523,9 +4485,6 @@ int64_t aic_rt_tls_async_send_submit(
         return 5;
     }
     char* payload = aic_rt_copy_bytes(payload_ptr, (size_t)payload_len);
-    if (payload_len > 0 && payload == NULL) {
-        return 7;
-    }
     return aic_rt_tls_async_submit(
         AIC_RT_TLS_ASYNC_OP_SEND,
         tls_handle,
@@ -5503,9 +5462,6 @@ static int64_t aic_rt_tls_push_string_item_slice(
             return 7;
         }
         AicString* grown = (AicString*)realloc(*items, next_cap * sizeof(AicString));
-        if (grown == NULL) {
-            return 7;
-        }
         for (size_t i = *cap; i < next_cap; ++i) {
             grown[i].ptr = NULL;
             grown[i].len = 0;
@@ -5517,9 +5473,6 @@ static int64_t aic_rt_tls_push_string_item_slice(
 
     const char* source = text == NULL ? "" : text;
     char* copy = aic_rt_fs_copy_slice(source, (int64_t)text_len);
-    if (copy == NULL) {
-        return 7;
-    }
     (*items)[*len].ptr = copy;
     (*items)[*len].len = (int64_t)text_len;
     (*items)[*len].cap = (int64_t)text_len;
@@ -5549,9 +5502,6 @@ static int64_t aic_rt_tls_peer_name_copy(X509_NAME* name, char** out_ptr, int64_
     int64_t raw_len = (int64_t)strlen(raw);
     char* out = aic_rt_copy_bytes(raw, (size_t)raw_len);
     OPENSSL_free(raw);
-    if (out == NULL) {
-        return 7;
-    }
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
@@ -5647,9 +5597,6 @@ int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, i
 
     size_t out_n = ((size_t)digest_len * 3) - 1;
     char* out = (char*)malloc(out_n + 1);
-    if (out == NULL) {
-        return 7;
-    }
     static const char* hex = "0123456789ABCDEF";
     for (unsigned int i = 0; i < digest_len; ++i) {
         size_t offset = (size_t)i * 3;
