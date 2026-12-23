@@ -78,7 +78,12 @@ impl LastUses {
             .collect();
         let mut marks = Marks::default();
         for func in functions() {
-            analyze_function(func, &mutable_methods, &program.ownership.borrows, &mut marks);
+            analyze_function(
+                func,
+                &mutable_methods,
+                &program.ownership.borrows,
+                &mut marks,
+            );
         }
         marks.into_last_uses()
     }
@@ -552,13 +557,7 @@ impl Lowering<'_> {
         }
     }
 
-    fn bind(
-        &mut self,
-        symbol: ir::SymbolId,
-        name: &str,
-        expr: &ir::Expr,
-        steps: &mut Vec<Step>,
-    ) {
+    fn bind(&mut self, symbol: ir::SymbolId, name: &str, expr: &ir::Expr, steps: &mut Vec<Step>) {
         let first = self.vars.len();
         let loop_mode = self.borrows.loops.get(&symbol).copied();
         let source = for_source(expr).filter(|_| loop_mode != Some(LoopMode::HandOver));
@@ -813,7 +812,14 @@ impl Lowering<'_> {
         // The places that each value needs until the end.
         let needed: Vec<Vec<Place>> = values
             .iter()
-            .map(|value| value.places.iter().chain(&value.captures).cloned().collect())
+            .map(|value| {
+                value
+                    .places
+                    .iter()
+                    .chain(&value.captures)
+                    .cloned()
+                    .collect()
+            })
             .collect();
         let mut used_later = BTreeSet::new();
         let mut is_used_later = vec![false; operands.len()];
@@ -928,9 +934,8 @@ impl Lowering<'_> {
         borrows: bool,
         steps: &mut Vec<Step>,
     ) {
-        let part = |step: &str| -> Vec<Place> {
-            places.iter().map(|place| place.child(step)).collect()
-        };
+        let part =
+            |step: &str| -> Vec<Place> { places.iter().map(|place| place.child(step)).collect() };
         match &pattern.kind {
             ir::PatternKind::Var(name) => {
                 self.declare_part(pattern.node, name, places, borrows, steps);
@@ -1013,7 +1018,9 @@ impl Lowering<'_> {
         } else {
             var.binding = Some(node);
             let mark = Mark::Binding(node);
-            let uses = places.iter().map(|place| Step::Use(place.clone(), Some(mark.clone())));
+            let uses = places
+                .iter()
+                .map(|place| Step::Use(place.clone(), Some(mark.clone())));
             steps.extend(uses);
         }
         self.declare_local(name, var, steps);
@@ -1202,6 +1209,24 @@ mod tests {
     /// taken at once, `+` where that has to wait for the other operands, and
     /// `^name ` before a closure that is the last to use `name`. The hidden
     /// locals of `for` loops are left out.
+    /// Marks the names in `pattern` that take their part of the matched value.
+    fn mark_bindings(
+        pattern: &ir::Pattern,
+        last_uses: &LastUses,
+        marks: &mut BTreeSet<(usize, String)>,
+    ) {
+        if last_uses.takes_part(pattern.node) {
+            marks.insert((pattern.span.start, "*".to_string()));
+        }
+        if let ir::PatternKind::Variant { args: inner, .. }
+        | ir::PatternKind::Or { patterns: inner } = &pattern.kind
+        {
+            for pattern in inner {
+                mark_bindings(pattern, last_uses, marks);
+            }
+        }
+    }
+
     fn marked(source: &str) -> String {
         let (program, diagnostics) = crate::parser::parse(source, "<memory>");
         assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
@@ -1215,6 +1240,11 @@ mod tests {
                     marks.insert((expr.span.start, mark.to_string()));
                 }
                 _ => {}
+            }
+            if let ir::ExprKind::Match { arms, .. } = &expr.kind {
+                for arm in arms {
+                    mark_bindings(&arm.pattern, &last_uses, &mut marks);
+                }
             }
             for (node, name) in &last_uses.captures {
                 if *node == expr.node {
@@ -1308,10 +1338,12 @@ mod tests {
         check(
             FUNCTION,
             &[
-                "match *a { Some(x) => *x, None => *b }",
+                "match a { Some(*x) => *x, None => *b }",
                 "match a { Some(x) => g(*x, *a), None => *b }",
-                "match a { Some(x) if g(x) => *x, _ => *b }",
-                "match a { Some(Some(x)) => *x, _ => *b }",
+                "match a { Some(*x) if g(x) => *x, _ => *b }",
+                "match a { Some(Some(*x)) => *x, _ => *b }",
+                "match a { Ok(*x) | Err(x) => *x }",
+                "match a { Ok(x) | Err(x) => g(*x, *a) }",
             ],
         );
     }

@@ -1755,7 +1755,7 @@ impl<'a> Generator<'a> {
             });
         }
         let is_borrowed = generator_memory::is_place_expr(expr)
-            || (self.type_is_counted_data(&value.ty) && self.owners_of(&value, fctx).is_some());
+            || (self.type_is_counted_data(&value.ty) && self.has_owner(&value, fctx));
         let value = if hazard && is_borrowed {
             self.share_value(value, fctx)
         } else {
@@ -2175,7 +2175,14 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if arms.iter().any(|arm| arm.guard.is_some()) {
-            return self.gen_match_enum_with_guards(scrutinee, layout, arms, expected_ty, branches, fctx);
+            return self.gen_match_enum_with_guards(
+                scrutinee,
+                layout,
+                arms,
+                expected_ty,
+                branches,
+                fctx,
+            );
         }
 
         let mut selected_arms = Vec::new();
@@ -2512,7 +2519,14 @@ impl<'a> Generator<'a> {
             return None;
         }
         if arms.iter().any(|arm| arm.guard.is_some()) {
-            return self.gen_match_tuple_with_guards(scrutinee, layout, arms, expected_ty, branches, fctx);
+            return self.gen_match_tuple_with_guards(
+                scrutinee,
+                layout,
+                arms,
+                expected_ty,
+                branches,
+                fctx,
+            );
         }
         if arms.is_empty() {
             self.diagnostics.push(Diagnostic::error(

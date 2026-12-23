@@ -434,11 +434,9 @@ impl<'a> DataAnalysis<'a> {
         match self.result_view(*callee, depth + 1)? {
             ResultView::Shared => Some(ResultView::Shared),
             ResultView::Element(read) => {
-                let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| {
-                    matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name)
-                };
-                let passes_all = args.len() == func.params.len()
-                    && args.iter().zip(&func.params).all(passes_on);
+                let passes_on = |(arg, param): (&ir::Expr, &ir::Param)| matches!(&arg.kind, ir::ExprKind::Var(name) if *name == param.name);
+                let passes_all =
+                    args.len() == func.params.len() && args.iter().zip(&func.params).all(passes_on);
                 passes_all.then_some(ResultView::Element(read))
             }
         }
@@ -1790,7 +1788,10 @@ impl<'l> Lowering<'l> {
         body: &ir::Block,
         out: &mut Vec<Step>,
     ) -> Value {
-        let owns = self.owners.closures.contains(&expr.node);
+        let moves = self.data.moves.get(&expr.node);
+        // A closure that a handle moves into has to release it.
+        let owns = self.owners.closures.contains(&expr.node)
+            || moves.is_some_and(|moves| !moves.is_empty());
         let mut value = Value::owned();
         let mut captured = Vec::new();
         for name in free_variables(params, body) {
@@ -1800,7 +1801,6 @@ impl<'l> Lowering<'l> {
             let ty = self.locals[local].ty.clone();
             let place = Place::root(local);
             self.read(&place, expr.span, out);
-            let moves = self.data.moves.get(&expr.node);
             if moves.is_some_and(|moves| moves.contains(&vec![name.clone()])) {
                 out.push(Step::Move(vec![place.clone()]));
             }
@@ -2085,7 +2085,11 @@ impl<'l> Lowering<'l> {
 
     /// Whether a value goes away with the current frame.
     fn frame_owns(&self, value: &Value) -> bool {
-        value.owned || value.places.iter().any(|place| self.frame_owns_place(place))
+        value.owned
+            || value
+                .places
+                .iter()
+                .any(|place| self.frame_owns_place(place))
     }
 
     fn frame_owns_place(&self, place: &Place) -> bool {

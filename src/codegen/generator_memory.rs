@@ -1531,9 +1531,7 @@ impl<'a> Generator<'a> {
         let Some(repr) = value.repr.clone() else {
             return value;
         };
-        if fctx.terminated
-            || !self.type_has_shared(&value.ty)
-            || fctx.mem.literals.contains(&repr)
+        if fctx.terminated || !self.type_has_shared(&value.ty) || fctx.mem.literals.contains(&repr)
         {
             return value;
         }
@@ -1739,16 +1737,21 @@ impl<'a> Generator<'a> {
             };
             return self.take_place(&place, &local.ty, fctx);
         }
+        let value = self.load_local(local, fctx);
+        self.emit_retain(&value, fctx)
+    }
+
+    /// The value of `local`, without a reference of its own.
+    pub(super) fn load_local(&mut self, local: &Local, fctx: &mut FnCtx) -> Value {
         let llvm_ty = llvm_slot_type(&local.ty);
         let ptr = self.local_ptr(local, fctx);
-        let captured = self.new_temp();
+        let repr = self.new_temp();
         fctx.lines
-            .push(format!("  {captured} = load {llvm_ty}, {llvm_ty}* {ptr}"));
-        let value = Value {
+            .push(format!("  {repr} = load {llvm_ty}, {llvm_ty}* {ptr}"));
+        Value {
             ty: local.ty.clone(),
-            repr: Some(captured),
-        };
-        self.emit_retain(&value, fctx)
+            repr: Some(repr),
+        }
     }
 
     /// Whether the function may leave the slot of `local` empty. A binding that
@@ -2555,7 +2558,10 @@ impl<'a> Generator<'a> {
             return;
         };
         let item = find_local(&fctx.vars, item_name);
-        if item.as_ref().is_some_and(|item| fctx.mem.aliases.contains_key(&item.ptr)) {
+        if item
+            .as_ref()
+            .is_some_and(|item| fctx.mem.aliases.contains_key(&item.ptr))
+        {
             // The items stay where they are.
             return;
         }

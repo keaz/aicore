@@ -75,6 +75,12 @@ impl<'a> Generator<'a> {
         Some(Self::resolve_place(place, fctx))
     }
 
+    /// Whether something else owns `value`.
+    pub(super) fn has_owner(&self, value: &Value, fctx: &FnCtx) -> bool {
+        let owners = self.owners_of(value, fctx);
+        owners.is_some_and(|owners| !owners.is_empty())
+    }
+
     /// The places that a place in a borrowed name stands for.
     fn resolve_place(place: &ValuePlace, fctx: &FnCtx) -> Vec<ValuePlace> {
         let Some(alias) = fctx.mem.aliases.get(&place.root.ptr) else {
@@ -207,12 +213,7 @@ impl<'a> Generator<'a> {
 
     /// The value for the name `node` in a pattern, which owns it: the part of
     /// the matched value itself when nothing reads that later.
-    pub(super) fn own_part(
-        &mut self,
-        node: ir::NodeId,
-        value: Value,
-        fctx: &mut FnCtx,
-    ) -> Value {
+    pub(super) fn own_part(&mut self, node: ir::NodeId, value: Value, fctx: &mut FnCtx) -> Value {
         let place = value.repr.as_ref().and_then(|r| fctx.mem.places.get(r));
         let takes = self.last_uses.takes_part(node)
             && place.is_some_and(|place| Self::can_take_from(place, fctx));
@@ -229,20 +230,52 @@ impl<'a> Generator<'a> {
         local: &Local,
         fctx: &mut FnCtx,
     ) {
-        let llvm_ty = llvm_type(&local.ty);
-        let ptr = self.local_ptr(local, fctx);
-        let repr = self.new_temp();
-        fctx.lines
-            .push(format!("  {repr} = load {llvm_ty}, {llvm_ty}* {ptr}"));
-        fctx.mem.track_place(&repr, local.clone(), Vec::new());
-        let value = Value {
-            ty: local.ty.clone(),
-            repr: Some(repr),
-        };
+        let value = self.load_local(local, fctx);
+        if let Some(repr) = &value.repr {
+            fctx.mem.track_place(repr, local.clone(), Vec::new());
+        }
         let value = self.own_part(node, value, fctx);
         let slot = self.alloc_binding_slot(&value.ty, fctx);
         self.store_in_slot(&value, &slot, fctx);
         self.bind_owned_slot(name, value.ty, slot, fctx);
+    }
+
+    /// Puts `value` into a block in the frame, for a closure that ends before
+    /// the frame does. The header is that of a static block, so nobody counts
+    /// or releases it.
+    pub(super) fn emit_borrowed_box(&mut self, value: &Value, fctx: &mut FnCtx) -> String {
+        let fields = [
+            ("count", LType::Int),
+            ("ops", LType::Int),
+            ("value", value.ty.clone()),
+        ];
+        let block_ty = LType::Struct(StructLayoutType {
+            drop_flag: false,
+            repr: "__BorrowedBox".to_string(),
+            fields: fields
+                .map(|(name, ty)| StructFieldType {
+                    name: name.to_string(),
+                    ty,
+                })
+                .into(),
+        });
+        let block_llvm = llvm_type(&block_ty);
+        let slot = self.alloc_borrowed_slot(&block_ty, fctx);
+        let value_llvm = llvm_type(&value.ty);
+        let [header, block, content, raw] = [(); 4].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {header} = insertvalue {block_llvm} zeroinitializer, i64 -1, 0"),
+            format!(
+                "  {block} = insertvalue {block_llvm} {header}, {value_llvm} {}, 2",
+                slot_repr(value, &value.ty)
+            ),
+            format!("  store {block_llvm} {block}, {block_llvm}* {slot}"),
+            format!(
+                "  {content} = getelementptr inbounds {block_llvm}, {block_llvm}* {slot}, i32 0, i32 2"
+            ),
+            format!("  {raw} = bitcast {value_llvm}* {content} to i8*"),
+        ]);
+        raw
     }
 
     /// Gives a temporary storage, so that its parts can be borrowed and taken.
@@ -267,7 +300,11 @@ impl<'a> Generator<'a> {
                 slot
             }
         };
-        if value.repr.as_ref().is_some_and(|repr| !repr.starts_with('%')) {
+        if value
+            .repr
+            .as_ref()
+            .is_some_and(|repr| !repr.starts_with('%'))
+        {
             // A constant has no register to look its place up by.
             let repr = self.new_temp();
             fctx.lines
@@ -686,7 +723,11 @@ impl<'a> Generator<'a> {
         });
         let step_llvm = llvm_type(&step_ty);
         let is_counted = self.type_is_counted_data(&option.ty);
-        let option = if fctx.mem.borrowed.contains_key(option.repr.as_deref().unwrap_or("")) {
+        let option = if fctx
+            .mem
+            .borrowed
+            .contains_key(option.repr.as_deref().unwrap_or(""))
+        {
             option
         } else {
             self.own_value(option, fctx)

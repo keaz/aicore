@@ -2966,7 +2966,12 @@ impl<'a> Generator<'a> {
 
     /// The slot of the `let` local `symbol`: its frame slot in an `async`
     /// function, a stack slot otherwise.
-    pub(super) fn let_slot(&mut self, symbol: ir::SymbolId, ty: &LType, fctx: &mut FnCtx) -> String {
+    pub(super) fn let_slot(
+        &mut self,
+        symbol: ir::SymbolId,
+        ty: &LType,
+        fctx: &mut FnCtx,
+    ) -> String {
         if let Some(ptr) = fctx
             .async_poll_ctx
             .as_ref()
@@ -4582,7 +4587,7 @@ impl<'a> Generator<'a> {
         }
         let value = value?;
         let is_borrowed = generator_memory::is_place_expr(expr)
-            || (self.type_is_counted_data(&value.ty) && self.owners_of(&value, fctx).is_some());
+            || (self.type_is_counted_data(&value.ty) && self.has_owner(&value, fctx));
         Some(if is_borrowed {
             self.share_value(value, fctx)
         } else {
@@ -8471,7 +8476,8 @@ impl<'a> Generator<'a> {
     }
 
     /// The environment holds its own reference to every captured value, and
-    /// takes over the handles that move into the closure `node`.
+    /// takes over the handles that move into the closure `node`. A closure that
+    /// nothing keeps borrows what it captures.
     pub(super) fn alloc_closure_env(
         &mut self,
         node: ir::NodeId,
@@ -8484,10 +8490,16 @@ impl<'a> Generator<'a> {
 
         let env_ty = LType::Struct(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
+        let borrows =
+            self.last_uses.borrows().closures.contains(&node) && !self.type_is_unique(&env_ty);
         let mut env = "undef".to_string();
         for (idx, (name, local)) in captures.iter().enumerate() {
             let slot_llvm = llvm_slot_type(&local.ty);
-            let value = self.capture_local(node, name, local, fctx);
+            let value = if borrows {
+                self.load_local(local, fctx)
+            } else {
+                self.capture_local(node, name, local, fctx)
+            };
             let captured = slot_repr(&value, &local.ty);
             let next = self.new_temp();
             fctx.lines.push(format!(
@@ -8499,7 +8511,11 @@ impl<'a> Generator<'a> {
             ty: env_ty,
             repr: Some(env),
         };
-        Some(self.emit_owned_box(&env, fctx))
+        Some(if borrows {
+            self.emit_borrowed_box(&env, fctx)
+        } else {
+            self.emit_owned_box(&env, fctx)
+        })
     }
 
     pub(super) fn emit_closure_helper(
@@ -8564,6 +8580,12 @@ impl<'a> Generator<'a> {
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}",
                     field_ptr, env_llvm, env_llvm, env_ptr, idx
                 ));
+                if self.type_is_counted_data(&local.ty) {
+                    // The closure keeps it during the call, and its body cannot
+                    // assign to it.
+                    self.bind_borrowed_slot(name, local.ty.clone(), field_ptr, &mut fctx);
+                    continue;
+                }
                 let captured = self.new_temp();
                 fctx.lines.push(format!(
                     "  {} = load {}, {}* {}",
