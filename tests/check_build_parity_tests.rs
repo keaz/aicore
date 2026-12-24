@@ -447,6 +447,34 @@ fn qualified_calls_of_generic_std_functions_build() {
 }
 
 #[test]
+fn vectors_of_unit_values_build() {
+    // `vec.push(vec.new_vec(), ())` once failed with `E5014` and `E5012`.
+    let items = "import std.map;\nimport std.vec;\nstruct Marks { all: Vec[()] }\nfn nothing() -> () { () }\nfn one[T](x: T) -> Vec[T] { vec.push(vec.new_vec(), x) }\n";
+    let bodies = [
+        "vec.vec_len(vec.push(vec.new_vec(), ())) - 1",
+        "let numbers = vec.push(vec.new_vec(), 1); let v = vec.push(vec.new_vec(), nothing()); vec.vec_len(v) - vec.vec_len(numbers)",
+        "let mut v = vec.new_vec(); v = vec.push(v, ()); vec.vec_len(v) - 1",
+        "let marks = Marks { all: vec.push(vec.new_vec(), ()) }; vec.vec_len(marks.all) - vec.vec_len(one(()))",
+        "match vec.get(vec.push(vec.new_vec(), ()), 0) { Some(_) => 0, None => 1 }",
+        "map.size(map.insert(map.new_map(), \"a\", ())) - 1",
+    ];
+    for body in bodies {
+        let source = format!("{items}fn main() -> Int {{ {body} }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(
+            codegen_error_codes(&front, &path).is_empty(),
+            "{body}: {:?}",
+            codegen_error_codes(&front, &path)
+        );
+    }
+}
+
+#[test]
 fn closures_read_consts() {
     // A const in a closure was taken for a capture and failed with `E5031`.
     let cases = [
