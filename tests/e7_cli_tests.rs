@@ -4218,6 +4218,28 @@ fn check_warn_unused_emits_deterministic_agent_readable_warnings() {
     );
 }
 
+/// The entry file of a project does not have to be `src/main.aic`.
+#[test]
+fn check_warn_unused_reads_the_main_file_of_the_project() {
+    let project = tempdir().expect("project");
+    fs::create_dir_all(project.path().join("src")).expect("mkdir src");
+    let manifest = "[package]\nname = \"app\"\nmain = \"src/start.aic\"\n";
+    fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
+    let source = "module app.start;\nimport std.io;\nfn main() -> Int { 0 }\n";
+    fs::write(project.path().join("src/start.aic"), source).expect("write source");
+    let path = project.path().to_string_lossy().to_string();
+    let output = run_aic(&["check", &path, "--warn-unused", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let found: Value = serde_json::from_slice(&output.stdout).expect("diagnostics");
+    let found = found.as_array().expect("array");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["code"], "E6004");
+    let span = &found[0]["spans"][0];
+    assert_eq!(span["start_line"], 2);
+    let file = span["file"].as_str().expect("file");
+    assert!(file.ends_with("src/start.aic"), "{file}");
+}
+
 #[test]
 fn check_without_warn_unused_preserves_existing_behavior() {
     let out = run_aic(&["check", "examples/e7/unused_warnings.aic", "--json"]);

@@ -680,15 +680,20 @@ impl<'a> Names<'a> {
     /// The items that `name` can stand for in the current module, functions
     /// included. The program has an error when they are several.
     pub(crate) fn find(&self, name: &str, group: Group) -> Vec<usize> {
+        // The types of `std` with one name are one type to the compiler.
+        let mut has_std = false;
+        let mut found = self.find_all(name, group);
+        found.retain(|item| {
+            !is_std(&self.module_of(*item)) || !std::mem::replace(&mut has_std, true)
+        });
+        found
+    }
+
+    /// Like [`Names::find`], with every module of `std` that declares `name`.
+    pub(crate) fn find_all(&self, name: &str, group: Group) -> Vec<usize> {
         match self.seen(name, group, true) {
             Seen::Own(found) | Seen::Imported(found) | Seen::Elsewhere(found) => {
-                // The types of `std` with one name are one type to the compiler.
-                let first_of_std = found.iter().position(|it| is_std(&it.module));
-                let is_listed = |(index, it): &(usize, &Declaration)| {
-                    !is_std(&it.module) || first_of_std == Some(*index)
-                };
-                let found = found.into_iter().enumerate().filter(is_listed);
-                found.map(|(_, it)| it.item).collect()
+                found.into_iter().map(|it| it.item).collect()
             }
             Seen::Nothing => Vec::new(),
         }
@@ -724,7 +729,7 @@ impl<'a> Names<'a> {
 
     /// The modules that `path` names in the current one, as for a call: the
     /// import that ends with this word, or the module with this full path.
-    fn modules_named(&self, path: &str) -> Vec<String> {
+    pub(crate) fn modules_named(&self, path: &str) -> Vec<String> {
         let imports = self.modules.imports.get(&self.current);
         let imports = || imports.into_iter().flatten();
         let tails = imports().filter(|it| it.rsplit('.').next() == Some(path));

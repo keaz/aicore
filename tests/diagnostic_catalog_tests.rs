@@ -36,7 +36,7 @@ use aicore::diagnostic_catalog::{
 use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
 use aicore::diagnostic_explain::explain;
 use aicore::diagnostics::{Diagnostic, Severity};
-use aicore::driver::{has_errors, run_frontend};
+use aicore::driver::{has_errors, run_frontend, FrontendOptions};
 use aicore::unused_analysis::analyze_unused_warnings;
 
 fn catalog_text() -> String {
@@ -201,10 +201,8 @@ fn run_program(source: &str, mode: &str) -> Report {
     let mut diagnostics = front.diagnostics.clone();
     if mode == "warn-unused" {
         diagnostics.extend(analyze_unused_warnings(
-            &front.ast,
-            &front.resolution,
-            &front.item_modules,
-            &path.to_string_lossy(),
+            &front,
+            FrontendOptions::default(),
             source,
         ));
     }

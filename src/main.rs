@@ -5112,7 +5112,7 @@ fn collect_check_data_unpositioned(
                 for member in &plan.members {
                     let entry = member.root.join(&member.main);
                     let front = run_frontend_with_options(&entry, frontend)?;
-                    let member = finalize_frontend_output(front, options, &entry);
+                    let member = finalize_frontend_output(front, frontend, options);
                     all.diagnostics.extend(member.diagnostics);
                     all.holes.extend(member.holes);
                     if let Some(shares) = member.shares {
@@ -5134,8 +5134,7 @@ fn collect_check_data_unpositioned(
             }
             Ok(None) => {
                 let front = run_frontend_with_options(input, frontend)?;
-                let source_path = unused_warning_source_path(input);
-                Ok(finalize_frontend_output(front, options, &source_path))
+                Ok(finalize_frontend_output(front, frontend, options))
             }
             Err(diag) => Ok(CheckData {
                 diagnostics: vec![diag],
@@ -5144,25 +5143,19 @@ fn collect_check_data_unpositioned(
         }
     } else {
         let front = run_frontend_with_options(input, frontend)?;
-        Ok(finalize_frontend_output(front, options, input))
+        Ok(finalize_frontend_output(front, frontend, options))
     }
 }
 
 fn finalize_frontend_output(
     mut front: FrontendOutput,
+    frontend: FrontendOptions,
     options: CheckOptions,
-    source_path: &Path,
 ) -> CheckData {
     if options.warn_unused {
-        if let Ok(source) = fs::read_to_string(source_path) {
-            let source_file = source_path.to_string_lossy().to_string();
-            let warnings = aicore::unused_analysis::analyze_unused_warnings(
-                &front.ast,
-                &front.resolution,
-                &front.item_modules,
-                &source_file,
-                &source,
-            );
+        if let Ok(source) = fs::read_to_string(&front.file) {
+            let warnings =
+                aicore::unused_analysis::analyze_unused_warnings(&front, frontend, &source);
             front.diagnostics.extend(warnings);
             sort_diagnostics(&mut front.diagnostics);
         }
@@ -5173,14 +5166,6 @@ fn finalize_frontend_output(
         diagnostics: front.diagnostics,
         holes: front.typecheck.holes,
         shares,
-    }
-}
-
-fn unused_warning_source_path(input: &Path) -> PathBuf {
-    if input.is_dir() {
-        input.join("src/main.aic")
-    } else {
-        input.to_path_buf()
     }
 }
 

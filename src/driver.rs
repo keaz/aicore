@@ -206,7 +206,8 @@ fn run_frontend_passes(
     options: FrontendOptions,
     sources: &Sources,
 ) -> anyhow::Result<FrontendOutput> {
-    let file = machine_paths::canonical_machine_path(path);
+    let entry = package_loader::resolve_entry_path(path)?;
+    let file = machine_paths::canonical_machine_path(&entry);
     let mut timings = FrontendTimings::default();
     let load_started = Instant::now();
     let mut load = package_loader::load_entry_with_sources(

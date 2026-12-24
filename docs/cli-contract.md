@@ -902,7 +902,7 @@ Check mode behavior:
 - text (default)
 - `--json` (conforms to `docs/diagnostics.schema.json`)
 - `--sarif` (SARIF 2.1.0 structure)
-- `--warn-unused` (opt-in warnings for unused imports, unreachable/unused functions, and unused variables)
+- `--warn-unused` (opt-in warnings for unused imports, unreachable/unused functions, and unused variables of the entry file; see `docs/examples/unused-warnings-workflow.md`)
 - `aic check --show-holes` emits typed-hole inference JSON:
   - `{"holes":[{"line":<line>,"inferred":"<type>","context":"..."}]}`
 

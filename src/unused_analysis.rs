@@ -1,623 +1,592 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+//! Warnings for imports, functions and variables that nothing uses
+//! (`--warn-unused`).
+//!
+//! The rule of the compiler (`crate::type_names`) says what a name stands for,
+//! and the type checker says which function a call reaches. In doubt, a name
+//! counts as used. The fix for an import removes it from the file, so the
+//! compiler has to accept the file without the import too.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
-use crate::resolver::Resolution;
+use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::ir;
+use crate::lsp_names::{ir_functions_of, struct_let, written_functions};
+use crate::machine_paths::canonical_machine_path_buf;
+use crate::ownership;
+use crate::package_loader::Sources;
+use crate::parser;
 use crate::span::Span;
+use crate::type_names::{dotted_path, Group, Modules, Names};
 
-const ROOT_MODULE: &str = "<root>";
 const UNUSED_IMPORT_CODE: &str = "E6004";
 const UNUSED_FUNCTION_CODE: &str = "E6005";
 const UNUSED_VARIABLE_CODE: &str = "E6006";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct FunctionKey {
-    module: String,
-    name: String,
-}
-
-impl FunctionKey {
-    fn display(&self) -> String {
-        if self.module == ROOT_MODULE {
-            self.name.clone()
-        } else {
-            format!("{}.{}", self.module, self.name)
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct FunctionDecl {
-    span: Span,
-    is_extern: bool,
-    is_intrinsic: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ImportDeclInfo {
-    span: Span,
-}
-
+/// The warnings for the entry file of a program, whose text is `source`. A
+/// program with errors has none, because an error can hide a use. `options` are
+/// the ones that `front` was made with.
 pub fn analyze_unused_warnings(
-    program: &ast::Program,
-    resolution: &Resolution,
-    item_modules: &[Option<Vec<String>>],
-    file: &str,
+    front: &FrontendOutput,
+    options: FrontendOptions,
     source: &str,
 ) -> Vec<Diagnostic> {
-    Analyzer::new(program, resolution, item_modules, file, source).run()
+    let (written, _) = parser::parse(source, &front.file);
+    let Some(written) = written.filter(|_| !has_errors(&front.diagnostics)) else {
+        return Vec::new();
+    };
+    let modules = Modules {
+        of_items: &front.item_modules,
+        imports: &front.resolution.module_imports,
+        packages: &front.resolution.module_packages,
+        files: &front.module_files,
+        entry_file: &front.file,
+    };
+    let uses = Uses::collect(front, &modules);
+    let mut diagnostics = unused_imports(front, options, &written, &uses, source);
+    diagnostics.extend(unused_functions(front, &uses));
+    let labels = labels_of_arguments(front);
+    for (index, item) in front.ast.items.iter().enumerate() {
+        if uses.names.module_of(index) != uses.names.module() {
+            continue;
+        }
+        let functions = match item {
+            ast::Item::Function(func) if !is_internal_function(func) => std::slice::from_ref(func),
+            ast::Item::Impl(def) => &def.methods,
+            ast::Item::Trait(def) => &def.methods,
+            _ => &[],
+        };
+        // Without a body there is nothing that could use a parameter.
+        let is_trait = matches!(item, ast::Item::Trait(_));
+        for func in functions.iter().filter(|it| !is_trait || it.is_default) {
+            if !func.is_extern && !func.is_intrinsic {
+                let found = collect_unused_variable_warnings(func, &labels, &front.file, source);
+                diagnostics.extend(found);
+            }
+        }
+    }
+    diagnostics
 }
 
-struct Analyzer<'a> {
+fn unused_imports(
+    front: &FrontendOutput,
+    options: FrontendOptions,
+    written: &ast::Program,
+    uses: &Uses,
+    source: &str,
+) -> Vec<Diagnostic> {
+    let imports = written.imports.iter().filter_map(|import| {
+        let path = import.path.join(".");
+        let is_used = uses.modules.contains(&path) || !uses.names.has_module(&path);
+        let place = unused_import_fix_span(source, import.span)?;
+        (!is_used).then_some((path, import.span, place))
+    });
+    let mut unused: Vec<_> = imports.collect();
+    if !compiles_without(front, options, source, &unused) {
+        let candidates = std::mem::take(&mut unused);
+        for import in candidates {
+            unused.push(import);
+            if !compiles_without(front, options, source, &unused) {
+                unused.pop();
+            }
+        }
+    }
+    let warnings = unused.into_iter().map(|(path, span, place)| {
+        Diagnostic::warning(
+            UNUSED_IMPORT_CODE,
+            format!("unused import '{path}'"),
+            &front.file,
+            span,
+        )
+        .with_help("remove the import or use a symbol from that module")
+        .with_fix(SuggestedFix {
+            message: format!("remove unused import '{path}'"),
+            replacement: Some(String::new()),
+            start: Some(place.start),
+            end: Some(place.end),
+        })
+    });
+    warnings.collect()
+}
+
+/// Whether the program still has no errors without these imports. Syntax such as
+/// `[1, 2]`, `v[0]` or `1..3`, and the methods of the core traits, need an import
+/// that no name shows.
+fn compiles_without(
+    front: &FrontendOutput,
+    options: FrontendOptions,
+    source: &str,
+    imports: &[(String, Span, Span)],
+) -> bool {
+    if imports.is_empty() {
+        return true;
+    }
+    let mut text = source.to_string();
+    for (_, _, place) in imports.iter().rev() {
+        text.replace_range(place.start..place.end, "");
+    }
+    let file = Path::new(&front.file);
+    let sources = Sources::from([(canonical_machine_path_buf(file), text)]);
+    run_frontend_with_sources(file, options, &sources)
+        .is_ok_and(|front| !has_errors(&front.diagnostics))
+}
+
+fn unused_functions(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
+    let module = uses.names.module();
+    let own = front.ast.items.iter().enumerate();
+    let own: Vec<_> = own
+        .filter(|(index, _)| uses.names.module_of(*index) == module)
+        .collect();
+    let is_main = |item: &ast::Item| matches!(item, ast::Item::Function(it) if it.name == "main");
+    let has_main = own.iter().any(|(_, item)| is_main(item));
+    let is_imported = front.resolution.module_imports.iter();
+    let is_library = !has_main
+        || is_imported
+            .filter(|(from, _)| *from != module)
+            .any(|(_, imports)| imports.contains(module));
+    // Something else than this file can call a function with an attribute, for
+    // example `#[test]`, and the public functions of a library.
+    let is_root = |item: &ast::Item| match item {
+        ast::Item::Function(func) => {
+            is_internal_function(func)
+                || is_main(item)
+                || !func.attrs.is_empty()
+                || is_library && func.visibility != ast::Visibility::Private
+        }
+        _ => true,
+    };
+    let roots = own.iter().filter(|(_, item)| is_root(item));
+    let mut open: Vec<usize> = roots.map(|(index, _)| *index).collect();
+    let mut reached: BTreeSet<usize> = open.iter().copied().collect();
+    while let Some(index) = open.pop() {
+        for next in uses.of_items.get(&index).into_iter().flatten() {
+            if reached.insert(*next) {
+                open.push(*next);
+            }
+        }
+    }
+    let mut diagnostics = Vec::new();
+    for (index, item) in own {
+        let ast::Item::Function(func) = item else {
+            continue;
+        };
+        if reached.contains(&index) || func.is_extern || func.is_intrinsic {
+            continue;
+        }
+        let name = match &front.ast.module {
+            Some(_) => format!("{module}.{}", func.name),
+            None => func.name.clone(),
+        };
+        let (what, help) = match has_main {
+            true => (
+                "is unreachable from entrypoint",
+                "remove the function or invoke it from reachable code",
+            ),
+            false => (
+                "is never called",
+                "remove the function or invoke it from live code paths",
+            ),
+        };
+        diagnostics.push(
+            Diagnostic::warning(
+                UNUSED_FUNCTION_CODE,
+                format!("function '{name}' {what}"),
+                &front.file,
+                func.span,
+            )
+            .with_help(help),
+        );
+    }
+    diagnostics
+}
+
+/// The names in front of arguments, `f(name: value)`. A parameter with such a
+/// name cannot get another one without a change of the call.
+fn labels_of_arguments(front: &FrontendOutput) -> BTreeSet<String> {
+    let mut labels = BTreeSet::new();
+    visit_calls(&front.ir, |_, expr| {
+        if let ir::ExprKind::Call { arg_names, .. } = &expr.kind {
+            labels.extend(arg_names.iter().flatten().cloned());
+        }
+    });
+    labels
+}
+
+fn visit_calls(program: &ir::Program, mut visit: impl FnMut(usize, &ir::Expr)) {
+    for (index, item) in program.items.iter().enumerate() {
+        for func in ir_functions_of(item) {
+            let contracts = func.requires.iter().chain(&func.ensures);
+            contracts.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
+            ownership::visit_block(&func.body, &mut |expr| visit(index, expr));
+        }
+        if let ir::Item::Struct(def) = item {
+            let defaults = def.fields.iter().flat_map(|field| &field.default_value);
+            let exprs = defaults.chain(&def.invariant);
+            exprs.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
+        }
+    }
+}
+
+/// What the entry file uses.
+struct Uses<'a> {
     program: &'a ast::Program,
-    resolution: &'a Resolution,
-    item_modules: &'a [Option<Vec<String>>],
-    file: &'a str,
-    source: &'a str,
-    entry_module: String,
-    imports: BTreeMap<String, Vec<ImportDeclInfo>>,
-    imported_module_set: BTreeSet<String>,
-    used_import_modules: BTreeSet<String>,
-    function_decls: BTreeMap<FunctionKey, FunctionDecl>,
-    function_edges: BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
-    called_functions: BTreeSet<FunctionKey>,
-    diagnostics: Vec<Diagnostic>,
+    names: Names<'a>,
+    /// The enums with a variant of this name.
+    variants: BTreeMap<&'a str, Vec<usize>>,
+    /// The modules that declare something the file uses.
+    modules: BTreeSet<String>,
+    /// The items that each item of the file uses.
+    of_items: BTreeMap<usize, BTreeSet<usize>>,
+    /// The item of the use.
+    item: usize,
 }
 
-impl<'a> Analyzer<'a> {
-    fn new(
-        program: &'a ast::Program,
-        resolution: &'a Resolution,
-        item_modules: &'a [Option<Vec<String>>],
-        file: &'a str,
-        source: &'a str,
-    ) -> Self {
-        let entry_module = program
-            .module
-            .as_ref()
-            .map(|module| module.path.join("."))
-            .unwrap_or_else(|| ROOT_MODULE.to_string());
-
-        let mut imports: BTreeMap<String, Vec<ImportDeclInfo>> = BTreeMap::new();
-        let mut imported_module_set = BTreeSet::new();
-        for import in &program.imports {
-            let path = import.path.join(".");
-            imported_module_set.insert(path.clone());
-            imports
-                .entry(path)
-                .or_default()
-                .push(ImportDeclInfo { span: import.span });
-        }
-
-        let mut function_decls = BTreeMap::new();
+impl<'a> Uses<'a> {
+    fn collect(front: &'a FrontendOutput, modules: &'a Modules<'a>) -> Self {
+        let program = &front.ast;
+        let mut variants: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (index, item) in program.items.iter().enumerate() {
-            let ast::Item::Function(func) = item else {
-                continue;
-            };
-            if is_internal_function(func) {
-                continue;
+            if let ast::Item::Enum(def) = item {
+                for variant in &def.variants {
+                    variants.entry(&variant.name).or_default().push(index);
+                }
             }
-            let module = module_for_item(program, item_modules, index);
-            if module != entry_module {
-                continue;
-            }
-            let key = FunctionKey {
-                module,
-                name: func.name.clone(),
-            };
-            function_decls.entry(key).or_insert(FunctionDecl {
-                span: func.span,
-                is_extern: func.is_extern,
-                is_intrinsic: func.is_intrinsic,
-            });
         }
-
-        Self {
+        let mut names = Names::collect(program, modules);
+        let entry = names.module_of(program.items.len());
+        names.enter(entry.clone());
+        let mut uses = Uses {
             program,
-            resolution,
-            item_modules,
-            file,
-            source,
-            entry_module,
-            imports,
-            imported_module_set,
-            used_import_modules: BTreeSet::new(),
-            function_decls,
-            function_edges: BTreeMap::new(),
-            called_functions: BTreeSet::new(),
-            diagnostics: Vec::new(),
-        }
-    }
-
-    fn run(mut self) -> Vec<Diagnostic> {
-        self.collect_usage();
-        self.emit_unused_import_warnings();
-        self.emit_unused_function_warnings();
-        self.emit_unused_variable_warnings();
-        self.diagnostics
-    }
-
-    fn collect_usage(&mut self) {
-        for (index, item) in self.program.items.iter().enumerate() {
-            let module_name = module_for_item(self.program, self.item_modules, index);
-            if module_name != self.entry_module {
-                continue;
+            names,
+            variants,
+            modules: BTreeSet::new(),
+            of_items: BTreeMap::new(),
+            item: 0,
+        };
+        for (index, item) in program.items.iter().enumerate() {
+            if uses.names.module_of(index) == entry {
+                uses.item = index;
+                uses.visit_item(item);
+            } else if let ast::Item::Impl(def) = item {
+                uses.implementation(index, def);
             }
-            match item {
-                ast::Item::Function(func) => {
-                    self.visit_function_signature(func);
-                    let caller_key = if is_internal_function(func) {
-                        None
-                    } else {
-                        Some(FunctionKey {
-                            module: module_name.clone(),
-                            name: func.name.clone(),
-                        })
-                    };
-                    self.visit_function_expressions(func, &module_name, caller_key.as_ref());
-                }
-                ast::Item::Struct(strukt) => {
-                    for generic in &strukt.generics {
-                        self.visit_trait_bounds(&generic.bounds);
-                    }
-                    for field in &strukt.fields {
-                        self.visit_type_expr(&field.ty);
-                    }
-                    if let Some(invariant) = &strukt.invariant {
-                        self.visit_expr(invariant, &module_name, None);
-                    }
-                }
-                ast::Item::Enum(enm) => {
-                    for generic in &enm.generics {
-                        self.visit_trait_bounds(&generic.bounds);
-                    }
-                    for variant in &enm.variants {
-                        if let Some(payload) = &variant.payload {
-                            self.visit_type_expr(payload);
-                        }
-                    }
-                }
-                ast::Item::Trait(trait_def) => {
-                    for generic in &trait_def.generics {
-                        self.visit_trait_bounds(&generic.bounds);
-                    }
-                    for method in &trait_def.methods {
-                        self.visit_function_signature(method);
-                        self.visit_function_expressions(method, &module_name, None);
-                    }
-                }
-                ast::Item::Impl(impl_def) => {
-                    if let Some(module_ref) = module_prefix(&impl_def.trait_name) {
-                        self.record_module_reference(module_ref);
-                    }
-                    for arg in &impl_def.trait_args {
-                        self.visit_type_expr(arg);
-                    }
-                    if let Some(target) = &impl_def.target {
-                        self.visit_type_expr(target);
-                    }
-                    for method in &impl_def.methods {
-                        self.visit_function_signature(method);
-                        self.visit_function_expressions(method, &module_name, None);
-                    }
-                }
+        }
+        // Methods, and calls that the compiler adds. The items behind the ones of
+        // the program are methods that a trait gives to a type.
+        let modules_of_items: Vec<_> = (0..program.items.len())
+            .map(|index| uses.names.module_of(index))
+            .collect();
+        let functions = written_functions(front, &modules_of_items);
+        let own_traits = (program.items.iter().zip(&modules_of_items))
+            .filter(|(item, module)| matches!(item, ast::Item::Trait(_)) && **module == entry);
+        let has_traits = own_traits.count() > 0;
+        visit_calls(&front.ir, |index, expr| {
+            let is_own = match modules_of_items.get(index) {
+                Some(module) => *module == entry,
+                None => has_traits,
+            };
+            let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
+                return;
+            };
+            let symbol = symbol.or_else(|| front.typecheck.call_symbols.get(&expr.node).copied());
+            let function = symbol.and_then(|symbol| functions.get(&symbol));
+            if let Some(function) = function.filter(|_| is_own) {
+                uses.item = index;
+                uses.function(function.item);
+            }
+        });
+        uses
+    }
+
+    fn mark(&mut self, item: usize) {
+        self.modules.insert(self.names.module_of(item));
+        self.of_items.entry(self.item).or_default().insert(item);
+    }
+
+    /// A function or a method in `item`. The call of a method needs its trait.
+    fn function(&mut self, item: usize) {
+        self.mark(item);
+        if let ast::Item::Impl(def) = &self.program.items[item] {
+            for item in self.found_from(item, &def.trait_name, Group::Traits) {
+                self.mark(item);
             }
         }
     }
 
-    fn visit_function_signature(&mut self, func: &ast::Function) {
-        for generic in &func.generics {
-            self.visit_trait_bounds(&generic.bounds);
-        }
-        for param in &func.params {
-            self.visit_type_expr(&param.ty);
-        }
-        self.visit_type_expr(&func.ret_type);
-    }
-
-    fn visit_function_expressions(
-        &mut self,
-        func: &ast::Function,
-        module_name: &str,
-        caller: Option<&FunctionKey>,
-    ) {
-        if let Some(requires) = &func.requires {
-            self.visit_expr(requires, module_name, caller);
-        }
-        if let Some(ensures) = &func.ensures {
-            self.visit_expr(ensures, module_name, caller);
-        }
-        self.visit_block(&func.body, module_name, caller);
-    }
-
-    fn visit_block(&mut self, block: &ast::Block, module_name: &str, caller: Option<&FunctionKey>) {
-        for stmt in &block.stmts {
-            match stmt {
-                ast::Stmt::Let { ty, expr, .. } => {
-                    if let Some(ty) = ty {
-                        self.visit_type_expr(ty);
-                    }
-                    self.visit_expr(expr, module_name, caller);
-                }
-                ast::Stmt::Assign { path, expr, .. } => {
-                    for index in ast::place_index_exprs(path) {
-                        self.visit_expr(index, module_name, caller);
-                    }
-                    self.visit_expr(expr, module_name, caller);
-                }
-                ast::Stmt::Expr { expr, .. } => self.visit_expr(expr, module_name, caller),
-                ast::Stmt::Return { expr, .. } => {
-                    if let Some(expr) = expr {
-                        self.visit_expr(expr, module_name, caller);
-                    }
-                }
-                ast::Stmt::Assert { expr, .. } => self.visit_expr(expr, module_name, caller),
-            }
-        }
-        if let Some(tail) = &block.tail {
-            self.visit_expr(tail, module_name, caller);
+    fn found(&self, path: &str, group: Group) -> Vec<usize> {
+        match path.rsplit_once('.') {
+            Some((module, name)) => self.names.find_in(module, name, group),
+            None => self.names.find_all(path, group),
         }
     }
 
-    fn visit_expr(&mut self, expr: &ast::Expr, module_name: &str, caller: Option<&FunctionKey>) {
-        match &expr.kind {
-            ast::ExprKind::Var(name) => {
-                if let Some(module_ref) = module_prefix(name) {
-                    self.record_module_reference(module_ref);
-                }
+    /// What `path` stands for in the module of the item `item`.
+    fn found_from(&mut self, item: usize, path: &str, group: Group) -> Vec<usize> {
+        let current = self.names.module().to_string();
+        self.names.enter(self.names.module_of(item));
+        let found = self.found(path, group);
+        self.names.enter(current);
+        found
+    }
+
+    /// An `impl` in another module. The import of a module can be there for an
+    /// `impl` whose trait and type come from elsewhere.
+    fn implementation(&mut self, item: usize, def: &ast::ImplDef) {
+        let types = def.target.iter().chain(def.trait_args.first());
+        let heads = types.filter_map(|ty| match &ty.kind {
+            ast::TypeKind::Named { name, .. } => Some(name),
+            _ => None,
+        });
+        let module = self.names.module_of(item);
+        for head in heads {
+            let found = self.found_from(item, head, Group::Types);
+            if found.iter().any(|it| self.names.module_of(*it) != module) {
+                self.modules.insert(module.clone());
             }
-            ast::ExprKind::Call { callee, args, .. } => {
-                if let Some(call_path) = call_path(callee) {
-                    if call_path.len() >= 2 {
-                        let qualifier = call_path[..call_path.len() - 1].join(".");
-                        self.record_module_reference(&qualifier);
-                    } else if let Some(module) =
-                        self.resolve_unqualified_call_module(module_name, &call_path[0])
-                    {
-                        if self.imported_module_set.contains(&module) {
-                            self.used_import_modules.insert(module);
-                        }
-                    }
-                    if let Some(target) = self.resolve_call_target(module_name, &call_path) {
-                        if let Some(caller_key) = caller {
-                            self.function_edges
-                                .entry(caller_key.clone())
-                                .or_default()
-                                .insert(target.clone());
-                        }
-                        if caller != Some(&target) {
-                            self.called_functions.insert(target.clone());
-                        }
-                        if self.imported_module_set.contains(&target.module) {
-                            self.used_import_modules.insert(target.module.clone());
-                        }
-                    }
-                }
-                self.visit_expr(callee, module_name, caller);
-                for arg in args {
-                    self.visit_expr(arg, module_name, caller);
-                }
-            }
-            ast::ExprKind::TemplateLiteral { args, .. } => {
-                for arg in args {
-                    self.visit_expr(arg, module_name, caller);
-                }
-            }
-            ast::ExprKind::Closure {
-                params,
-                ret_type,
-                body,
-            } => {
-                for param in params {
-                    if let Some(ty) = &param.ty {
-                        self.visit_type_expr(ty);
-                    }
-                }
-                if let Some(ret_type) = ret_type {
-                    self.visit_type_expr(ret_type);
-                }
-                self.visit_block(body, module_name, caller);
-            }
-            ast::ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                self.visit_expr(cond, module_name, caller);
-                self.visit_block(then_block, module_name, caller);
-                self.visit_block(else_block, module_name, caller);
-            }
-            ast::ExprKind::While { cond, body, .. } => {
-                self.visit_expr(cond, module_name, caller);
-                self.visit_block(body, module_name, caller);
-            }
-            ast::ExprKind::Loop { body, .. } => self.visit_block(body, module_name, caller),
-            ast::ExprKind::Break { expr, .. } | ast::ExprKind::Return { expr } => {
-                if let Some(expr) = expr {
-                    self.visit_expr(expr, module_name, caller);
-                }
-            }
-            ast::ExprKind::Continue { .. } => {}
-            ast::ExprKind::Match { expr, arms } => {
-                self.visit_expr(expr, module_name, caller);
-                for arm in arms {
-                    self.visit_pattern(&arm.pattern);
-                    if let Some(guard) = &arm.guard {
-                        self.visit_expr(guard, module_name, caller);
-                    }
-                    self.visit_expr(&arm.body, module_name, caller);
-                }
-            }
-            ast::ExprKind::Binary { lhs, rhs, .. } => {
-                self.visit_expr(lhs, module_name, caller);
-                self.visit_expr(rhs, module_name, caller);
-            }
-            ast::ExprKind::Unary { expr, .. }
-            | ast::ExprKind::Borrow { expr, .. }
-            | ast::ExprKind::Await { expr }
-            | ast::ExprKind::Try { expr } => self.visit_expr(expr, module_name, caller),
-            ast::ExprKind::UnsafeBlock { block } | ast::ExprKind::Block { block } => {
-                self.visit_block(block, module_name, caller)
-            }
-            ast::ExprKind::StructInit { name, fields } => {
-                if let Some(module_ref) = module_prefix(name) {
-                    self.record_module_reference(module_ref);
-                }
-                for (_, expr, _) in fields {
-                    self.visit_expr(expr, module_name, caller);
-                }
-            }
-            ast::ExprKind::FieldAccess { base, .. } => self.visit_expr(base, module_name, caller),
-            ast::ExprKind::Int(_, ..)
-            | ast::ExprKind::Float(_, ..)
-            | ast::ExprKind::Bool(_)
-            | ast::ExprKind::Char(_)
-            | ast::ExprKind::String(_)
-            | ast::ExprKind::Unit => {}
         }
     }
 
-    fn visit_pattern(&mut self, pattern: &ast::Pattern) {
-        match &pattern.kind {
-            ast::PatternKind::Or { patterns } => {
-                for nested in patterns {
-                    self.visit_pattern(nested);
+    fn visit_name(&mut self, path: &str, group: Group) {
+        if let Some((module, _)) = path.rsplit_once('.') {
+            self.modules.extend(self.names.modules_named(module));
+        }
+        for item in self.found(path, group) {
+            self.mark(item);
+        }
+    }
+
+    /// The enum of a variant that is written without it.
+    fn visit_variant(&mut self, name: &str) {
+        for item in self.variants.get(name).cloned().unwrap_or_default() {
+            self.mark(item);
+        }
+    }
+
+    /// A function, a constant, a constructor or `Owner::member`.
+    fn visit_value(&mut self, path: &str) {
+        if let Some((owner, _)) = path.split_once("::") {
+            self.visit_name(owner, Group::Types);
+            return self.visit_name(owner, Group::Traits);
+        }
+        self.visit_name(path, Group::Values);
+        self.visit_name(path, Group::Types);
+        self.visit_variant(path);
+    }
+
+    fn visit_item(&mut self, item: &ast::Item) {
+        match item {
+            ast::Item::Function(func) => self.visit_function(func),
+            ast::Item::Struct(def) => {
+                self.visit_generics(&def.generics);
+                for field in &def.fields {
+                    self.visit_type_expr(&field.ty);
+                    field
+                        .default_value
+                        .iter()
+                        .for_each(|it| self.visit_expr(it));
+                }
+                def.invariant.iter().for_each(|it| self.visit_expr(it));
+            }
+            ast::Item::Enum(def) => {
+                self.visit_generics(&def.generics);
+                for variant in &def.variants {
+                    variant
+                        .payload
+                        .iter()
+                        .for_each(|it| self.visit_type_expr(it));
                 }
             }
-            ast::PatternKind::Variant { name, args } => {
-                if let Some(module_ref) = module_prefix(name) {
-                    self.record_module_reference(module_ref);
-                }
-                for arg in args {
-                    self.visit_pattern(arg);
-                }
+            ast::Item::Trait(def) => {
+                self.visit_generics(&def.generics);
+                def.methods.iter().for_each(|it| self.visit_function(it));
             }
-            ast::PatternKind::Struct { name, fields, .. } => {
-                if let Some(module_ref) = module_prefix(name) {
-                    self.record_module_reference(module_ref);
-                }
-                for field in fields {
-                    self.visit_pattern(&field.pattern);
-                }
+            ast::Item::Impl(def) => {
+                self.visit_name(&def.trait_name, Group::Traits);
+                self.visit_name(&def.trait_name, Group::Types);
+                let types = def.trait_args.iter().chain(&def.target);
+                types.for_each(|ty| self.visit_type_expr(ty));
+                def.methods.iter().for_each(|it| self.visit_function(it));
             }
-            ast::PatternKind::Binding { pattern, .. } => self.visit_pattern(pattern),
-            ast::PatternKind::Float(_) | ast::PatternKind::Range { .. } => {}
-            ast::PatternKind::Wildcard
-            | ast::PatternKind::Var(_)
-            | ast::PatternKind::Int(_, ..)
-            | ast::PatternKind::Char(_)
-            | ast::PatternKind::String(_)
-            | ast::PatternKind::Bool(_)
-            | ast::PatternKind::Unit => {}
+        }
+    }
+
+    fn visit_function(&mut self, func: &ast::Function) {
+        self.visit_generics(&func.generics);
+        let types = func.params.iter().map(|it| &it.ty).chain([&func.ret_type]);
+        types.for_each(|ty| self.visit_type_expr(ty));
+        let contracts = func.requires.iter().chain(&func.ensures);
+        contracts.for_each(|expr| self.visit_expr(expr));
+        self.visit_block(&func.body);
+    }
+
+    /// The traits of `T: Trait`.
+    fn visit_generics(&mut self, generics: &[ast::GenericParam]) {
+        for bound in generics.iter().flat_map(|generic| &generic.bounds) {
+            self.visit_name(bound, Group::Traits);
         }
     }
 
     fn visit_type_expr(&mut self, ty: &ast::TypeExpr) {
         match &ty.kind {
-            ast::TypeKind::DynTrait { trait_name } => {
-                if let Some(module_ref) = module_prefix(trait_name) {
-                    self.record_module_reference(module_ref);
-                }
-            }
             ast::TypeKind::Named { name, args } => {
-                if let Some(module_ref) = module_prefix(name) {
-                    self.record_module_reference(module_ref);
-                }
-                for arg in args {
-                    self.visit_type_expr(arg);
-                }
+                self.visit_name(name, Group::Types);
+                args.iter().for_each(|arg| self.visit_type_expr(arg));
             }
+            ast::TypeKind::DynTrait { trait_name } => self.visit_name(trait_name, Group::Traits),
             ast::TypeKind::Unit | ast::TypeKind::Hole => {}
         }
     }
 
-    fn visit_trait_bounds(&mut self, bounds: &[String]) {
-        for bound in bounds {
-            if let Some(module_ref) = module_prefix(bound) {
-                self.record_module_reference(module_ref);
-            }
-        }
-    }
-
-    fn resolve_call_target(
-        &self,
-        caller_module: &str,
-        call_path: &[String],
-    ) -> Option<FunctionKey> {
-        if call_path.is_empty() {
-            return None;
-        }
-
-        if call_path.len() == 1 {
-            let name = call_path[0].clone();
-            let module = self.resolve_unqualified_call_module(caller_module, &name)?;
-            let key = FunctionKey { module, name };
-            return self.function_decls.contains_key(&key).then_some(key);
-        }
-
-        let qualifier = call_path[..call_path.len() - 1].join(".");
-        let module = self.normalize_module_reference(&qualifier);
-        let name = call_path[call_path.len() - 1].clone();
-        let key = FunctionKey { module, name };
-        self.function_decls.contains_key(&key).then_some(key)
-    }
-
-    fn resolve_unqualified_call_module(&self, caller_module: &str, name: &str) -> Option<String> {
-        if let Some(candidates) = self.resolution.function_modules.get(name) {
-            if candidates.contains(caller_module) {
-                return Some(caller_module.to_string());
-            }
-            if candidates.len() == 1 {
-                return candidates.iter().next().cloned();
-            }
-            return None;
-        }
-
-        let key = FunctionKey {
-            module: caller_module.to_string(),
-            name: name.to_string(),
-        };
-        self.function_decls.contains_key(&key).then_some(key.module)
-    }
-
-    fn normalize_module_reference(&self, module_ref: &str) -> String {
-        if !module_ref.contains('.') {
-            if let Some(mapped) = self.resolution.import_aliases.get(module_ref) {
-                return mapped.clone();
-            }
-        }
-        module_ref.to_string()
-    }
-
-    fn record_module_reference(&mut self, module_ref: &str) {
-        let module = self.normalize_module_reference(module_ref);
-        if self.imported_module_set.contains(&module) {
-            self.used_import_modules.insert(module);
-        }
-    }
-
-    fn emit_unused_import_warnings(&mut self) {
-        for (path, infos) in &self.imports {
-            if self.used_import_modules.contains(path) {
-                continue;
-            }
-            for info in infos {
-                let mut diagnostic = Diagnostic::warning(
-                    UNUSED_IMPORT_CODE,
-                    format!("unused import '{}'", path),
-                    self.file,
-                    info.span,
-                )
-                .with_help("remove the import or use a symbol from that module");
-                if let Some(fix_span) = unused_import_fix_span(self.source, info.span) {
-                    diagnostic = diagnostic.with_fix(SuggestedFix {
-                        message: format!("remove unused import '{}'", path),
-                        replacement: Some(String::new()),
-                        start: Some(fix_span.start),
-                        end: Some(fix_span.end),
-                    });
-                }
-                self.diagnostics.push(diagnostic);
-            }
-        }
-    }
-
-    fn emit_unused_function_warnings(&mut self) {
-        let roots = self
-            .function_decls
-            .keys()
-            .filter(|key| key.name == "main")
-            .cloned()
-            .collect::<Vec<_>>();
-        let reachable = reachable_from_roots(&roots, &self.function_edges, &self.function_decls);
-
-        for (key, decl) in &self.function_decls {
-            if key.name == "main" || decl.is_extern || decl.is_intrinsic {
-                continue;
-            }
-
-            if !roots.is_empty() && !reachable.contains(key) {
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        UNUSED_FUNCTION_CODE,
-                        format!(
-                            "function '{}' is unreachable from entrypoint",
-                            key.display()
-                        ),
-                        self.file,
-                        decl.span,
-                    )
-                    .with_help("remove the function or invoke it from reachable code"),
-                );
-                continue;
-            }
-
-            if !self.called_functions.contains(key) {
-                self.diagnostics.push(
-                    Diagnostic::warning(
-                        UNUSED_FUNCTION_CODE,
-                        format!("function '{}' is never called", key.display()),
-                        self.file,
-                        decl.span,
-                    )
-                    .with_help("remove the function or invoke it from live code paths"),
-                );
-            }
-        }
-    }
-
-    fn emit_unused_variable_warnings(&mut self) {
-        for (index, item) in self.program.items.iter().enumerate() {
-            let module_name = module_for_item(self.program, self.item_modules, index);
-            if module_name != self.entry_module {
-                continue;
-            }
-            match item {
-                ast::Item::Function(func) => {
-                    if is_internal_function(func) {
-                        continue;
+    fn visit_block(&mut self, block: &ast::Block) {
+        for stmt in &block.stmts {
+            match stmt {
+                ast::Stmt::Let { name, ty, expr, .. } => {
+                    if let Some((_, strukt)) = struct_let(name) {
+                        self.visit_name(strukt, Group::Types);
                     }
-                    self.diagnostics.extend(collect_unused_variable_warnings(
-                        func,
-                        self.file,
-                        self.source,
-                    ));
+                    ty.iter().for_each(|ty| self.visit_type_expr(ty));
+                    self.visit_expr(expr);
                 }
-                ast::Item::Trait(trait_def) => {
-                    // Without a body there is nothing that could use a parameter.
-                    for method in trait_def.methods.iter().filter(|it| it.is_default) {
-                        self.diagnostics.extend(collect_unused_variable_warnings(
-                            method,
-                            self.file,
-                            self.source,
-                        ));
-                    }
+                ast::Stmt::Assign { path, expr, .. } => {
+                    let indices = ast::place_index_exprs(path);
+                    indices.into_iter().for_each(|it| self.visit_expr(it));
+                    self.visit_expr(expr);
                 }
-                ast::Item::Impl(impl_def) => {
-                    for method in &impl_def.methods {
-                        self.diagnostics.extend(collect_unused_variable_warnings(
-                            method,
-                            self.file,
-                            self.source,
-                        ));
-                    }
+                ast::Stmt::Expr { expr, .. } | ast::Stmt::Assert { expr, .. } => {
+                    self.visit_expr(expr);
                 }
-                ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+                ast::Stmt::Return { expr, .. } => expr.iter().for_each(|it| self.visit_expr(it)),
             }
+        }
+        block.tail.iter().for_each(|tail| self.visit_expr(tail));
+    }
+
+    fn visit_expr(&mut self, expr: &ast::Expr) {
+        use ast::ExprKind::*;
+        match &expr.kind {
+            Int(..) | Float(..) | Bool(_) | Char(_) | String(_) | Unit | Continue { .. } => {}
+            Var(name) => match name.strip_prefix(ast::CAST_BUILTIN_PREFIX) {
+                Some(ty) => {
+                    let is_name = |c: char| c == '_' || c == '.' || c.is_alphanumeric();
+                    let names = ty.split(|c| !is_name(c));
+                    names.for_each(|name| self.visit_name(name, Group::Types));
+                }
+                None => self.visit_value(name),
+            },
+            TemplateLiteral { args, .. } => args.iter().for_each(|arg| self.visit_expr(arg)),
+            Call {
+                callee,
+                args,
+                type_args,
+                ..
+            } => {
+                self.visit_expr(callee);
+                type_args.iter().for_each(|ty| self.visit_type_expr(ty));
+                args.iter().for_each(|arg| self.visit_expr(arg));
+            }
+            Closure {
+                params,
+                ret_type,
+                body,
+            } => {
+                let types = params.iter().flat_map(|param| &param.ty).chain(ret_type);
+                types.for_each(|ty| self.visit_type_expr(ty));
+                self.visit_block(body);
+            }
+            If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.visit_expr(cond);
+                self.visit_block(then_block);
+                self.visit_block(else_block);
+            }
+            While { cond, body, .. } => {
+                self.visit_expr(cond);
+                self.visit_block(body);
+            }
+            Loop { body, .. } => self.visit_block(body),
+            Break { expr, .. } | Return { expr } => {
+                expr.iter().for_each(|expr| self.visit_expr(expr));
+            }
+            Match { expr, arms } => {
+                self.visit_expr(expr);
+                for arm in arms {
+                    self.visit_pattern(&arm.pattern);
+                    arm.guard.iter().for_each(|guard| self.visit_expr(guard));
+                    self.visit_expr(&arm.body);
+                }
+            }
+            Binary { lhs, rhs, .. } => {
+                self.visit_expr(lhs);
+                self.visit_expr(rhs);
+            }
+            Unary { expr, .. } | Borrow { expr, .. } | Await { expr } | Try { expr } => {
+                self.visit_expr(expr);
+            }
+            UnsafeBlock { block } | Block { block } => self.visit_block(block),
+            StructInit { name, fields } => {
+                self.visit_value(name);
+                fields.iter().for_each(|(_, it, _)| self.visit_expr(it));
+            }
+            FieldAccess { base, .. } => {
+                if let Some(path) = dotted_path(expr) {
+                    self.visit_value(&path);
+                }
+                self.visit_expr(base);
+            }
+        }
+    }
+
+    fn visit_pattern(&mut self, pattern: &ast::Pattern) {
+        use ast::PatternKind::*;
+        match &pattern.kind {
+            Wildcard
+            | Var(_)
+            | Int(..)
+            | Bool(_)
+            | Char(_)
+            | String(_)
+            | Unit
+            | Float(_)
+            | Range { .. } => {}
+            Or { patterns } => patterns.iter().for_each(|it| self.visit_pattern(it)),
+            Variant { name, args } => {
+                self.visit_value(name);
+                args.iter().for_each(|arg| self.visit_pattern(arg));
+            }
+            Struct { name, fields, .. } => {
+                self.visit_value(name);
+                let patterns = fields.iter().map(|field| &field.pattern);
+                patterns.for_each(|it| self.visit_pattern(it));
+            }
+            Binding { pattern, .. } => self.visit_pattern(pattern),
         }
     }
 }
 
+/// A constant or an alias, which the parser writes as a function.
+fn is_internal_function(func: &ast::Function) -> bool {
+    decode_internal_const(&func.name).is_some() || decode_internal_type_alias(&func.name).is_some()
+}
+
 fn collect_unused_variable_warnings(
     func: &ast::Function,
+    labels: &BTreeSet<String>,
     file: &str,
     source: &str,
 ) -> Vec<Diagnostic> {
     let mut analyzer = VariableAnalyzer::new(file, source);
     analyzer.enter_scope();
-    for param in &func.params {
-        let fix_span = find_first_identifier_span(source, param.span, &param.name);
-        analyzer.declare_binding(param.name.clone(), param.span, fix_span);
+    for param in func.params.iter().filter(|param| param.name != "self") {
+        let fix = match labels.contains(&param.name) {
+            true => None,
+            false => prefix_fix(source, param.span, &param.name),
+        };
+        analyzer.declare_binding(param.name.clone(), param.span, fix);
     }
     if let Some(requires) = &func.requires {
         analyzer.visit_expr(requires);
@@ -642,7 +611,8 @@ struct VariableAnalyzer<'a> {
 struct Binding {
     name: String,
     span: Span,
-    fix_span: Option<Span>,
+    /// The place of the name, and what to write there.
+    fix: Option<(Span, String)>,
     used: bool,
 }
 
@@ -684,21 +654,19 @@ impl<'a> VariableAnalyzer<'a> {
             )
             .with_help("prefix with '_' to mark intentionally unused");
 
-            if let Some(fix_span) = binding.fix_span {
-                if span_text(self.source, fix_span) == Some(binding.name.as_str()) {
-                    diagnostic = diagnostic.with_fix(SuggestedFix {
-                        message: format!("prefix unused variable '{}' with '_'", binding.name),
-                        replacement: Some(format!("_{}", binding.name)),
-                        start: Some(fix_span.start),
-                        end: Some(fix_span.end),
-                    });
-                }
+            if let Some((span, text)) = &binding.fix {
+                diagnostic = diagnostic.with_fix(SuggestedFix {
+                    message: format!("prefix unused variable '{}' with '_'", binding.name),
+                    replacement: Some(text.clone()),
+                    start: Some(span.start),
+                    end: Some(span.end),
+                });
             }
             self.diagnostics.push(diagnostic);
         }
     }
 
-    fn declare_binding(&mut self, name: String, span: Span, fix_span: Option<Span>) {
+    fn declare_binding(&mut self, name: String, span: Span, fix: Option<(Span, String)>) {
         if self.scopes.is_empty() {
             self.enter_scope();
         }
@@ -706,7 +674,7 @@ impl<'a> VariableAnalyzer<'a> {
         self.bindings.push(Binding {
             name,
             span,
-            fix_span,
+            fix,
             used: false,
         });
         if let Some(scope) = self.scopes.last_mut() {
@@ -747,8 +715,9 @@ impl<'a> VariableAnalyzer<'a> {
                 name, expr, span, ..
             } => {
                 self.visit_expr(expr);
-                let fix_span = find_let_binding_name_span(self.source, *span, name);
-                self.declare_binding(name.clone(), *span, fix_span);
+                let place = find_let_binding_name_span(self.source, *span, name);
+                let fix = place.map(|place| (place, format!("_{name}")));
+                self.declare_binding(name.clone(), *span, fix);
             }
             ast::Stmt::Assign {
                 target, path, expr, ..
@@ -786,8 +755,8 @@ impl<'a> VariableAnalyzer<'a> {
             ast::ExprKind::Closure { params, body, .. } => {
                 self.enter_scope();
                 for param in params {
-                    let fix_span = find_first_identifier_span(self.source, param.span, &param.name);
-                    self.declare_binding(param.name.clone(), param.span, fix_span);
+                    let fix = prefix_fix(self.source, param.span, &param.name);
+                    self.declare_binding(param.name.clone(), param.span, fix);
                 }
                 self.visit_block(body);
                 self.exit_scope();
@@ -841,8 +810,8 @@ impl<'a> VariableAnalyzer<'a> {
                 }
             }
             ast::ExprKind::FieldAccess { base, .. } => self.visit_expr(base),
-            ast::ExprKind::Int(_, ..)
-            | ast::ExprKind::Float(_, ..)
+            ast::ExprKind::Int(..)
+            | ast::ExprKind::Float(..)
             | ast::ExprKind::Bool(_)
             | ast::ExprKind::Char(_)
             | ast::ExprKind::String(_)
@@ -852,50 +821,85 @@ impl<'a> VariableAnalyzer<'a> {
 
     fn bind_pattern_vars(&mut self, pattern: &ast::Pattern) {
         let mut vars = Vec::new();
-        collect_pattern_vars(pattern, &mut vars);
+        collect_pattern_vars(pattern, Rewrite::Name, self.source, &mut vars);
         let mut seen = BTreeSet::new();
-        for (name, span) in vars {
-            if !seen.insert(name.clone()) {
-                continue;
+        for (name, span, fix) in vars {
+            if seen.insert(name.clone()) {
+                self.declare_binding(name, span, fix);
             }
-            let fix_span = if span_text(self.source, span) == Some(name.as_str()) {
-                Some(span)
-            } else {
-                None
-            };
-            self.declare_binding(name, span, fix_span);
         }
     }
 }
 
-fn collect_pattern_vars(pattern: &ast::Pattern, out: &mut Vec<(String, Span)>) {
+/// What another name for the variable of a pattern takes.
+#[derive(Clone, Copy)]
+enum Rewrite {
+    Name,
+    /// `P { x }` has the name of the field too.
+    Field,
+    /// `A(x) | B(x)` needs the same name in each part.
+    Nothing,
+}
+
+type PatternVariable = (String, Span, Option<(Span, String)>);
+
+fn collect_pattern_vars(
+    pattern: &ast::Pattern,
+    rewrite: Rewrite,
+    source: &str,
+    out: &mut Vec<PatternVariable>,
+) {
+    let inner = match rewrite {
+        Rewrite::Nothing => Rewrite::Nothing,
+        _ => Rewrite::Name,
+    };
     match &pattern.kind {
-        ast::PatternKind::Var(name) => out.push((name.clone(), pattern.span)),
+        ast::PatternKind::Var(name) => {
+            let is_name = span_text(source, pattern.span) == Some(name.as_str());
+            let text = match rewrite {
+                Rewrite::Name => Some(format!("_{name}")),
+                Rewrite::Field => Some(format!("{name}: _{name}")),
+                Rewrite::Nothing => None,
+            };
+            let fix = text.filter(|_| is_name).map(|text| (pattern.span, text));
+            out.push((name.clone(), pattern.span, fix));
+        }
         ast::PatternKind::Or { patterns } => {
             for nested in patterns {
-                collect_pattern_vars(nested, out);
+                collect_pattern_vars(nested, Rewrite::Nothing, source, out);
             }
         }
         ast::PatternKind::Variant { args, .. } => {
             for arg in args {
-                collect_pattern_vars(arg, out);
+                collect_pattern_vars(arg, inner, source, out);
             }
         }
         ast::PatternKind::Struct { fields, .. } => {
             for field in fields {
-                collect_pattern_vars(&field.pattern, out);
+                let before = source.get(..field.pattern.span.start).unwrap_or_default();
+                let is_short = !before.trim_end().ends_with(':');
+                let rewrite = match inner {
+                    Rewrite::Name if is_short => Rewrite::Field,
+                    other => other,
+                };
+                collect_pattern_vars(&field.pattern, rewrite, source, out);
             }
         }
         ast::PatternKind::Binding {
             name,
-            pattern: inner,
+            pattern: nested,
         } => {
-            out.push((name.clone(), pattern.span));
-            collect_pattern_vars(inner, out);
+            let fix = match rewrite {
+                Rewrite::Name => prefix_fix(source, pattern.span, name),
+                Rewrite::Field | Rewrite::Nothing => None,
+            };
+            out.push((name.clone(), pattern.span, fix));
+            collect_pattern_vars(nested, inner, source, out);
         }
-        ast::PatternKind::Float(_) | ast::PatternKind::Range { .. } => {}
-        ast::PatternKind::Wildcard
-        | ast::PatternKind::Int(_, ..)
+        ast::PatternKind::Float(_)
+        | ast::PatternKind::Range { .. }
+        | ast::PatternKind::Wildcard
+        | ast::PatternKind::Int(..)
         | ast::PatternKind::Char(_)
         | ast::PatternKind::String(_)
         | ast::PatternKind::Bool(_)
@@ -903,75 +907,10 @@ fn collect_pattern_vars(pattern: &ast::Pattern, out: &mut Vec<(String, Span)>) {
     }
 }
 
-fn module_for_item(
-    program: &ast::Program,
-    item_modules: &[Option<Vec<String>>],
-    index: usize,
-) -> String {
-    if let Some(module) = item_modules
-        .get(index)
-        .and_then(|module| module.as_ref())
-        .map(|module| module.join("."))
-    {
-        return module;
-    }
-    if let Some(module) = &program.module {
-        return module.path.join(".");
-    }
-    ROOT_MODULE.to_string()
-}
-
-fn is_internal_function(func: &ast::Function) -> bool {
-    decode_internal_type_alias(&func.name).is_some() || decode_internal_const(&func.name).is_some()
-}
-
-fn call_path(expr: &ast::Expr) -> Option<Vec<String>> {
-    let ast::ExprKind::Var(name) = &expr.kind else {
-        return None;
-    };
-    let parts = name
-        .split('.')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts)
-    }
-}
-
-fn module_prefix(path: &str) -> Option<&str> {
-    let idx = path.rfind('.')?;
-    if idx == 0 || idx + 1 >= path.len() {
-        return None;
-    }
-    Some(&path[..idx])
-}
-
-fn reachable_from_roots(
-    roots: &[FunctionKey],
-    edges: &BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
-    decls: &BTreeMap<FunctionKey, FunctionDecl>,
-) -> BTreeSet<FunctionKey> {
-    let mut reachable = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    for root in roots {
-        if decls.contains_key(root) && reachable.insert(root.clone()) {
-            queue.push_back(root.clone());
-        }
-    }
-    while let Some(current) = queue.pop_front() {
-        if let Some(next) = edges.get(&current) {
-            for target in next {
-                if reachable.insert(target.clone()) {
-                    queue.push_back(target.clone());
-                }
-            }
-        }
-    }
-    reachable
+/// `_name` for the name at the start of `span`.
+fn prefix_fix(source: &str, span: Span, name: &str) -> Option<(Span, String)> {
+    let place = find_first_identifier_span(source, span, name)?;
+    Some((place, format!("_{name}")))
 }
 
 fn unused_import_fix_span(source: &str, import_span: Span) -> Option<Span> {
@@ -1087,30 +1026,97 @@ fn span_text(source: &str, span: Span) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{ir_builder::build, parser::parse, resolver::resolve_with_item_modules};
+    use std::fs;
 
     use super::analyze_unused_warnings;
+    use crate::diagnostics::Diagnostic;
+    use crate::driver::{run_frontend, FrontendOptions, FrontendOutput};
 
-    fn analyze(source: &str) -> Vec<crate::diagnostics::Diagnostic> {
-        let file = "test.aic";
-        let (program, parse_diags) = parse(source, file);
-        assert!(parse_diags.is_empty(), "parse diagnostics={parse_diags:#?}");
-        let program = program.expect("program");
-        let item_modules = program
-            .items
+    fn frontend(files: &[(&str, &str)]) -> (tempfile::TempDir, FrontendOutput) {
+        let dir = tempfile::tempdir().expect("folder");
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            fs::write(path, text).expect("file");
+        }
+        let input = match files[0].0 {
+            "aic.toml" => dir.path().to_path_buf(),
+            name => dir.path().join(name),
+        };
+        let front = run_frontend(&input).expect("program");
+        (dir, front)
+    }
+
+    fn analyze_files(files: &[(&str, &str)]) -> Vec<Diagnostic> {
+        let (_dir, front) = frontend(files);
+        let errors: Vec<_> = front
+            .diagnostics
             .iter()
-            .map(|_| program.module.as_ref().map(|module| module.path.clone()))
-            .collect::<Vec<_>>();
-        let ir = build(&program);
-        let (resolution, resolve_diags) =
-            resolve_with_item_modules(&ir, file, Some(item_modules.as_slice()));
-        assert!(
-            !resolve_diags
-                .iter()
-                .any(crate::diagnostics::Diagnostic::is_error),
-            "resolve diagnostics={resolve_diags:#?}"
+            .filter(|it| it.is_error())
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let source = fs::read_to_string(&front.file).expect("source");
+        let found = analyze_unused_warnings(&front, FrontendOptions::default(), &source);
+        for diagnostic in &found {
+            assert!(diagnostic.spans.iter().all(|span| span.file == front.file));
+        }
+        found
+    }
+
+    /// The messages without the fixed texts around the names.
+    fn unused(files: &[(&str, &str)]) -> Vec<String> {
+        let found = analyze_files(files).into_iter();
+        let mut found: Vec<_> = found.map(|it| (it.spans[0].start, it.message)).collect();
+        found.sort();
+        let found = found.into_iter().map(|(_, message)| {
+            let words = message.split_whitespace().filter(|it| *it != "unused");
+            words
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace('\'', "")
+        });
+        found.collect()
+    }
+
+    /// `source` with all fixes, which is still a program without errors.
+    fn fixed(source: &str) -> String {
+        let mut edits: Vec<_> = analyze_files(&[("main.aic", source)])
+            .into_iter()
+            .flat_map(|it| it.suggested_fixes)
+            .map(|fix| {
+                (
+                    fix.start.unwrap(),
+                    fix.end.unwrap(),
+                    fix.replacement.unwrap(),
+                )
+            })
+            .collect();
+        edits.sort();
+        let mut text = source.to_string();
+        for (start, end, new) in edits.iter().rev() {
+            text.replace_range(*start..*end, new);
+        }
+        analyze_files(&[("main.aic", &text)]);
+        text
+    }
+
+    #[test]
+    fn detects_unused_import_function_and_variable_with_fixes() {
+        let source = "module demo.main;\nimport std.io;\n\nfn helper() -> Int { 1 }\n\
+                      fn dead() -> Int { 2 }\n\
+                      fn main() -> Int { let scratch = helper(); 0 }\n";
+        assert_eq!(
+            unused(&[("main.aic", source)]),
+            [
+                "import std.io",
+                "function demo.main.dead",
+                "variable scratch"
+            ]
         );
-        analyze_unused_warnings(&program, &resolution, item_modules.as_slice(), file, source)
+        let new = source.replace("import std.io;\n", "");
+        let new = new.replace("let scratch", "let _scratch");
+        assert_eq!(fixed(source), new);
     }
 
     #[test]
@@ -1121,7 +1127,9 @@ mod tests {
                       fn twice(self: T, unused: Int) -> Int { let gone = 1; self.scaled(2) }\n\
                       }\n\
                       fn main() -> Int { 0 }\n";
-        let messages: Vec<_> = analyze(source).into_iter().map(|it| it.message).collect();
+        let messages = analyze_files(&[("main.aic", source)]).into_iter();
+        let mut messages: Vec<_> = messages.map(|it| it.message).collect();
+        messages.sort();
         assert_eq!(
             messages,
             ["unused variable 'gone'", "unused variable 'unused'"]
@@ -1129,73 +1137,186 @@ mod tests {
     }
 
     #[test]
-    fn detects_unused_import_function_and_variable_with_fixes() {
-        let source = concat!(
-            "module demo.main;\n",
-            "import std.io;\n",
-            "\n",
-            "fn helper() -> Int {\n",
-            "    1\n",
-            "}\n",
-            "\n",
-            "fn dead() -> Int {\n",
-            "    2\n",
-            "}\n",
-            "\n",
-            "fn main() -> Int {\n",
-            "    let scratch = helper();\n",
-            "    0\n",
-            "}\n",
+    fn does_not_warn_when_symbols_are_used_or_intentionally_prefixed() {
+        let source = "module demo.main;\nfn helper() -> Int { 1 }\n\
+                      fn main() -> Int { let _scratch = helper(); _scratch }\n";
+        assert_eq!(analyze_files(&[("main.aic", source)]), []);
+    }
+
+    #[test]
+    fn an_import_can_be_used_in_every_place_with_a_name() {
+        let a = "module a.util;\n\
+            pub struct Id { pub n: Int }\n\
+            pub enum Mode { On, Off }\n\
+            pub trait Size[T] { fn size(self: T) -> Int; }\n\
+            impl Id { pub fn next(self) -> Int { self.n + 1 } }\n\
+            const LIMIT: Int = 4;\n\
+            type Count = Int;\n\
+            pub fn make(n: Int) -> Id { Id { n: n } }\n\
+            pub fn wide(n: Int) -> Int { n }\n";
+        // Uses the types of `a.util` without a name for them.
+        let c = "module c.more;\nimport a.util;\n\
+                 pub fn first() -> Id { util.make(1) }\n\
+                 pub fn mode() -> Mode { On }\n";
+        for (used, body) in [
+            (true, "fn main() -> Int { util.make(1); 0 }"),
+            (true, "fn main() -> Int { a.util.make(1); 0 }"),
+            (true, "fn main() -> Int { wide(1) }"),
+            (true, "fn main() -> Int { let f: Fn(Int) -> Int = wide; f(1) }"),
+            (true, "fn main() -> Int { util.LIMIT }"),
+            (true, "fn main() -> Int { a.util.LIMIT }"),
+            (true, "fn main() -> Int { LIMIT }"),
+            (true, "fn main() -> Int { let n: util.Count = 1; n }"),
+            (true, "fn main() -> Int { 1u8 as a.util.Count }"),
+            (true, "fn main() -> Int { 1u8 as Count }"),
+            (true, "fn main() -> Int { let x: a.util.Id = more.first(); x.n }"),
+            (true, "fn main() -> Int { more.first().next() }"),
+            (true, "fn main() -> Int { let Id { n } = more.first(); n }"),
+            (true, "fn main() -> Int { match more.mode() { On => 1, _ => 0 } }"),
+            (true, "fn main() -> Int { match more.mode() { Mode::On => 1, _ => 0 } }"),
+            (true, "fn main() -> Int { if more.mode() == more.mode() { 1 } else { 0 } }\n\
+                    impl Eq[Mode] { fn eq(self: Mode, other: Mode) -> Bool { true } }"),
+            (true, "struct Room { n: Int }\n\
+                    impl Size[Room] { fn size(self: Room) -> Int { self.n } }\n\
+                    fn main() -> Int { Room { n: 1 }.size() }"),
+            (true, "fn all[T: Size](x: T) -> Int { x.size() }\nfn main() -> Int { 0 }"),
+            (true, "fn main() -> Int requires LIMIT > 1 { 0 }"),
+            (true, "const MORE: Int = LIMIT + 1;\nfn main() -> Int { 0 }"),
+            (true, "struct Room { n: Int = LIMIT }\nfn main() -> Int { 0 }"),
+            (false, "fn main() -> Int { more.first().n }"),
+            (false, "fn wide(n: Int) -> Int { n }\nfn main() -> Int { wide(more.first().n) }"),
+            // A comment and a string are not a use.
+            (false, "// util.make\nfn main() -> Int { let s = \"util.LIMIT\"; if s == \"\" { 1 } else { 0 } }"),
+        ] {
+            let mut head = "module app.main;\nimport a.util;\n".to_string();
+            if body.contains("more.") {
+                head += "import c.more;\n";
+            }
+            if body.contains("impl Eq") {
+                head += "import std.traits;\n";
+            }
+            let main = format!("{head}{body}\n");
+            let found = unused(&[
+                ("aic.toml", "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n"),
+                ("src/main.aic", &main),
+                ("src/a/util.aic", a),
+                ("src/c/more.aic", c),
+            ]);
+            let imports: Vec<_> = found.iter().filter(|it| it.starts_with("import")).collect();
+            match used {
+                true => assert!(imports.is_empty(), "{body}: {imports:?}"),
+                false => assert_eq!(imports, ["import a.util"], "{body}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_import_can_be_used_by_syntax_without_a_name() {
+        // `more` gives the values, so `main` does not name their modules.
+        let more = "module more;\nimport std.vec;\nimport std.map;\nimport std.range;\n\
+                    import std.string;\nimport std.bytes;\n\
+                    pub fn list() -> Vec[Int] { [1, 2] }\n\
+                    pub fn table() -> Map[Int, Int] { map.insert(map.new_map(), 0, 1) }\n";
+        for (module, body) in [
+            ("std.vec", "let n = [1, 2]; 0"),
+            ("std.vec", "let n = more.list(); n[0]"),
+            ("std.vec", "more.list().len()"),
+            ("std.map", "let n = more.table(); n[0]"),
+            ("std.range", "let n = 1..3; 0"),
+            ("std.traits", "if 1.debug() == \"1\" { 1 } else { 0 }"),
+        ] {
+            let main = format!(
+                "module app.main;\nimport more;\nimport {module};\n\
+                 fn main() -> Int {{ {body} }}\n"
+            );
+            let main = match body.contains("more.") {
+                true => main,
+                false => main.replace("import more;\n", ""),
+            };
+            let found = unused(&[
+                (
+                    "aic.toml",
+                    "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+                ),
+                ("src/main.aic", &main),
+                ("src/more.aic", more),
+            ]);
+            assert!(
+                !found.iter().any(|it| it.starts_with("import")),
+                "{body}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_function_can_be_used_without_a_call() {
+        let source = "module app.main;\n\
+             struct Id { n: Int }\n\
+             fn from_method() -> Int { 1 }\n\
+             impl Id { fn get(self) -> Int { self.n + from_method() } }\n\
+             fn twice(n: Int) -> Int { n * 2 }\n\
+             fn apply(f: Fn(Int) -> Int, n: Int) -> Int { f(n) }\n\
+             #[test]\nfn checks() -> () { helper(); }\n\
+             fn helper() -> Int { 1 }\n\
+             fn dead() -> Int { also_dead() }\n\
+             fn also_dead() -> Int { dead_loop() }\n\
+             fn dead_loop() -> Int { also_dead() }\n\
+             pub fn unused_too() -> Int { 1 }\n\
+             fn main() -> Int { apply(twice, Id { n: 1 }.get()) }\n";
+        assert_eq!(
+            unused(&[("main.aic", source)]),
+            [
+                "function app.main.dead",
+                "function app.main.also_dead",
+                "function app.main.dead_loop",
+                "function app.main.unused_too",
+            ]
         );
-
-        let first = analyze(source);
-        let second = analyze(source);
-        assert_eq!(first, second);
-        assert!(first.iter().any(|diag| diag.code == "E6004"));
-        assert!(first.iter().any(|diag| diag.code == "E6005"));
-        assert!(first.iter().any(|diag| diag.code == "E6006"));
-
-        let import_diag = first
-            .iter()
-            .find(|diag| diag.code == "E6004")
-            .expect("missing E6004");
+        let library = source.replace("fn main() -> Int {", "fn start() -> Int {");
+        let found = analyze_files(&[("lib.aic", &library)]);
+        let messages: Vec<_> = found.iter().map(|it| it.message.as_str()).collect();
+        assert!(messages.contains(&"function 'app.main.start' is never called"));
         assert!(
-            !import_diag.suggested_fixes.is_empty(),
-            "missing import fix: {import_diag:#?}"
-        );
-
-        let variable_diag = first
-            .iter()
-            .find(|diag| diag.code == "E6006" && diag.message.contains("scratch"))
-            .expect("missing E6006 for scratch");
-        assert!(
-            variable_diag
-                .suggested_fixes
-                .iter()
-                .any(|fix| fix.replacement.as_deref() == Some("_scratch")),
-            "expected _scratch fix, got {variable_diag:#?}"
+            !messages.iter().any(|it| it.contains("unused_too")),
+            "{messages:?}"
         );
     }
 
     #[test]
-    fn does_not_warn_when_symbols_are_used_or_intentionally_prefixed() {
-        let source = concat!(
-            "module demo.main;\n",
-            "\n",
-            "fn helper() -> Int {\n",
-            "    1\n",
-            "}\n",
-            "\n",
-            "fn main() -> Int {\n",
-            "    let _scratch = helper();\n",
-            "    _scratch\n",
-            "}\n",
-        );
+    fn a_fix_for_a_variable_keeps_the_program() {
+        let source = "module app.main;\n\
+             struct P { x: Int, y: Int }\n\
+             enum E { A(Int), B(Int), C(P) }\n\
+             trait Area[T] { fn area(self: T, scale: Int) -> Int; }\n\
+             impl Area[P] { fn area(self: P, scale: Int) -> Int { 1 } }\n\
+             fn labelled(count: Int, plain: Int) -> Int { 1 }\n\
+             fn field(p: P) -> Int { match p { P { x, y: high } => 1 } }\n\
+             fn inner(e: E) -> Int { match e { A(n) | B(n) => 1, C(P { x, y }) => x } }\n\
+             fn main() -> Int {\n\
+             \x20   let f = |a: Int, b: Int| -> Int { a };\n\
+             \x20   for i in 0..2 { f(1, 2); };\n\
+             \x20   let p = P { x: 1, y: 2 };\n\
+             \x20   labelled(count: 1, plain: field(p)) + inner(A(1)) + p.area(2)\n\
+             }\n";
+        let new = fixed(source);
+        for (line, expected) in [
+            ("impl Area[P]", "area(self: P, _scale: Int)"),
+            ("fn labelled", "(count: Int, plain: Int)"),
+            ("fn field", "P { x: _x, y: _high }"),
+            ("fn inner", "A(n) | B(n) => 1, C(P { x, y: _y }) => x"),
+            ("    let f", "|a: Int, _b: Int|"),
+        ] {
+            let found = new.lines().find(|it| it.starts_with(line)).expect("line");
+            assert!(found.contains(expected), "{found}");
+        }
+        assert!(!new.contains("_self"), "{new}");
+    }
 
-        let diagnostics = analyze(source);
-        assert!(
-            diagnostics.is_empty(),
-            "unexpected diagnostics: {diagnostics:#?}"
-        );
+    #[test]
+    fn a_program_with_errors_has_no_warnings() {
+        let source = "module app.main;\nimport std.io;\nfn main() -> Int { nope(1) }\n";
+        let (_dir, front) = frontend(&[("main.aic", source)]);
+        let options = FrontendOptions::default();
+        assert_eq!(analyze_unused_warnings(&front, options, source), []);
     }
 }

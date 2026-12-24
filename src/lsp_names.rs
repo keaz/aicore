@@ -245,9 +245,9 @@ fn code_of_template(text: &str) -> Vec<(usize, usize)> {
 
 /// A function of the program: an item, or a method of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct FunctionAt {
-    item: usize,
-    method: Option<usize>,
+pub(crate) struct FunctionAt {
+    pub(crate) item: usize,
+    pub(crate) method: Option<usize>,
 }
 
 type Node = (usize, usize, usize);
@@ -276,7 +276,7 @@ fn functions_of(item: &ast::Item) -> &[ast::Function] {
     }
 }
 
-fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
+pub(crate) fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
     match item {
         ir::Item::Function(func) => std::slice::from_ref(func),
         ir::Item::Impl(def) => &def.methods,
@@ -285,18 +285,41 @@ fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
     }
 }
 
-impl Checked {
-    fn collect(front: &FrontendOutput, modules: &[PathBuf]) -> Self {
-        let mut checked = Checked::default();
-        let mut written = BTreeMap::new();
-        for (item, found) in front.ast.items.iter().enumerate() {
-            let is_item = matches!(found, ast::Item::Function(_));
-            for (method, func) in functions_of(found).iter().enumerate() {
-                let method = (!is_item).then_some(method);
-                let key = (&modules[item], func.span.start, func.name.as_str());
-                written.entry(key).or_insert(FunctionAt { item, method });
+/// Where the functions that a call can name are written. `modules` has the module
+/// or the file of each item.
+pub(crate) fn written_functions<M: Ord>(
+    front: &FrontendOutput,
+    modules: &[M],
+) -> BTreeMap<ir::SymbolId, FunctionAt> {
+    let mut written = BTreeMap::new();
+    for (item, found) in front.ast.items.iter().enumerate() {
+        let is_item = matches!(found, ast::Item::Function(_));
+        for (method, func) in functions_of(found).iter().enumerate() {
+            let method = (!is_item).then_some(method);
+            let key = (&modules[item], func.span.start, func.name.as_str());
+            written.entry(key).or_insert(FunctionAt { item, method });
+        }
+    }
+    let mut functions = BTreeMap::new();
+    // The functions behind the items of the file are methods that a trait gives
+    // to a type.
+    for (module, item) in modules.iter().zip(&front.ir.items) {
+        for func in ir_functions_of(item) {
+            let name = func.name.rsplit("::").next().unwrap_or(&func.name);
+            if let Some(at) = written.get(&(module, func.span.start, name)) {
+                functions.insert(func.symbol, *at);
             }
         }
+    }
+    functions
+}
+
+impl Checked {
+    fn collect(front: &FrontendOutput, modules: &[PathBuf]) -> Self {
+        let mut checked = Checked {
+            functions: written_functions(front, modules),
+            ..Checked::default()
+        };
         let types = |id: ir::TypeId| {
             let found = front.ir.types.iter().find(|it| it.id == id);
             found.map(|it| it.repr.clone())
@@ -310,17 +333,6 @@ impl Checked {
                     checked.enums.insert(def.name.clone(), item);
                 }
                 _ => {}
-            }
-            // The functions behind the items of the file are methods that a trait
-            // gives to a type.
-            let Some(file) = modules.get(item) else {
-                continue;
-            };
-            for func in ir_functions_of(found) {
-                let name = func.name.rsplit("::").next().unwrap_or(&func.name);
-                if let Some(at) = written.get(&(file, func.span.start, name)) {
-                    checked.functions.insert(func.symbol, *at);
-                }
             }
         }
         for (item, found) in front.ir.items.iter().enumerate().take(modules.len()) {
@@ -1680,7 +1692,7 @@ fn item_name(func: &ast::Function) -> &str {
 }
 
 /// The number and the struct of the temporary of `let P { .. } = value;`.
-fn struct_let(name: &str) -> Option<(&str, &str)> {
+pub(crate) fn struct_let(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix(STRUCT_LET_TMP_PREFIX)?.split_once("__")
 }
 
