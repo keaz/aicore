@@ -280,7 +280,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--first-seed", type=int, default=FIRST_SEED)
     parser.add_argument("--count", type=int, default=COUNT, help="number of cases")
-    parser.add_argument("--batch", type=int, default=50, help="cases in one program")
+    parser.add_argument("--batch", type=int, default=25, help="cases in one program")
     parser.add_argument("--minutes", type=float, help="start no new program after this time")
     parser.add_argument("--no-asan", action="store_true", help="leave the third run out")
     parser.add_argument("--reduce", type=int, default=2, help="number of failures to reduce")

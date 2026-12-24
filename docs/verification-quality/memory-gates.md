@@ -134,6 +134,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

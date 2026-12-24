@@ -99,7 +99,9 @@ def build_compiler() -> str:
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--aic", help="use this compiler instead of building one")
-    parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
+    # Several gates can run at the same time, as in `make -j ci`.
+    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 2)
+    parser.add_argument("--jobs", type=int, default=jobs)
 
 
 def compiler(options: argparse.Namespace) -> str:
