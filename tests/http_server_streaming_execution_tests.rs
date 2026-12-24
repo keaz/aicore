@@ -357,3 +357,29 @@ fn exec_http_server_streaming_example_smoke() {
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
+
+/// HTTP/1.0 needs no `Host`, so its shortest request ends after the first line.
+#[test]
+fn exec_http_server_reads_a_request_without_headers() {
+    let source = r#"
+import std.bytes;
+import std.http_server;
+import std.io;
+import std.map;
+import std.net;
+
+fn main() -> Int effects { io, net } capabilities { io, net } {
+    let Ok(listener) = listen("127.0.0.1:0") else { return 1; };
+    let Ok(address) = tcp_local_addr(listener) else { return 1; };
+    let Ok(client) = tcp_connect(address, 2000) else { return 1; };
+    let Ok(server) = accept(listener, 2000) else { return 1; };
+    let _ = tcp_send(client, bytes.from_string("GET /short?a=1 HTTP/1.0\r\n\r\n"));
+    let Ok(request) = read_request(server, 4096, 2000) else { return 2; };
+    println_str(f"{request.method} {request.path} {map.size(request.query)} {map.size(request.headers)}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(stdout, "GET /short 1 0\n");
+}

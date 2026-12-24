@@ -3640,10 +3640,6 @@ static int64_t aic_rt_http_server_read_request_parts(
                 while (line_end < header_marker && payload[line_end] != '\n') {
                     line_end++;
                 }
-                if (line_end >= header_marker) {
-                    free(payload);
-                    return 1;
-                }
                 size_t request_line_len = line_end;
                 if (request_line_len > 0 && payload[request_line_len - 1] == '\r') {
                     request_line_len--;
@@ -3653,11 +3649,8 @@ static int64_t aic_rt_http_server_read_request_parts(
                     return 1;
                 }
 
-                size_t headers_start = line_end + 1;
-                if (headers_start > header_marker) {
-                    free(payload);
-                    return 1;
-                }
+                /* A request can have no headers. */
+                size_t headers_start = line_end < header_marker ? line_end + 1 : header_marker;
                 size_t headers_len = header_marker - headers_start;
                 if (headers_len > header_bytes_limit) {
                     free(payload);
