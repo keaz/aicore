@@ -16218,6 +16218,63 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "1\n6\n");
 }
 
+// A closure did not capture a local with the name of a function, so a call
+// of a captured closure called the function: every value below was one that
+// `total` (100 more) returned.
+#[test]
+fn exec_closures_call_captured_locals_named_like_functions() {
+    let src = r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn total(n: Int) -> Int { n + 100 }
+fn apply(f: Fn(Int) -> Int, n: Int) -> Int { f(n) }
+fn of_param(total: Fn(Int) -> Int) -> Int {
+    let f = |n: Int| -> Int { total(n) };
+    f(2)
+}
+fn made(total: Fn(Int) -> Int) -> Fn(Int) -> Int {
+    |n: Int| -> Int { total(n) }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let before = |n: Int| -> Int { total(n) };
+    let triple = |n: Int| -> Int { n * 3 };
+    let total = triple;
+
+    let called = |n: Int| -> Int { total(n) };
+    println_int(called(1));
+    let passed = |n: Int| -> Int { apply(total, n) };
+    println_int(passed(2));
+    let nested = |n: Int| -> Int { let g = |m: Int| -> Int { total(m) }; g(n) };
+    println_int(nested(3));
+    let of_binding = match Some(triple) {
+        Some(total) => { let g = |n: Int| -> Int { total(n) }; g(4) },
+        None => 0,
+    };
+    println_int(of_binding);
+    for total in [triple] {
+        let g = |n: Int| -> Int { total(n) };
+        println_int(g(5));
+    };
+    println_int(of_param(triple));
+    println_int(made(triple)(7));
+    let spawned = match try_spawn(|| -> Int { total(8) }) {
+        Ok(task) => match join_value(task) { Ok(v) => v, Err(_) => 0 },
+        Err(_) => 0,
+    };
+    println_int(spawned);
+    // No local hides the function here.
+    println_int(before(1));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "3\n6\n9\n12\n15\n6\n21\n24\n101\n");
+}
+
 // #506: names bound by a pattern inside a closure are locals of the
 // closure, not captures (codegen used to report E5031 for them).
 #[test]

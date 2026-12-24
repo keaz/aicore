@@ -292,6 +292,55 @@ fn closure_pattern_bindings_and_module_calls_build() {
 }
 
 #[test]
+fn closures_capture_locals_named_like_functions() {
+    // A closure did not capture a local with the name of a function (`total`
+    // of the program, `len` of std): its body then used the function, which
+    // failed with `E5001`, `E5005`, `E5006`, `E5011` or `E5012`. See
+    // `exec_closures_call_captured_locals_named_like_functions` for closures
+    // that built and called the function.
+    let items = "import std.concurrent;\nimport std.string;\nimport std.vec;\nstruct User { name: String }\nimpl User { fn size(self) -> Int { len(self.name) } }\nstruct Step { run: Fn(Int) -> Int }\nfn total(n: Int) -> Int { n + 100 }\nfn pick[T](x: T) -> T { x }\nfn of_param(total: Int) -> Int { let f = |n: Int| -> Int { total + n }; f(1) }\nfn made(total: Int) -> Fn(Int) -> Int { |n: Int| -> Int { total + n } }\n";
+    let bodies = [
+        "let total = \"text\"; let f = |n: Int| -> Int { len(total) + n }; f(1)",
+        "let total = 7; let f = |n: Int| -> Int { total + n }; f(1)",
+        "let len = 7; let f = |n: Int| -> Int { len + n }; f(1)",
+        "let p = pick(1); let pick = 7; let f = |n: Int| -> Int { pick + n }; f(p)",
+        "let total = 7; let f = |n: Int| -> Int { let g = |m: Int| -> Int { total + m }; g(n) }; f(1)",
+        "let f = |total: Int| -> Int { let g = |m: Int| -> Int { total + m }; g(5) }; f(2)",
+        "let o: Option[Int] = Some(7); match o { Some(total) => { let f = |n: Int| -> Int { total + n }; f(1) }, None => 0 }",
+        "let mut s = 0; for total in [1, 2] { let f = |n: Int| -> Int { total + n }; s = s + f(1); }; s",
+        "let mut s = 0; for total in 0..3 { let f = |n: Int| -> Int { total + n }; s = s + f(1); }; s",
+        "let total = User { name: \"ab\" }; let f = || -> Int { len(total.name) + total.size() }; f()",
+        "let total = Step { run: |n: Int| -> Int { n * 3 } }; let f = || -> Int { (total.run)(2) }; f()",
+        "let total = 7; let f = || -> String { f\"{total}\" }; len(f())",
+        "of_param(7) + made(7)(1)",
+    ];
+    let mut sources: Vec<String> = bodies
+        .iter()
+        .map(|body| format!("{items}fn main() -> Int {{ {body} }}\n"))
+        .collect();
+    for body in [
+        "let total = \"text\"; match try_spawn(|| -> Int { len(total) }) { Ok(t) => match join_value(t) { Ok(v) => v, Err(_) => 0 }, Err(_) => 0 }",
+        // `wait` is also `std.proc`'s `wait`.
+        "let ends: (Sender[Int], Receiver[Int]) = channel(); let wait = ends.1; let f = || -> Int { match recv(wait) { Ok(v) => v, Err(_) => 0 } }; f()",
+    ] {
+        sources.push(format!("{items}fn main() -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{ {body} }}\n"));
+    }
+    for source in sources {
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn closure_pattern_bindings_stay_in_their_arm() {
     // A closure's arm binding is visible only in that arm's guard and body:
     // using it in another arm or after the `match` is still a check error.

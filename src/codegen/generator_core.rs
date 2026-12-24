@@ -8539,7 +8539,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let span = closure.span;
-        let capture_names = self.collect_closure_capture_names(params, body);
+        let capture_names = self.collect_closure_capture_names(params, body, &fctx.vars);
         let mut captures = Vec::new();
         for (name, is_callee) in capture_names {
             let Some(local) = find_local(&fctx.vars, &name) else {
@@ -8805,6 +8805,7 @@ impl<'a> Generator<'a> {
         &self,
         params: &[ir::ClosureParam],
         body: &ir::Block,
+        vars: &[BTreeMap<String, Local>],
     ) -> Vec<(String, bool)> {
         let mut known_functions = self.fn_sigs.keys().cloned().collect::<BTreeSet<_>>();
         known_functions.extend(self.variant_ctors.keys().cloned());
@@ -8813,6 +8814,8 @@ impl<'a> Generator<'a> {
         known_functions.insert("None".to_string());
         known_functions.insert("Ok".to_string());
         known_functions.insert("Err".to_string());
+        // A local wins over a function with the same name, as in the checker.
+        known_functions.retain(|name| find_local(vars, name).is_none());
 
         let mut scopes = vec![params
             .iter()
