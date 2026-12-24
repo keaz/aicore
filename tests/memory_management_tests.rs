@@ -4219,6 +4219,170 @@ async fn main() -> Int effects { concurrency, io } capabilities { concurrency, i
 }
 
 #[test]
+fn an_element_that_its_statement_fills_again_changes_in_place() {
+    let source = r#"
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+struct Row { cells: Vec[Int], name: String }
+struct Grid { rows: Vec[Row], lines: Vec[Vec[Int]] }
+
+fn set(v: Vec[Int], at: Int, x: Int) -> Vec[Int] { let mut w = v; w[at] = x; w }
+fn mark(r: Row, x: Int) -> Row { let mut s = r; s.cells[1] = x; s }
+
+impl Grid {
+    fn step(&mut self, i: Int, x: Int) -> () {
+        self.lines[i] = set(self.lines[i], 0, x);
+        self.rows[i].cells = set(self.rows[i].cells, 0, x);
+        self.rows[i] = mark(self.rows[i], x + self.rows[i].cells[0]);
+    }
+}
+
+fn update[T](v: RefMut[Vec[T]], i: Int, f: Fn(T) -> T) -> () { v[i] = f(v[i]); }
+fn behind(v: RefMut[Vec[Int]], x: Int) -> () { *v = set(*v, 1, x); }
+
+fn work(n: Int) -> Int {
+    let mut g = Grid { rows: [Row { cells: [0, 0], name: "a" }, Row { cells: [0, 0], name: "b" }], lines: [[0, 0], [0, 0]] };
+    let mut deep = [[[0, 0], [0, 0]], [[0, 0], [0, 0]]];
+    let mut k = 0;
+    while k < n {
+        let i = k % 2;
+        g.step(i, k);
+        deep[i][1 - i] = set(deep[i][1 - i], 0, k);
+        deep[deep.len() - 1][0] = { let row = set(deep[deep.len() - 1][0], 1, k); if i == 0 { set(row, 0, 0) } else { row } };
+        update(&mut g.lines, i, |v: Vec[Int]| -> Vec[Int] { set(v, 1, 7) });
+        behind(&mut deep[0][0], k);
+        k = k + 1;
+    }
+    g.lines[1][0] + g.lines[0][1] + g.rows[0].cells[1] + deep[1][0][1] + deep[0][0][1]
+}
+
+fn main() -> Int effects { io, env } capabilities { io, env } {
+    let text = match env.arg_at(1) { Some(v) => v, None => "0" };
+    print_int(work(match string.parse_int(text) { Ok(n) => n, Err(_) => 0 }));
+    0
+}
+"#;
+    let (small_total, small, _) = memory_usage(source, "10");
+    let (total, large, _) = memory_usage(source, "10000");
+    // 9 + 7 + 2 * 8 + 9 + 9 for 10 turns.
+    assert_eq!((small_total.as_str(), total.as_str()), ("50", "50000"));
+    // Each turn makes a closure. Everything else stays in its block.
+    assert!(
+        large - small <= 9990,
+        "{small} allocations for 10 turns and {large} for 10000"
+    );
+}
+
+#[test]
+fn a_place_keeps_its_value_while_its_statement_can_need_it() {
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Table { rows: Vec[Vec[Int]] }
+struct Grid { lines: Vec[Vec[Int]] }
+impl Drop[Table] {
+    fn drop(self: Table) -> () effects { io } capabilities { io } {
+        println_str(f"rows {show(self.rows[0])}and {show(self.rows[1])}end");
+    }
+}
+
+fn show(v: Vec[Int]) -> String { let mut s = ""; for x in v { s = f"{s}{x} "; }; s }
+fn all(v: Vec[Vec[Int]]) -> String { let mut s = ""; for x in v { s = f"{s}{show(x)}| "; }; s }
+fn add(v: Vec[Int], at: Int, n: Int) -> Vec[Int] { let mut w = v; w[at] = w[at] + n; w }
+fn both(a: Vec[Int], b: Vec[Int]) -> Vec[Int] { let mut w = a; w[0] = w[0] + b[0]; w[1] = 100 + b[1]; w }
+fn try_add(v: Vec[Int], ok: Bool) -> Result[Vec[Int], String] { if ok { Ok(add(v, 0, 7)) } else { Err("no") } }
+fn put_two[T](v: RefMut[Vec[T]], i: Int, f: Fn(T, T) -> T) -> () { v[i] = f(v[i], v[i]); }
+fn step(v: RefMut[Vec[Vec[Int]]], i: Int, at: Int) -> () { v[i] = add(v[i], at, 1); }
+fn move_on(a: RefMut[Vec[Int]], b: RefMut[Vec[Int]]) -> () {
+    let mut r = a;
+    *r = { let t = add(*r, 0, 1); r = b; t };
+}
+
+impl Grid {
+    fn attempt(&mut self, i: Int, ok: Bool) -> Result[Int, String] { self.lines[i] = try_add(self.lines[i], ok)?; Ok(1) }
+    fn leave(&mut self, i: Int, go: Bool) -> Int {
+        self.lines[i] = { let row = add(self.lines[i], 0, 1); if go { return 5; }; row };
+        6
+    }
+}
+
+fn stopped(at: Int) -> Int effects { io } capabilities { io } {
+    let mut t = Table { rows: [[1, 2], [3, 4]] };
+    step(&mut t.rows, 0, 1);
+    step(&mut t.rows, 1, at);
+    1
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut g = Grid { lines: [[1, 2], [3, 4]] };
+    let first = g;
+    match g.attempt(0, true) { Ok(n) => println_int(n), Err(e) => println_str(e) };
+    match g.attempt(1, false) { Ok(n) => println_int(n), Err(e) => println_str(e) };
+    println_int(g.leave(0, false) + g.leave(1, true));
+    println_str(f"{all(g.lines)}{all(first.lines)}");
+
+    let mut m = [[1, 2], [3, 4], [5, 6]];
+    m[1] = both(m[1], m[1]);
+    m[1] = both(m[1], m[0]);
+    put_two(&mut m, 2, |a: Vec[Int], b: Vec[Int]| -> Vec[Int] { add(a, 0, b[1]) });
+    println_str(all(m));
+    let mut i = 0;
+    m[i] = { i = 2; add(m[i], 0, 50) };
+    m[m.len() - 1] = { let row = add(m[m.len() - 1], 0, 1); m[2] = [0, 0]; row };
+    m[1] = { m[0] = add(m[0], 0, 1); add(m[1], 1, m[0][0]) };
+    println_str(all(m));
+    m[0] = { let row = add(m[0], 1, 1); m = [[9], [9]]; row };
+    println_str(all(m));
+    let mut n = 0;
+    while n < 2 { m[n] = { let row = vec.push(m[n], n); if n == 1 { break; }; n = n + 1; row }; };
+    m[1] = { let mut row = m[1]; for x in m[1] { row = vec.push(row, x + m[0][0]); }; row };
+    println_str(all(m));
+
+    let mut a = [1, 2];
+    let mut b = [3, 4];
+    move_on(&mut a, &mut b);
+    println_str(f"{show(a)}| {show(b)}");
+    let mut boxes = [box.new_box([1, 2]), box.new_box([3, 4])];
+    let saved = boxes;
+    *boxes[0] = add(*boxes[0], 1, 5);
+    boxes[1] = { let c = boxes[1]; box.new_box(add(*c, 0, 9)) };
+    println_str(f"{show(*boxes[0])}| {show(*boxes[1])}| {show(*saved[0])}| {show(*saved[1])}");
+
+    // A panic can show that the old value has gone into the new one.
+    match panic.catch(|| -> Int { stopped(1) }) { Ok(k) => println_int(k), Err(_) => println_str("stopped") };
+    match panic.catch(|| -> Int { stopped(2) }) { Ok(k) => println_int(k), Err(_) => println_str("stopped") };
+    0
+}
+"#,
+        &[
+            "1",
+            "no",
+            "11",
+            "9 2 | 3 4 | 1 2 | 3 4 | ",
+            "1 2 | 7 102 | 11 6 | ",
+            "62 6 | 7 164 | 12 6 | ",
+            "62 7 | 9 | ",
+            "62 7 0 | 9 71 | ",
+            "1 2 | 2 2 ",
+            "1 7 | 12 4 | 1 2 | 3 4 ",
+            "rows 1 3 and 3 5 end",
+            "1",
+            "rows 1 3 and end",
+            "stopped",
+        ],
+    );
+}
+
+#[test]
 fn a_change_in_a_shared_box_moves_no_name_away() {
     // The change of `n` gives the box a content of its own. A name for another
     // part must not stay with the old content, which ends with `z`.

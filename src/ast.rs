@@ -869,6 +869,8 @@ pub const VEC_LITERAL_BUILTIN: &str = "$vec_literal";
 /// Builtin the checker uses on the failing arm of a rewritten index
 /// expression; it panics with `index_out_of_bounds`.
 pub const INDEX_PANIC_BUILTIN: &str = "$index_panic";
+/// The hidden name of the value in the other arm.
+pub const INDEX_VALUE_BINDING: &str = "$index_value";
 
 /// Name of the hidden payload struct of the struct-like variant
 /// `Enum::Variant { .. }`.

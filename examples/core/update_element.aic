@@ -1,0 +1,92 @@
+// `v[i] = change(v[i]);`: the statement gives the place a new value, so the old
+// one moves into the call. Nothing copies the inner vector, also behind a
+// reference. `#[no_share]` makes the compiler refuse every hidden second owner.
+
+import std.io;
+import std.vec;
+
+struct Shelf {
+    name: String,
+    books: Vec[Int],
+}
+
+struct Library {
+    shelves: Vec[Shelf],
+}
+
+#[no_share]
+fn sell(books: Vec[Int], at: Int) -> Vec[Int] {
+    let mut left = books;
+    left[at] -= 1;
+    left
+}
+
+#[no_share]
+fn rename(shelf: Shelf, name: String) -> Shelf {
+    Shelf {name: name, books: shelf.books}
+}
+
+impl Library {
+    // A part of an element, and a whole element.
+    #[no_share]
+    fn sell_one(&mut self, shelf: Int, at: Int) -> () {
+        self.shelves[shelf].books = sell(self.shelves[shelf].books, at);
+        self.shelves[shelf] = rename(self.shelves[shelf], "open");
+    }
+}
+
+// The last element, and the value behind the reference.
+#[no_share]
+fn add_book(shelves: RefMut[Vec[Shelf]], last: RefMut[Vec[Int]], copies: Int) -> () {
+    let end = shelves.len() - 1;
+    shelves[end].books = vec.push(shelves[end].books, copies);
+    *last = sell(*last, 0);
+}
+
+// Generic code works on any element.
+#[no_share]
+fn update[T](items: RefMut[Vec[T]], at: Int, change: Fn(T) -> T) -> () {
+    items[at] = change(items[at]);
+}
+
+// The statement reads the first shelf after `sell` got it, so the place has to
+// keep the old value, and `sell` works on a copy.
+fn sold(rows: Vec[Vec[Int]]) -> Int {
+    let mut now = rows;
+    now[0] = {
+        let left = sell(now[0], 0);
+        [now[0][0] - left[0]]
+    };
+    now[0][0]
+}
+
+fn total(books: Vec[Int]) -> Int {
+    let mut sum = 0;
+    for copies in books {
+        sum += copies;
+    };
+    sum
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut library = Library {shelves: [Shelf {name: "new", books: [9, 9]}, Shelf {name: "old", books: [9]}]};
+    // A copy from before stays as it was.
+    let before = library;
+    let mut counter = [2];
+
+    library.sell_one(0, 1);
+    library.sell_one(0, 1);
+    add_book(&mut library.shelves, &mut counter, 5);
+    update(&mut library.shelves, 1, |shelf: Shelf| -> Shelf {
+        rename(shelf, "full")
+    });
+
+    println_str(f"{library.shelves[0].name}: {total(library.shelves[0].books)}");
+    println_str(f"{library.shelves[1].name}: {total(library.shelves[1].books)}");
+    println_str(f"before: {total(before.shelves[0].books)}, {before.shelves[1].books.len()} on the last");
+    println_int(sold([[3, 4]]));
+    // 16 + 14 + 1 + 1 + 10
+    let left = total(library.shelves[0].books) + total(library.shelves[1].books);
+    print_int(left + counter[0] + sold([[3, 4]]) + 10);
+    0
+}

@@ -48,6 +48,7 @@ mod generator_panic;
 mod generator_path_proc;
 mod generator_place;
 mod generator_reference;
+mod generator_refill;
 mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;

@@ -224,6 +224,11 @@ pub struct Borrows {
     pub closures: BTreeSet<ir::NodeId>,
     /// The hidden iterators of the `for` loops over a `Vec`.
     pub loops: BTreeMap<ir::SymbolId, LoopMode>,
+    /// The places in the new value of an assignment that are the assigned place
+    /// itself, and whose value can move out: `v[i]` in `v[i] = change(v[i]);`.
+    /// `true` when a later operand of the same expression needs the place too, so
+    /// that the value moves only after all operands.
+    pub refilled: BTreeMap<ir::NodeId, bool>,
 }
 
 /// The functions of `std.vec` that read an element.

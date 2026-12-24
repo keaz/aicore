@@ -49,6 +49,7 @@
 use super::generator_borrow::Alias;
 use super::generator_box::is_box_type;
 use super::generator_reference::LateBorrow;
+use super::generator_refill::RefilledPlace;
 use super::generator_shared_objects::{
     counted_handle, ends_as_a_whole, guard_value_type, is_guard_kind,
 };
@@ -238,6 +239,11 @@ pub(super) struct MemCtx {
     /// The slots with the indexes in places, by the node of the index, see
     /// `gen_place_indexes`.
     pub(super) place_indexes: BTreeMap<ir::NodeId, String>,
+    /// The hidden locals with the indexes of the place that the current
+    /// assignment fills, from left to right.
+    pub(super) assigned_indexes: Vec<String>,
+    /// The values that are still in that place, by register.
+    pub(super) refilled: BTreeMap<String, RefilledPlace>,
     /// The registers of string literals, function names and closures that borrow
     /// what they capture. Nobody counts these values.
     pub(super) literals: BTreeSet<String>,
@@ -477,7 +483,7 @@ impl<'a> Generator<'a> {
     /// the thread that got the last sender is done with it, and an element that
     /// leaves a `Vec` is not kept by the old `Vec`. The program can see that, so
     /// it is the same in the build that counts every copy.
-    fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
+    pub(super) fn type_is_transferable(&mut self, ty: &LType, of_for_loop: bool) -> bool {
         if self.program.ownership.counts_every_copy && !self.type_is_counted(ty) {
             return false;
         }
@@ -2336,6 +2342,14 @@ impl<'a> Generator<'a> {
         if fctx.terminated || !self.type_has_shared(&value.ty) || fctx.mem.literals.contains(&repr)
         {
             return value;
+        }
+        if let Some(refilled) = fctx.mem.refilled.remove(&repr) {
+            if refilled.can_be_taken(operands_are_evaluated) {
+                if let Some(taken) = self.take_refilled(&refilled, fctx) {
+                    return taken;
+                }
+            }
+            return self.emit_retain(&value, fctx);
         }
         if let Some(position) = innermost_temp(fctx, &value) {
             let temp = fctx

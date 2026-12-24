@@ -448,6 +448,60 @@ pub fn place_steps(place: &Expr) -> impl Iterator<Item = &Expr> {
     })
 }
 
+/// The vector and the index of a read element. The checker rewrites a `v[i]` that
+/// is a value to `match vec.get(v, i) { Some(it) => it, None => panic }`. For the
+/// index of a `Map`, the "vector" is the map.
+pub fn element_read(expr: &Expr) -> Option<(&Expr, &Expr)> {
+    let ExprKind::Match { expr: lookup, arms } = &expr.kind else {
+        return element_access(expr);
+    };
+    let is_element = arms.first().is_some_and(
+        |arm| matches!(&arm.body.kind, ExprKind::Var(name) if name == crate::ast::INDEX_VALUE_BINDING),
+    );
+    match &lookup.kind {
+        ExprKind::Call { args, .. } if is_element => match args.as_slice() {
+            [vec, index] => Some((vec, index)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Like [`place_steps`], for a value that is read.
+pub fn read_steps(read: &Expr) -> impl Iterator<Item = &Expr> {
+    std::iter::successors(Some(read), |step| match &step.kind {
+        ExprKind::FieldAccess { base, .. } => Some(base),
+        _ => element_read(step).map(|(vec, _)| vec),
+    })
+}
+
+/// The place that `read` reads, in the form that an assigned or lent place has.
+pub fn place_of_read(read: &Expr) -> Expr {
+    let kind = match (&read.kind, element_read(read)) {
+        (ExprKind::FieldAccess { base, field }, _) => ExprKind::FieldAccess {
+            base: Box::new(place_of_read(base)),
+            field: field.clone(),
+        },
+        (_, Some((vec, index))) => ExprKind::Call {
+            callee: Box::new(Expr {
+                node: read.node,
+                kind: ExprKind::Var(crate::ast::INDEX_BUILTIN.to_string()),
+                span: read.span,
+            }),
+            args: vec![place_of_read(vec), index.clone()],
+            arg_names: Vec::new(),
+            type_args: Vec::new(),
+            symbol: None,
+        },
+        (kind, None) => kind.clone(),
+    };
+    Expr {
+        node: read.node,
+        kind,
+        span: read.span,
+    }
+}
+
 /// Each value around `place` with its field on the way there, from the inside
 /// out. A change of the place is a change of that field.
 pub fn fields_around(place: &Expr) -> impl Iterator<Item = (&Expr, &str)> {

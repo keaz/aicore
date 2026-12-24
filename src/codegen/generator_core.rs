@@ -4618,12 +4618,20 @@ impl<'a> Generator<'a> {
             // An expression that the compiler added.
             false => fctx.debug_place,
         };
+        // An operand before one that changes a place needs an owner at once.
+        let refilled = match inherited_hazard {
+            true => None,
+            false => self.refilled_place(expr, fctx),
+        };
         let is_call = matches!(expr.kind, ir::ExprKind::Call { .. });
         if is_call {
             let type_args = self.type_args_of_call(expr.node);
             self.call_type_args.push(type_args);
         }
-        let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
+        let value = match refilled {
+            Some(refilled) => self.gen_refilled(refilled, fctx),
+            None => self.lower_expr_with_expected(expr, expected_ty, fctx),
+        };
         if is_call {
             self.call_type_args.pop();
         }

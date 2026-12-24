@@ -721,7 +721,47 @@ class Generator:
             options.append((1.5, lambda: Node(
                 "stmt", f"if {name}.len > 0 {{ {name}[0].{parts[0]} = ",
                 self.expr(parts[1], env, deep), "; } else { () };")))
+        if kind in "VW":
+            options.append((2.5, lambda: self.renew_element(name, env, deep)))
         return self.choose(options)
+
+    def renew_element(self, name: str, env: Env, depth: int) -> Node:
+        """An assignment to an element, or to a part of one, that uses the old value
+        up. The rest of the new value can read the same element, also by another
+        index."""
+        kind = env[name].type
+        first, last = f"{name}[0]", f"{name}[{name}.len - 1]"
+        place = self.random.choice((first, last))
+        element = {"V": "S", "W": "U"}[kind]
+        if kind == "W" and self.chance(0.5):
+            place, element = f"{place}.tags", "V"
+        # Nothing changes the vector itself, so the element exists.
+        inner = {**env, name: Var(kind)}
+        if self.chance(0.4):
+            inner |= {item: Var({"V": "S", "W": "U"}[kind]) for item in (first, last)}
+        old = Node(element, place)
+        string = lambda: self.string(inner, max(depth, 1))
+        forms: dict[str, list[Make]] = {
+            "S": [
+                lambda: Node("S", "both(", old, ", ", string(), ")"),
+                lambda: Node("S", "{ let t = ", string(), "; both(", old, ", t) }"),
+            ],
+            "U": [
+                lambda: Node("U", "swap(", old, ", ", string(), ")"),
+                lambda: Node("U", "{ let mut t = ", old, "; t.tags = vec.push(t.tags, ",
+                             string(), "); t.name = ", string(), "; t }"),
+                lambda: Node("U", "if ", self.condition(inner, 2), " { swap(", old, ", ",
+                             string(), ") } else { ", old, " }"),
+            ],
+            "V": [
+                lambda: Node("V", "vec.push(", old, ", ", string(), ")"),
+                lambda: Node("V", "{ let mut t = ", old, "; if t.len > 0 { t[0] = ", string(),
+                             "; } else { () }; t }"),
+                lambda: Node("V", "less(", old, ", 0)"),
+            ],
+        }
+        value = self.random.choice(forms[element])()
+        return Node("stmt", f"if {name}.len > 0 {{ {place} = ", value, "; } else { () };")
 
     def user_changes(self, name: str, env: Env, depth: int) -> list[tuple[float, Make]]:
         return [

@@ -212,13 +212,18 @@ A name that borrows costs nothing: no count changes when it gets the value or wh
 
 - **A name for a part of a value** (`let n = user.name;`, `match user { ... }`, `let (a, b) = pair;`) borrows while the value stays as it is. If the value is assigned, changed or handed over while the name is still in use, the name owns its part. So `n` always keeps the value it had at the start.
 - **Parts leave one by one.** `User { name: u.name, tags: vec.push(u.tags, t) }` takes both fields out of `u` when nothing reads them later, so `vec.push` changes the vector in place.
+- **A new value from the old one.** `v[i] = change(v[i]);`, `rows[i].cells = vec.push(rows[i].cells, x);` and `*r = change(*r);` move the old value into the call, because the statement gives the place a new one. So `change` gets the only owner and works in place. The value gets a second owner, and a change copies it, when the place can still need it:
+  - the statement reads the place, or another element of the same `Vec`, after the call got the value
+  - `return`, `?`, `break` or `continue` can leave the statement before the place has its new value
+  - the two indexes are not written the same way, or the statement changes one of them. Numbers, names, fields, `v.len()` and arithmetic with these are compared, so `v[i + 1] = change(v[i + 1]);` works in place, and `v[f(i)] = change(v[f(i)]);` does not
+  - a value around the place has a `drop` method, which needs all of its parts
 - **A `match`** takes the payload out of a value that nothing reads later.
 - **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A body that changes the vector it goes through still sees the items that were there at the start.
 - **A closure** borrows what it captures when it is only called, or passed to a function that only calls it. A closure that is stored, returned or passed on owns its captures.
 
 None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
 
-[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds.
+[`examples/core/borrowing_loops.aic`](../../examples/core/borrowing_loops.aic) has loops, names and closures of these kinds, and [`examples/core/update_element.aic`](../../examples/core/update_element.aic) has elements that change in place.
 
 A temporary argument that the function only reads, such as `make()` in `show(make());`, is released at the end of the statement. That is also when its `drop` method runs.
 
@@ -734,7 +739,7 @@ It prints `close 2`, `close 1` and `the task failed`. `read` only borrowed the s
 - **Where it ends.** A panic in a task ends this task. `join_value` returns `Err(Panic)`, and so does `scope_join_all` for a scope with such a task. The other tasks go on. `try_scoped` returns the result of its closure, also when a task of the scope ended with a panic, so call `scope_join_all` in the closure to see it. A panic in `main` ends the program with exit code 1, after the `drop` methods.
 - **What it releases:** locals, temporaries, arguments that were ready for a call, the captured values of closures, the frames of `async` functions, and guards of locks.
 - **A change through a `RefMut`** or in a `&mut self` method that came before the panic stays. The owner of the place releases the new value.
-- **A place that waits for its new value is empty.** `self.part = next(self.part)` hands the old value to the call. When `next` panics, there is no value to put back. A `drop` method can read the place then, and so can the code that opens a lock again with `clear_panic`. A number is 0, a `String`, `Vec`, `Map` or `Set` is empty, and an enum is its first variant with such values. The read of a `Box`, the call of a closure and the call of a `dyn` method are a panic: `empty_place: an earlier panic left this place without a value`. Give the place a new value to go on.
+- **A place that waits for its new value is empty.** `self.part = next(self.part)` hands the old value to the call, and so does `v[i] = next(v[i])`. When `next` panics, there is no value to put back. A `drop` method can read the place then, and so can the code that opens a lock again with `clear_panic`. A number is 0, a `String`, `Vec`, `Map` or `Set` is empty, and an enum is its first variant with such values. The read of a `Box`, the call of a closure and the call of a `dyn` method are a panic: `empty_place: an earlier panic left this place without a value`. Give the place a new value to go on.
 - **A panic in a `drop` method** does not keep the other values of the function, or the other parts of the same value, from their end.
 - **Two panics at the same time** end the program with exit code 1: a `drop` method that panics while another panic runs it. The message is ``a `drop` method panicked during another panic``. Do nothing in a `drop` method that can panic.
 - **What a run without a panic pays.** The cleanup is in blocks of its own, which only a panic enters. The program file gets larger by them.

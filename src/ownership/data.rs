@@ -21,6 +21,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::*;
+use crate::ast::{BinOp, UnaryOp};
+use crate::ir_builder::PLACE_INDEX_BINDING_PREFIX;
+use refill::{Index, Refill};
+
+mod refill;
 
 /// What [`analyze_data`] found out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -361,6 +366,7 @@ impl<'a> DataAnalysis<'a> {
             borrows.elements.append(&mut found.elements);
             borrows.closures.append(&mut found.closures);
             borrows.loops.append(&mut found.loops);
+            borrows.refilled.append(&mut found.refilled);
         }
         (self.params, borrows)
     }
@@ -746,6 +752,16 @@ struct Value {
     /// The `if` and `match` expressions that the value came through. It is in
     /// one of `places`, but only the paths know in which one.
     branches: BTreeSet<ir::NodeId>,
+    refilled: Option<Refilled>,
+}
+
+/// The value of a place that the statement around it fills with a new one.
+#[derive(Debug, Clone, Copy)]
+struct Refilled {
+    /// The expression that names the place.
+    node: ir::NodeId,
+    /// A later operand of the same expression needs the place too.
+    after_operands: bool,
 }
 
 impl Value {
@@ -792,6 +808,11 @@ struct Keep {
     refused: Option<ShareReason>,
     /// See [`Value::branches`].
     branches: BTreeSet<ir::NodeId>,
+    /// Set until the end of the statement is known.
+    refilled: Option<Refilled>,
+    /// The value moves out of its place, and the statement puts another one
+    /// there.
+    is_refilled: bool,
 }
 
 /// What the code around an expression does with its value.
@@ -836,6 +857,12 @@ struct Lowering<'l> {
     caught_params: BTreeSet<usize>,
     /// The places that steps changed, in the order in which they were added.
     changes: Vec<Place>,
+    /// The references that got another place, in the same order.
+    new_targets: Vec<RootId>,
+    /// The hidden locals with the indexes of an assigned place.
+    place_indexes: BTreeMap<String, Index>,
+    /// The place that the current assignment fills.
+    refilling: Option<Refill>,
     takes: BTreeSet<(ir::SymbolId, usize)>,
     /// The function, and the closures in it.
     bodies: Vec<Vec<Step>>,
@@ -872,6 +899,9 @@ impl<'l> Lowering<'l> {
             caught_references: Vec::new(),
             caught_params: BTreeSet::new(),
             changes: Vec::new(),
+            new_targets: Vec::new(),
+            place_indexes: BTreeMap::new(),
+            refilling: None,
             takes: BTreeSet::new(),
             bodies: Vec::new(),
             exit: Vec::new(),
@@ -939,7 +969,8 @@ impl<'l> Lowering<'l> {
 
     fn finish(self, shares: Vec<Option<Share>>) -> Analyzed {
         let mut takes = self.takes.clone();
-        for keep in self.keeps.iter().filter(|keep| keep.refused.is_none()) {
+        let taken = |keep: &&Keep| keep.refused.is_none() && !keep.is_refilled;
+        for keep in self.keeps.iter().filter(taken) {
             for place in &keep.places {
                 for base in self.bases(place) {
                     if let LocalKind::Param(index) = self.locals[base.root].kind {
@@ -1279,6 +1310,8 @@ impl<'l> Lowering<'l> {
             in_loop: !self.loops.is_empty(),
             refused,
             branches,
+            refilled: value.refilled,
+            is_refilled: false,
         });
     }
 
@@ -1473,6 +1506,11 @@ impl<'l> Lowering<'l> {
             Some(declared) if !declared.contains("<?>") => declared,
             _ => expr_ty.clone(),
         };
+        if key.2.starts_with(PLACE_INDEX_BINDING_PREFIX) {
+            if let Some(index) = self.index_of(expr) {
+                self.place_indexes.insert(key.2.clone(), index);
+            }
+        }
         if let Some(items) = self.for_source(expr) {
             self.bind_iterator(key, &ty, items, out);
             return;
@@ -1610,6 +1648,7 @@ impl<'l> Lowering<'l> {
         if path.is_empty() && self.locals[root].is_reference {
             let value = self.eval(expr, &Need::Borrow, out);
             self.locals[root].origins.extend(value.places);
+            self.new_targets.push(root);
             return;
         }
         let mut place = Place::root(root);
@@ -1641,7 +1680,15 @@ impl<'l> Lowering<'l> {
             false => self.place_type(&place),
         };
         let to = to.unwrap_or_else(|| self.expr_type(expr));
-        let references = self.keep_expr(expr, &to, keeper, out);
+        let refill = self.refill_of(root, path);
+        let outer = std::mem::replace(&mut self.refilling, refill);
+        let before = self.before_assigned();
+        let mut steps = Vec::new();
+        let references = self.keep_expr(expr, &to, keeper, &mut steps);
+        if let Some(refill) = std::mem::replace(&mut self.refilling, outer) {
+            self.find_refilled(&refill, &steps, before);
+        }
+        out.append(&mut steps);
         self.locals[root].hold_references(references);
         if into_element {
             self.change(place, span, out);
@@ -1718,6 +1765,18 @@ impl<'l> Lowering<'l> {
     /// `Need::Keep`, the branches of an expression keep their values
     /// themselves; the places that are left are for the caller to keep.
     fn eval(&mut self, expr: &ir::Expr, need: &Need, out: &mut Vec<Step>) -> Value {
+        // Only the code for the place itself can take the value from there.
+        let is_refilled = self.is_refilled(expr);
+        let need = if is_refilled { &Need::Borrow } else { need };
+        let mut value = self.eval_expr(expr, need, out);
+        value.refilled = is_refilled.then_some(Refilled {
+            node: expr.node,
+            after_operands: false,
+        });
+        value
+    }
+
+    fn eval_expr(&mut self, expr: &ir::Expr, need: &Need, out: &mut Vec<Step>) -> Value {
         if ir::element_access(expr).is_some() {
             return self.eval_place(expr, out);
         }
@@ -2651,8 +2710,17 @@ impl<'l> Lowering<'l> {
                     Operand::Keep(keeper) => keeper.clone(),
                     _ => Keeper::Operand,
                 };
+                value.refilled = None;
                 self.keep(value, keeper, steps);
                 *value = Value::owned();
+            }
+        }
+        for index in 0..parts.len() {
+            if parts[index].1.refilled.is_some() {
+                let mut later = parts[index + 1..].iter();
+                let is_needed = later.any(|(steps, ..)| self.refilled_is_needed_in(steps));
+                let refilled = parts[index].1.refilled.as_mut();
+                refilled.expect("checked above").after_operands = is_needed;
             }
         }
         let mut values = Vec::with_capacity(parts.len());
@@ -2941,6 +3009,14 @@ impl Liveness<'_, '_> {
 
     fn keep(&mut self, index: usize, live: &mut Live) {
         let keep = &self.lowering.keeps[index];
+        if keep.is_refilled {
+            // Whoever borrows the place owns its value because of the change at
+            // the end of the statement.
+            for place in &keep.places {
+                self.read(place, keep.span, live);
+            }
+            return;
+        }
         let mut share = keep.refused.map(|reason| Share {
             reason,
             later_use: None,

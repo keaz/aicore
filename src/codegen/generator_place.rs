@@ -429,7 +429,11 @@ impl<'a> Generator<'a> {
 
     /// Type of a place expression rooted in a local, computed without
     /// emitting code.
-    fn place_type_without_codegen(&mut self, expr: &ir::Expr, fctx: &FnCtx) -> Option<LType> {
+    pub(super) fn place_type_without_codegen(
+        &mut self,
+        expr: &ir::Expr,
+        fctx: &FnCtx,
+    ) -> Option<LType> {
         match &expr.kind {
             ir::ExprKind::Var(name) => find_local(&fctx.vars, name).map(|local| local.ty),
             ir::ExprKind::FieldAccess { base, field } if field == REFERENCE_FIELD => {
@@ -500,7 +504,14 @@ impl<'a> Generator<'a> {
         let Some(place_ty) = self.place_ltype(&local.ty, path, target) else {
             return;
         };
-        let Some(value) = self.gen_expr_with_expected(expr, Some(&place_ty), fctx) else {
+        let indexes = path.iter().filter_map(|step| match step {
+            ir::PlaceProjection::Index { binding, .. } => Some(binding.clone()),
+            ir::PlaceProjection::Field { .. } => None,
+        });
+        let outer = std::mem::replace(&mut fctx.mem.assigned_indexes, indexes.collect());
+        let value = self.gen_expr_with_expected(expr, Some(&place_ty), fctx);
+        fctx.mem.assigned_indexes = outer;
+        let Some(value) = value else {
             return;
         };
         if fctx.terminated {

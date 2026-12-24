@@ -15086,7 +15086,7 @@ impl<'a> Checker<'a> {
         } else {
             ("Ok", "Err")
         };
-        let value_name = "$index_value".to_string();
+        let value_name = crate::ast::INDEX_VALUE_BINDING.to_string();
         let found_pattern = ir::Pattern {
             node: self.synthetic_node(),
             kind: ir::PatternKind::Variant {

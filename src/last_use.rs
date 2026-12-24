@@ -106,6 +106,7 @@ impl LastUses {
             );
         }
         let mut last_uses = marks.into_last_uses();
+        last_uses.borrows.refilled = program.ownership.borrows.refilled.clone();
         if program.ownership.counts_every_copy {
             last_uses.borrows.elements.clear();
         }

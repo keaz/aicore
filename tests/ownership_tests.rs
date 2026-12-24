@@ -1154,6 +1154,45 @@ fn the_last_use_takes_and_an_earlier_one_shares() {
 }
 
 #[test]
+fn a_statement_that_fills_a_place_again_takes_its_old_value() {
+    const PARTS: &str = "struct Row { cells: Vec[Int], name: String }\nstruct Grid { rows: Vec[Row], lines: Vec[Vec[Int]] }\nfn next(v: Vec[Int]) -> Vec[Int] { let mut w = v; w[0] = 1; w }\nfn two(v: Vec[Int], n: Int) -> Vec[Int] { vec.push(v, n) }\nfn try_next(v: Vec[Int]) -> Result[Vec[Int], Int] { Ok(v) }\nfn main() -> Int { 0 }\n";
+    const NO_SHARE: [&str; 3] = ["!: element", "!: caller", "!: read_again"];
+    let [element, caller, again] = NO_SHARE;
+    let takes: &[&str] = &[
+        "f: an element of 'v' by next: takes",
+        element,
+        caller,
+        again,
+    ];
+    let stays: &[&str] = &["f: an element of 'v' by next: element"];
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("an element", "fn f(all: Vec[Vec[Int]], i: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = next(v[i]); v }", takes),
+        ("the last element", "fn f(all: Vec[Vec[Int]]) -> Vec[Vec[Int]] { let mut v = all; v[v.len() - 1] = next(v[v.len() - 1]); v[v.len - 1] = next(v[v.len - 1]); v }", takes),
+        ("an element of an element", "fn f(all: Vec[Vec[Vec[Int]]], i: Int) -> Vec[Vec[Vec[Int]]] { let mut v = all; v[i][i + 1] = next(v[i][i + 1]); v }", takes),
+        ("a part of an element", "impl Grid { fn f(&mut self, i: Int) -> () { self.rows[i].cells = next(self.rows[i].cells); self.lines[0] = next(self.lines[0]); } }", &["Grid::f: an element of 'self.rows' by next: takes", "Grid::f: an element of 'self.lines' by next: takes", element, caller, again]),
+        ("behind a reference", "fn f(v: RefMut[Vec[Int]], g: RefMut[Grid], i: Int) -> () { *v = next(*v); g.rows[i].cells = next(g.rows[i].cells); g.rows = { let mut r = g.rows; r[0].name = \"a\"; r }; }", &["f: '*v' by next: takes", "f: an element of 'g.rows' by next: takes", "f: 'g.rows' by r: takes", element, caller, again]),
+        ("in a block and on one path", "fn f(all: Vec[Vec[Int]], i: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = { let n = v[i][0]; if n > 1 { next(v[i]) } else { v[i] } }; v }", takes),
+        ("read by an earlier operand", "fn f(all: Vec[Vec[Int]], i: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = two(v[i], v[0][1] + v[i].len); v }", &["f: an element of 'v' by two: takes", element, caller, again]),
+        ("a type parameter", "fn f[T](v: RefMut[Vec[T]], i: Int, g: Fn(T) -> T) -> () { v[i] = g(v[i]); }", &["f: an element of '*v' by g: takes", element, caller, again]),
+        ("read again later in the statement", "fn f(all: Vec[Vec[Int]], i: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = { let w = next(v[i]); two(w, v[0][0]) }; v }", stays),
+        ("another index", "fn f(all: Vec[Vec[Int]], i: Int, k: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = next(v[k]); v }", stays),
+        ("an index that changes", "fn f(all: Vec[Vec[Int]]) -> Vec[Vec[Int]] { let mut v = all; let mut i = 0; v[i] = { i = 1; next(v[i]) }; v }", stays),
+        ("a loop in the statement", "fn f(all: Vec[Vec[Int]], i: Int) -> Vec[Vec[Int]] { let mut v = all; v[i] = { let mut w: Vec[Int] = []; for k in 0..2 { w = next(v[i]); }; w }; v }", &["f: an element of 'v' by next: element in a loop"]),
+        ("`return` before the new value", "fn f(v: RefMut[Vec[Vec[Int]]], c: Bool) -> () { v[0] = { let w = next(v[0]); if c { return (); }; w }; }", &["f: an element of '*v' by next: caller"]),
+        ("`?` before the new value", "fn f(v: RefMut[Vec[Int]]) -> Result[Int, Int] { *v = try_next(*v)?; Ok(1) }", &["f: '*v' by try_next: caller"]),
+        ("a reference that changes its place", "fn f(a: RefMut[Vec[Int]], b: RefMut[Vec[Int]]) -> () { let mut r = a; *r = { let w = next(*r); r = b; w }; }", &["f: '*r' by next: caller"]),
+    ];
+    let cases = cases.iter();
+    let cases = cases.map(|(name, source, facts)| (*name, format!("{PARTS}{source}"), *facts));
+    let cases: Vec<_> = cases.collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, facts)| (*name, source.as_str(), *facts))
+        .collect();
+    check_facts(&cases);
+}
+
+#[test]
 fn a_box_is_borrowed_and_taken_like_other_data() {
     const TREE: &str = "enum Tree { Leaf, Node(Box[Tree], Int, Box[Tree]) }\n";
     let cases: &[(&str, &str, &[&str])] = &[

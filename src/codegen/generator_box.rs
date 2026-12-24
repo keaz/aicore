@@ -365,6 +365,18 @@ impl<'a> Generator<'a> {
                 .push(format!("  {all} = and i1 {is_own}, {unshared}"));
             is_own = all;
         }
+        self.take_if(ptr, ty, &is_own, fctx)
+    }
+
+    /// Takes the value at `ptr` out of its place if `is_own`, an `i1`, is true.
+    /// The result is a second owner otherwise.
+    pub(super) fn take_if(
+        &mut self,
+        ptr: &str,
+        ty: &LType,
+        is_own: &str,
+        fctx: &mut FnCtx,
+    ) -> Value {
         let take = self.take_fn(ty);
         let llvm_ty = llvm_type(ty);
         let taken = self.new_temp();
