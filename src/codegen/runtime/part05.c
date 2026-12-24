@@ -5813,30 +5813,23 @@ static void aic_rt_panic_note(const char* ptr, int64_t len, int64_t line, int64_
     if (info == NULL || aic_rt_is_unwinding()) {
         return;
     }
-    if (ptr != NULL && len > 0) {
-        info->message.ptr = aic_rt_string_clone(ptr, len);
-        info->message.len = len;
-        info->message.cap = len;
-    }
+    info->message.ptr = aic_rt_string_clone(ptr, len);
+    info->message.len = len;
+    info->message.cap = len;
     info->line = line;
     info->column = column;
 }
 
 void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column) {
     (void)cap;
-    if (ptr == NULL) {
-        if (line > 0 && column > 0) {
-            fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 "\n", line, column);
-        } else {
-            fprintf(stderr, "AICore panic\n");
-        }
+    if (ptr == NULL || len <= 0) {
+        ptr = "panic without a message";
+        len = (int64_t)strlen(ptr);
+    }
+    if (line > 0 && column > 0) {
+        fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 ": %.*s\n", line, column, (int)len, ptr);
     } else {
-        int n = len < 0 ? 0 : (int)len;
-        if (line > 0 && column > 0) {
-            fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 ": %.*s\n", line, column, n, ptr);
-        } else {
-            fprintf(stderr, "AICore panic: %.*s\n", n, ptr);
-        }
+        fprintf(stderr, "AICore panic: %.*s\n", (int)len, ptr);
     }
     if (aic_rt_backtrace_enabled()) {
         aic_rt_print_backtrace();

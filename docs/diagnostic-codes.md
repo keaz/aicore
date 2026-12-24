@@ -328,7 +328,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1336` | Reference to the field `handle` of a handle type of `std`. | Read the number first, `let id = value.handle;`, or lend the whole value: `&value`. |
 | `E1337` | Type arguments that grow at each step of a recursive type. | Refer to the type with the same type parameters. |
 | `E1338` | `*` on a value that is neither a `Box` nor a reference. | Remove the `*`. |
-| `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. |
+| `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |

@@ -224,7 +224,7 @@ impl Captured {
             place.unwrap_or_default()
         );
         Diagnostic::error("E1340", message, file, self.closure).with_help(format!(
-            "a panic could leave the value behind '{name}' half changed: read it before the closure, return the new value from the closure, and assign it to `*{name}` afterwards"
+            "a panic could leave the value behind '{name}' half changed. To change it, read it before the closure, return the new value from the closure, and assign it to `*{name}` afterwards. To read it only, capture a `Ref`: `let value = &*{name};`"
         ))
     }
 }

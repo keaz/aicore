@@ -754,9 +754,9 @@ fn main() -> Int effects { io } capabilities { io } {
 
 It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` and `next order`.
 
-- **What `info` has.** `message`, and the `line` and `column` in the source file. Both are 0 when the panic comes from another file than that of `main`, or from inside of `std`. The message also goes to standard error, as for every panic.
+- **What `info` has.** `message`, and the `line` and `column` in the file with `main`. Both are 0 when the place is not known: the panic comes from another file, or from inside of `std`. Run the program with `AIC_BACKTRACE=1` to see the functions then. The message is never empty, and it also goes to standard error, as for every panic.
 - **What is released:** everything that the closure owns, as in a task. A captured value with one owner, such as a file, moves into the closure and ends with it, as for every closure.
-- **The closure cannot change a value outside of itself.** A panic can stop it between two changes, and then the program would go on with a value that is half changed. So it cannot capture a `RefMut` (`E1340`) or change a captured variable (`E1341`). Return the new value, and assign it in the `Ok` case. A captured `Ref` is allowed.
+- **The closure cannot change a value outside of itself.** A panic can stop it between two changes, and then the program would go on with a value that is half changed. So it cannot capture a `RefMut` (`E1340`) or change a captured variable (`E1341`). Return the new value, and assign it in the `Ok` case. A captured `Ref` is allowed, so a closure that only reads the value behind a `RefMut` `r` can capture `let value = &*r;`.
 - **Effects.** `catch` has the effects of the closure. `panic` counts too: a function that catches its own `io.panic` still declares it.
 - **Inside of each other.** The closest `catch` or task gets the panic. A `drop` method that runs because of a panic can use `catch` itself.
 - **What it does not catch:** two panics at the same time, [no memory](#running-out-of-memory), [no stack](#running-out-of-stack) and `exit`. On Windows and WebAssembly (`wasm32`) it catches nothing, because every panic ends the program there.

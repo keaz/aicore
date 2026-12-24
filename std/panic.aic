@@ -22,9 +22,11 @@ module std.panic;
 
 /// What `catch` knows about a panic.
 ///
-/// - `message` is the text that the panic also writes to standard error.
+/// - `message` is the text that the panic also writes to standard error. It is never
+///   empty: `io.panic("")` gives `panic without a message`.
 /// - `line` and `column` are the place in the file with `main`. Both are 0 when the
-///   panic comes from another file, or from inside of `std`.
+///   place is not known: the panic comes from another file, or from inside of
+///   `std`. Run the program with `AIC_BACKTRACE=1` to see the functions then.
 ///
 /// ## Example
 /// ```aic

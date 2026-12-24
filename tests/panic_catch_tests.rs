@@ -125,6 +125,10 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
             Ok(_) => println_str("wrong"),
             Err(info) => println_str(f"{info.message}, {info.line > 50}, {info.column > 0}"),
         };
+        match panic.catch(|| -> Int { io.panic("") }) {
+            Ok(_) => println_str("wrong"),
+            Err(info) => println_str(info.message),
+        };
         match panic.catch(|| string.repeat("ab", 0 - 1)) {
             Ok(value) => println_str(f"[{value}]"),
             Err(info) => println_str(f"line {info.line}"),
@@ -138,6 +142,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
             "unit",
             "2",
             "no x, true, true",
+            "panic without a message",
             "line 0",
         ],
     );
@@ -492,7 +497,14 @@ fn the_body_can_read_references_and_use_its_own() {
              }",
             &[],
         ),
-        // A copy of the value, and a function that only calls the closure.
+        // The two ways out of `E1340` that its help names.
+        (
+            "fn f(n: RefMut[Int]) -> Int {
+                let value = &*n;
+                match panic.catch(|| *value) { Ok(v) => v, Err(_) => 0 }
+             }",
+            &[],
+        ),
         (
             "fn f(n: RefMut[Int]) -> () {
                 let old = *n;
@@ -500,6 +512,7 @@ fn the_body_can_read_references_and_use_its_own() {
              }",
             &[],
         ),
+        // A function that only calls the closure.
         (
             "fn run(body: Fn() -> ()) -> () { body(); let _ = panic.catch(|| 1); }
              fn f(n: RefMut[Int]) -> () { run(|| { *n = 1; }); }",
