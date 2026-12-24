@@ -177,8 +177,11 @@ trait Clone[T] {
 // The methods that a trait object gets for a type that has a core trait without an
 // `impl`. Only the compiler uses them.
 
+/// The text of a value in a trait object, from its trait `Display`.
 fn aic_trait_object_display[T: Display](value: T) -> String { value.display() }
 
+/// The text of a value in a trait object for programmers, from its trait `Debug`.
 fn aic_trait_object_debug[T: Debug](value: T) -> String { value.debug() }
 
+/// The hash of a value in a trait object, from its trait `Hash`.
 fn aic_trait_object_hash[T: Hash](value: T) -> UInt64 { value.hash() }
