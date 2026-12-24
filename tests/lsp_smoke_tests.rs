@@ -669,3 +669,100 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     let status = child.wait().expect("wait lsp");
     assert!(status.success(), "status={status:?}");
 }
+
+/// Hover and rename know the header of `impl[Item: Shape] Stack[Item]`.
+#[test]
+fn lsp_knows_the_type_parameters_of_an_impl() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let main = "module app.main;\ntrait Shape[T] { fn area(self: T) -> Int; }\nstruct Stack[T] { item: T }\n\
+                impl[Item: Shape] Stack[Item] {\n    fn total[U](self: Stack[Item], u: U) -> Int { self.item.area() }\n}\n\
+                impl[Any] Shape[Stack[Any]] { fn area(self: Stack[Any]) -> Int { 1 } }\n\
+                fn main() -> Int { Stack { item: Stack { item: 1 } }.total(2) }\n";
+    fs::write(&path, main).expect("main");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let uri = file_uri(&path);
+    let mut id = 0;
+    let mut ask = |method: &str, params: Value| {
+        id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer;
+            }
+        }
+    };
+    let root = file_uri(dir.path());
+    ask("initialize", json!({"rootUri": root, "capabilities": {}}));
+    let at = |line: usize, text: &str, part: &str| {
+        let row = main.lines().nth(line).expect("line");
+        let start = row.find(text).expect("text") + text.find(part).expect("part");
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": start}})
+    };
+
+    let hover = ask("textDocument/hover", at(3, "Item: Shape", "Shape"));
+    let shown = hover["result"]["contents"]["value"].as_str();
+    assert!(
+        shown.is_some_and(|it| it.contains("trait Shape")),
+        "{hover:#}"
+    );
+    let symbols = ask("textDocument/documentSymbol", at(0, "module", "module"));
+    // The methods of the type itself are below the type.
+    let symbols = symbols["result"].to_string();
+    for name in [
+        "impl<Item: Shape> Stack<Item>",
+        "impl<Any> Shape<Stack<Any>>",
+    ] {
+        assert!(symbols.contains(&format!("\"{name}\"")), "{symbols}");
+    }
+
+    let mut rename = |place: Value, new: &str| {
+        let mut params = place;
+        params["newName"] = json!(new);
+        let answer = ask("textDocument/rename", params);
+        if let Some(reason) = answer["error"]["message"].as_str() {
+            return Err(reason.to_string());
+        }
+        let edits = answer["result"]["changes"].as_object().expect("changes");
+        let edits = edits.values().flat_map(|it| it.as_array().expect("edits"));
+        let places = edits.map(|edit| {
+            let start = &edit["range"]["start"];
+            let number = |name: &str| start[name].as_u64().expect("number");
+            (number("line"), number("character"))
+        });
+        let mut places: Vec<_> = places.collect();
+        places.sort_unstable();
+        Ok(places)
+    };
+    // The type parameter: its declaration, the type of the block and the methods.
+    let places = rename(at(4, "Stack[Item]", "Item"), "Element");
+    assert_eq!(places, Ok(vec![(3, 5), (3, 24), (4, 28)]));
+    let places = rename(at(3, "Item: Shape", "Shape"), "Form");
+    assert_eq!(places, Ok(vec![(1, 6), (3, 11), (6, 10)]));
+    let places = rename(at(3, "Stack[Item]", "Stack"), "Pile");
+    let expected = [(2, 7), (3, 18), (4, 22), (6, 16), (6, 44), (7, 19), (7, 33)];
+    assert_eq!(places, Ok(expected.to_vec()));
+    for (place, new) in [
+        (at(3, "[Item: Shape]", "Item"), "U"),
+        (at(3, "[Item: Shape]", "Item"), "Stack"),
+        (at(3, "Stack[Item]", "Stack"), "Item"),
+    ] {
+        let refused = rename(place, new);
+        assert!(refused.is_err(), "{new}: {refused:?}");
+    }
+
+    ask("shutdown", Value::Null);
+    drop(stdin);
+    assert!(child.wait().expect("lsp exit").success());
+}

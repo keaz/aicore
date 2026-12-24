@@ -381,7 +381,11 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         effects: Vec::new(),
                         contracts: SymbolContracts::default(),
                         capabilities: Vec::new(),
-                        generics: Vec::new(),
+                        generics: impl_def
+                            .generics
+                            .iter()
+                            .map(|param| param.name.clone())
+                            .collect(),
                         requires: None,
                         ensures: None,
                         invariant: None,
@@ -1085,6 +1089,7 @@ fn impl_symbol_name(impl_def: &ast::ImplDef) -> String {
 }
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
+    let generics = render_generic_params(&impl_def.generics);
     let methods = impl_def
         .methods
         .iter()
@@ -1099,9 +1104,9 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
             .map(render_type_expr)
             .unwrap_or_else(|| impl_def.trait_name.clone());
         if methods.is_empty() {
-            format!("impl {} {{}}", target)
+            format!("impl{generics} {target} {{}}")
         } else {
-            format!("impl {} {{ {} }}", target, methods)
+            format!("impl{generics} {target} {{ {methods} }}")
         }
     } else {
         let trait_args = if impl_def.trait_args.is_empty() {
@@ -1124,11 +1129,14 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
             .map(|value| format!(" for {value}"))
             .unwrap_or_default();
         if methods.is_empty() {
-            format!("impl {}{}{};", impl_def.trait_name, trait_args, target)
+            format!(
+                "impl{generics} {}{trait_args}{target};",
+                impl_def.trait_name
+            )
         } else {
             format!(
-                "impl {}{}{} {{ {} }}",
-                impl_def.trait_name, trait_args, target, methods
+                "impl{generics} {}{trait_args}{target} {{ {methods} }}",
+                impl_def.trait_name
             )
         }
     }

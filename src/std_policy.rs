@@ -642,7 +642,13 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
         .map(render_type)
         .collect::<Vec<_>>()
         .join(", ");
-    format!("{}[{}];", impl_def.trait_name, args)
+    // Without a bound, the head says all that a caller can depend on.
+    let has_bounds = (impl_def.generics.iter()).any(|param| !param.bounds.is_empty());
+    let generics = match has_bounds {
+        true => render_generics(&impl_def.generics),
+        false => String::new(),
+    };
+    format!("{generics}{}[{args}];", impl_def.trait_name)
 }
 
 fn render_generics(generics: &[ast::GenericParam]) -> String {

@@ -893,8 +893,9 @@ impl<'a> Walk<'a> {
                 ast::Item::Trait(_) => item == owner,
                 ast::Item::Impl(def) => {
                     let mut types = def.target.iter().chain(def.trait_args.first());
+                    let is_param = |name: &str| def.generics.iter().any(|it| it.name == name);
                     types.any(|ty| match &ty.kind {
-                        ast::TypeKind::Named { name, .. } => {
+                        ast::TypeKind::Named { name, .. } if !is_param(name) => {
                             self.find_from(item, name, Group::Types) == [owner]
                         }
                         _ => false,
@@ -1064,11 +1065,8 @@ impl<'a> Walk<'a> {
                     true => Group::Types,
                     false => Group::Traits,
                 };
-                let text = &self.source.text[def.span.start.min(self.source.text.len())..];
-                if let Some(rest) = text.strip_prefix("impl") {
-                    let start = def.span.start + text.len() - rest.trim_start().len();
-                    self.named(&def.trait_name, start, group);
-                }
+                self.push_generics(&def.generics);
+                self.named(&def.trait_name, def.head.start, group);
                 def.target.iter().for_each(|it| self.ty(it));
                 def.trait_args.iter().for_each(|it| self.ty(it));
                 let target = def.target.iter().chain(def.trait_args.first()).next();
@@ -1078,6 +1076,8 @@ impl<'a> Walk<'a> {
                 });
                 self.walk_methods(index, &def.methods);
                 self.self_type = None;
+                let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
+                self.header(def.span.start, end);
             }
         }
         self.generics.clear();
@@ -2183,11 +2183,19 @@ impl Names {
             let owners = |item: &ast::Item| match item {
                 ast::Item::Trait(def) => vec![def.name.clone()],
                 ast::Item::Impl(def) => {
-                    let args = def.trait_args.iter().filter_map(|arg| match &arg.kind {
-                        ast::TypeKind::Named { name, .. } => Some(name.clone()),
-                        _ => None,
-                    });
-                    args.chain([def.trait_name.clone()]).collect()
+                    let is_param = |name: &str| def.generics.iter().any(|it| it.name == name);
+                    let mut found = vec![def.trait_name.clone()];
+                    for (place, arg) in def.trait_args.iter().enumerate() {
+                        match &arg.kind {
+                            // `impl[T] Show[T]` has its methods for every type.
+                            ast::TypeKind::Named { name, .. } if is_param(name) => {
+                                found.extend((place == 0).then(|| ALL_TYPES.to_string()));
+                            }
+                            ast::TypeKind::Named { name, .. } => found.push(name.clone()),
+                            _ => {}
+                        }
+                    }
+                    found
                 }
                 _ => Vec::new(),
             };
@@ -2238,10 +2246,14 @@ impl Names {
                     related.insert(index);
                 }
             }
+            let meets_changed = |item: &ast::Item| {
+                let mut owners = owners(item).into_iter();
+                changed.contains(ALL_TYPES)
+                    || owners.any(|it| it == ALL_TYPES || changed.contains(&it))
+            };
             let taken = items().find(|(index, item)| {
                 (has_new(functions_of(item)) || is_one_of(&new_traits, item))
-                    && (related.contains(index)
-                        || owners(item).iter().any(|it| changed.contains(it)))
+                    && (related.contains(index) || meets_changed(item))
             });
             if let Some((index, _)) = taken {
                 let file = program.files_of_items[index].display();
@@ -2253,6 +2265,9 @@ impl Names {
         None
     }
 }
+
+/// Stands for the owner of the methods of an `impl` for all types.
+const ALL_TYPES: &str = "*";
 
 /// The names of the supertraits that a trait declares. A bound of its first type
 /// parameter is one too.

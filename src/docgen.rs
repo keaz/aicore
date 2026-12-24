@@ -773,7 +773,15 @@ fn escape_html_attr(raw: &str) -> String {
 }
 
 fn render_function_signature(func: &ir::Function, types: &BTreeMap<ir::TypeId, String>) -> String {
-    let generics = render_generic_params(&func.generics);
+    render_signature(func, &func.generics, types)
+}
+
+fn render_signature(
+    func: &ir::Function,
+    generics: &[ir::GenericParam],
+    types: &BTreeMap<ir::TypeId, String>,
+) -> String {
+    let generics = render_generic_params(generics);
 
     let params = func
         .params
@@ -883,11 +891,15 @@ fn render_trait_signature(
 }
 
 fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, String>) -> String {
+    let generics = render_generic_params(&impl_def.generics);
     let methods = impl_def
         .methods
         .iter()
         .filter(|method| method.default_method.is_none())
-        .map(|method| format!("{};", render_function_signature(method, types)))
+        .map(|method| {
+            let own = ir::own_generics(&impl_def.generics, method);
+            format!("{};", render_signature(method, own, types))
+        })
         .collect::<Vec<_>>()
         .join(" ");
     if impl_def.is_inherent {
@@ -896,9 +908,9 @@ fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, St
             .and_then(|ty| types.get(&ty).cloned())
             .unwrap_or_else(|| impl_def.trait_name.clone());
         if methods.is_empty() {
-            return format!("impl {} {{}}", target);
+            return format!("impl{generics} {target} {{}}");
         }
-        return format!("impl {} {{ {} }}", target, methods);
+        return format!("impl{generics} {target} {{ {methods} }}");
     }
 
     let args = impl_def
@@ -908,9 +920,12 @@ fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, St
         .collect::<Vec<_>>()
         .join(", ");
     if methods.is_empty() {
-        return format!("impl {}[{}];", impl_def.trait_name, args);
+        return format!("impl{generics} {}[{args}];", impl_def.trait_name);
     }
-    format!("impl {}[{}] {{ {} }}", impl_def.trait_name, args, methods)
+    format!(
+        "impl{generics} {}[{args}] {{ {methods} }}",
+        impl_def.trait_name
+    )
 }
 
 fn render_generic_params(generics: &[ir::GenericParam]) -> String {

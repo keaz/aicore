@@ -425,6 +425,7 @@ impl<'a> Uses<'a> {
                 def.methods.iter().for_each(|it| self.visit_function(it));
             }
             ast::Item::Impl(def) => {
+                self.visit_generics(&def.generics);
                 self.visit_name(&def.trait_name, Group::Traits);
                 self.visit_name(&def.trait_name, Group::Types);
                 let types = def.trait_args.iter().chain(&def.target);

@@ -3878,17 +3878,18 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
             ast::Item::Impl(impl_def) => {
                 let range =
                     offset_range_to_lsp_range(source, impl_def.span.start, impl_def.span.end);
+                let generics = render_generic_params(&impl_def.generics, "<", ">");
                 let impl_name = if impl_def.is_inherent {
                     let target_name = impl_def
                         .target
                         .as_ref()
                         .map(render_type_expr)
                         .unwrap_or_else(|| impl_def.trait_name.clone());
-                    format!("impl {}", target_name)
-                } else if let Some(target) = impl_def.target.as_ref().map(render_type_expr) {
-                    format!("impl {} for {}", impl_def.trait_name, target)
+                    format!("impl{generics} {target_name}")
                 } else {
-                    format!("impl {}", impl_def.trait_name)
+                    let args = impl_def.trait_args.iter().map(render_type_expr);
+                    let args = args.collect::<Vec<_>>().join(", ");
+                    format!("impl{generics} {}<{args}>", impl_def.trait_name)
                 };
                 let children = impl_def
                     .methods
@@ -4509,6 +4510,7 @@ fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
 }
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
+    let generics = render_generic_params(&impl_def.generics, "<", ">");
     let methods = impl_def
         .methods
         .iter()
@@ -4523,14 +4525,16 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
             .unwrap_or_else(|| impl_def.trait_name.clone());
         if methods.is_empty() {
             return format!(
-                "{}impl {} {{}}",
+                "{}impl{} {} {{}}",
                 render_attribute_prefix(&impl_def.attrs),
+                generics,
                 target
             );
         }
         return format!(
-            "{}impl {} {{ {} }}",
+            "{}impl{} {} {{ {} }}",
             render_attribute_prefix(&impl_def.attrs),
+            generics,
             target,
             methods
         );
@@ -4544,15 +4548,17 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
         .join(", ");
     if methods.is_empty() {
         return format!(
-            "{}impl {}<{}>;",
+            "{}impl{} {}<{}>;",
             render_attribute_prefix(&impl_def.attrs),
+            generics,
             impl_def.trait_name,
             args
         );
     }
     format!(
-        "{}impl {}<{}> {{ {} }}",
+        "{}impl{} {}<{}> {{ {} }}",
         render_attribute_prefix(&impl_def.attrs),
+        generics,
         impl_def.trait_name,
         args,
         methods

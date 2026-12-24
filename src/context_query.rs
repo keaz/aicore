@@ -1036,6 +1036,7 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                 }
             }
             ast::Item::Impl(impl_def) => {
+                let of_impl = impl_def.generics.iter().map(|param| param.name.clone());
                 if target.kind == SymbolKind::Impl
                     && span_matches(target, impl_def.span)
                     && target.name == impl_name(impl_def)
@@ -1049,10 +1050,12 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     for method in &impl_def.methods {
                         collect_type_names_for_function(method, &mut names, &mut generics);
                     }
+                    generics.extend(of_impl.clone());
                 }
                 if target.kind == SymbolKind::Function {
                     for method in &impl_def.methods {
                         if span_matches(target, method.span) && target.name == method.name {
+                            generics.extend(of_impl.clone());
                             collect_type_names_for_function(method, &mut names, &mut generics);
                         }
                     }
