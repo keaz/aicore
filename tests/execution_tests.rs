@@ -1328,6 +1328,39 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 }
 
 #[test]
+fn exec_function_types_with_reference_parameters_run() {
+    let src = r#"
+import std.io;
+
+struct P { x: Int }
+struct Step { run: Fn(RefMut[P]) -> () }
+
+fn change(f: Fn(RefMut[P]) -> (), p: RefMut[P]) -> () { f(p) }
+fn read(f: Fn(Ref[P], Int) -> Int, p: Ref[P]) -> Int { f(p, 1) }
+fn change_any[T](f: Fn(RefMut[T]) -> (), p: RefMut[T]) -> () { f(p) }
+fn five(p: RefMut[P]) -> () { p.x = 5; }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut p = P { x: 1 };
+    change(|q| { q.x += 1; }, &mut p);
+    print_int(p.x);
+    change(five, &mut p);
+    print_int(p.x);
+    change_any(|q: RefMut[P]| -> () { q.x *= 3; }, &mut p);
+    print_int(p.x);
+    let step = Step { run: |q: RefMut[P]| -> () { q.x -= 1; } };
+    let run = step.run;
+    run(&mut p);
+    print_int(read(|q, more| q.x + more, &p));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "2\n5\n15\n15\n");
+}
+
+#[test]
 fn exec_while_and_continue_flow() {
     let src = r#"
 import std.io;

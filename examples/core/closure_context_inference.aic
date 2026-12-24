@@ -1,12 +1,22 @@
 import std.io;
 
-struct Mapper[T] { apply: T }
+struct Mapper[T] {
+    apply: T,
+}
 
-fn main() -> Int effects { io, env } capabilities { io, env } {
-    let mapper: Mapper[Fn(Int) -> Int] = Mapper {
-        apply: |x| -> Int { x + 1 }
-    };
+fn change(count: RefMut[Int], step: Fn(RefMut[Int]) -> ()) -> () {
+    step(count)
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let mapper: Mapper[Fn(Int) -> Int] = Mapper {apply: |x| -> Int {
+        x + 1
+    }};
     let apply = mapper.apply;
-    print_int(apply(41));
+    let mut count = apply(40);
+    change(&mut count, |c| {
+        *c += 1;
+    });
+    print_int(count);
     0
 }

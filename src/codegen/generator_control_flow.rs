@@ -3721,8 +3721,8 @@ impl<'a> Generator<'a> {
             ("tuple", args.len())
         } else if base == "Fn" {
             ("Fn", args.len().max(1))
-        } else if base == "Async" {
-            ("Async", 1)
+        } else if matches!(base, "Async" | "Ref" | "RefMut") {
+            (base, 1)
         } else if let Some(template) = self.visible_struct_template(base) {
             ("struct", template.generics.len())
         } else if let Some(template) = self.visible_enum_template(base) {
