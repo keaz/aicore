@@ -80,7 +80,14 @@ pub fn analyze(
     let mut other_files = OtherFiles::find(input, options, front);
     let short_name = selector.rsplit('.').next().unwrap_or_default();
     other_files.load(&mut graph, |text| text.contains(short_name));
-    let function = graph.find(&selector, requested_function)?;
+    // Each program of a package has a `main`; the one of `input` is meant.
+    let entry = front.resolution.entry_module.as_deref();
+    let own_main = entry.map_or("main".to_string(), |module| format!("{module}.main"));
+    let function = if selector == "main" && graph.functions.contains_key(&own_main) {
+        own_main
+    } else {
+        graph.find(&selector, requested_function)?
+    };
 
     // A file that names none of the affected functions has no callers of them.
     // Values are compared, hashed or dropped without the name of a method.

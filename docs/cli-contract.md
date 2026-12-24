@@ -331,7 +331,7 @@ Output keys:
 
 `<function>` is a function (`area`), a method (`Sq::area`) or one of these after its module
 (`app.math.area`, `app.shapes.Sq::area`). A name that several modules declare is an error that lists
-the full names.
+the full names, except `main`, which is the one of the input.
 
 The report covers the input, its imports and all other `.aic` files of the package, so also test
 files. Names carry their module; a function in a file without a `module` line is `path::name`, as in
