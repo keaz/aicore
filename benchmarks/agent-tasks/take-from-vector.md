@@ -4,7 +4,7 @@
 
 Write `merge_first`. It takes the first map out of the vector, puts its entries
 into the map that was second, and returns the vector without the first map. When
-both maps have a key, the values are added. With less than two maps, the vector
+both maps have a key, the values are added. With fewer than two maps, the vector
 stays as it is. `map.entries(m)` returns a vector of entries with the fields `key`
 and `value`.
 

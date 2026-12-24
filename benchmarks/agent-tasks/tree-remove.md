@@ -127,7 +127,7 @@ fn remove_smallest(tree: Tree) -> Tree {
 
 ## Mistake
 
-```aic E1
+```aic E1216
 import std.box;
 import std.io;
 import std.traits;

@@ -3,8 +3,9 @@
 ## Task
 
 The comment in the file has three functions in Rust. Write them in AICore, with the
-same results. Because there is no `&mut` for an argument, `add_tag` returns the
-changed user. The user and the list of the caller stay as they are.
+same results, but with the parameters and results that the file gives them:
+`add_tag` returns the changed user. The user and the list of the caller stay as
+they are.
 `vec.contains(tags, tag)` says whether a vector has an entry.
 
 With the `main` of the start file, the program prints:
@@ -177,7 +178,7 @@ fn with_tag(users: Vec[User], tag: String) -> Vec[User] {
 
 ## Mistake
 
-```aic E1
+```aic E1214, E1228
 import std.io;
 import std.string;
 import std.vec;

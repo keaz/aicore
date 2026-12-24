@@ -52,7 +52,7 @@ agent-tasks: E1277 in 2 tasks: branch-move, store-map
 | `generic-stack` | A generic function that works for a type with one owner |
 | `channel-end` | A channel ends with its last sender |
 | `tasks-share-map` | Tasks share a map through a `Mutex` |
-| `from-rust` | No `&`, `.clone()` or lifetime |
+| `from-rust` | Nothing needs a `&`, a `.clone()` or a lifetime |
 
 Two rules have no task yet, because the compiler does not have them: references as parameters (step 3.4 of the plan), and a panic that ends one task only (3.5). `MISSING` in the script lists them, and each run prints them.
 

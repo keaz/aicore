@@ -18,6 +18,7 @@ did not compile, and with which errors.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -84,12 +85,15 @@ answer = pathlib.Path(__file__).with_name("task.aic")
 text = answer.read_text(errors="replace") if answer.is_file() else ""
 environment = dict(os.environ, **{environment!r})
 command = subprocess.Popen([{aic!r}, *sys.argv[1:]], env=environment, start_new_session=True)
+running = log / f"{{number:03}}.pid"
+running.write_text(str(command.pid))
 try:
     code = command.wait(timeout={seconds})
 except subprocess.TimeoutExpired:
     os.killpg(command.pid, signal.SIGKILL)
     print("aic: stopped after {seconds} seconds", file=sys.stderr)
     code = 124
+running.unlink()
 json.dump({{"arguments": sys.argv[1:], "exit": code, "answer": text}}, entry)
 entry.close()
 sys.exit(code)
@@ -166,24 +170,26 @@ def error_codes(output: bytes) -> list[str]:
     return sorted(set(codes)) or ["no code"]
 
 
-def compile_errors(aic: str, text: str, scratch: Path) -> list[str]:
-    """The codes of the errors in a program, and nothing when it compiles."""
-    (scratch / "version.aic").write_text(text, encoding="utf-8")
-    arguments = ("build", str(scratch / "version.aic"), "-o", str(scratch / "version"))
-    built = examples.run_aic(aic, *arguments, scratch=scratch)
+def compile_errors(
+    aic: str, text: str, program: Path, env: dict[str, str] | None = None
+) -> list[str]:
+    """Builds a program. The codes of its errors, and nothing when it compiles."""
+    source = program.with_suffix(".aic")
+    source.write_text(text, encoding="utf-8")
+    arguments = ("build", str(source), "-o", str(program))
+    try:
+        built = examples.run_aic(aic, *arguments, scratch=program.parent, env=env)
+    except subprocess.TimeoutExpired:
+        return [f"no result in {examples.TIMEOUT_SECONDS} seconds"]
     return error_codes(built.stdout + built.stderr) if built.returncode else []
 
 
 def run_problem(aic: str, text: str, expected: str, scratch: Path) -> str | None:
     """Why a program is wrong: it does not compile, does not end, prints something
     else, or leaves something open."""
-    source, program = scratch / "checked.aic", scratch / "checked"
-    source.write_text(text, encoding="utf-8")
-    leaks = {"AIC_CHECK_LEAKS": "1"}
-    arguments = ("build", str(source), "-o", str(program))
-    built = examples.run_aic(aic, *arguments, scratch=scratch, env=leaks)
-    if built.returncode != 0:
-        return f"does not compile: {', '.join(error_codes(built.stdout + built.stderr))}"
+    program, leaks = scratch / "checked", {"AIC_CHECK_LEAKS": "1"}
+    if codes := compile_errors(aic, text, program, leaks):
+        return f"does not compile: {', '.join(codes)}"
     try:
         ran = examples.run_aic(str(program), scratch=scratch, timeout=PROGRAM_SECONDS, env=leaks)
     except subprocess.TimeoutExpired:
@@ -282,6 +288,13 @@ def prepare(options: argparse.Namespace) -> int:
     return 0
 
 
+def stop_commands(log: Path) -> None:
+    """Stops what `./aic` still runs. It is not in the process group of the agent."""
+    for path in log.glob("*.pid"):
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            examples.stop_group(int(path.read_text()))
+
+
 def run(options: argparse.Namespace) -> int:
     prepare(options)
     for task in read_tasks():
@@ -300,12 +313,12 @@ def run(options: argparse.Namespace) -> int:
             )
             try:
                 end = f"exit code {agent.wait(timeout=options.agent_seconds)}"
-            except BaseException as problem:
+            except subprocess.TimeoutExpired:
+                end = "stopped"
+            finally:
                 examples.stop_group(agent.pid)
                 agent.wait()
-                if not isinstance(problem, subprocess.TimeoutExpired):
-                    raise
-                end = "stopped"
+                stop_commands(options.folder.resolve() / "log" / task.name)
         print(f"  {task.name}: {end} after {time.monotonic() - started:.0f} s", flush=True)
     return score(options)
 
@@ -316,7 +329,8 @@ def score_task(aic: str, folder: Path, task: Task) -> Result:
         for path in sorted((folder / "log" / task.name).glob("*.json"))
         if path.stat().st_size > 0
     ]
-    answer = (folder / "tasks" / task.name / "task.aic").read_text(encoding="utf-8")
+    path = folder / "tasks" / task.name / "task.aic"
+    answer = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     with tempfile.TemporaryDirectory(prefix="aic-agent-task.") as name:
         scratch = Path(name)
         result = Result(task.name, answer_problem(aic, task, answer, scratch))
@@ -324,7 +338,7 @@ def score_task(aic: str, folder: Path, task: Task) -> Result:
         # Several commands for one version of the answer count once. The errors
         # of the start file are not the agent's.
         for text in dict.fromkeys(command["answer"] for command in commands):
-            if text != task.start and (codes := compile_errors(aic, text, scratch)):
+            if text != task.start and (codes := compile_errors(aic, text, scratch / "version")):
                 result.corrected.append(codes)
     return result
 

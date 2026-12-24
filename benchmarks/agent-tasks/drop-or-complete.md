@@ -61,7 +61,6 @@ fn main() -> Int effects { io } capabilities { io } {
 ```aic
 import std.io;
 
-
 fn try_it(name: String, parts: Vec[String]) -> () effects { io } capabilities { io } {
     match upload(name, parts) {
         Ok(count) => println_int(count),
