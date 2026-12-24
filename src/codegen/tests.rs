@@ -3473,9 +3473,14 @@ static int test_poll(struct pollfd* pollers, nfds_t len, int timeout) {
     pollers[0].revents = pollers[0].events | POLLHUP;
     return 1;
 }
+static struct kevent watched;
 static int test_kevent(const struct kevent* changes, struct kevent* events) {
+    if (changes != NULL) {
+        watched = changes[0];
+        return 0;
+    }
     wait_for_shutdown();
-    events[0] = changes[0];
+    events[0] = watched;
     events[0].flags = EV_EOF;
     return 1;
 }
@@ -3567,6 +3572,123 @@ int main(void) {
         "{:?}",
         output.status
     );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_worker_never_waits_with_a_descriptor_that_another_thread_closed() {
+    // A cancel ends an operation while the worker prepares its next wait. After a close,
+    // the number of the descriptor can stand for another file. The wrappers give the other
+    // thread time for the close while the worker uses the descriptor.
+    const HARNESS: &str = r#"#ifdef __linux__
+#define _GNU_SOURCE 1
+#include <sys/epoll.h>
+#else
+#include <sys/event.h>
+#endif
+#include <poll.h>
+#include <stdatomic.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static atomic_int used_fd = -1;
+static atomic_int closed_fd = -1;
+static atomic_int uses_closed_fd;
+
+static int test_close(int fd) {
+    int rc = close(fd);
+    if (fd == atomic_load(&used_fd)) {
+        atomic_store(&closed_fd, fd);
+    }
+    return rc;
+}
+
+static void use_descriptor(int fd) {
+    int none = -1;
+    if (!atomic_compare_exchange_strong(&used_fd, &none, fd)) {
+        return;
+    }
+    for (int i = 0; i < 300 && atomic_load(&closed_fd) != fd; ++i) {
+        usleep(1000);
+    }
+    atomic_store(&uses_closed_fd, atomic_load(&closed_fd) == fd);
+}
+
+#ifdef __linux__
+static int test_epoll_ctl(int epfd, int change, int fd, struct epoll_event* event) {
+    use_descriptor(fd);
+    return epoll_ctl(epfd, change, fd, event);
+}
+#define epoll_ctl(epfd, change, fd, event) test_epoll_ctl(epfd, change, fd, event)
+#ifdef NO_POLLER
+#define epoll_create1(flags) (-1)
+#endif
+#else
+static int test_kevent(
+    int kq, const struct kevent* changes, int len, struct kevent* events, int cap, const struct timespec* timeout
+) {
+    if (len > 0) {
+        use_descriptor((int)changes[0].ident);
+    }
+    return kevent(kq, changes, len, events, cap, timeout);
+}
+#define kevent(kq, changes, len, events, cap, timeout) \
+    test_kevent(kq, changes, len, events, cap, timeout)
+#ifdef NO_POLLER
+#define kqueue() (-1)
+#endif
+#endif
+static int test_poll(struct pollfd* pollers, nfds_t len, int timeout) {
+    use_descriptor(pollers[0].fd);
+    return poll(pollers, len, timeout);
+}
+#define poll(pollers, len, timeout) test_poll(pollers, len, timeout)
+#define close(fd) test_close(fd)
+#include "runtime.c"
+
+int main(void) {
+    alarm(60);
+    int64_t listener = 0;
+    int64_t op = 0;
+    int64_t client = 0;
+    int64_t is_cancelled = 0;
+    (void)aic_rt_net_tcp_listen("127.0.0.1:0", 11, 11, &listener);
+    (void)aic_rt_net_async_accept_submit(listener, 20000, &op);
+    while (atomic_load(&used_fd) < 0) {
+        usleep(1000);
+    }
+    (void)aic_rt_net_async_cancel(op, &is_cancelled);
+    printf("cancelled %d\n", (int)is_cancelled);
+    printf("wait %d\n", (int)aic_rt_net_async_wait_int(op, 20000, &client));
+    printf("close %d\n", (int)aic_rt_net_tcp_close(listener));
+    /* The worker is done with the socket when it takes the next operation. */
+    int64_t next = 0;
+    (void)aic_rt_net_tcp_listen("127.0.0.1:0", 11, 11, &listener);
+    (void)aic_rt_net_async_accept_submit(listener, 1, &next);
+    printf("next %d\n", (int)aic_rt_net_async_wait_int(next, 20000, &client));
+    printf("closed too early %d\n", atomic_load(&uses_closed_fd));
+    return 0;
+}
+"#;
+    for with_poller in [true, false] {
+        let dir = tempdir().expect("tempdir");
+        let define = if with_poller {
+            ""
+        } else {
+            "#define NO_POLLER 1\n"
+        };
+        build_runtime_harness(dir.path(), &format!("{define}{HARNESS}"));
+        let output = std::process::Command::new(dir.path().join("harness"))
+            .output()
+            .expect("run harness");
+        // 9 is Cancelled, and 4 is Timeout.
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "cancelled 1\nwait 9\nclose 0\nnext 4\nclosed too early 0\n",
+            "with a poller: {with_poller}, {:?}",
+            output.status
+        );
+    }
 }
 
 #[test]

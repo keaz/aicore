@@ -1464,6 +1464,7 @@ typedef struct {
     aic_rt_socket_t fd;
     int events;
     int ready;
+    AicNetSlot* held; /* entered during the wait, or NULL when the poller has the socket */
 } AicNetAsyncWatcher;
 
 static AicSlotTable aic_rt_net_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicNetAsyncOp);
@@ -1655,282 +1656,342 @@ static int aic_rt_net_async_activate_op(int64_t op_handle) {
     return 1;
 }
 
-static void aic_rt_net_async_build_watchers(
+static int64_t aic_rt_net_async_compute_wait_timeout(const int64_t* active_ops, int64_t active_len) {
+    int64_t now_ms = aic_rt_net_async_now_ms();
+    int64_t best = -1;
+    for (int64_t i = 0; i < active_len; ++i) {
+        AIC_RT_USE_NET_OP(op, active_ops[i]);
+        int64_t deadline_ms = -1;
+        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
+            continue;
+        }
+        if (!op->done) {
+            deadline_ms = op->deadline_ms;
+        }
+        pthread_mutex_unlock(&op->mutex);
+        if (deadline_ms < 0) {
+            continue;
+        }
+        int64_t remaining = deadline_ms - now_ms;
+        if (remaining <= 0) {
+            return 0;
+        }
+        if (best < 0 || remaining < best) {
+            best = remaining;
+        }
+    }
+    if (best < 0) {
+        return 25;
+    }
+    if (best > 25) {
+        return 25;
+    }
+    return best;
+}
+
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#define AIC_RT_NET_ASYNC_KQUEUE 1
+#endif
+
+/* The object of the system that waits for several sockets, or -1 when there is none.
+ * Then the worker waits with `poll` or `select`. */
+static int aic_rt_net_async_poller_open(void) {
+#if defined(__linux__)
+    return epoll_create1(EPOLL_CLOEXEC);
+#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
+    return kqueue();
+#else
+    return -1;
+#endif
+}
+
+/* Adds a socket to the poller, or changes what it waits for there. A closed socket
+ * leaves the poller by itself. Returns 0 when the system refuses the socket. */
+static int aic_rt_net_async_poller_add(int poller, const AicNetAsyncWatcher* watcher, int64_t index) {
+#if defined(__linux__)
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLERR | EPOLLHUP;
+    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_READ) {
+        ev.events |= EPOLLIN;
+    }
+    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
+        ev.events |= EPOLLOUT;
+    }
+    ev.data.u64 = (uint64_t)index;
+    int rc = epoll_ctl(poller, EPOLL_CTL_ADD, watcher->fd, &ev);
+    if (rc != 0 && errno == EEXIST) {
+        rc = epoll_ctl(poller, EPOLL_CTL_MOD, watcher->fd, &ev);
+    }
+    return rc == 0;
+#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
+    struct kevent changes[2];
+    int len = 0;
+    void* data = (void*)(intptr_t)index;
+    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_READ) {
+        EV_SET(&changes[len], watcher->fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, data);
+        len += 1;
+    }
+    if (watcher->events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
+        EV_SET(&changes[len], watcher->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, data);
+        len += 1;
+    }
+    return kevent(poller, changes, len, NULL, 0, NULL) == 0;
+#else
+    (void)poller;
+    (void)watcher;
+    (void)index;
+    return 0;
+#endif
+}
+
+/* Collects the sockets of the active operations. Another thread can end an operation
+ * and close its socket at any time, and then the number of the descriptor can stand for
+ * another file. So a descriptor is only used while something keeps it open: the poller
+ * gets it under the mutex of the operation, which has entered the socket. Without a
+ * poller, the watcher enters the socket itself until the end of the wait.
+ * Returns 0 when the poller refuses a socket. */
+static int aic_rt_net_async_build_watchers(
     const int64_t* active_ops,
     int64_t active_len,
+    int poller,
     AicNetAsyncWatcher* watchers,
     int64_t* watcher_len
 ) {
     *watcher_len = 0;
     for (int64_t i = 0; i < active_len; ++i) {
         AIC_RT_USE_NET_OP(op, active_ops[i]);
-        aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
-        int events = 0;
         if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
             continue;
         }
-        if (op->socket != NULL) {
-            fd = op->socket->fd;
-            events = op->reactor_events;
+        if (op->socket == NULL || op->reactor_events == 0) {
+            pthread_mutex_unlock(&op->mutex);
+            continue;
+        }
+
+        aic_rt_socket_t fd = op->socket->fd;
+        int64_t w = 0;
+        while (w < *watcher_len && watchers[w].fd != fd) {
+            w += 1;
+        }
+        int is_ok = 1;
+        if (w == *watcher_len) {
+            /* The socket can be closed since the last check. The next one sees that. */
+            AicNetSlot* held =
+                poller < 0 ? (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, op->arg0) : NULL;
+            if (poller < 0 && held == NULL) {
+                pthread_mutex_unlock(&op->mutex);
+                continue;
+            }
+            watchers[w].fd = fd;
+            watchers[w].events = 0;
+            watchers[w].ready = 0;
+            watchers[w].held = held;
+            *watcher_len += 1;
+        }
+        watchers[w].events |= op->reactor_events;
+        if (poller >= 0) {
+            is_ok = aic_rt_net_async_poller_add(poller, &watchers[w], w);
         }
         pthread_mutex_unlock(&op->mutex);
-        if (fd == AIC_RT_INVALID_SOCKET || events == 0) {
-            continue;
+        if (!is_ok) {
+            return 0;
         }
-
-        int64_t found = -1;
-        for (int64_t w = 0; w < *watcher_len; ++w) {
-            if (watchers[w].fd == fd) {
-                found = w;
-                break;
-            }
-        }
-        if (found >= 0) {
-            watchers[found].events |= events;
-            continue;
-        }
-        watchers[*watcher_len].fd = fd;
-        watchers[*watcher_len].events = events;
-        watchers[*watcher_len].ready = 0;
-        *watcher_len += 1;
     }
+    return 1;
 }
 
-static int aic_rt_net_async_reactor_wait(
+/* Waits until a socket is ready, at most `timeout_ms`, and marks it. Returns 0 when the
+ * system cannot wait. */
+static int aic_rt_net_async_poller_wait(
+    int poller,
     AicNetAsyncWatcher* watchers,
     int64_t watcher_len,
     int64_t timeout_ms
 ) {
-    for (int64_t i = 0; i < watcher_len; ++i) {
-        watchers[i].ready = 0;
+#if defined(__linux__)
+    struct epoll_event ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP];
+    int ready_n = epoll_wait(poller, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP, (int)timeout_ms);
+    if (ready_n < 0) {
+        return errno == EINTR;
     }
-    if (watcher_len <= 0) {
-        if (timeout_ms > 0) {
-            int64_t sleep_ms = timeout_ms > 25 ? 25 : timeout_ms;
-            aic_rt_time_sleep_ms(sleep_ms);
+    for (int i = 0; i < ready_n; ++i) {
+        uint64_t index = ready_events[i].data.u64;
+        uint32_t ev = ready_events[i].events;
+        if (index >= (uint64_t)watcher_len) {
+            continue;
         }
-        return 1;
-    }
-    if (timeout_ms < 0) {
-        timeout_ms = -1;
-    }
-
-#ifdef __linux__
-    {
-        int epfd = epoll_create1(EPOLL_CLOEXEC);
-        if (epfd >= 0) {
-            int setup_ok = 1;
-            for (int64_t i = 0; i < watcher_len; ++i) {
-                struct epoll_event ev;
-                memset(&ev, 0, sizeof(ev));
-                if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-                    ev.events |= EPOLLIN;
-                }
-                if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-                    ev.events |= EPOLLOUT;
-                }
-                ev.events |= EPOLLERR | EPOLLHUP;
-                ev.data.u64 = (uint64_t)i;
-                if (epoll_ctl(epfd, EPOLL_CTL_ADD, watchers[i].fd, &ev) != 0) {
-                    setup_ok = 0;
-                    break;
-                }
-            }
-            if (setup_ok) {
-                struct epoll_event ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP];
-                int ready_n =
-                    epoll_wait(epfd, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP, (int)timeout_ms);
-                if (ready_n < 0) {
-                    if (errno == EINTR) {
-                        ready_n = 0;
-                    } else {
-                        close(epfd);
-                        return 0;
-                    }
-                }
-                for (int i = 0; i < ready_n; ++i) {
-                    uint64_t raw = ready_events[i].data.u64;
-                    if (raw >= (uint64_t)watcher_len) {
-                        continue;
-                    }
-                    int64_t idx = (int64_t)raw;
-                    uint32_t ev = ready_events[i].events;
-                    if (ev & (EPOLLIN | EPOLLPRI)) {
-                        watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-                    }
-                    if (ev & EPOLLOUT) {
-                        watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-                    }
-                    if (ev & (EPOLLERR | EPOLLHUP)) {
-                        watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-                    }
-                }
-                close(epfd);
-                return 1;
-            }
-            close(epfd);
+        if (ev & (EPOLLIN | EPOLLPRI)) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
+        }
+        if (ev & EPOLLOUT) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
+        }
+        if (ev & (EPOLLERR | EPOLLHUP)) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
         }
     }
+    return 1;
+#elif defined(AIC_RT_NET_ASYNC_KQUEUE)
+    struct kevent ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP * 2];
+    struct timespec timeout = {
+        (time_t)(timeout_ms / 1000),
+        (long)((timeout_ms % 1000) * 1000000L)
+    };
+    int ready_n = kevent(poller, NULL, 0, ready_events, AIC_RT_NET_ASYNC_WATCHER_CAP * 2, &timeout);
+    if (ready_n < 0) {
+        return errno == EINTR;
+    }
+    for (int i = 0; i < ready_n; ++i) {
+        int64_t index = (int64_t)(intptr_t)ready_events[i].udata;
+        if (index < 0 || index >= watcher_len) {
+            continue;
+        }
+        if (ready_events[i].filter == EVFILT_READ) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
+        }
+        if (ready_events[i].filter == EVFILT_WRITE) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
+        }
+        if (ready_events[i].flags & (EV_EOF | EV_ERROR)) {
+            watchers[index].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
+        }
+    }
+    return 1;
+#else
+    (void)poller;
+    (void)watchers;
+    (void)watcher_len;
+    (void)timeout_ms;
+    return 0;
 #endif
+}
 
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-    {
-        int kq = kqueue();
-        if (kq >= 0) {
-            struct kevent changes[AIC_RT_NET_ASYNC_WATCHER_CAP * 2];
-            int change_n = 0;
-            for (int64_t i = 0; i < watcher_len; ++i) {
-                if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-                    EV_SET(
-                        &changes[change_n],
-                        watchers[i].fd,
-                        EVFILT_READ,
-                        EV_ADD | EV_ENABLE,
-                        0,
-                        0,
-                        (void*)(intptr_t)i
-                    );
-                    change_n += 1;
-                }
-                if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-                    EV_SET(
-                        &changes[change_n],
-                        watchers[i].fd,
-                        EVFILT_WRITE,
-                        EV_ADD | EV_ENABLE,
-                        0,
-                        0,
-                        (void*)(intptr_t)i
-                    );
-                    change_n += 1;
-                }
-            }
-            struct timespec timeout_spec;
-            struct timespec* timeout_ptr = NULL;
-            if (timeout_ms >= 0) {
-                timeout_spec.tv_sec = (time_t)(timeout_ms / 1000);
-                timeout_spec.tv_nsec = (int64_t)((timeout_ms % 1000) * 1000000L);
-                timeout_ptr = &timeout_spec;
-            }
-            struct kevent ready_events[AIC_RT_NET_ASYNC_WATCHER_CAP * 2];
-            int ready_n = kevent(
-                kq,
-                changes,
-                change_n,
-                ready_events,
-                AIC_RT_NET_ASYNC_WATCHER_CAP * 2,
-                timeout_ptr
-            );
-            if (ready_n < 0) {
-                if (errno == EINTR) {
-                    ready_n = 0;
-                } else {
-                    close(kq);
-                    return 0;
-                }
-            }
-            for (int i = 0; i < ready_n; ++i) {
-                int64_t idx = (int64_t)(intptr_t)ready_events[i].udata;
-                if (idx < 0 || idx >= watcher_len) {
-                    continue;
-                }
-                if (ready_events[i].filter == EVFILT_READ) {
-                    watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-                }
-                if (ready_events[i].filter == EVFILT_WRITE) {
-                    watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-                }
-                if (ready_events[i].flags & (EV_EOF | EV_ERROR)) {
-                    watchers[idx].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-                }
-            }
-            close(kq);
+/* The same without a poller. */
+static int aic_rt_net_async_poll_wait(
+    AicNetAsyncWatcher* watchers,
+    int64_t watcher_len,
+    int64_t timeout_ms
+) {
+#ifdef _WIN32
+    fd_set read_set;
+    fd_set write_set;
+    fd_set error_set;
+    FD_ZERO(&read_set);
+    FD_ZERO(&write_set);
+    FD_ZERO(&error_set);
+    for (int64_t i = 0; i < watcher_len; ++i) {
+        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
+            FD_SET(watchers[i].fd, &read_set);
+        }
+        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
+            FD_SET(watchers[i].fd, &write_set);
+        }
+        FD_SET(watchers[i].fd, &error_set);
+    }
+    struct timeval timeout_tv;
+    struct timeval* timeout_ptr = NULL;
+    if (timeout_ms >= 0) {
+        timeout_tv.tv_sec = (int64_t)(timeout_ms / 1000);
+        timeout_tv.tv_usec = (int64_t)((timeout_ms % 1000) * 1000);
+        timeout_ptr = &timeout_tv;
+    }
+    int ready_n = select(0, &read_set, &write_set, &error_set, timeout_ptr);
+    if (ready_n < 0) {
+        int err = aic_rt_net_last_socket_error();
+        if (err == WSAEINTR) {
             return 1;
         }
+        return 0;
     }
-#endif
-
-#ifdef _WIN32
-    {
-        fd_set read_set;
-        fd_set write_set;
-        fd_set error_set;
-        FD_ZERO(&read_set);
-        FD_ZERO(&write_set);
-        FD_ZERO(&error_set);
-        for (int64_t i = 0; i < watcher_len; ++i) {
-            if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-                FD_SET(watchers[i].fd, &read_set);
-            }
-            if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-                FD_SET(watchers[i].fd, &write_set);
-            }
-            FD_SET(watchers[i].fd, &error_set);
+    for (int64_t i = 0; i < watcher_len; ++i) {
+        if (FD_ISSET(watchers[i].fd, &read_set)) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
         }
-        struct timeval timeout_tv;
-        struct timeval* timeout_ptr = NULL;
-        if (timeout_ms >= 0) {
-            timeout_tv.tv_sec = (int64_t)(timeout_ms / 1000);
-            timeout_tv.tv_usec = (int64_t)((timeout_ms % 1000) * 1000);
-            timeout_ptr = &timeout_tv;
+        if (FD_ISSET(watchers[i].fd, &write_set)) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
         }
-        int ready_n = select(0, &read_set, &write_set, &error_set, timeout_ptr);
-        if (ready_n < 0) {
-            int err = aic_rt_net_last_socket_error();
-            if (err == WSAEINTR) {
-                return 1;
-            }
-            return 0;
+        if (FD_ISSET(watchers[i].fd, &error_set)) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
         }
-        for (int64_t i = 0; i < watcher_len; ++i) {
-            if (FD_ISSET(watchers[i].fd, &read_set)) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-            }
-            if (FD_ISSET(watchers[i].fd, &write_set)) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-            }
-            if (FD_ISSET(watchers[i].fd, &error_set)) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-            }
-        }
-        return 1;
     }
+    return 1;
 #else
-    {
-        struct pollfd pollers[AIC_RT_NET_ASYNC_WATCHER_CAP];
-        memset(pollers, 0, sizeof(pollers));
-        for (int64_t i = 0; i < watcher_len; ++i) {
-            pollers[i].fd = watchers[i].fd;
-            pollers[i].events = 0;
-            if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
-                pollers[i].events |= POLLIN;
-            }
-            if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
-                pollers[i].events |= POLLOUT;
-            }
+    struct pollfd pollers[AIC_RT_NET_ASYNC_WATCHER_CAP];
+    memset(pollers, 0, sizeof(pollers));
+    for (int64_t i = 0; i < watcher_len; ++i) {
+        pollers[i].fd = watchers[i].fd;
+        pollers[i].events = 0;
+        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_READ) {
+            pollers[i].events |= POLLIN;
         }
-        int ready_n = poll(pollers, (nfds_t)watcher_len, (int)timeout_ms);
-        if (ready_n < 0) {
-            if (errno == EINTR) {
-                return 1;
-            }
-            return 0;
+        if (watchers[i].events & AIC_RT_NET_ASYNC_EVENT_WRITE) {
+            pollers[i].events |= POLLOUT;
         }
-        for (int64_t i = 0; i < watcher_len; ++i) {
-            short ev = pollers[i].revents;
-            if (ev & POLLIN) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
-            }
-            if (ev & POLLOUT) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
-            }
-            if (ev & (POLLERR | POLLHUP | POLLNVAL)) {
-                watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
-            }
+    }
+    int ready_n = poll(pollers, (nfds_t)watcher_len, (int)timeout_ms);
+    if (ready_n < 0) {
+        if (errno == EINTR) {
+            return 1;
         }
-        return 1;
+        return 0;
+    }
+    for (int64_t i = 0; i < watcher_len; ++i) {
+        short ev = pollers[i].revents;
+        if (ev & POLLIN) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_READ;
+        }
+        if (ev & POLLOUT) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_WRITE;
+        }
+        if (ev & (POLLERR | POLLHUP | POLLNVAL)) {
+            watchers[i].ready |= AIC_RT_NET_ASYNC_EVENT_ERROR;
+        }
+    }
+    return 1;
+#endif
+}
+
+/* Waits until a socket of the active operations is ready, at most 25 ms. Returns 0 when
+ * the system cannot wait. */
+static int aic_rt_net_async_reactor_wait(
+    const int64_t* active_ops,
+    int64_t active_len,
+    AicNetAsyncWatcher* watchers,
+    int64_t* watcher_len
+) {
+    int poller = aic_rt_net_async_poller_open();
+#ifndef _WIN32
+    if (poller >= 0 &&
+        !aic_rt_net_async_build_watchers(active_ops, active_len, poller, watchers, watcher_len)) {
+        close(poller);
+        poller = -1;
     }
 #endif
+    if (poller < 0) {
+        (void)aic_rt_net_async_build_watchers(active_ops, active_len, -1, watchers, watcher_len);
+    }
+    int64_t timeout_ms = aic_rt_net_async_compute_wait_timeout(active_ops, active_len);
+    int is_ok = 1;
+    if (*watcher_len == 0) {
+        if (timeout_ms > 0) {
+            aic_rt_time_sleep_ms(timeout_ms);
+        }
+    } else if (poller >= 0) {
+        is_ok = aic_rt_net_async_poller_wait(poller, watchers, *watcher_len, timeout_ms);
+    } else {
+        is_ok = aic_rt_net_async_poll_wait(watchers, *watcher_len, timeout_ms);
+    }
+#ifndef _WIN32
+    if (poller >= 0) {
+        close(poller);
+    }
+#endif
+    for (int64_t w = 0; w < *watcher_len; ++w) {
+        (void)aic_rt_net_socket_leave(watchers[w].held);
+        watchers[w].held = NULL;
+    }
+    return is_ok;
 }
 
 static int aic_rt_net_async_op_matches_fd(int64_t op_handle, aic_rt_socket_t fd) {
@@ -2084,39 +2145,6 @@ static int aic_rt_net_async_check(int64_t op_handle, int64_t now_ms) {
     return done;
 }
 
-static int64_t aic_rt_net_async_compute_wait_timeout(const int64_t* active_ops, int64_t active_len) {
-    int64_t now_ms = aic_rt_net_async_now_ms();
-    int64_t best = -1;
-    for (int64_t i = 0; i < active_len; ++i) {
-        AIC_RT_USE_NET_OP(op, active_ops[i]);
-        int64_t deadline_ms = -1;
-        if (op == NULL || pthread_mutex_lock(&op->mutex) != 0) {
-            continue;
-        }
-        if (!op->done) {
-            deadline_ms = op->deadline_ms;
-        }
-        pthread_mutex_unlock(&op->mutex);
-        if (deadline_ms < 0) {
-            continue;
-        }
-        int64_t remaining = deadline_ms - now_ms;
-        if (remaining <= 0) {
-            return 0;
-        }
-        if (best < 0 || remaining < best) {
-            best = remaining;
-        }
-    }
-    if (best < 0) {
-        return 25;
-    }
-    if (best > 25) {
-        return 25;
-    }
-    return best;
-}
-
 /* The caller holds aic_rt_net_async_queue_mutex. */
 static int64_t aic_rt_net_async_worker_target_locked(void) {
     int64_t worker_count = aic_rt_net_async_worker_count;
@@ -2212,10 +2240,7 @@ static void* aic_rt_net_async_worker_main(void* raw) {
         }
 
         int64_t watcher_len = 0;
-        aic_rt_net_async_build_watchers(active_ops, active_len, watchers, &watcher_len);
-        int64_t wait_timeout_ms = aic_rt_net_async_compute_wait_timeout(active_ops, active_len);
-        int reactor_ok = aic_rt_net_async_reactor_wait(watchers, watcher_len, wait_timeout_ms);
-        if (!reactor_ok) {
+        if (!aic_rt_net_async_reactor_wait(active_ops, active_len, watchers, &watcher_len)) {
             for (int64_t i = 0; i < active_len; ++i) {
                 aic_rt_net_async_fail_op(active_ops[i], 7);
             }

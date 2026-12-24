@@ -188,6 +188,7 @@ async fn accept_socket(listener: TcpListener) -> Result[TcpStream, NetError] eff
 - Worker-pool size is configurable at process start via `AIC_RT_LIMIT_NET_ASYNC_WORKERS` (default `1`, max `32`, clamped to the async op limit).
 - Submit paths enqueue opaque operation handles and operation metadata into a shared bounded queue.
 - A worker pool activates operations from the shared queue and advances them through per-thread reactors.
+- A worker uses a descriptor only while something keeps the socket open, because another thread can cancel the operation and close the socket at any time, and then the number can stand for another file. It gives the socket to `epoll` or `kqueue` while it holds the lock of the operation, and a closed socket leaves them by itself. With `poll` or `select`, the worker is a user of the socket until the wait ends, at most 25 ms, so a close can take effect that much later.
 - Accepted TCP sockets are registered through the synchronized net handle table, so parallel async accept workers cannot publish duplicate or lost stream handles.
 - Reactor backends:
   - Linux: `epoll`
