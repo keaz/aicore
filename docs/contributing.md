@@ -64,6 +64,7 @@ make init
 - `make memory-fuzz`
 - `make memory-soak`
 - `make memory-speed`
+- `make agent-tasks-check`
 
 `make examples-check` runs `aic check` on every `*.aic` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the

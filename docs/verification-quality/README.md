@@ -44,6 +44,7 @@ make test-e8-nightly-fuzz
 make memory-fuzz
 make memory-soak
 make memory-speed
+make agent-tasks-check
 cargo test --locked --test e8_conformance_tests
 cargo test --locked --test e8_fuzz_tests
 cargo test --locked --test e8_differential_tests

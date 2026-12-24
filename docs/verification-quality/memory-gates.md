@@ -119,6 +119,10 @@ Two real losses were tried as well. With the compiler of 3.7, four programs fail
 
 **The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor, and on Linux, the gate says that it did not judge anything. Linux needs `perf` to count, which is not installed by default, and most virtual machines do not count at all.
 
+## Test with AI agents
+
+`scripts/ci/agent-tasks.py` gives 21 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks: it takes about one minute.
+
 ## Sanitizers
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
