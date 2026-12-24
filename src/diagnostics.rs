@@ -2,6 +2,7 @@ use crate::span::Span;
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostic_reasoning::DiagnosticReasoning;
+use crate::package_loader::{source_text, Sources, ON_DISK};
 use crate::type_names::{shown_string, written};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,22 +88,20 @@ pub fn attach_line_columns_with_source(diagnostics: &mut [Diagnostic], file: &st
 /// disk. Each file is read at most once. Spans of unreadable files keep only
 /// their byte offsets.
 pub fn attach_line_columns(diagnostics: &mut [Diagnostic]) {
-    attach_positions(
-        diagnostics
-            .iter_mut()
-            .flat_map(|diag| diag.spans.iter_mut()),
-    );
+    let spans = diagnostics.iter_mut().flat_map(|diag| &mut diag.spans);
+    attach_positions(spans, &ON_DISK);
 }
 
-/// The same for spans that are not in a diagnostic.
-pub fn attach_positions<'a>(spans: impl Iterator<Item = &'a mut DiagnosticSpan>) {
+/// The same for spans that are not in a diagnostic, and with the text of `open`
+/// for the files that have one there.
+pub fn attach_positions<'a>(spans: impl Iterator<Item = &'a mut DiagnosticSpan>, open: &Sources) {
     let mut by_file: std::collections::BTreeMap<String, Vec<&mut DiagnosticSpan>> =
         std::collections::BTreeMap::new();
     for span in spans.filter(|span| span.start_line.is_none() && !span.file.is_empty()) {
         by_file.entry(span.file.clone()).or_default().push(span);
     }
     for (file, spans) in by_file {
-        let Ok(source) = std::fs::read_to_string(&file) else {
+        let Some(source) = source_text(open, &file) else {
             continue;
         };
         let lines = Lines::new(&source);

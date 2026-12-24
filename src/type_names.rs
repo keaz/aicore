@@ -133,6 +133,11 @@ fn is_known(name: &str) -> bool {
         || crate::ownership::COUNTED_TYPES.contains(&name)
 }
 
+/// Whether the syntax of the language names the type `name`.
+pub(crate) fn is_language_type(name: &str) -> bool {
+    LANGUAGE_TYPES.contains(&name)
+}
+
 /// Whether each trait with this name is the one that the compiler knows. A program
 /// can declare it in more than one module. The traits of `std.traits` are not
 /// among them: an `Eq` of the program is a trait of its own.
@@ -263,7 +268,7 @@ fn separate_name(name: &str, module: &str) -> String {
 
 /// Names of two groups never stand for each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Group {
+pub(crate) enum Group {
     /// Structs, enums and aliases.
     Types,
     Traits,
@@ -283,6 +288,8 @@ impl Group {
 }
 
 struct Declaration {
+    /// The index of the item in the program.
+    item: usize,
     module: String,
     group: Group,
     is_function: bool,
@@ -291,6 +298,15 @@ struct Declaration {
     visibility: ast::Visibility,
     /// Its own name, when it has one.
     renamed: Option<String>,
+}
+
+/// The declarations with one name that a module sees. None of the lists is empty.
+enum Seen<'n> {
+    Own(Vec<&'n Declaration>),
+    Imported(Vec<&'n Declaration>),
+    /// A module that the current one does not import declares it.
+    Elsewhere(Vec<&'n Declaration>),
+    Nothing,
 }
 
 /// What a written name stands for.
@@ -353,11 +369,12 @@ pub fn separate(program: &ast::Program, modules: &Modules) -> Separated {
     }
 }
 
-fn is_std(module: &str) -> bool {
+pub(crate) fn is_std(module: &str) -> bool {
     module == "std" || module.starts_with("std.")
 }
 
-struct Names<'a> {
+/// The declarations of a program that have a name to find them by.
+pub(crate) struct Names<'a> {
     modules: &'a Modules<'a>,
     entry_module: Option<Vec<String>>,
     /// The types and traits with one name, each in the order of the program.
@@ -376,7 +393,7 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    fn collect(program: &ast::Program, modules: &'a Modules<'a>) -> Self {
+    pub(crate) fn collect(program: &ast::Program, modules: &'a Modules<'a>) -> Self {
         let mut names = Names {
             modules,
             entry_module: program.module.as_ref().map(|module| module.path.clone()),
@@ -445,6 +462,7 @@ impl<'a> Names<'a> {
             };
             let found = names.declarations.entry(name.to_string()).or_default();
             found.push(Declaration {
+                item: index,
                 module,
                 group,
                 is_function,
@@ -470,7 +488,7 @@ impl<'a> Names<'a> {
         items
     }
 
-    fn module_of(&self, index: usize) -> String {
+    pub(crate) fn module_of(&self, index: usize) -> String {
         let module = match self.modules.of_items.get(index) {
             Some(module) => module.as_ref(),
             None => self.entry_module.as_ref(),
@@ -576,15 +594,20 @@ impl<'a> Names<'a> {
             Some(new) => Meaning::Renamed(new.clone()),
             None => Meaning::AsWritten,
         };
-        if let Some(own) = of_kind().find(|it| it.module == self.current) {
-            return as_meaning(own);
-        }
-        // Only a function of the own module hides a constant.
-        let others = || of_kind().filter(|it| !it.is_function && self.is_accessible(it));
-        let imports = self.modules.imports.get(&self.current);
-        let imported: Vec<&Declaration> = others()
-            .filter(|it| imports.is_some_and(|imports| imports.contains(&it.module)))
-            .collect();
+        let imported = match self.seen(name, group, false) {
+            Seen::Own(own) => return as_meaning(own[0]),
+            Seen::Imported(imported) => imported,
+            // The checker finds a type of a module that the current one does not
+            // import, when no other type has that name.
+            Seen::Elsewhere(only) => {
+                let is_prelude = group == Group::Types && PRELUDE_TYPES.contains(&name);
+                return match only[..] {
+                    [only] if !is_prelude => as_meaning(only),
+                    _ => Meaning::AsWritten,
+                };
+            }
+            Seen::Nothing => return Meaning::AsWritten,
+        };
         let mut modules: Vec<String> = Vec::new();
         for declaration in &imported {
             // The types of `std` with one name are one type to the compiler.
@@ -607,15 +630,85 @@ impl<'a> Names<'a> {
                 other,
             };
         }
-        if let Some(declaration) = imported.first() {
-            return as_meaning(declaration);
+        as_meaning(imported[0])
+    }
+
+    /// The declarations that `name` can stand for in the current module: its own
+    /// before the ones that it imports, and these before all others. Only a
+    /// function of the own module hides a constant, so `with_functions` says
+    /// whether the ones of other modules count.
+    fn seen(&self, name: &str, group: Group, with_functions: bool) -> Seen<'_> {
+        let found = self.declarations.get(name).into_iter().flatten();
+        let found: Vec<&Declaration> = found.filter(|it| it.group == group).collect();
+        let is_own = |it: &&&Declaration| it.module == self.current;
+        let own: Vec<_> = found.iter().filter(is_own).copied().collect();
+        if !own.is_empty() {
+            return Seen::Own(own);
         }
-        // The checker finds a type of a module that the current one does not
-        // import, when no other type has that name.
-        let mut others = others();
-        match (others.next(), others.next()) {
-            (Some(only), None) if !is_prelude => as_meaning(only),
-            _ => Meaning::AsWritten,
+        let others = found
+            .into_iter()
+            .filter(|it| (with_functions || !it.is_function) && self.is_accessible(it));
+        let (imported, elsewhere): (Vec<_>, Vec<_>) =
+            others.partition(|it| self.imports(&it.module));
+        match (imported.is_empty(), elsewhere.is_empty()) {
+            (false, _) => Seen::Imported(imported),
+            (true, false) => Seen::Elsewhere(elsewhere),
+            (true, true) => Seen::Nothing,
+        }
+    }
+
+    /// Goes on in the module `module`.
+    pub(crate) fn enter(&mut self, module: String) {
+        self.current = module;
+    }
+
+    pub(crate) fn module(&self) -> &str {
+        &self.current
+    }
+
+    /// Whether the current module imports `module`.
+    pub(crate) fn imports(&self, module: &str) -> bool {
+        let imports = self.modules.imports.get(&self.current);
+        imports.is_some_and(|imports| imports.contains(module))
+    }
+
+    /// Whether `path` is a module for the current one.
+    pub(crate) fn has_module(&self, path: &str) -> bool {
+        !self.modules_named(path).is_empty()
+    }
+
+    /// The items that `name` can stand for in the current module, functions
+    /// included. The program has an error when they are several.
+    pub(crate) fn find(&self, name: &str, group: Group) -> Vec<usize> {
+        match self.seen(name, group, true) {
+            Seen::Own(found) | Seen::Imported(found) | Seen::Elsewhere(found) => {
+                // The types of `std` with one name are one type to the compiler.
+                let first_of_std = found.iter().position(|it| is_std(&it.module));
+                let is_listed = |(index, it): &(usize, &Declaration)| {
+                    !is_std(&it.module) || first_of_std == Some(*index)
+                };
+                let found = found.into_iter().enumerate().filter(is_listed);
+                found.map(|(_, it)| it.item).collect()
+            }
+            Seen::Nothing => Vec::new(),
+        }
+    }
+
+    /// The items that `path.name` can stand for in the current module.
+    pub(crate) fn find_in(&self, path: &str, name: &str, group: Group) -> Vec<usize> {
+        let modules = self.modules_named(path);
+        let found = self.declarations.get(name).into_iter().flatten();
+        let found = found.filter(|it| it.group == group && modules.contains(&it.module));
+        found.map(|it| it.item).collect()
+    }
+
+    /// Whether the current module or one that it imports declares `name`. `None`
+    /// when no module of the program does.
+    pub(crate) fn sees(&self, name: &str, group: Group) -> Option<bool> {
+        match self.seen(name, group, true) {
+            Seen::Own(_) | Seen::Imported(_) => Some(true),
+            Seen::Elsewhere(_) => Some(false),
+            Seen::Nothing => None,
         }
     }
 
@@ -1131,7 +1224,7 @@ fn is_built_in_enum(def: &ast::EnumDef) -> bool {
 }
 
 /// `a.util` for the expression that a module path is parsed as.
-fn dotted_path(expr: &ast::Expr) -> Option<String> {
+pub(crate) fn dotted_path(expr: &ast::Expr) -> Option<String> {
     match &expr.kind {
         ast::ExprKind::Var(name) if !name.contains("::") => Some(name.clone()),
         ast::ExprKind::FieldAccess { base, field } => {

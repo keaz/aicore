@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::{KeptValue, ShareReason};
 use crate::diagnostics::{attach_positions, DiagnosticSpan};
 use crate::ir;
+use crate::package_loader::ON_DISK;
 use crate::span::Span;
 
 /// One place where a value of a data type gets a second owner.
@@ -59,6 +60,7 @@ pub fn share_report(program: &ir::Program) -> Vec<ShareEntry> {
         entries
             .iter_mut()
             .flat_map(|entry| std::iter::once(&mut entry.span).chain(entry.later_use.as_mut())),
+        &ON_DISK,
     );
     entries
 }

@@ -26,9 +26,22 @@ Implemented LSP capabilities:
 - go-to-definition (`textDocument/definition`)
 - formatting (`textDocument/formatting`)
 - completion (`textDocument/completion`, including `///` summary + full docs)
-- rename (`textDocument/rename`)
+- rename (`textDocument/rename`), see [Rename](#rename)
 - code actions (`textDocument/codeAction`)
 - semantic tokens (`textDocument/semanticTokens/full`)
+
+### Rename
+
+Hover, go-to-definition and rename use the compiled program, not the text of a name. So two modules can each declare `Id`, and a rename of `b.util.Id` changes `b.util.Id` only: its declaration, its `impl` blocks and every use in the files of the project, also in f-strings. `a.util.Id` keeps its name. The same holds for functions, constants, type aliases, variants, traits, fields, methods, parameters with the labels of arguments, type parameters and variables. The method of a trait and all methods that implement it change together. In a pattern such as `P { x }`, a rename of the variable gives `P { x: position }`, and a rename of the field gives `P { left: x }`.
+
+A rename uses the text of the open files, saved or not. It never guesses. The server answers with the error `-32803` (`RequestFailed`) and a reason, and changes nothing, in these cases:
+
+- The compiler cannot tell what a use of the name means, because of an error near to it or a file with a syntax error. The reason names the place.
+- The new name would change the meaning of the program: it is declared already, or a variable with that name would take a use for itself, or the other way round.
+- The new name is a keyword, a type of the language or no name at all.
+- The name is not yours to change: a module, `self`, `main`, an effect, an `extern "C"` or `intrinsic` function, or a declaration of `std` or of another package.
+
+Go-to-definition of a name that the compiler cannot resolve gives all declarations with this name. Hover shows nothing then, unless there is only one.
 
 Autofix code actions are sourced from diagnostic `suggested_fixes` payloads and returned as deterministic quick-fix edits.
 

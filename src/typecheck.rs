@@ -9,6 +9,7 @@ use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::ir;
 use crate::match_usefulness;
+use crate::package_loader::{source_text, Sources, ON_DISK};
 use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo};
 use crate::std_policy::find_deprecated_api;
 
@@ -295,7 +296,7 @@ fn is_error(diagnostic: &Diagnostic) -> bool {
 /// resource handles. The driver runs the two steps separately, because it
 /// needs the program that the ownership analysis reads.
 pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> TypecheckOutput {
-    let mut output = check_with_context(program, resolution, file, None, None);
+    let mut output = check_with_context(program, resolution, file, None, None, &ON_DISK);
     let mut checked = program.clone();
     crate::driver::apply_typecheck_output(&mut checked, &output);
     let found = crate::ownership::check(&mut checked, &output, file, None, None);
@@ -309,8 +310,9 @@ pub fn check_with_context(
     file: &str,
     item_modules: Option<&[Option<Vec<String>>]>,
     module_files: Option<&BTreeMap<String, String>>,
+    open: &Sources,
 ) -> TypecheckOutput {
-    let mut checker = Checker::new(program, resolution, file, item_modules, module_files);
+    let mut checker = Checker::new(program, resolution, file, item_modules, module_files, open);
     checker.run();
     checker.finish()
 }
@@ -359,7 +361,7 @@ pub fn validate_call_fast(
     target: &str,
     arg_types: &[String],
 ) -> PreflightCallResult {
-    let mut checker = Checker::new(program, resolution, file, None, None);
+    let mut checker = Checker::new(program, resolution, file, None, None, &ON_DISK);
     checker.preflight_validate_call(target, arg_types)
 }
 
@@ -373,7 +375,14 @@ pub fn validate_type_fast(
     modules: &[String],
     ty: &str,
 ) -> PreflightTypeResult {
-    let mut checker = Checker::new(program, resolution, file, Some(item_modules), None);
+    let mut checker = Checker::new(
+        program,
+        resolution,
+        file,
+        Some(item_modules),
+        None,
+        &ON_DISK,
+    );
     let mut best: Option<PreflightTypeResult> = None;
     for module in modules {
         checker.current_module = Some(module.clone());
@@ -540,6 +549,8 @@ struct Checker<'a> {
     item_modules: Option<&'a [Option<Vec<String>>]>,
     module_files: Option<&'a BTreeMap<String, String>>,
     source: Option<String>,
+    /// The text of files that differs from the one on disk.
+    open_sources: &'a Sources,
     source_cache: BTreeMap<String, Option<String>>,
     diagnostics: Vec<Diagnostic>,
     types: BTreeMap<ir::TypeId, String>,
@@ -1136,6 +1147,7 @@ impl<'a> Checker<'a> {
         file: &'a str,
         item_modules: Option<&'a [Option<Vec<String>>]>,
         module_files: Option<&'a BTreeMap<String, String>>,
+        open: &'a Sources,
     ) -> Self {
         let mut types = BTreeMap::new();
         for ty in &program.types {
@@ -1375,7 +1387,7 @@ impl<'a> Checker<'a> {
                     .map(|method| (method.symbol, impl_def.trait_name.clone()))
             })
             .collect();
-        let entry_source = std::fs::read_to_string(file).ok();
+        let entry_source = source_text(open, file);
         let mut source_cache = BTreeMap::new();
         source_cache.insert(file.to_string(), entry_source.clone());
 
@@ -1387,6 +1399,7 @@ impl<'a> Checker<'a> {
             item_modules,
             module_files,
             source: entry_source,
+            open_sources: open,
             source_cache,
             diagnostics: Vec::new(),
             types,
@@ -2832,7 +2845,7 @@ impl<'a> Checker<'a> {
         if let Some(source) = self.source_cache.get(file) {
             return source.clone();
         }
-        let loaded = std::fs::read_to_string(file).ok();
+        let loaded = source_text(self.open_sources, file);
         self.source_cache.insert(file.to_string(), loaded.clone());
         loaded
     }

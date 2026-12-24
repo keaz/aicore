@@ -1,0 +1,2729 @@
+//! What a name in a source file stands for, for hover, "go to definition" and
+//! rename in the language server.
+//!
+//! Two modules can each declare a type, a function or a method with the same
+//! name, and a variable can have the name of a field. So the text of a name does
+//! not say which declaration it means. This module asks the compiled program:
+//! the rule of [`crate::type_names`] finds types, traits, constants and
+//! functions, and the type checker knows which method a call reaches and which
+//! struct a field belongs to.
+//!
+//! A name that the program leaves open, for example because of an error next to
+//! it, has the meaning [`Meaning::Unclear`]. [`Names::rename`] gives no edits as
+//! soon as such a name could mean the renamed declaration.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::ast::{
+    self, decode_internal_const, decode_internal_type_alias, struct_variant_payload_name,
+    LET_ELSE_BINDING,
+};
+use crate::diagnostics::Diagnostic;
+use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::ir;
+use crate::lexer::{lex, TokenKind};
+use crate::machine_paths::canonical_machine_path_buf;
+use crate::ownership;
+use crate::package_loader::{resolve_entry_path, Sources};
+use crate::parameter_modes::MAX_PROGRAMS;
+use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
+use crate::project_root::{find_project_root, project_dir};
+use crate::span::Span;
+use crate::type_names::{self, Group};
+
+/// The first letter of a name in a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub file: PathBuf,
+    pub start: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A struct, an enum, an alias, a trait, a function or a constant.
+    Item,
+    Variant,
+    Field,
+    Method,
+    Parameter,
+    /// A variable or a type parameter. Nothing outside of the item sees it.
+    Local,
+}
+
+/// The names that can stand for each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unclear {
+    /// `x.name`, `Type::name`.
+    Member,
+    /// A name without anything in front.
+    Plain,
+    /// `name:` of a field or of an argument.
+    Label,
+    Any,
+}
+
+impl Unclear {
+    fn can_be(self, kind: Kind) -> bool {
+        match self {
+            Unclear::Member => matches!(kind, Kind::Field | Kind::Method | Kind::Variant),
+            Unclear::Plain => matches!(kind, Kind::Item | Kind::Variant | Kind::Local),
+            Unclear::Label => matches!(kind, Kind::Field | Kind::Parameter),
+            Unclear::Any => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Meaning {
+    Declared {
+        /// The method of the trait for a method that implements one, so that all
+        /// methods that have to keep one name have one place.
+        place: Place,
+        /// The declaration itself.
+        shown: Place,
+        kind: Kind,
+    },
+    /// `P { x }` in a pattern: the field and the new variable in one word.
+    FieldAndLocal {
+        field: Place,
+        local: Place,
+    },
+    /// A name that no declaration of the program gives.
+    Fixed(&'static str),
+    Unclear(Unclear),
+}
+
+impl Meaning {
+    fn new(place: Place, kind: Kind) -> Self {
+        Meaning::Declared {
+            shown: place.clone(),
+            place,
+            kind,
+        }
+    }
+}
+
+const NOT_KNOWN: Meaning = Meaning::Unclear(Unclear::Any);
+
+/// Whether `word` ends before and after `start..start + word.len()`.
+fn has_word_at(text: &str, start: usize, word: &str) -> bool {
+    let is_part = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    let end = start + word.len();
+    text.get(start..end) == Some(word)
+        && !(start > 0 && is_part(&text.as_bytes()[start - 1]))
+        && !text.as_bytes().get(end).is_some_and(|byte| is_part(byte))
+}
+
+/// The source of a file with the places of one word in its code.
+struct Source {
+    text: String,
+    word: String,
+    /// Where the word is a name, in order.
+    words: Vec<usize>,
+    /// The parts of the file with names of modules, and the attributes.
+    fixed: Vec<(Span, &'static str)>,
+}
+
+impl Source {
+    fn new(text: &str, word: &str) -> Self {
+        let (tokens, _) = lex(text, "");
+        let mut words = Vec::new();
+        let mut fixed = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            let until = |end: fn(&TokenKind) -> bool| {
+                let end = tokens[index..].iter().find(|token| end(&token.kind));
+                Span::new(token.span.start, end.map_or(text.len(), |it| it.span.end))
+            };
+            match &token.kind {
+                TokenKind::Ident(name) if name == word => words.push(token.span.start),
+                TokenKind::Template(_) => {
+                    let span = token.span;
+                    let places = code_of_template(&text[span.start..span.end]);
+                    words.extend(places.into_iter().flat_map(|(from, to)| {
+                        let range = span.start + from..span.start + to;
+                        range.filter(|start| has_word_at(text, *start, word))
+                    }));
+                }
+                TokenKind::KwModule | TokenKind::KwImport => fixed.push((
+                    until(|kind| matches!(kind, TokenKind::Semi)),
+                    "a module, which has the name of its file",
+                )),
+                TokenKind::Hash => fixed.push((
+                    until(|kind| matches!(kind, TokenKind::RBracket)),
+                    "part of an attribute",
+                )),
+                _ => {}
+            }
+        }
+        Self {
+            text: text.to_string(),
+            word: word.to_string(),
+            words,
+            fixed,
+        }
+    }
+
+    /// The first place of the word in `from..to`.
+    fn find(&self, from: usize, to: usize) -> Option<usize> {
+        let first = self.words.partition_point(|start| *start < from);
+        self.words.get(first).copied().filter(|start| *start < to)
+    }
+
+    fn is_word(&self, start: usize) -> bool {
+        self.words.binary_search(&start).is_ok()
+    }
+
+    /// The text before `start` without the space at its end.
+    fn before(&self, start: usize) -> &str {
+        self.text[..start].trim_end()
+    }
+
+    /// Where `name:` starts when it stands directly before `start`.
+    fn label_before(&self, start: usize) -> Option<usize> {
+        let before = self.before(start).strip_suffix(':')?;
+        if before.ends_with(':') {
+            return None;
+        }
+        let before = before.trim_end();
+        let label = before.len().checked_sub(self.word.len())?;
+        self.is_word(label).then_some(label)
+    }
+
+    /// The segments of the path at `start` with their places, as far as the file
+    /// has the names of `path` there.
+    fn path<'p>(&self, start: usize, path: &'p str) -> Vec<(&'p str, usize)> {
+        let mut segments = Vec::new();
+        let mut at = start;
+        for name in path.split(['.', ':']).filter(|name| !name.is_empty()) {
+            let rest = &self.text[at.min(self.text.len())..];
+            let skipped =
+                rest.trim_start_matches(|c: char| c.is_whitespace() || c == '.' || c == ':');
+            at += rest.len() - skipped.len();
+            if !has_word_at(&self.text, at, name) {
+                return Vec::new();
+            }
+            segments.push((name, at));
+            at += name.len();
+        }
+        segments
+    }
+}
+
+/// The parts of `f"..{code}.."` that are code.
+fn code_of_template(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'{' if bytes.get(at + 1) == Some(&b'{') => at += 2,
+            b'{' => {
+                let start = at + 1;
+                let mut depth = 1;
+                let mut in_text = false;
+                at = start;
+                while at < bytes.len() && depth > 0 {
+                    match bytes[at] {
+                        b'\\' => at += 1,
+                        b'"' => in_text = !in_text,
+                        b'{' if !in_text => depth += 1,
+                        b'}' if !in_text => depth -= 1,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                parts.push((start, at.min(bytes.len())));
+            }
+            _ => at += 1,
+        }
+    }
+    parts
+}
+
+/// A function of the program: an item, or a method of one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FunctionAt {
+    item: usize,
+    method: Option<usize>,
+}
+
+type Node = (usize, usize, usize);
+
+/// What the type checker found out about the expressions of a program.
+#[derive(Default)]
+struct Checked {
+    functions: BTreeMap<ir::SymbolId, FunctionAt>,
+    /// The functions that a call at this place can reach.
+    calls: BTreeMap<Node, BTreeSet<FunctionAt>>,
+    /// The types of the expression at this place. The code that the compiler adds
+    /// can have the place of written code.
+    types: BTreeMap<Node, BTreeSet<String>>,
+    /// The types of the variables of an item, by name.
+    variables: BTreeMap<(usize, String), BTreeSet<String>>,
+    structs: BTreeMap<String, usize>,
+    enums: BTreeMap<String, usize>,
+}
+
+fn functions_of(item: &ast::Item) -> &[ast::Function] {
+    match item {
+        ast::Item::Function(func) => std::slice::from_ref(func),
+        ast::Item::Impl(def) => &def.methods,
+        ast::Item::Trait(def) => &def.methods,
+        ast::Item::Struct(_) | ast::Item::Enum(_) => &[],
+    }
+}
+
+fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
+    match item {
+        ir::Item::Function(func) => std::slice::from_ref(func),
+        ir::Item::Impl(def) => &def.methods,
+        ir::Item::Trait(def) => &def.methods,
+        ir::Item::Struct(_) | ir::Item::Enum(_) => &[],
+    }
+}
+
+impl Checked {
+    fn collect(front: &FrontendOutput, modules: &[PathBuf]) -> Self {
+        let mut checked = Checked::default();
+        let mut written = BTreeMap::new();
+        for (item, found) in front.ast.items.iter().enumerate() {
+            let is_item = matches!(found, ast::Item::Function(_));
+            for (method, func) in functions_of(found).iter().enumerate() {
+                let method = (!is_item).then_some(method);
+                let key = (&modules[item], func.span.start, func.name.as_str());
+                written.entry(key).or_insert(FunctionAt { item, method });
+            }
+        }
+        let types = |id: ir::TypeId| {
+            let found = front.ir.types.iter().find(|it| it.id == id);
+            found.map(|it| it.repr.clone())
+        };
+        for (item, found) in front.ir.items.iter().enumerate() {
+            match found {
+                ir::Item::Struct(def) => {
+                    checked.structs.insert(def.name.clone(), item);
+                }
+                ir::Item::Enum(def) => {
+                    checked.enums.insert(def.name.clone(), item);
+                }
+                _ => {}
+            }
+            // The functions behind the items of the file are methods that a trait
+            // gives to a type.
+            let Some(file) = modules.get(item) else {
+                continue;
+            };
+            for func in ir_functions_of(found) {
+                let name = func.name.rsplit("::").next().unwrap_or(&func.name);
+                if let Some(at) = written.get(&(file, func.span.start, name)) {
+                    checked.functions.insert(func.symbol, *at);
+                }
+            }
+        }
+        for (item, found) in front.ir.items.iter().enumerate().take(modules.len()) {
+            for func in ir_functions_of(found) {
+                for param in &func.params {
+                    checked.add_variable(item, &param.name, types(param.ty));
+                }
+                let contracts = func.requires.iter().chain(&func.ensures);
+                contracts.for_each(|expr| checked.add(front, item, expr));
+                ownership::visit_block(&func.body, &mut |expr| {
+                    checked.add_node(front, item, expr);
+                });
+            }
+            if let ir::Item::Struct(def) = found {
+                let defaults = def.fields.iter().flat_map(|field| &field.default_value);
+                let exprs = defaults.chain(&def.invariant);
+                exprs.for_each(|expr| checked.add(front, item, expr));
+            }
+        }
+        checked
+    }
+
+    fn add_variable(&mut self, item: usize, name: &str, ty: Option<String>) {
+        let types = self.variables.entry((item, name.to_string()));
+        types.or_default().extend(ty);
+    }
+
+    fn add(&mut self, front: &FrontendOutput, item: usize, expr: &ir::Expr) {
+        ownership::visit_expr(expr, &mut |expr| self.add_node(front, item, expr));
+    }
+
+    fn add_node(&mut self, front: &FrontendOutput, item: usize, expr: &ir::Expr) {
+        let node = (item, expr.span.start, expr.span.end);
+        let ty = front.typecheck.expr_types.get(&expr.node);
+        if let ir::ExprKind::Var(name) = &expr.kind {
+            self.add_variable(item, name, ty.cloned());
+        }
+        if let Some(ty) = ty {
+            self.types.entry(node).or_default().insert(ty.clone());
+        }
+        if let ir::ExprKind::Call { symbol, .. } = &expr.kind {
+            let symbol = symbol.or_else(|| front.typecheck.call_symbols.get(&expr.node).copied());
+            let function = symbol.and_then(|symbol| self.functions.get(&symbol));
+            if let Some(function) = function.copied() {
+                self.calls.entry(node).or_default().insert(function);
+            }
+        }
+    }
+}
+
+/// Whether the compiler knows a type by `name` without a declaration.
+fn is_builtin_type(name: &str) -> bool {
+    name == "Self"
+        || type_names::is_language_type(name)
+        || type_names::known_types().any(|it| it == name)
+}
+
+/// The struct in `Ref[Box[Name[T]]]`, from the outside to the inside.
+fn heads(ty: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(ty);
+    std::iter::from_fn(move || {
+        let ty = rest.take()?;
+        let (head, args) = ty.split_once('[').unwrap_or((ty, ""));
+        if matches!(head, "Ref" | "RefMut" | "Box") {
+            rest = args.strip_suffix(']');
+        }
+        Some(head)
+    })
+}
+
+/// A compiled program with the file of each of its items.
+struct Program {
+    front: FrontendOutput,
+    /// The file of each item.
+    files_of_items: Vec<PathBuf>,
+    files: BTreeMap<String, PathBuf>,
+    entry_file: PathBuf,
+}
+
+impl Program {
+    fn load(entry: &Path, sources: &Sources) -> Option<Self> {
+        let front = run_frontend_with_sources(entry, FrontendOptions::default(), sources).ok()?;
+        let entry_file = canonical_machine_path_buf(Path::new(&front.file));
+        let files: BTreeMap<String, PathBuf> = (front.module_files.iter())
+            .map(|(module, file)| (module.clone(), canonical_machine_path_buf(Path::new(file))))
+            .collect();
+        let files_of_items = (0..front.ast.items.len())
+            .map(|index| {
+                let module = front.item_modules.get(index).and_then(Option::as_ref);
+                let module = module.or(front.ast.module.as_ref().map(|it| &it.path));
+                let file = module.and_then(|module| files.get(&module.join(".")));
+                file.unwrap_or(&entry_file).clone()
+            })
+            .collect();
+        Some(Self {
+            front,
+            files_of_items,
+            files,
+            entry_file,
+        })
+    }
+
+    fn has_file(&self, file: &Path) -> bool {
+        self.entry_file == file || self.files.values().any(|it| it == file)
+    }
+
+    fn modules(&self) -> type_names::Modules<'_> {
+        type_names::Modules {
+            of_items: &self.front.item_modules,
+            imports: &self.front.resolution.module_imports,
+            packages: &self.front.resolution.module_packages,
+            files: &self.front.module_files,
+            entry_file: &self.front.file,
+        }
+    }
+}
+
+struct Variable {
+    name: String,
+    /// `None` for a name that is not the searched word.
+    meaning: Option<Meaning>,
+}
+
+struct TypeParameter {
+    variable: Variable,
+    bounds: Vec<String>,
+}
+
+/// Finds the meaning of one word in the items of a file.
+struct Walk<'a> {
+    program: &'a Program,
+    names: type_names::Names<'a>,
+    checked: &'a Checked,
+    texts: &'a mut Texts,
+    source: &'a Source,
+    file: &'a Path,
+    /// The new name for the word, for a rename.
+    new: Option<&'a str>,
+    item: usize,
+    generics: Vec<TypeParameter>,
+    locals: Vec<Variable>,
+    /// The types of the values that the `let` statements of an item give to a name.
+    lets: BTreeMap<(usize, String), BTreeSet<String>>,
+    /// The last binding of the word in a pattern.
+    bound: Option<Meaning>,
+    found: BTreeMap<usize, Meaning>,
+    /// Where the new name is a variable or a type parameter.
+    taken: BTreeSet<usize>,
+}
+
+impl<'a> Walk<'a> {
+    fn items(&self) -> &'a [ast::Item] {
+        &self.program.front.ast.items
+    }
+
+    fn is(&self, name: &str) -> bool {
+        name == self.source.word
+    }
+
+    fn here(&self, start: usize) -> Place {
+        Place {
+            file: self.file.to_path_buf(),
+            start,
+        }
+    }
+
+    fn claim(&mut self, start: Option<usize>, meaning: Meaning) {
+        let Some(start) = start.filter(|start| self.source.is_word(*start)) else {
+            return;
+        };
+        let is_new = |it: &Variable| Some(it.name.as_str()) == self.new;
+        let generics = self.generics.iter().map(|it| &it.variable);
+        if self.locals.iter().chain(generics).any(is_new) {
+            self.taken.insert(start);
+        }
+        match self.found.get(&start) {
+            Some(Meaning::Unclear(_)) | None => {
+                self.found.insert(start, meaning);
+            }
+            Some(known) if *known == meaning || matches!(meaning, Meaning::Unclear(_)) => {}
+            Some(_) => {
+                self.found.insert(start, NOT_KNOWN);
+            }
+        }
+    }
+
+    // Declarations.
+
+    /// The place of `name` in the declaration at `span` of the item `item`.
+    fn place_in(
+        &mut self,
+        item: usize,
+        attrs: &[ast::Attribute],
+        span: Span,
+        name: &str,
+    ) -> Option<Place> {
+        let file = self.program.files_of_items.get(item)?;
+        let from = attrs.iter().map(|attr| attr.span.end).max();
+        let from = from.map_or(span.start, |end| end.max(span.start));
+        let source = self.texts.source(file, &self.source.word)?;
+        let text = source.text.get(from..)?;
+        let mut starts = text.match_indices(name).map(|(at, _)| from + at);
+        let start = starts.find(|start| has_word_at(&source.text, *start, name))?;
+        Some(Place {
+            file: file.clone(),
+            start,
+        })
+    }
+
+    fn item_place(&mut self, item: usize) -> Option<Place> {
+        let program = self.program;
+        let (attrs, span) = match &program.front.ast.items[item] {
+            ast::Item::Function(def) => (&def.attrs, def.span),
+            ast::Item::Struct(def) => (&def.attrs, def.span),
+            ast::Item::Enum(def) => (&def.attrs, def.span),
+            ast::Item::Trait(def) => (&def.attrs, def.span),
+            ast::Item::Impl(_) => return None,
+        };
+        self.place_in(item, attrs, span, &self.source.word)
+    }
+
+    fn item_meaning(&mut self, item: usize) -> Meaning {
+        match self.item_place(item) {
+            Some(place) => Meaning::new(place, Kind::Item),
+            None => NOT_KNOWN,
+        }
+    }
+
+    fn function(&self, at: FunctionAt) -> &'a ast::Function {
+        &functions_of(&self.program.front.ast.items[at.item])[at.method.unwrap_or(0)]
+    }
+
+    /// The method of the trait that the method `at` implements.
+    fn trait_method(&mut self, at: FunctionAt) -> Option<FunctionAt> {
+        let program = self.program;
+        let ast::Item::Impl(def) = &program.front.ast.items[at.item] else {
+            return None;
+        };
+        if def.is_inherent {
+            return None;
+        }
+        let traits = self.find_from(at.item, &def.trait_name, Group::Traits);
+        let [item] = traits[..] else {
+            return None;
+        };
+        let name = &def.methods[at.method?].name;
+        let methods = functions_of(&program.front.ast.items[item]);
+        let method = methods.iter().position(|it| it.name == *name)?;
+        Some(FunctionAt {
+            item,
+            method: Some(method),
+        })
+    }
+
+    fn function_meaning(&mut self, at: FunctionAt) -> Meaning {
+        let func = self.function(at);
+        let Some(shown) = self.place_in(at.item, &func.attrs, func.span, &func.name) else {
+            return NOT_KNOWN;
+        };
+        if at.method.is_none() {
+            return Meaning::new(shown, Kind::Item);
+        }
+        let place = match self.trait_method(at) {
+            Some(method) => {
+                let func = self.function(method);
+                self.place_in(method.item, &func.attrs, func.span, &func.name)
+            }
+            None => Some(shown.clone()),
+        };
+        match place {
+            Some(place) => Meaning::Declared {
+                place,
+                shown,
+                kind: Kind::Method,
+            },
+            None => NOT_KNOWN,
+        }
+    }
+
+    fn field_meaning(&mut self, item: usize) -> Option<Meaning> {
+        let program = self.program;
+        let ast::Item::Struct(def) = &program.front.ast.items[item] else {
+            return None;
+        };
+        let field = def.fields.iter().find(|field| self.is(&field.name))?;
+        let place = self.place_in(item, &field.attrs, field.span, &field.name)?;
+        Some(Meaning::new(place, Kind::Field))
+    }
+
+    fn variant_meaning(&mut self, item: usize) -> Option<Meaning> {
+        let program = self.program;
+        let ast::Item::Enum(def) = &program.front.ast.items[item] else {
+            return None;
+        };
+        let variant = def.variants.iter().find(|it| self.is(&it.name))?;
+        let place = self.place_in(item, &variant.attrs, variant.span, &variant.name)?;
+        Some(Meaning::new(place, Kind::Variant))
+    }
+
+    // Lookups in the current module.
+
+    /// The items that `path`, a name with or without a module, can mean.
+    fn items_named(&self, path: &str, group: Group) -> Vec<usize> {
+        match path.rsplit_once('.') {
+            Some((module, name)) => self.names.find_in(module, name, group),
+            None => self.names.find(path, group),
+        }
+    }
+
+    /// The items that `path` can mean in the module of the item `item`.
+    fn find_from(&mut self, item: usize, path: &str, group: Group) -> Vec<usize> {
+        let current = self.names.module().to_string();
+        self.names.enter(self.names.module_of(item));
+        let found = self.items_named(path, group);
+        self.names.enter(current);
+        found
+    }
+
+    fn one_item(&self, path: &str, group: Group) -> Option<usize> {
+        match self.items_named(path, group)[..] {
+            [item] => Some(item),
+            _ => None,
+        }
+    }
+
+    /// The enums with a variant `name` that the current module sees.
+    fn enums_with(&self, name: &str) -> Vec<usize> {
+        let mut all = Vec::new();
+        let mut near = Vec::new();
+        for (index, item) in self.items().iter().enumerate() {
+            if let ast::Item::Enum(def) = item {
+                if def.variants.iter().any(|variant| variant.name == name) {
+                    all.push((index, &def.name));
+                }
+            }
+        }
+        for (index, owner) in &all {
+            let module = self.names.module_of(*index);
+            let is_near = module == self.names.module() || self.names.imports(&module);
+            if is_near || self.names.find(owner, Group::Types) == [*index] {
+                near.push(*index);
+            }
+        }
+        match near.is_empty() {
+            true => all.into_iter().map(|(index, _)| index).collect(),
+            false => near,
+        }
+    }
+
+    /// The types behind `as`. The syntax tree has only the conversion.
+    fn casts(&mut self) {
+        let source = self.source;
+        for start in &source.words {
+            let before = source.before(*start);
+            let is_cast = before
+                .strip_suffix("as")
+                .is_some_and(|it| !it.ends_with(|c: char| c == '_' || c.is_alphanumeric()));
+            if is_cast && !self.found.contains_key(start) {
+                self.named(&source.word, *start, Group::Types);
+            }
+        }
+    }
+
+    /// The struct behind `Name { .. }`: a struct, or the fields of a variant.
+    fn struct_named(&self, name: &str, expected: Option<usize>) -> Option<usize> {
+        let (owner, variant) = match name.split_once("::") {
+            Some((owner, variant)) => (self.one_item(owner, Group::Types)?, variant),
+            None => {
+                if let Some(item) = self.one_item(name, Group::Types) {
+                    if matches!(self.items()[item], ast::Item::Struct(_)) {
+                        return Some(item);
+                    }
+                }
+                match (expected, &self.enums_with(name)[..]) {
+                    (Some(item), found) if found.contains(&item) => (item, name),
+                    (_, [item]) => (*item, name),
+                    _ => return None,
+                }
+            }
+        };
+        let ast::Item::Enum(def) = &self.items()[owner] else {
+            return None;
+        };
+        let payload = struct_variant_payload_name(&def.name, variant);
+        let file = &self.program.files_of_items[owner];
+        self.items().iter().enumerate().position(|(index, item)| {
+            matches!(item, ast::Item::Struct(def) if def.name == payload)
+                && self.program.files_of_items[index] == *file
+        })
+    }
+
+    fn structs_of<'t>(&self, types: impl IntoIterator<Item = &'t String>) -> BTreeSet<usize> {
+        let heads = types.into_iter().flat_map(|ty| heads(ty));
+        heads
+            .filter_map(|head| self.checked.structs.get(head).copied())
+            .collect()
+    }
+
+    /// The field that the word is for a value with one of `types`.
+    fn field_of(&mut self, structs: &BTreeSet<usize>) -> Meaning {
+        let found: Vec<Meaning> = (structs.iter())
+            .filter_map(|item| self.field_meaning(*item))
+            .collect();
+        if let [meaning] = &found[..] {
+            return meaning.clone();
+        }
+        let is_checked = !crate::driver::has_errors(&self.program.front.diagnostics);
+        let declaring: Vec<usize> = (self.items().iter().enumerate())
+            .filter(|(_, item)| {
+                matches!(item, ast::Item::Struct(def)
+                    if def.fields.iter().any(|field| self.is(&field.name)))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        match declaring[..] {
+            [only] if found.is_empty() && is_checked => {
+                self.field_meaning(only).unwrap_or(NOT_KNOWN)
+            }
+            _ => Meaning::Unclear(Unclear::Member),
+        }
+    }
+
+    // Written names.
+
+    fn module_segments(&mut self, segments: &[(&str, usize)]) {
+        for (name, start) in segments {
+            if self.is(name) {
+                self.claim(
+                    Some(*start),
+                    Meaning::Fixed("a module, which has the name of its file"),
+                );
+            }
+        }
+    }
+
+    /// The name of a type or a trait at `start`, with or without a module.
+    fn named(&mut self, path: &str, start: usize, group: Group) {
+        let segments = self.source.path(start, path);
+        let Some(((name, at), modules)) = segments.split_last() else {
+            return;
+        };
+        self.module_segments(modules);
+        if !self.is(name) {
+            return;
+        }
+        let mut generics = self.generics.iter().rev().map(|it| &it.variable);
+        let meaning = match generics.find(|it| self.is(&it.name)) {
+            Some(generic) if modules.is_empty() && group == Group::Types => generic.meaning.clone(),
+            _ => self.one_item(path, group).map(|it| self.item_meaning(it)),
+        };
+        let unknown = match is_builtin_type(name) {
+            true => Meaning::Fixed("a type of the language"),
+            false => Meaning::Unclear(Unclear::Plain),
+        };
+        self.claim(Some(*at), meaning.unwrap_or(unknown));
+    }
+
+    /// `Owner::member` at `start`.
+    fn member(&mut self, path: &str, start: usize, call: Option<FunctionAt>) {
+        let Some((owner, member)) = path.split_once("::") else {
+            return;
+        };
+        let segments = self.source.path(start, path);
+        let Some((_, at)) = segments.last().copied() else {
+            return;
+        };
+        let is_type = !self.items_named(owner, Group::Types).is_empty()
+            || self.generics.iter().any(|it| it.variable.name == owner);
+        let group = if is_type { Group::Types } else { Group::Traits };
+        self.named(owner, start, group);
+        if !self.is(member) {
+            return;
+        }
+        if let Some(function) = call {
+            let meaning = self.function_meaning(function);
+            return self.claim(Some(at), meaning);
+        }
+        let item = self.one_item(owner, group);
+        let meaning = match item {
+            Some(item) => {
+                let variant = self.variant_meaning(item);
+                variant.or_else(|| self.method_of(item))
+            }
+            None => None,
+        };
+        self.claim(
+            Some(at),
+            meaning.unwrap_or(Meaning::Unclear(Unclear::Member)),
+        );
+    }
+
+    /// The only method of the type or trait `owner` with the name of the word.
+    fn method_of(&mut self, owner: usize) -> Option<Meaning> {
+        let program = self.program;
+        let mut found = Vec::new();
+        for (item, def) in program.front.ast.items.iter().enumerate() {
+            let is_of_owner = match def {
+                ast::Item::Trait(_) => item == owner,
+                ast::Item::Impl(def) => {
+                    let mut types = def.target.iter().chain(def.trait_args.first());
+                    types.any(|ty| match &ty.kind {
+                        ast::TypeKind::Named { name, .. } => {
+                            self.find_from(item, name, Group::Types) == [owner]
+                        }
+                        _ => false,
+                    })
+                }
+                _ => false,
+            };
+            if is_of_owner {
+                let methods = functions_of(def).iter().enumerate();
+                let methods = methods.filter(|(_, func)| self.is(&func.name));
+                found.extend(methods.map(|(method, _)| FunctionAt {
+                    item,
+                    method: Some(method),
+                }));
+            }
+        }
+        match found[..] {
+            [only] => Some(self.function_meaning(only)),
+            _ => None,
+        }
+    }
+
+    /// The enum of `owners` that the expression at `span` has as its type.
+    fn enum_at(&self, span: Span, owners: &[usize]) -> Option<usize> {
+        let types = self.checked.types.get(&(self.item, span.start, span.end))?;
+        let heads = types.iter().flat_map(|ty| heads(ty));
+        let mut enums = heads.filter_map(|head| self.checked.enums.get(head));
+        enums.find(|item| owners.contains(item)).copied()
+    }
+
+    /// A name without anything in front, used as a value. `span` is the whole
+    /// call when the name is called.
+    fn value(&mut self, name: &str, start: usize, span: Span, call: Option<FunctionAt>) {
+        if name.contains("::") {
+            return self.member(name, start, call);
+        }
+        if !self.is(name) {
+            return;
+        }
+        let local = self.locals.iter().rev().find(|it| it.name == name);
+        let meaning = if let Some(local) = local {
+            local.meaning.clone()
+        } else if let Some(function) = call {
+            Some(self.function_meaning(function))
+        } else {
+            let found = self.items_named(name, Group::Values);
+            let found = match found.is_empty() {
+                true => self.items_named(name, Group::Types),
+                false => found,
+            };
+            let owners = self.enums_with(name);
+            match (&found[..], &owners[..]) {
+                ([item], _) => Some(self.item_meaning(*item)),
+                ([], [owner]) => self.variant_meaning(*owner),
+                ([], _) => {
+                    let owner = self.enum_at(span, &owners);
+                    owner.and_then(|owner| self.variant_meaning(owner))
+                }
+                _ => None,
+            }
+        };
+        self.claim(
+            Some(start),
+            meaning.unwrap_or(Meaning::Unclear(Unclear::Plain)),
+        );
+    }
+
+    fn bind(&mut self, name: &str, start: Option<usize>, kind: Kind) {
+        let meaning =
+            (start.filter(|_| self.is(name))).map(|start| Meaning::new(self.here(start), kind));
+        self.locals.push(Variable {
+            name: name.to_string(),
+            meaning: meaning.clone(),
+        });
+        if let Some(meaning) = meaning {
+            self.claim(start, meaning);
+        }
+    }
+
+    // The tree.
+
+    fn walk_item(&mut self, index: usize) {
+        self.item = index;
+        let program = self.program;
+        let item = &program.front.ast.items[index];
+        match item {
+            ast::Item::Function(func) => {
+                if self.is(item_name(func)) {
+                    let meaning = self.item_meaning(index);
+                    self.claim_declaration(meaning);
+                }
+                self.walk_function(func);
+            }
+            ast::Item::Struct(def) => {
+                if self.is(&def.name) {
+                    let meaning = self.item_meaning(index);
+                    self.claim_declaration(meaning);
+                }
+                self.push_generics(&def.generics);
+                for field in &def.fields {
+                    if self.is(&field.name) {
+                        let meaning = self.field_meaning(index).unwrap_or(NOT_KNOWN);
+                        self.claim_declaration(meaning);
+                    }
+                    self.ty(&field.ty);
+                    field.default_value.iter().for_each(|it| self.expr(it));
+                }
+                // An invariant names the fields like variables.
+                for field in &def.fields {
+                    let meaning = self.is(&field.name).then(|| self.field_meaning(index));
+                    self.locals.push(Variable {
+                        name: field.name.clone(),
+                        meaning: meaning.flatten(),
+                    });
+                }
+                def.invariant.iter().for_each(|it| self.expr(it));
+                self.locals.clear();
+                let end = def.fields.first().map_or(def.span.end, |it| it.span.start);
+                self.header(def.span.start, end);
+            }
+            ast::Item::Enum(def) => {
+                if self.is(&def.name) {
+                    let meaning = self.item_meaning(index);
+                    self.claim_declaration(meaning);
+                }
+                self.push_generics(&def.generics);
+                for variant in &def.variants {
+                    if self.is(&variant.name) {
+                        let meaning = self.variant_meaning(index).unwrap_or(NOT_KNOWN);
+                        self.claim_declaration(meaning);
+                    }
+                    variant.payload.iter().for_each(|it| self.ty(it));
+                }
+                let end = def
+                    .variants
+                    .first()
+                    .map_or(def.span.end, |it| it.span.start);
+                self.header(def.span.start, end);
+            }
+            ast::Item::Trait(def) => {
+                if self.is(&def.name) {
+                    let meaning = self.item_meaning(index);
+                    self.claim_declaration(meaning);
+                }
+                self.push_generics(&def.generics);
+                self.walk_methods(index, &def.methods);
+                let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
+                self.header(def.span.start, end);
+            }
+            ast::Item::Impl(def) => {
+                let group = match def.is_inherent {
+                    true => Group::Types,
+                    false => Group::Traits,
+                };
+                let text = &self.source.text[def.span.start.min(self.source.text.len())..];
+                if let Some(rest) = text.strip_prefix("impl") {
+                    let start = def.span.start + text.len() - rest.trim_start().len();
+                    self.named(&def.trait_name, start, group);
+                }
+                def.target.iter().for_each(|it| self.ty(it));
+                def.trait_args.iter().for_each(|it| self.ty(it));
+                self.walk_methods(index, &def.methods);
+            }
+        }
+        self.generics.clear();
+    }
+
+    fn claim_declaration(&mut self, meaning: Meaning) {
+        if let Meaning::Declared { shown, .. } = &meaning {
+            if shown.file == self.file {
+                self.claim(Some(shown.start), meaning);
+            }
+        }
+    }
+
+    fn walk_methods(&mut self, item: usize, methods: &[ast::Function]) {
+        for (method, func) in methods.iter().enumerate() {
+            if self.is(&func.name) {
+                let method = Some(method);
+                let meaning = self.function_meaning(FunctionAt { item, method });
+                self.claim_declaration(meaning);
+            }
+            let before = self.generics.len();
+            self.walk_function(func);
+            self.generics.truncate(before);
+        }
+    }
+
+    fn push_generics(&mut self, generics: &[ast::GenericParam]) {
+        for generic in generics {
+            let start = generic.span.start;
+            let is_here = self.is(&generic.name) && self.source.is_word(start);
+            let meaning = is_here.then(|| Meaning::new(self.here(start), Kind::Local));
+            self.generics.push(TypeParameter {
+                variable: Variable {
+                    name: generic.name.clone(),
+                    meaning: meaning.clone(),
+                },
+                bounds: generic.bounds.clone(),
+            });
+            if let Some(meaning) = meaning {
+                self.claim(Some(start), meaning);
+            }
+        }
+    }
+
+    /// The names between the start of a declaration and its body that the tree
+    /// has no place for: the bounds of type parameters, effects and capabilities.
+    fn header(&mut self, from: usize, to: usize) {
+        let mut at = from;
+        while let Some(start) = self.source.find(at, to) {
+            at = start + 1;
+            if self.found.contains_key(&start) {
+                continue;
+            }
+            let before = self.source.before(start);
+            // `where T: a.util.Show`
+            let path = before.trim_end_matches(|c: char| {
+                c.is_ascii_alphanumeric() || c == '_' || c == '.' || c.is_whitespace()
+            });
+            let is_bound = path.ends_with([':', '+']) && !path.ends_with("::");
+            let clause = before
+                .rsplit_once('{')
+                .map_or("", |(clause, _)| clause.trim_end());
+            if clause.ends_with("effects") || clause.ends_with("capabilities") {
+                self.claim(Some(start), Meaning::Fixed("the name of an effect"));
+            } else if is_bound {
+                let rest = &self.source.text[path.len()..];
+                let first = path.len() + rest.len() - rest.trim_start().len();
+                let end = self.source.text[start..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+                    .map_or(self.source.text.len(), |length| start + length);
+                let written: String = self.source.text[first..end].split_whitespace().collect();
+                self.named(&written, first, Group::Traits);
+            } else {
+                let mut generics = self.generics.iter().rev().map(|it| &it.variable);
+                let generic = generics.find(|it| self.is(&it.name));
+                let meaning = generic.and_then(|it| it.meaning.clone());
+                self.claim(Some(start), meaning.unwrap_or(NOT_KNOWN));
+            }
+        }
+    }
+
+    fn walk_function(&mut self, func: &ast::Function) {
+        self.push_generics(&func.generics);
+        for param in &func.params {
+            self.ty(&param.ty);
+            if param.name == "self" {
+                let meaning = Some(Meaning::Fixed("the value of a method"));
+                self.locals.push(Variable {
+                    name: param.name.clone(),
+                    meaning: meaning.clone().filter(|_| self.is("self")),
+                });
+                let start = self.source.find(param.span.start, param.span.end);
+                if self.is("self") {
+                    self.claim(start, Meaning::Fixed("the value of a method"));
+                }
+                continue;
+            }
+            let start = self.source.find(param.span.start, param.span.end);
+            self.bind(&param.name, start, Kind::Parameter);
+        }
+        self.ty(&func.ret_type);
+        self.block(&func.body);
+        // A postcondition names the result like a variable.
+        self.locals.push(Variable {
+            name: "result".to_string(),
+            meaning: Some(Meaning::Fixed("the result in a postcondition")),
+        });
+        let contracts = func.requires.iter().chain(&func.ensures);
+        contracts.for_each(|expr| self.expr(expr));
+        self.locals.clear();
+        self.header(func.span.start, func.body.span.start);
+    }
+
+    fn ty(&mut self, ty: &ast::TypeExpr) {
+        match &ty.kind {
+            ast::TypeKind::Named { name, args } => {
+                self.named(name, ty.span.start, Group::Types);
+                args.iter().for_each(|arg| self.ty(arg));
+            }
+            ast::TypeKind::DynTrait { trait_name } => {
+                let text = &self.source.text[ty.span.start.min(self.source.text.len())..];
+                if let Some(rest) = text.strip_prefix("dyn") {
+                    let start = ty.span.start + text.len() - rest.trim_start().len();
+                    self.named(trait_name, start, Group::Traits);
+                }
+            }
+            ast::TypeKind::Unit | ast::TypeKind::Hole => {}
+        }
+    }
+
+    fn block(&mut self, block: &ast::Block) {
+        let scope = self.locals.len();
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        block.tail.iter().for_each(|tail| self.expr(tail));
+        self.locals.truncate(scope);
+    }
+
+    fn stmt(&mut self, stmt: &ast::Stmt) {
+        match stmt {
+            ast::Stmt::Let {
+                name,
+                ty,
+                expr,
+                span,
+                ..
+            } => self.let_stmt(name, ty.as_ref(), expr, *span),
+            ast::Stmt::Assign {
+                target,
+                path,
+                expr,
+                span,
+                ..
+            } => self.assignment(target, path, expr, *span),
+            ast::Stmt::Return { expr, .. } => expr.iter().for_each(|expr| self.expr(expr)),
+            ast::Stmt::Expr { expr, .. } | ast::Stmt::Assert { expr, .. } => self.expr(expr),
+        }
+    }
+
+    fn let_stmt(&mut self, name: &str, ty: Option<&ast::TypeExpr>, expr: &ast::Expr, span: Span) {
+        ty.into_iter().for_each(|ty| self.ty(ty));
+        let types = self.types_of(expr);
+        let known = self.lets.entry((self.item, name.to_string()));
+        known.or_default().extend(types);
+        if let Some((_, strukt)) = struct_let(name) {
+            // `let P { x, y: z } = value;`
+            let text = &self.source.text[span.start.min(self.source.text.len())..];
+            if let Some(rest) = text.strip_prefix("let") {
+                let start = span.start + text.len() - rest.trim_start().len();
+                self.struct_name(strukt, start);
+            }
+        }
+        let destructured = match &expr.kind {
+            ast::ExprKind::FieldAccess { base, field } => match &base.kind {
+                ast::ExprKind::Var(base) => struct_let(base).map(|(_, strukt)| (strukt, field)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((strukt, field)) = destructured {
+            let label = self.source.label_before(span.start);
+            let is_short = self.source.is_word(span.start) && label.is_none() && name == field;
+            if self.is(field) && (label.is_some() || is_short) {
+                let strukt = self.struct_named(strukt, None);
+                let field = strukt.and_then(|item| self.field_meaning(item));
+                let field = field.unwrap_or(Meaning::Unclear(Unclear::Label));
+                match is_short {
+                    true => return self.bind_field(name, span.start, field),
+                    false => self.claim(label, field),
+                }
+            }
+            return self.bind(name, Some(span.start), Kind::Local);
+        }
+        let is_let_else = matches!(&expr.kind, ast::ExprKind::Match { arms, .. }
+        if arms.iter().any(|arm| {
+            matches!(&arm.pattern.kind, ast::PatternKind::Var(name) if name == LET_ELSE_BINDING)
+        }));
+        let is_let_else_part = matches!(&expr.kind, ast::ExprKind::FieldAccess { base, .. }
+            if matches!(&base.kind, ast::ExprKind::Var(base)
+                if base.starts_with(ast::LET_ELSE_TMP_PREFIX)));
+        self.expr(expr);
+        if is_let_else || is_let_else_part {
+            // The pattern has bound the name already.
+            let meaning = self.bound.clone().filter(|_| self.is(name));
+            self.locals.push(Variable {
+                name: name.to_string(),
+                meaning,
+            });
+            return;
+        }
+        let end = match ty {
+            Some(ty) => ty.span.start,
+            // `for i in 1..3` has the place of the loop everywhere.
+            None if expr.span == span => span.end,
+            None => expr.span.start,
+        };
+        let start = self.source.find(span.start, end);
+        self.bind(name, start, Kind::Local);
+    }
+
+    /// A field and a variable in one word of a pattern.
+    fn bind_field(&mut self, name: &str, start: usize, field: Meaning) {
+        let local = Meaning::new(self.here(start), Kind::Local);
+        self.bound = Some(local.clone());
+        self.locals.push(Variable {
+            name: name.to_string(),
+            meaning: Some(local),
+        });
+        let both = match field {
+            Meaning::Declared { place, .. } => Meaning::FieldAndLocal {
+                field: place,
+                local: self.here(start),
+            },
+            other => other,
+        };
+        self.claim(Some(start), both);
+    }
+
+    fn assignment(
+        &mut self,
+        target: &str,
+        path: &[ast::PlaceProjection],
+        expr: &ast::Expr,
+        span: Span,
+    ) {
+        let first = path.iter().map(|step| match step {
+            ast::PlaceProjection::Field { span, .. } | ast::PlaceProjection::Index { span, .. } => {
+                span.start
+            }
+        });
+        let end = first.chain([expr.span.start]).max().unwrap_or(span.end);
+        if self.is(target) {
+            if let Some(start) = self.source.find(span.start, end) {
+                self.value(target, start, span, None);
+            }
+        }
+        // A variable that no expression reads is in its `let` only.
+        let variable = (self.item, target.to_string());
+        let known = self.checked.variables.get(&variable).into_iter();
+        let known = known.chain(self.lets.get(&variable)).flatten();
+        let mut types: Option<BTreeSet<String>> = Some(known.cloned().collect());
+        for step in path {
+            match step {
+                ast::PlaceProjection::Field { name, span } => {
+                    if ast::is_dereference(name) {
+                        continue;
+                    }
+                    let structs = self.structs_of(types.iter().flatten());
+                    if self.is(name) {
+                        let meaning = self.field_of(&structs);
+                        let start = self.source.find(span.start, span.end);
+                        self.claim(start, meaning);
+                    }
+                    types = Some(self.types_of_field(&structs, name));
+                }
+                ast::PlaceProjection::Index { index, .. } => {
+                    self.expr(index);
+                    let elements = types.iter().flatten().filter_map(|ty| {
+                        let ty = heads(ty)
+                            .last()
+                            .and_then(|head| ty.find(head))
+                            .map(|at| &ty[at..]);
+                        let element = ty?.strip_prefix("Vec[")?.trim_end_matches(']');
+                        Some(element.to_string())
+                    });
+                    types = Some(elements.collect());
+                }
+            }
+        }
+        self.expr(expr);
+    }
+
+    fn types_of_field(&self, structs: &BTreeSet<usize>, name: &str) -> BTreeSet<String> {
+        let ir = &self.program.front.ir;
+        let fields = structs.iter().filter_map(|item| match &ir.items[*item] {
+            ir::Item::Struct(def) => def.fields.iter().find(|field| field.name == name),
+            _ => None,
+        });
+        let types = fields.filter_map(|field| ir.types.iter().find(|ty| ty.id == field.ty));
+        types.map(|ty| ty.repr.clone()).collect()
+    }
+
+    /// The function that `name(..)` at `span` calls. A function of `std` can have
+    /// a second name: `v.len()` calls `vec_len`.
+    fn call_at(&self, span: Span, name: &str) -> Option<FunctionAt> {
+        let node = (self.item, span.start, span.end);
+        let found: Vec<_> = self.checked.calls.get(&node)?.iter().copied().collect();
+        let named = found.iter().filter(|at| self.function(**at).name == name);
+        let named: Vec<_> = named.copied().collect();
+        match (&named[..], &found[..]) {
+            ([only], _) | ([], [only]) => Some(*only),
+            _ => None,
+        }
+    }
+
+    /// `callee(args)` at `span`.
+    fn call(
+        &mut self,
+        callee: &ast::Expr,
+        arg_names: &[Option<String>],
+        args: &[ast::Expr],
+        span: Span,
+    ) {
+        let name = match &callee.kind {
+            ast::ExprKind::Var(name) => name.rsplit("::").next().unwrap_or(name),
+            ast::ExprKind::FieldAccess { field, .. } => field.rsplit("::").next().unwrap_or(field),
+            _ => "",
+        };
+        let function = self.call_at(span, name);
+        match &callee.kind {
+            ast::ExprKind::Var(name) => self.value(name, callee.span.start, span, function),
+            ast::ExprKind::FieldAccess { base, field } => {
+                self.access(base, field, callee.span, true, function);
+            }
+            _ => self.expr(callee),
+        }
+        for (name, arg) in arg_names.iter().zip(args) {
+            if name.as_ref().is_some_and(|name| self.is(name)) {
+                let label = self.source.label_before(arg.span.start);
+                let meaning = function.and_then(|at| self.parameter_meaning(at));
+                let unclear = Meaning::Unclear(Unclear::Label);
+                self.claim(label, meaning.unwrap_or(unclear));
+            }
+        }
+        args.iter().for_each(|arg| self.expr(arg));
+    }
+
+    fn parameter_meaning(&mut self, at: FunctionAt) -> Option<Meaning> {
+        let params = &self.function(at).params;
+        let param = params.iter().find(|param| self.is(&param.name))?;
+        let place = self.place_in(at.item, &param.attrs, param.span, &param.name)?;
+        Some(Meaning::new(place, Kind::Parameter))
+    }
+
+    fn types_of(&self, expr: &ast::Expr) -> BTreeSet<String> {
+        let node = (self.item, expr.span.start, expr.span.end);
+        let types = match (self.checked.types.get(&node), &expr.kind) {
+            (None, ast::ExprKind::Var(name)) => {
+                self.checked.variables.get(&(self.item, name.clone()))
+            }
+            (types, _) => types,
+        };
+        types.cloned().unwrap_or_default()
+    }
+
+    /// The method that the word calls on a value whose type is known by its
+    /// traits only: a type parameter with bounds, or `dyn Trait`.
+    fn method_of_bound(&mut self, types: &BTreeSet<String>) -> Option<Meaning> {
+        let mut bounds = BTreeSet::new();
+        for head in types.iter().flat_map(|ty| heads(ty)) {
+            bounds.extend(head.strip_prefix("dyn ").map(str::to_string));
+            let mut generics = self.generics.iter().rev();
+            let generic = generics.find(|it| it.variable.name == head);
+            bounds.extend(generic.into_iter().flat_map(|it| it.bounds.clone()));
+        }
+        let mut found = Vec::new();
+        for bound in bounds {
+            for item in self.items_named(&bound, Group::Traits) {
+                let methods = functions_of(&self.items()[item]);
+                let method = methods.iter().position(|it| self.is(&it.name));
+                found.extend(method.map(|_| FunctionAt { item, method }));
+            }
+        }
+        match found[..] {
+            [only] => Some(self.function_meaning(only)),
+            _ => None,
+        }
+    }
+
+    /// `base.field`: a member of a value, or a name with its module. `call` is
+    /// the function behind `base.field(..)`, as far as the checker knows it.
+    fn access(
+        &mut self,
+        base: &ast::Expr,
+        field: &str,
+        span: Span,
+        is_call: bool,
+        call: Option<FunctionAt>,
+    ) {
+        let path = type_names::dotted_path(base);
+        let first = path.as_deref().and_then(|path| path.split('.').next());
+        let is_value = first.is_none_or(|first| self.locals.iter().any(|it| it.name == first));
+        let is_module = path
+            .as_deref()
+            .filter(|_| !is_value)
+            .is_some_and(|path| self.names.has_module(path));
+        let last = field.rsplit("::").next().unwrap_or(field);
+        let start = span.end.checked_sub(last.len()).unwrap_or(span.end);
+        if let Some(path) = path.filter(|_| is_module) {
+            let segments = self.source.path(base.span.start, &path);
+            self.module_segments(&segments);
+            let written = format!("{path}.{field}");
+            if field.contains("::") {
+                return self.member(&written, base.span.start, call);
+            }
+            if self.is(field) {
+                let mut found = self.items_named(&written, Group::Values);
+                if found.is_empty() {
+                    found = self.items_named(&written, Group::Types);
+                }
+                let meaning = match (call, &found[..]) {
+                    (Some(function), _) => self.function_meaning(function),
+                    (None, [item]) => self.item_meaning(*item),
+                    _ => NOT_KNOWN,
+                };
+                self.claim(Some(start), meaning);
+            }
+            return;
+        }
+        self.expr(base);
+        if !self.is(field) {
+            return;
+        }
+        let meaning = match call {
+            Some(function) => self.function_meaning(function),
+            None => {
+                let types = self.types_of(base);
+                let structs = self.structs_of(&types);
+                // A field can have a function to call as its value.
+                let field = structs.iter().find_map(|item| self.field_meaning(*item));
+                match (is_call, field) {
+                    (true, None) => {
+                        let method = self.method_of_bound(&types);
+                        method.unwrap_or(Meaning::Unclear(Unclear::Member))
+                    }
+                    _ => self.field_of(&structs),
+                }
+            }
+        };
+        self.claim(Some(start), meaning);
+    }
+
+    fn expr(&mut self, expr: &ast::Expr) {
+        use ast::ExprKind::*;
+        let span = expr.span;
+        match &expr.kind {
+            Int(..) | Float(..) | Bool(_) | Char(_) | String(_) | Unit | Continue { .. } => {}
+            Var(name) => {
+                if self.source.is_word(span.start) || name.contains("::") {
+                    self.value(name, span.start, span, None);
+                }
+            }
+            TemplateLiteral { args, .. } => args.iter().for_each(|arg| self.expr(arg)),
+            Call {
+                callee,
+                args,
+                arg_names,
+                type_args,
+            } => {
+                self.call(callee, arg_names, args, span);
+                type_args.iter().for_each(|arg| self.ty(arg));
+            }
+            Closure {
+                params,
+                ret_type,
+                body,
+            } => {
+                let types = params.iter().flat_map(|param| &param.ty);
+                types.chain(ret_type).for_each(|ty| self.ty(ty));
+                let scope = self.locals.len();
+                for param in params {
+                    let start = self.source.find(param.span.start, param.span.end);
+                    self.bind(&param.name, start, Kind::Local);
+                }
+                self.block(body);
+                self.locals.truncate(scope);
+            }
+            If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                self.block(else_block);
+            }
+            While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            Loop { body, .. } => self.block(body),
+            Break { expr, .. } | Return { expr } => {
+                expr.iter().for_each(|expr| self.expr(expr));
+            }
+            Match { expr, arms } => {
+                self.expr(expr);
+                let types = self.types_of(expr);
+                let owners = types.iter().flat_map(|ty| heads(ty));
+                let owners: BTreeSet<usize> = owners
+                    .filter_map(|name| self.enum_with_ir_name(name))
+                    .collect();
+                let expected = owners.first().copied().filter(|_| owners.len() == 1);
+                for arm in arms {
+                    let scope = self.locals.len();
+                    self.pattern(&arm.pattern, expected);
+                    arm.guard.iter().for_each(|guard| self.expr(guard));
+                    self.expr(&arm.body);
+                    self.locals.truncate(scope);
+                }
+            }
+            Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            Unary { expr, .. } | Borrow { expr, .. } | Await { expr } | Try { expr } => {
+                self.expr(expr);
+            }
+            UnsafeBlock { block } | Block { block } => self.block(block),
+            StructInit { name, fields } => {
+                self.struct_name(name, span.start);
+                let has_label = fields.iter().any(|(field, ..)| self.is(field));
+                let strukt = has_label.then(|| self.struct_named(name, None)).flatten();
+                for (field, value, at) in fields {
+                    if self.is(field) {
+                        let meaning = strukt.and_then(|item| self.field_meaning(item));
+                        let unclear = Meaning::Unclear(Unclear::Label);
+                        self.claim(Some(at.start), meaning.unwrap_or(unclear));
+                    }
+                    self.expr(value);
+                }
+            }
+            FieldAccess { base, field } => self.access(base, field, span, false, None),
+        }
+    }
+
+    fn enum_with_ir_name(&self, name: &str) -> Option<usize> {
+        let items = self.program.front.ir.items.iter();
+        items
+            .take(self.items().len())
+            .position(|item| matches!(item, ir::Item::Enum(def) if def.name == name))
+    }
+
+    /// The name in `Id { .. }` or `Enum::Variant { .. }`.
+    fn struct_name(&mut self, name: &str, start: usize) {
+        if name.contains("::") {
+            return self.member(name, start, None);
+        }
+        let is_type = name.contains('.') || !self.items_named(name, Group::Types).is_empty();
+        match is_type {
+            true => self.named(name, start, Group::Types),
+            false => self.variant(name, start, None),
+        }
+    }
+
+    /// A variant without its enum, as in `Red => ..`.
+    fn variant(&mut self, name: &str, start: usize, expected: Option<usize>) {
+        if !self.is(name) {
+            return;
+        }
+        let owners = self.enums_with(name);
+        let meaning = match (expected, &owners[..]) {
+            (Some(owner), owners) if owners.contains(&owner) => self.variant_meaning(owner),
+            (None, [owner]) => self.variant_meaning(*owner),
+            _ => None,
+        };
+        self.claim(
+            Some(start),
+            meaning.unwrap_or(Meaning::Unclear(Unclear::Plain)),
+        );
+    }
+
+    fn pattern(&mut self, pattern: &ast::Pattern, expected: Option<usize>) {
+        use ast::PatternKind::*;
+        let span = pattern.span;
+        match &pattern.kind {
+            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) | Range { .. } => {
+            }
+            Var(name) => {
+                // The pattern of `for x in ..` has the place of the loop.
+                let start = self.source.find(span.start, span.end);
+                self.bind_in_pattern(name, start);
+            }
+            Or { patterns } => {
+                let scope = self.locals.len();
+                for (index, pattern) in patterns.iter().enumerate() {
+                    let before = self.locals.len();
+                    self.pattern(pattern, expected);
+                    if index > 0 {
+                        self.same_variables(scope, before);
+                    }
+                }
+            }
+            Variant { name, args } => {
+                if name.contains("::") {
+                    self.member(name, span.start, None);
+                } else if name.contains('.')
+                    || expected.is_none() && !self.items_named(name, Group::Types).is_empty()
+                {
+                    self.named(name, span.start, Group::Types);
+                } else if self.source.is_word(span.start) {
+                    self.variant(name, span.start, expected);
+                }
+                args.iter().for_each(|arg| self.pattern(arg, None));
+            }
+            Struct { name, fields, .. } => {
+                if name.contains("::") || self.one_item(name, Group::Types).is_some() {
+                    self.struct_name(name, span.start);
+                } else {
+                    self.variant(name, span.start, expected);
+                }
+                for field in fields {
+                    self.field_pattern(name, field, expected);
+                }
+            }
+            Binding { name, pattern } => {
+                let start = self.source.find(span.start, span.start + 1);
+                self.bind_in_pattern(name, start);
+                self.pattern(pattern, expected);
+            }
+        }
+    }
+
+    fn field_pattern(
+        &mut self,
+        strukt: &str,
+        field: &ast::StructPatternField,
+        expected: Option<usize>,
+    ) {
+        let start = field.pattern.span.start;
+        if !self.is(&field.name) {
+            return self.pattern(&field.pattern, None);
+        }
+        let label = self.source.label_before(start);
+        let strukt = self.struct_named(strukt, expected);
+        let meaning = strukt.and_then(|item| self.field_meaning(item));
+        let meaning = meaning.unwrap_or(Meaning::Unclear(Unclear::Label));
+        match (&field.pattern.kind, label) {
+            (ast::PatternKind::Var(name), None) if *name == field.name => {
+                self.bind_field(name, start, meaning);
+            }
+            _ => {
+                self.claim(label, meaning);
+                self.pattern(&field.pattern, None);
+            }
+        }
+    }
+
+    fn bind_in_pattern(&mut self, name: &str, start: Option<usize>) {
+        self.bind(name, start, Kind::Local);
+        if self.is(name) {
+            self.bound = self.locals.last().and_then(|it| it.meaning.clone());
+        }
+    }
+
+    /// `A(x) | B(x)` binds one variable at two places.
+    fn same_variables(&mut self, scope: usize, before: usize) {
+        let is_word = |it: &&Variable| it.name == self.source.word;
+        let first = self.locals[scope..before].iter().find(is_word);
+        let Some(Meaning::Declared { place, .. }) = first.and_then(|it| it.meaning.clone()) else {
+            return;
+        };
+        let meaning = Meaning::new(place.clone(), Kind::Local);
+        for variable in &mut self.locals[before..] {
+            let Some(Meaning::Declared { place: own, .. }) = &variable.meaning else {
+                continue;
+            };
+            if let Some(Meaning::FieldAndLocal { local, .. }) = self.found.get_mut(&own.start) {
+                *local = place.clone();
+            } else {
+                self.found.insert(own.start, meaning.clone());
+            }
+            variable.meaning = Some(meaning.clone());
+        }
+        self.bound = Some(meaning);
+    }
+}
+
+fn item_name(func: &ast::Function) -> &str {
+    decode_internal_type_alias(&func.name)
+        .or_else(|| decode_internal_const(&func.name))
+        .unwrap_or(&func.name)
+}
+
+/// The number and the struct of the temporary of `let P { .. } = value;`.
+fn struct_let(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(STRUCT_LET_TMP_PREFIX)?.split_once("__")
+}
+
+/// The files that were read, with the text of the editor for the open ones.
+#[derive(Default)]
+struct Texts {
+    open: Sources,
+    read: BTreeMap<PathBuf, Option<std::rc::Rc<Source>>>,
+}
+
+impl Texts {
+    fn text(&self, file: &Path) -> Option<String> {
+        match self.open.get(file) {
+            Some(text) => Some(text.clone()),
+            None => fs::read_to_string(file).ok(),
+        }
+    }
+
+    fn source(&mut self, file: &Path, word: &str) -> Option<std::rc::Rc<Source>> {
+        if let Some(source) = self.read.get(file) {
+            return source.clone();
+        }
+        let source = self.text(file).map(|text| Source::new(&text, word).into());
+        self.read.insert(file.to_path_buf(), source.clone());
+        source
+    }
+}
+
+/// The text to put in a file: `start..end` becomes `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+}
+
+/// The meanings of one word in the files of a project.
+pub struct Names {
+    word: String,
+    new: Option<String>,
+    texts: Texts,
+    programs: Vec<(Program, Checked)>,
+    /// The words of each file that was looked at, with the program for it.
+    files: BTreeMap<PathBuf, (Option<usize>, BTreeMap<usize, Meaning>)>,
+    taken: BTreeSet<Place>,
+}
+
+impl Names {
+    /// `open` has the text of the files that an editor has open, by their
+    /// canonical paths.
+    pub fn new(word: &str, open: Sources) -> Self {
+        Self {
+            word: word.to_string(),
+            new: None,
+            texts: Texts {
+                open,
+                read: BTreeMap::new(),
+            },
+            programs: Vec::new(),
+            files: BTreeMap::new(),
+            taken: BTreeSet::new(),
+        }
+    }
+
+    /// What the word at `start` in `file` stands for.
+    pub fn meaning(&mut self, file: &Path, start: usize) -> Option<Meaning> {
+        let file = canonical_machine_path_buf(file);
+        self.look_at(&file);
+        let (_, meanings) = self.files.get(&file)?;
+        meanings.get(&start).cloned()
+    }
+
+    /// Finds the meanings of the word in `file`. Its program is the one of the
+    /// project, or the file itself when the project does not load it.
+    fn look_at(&mut self, file: &Path) {
+        if self.files.contains_key(file) {
+            return;
+        }
+        let word = self.word.clone();
+        let Some(source) = self.texts.source(file, &word) else {
+            return;
+        };
+        let mut index = self.program_with(file);
+        if index.is_none() && self.programs.is_empty() {
+            let root = find_project_root(file);
+            let entry = resolve_entry_path(project_dir(&root)).ok();
+            if let Some(entry) = entry.filter(|entry| entry.exists() && *entry != file) {
+                self.load(&entry);
+                index = self.program_with(file);
+            }
+        }
+        if index.is_none() && self.programs.len() < MAX_PROGRAMS {
+            self.load(file);
+            index = self.program_with(file);
+        }
+        let mut meanings = BTreeMap::new();
+        if let Some(index) = index {
+            let (program, checked) = &self.programs[index];
+            let modules = program.modules();
+            let mut names = type_names::Names::collect(&program.front.ast, &modules);
+            let items = program.files_of_items.iter().enumerate();
+            let items: Vec<usize> = items
+                .filter(|(_, it)| *it == file)
+                .map(|(index, _)| index)
+                .collect();
+            if let Some(first) = items.first() {
+                let module = names.module_of(*first);
+                names.enter(module);
+            }
+            let mut walk = Walk {
+                program,
+                names,
+                checked,
+                texts: &mut self.texts,
+                source: &source,
+                file,
+                new: self.new.as_deref(),
+                item: 0,
+                generics: Vec::new(),
+                locals: Vec::new(),
+                lets: BTreeMap::new(),
+                bound: None,
+                found: BTreeMap::new(),
+                taken: BTreeSet::new(),
+            };
+            items.into_iter().for_each(|item| walk.walk_item(item));
+            walk.casts();
+            let taken = walk.taken.iter().map(|start| walk.here(*start));
+            self.taken.extend(taken.collect::<Vec<_>>());
+            meanings = walk.found;
+        }
+        for start in &source.words {
+            let after = &source.text[start + source.word.len()..];
+            if source.word == "total" && has_word_at(after.trim_start(), 0, "fn") {
+                meanings.insert(*start, Meaning::Fixed("a word of the language"));
+                continue;
+            }
+            let fixed = source.fixed.iter();
+            let mut fixed = fixed.filter(|(span, _)| (span.start..span.end).contains(start));
+            let fixed = fixed.next().map(|(_, what)| Meaning::Fixed(what));
+            let entry = meanings.entry(*start);
+            match fixed {
+                Some(fixed) => *entry.or_insert(NOT_KNOWN) = fixed,
+                None => {
+                    entry.or_insert(NOT_KNOWN);
+                }
+            }
+        }
+        self.files.insert(file.to_path_buf(), (index, meanings));
+    }
+
+    fn program_with(&self, file: &Path) -> Option<usize> {
+        let programs = self.programs.iter();
+        programs.into_iter().position(|(it, _)| it.has_file(file))
+    }
+
+    fn load(&mut self, entry: &Path) {
+        if let Some(program) = Program::load(entry, &self.texts.open) {
+            let checked = Checked::collect(&program.front, &program.files_of_items);
+            self.programs.push((program, checked));
+        }
+    }
+
+    /// The edits that give the declaration behind the word at `start` in `file`
+    /// the name `new`, for the files of the project in `files`. The error says why
+    /// a rename could change the meaning of the program.
+    pub fn rename(
+        &mut self,
+        file: &Path,
+        start: usize,
+        new: &str,
+        files: &[PathBuf],
+    ) -> Result<BTreeMap<PathBuf, Vec<Edit>>, String> {
+        let word = self.word.clone();
+        let refused = |reason: String| Err(format!("`{word}` cannot be renamed: {reason}"));
+        let (tokens, diagnostics) = lex(new, "");
+        let is_name = matches!(&tokens[..], [name, end]
+            if name.kind == TokenKind::Ident(new.to_string()) && end.kind == TokenKind::Eof);
+        if !is_name || new == "self" || !diagnostics.is_empty() {
+            return refused(format!("`{new}` is not a name"));
+        }
+        self.new = Some(new.to_string());
+        let file = canonical_machine_path_buf(file);
+        let (target, kind) = match self.meaning(&file, start) {
+            Some(Meaning::Declared { place, kind, .. }) => (place, kind),
+            // In `P { x }` the new name is for the variable.
+            Some(Meaning::FieldAndLocal { local, .. }) => (local, Kind::Local),
+            Some(Meaning::Fixed(what)) => return refused(format!("it is {what}")),
+            Some(Meaning::Unclear(_)) => {
+                return refused(format!(
+                    "the compiler cannot tell what it means {}",
+                    self.shown(&file, start)
+                ))
+            }
+            None => return refused("it is not a name in the code".to_string()),
+        };
+        let files: BTreeSet<PathBuf> = files
+            .iter()
+            .map(|it| canonical_machine_path_buf(it))
+            .collect();
+        if !files.contains(&target.file) {
+            let declared = target.file.display();
+            return refused(format!("{declared} declares it, outside of the project"));
+        }
+        let searched: Vec<&PathBuf> = match kind {
+            Kind::Local => vec![&target.file],
+            _ => files.iter().collect(),
+        };
+        let mut edits: BTreeMap<PathBuf, Vec<Edit>> = BTreeMap::new();
+        for path in searched {
+            let Some(source) = self.texts.source(path, &word) else {
+                continue;
+            };
+            if source.words.is_empty() {
+                continue;
+            }
+            self.look_at(path);
+            let Some((program, meanings)) = self.files.get(path) else {
+                continue;
+            };
+            let is_loaded = program.map(|index| self.programs[index].0.has_file(&target.file));
+            if is_loaded == Some(false) {
+                continue;
+            }
+            if has_syntax_error(&source.text) {
+                return refused(format!("{} has a syntax error", path.display()));
+            }
+            for (start, meaning) in meanings {
+                let edit = |text: String| Edit {
+                    start: *start,
+                    end: start + word.len(),
+                    text,
+                };
+                let edit = match meaning {
+                    Meaning::Declared { place, .. } if *place == target => edit(new.to_string()),
+                    Meaning::FieldAndLocal { field, .. } if *field == target => {
+                        edit(format!("{new}: {word}"))
+                    }
+                    Meaning::FieldAndLocal { local, .. } if *local == target => {
+                        edit(format!("{word}: {new}"))
+                    }
+                    Meaning::Unclear(unclear) if unclear.can_be(kind) && kind != Kind::Local => {
+                        return refused(format!(
+                            "the compiler cannot tell what the name means {}",
+                            self.shown(path, *start)
+                        ));
+                    }
+                    _ => continue,
+                };
+                edits.entry(path.clone()).or_default().push(edit);
+            }
+        }
+        match self.conflict(&target, kind, new, &edits) {
+            Some(reason) => refused(reason),
+            None => Ok(edits),
+        }
+    }
+
+    fn shown(&self, file: &Path, start: usize) -> String {
+        let text = self.texts.text(file).unwrap_or_default();
+        let before = &text[..start.min(text.len())];
+        let line = before.matches('\n').count() + 1;
+        let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+        format!("at {}:{line}:{column}", file.display())
+    }
+
+    /// Why the new name would mean something else at one of the edited places, or
+    /// would change what another name means.
+    fn conflict(
+        &self,
+        target: &Place,
+        kind: Kind,
+        new: &str,
+        edits: &BTreeMap<PathBuf, Vec<Edit>>,
+    ) -> Option<String> {
+        let is_used = |file: &Path, span: Span| {
+            let source = Source::new(&self.texts.text(file)?, new);
+            let start = source.find(span.start, span.end)?;
+            Some(format!("`{new}` is used {}", self.shown(file, start)))
+        };
+        let (index, _) = self.files.get(&target.file)?;
+        let program = &self.programs[(*index)?].0;
+        let items = program.front.ast.items.iter().enumerate();
+        let is_target = |span: Span| (span.start..span.end).contains(&target.start);
+        let (_, declared) = items
+            .filter(|(index, _)| program.files_of_items[*index] == target.file)
+            .find(|(_, item)| is_target(item.span()))?;
+        let is_in = |functions: &[ast::Function]| functions.iter().any(|it| it.name == new);
+        let taken = || Some(format!("`{new}` is declared already"));
+        // `Low => ..` is a variant and `low => ..` a new variable.
+        let is_capital = |name: &str| name.starts_with(char::is_uppercase);
+        match (kind, is_capital(&self.word), is_capital(new)) {
+            (Kind::Variant, true, false) => {
+                return Some("a variant needs a capital letter, `x => ..` is a variable".into());
+            }
+            (Kind::Local, false, true) => {
+                return Some("a variable needs a small letter, `X => ..` is a variant".into());
+            }
+            _ => {}
+        }
+        match (kind, declared) {
+            (Kind::Local | Kind::Parameter, _) => {
+                let functions = functions_of(declared).iter();
+                let mut spans = functions.map(|it| it.span).filter(|span| is_target(*span));
+                return is_used(&target.file, spans.next().unwrap_or(declared.span()));
+            }
+            (Kind::Field, ast::Item::Struct(def)) => {
+                let mut fields = def.fields.iter();
+                return fields.any(|it| it.name == new).then(taken).flatten();
+            }
+            (Kind::Variant, ast::Item::Enum(def))
+                if def.variants.iter().any(|it| it.name == new) =>
+            {
+                return taken();
+            }
+            (Kind::Method, _) => return self.method_conflict(edits, &is_in, new),
+            (Kind::Item, ast::Item::Function(func)) => {
+                if func.is_extern {
+                    return Some("it is the name of a function in C".to_string());
+                }
+                if func.is_intrinsic {
+                    return Some("the runtime has a function of this name".to_string());
+                }
+                if func.name == "main" && program.entry_file == target.file {
+                    return Some("the program starts with it".to_string());
+                }
+            }
+            _ => {}
+        }
+        for place in &self.taken {
+            let edits = edits.get(&place.file).into_iter().flatten();
+            if edits.into_iter().any(|edit| edit.start == place.start) {
+                let shown = self.shown(&place.file, place.start);
+                return Some(format!("`{new}` means something else {shown}"));
+            }
+        }
+        if is_builtin_type(new) {
+            return Some(format!("`{new}` is a type of the language"));
+        }
+        for (program, _) in self
+            .programs
+            .iter()
+            .filter(|(it, _)| it.has_file(&target.file))
+        {
+            let modules = program.modules();
+            let mut names = type_names::Names::collect(&program.front.ast, &modules);
+            let mut files = program.files_of_items.iter();
+            let Some(item) = files.position(|it| *it == target.file) else {
+                continue;
+            };
+            let own = names.module_of(item);
+            for (index, file) in program.files_of_items.iter().enumerate() {
+                let module = names.module_of(index);
+                if type_names::is_std(&module) {
+                    continue;
+                }
+                names.enter(module.clone());
+                let is_near = module == own || names.imports(&own) || edits.contains_key(file);
+                let is_seen = |group| match names.sees(new, group) {
+                    Some(true) => is_near,
+                    // The only declaration with this name in the program.
+                    Some(false) => is_used(file, Span::new(0, usize::MAX)).is_some(),
+                    None => false,
+                };
+                let groups = [Group::Types, Group::Traits, Group::Values];
+                if groups.into_iter().any(is_seen) {
+                    return Some(format!(
+                        "`{new}` is declared already, and `{module}` sees it"
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// A method with the new name for one of the types that have the old one.
+    fn method_conflict(
+        &self,
+        edits: &BTreeMap<PathBuf, Vec<Edit>>,
+        has_new: &dyn Fn(&[ast::Function]) -> bool,
+        new: &str,
+    ) -> Option<String> {
+        for (program, _) in &self.programs {
+            let owners = |item: &ast::Item| match item {
+                ast::Item::Trait(def) => vec![def.name.clone()],
+                ast::Item::Impl(def) => {
+                    let args = def.trait_args.iter().filter_map(|arg| match &arg.kind {
+                        ast::TypeKind::Named { name, .. } => Some(name.clone()),
+                        _ => None,
+                    });
+                    args.chain([def.trait_name.clone()]).collect()
+                }
+                _ => Vec::new(),
+            };
+            let items = || program.front.ast.items.iter().enumerate();
+            let changed: BTreeSet<String> = items()
+                .filter(|(index, item)| {
+                    let edits = edits
+                        .get(&program.files_of_items[*index])
+                        .into_iter()
+                        .flatten();
+                    let functions = functions_of(item);
+                    edits.into_iter().any(|edit| {
+                        let is_name = |func: &ast::Function| {
+                            func.name == self.word
+                                && (func.span.start..func.span.end).contains(&edit.start)
+                        };
+                        functions.iter().any(is_name)
+                    })
+                })
+                .flat_map(|(_, item)| owners(item))
+                .collect();
+            let taken = items().find(|(_, item)| {
+                has_new(functions_of(item)) && owners(item).iter().any(|it| changed.contains(it))
+            });
+            if let Some((index, _)) = taken {
+                let file = program.files_of_items[index].display();
+                return Some(format!(
+                    "{file} declares a method `{new}` for the same type"
+                ));
+            }
+        }
+        None
+    }
+}
+
+fn has_syntax_error(text: &str) -> bool {
+    let (_, diagnostics) = parser::parse(text, "");
+    diagnostics.iter().any(Diagnostic::is_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: (&str, &str) = (
+        "aic.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+    );
+
+    /// Two modules with a type, a function, a method and a field of one name.
+    const EQUAL_NAMES: &[(&str, &str)] = &[
+        (
+            "src/a/util.aic",
+            "module a.util;\n\
+             pub struct Id { pub n: Int } invariant n > 0\n\
+             impl Id { pub fn half(self) -> Int { self.n / 2 } }\n\
+             pub fn make(n: Int) -> Id { Id { n: n } }\n",
+        ),
+        (
+            "src/b/util.aic",
+            "module b.util;\n\
+             pub struct Id { pub n: Int } invariant n > 0\n\
+             impl Id { pub fn half(self) -> Int { self.n / 2 } }\n\
+             pub fn make(n: Int) -> Id { Id { n: n } }\n",
+        ),
+        (
+            "src/main.aic",
+            "module app.main;\n\
+             import a.util;\n\
+             import b.util;\n\
+             fn main() -> Int {\n\
+             \x20   let x: a.util.Id = a.util.make(4);\n\
+             \x20   let y: b.util.Id = b.util.make(6);\n\
+             \x20   x.half() + y.half() + x.n + y.n\n\
+             }\n",
+        ),
+    ];
+
+    struct Project {
+        dir: tempfile::TempDir,
+        files: Vec<PathBuf>,
+    }
+
+    impl Project {
+        fn new(files: &[(&str, &str)]) -> Self {
+            let dir = tempfile::tempdir().expect("folder");
+            let mut paths = Vec::new();
+            for (name, text) in files.iter().chain([&MANIFEST]) {
+                let path = dir.path().join(name);
+                fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+                fs::write(&path, text).expect("file");
+                if name.ends_with(".aic") {
+                    paths.push(path);
+                }
+            }
+            Self { dir, files: paths }
+        }
+
+        /// The file `name` and the place of `^` in `mark`, the text around it.
+        fn find(&self, name: &str, mark: &str) -> (PathBuf, usize, String) {
+            let path = self.dir.path().join(name);
+            let text = fs::read_to_string(&path).expect("file");
+            let (before, after) = mark.split_once('^').expect("mark");
+            let start = text.find(&format!("{before}{after}"));
+            let start = start.unwrap_or_else(|| panic!("no `{mark}` in {name}")) + before.len();
+            let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let word = text[start..].chars().take_while(|c| is_part(*c)).collect();
+            (path, start, word)
+        }
+
+        fn rename(&self, name: &str, mark: &str, new: &str) -> Result<Sources, String> {
+            let (path, start, word) = self.find(name, mark);
+            let mut names = Names::new(&word, Sources::new());
+            let edits = names.rename(&path, start, new, &self.files)?;
+            let texts = edits.into_iter().map(|(file, edits)| {
+                let mut text = fs::read_to_string(&file).expect("file");
+                for edit in edits.iter().rev() {
+                    text.replace_range(edit.start..edit.end, &edit.text);
+                }
+                (file, text)
+            });
+            Ok(texts.collect())
+        }
+
+        /// Renames, checks that the program still compiles, and gives the lines
+        /// that changed.
+        #[track_caller]
+        fn changed_lines(&self, name: &str, mark: &str, new: &str) -> Vec<String> {
+            let texts = match self.rename(name, mark, new) {
+                Ok(texts) => texts,
+                Err(reason) => panic!("{mark}: {reason}"),
+            };
+            for texts in [&Sources::new(), &texts] {
+                let entry = self.dir.path().join("src/main.aic");
+                let front = run_frontend_with_sources(&entry, FrontendOptions::default(), texts);
+                let diagnostics = front.expect("program").diagnostics;
+                let errors = diagnostics.iter().filter(|it| it.is_error());
+                let errors: Vec<_> = errors.map(|it| (it.code.as_str(), &it.message)).collect();
+                assert!(errors.is_empty(), "{errors:?} in {texts:#?}");
+            }
+            let root = canonical_machine_path_buf(self.dir.path()).join("src");
+            let mut lines = Vec::new();
+            for (file, text) in &texts {
+                let old = fs::read_to_string(file).expect("file");
+                let file = file.strip_prefix(&root).expect("file of the project");
+                let lines_of_file = old
+                    .lines()
+                    .zip(text.lines())
+                    .filter(|(old, new)| old != new);
+                lines.extend(lines_of_file.map(|(_, new)| {
+                    let file = file.display().to_string().replace('\\', "/");
+                    format!("{file}: {}", new.trim())
+                }));
+            }
+            lines
+        }
+
+        #[track_caller]
+        fn refusal(&self, name: &str, mark: &str, new: &str) -> String {
+            match self.rename(name, mark, new) {
+                Ok(texts) => panic!("{mark}: {texts:#?}"),
+                Err(reason) => reason,
+            }
+        }
+    }
+
+    fn one_file(text: &str) -> Project {
+        Project::new(&[("src/main.aic", text)])
+    }
+
+    #[test]
+    fn a_rename_leaves_the_equal_name_of_another_module() {
+        let project = Project::new(EQUAL_NAMES);
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "src/b/util.aic",
+                "struct ^Id",
+                &[
+                    "b/util.aic: pub struct Fresh { pub n: Int } invariant n > 0",
+                    "b/util.aic: impl Fresh { pub fn half(self) -> Int { self.n / 2 } }",
+                    "b/util.aic: pub fn make(n: Int) -> Fresh { Fresh { n: n } }",
+                    "main.aic: let y: b.util.Fresh = b.util.make(6);",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "= b.util.^make",
+                &[
+                    "b/util.aic: pub fn Fresh(n: Int) -> Id { Id { n: n } }",
+                    "main.aic: let y: b.util.Id = b.util.Fresh(6);",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "y.^half",
+                &[
+                    "b/util.aic: impl Id { pub fn Fresh(self) -> Int { self.n / 2 } }",
+                    "main.aic: x.half() + y.Fresh() + x.n + y.n",
+                ],
+            ),
+            (
+                "src/b/util.aic",
+                "self.^n",
+                &[
+                    "b/util.aic: pub struct Id { pub Fresh: Int } invariant Fresh > 0",
+                    "b/util.aic: impl Id { pub fn half(self) -> Int { self.Fresh / 2 } }",
+                    "b/util.aic: pub fn make(n: Int) -> Id { Id { Fresh: n } }",
+                    "main.aic: x.half() + y.half() + x.n + y.Fresh",
+                ],
+            ),
+            (
+                "src/b/util.aic",
+                "make(^n",
+                &["b/util.aic: pub fn make(Fresh: Int) -> Id { Id { n: Fresh } }"],
+            ),
+        ];
+        for (file, mark, expected) in cases {
+            assert_eq!(
+                project.changed_lines(file, mark, "Fresh"),
+                *expected,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_of_a_variable_stays_in_its_scope() {
+        let project = one_file(
+            "module app.main;\n\
+             struct P { x: Int, y: Int }\n\
+             fn other(x: Int) -> Int { x }\n\
+             fn add(a: Int, x: Int) -> Int { a + x }\n\
+             fn main() -> Int {\n\
+             \x20   let p = P { x: 1, y: 2 }; // x\n\
+             \x20   let x = p.x + other(3);\n\
+             \x20   let text = f\"x {x} {p.x + x}\";\n\
+             \x20   let twice = |y: Int| y + x;\n\
+             \x20   if text == \"x\" { return 1; };\n\
+             \x20   let x = x + add(1, x: x);\n\
+             \x20   match p { P { x, y } => x + y + twice(x) } + x\n\
+             }\n",
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "let ^x = p.x", "v"),
+            [
+                "main.aic: let v = p.x + other(3);",
+                "main.aic: let text = f\"x {v} {p.x + v}\";",
+                "main.aic: let twice = |y: Int| y + v;",
+                "main.aic: let x = v + add(1, x: v);",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "let ^x = x", "v"),
+            [
+                "main.aic: let v = x + add(1, x: x);",
+                "main.aic: match p { P { x, y } => x + y + twice(x) } + v",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "=> ^x", "v"),
+            ["main.aic: match p { P { x: v, y } => v + y + twice(v) } + x"]
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "{ ^x: Int, y", "v"),
+            [
+                "main.aic: struct P { v: Int, y: Int }",
+                "main.aic: let p = P { v: 1, y: 2 }; // x",
+                "main.aic: let x = p.v + other(3);",
+                "main.aic: let text = f\"x {x} {p.v + x}\";",
+                "main.aic: match p { P { v: x, y } => x + y + twice(x) } + x",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "a: Int, ^x", "v"),
+            [
+                "main.aic: fn add(a: Int, v: Int) -> Int { a + v }",
+                "main.aic: let x = x + add(1, v: x);",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rename_finds_variables_of_every_pattern() {
+        let project = one_file(
+            "module app.main;\n\
+             import std.vec;\n\
+             struct P { x: Int, y: Int }\n\
+             enum E { A(Int), B(Int), C { k: Int } }\n\
+             fn pick(e: E) -> Int {\n\
+             \x20   match e { E::A(k) | E::B(k) => k, C { k } => k + 1 }\n\
+             }\n\
+             fn first(v: Vec[Int]) -> Int {\n\
+             \x20   let Some(k) = vec.get(v, 0) else { return 0; };\n\
+             \x20   k\n\
+             }\n\
+             fn main() -> Int {\n\
+             \x20   let P { x: k, y } = P { x: 1, y: 2 };\n\
+             \x20   let (n, m) = (k, y);\n\
+             \x20   let mut sum = n + m;\n\
+             \x20   for k in [1, 2] { sum = sum + k; };\n\
+             \x20   if let Some(k) = vec.get([1], 0) { sum += k; };\n\
+             \x20   sum + pick(E::A(k)) + first([k])\n\
+             }\n",
+        );
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "A(^k)",
+                &["main.aic: match e { E::A(q) | E::B(q) => q, C { k } => k + 1 }"],
+            ),
+            (
+                "=> ^k + 1",
+                &["main.aic: match e { E::A(k) | E::B(k) => k, C { k: q } => q + 1 }"],
+            ),
+            (
+                "C { ^k: Int",
+                &[
+                    "main.aic: enum E { A(Int), B(Int), C { q: Int } }",
+                    "main.aic: match e { E::A(k) | E::B(k) => k, C { q: k } => k + 1 }",
+                ],
+            ),
+            (
+                "Some(^k) = vec.get(v",
+                &[
+                    "main.aic: let Some(q) = vec.get(v, 0) else { return 0; };",
+                    "main.aic: q",
+                ],
+            ),
+            (
+                "x: ^k, y",
+                &[
+                    "main.aic: let P { x: q, y } = P { x: 1, y: 2 };",
+                    "main.aic: let (n, m) = (q, y);",
+                    "main.aic: sum + pick(E::A(q)) + first([q])",
+                ],
+            ),
+            (
+                "for ^k in",
+                &["main.aic: for q in [1, 2] { sum = sum + q; };"],
+            ),
+            (
+                "Some(^k) = vec.get([1]",
+                &["main.aic: if let Some(q) = vec.get([1], 0) { sum += q; };"],
+            ),
+            (
+                "k, ^y } =",
+                &[
+                    "main.aic: let P { x: k, y: q } = P { x: 1, y: 2 };",
+                    "main.aic: let (n, m) = (k, q);",
+                ],
+            ),
+            (
+                "let mut ^sum",
+                &[
+                    "main.aic: let mut q = n + m;",
+                    "main.aic: for k in [1, 2] { q = q + k; };",
+                    "main.aic: if let Some(k) = vec.get([1], 0) { q += k; };",
+                    "main.aic: q + pick(E::A(k)) + first([k])",
+                ],
+            ),
+        ];
+        for (mark, expected) in cases {
+            assert_eq!(
+                project.changed_lines("src/main.aic", mark, "q"),
+                *expected,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_keeps_the_methods_of_a_trait_together() {
+        let project = Project::new(&[
+            (
+                "src/shapes.aic",
+                "module shapes;\n\
+                 pub trait Area[T] { fn area(self: T) -> Int; }\n\
+                 pub struct Square { pub side: Int }\n\
+                 pub struct Room { pub area: Int }\n\
+                 impl Area[Square] { fn area(self: Square) -> Int { self.side * self.side } }\n\
+                 impl Area[Room] { fn area(self: Room) -> Int { self.area } }\n\
+                 pub fn twice[T: Area](of: T) -> Int { of.area() * 2 }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import shapes;\n\
+                 fn main() -> Int {\n\
+                 \x20   let room = Room { area: 3 };\n\
+                 \x20   let area = Square { side: 2 }.area();\n\
+                 \x20   shapes.twice(of: room) + area\n\
+                 }\n",
+            ),
+        ]);
+        let expected = [
+            "main.aic: let area = Square { side: 2 }.size();",
+            "shapes.aic: pub trait Area[T] { fn size(self: T) -> Int; }",
+            "shapes.aic: impl Area[Square] { fn size(self: Square) -> Int { self.side * self.side } }",
+            "shapes.aic: impl Area[Room] { fn size(self: Room) -> Int { self.area } }",
+            "shapes.aic: pub fn twice[T: Area](of: T) -> Int { of.size() * 2 }",
+        ];
+        for (file, mark) in [
+            ("src/shapes.aic", "{ fn ^area(self: T)"),
+            ("src/shapes.aic", "{ fn ^area(self: Room)"),
+            ("src/main.aic", "}.^area()"),
+        ] {
+            assert_eq!(
+                project.changed_lines(file, mark, "size"),
+                expected,
+                "{mark}"
+            );
+        }
+        assert_eq!(
+            project.changed_lines("src/shapes.aic", "trait ^Area", "Surface"),
+            [
+                "shapes.aic: pub trait Surface[T] { fn area(self: T) -> Int; }",
+                "shapes.aic: impl Surface[Square] { fn area(self: Square) -> Int { self.side * self.side } }",
+                "shapes.aic: impl Surface[Room] { fn area(self: Room) -> Int { self.area } }",
+                "shapes.aic: pub fn twice[T: Surface](of: T) -> Int { of.area() * 2 }",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/main.aic", "twice(^of", "what"),
+            [
+                "main.aic: shapes.twice(what: room) + area",
+                "shapes.aic: pub fn twice[T: Area](what: T) -> Int { what.area() * 2 }",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/shapes.aic", "twice[^T", "S"),
+            ["shapes.aic: pub fn twice[S: Area](of: S) -> Int { of.area() * 2 }"]
+        );
+    }
+
+    #[test]
+    fn a_rename_covers_variants_constants_and_aliases() {
+        let project = Project::new(&[
+            (
+                "src/kinds.aic",
+                "module kinds;\n\
+                 pub enum Kind { Low, High(Int) }\n\
+                 enum Level { Low }\n\
+                 const LIMIT: Int = 4;\n\
+                 type Count = Int;\n\
+                 pub struct Meters(pub Int);\n\
+                 pub fn low() -> Kind { Kind::Low }\n\
+                 fn level() -> Level { Level::Low }\n\
+                 fn wide(n: Int8) -> Count { n as Count }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import kinds;\n\
+                 fn size(kind: Kind) -> Count { match kind { Low => LIMIT, High(n) => n } }\n\
+                 fn main() -> kinds.Count {\n\
+                 \x20   let far = kinds.Meters(kinds.LIMIT);\n\
+                 \x20   size(Kind::Low) + size(kinds.low()) + far.0 + size(High(1))\n\
+                 }\n",
+            ),
+        ]);
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "src/main.aic",
+                "{ ^Low =>",
+                &[
+                    "kinds.aic: pub enum Kind { Fresh, High(Int) }",
+                    "kinds.aic: pub fn low() -> Kind { Kind::Fresh }",
+                    "main.aic: fn size(kind: Kind) -> Count { match kind { Fresh => LIMIT, High(n) => n } }",
+                    "main.aic: size(Kind::Fresh) + size(kinds.low()) + far.0 + size(High(1))",
+                ],
+            ),
+            (
+                "src/kinds.aic",
+                "const ^LIMIT",
+                &[
+                    "kinds.aic: const Fresh: Int = 4;",
+                    "main.aic: fn size(kind: Kind) -> Count { match kind { Low => Fresh, High(n) => n } }",
+                    "main.aic: let far = kinds.Meters(kinds.Fresh);",
+                ],
+            ),
+            (
+                "src/kinds.aic",
+                "type ^Count",
+                &[
+                    "kinds.aic: type Fresh = Int;",
+                    "kinds.aic: fn wide(n: Int8) -> Fresh { n as Fresh }",
+                    "main.aic: fn size(kind: Kind) -> Fresh { match kind { Low => LIMIT, High(n) => n } }",
+                    "main.aic: fn main() -> kinds.Fresh {",
+                ],
+            ),
+            (
+                "src/main.aic",
+                "kinds.^Meters",
+                &[
+                    "kinds.aic: pub struct Fresh(pub Int);",
+                    "main.aic: let far = kinds.Fresh(kinds.LIMIT);",
+                ],
+            ),
+        ];
+        for (file, mark, expected) in cases {
+            assert_eq!(
+                project.changed_lines(file, mark, "Fresh"),
+                *expected,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_that_could_change_the_program_gives_the_reason() {
+        let project = Project::new(EQUAL_NAMES);
+        for (file, mark, new, expected) in [
+            ("src/main.aic", "import a.^util", "tools", "it is a module"),
+            (
+                "src/main.aic",
+                "fn ^main",
+                "start",
+                "the program starts with it",
+            ),
+            (
+                "src/a/util.aic",
+                "^self.n",
+                "this",
+                "it is the value of a method",
+            ),
+            ("src/a/util.aic", "struct ^Id", "fn", "`fn` is not a name"),
+            ("src/a/util.aic", "struct ^Id", "a b", "`a b` is not a name"),
+            (
+                "src/a/util.aic",
+                "struct ^Id",
+                "Int",
+                "`Int` is a type of the language",
+            ),
+            (
+                "src/a/util.aic",
+                "struct ^Id",
+                "make",
+                "`make` is declared already",
+            ),
+            ("src/main.aic", "let ^x", "y", "`y` is used at "),
+            (
+                "src/main.aic",
+                "let ^x",
+                "X",
+                "a variable needs a small letter",
+            ),
+        ] {
+            let reason = project.refusal(file, mark, new);
+            assert!(reason.contains(expected), "{mark}: {reason}");
+        }
+        let project = one_file(
+            "module app.main;\n\
+             import std.vec;\n\
+             fn main() -> Int { for x in vec.vec_of(3) { return x; }; [1].len() }\n",
+        );
+        for mark in ["vec.^vec_of", "[1].^len"] {
+            let reason = project.refusal("src/main.aic", mark, "only");
+            assert!(
+                reason.contains("std/vec.aic declares it"),
+                "{mark}: {reason}"
+            );
+        }
+        let project = one_file(
+            "module app.main;\n\
+             struct P { size: Int, other: Int }\n\
+             fn size() -> Int { 1 }\n\
+             fn read(p: P, vec_size: Int) -> Int { size() + p.size + missing.size + vec_size }\n\
+             fn main() -> Int { 0 }\n",
+        );
+        let reason = project.refusal("src/main.aic", "{ ^size: Int", "width");
+        assert!(
+            reason.contains("cannot tell what the name means at"),
+            "{reason}"
+        );
+        assert!(reason.ends_with("src/main.aic:4:65"), "{reason}");
+        let reason = project.refusal("src/main.aic", "{ ^size: Int", "other");
+        assert!(!reason.is_empty());
+        // The function has no part in the error.
+        assert!(project.rename("src/main.aic", "fn ^size", "width").is_ok());
+        let reason = project.refusal("src/main.aic", "fn ^size", "vec_size");
+        assert!(
+            reason.contains("`vec_size` means something else at"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn a_field_has_its_struct_where_the_program_only_writes_it() {
+        let counter = |module: &str| {
+            format!(
+                "module {module};\n\
+                 struct Counter {{ total: Int }}\n\
+                 fn counter() -> Counter {{ Counter {{ total: 1 }} }}\n\
+                 total fn next(of: Int) -> Int {{ let total = of; total }}\n\
+                 fn reset() -> () {{ let mut it = counter(); it.total = 0; }}\n"
+            )
+        };
+        let main = counter("app.main") + "import other;\nfn main() -> Int { 0 }\n";
+        let main = main.replacen(";\n", ";\nimport other;\n", 1);
+        let main = main.replace("}\nimport other;\n", "}\n");
+        let project = Project::new(&[
+            ("src/other.aic", &counter("other")),
+            ("src/main.aic", &main),
+        ]);
+        for (file, name) in [("src/other.aic", "other"), ("src/main.aic", "main")] {
+            let expected = [
+                "struct Counter { count: Int }",
+                "fn counter() -> Counter { Counter { count: 1 } }",
+                "fn reset() -> () { let mut it = counter(); it.count = 0; }",
+            ];
+            assert_eq!(
+                project.changed_lines(file, "{ ^total: Int", "count"),
+                expected.map(|line| format!("{name}.aic: {line}"))
+            );
+            assert_eq!(
+                project.changed_lines(file, "let ^total", "count"),
+                [format!(
+                    "{name}.aic: total fn next(of: Int) -> Int {{ let count = of; count }}"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_can_have_another_text_than_its_file() {
+        // The checker looks at the text to see who wrote a name with `aic_`, and
+        // the parser adds one for each loop.
+        let project = one_file("module app.main;\nfn main() -> Int { 0 }\n");
+        let (path, ..) = project.find("src/main.aic", "fn ^main");
+        let text =
+            "module app.main;\nimport std.vec;\nfn main() -> Int {\n    let numbers = [1, 2];\n\
+                    \x20   for x in numbers { return x; };\n    0\n}\n";
+        let texts = Sources::from([(canonical_machine_path_buf(&path), text.to_string())]);
+        let front = run_frontend_with_sources(&path, FrontendOptions::default(), &texts);
+        let diagnostics = front.expect("program").diagnostics;
+        let errors = diagnostics.iter().filter(|it| it.is_error());
+        let errors: Vec<_> = errors.map(|it| (it.code.as_str(), &it.message)).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn a_name_has_its_meaning_in_the_text_of_the_editor() {
+        let project = Project::new(EQUAL_NAMES);
+        let (path, ..) = project.find("src/main.aic", "fn ^main");
+        let text = "module app.main;\nimport b.util;\nfn main() -> Int { util.make(1).half() }\n";
+        let open = Sources::from([(canonical_machine_path_buf(&path), text.to_string())]);
+        let mut names = Names::new("half", open);
+        let meaning = names.meaning(&path, text.find("half").expect("half"));
+        let (declared, start, _) = project.find("src/b/util.aic", "fn ^half");
+        let place = Place {
+            file: canonical_machine_path_buf(&declared),
+            start,
+        };
+        assert_eq!(meaning, Some(Meaning::new(place, Kind::Method)));
+    }
+}

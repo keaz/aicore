@@ -31,6 +31,7 @@ pub mod ir_builder;
 pub mod last_use;
 pub mod lexer;
 pub mod lsp;
+mod lsp_names;
 pub mod machine_paths;
 pub mod mangle;
 pub mod match_usefulness;

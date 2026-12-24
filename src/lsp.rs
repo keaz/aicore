@@ -8,12 +8,17 @@ use serde_json::{json, Value};
 use crate::ast;
 use crate::driver::run_frontend;
 use crate::formatter::format_source;
+use crate::lsp_names::{Kind, Meaning, Names};
 use crate::machine_paths;
+use crate::package_loader::Sources;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 use crate::std_policy;
+
+/// `RequestFailed` of the protocol: the request is right, but has no result.
+const REQUEST_FAILED: i32 = -32803;
 
 struct LspServer {
     root_uri: Option<String>,
@@ -606,12 +611,21 @@ impl LspServer {
             }
             "textDocument/rename" => {
                 if let Some(id) = id {
-                    let result = self.rename_response(message)?;
-                    outbound.push(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": result
-                    }));
+                    outbound.push(match self.rename_response(message)? {
+                        Ok(result) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": result
+                        }),
+                        Err(reason) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": {
+                                "code": REQUEST_FAILED,
+                                "message": reason
+                            }
+                        }),
+                    });
                 }
             }
             "textDocument/codeAction" => {
@@ -662,18 +676,22 @@ impl LspServer {
                 }
             }));
         }
-        let Some(symbol) = word_at_position(&text, line, character) else {
+        let Some((start, symbol)) = word_with_start(&text, line, character) else {
             return Ok(Value::Null);
         };
         let Some(path) = uri_to_path(&uri) else {
             return Ok(Value::Null);
         };
 
-        let declarations = build_symbol_index(&path)?;
-        let Some(decls) = declarations.get(&symbol) else {
+        let found = match self.symbol_at(&path, &symbol, start) {
+            SymbolAt::Symbol(decl) => vec![*decl],
+            SymbolAt::Place(..) => Vec::new(),
+            SymbolAt::Unknown => symbols_named(&path, &symbol)?,
+        };
+        // A guess between equal names of several modules helps nobody.
+        let [first] = &found[..] else {
             return Ok(Value::Null);
         };
-        let first = pick_hover_decl_for_path(decls, &path);
         let mut markdown = format!("```aic\n{}\n```", first.signature);
         let has_parameters = first
             .signature
@@ -701,22 +719,76 @@ impl LspServer {
     fn definition_response(&self, message: &Value) -> anyhow::Result<Value> {
         let (uri, line, character) = request_position(message)?;
         let text = self.document_text(&uri)?;
-        let Some(symbol) = word_at_position(&text, line, character) else {
+        let Some((start, symbol)) = word_with_start(&text, line, character) else {
             return Ok(Value::Null);
         };
         let Some(path) = uri_to_path(&uri) else {
             return Ok(Value::Null);
         };
 
-        let declarations = build_symbol_index(&path)?;
-        let Some(decls) = declarations.get(&symbol) else {
-            return Ok(Value::Null);
+        let open = self.open_files();
+        let location = |file: &Path, span: Span| {
+            let text = open.get(&machine_paths::canonical_machine_path_buf(file));
+            let text = text.cloned().or_else(|| fs::read_to_string(file).ok());
+            let end = span.end.max(span.start + 1);
+            json!({
+                "uri": path_to_uri(file),
+                "range": offset_range_to_lsp_range(&text.unwrap_or_default(), span.start, end)
+            })
         };
-        let first = &decls[0];
-        Ok(json!({
-            "uri": path_to_uri(&first.file),
-            "range": span_to_lsp_range(&first.file, first.span)
-        }))
+        Ok(match self.symbol_at(&path, &symbol, start) {
+            SymbolAt::Symbol(decl) => location(&decl.file, decl.span),
+            SymbolAt::Place(file, span) => location(&file, span),
+            SymbolAt::Unknown => {
+                let decls = symbols_named(&path, &symbol)?;
+                match &decls[..] {
+                    [] => Value::Null,
+                    [only] => location(&only.file, only.span),
+                    all => all.iter().map(|it| location(&it.file, it.span)).collect(),
+                }
+            }
+        })
+    }
+
+    /// The text of the open files, by their canonical paths.
+    fn open_files(&self) -> Sources {
+        let files = self.documents.iter().filter_map(|(uri, text)| {
+            let path = uri_to_path(uri)?;
+            let path = machine_paths::canonical_machine_path_buf(&path);
+            Some((path, text.clone()))
+        });
+        files.collect()
+    }
+
+    /// What the word `symbol` at `start` in the file `path` stands for.
+    fn symbol_at(&self, path: &Path, symbol: &str, start: usize) -> SymbolAt {
+        let open = self.open_files();
+        let mut names = Names::new(symbol, open.clone());
+        let (place, kind) = match names.meaning(path, start) {
+            Some(Meaning::Declared { shown, kind, .. }) => (shown, kind),
+            Some(Meaning::FieldAndLocal { field, .. }) => (field, Kind::Field),
+            _ => return SymbolAt::Unknown,
+        };
+        let file = as_written(&symbol_index_root(path), &place.file);
+        let text = open.get(&place.file).cloned();
+        let text = text.or_else(|| fs::read_to_string(&place.file).ok());
+        let text = text.unwrap_or_default();
+        // A function of `std` can have a second name: `v.len()` calls `vec_len`.
+        let rest = text.bytes().skip(place.start);
+        let end = place.start + rest.take_while(|byte| is_word_byte(*byte)).count();
+        if matches!(kind, Kind::Item | Kind::Variant | Kind::Method) {
+            let mut decls = BTreeMap::new();
+            add_symbols_of_file(&mut decls, &file, &text);
+            let name = text.get(place.start..end).unwrap_or_default();
+            let decls = decls.remove(name).unwrap_or_default();
+            let around = decls.into_iter().filter(|decl| {
+                decl.kind != "impl" && (decl.span.start..decl.span.end).contains(&place.start)
+            });
+            if let Some(decl) = around.min_by_key(|decl| decl.span.end - decl.span.start) {
+                return SymbolAt::Symbol(Box::new(decl));
+            }
+        }
+        SymbolAt::Place(file, Span::new(place.start, end))
     }
 
     fn prepare_call_hierarchy_response(&self, message: &Value) -> anyhow::Result<Value> {
@@ -1219,7 +1291,8 @@ impl LspServer {
         Ok(json!(items))
     }
 
-    fn rename_response(&self, message: &Value) -> anyhow::Result<Value> {
+    /// The edits of a rename, or the reason why there are none.
+    fn rename_response(&self, message: &Value) -> anyhow::Result<Result<Value, String>> {
         let (uri, line, character) = request_position(message)?;
         let new_name = message
             .get("params")
@@ -1229,54 +1302,47 @@ impl LspServer {
             .trim()
             .to_string();
         if new_name.is_empty() {
-            return Ok(Value::Null);
+            return Ok(Ok(Value::Null));
         }
 
         let source = self.document_text(&uri)?;
-        let Some(old_name) = word_at_position(&source, line, character) else {
-            return Ok(Value::Null);
+        let Some((start, old_name)) = word_with_start(&source, line, character) else {
+            return Ok(Ok(Value::Null));
         };
         if old_name == new_name {
-            return Ok(json!({ "changes": {} }));
+            return Ok(Ok(json!({ "changes": {} })));
         }
 
         let Some(entry_path) = uri_to_path(&uri) else {
-            return Ok(Value::Null);
+            return Ok(Ok(Value::Null));
         };
-        let root = find_project_root(&entry_path);
+        let root = symbol_index_root(&entry_path);
         let mut files = Vec::new();
-        collect_aic_files(project_dir(&root), &mut files)?;
+        collect_aic_files(&root, &mut files)?;
         files.sort();
 
+        let open = self.open_files();
+        let mut names = Names::new(&old_name, open.clone());
+        let edits = match names.rename(&entry_path, start, &new_name, &files) {
+            Ok(edits) => edits,
+            Err(reason) => return Ok(Err(reason)),
+        };
         let mut changes = BTreeMap::<String, Vec<Value>>::new();
-        for file in files {
-            let file_source = fs::read_to_string(&file)?;
-            let mut edits = find_word_occurrences(&file_source, &old_name)
-                .into_iter()
-                .map(|(start, end)| {
-                    json!({
-                        "range": offset_range_to_lsp_range(&file_source, start, end),
-                        "newText": new_name.clone()
-                    })
+        for (file, edits) in edits {
+            let text = match open.get(&file) {
+                Some(text) => text.clone(),
+                None => fs::read_to_string(&file)?,
+            };
+            let edits = edits.iter().map(|edit| {
+                json!({
+                    "range": offset_range_to_lsp_range(&text, edit.start, edit.end),
+                    "newText": edit.text
                 })
-                .collect::<Vec<_>>();
-            if edits.is_empty() {
-                continue;
-            }
-            edits.sort_by(|a, b| {
-                a["range"]["start"]["line"]
-                    .as_u64()
-                    .cmp(&b["range"]["start"]["line"].as_u64())
-                    .then(
-                        a["range"]["start"]["character"]
-                            .as_u64()
-                            .cmp(&b["range"]["start"]["character"].as_u64()),
-                    )
             });
-            changes.insert(path_to_uri(&file), edits);
+            changes.insert(path_to_uri(&as_written(&root, &file)), edits.collect());
         }
 
-        Ok(json!({ "changes": changes }))
+        Ok(Ok(json!({ "changes": changes })))
     }
 
     fn code_action_response(&self, message: &Value) -> anyhow::Result<Value> {
@@ -2165,152 +2231,8 @@ fn build_symbol_index(entry_path: &Path) -> anyhow::Result<BTreeMap<String, Vec<
 
     let mut map: BTreeMap<String, Vec<SymbolDecl>> = BTreeMap::new();
     for file in files {
-        let source = match fs::read_to_string(&file) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let (program, diagnostics) = parser::parse(&source, &file.to_string_lossy());
-        if diagnostics.iter().any(|d| d.is_error()) {
-            continue;
-        }
-        let Some(program) = program else {
-            continue;
-        };
-        let module_name = program.module.as_ref().map(|module| module.path.join("."));
-
-        for item in program.items {
-            match item {
-                ast::Item::Function(func) => {
-                    let (doc_summary, doc_markdown) =
-                        symbol_docs_for_offset(&source, func.span.start);
-                    let decl = SymbolDecl {
-                        name: func.name.clone(),
-                        kind: "function".to_string(),
-                        signature: render_function_signature(&func),
-                        doc_summary,
-                        doc_markdown,
-                        module: module_name.clone(),
-                        file: file.clone(),
-                        span: func.span,
-                    };
-                    map.entry(decl.name.clone()).or_default().push(decl);
-                }
-                ast::Item::Struct(strukt) => {
-                    let (doc_summary, doc_markdown) =
-                        symbol_docs_for_offset(&source, strukt.span.start);
-                    let decl = SymbolDecl {
-                        name: strukt.name.clone(),
-                        kind: "struct".to_string(),
-                        signature: render_struct_signature(&strukt),
-                        doc_summary,
-                        doc_markdown,
-                        module: module_name.clone(),
-                        file: file.clone(),
-                        span: strukt.span,
-                    };
-                    map.entry(decl.name.clone()).or_default().push(decl);
-                }
-                ast::Item::Enum(enm) => {
-                    let (doc_summary, doc_markdown) =
-                        symbol_docs_for_offset(&source, enm.span.start);
-                    let decl = SymbolDecl {
-                        name: enm.name.clone(),
-                        kind: "enum".to_string(),
-                        signature: render_enum_signature(&enm),
-                        doc_summary,
-                        doc_markdown,
-                        module: module_name.clone(),
-                        file: file.clone(),
-                        span: enm.span,
-                    };
-                    map.entry(decl.name.clone()).or_default().push(decl);
-                    for variant in &enm.variants {
-                        let (doc_summary, doc_markdown) =
-                            symbol_docs_for_offset(&source, variant.span.start);
-                        let variant_decl = SymbolDecl {
-                            name: variant.name.clone(),
-                            kind: "enumVariant".to_string(),
-                            signature: render_enum_variant_signature(&enm.name, variant),
-                            doc_summary,
-                            doc_markdown,
-                            module: module_name.clone(),
-                            file: file.clone(),
-                            span: variant.span,
-                        };
-                        map.entry(variant_decl.name.clone())
-                            .or_default()
-                            .push(variant_decl);
-                    }
-                }
-                ast::Item::Trait(trait_def) => {
-                    let (doc_summary, doc_markdown) =
-                        symbol_docs_for_offset(&source, trait_def.span.start);
-                    let decl = SymbolDecl {
-                        name: trait_def.name.clone(),
-                        kind: "trait".to_string(),
-                        signature: render_trait_signature(&trait_def),
-                        doc_summary,
-                        doc_markdown,
-                        module: module_name.clone(),
-                        file: file.clone(),
-                        span: trait_def.span,
-                    };
-                    map.entry(decl.name.clone()).or_default().push(decl);
-                    for method in &trait_def.methods {
-                        let (doc_summary, doc_markdown) =
-                            symbol_docs_for_offset(&source, method.span.start);
-                        let method_decl = SymbolDecl {
-                            name: method.name.clone(),
-                            kind: "function".to_string(),
-                            signature: render_function_signature(method),
-                            doc_summary,
-                            doc_markdown,
-                            module: module_name.clone(),
-                            file: file.clone(),
-                            span: method.span,
-                        };
-                        map.entry(method_decl.name.clone())
-                            .or_default()
-                            .push(method_decl);
-                    }
-                }
-                ast::Item::Impl(impl_def) => {
-                    let (doc_summary, doc_markdown) =
-                        symbol_docs_for_offset(&source, impl_def.span.start);
-                    let decl = SymbolDecl {
-                        name: impl_def.trait_name.clone(),
-                        kind: "impl".to_string(),
-                        signature: render_impl_signature(&impl_def),
-                        doc_summary,
-                        doc_markdown,
-                        module: module_name.clone(),
-                        file: file.clone(),
-                        span: impl_def.span,
-                    };
-                    map.entry(decl.name.clone()).or_default().push(decl);
-                    for method in &impl_def.methods {
-                        let (doc_summary, doc_markdown) =
-                            symbol_docs_for_offset(&source, method.span.start);
-                        let method_decl = SymbolDecl {
-                            name: method.name.clone(),
-                            kind: "function".to_string(),
-                            signature: render_function_signature(method),
-                            doc_summary,
-                            doc_markdown,
-                            module: module_name.clone(),
-                            file: file.clone(),
-                            span: method.span,
-                        };
-                        map.entry(method_decl.name.clone())
-                            .or_default()
-                            .push(method_decl);
-                    }
-                }
-            };
-        }
-
-        for decl in extract_text_symbol_decls(&source, &file, module_name.clone()) {
-            map.entry(decl.name.clone()).or_default().push(decl);
+        if let Ok(source) = fs::read_to_string(&file) {
+            add_symbols_of_file(&mut map, &file, &source);
         }
     }
 
@@ -2319,6 +2241,181 @@ fn build_symbol_index(entry_path: &Path) -> anyhow::Result<BTreeMap<String, Vec<
     }
 
     Ok(map)
+}
+
+/// Adds the declarations of one file. A file with errors has none.
+fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path, source: &str) {
+    let (program, diagnostics) = parser::parse(source, &file.to_string_lossy());
+    if diagnostics.iter().any(|d| d.is_error()) {
+        return;
+    }
+    let Some(program) = program else {
+        return;
+    };
+    let module_name = program.module.as_ref().map(|module| module.path.join("."));
+
+    for item in program.items {
+        match item {
+            ast::Item::Function(func) => {
+                let (doc_summary, doc_markdown) = symbol_docs_for_offset(source, func.span.start);
+                let decl = SymbolDecl {
+                    name: func.name.clone(),
+                    kind: "function".to_string(),
+                    signature: render_function_signature(&func),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: func.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+            }
+            ast::Item::Struct(strukt) => {
+                let (doc_summary, doc_markdown) = symbol_docs_for_offset(source, strukt.span.start);
+                let decl = SymbolDecl {
+                    name: strukt.name.clone(),
+                    kind: "struct".to_string(),
+                    signature: render_struct_signature(&strukt),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: strukt.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+            }
+            ast::Item::Enum(enm) => {
+                let (doc_summary, doc_markdown) = symbol_docs_for_offset(source, enm.span.start);
+                let decl = SymbolDecl {
+                    name: enm.name.clone(),
+                    kind: "enum".to_string(),
+                    signature: render_enum_signature(&enm),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: enm.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+                for variant in &enm.variants {
+                    let (doc_summary, doc_markdown) =
+                        symbol_docs_for_offset(source, variant.span.start);
+                    let variant_decl = SymbolDecl {
+                        name: variant.name.clone(),
+                        kind: "enumVariant".to_string(),
+                        signature: render_enum_variant_signature(&enm.name, variant),
+                        doc_summary,
+                        doc_markdown,
+                        module: module_name.clone(),
+                        file: file.to_path_buf(),
+                        span: variant.span,
+                    };
+                    map.entry(variant_decl.name.clone())
+                        .or_default()
+                        .push(variant_decl);
+                }
+            }
+            ast::Item::Trait(trait_def) => {
+                let (doc_summary, doc_markdown) =
+                    symbol_docs_for_offset(source, trait_def.span.start);
+                let decl = SymbolDecl {
+                    name: trait_def.name.clone(),
+                    kind: "trait".to_string(),
+                    signature: render_trait_signature(&trait_def),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: trait_def.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+                for method in &trait_def.methods {
+                    let (doc_summary, doc_markdown) =
+                        symbol_docs_for_offset(source, method.span.start);
+                    let method_decl = SymbolDecl {
+                        name: method.name.clone(),
+                        kind: "function".to_string(),
+                        signature: render_function_signature(method),
+                        doc_summary,
+                        doc_markdown,
+                        module: module_name.clone(),
+                        file: file.to_path_buf(),
+                        span: method.span,
+                    };
+                    map.entry(method_decl.name.clone())
+                        .or_default()
+                        .push(method_decl);
+                }
+            }
+            ast::Item::Impl(impl_def) => {
+                let (doc_summary, doc_markdown) =
+                    symbol_docs_for_offset(source, impl_def.span.start);
+                let decl = SymbolDecl {
+                    name: impl_def.trait_name.clone(),
+                    kind: "impl".to_string(),
+                    signature: render_impl_signature(&impl_def),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: impl_def.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+                for method in &impl_def.methods {
+                    let (doc_summary, doc_markdown) =
+                        symbol_docs_for_offset(source, method.span.start);
+                    let method_decl = SymbolDecl {
+                        name: method.name.clone(),
+                        kind: "function".to_string(),
+                        signature: render_function_signature(method),
+                        doc_summary,
+                        doc_markdown,
+                        module: module_name.clone(),
+                        file: file.to_path_buf(),
+                        span: method.span,
+                    };
+                    map.entry(method_decl.name.clone())
+                        .or_default()
+                        .push(method_decl);
+                }
+            }
+        };
+    }
+
+    for decl in extract_text_symbol_decls(source, file, module_name.clone()) {
+        map.entry(decl.name.clone()).or_default().push(decl);
+    }
+}
+
+/// What the word at a position stands for.
+enum SymbolAt {
+    Symbol(Box<SymbolDecl>),
+    /// The name of a field, a parameter or a variable where it is declared.
+    Place(PathBuf, Span),
+    /// The program does not say it.
+    Unknown,
+}
+
+/// The declarations of the project with this name: the ones of the file itself
+/// when it has some.
+fn symbols_named(path: &Path, symbol: &str) -> anyhow::Result<Vec<SymbolDecl>> {
+    let decls = build_symbol_index(path)?.remove(symbol).unwrap_or_default();
+    let canonical = machine_paths::canonical_machine_path_buf(path);
+    let is_own =
+        |decl: &SymbolDecl| machine_paths::canonical_machine_path_buf(&decl.file) == canonical;
+    let own: Vec<SymbolDecl> = decls.iter().filter(|it| is_own(it)).cloned().collect();
+    Ok(match own.is_empty() {
+        true => decls,
+        false => own,
+    })
+}
+
+/// The path of a file in the form that the client uses for the folder `root`.
+fn as_written(root: &Path, file: &Path) -> PathBuf {
+    match file.strip_prefix(machine_paths::canonical_machine_path_buf(root)) {
+        Ok(rest) => root.join(rest),
+        Err(_) => file.to_path_buf(),
+    }
 }
 
 fn build_call_hierarchy_context(entry_path: &Path) -> anyhow::Result<CallHierarchyContext> {
@@ -4721,21 +4818,6 @@ fn is_doc_section_heading(line: &str) -> bool {
     )
 }
 
-fn pick_hover_decl_for_path<'a>(decls: &'a [SymbolDecl], active_path: &Path) -> &'a SymbolDecl {
-    if decls.len() <= 1 {
-        return &decls[0];
-    }
-    let canonical_active =
-        fs::canonicalize(active_path).unwrap_or_else(|_| active_path.to_path_buf());
-    for decl in decls {
-        let canonical_decl = fs::canonicalize(&decl.file).unwrap_or_else(|_| decl.file.clone());
-        if canonical_decl == canonical_active {
-            return decl;
-        }
-    }
-    &decls[0]
-}
-
 /// What a function does with each parameter that is not plain. Empty when the
 /// program around it has errors.
 fn parameter_modes_markdown(active_path: &Path, decl: &SymbolDecl) -> String {
@@ -5198,6 +5280,11 @@ fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 }
 
 fn word_at_position(source: &str, line: usize, character: usize) -> Option<String> {
+    word_with_start(source, line, character).map(|(_, word)| word)
+}
+
+/// The word at a position with the place of its first letter.
+fn word_with_start(source: &str, line: usize, character: usize) -> Option<(usize, String)> {
     let offset = line_char_to_offset(source, line, character)?;
     if offset > source.len() {
         return None;
@@ -5218,7 +5305,7 @@ fn word_at_position(source: &str, line: usize, character: usize) -> Option<Strin
         return None;
     }
 
-    Some(source[start..end].to_string())
+    Some((start, source[start..end].to_string()))
 }
 
 fn is_word_byte(b: u8) -> bool {

@@ -164,7 +164,7 @@ Covered methods:
 
 - completion (`textDocument/completion`)
 - goto-definition (`textDocument/definition`)
-- rename (`textDocument/rename`)
+- rename (`textDocument/rename`): the edits, or the error `-32803` with the reason when a use of the name is not clear
 - code action (`textDocument/codeAction`)
 - semantic tokens (`textDocument/semanticTokens/full`)
 

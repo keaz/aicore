@@ -655,6 +655,11 @@ Diagnostics:
   - `textDocument/hover`, `textDocument/definition`, `textDocument/formatting`
   - `textDocument/completion`, `textDocument/rename`
   - `textDocument/codeAction`, `textDocument/semanticTokens/full`
+- What a name means (`src/lsp_names.rs`):
+  - `Names::meaning` finds the declaration behind one word for hover and definition, and `Names::rename` finds all uses of a declaration. Both walk the syntax tree of the compiled program with its scopes. `src/type_names.rs` gives types, traits, functions and constants by the rule of the compiler, the checker gives the method behind a call and the struct of a field.
+  - A name without a clear meaning is `Meaning::Unclear`. A rename has edits only when no such name can stand for the renamed declaration. Keep it like that when you add syntax: visit the new names in `Walk`, or they stop every rename that they could belong to.
+  - A project has programs for several entry files (tests, examples). `rename` compiles as many of them as it needs to cover the files that contain the word.
+  - The text of open files comes from the editor (`run_frontend_with_sources`).
 - Doc comment pipeline (`[DOC-T2]`):
   - symbol indexing extracts contiguous `///` blocks above declarations
   - hover renders fenced `aic` signatures and markdown docs

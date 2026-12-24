@@ -43,6 +43,30 @@ pub fn load_entry_with_options(
     input: &Path,
     options: LoadOptions,
 ) -> anyhow::Result<PackageLoadResult> {
+    load_entry_with_sources(input, options, &ON_DISK)
+}
+
+/// The text of files that differs from the one on disk, by the canonical path of
+/// each file. An editor has it for the files that are not saved.
+pub type Sources = BTreeMap<PathBuf, String>;
+
+/// Every file as it is on disk.
+pub static ON_DISK: Sources = Sources::new();
+
+/// The text of `file` for the compiler.
+pub fn source_text(open: &Sources, file: &str) -> Option<String> {
+    match open.get(Path::new(file)) {
+        Some(source) => Some(source.clone()),
+        None => fs::read_to_string(file).ok(),
+    }
+}
+
+/// Like [`load_entry_with_options`], with the text of `sources` for its files.
+pub fn load_entry_with_sources(
+    input: &Path,
+    options: LoadOptions,
+    sources: &Sources,
+) -> anyhow::Result<PackageLoadResult> {
     let entry = resolve_entry_path(input)?;
     let project_root = find_project_root(&entry);
     let dependency_context = resolve_dependency_context(
@@ -56,6 +80,7 @@ pub fn load_entry_with_options(
         entry,
         dependency_context.roots,
         dependency_context.source_roots,
+        sources,
     );
     loader.diagnostics.extend(dependency_context.diagnostics);
     loader.index_dependency_roots();
@@ -69,7 +94,8 @@ struct ParsedModule {
     diagnostics: Vec<Diagnostic>,
 }
 
-struct Loader {
+struct Loader<'a> {
+    sources: &'a Sources,
     project_root: PathBuf,
     entry_path: PathBuf,
     module_roots: Vec<PathBuf>,
@@ -97,12 +123,13 @@ struct Loader {
     root_package: String,
 }
 
-impl Loader {
+impl<'a> Loader<'a> {
     fn new(
         project_root: PathBuf,
         entry_path: PathBuf,
         module_roots: Vec<PathBuf>,
         project_excluded_roots: Vec<PathBuf>,
+        sources: &'a Sources,
     ) -> Self {
         let mut project_excluded_roots = project_excluded_roots
             .into_iter()
@@ -118,6 +145,7 @@ impl Loader {
             package_names(&project_root, &module_roots, &project_excluded_roots);
 
         Self {
+            sources,
             project_root,
             entry_path: canonical_or_self(entry_path),
             module_roots,
@@ -593,7 +621,10 @@ impl Loader {
         if self.parse_cache.contains_key(&canonical) {
             return Ok(());
         }
-        let source = fs::read_to_string(&canonical)?;
+        let source = match self.sources.get(&canonical) {
+            Some(source) => source.clone(),
+            None => fs::read_to_string(&canonical)?,
+        };
         let parse_label = machine_paths::normalize_separators_path(&canonical);
         let (program, diagnostics) = parser::parse(&source, &parse_label);
         self.parse_cache.insert(

@@ -82,6 +82,11 @@ Attribute-specific support:
 - Snippet completions for framework route/extractor/validation attributes and attribute-test markers.
 - Selection and folding ranges include attribute spans where they are present in source.
 
+Rename:
+
+- Hover, go-to-definition and rename use the compiled program, so equal names of several modules stay apart.
+- A rename changes all uses of one declaration or nothing. When it cannot be sure, the answer is the error `-32803` with the reason. Do not fall back to a text replacement then: correct the named place first. See `docs/ide-integration.md`, "Rename".
+
 ## Inlay hint settings
 
 Supports configuration updates via `workspace/didChangeConfiguration`:

@@ -12,7 +12,9 @@ use crate::codegen::{
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::contracts::{lower_runtime_asserts, verify_static_with_context};
-use crate::diagnostics::{attach_line_columns, Diagnostic, Severity, SuggestedFix};
+use crate::diagnostics::{
+    attach_line_columns, attach_positions, Diagnostic, Severity, SuggestedFix,
+};
 use crate::effects::{
     normalize_capability_declarations_with_context, normalize_effect_declarations_with_context,
 };
@@ -21,7 +23,7 @@ use crate::ir_builder;
 use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
-use crate::package_loader::LoadOptions;
+use crate::package_loader::{LoadOptions, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
@@ -183,20 +185,36 @@ pub fn run_frontend_with_options(
     path: &Path,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_passes(path, options)?;
-    attach_line_columns(&mut front.diagnostics);
+    run_frontend_with_sources(path, options, &ON_DISK)
+}
+
+/// Like [`run_frontend_with_options`], with the text of `sources` for the files
+/// that have one there.
+pub fn run_frontend_with_sources(
+    path: &Path,
+    options: FrontendOptions,
+    sources: &Sources,
+) -> anyhow::Result<FrontendOutput> {
+    let mut front = run_frontend_passes(path, options, sources)?;
+    let spans = front.diagnostics.iter_mut().flat_map(|it| &mut it.spans);
+    attach_positions(spans, sources);
     Ok(front)
 }
 
-fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<FrontendOutput> {
+fn run_frontend_passes(
+    path: &Path,
+    options: FrontendOptions,
+    sources: &Sources,
+) -> anyhow::Result<FrontendOutput> {
     let file = machine_paths::canonical_machine_path(path);
     let mut timings = FrontendTimings::default();
     let load_started = Instant::now();
-    let mut load = package_loader::load_entry_with_options(
+    let mut load = package_loader::load_entry_with_sources(
         path,
         LoadOptions {
             offline: options.offline,
         },
+        sources,
     )?;
     timings.load_ms = elapsed_ms(load_started);
     let mut diagnostics = Vec::new();
@@ -331,6 +349,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
         &file,
         Some(&item_modules),
         Some(&load.module_files),
+        sources,
     );
     timings.typecheck_ms = elapsed_ms(typecheck_started);
     apply_typecheck_output(&mut ir, &typecheck);

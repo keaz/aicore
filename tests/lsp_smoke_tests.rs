@@ -560,3 +560,110 @@ fn lsp_hover_shows_which_parameters_a_function_takes() {
     drop(stdin);
     assert!(child.wait().expect("lsp exit").success());
 }
+
+/// Two modules declare a type, a function and a method with the same names. Each
+/// answer has to name the right one of them.
+#[test]
+fn lsp_keeps_equal_names_of_two_modules_apart() {
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("src");
+    let util = |module: &str| {
+        format!(
+            "module {module}.util;\npub struct Id {{ pub n: Int }}\n\
+             impl Id {{ pub fn half(self) -> Int {{ self.n / 2 }} }}\n\
+             pub fn make(n: Int) -> Id {{ Id {{ n: n }} }}\n"
+        )
+    };
+    let main = "module app.main;\nimport a.util;\nimport b.util;\nfn main() -> Int {\n    \
+                let x: a.util.Id = a.util.make(4);\n    let y: b.util.Id = b.util.make(6);\n    \
+                x.half() + y.half()\n}\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    fs::create_dir_all(source.join("a")).expect("folder");
+    fs::create_dir_all(source.join("b")).expect("folder");
+    fs::write(dir.path().join("aic.toml"), manifest).expect("manifest");
+    fs::write(source.join("a/util.aic"), util("a")).expect("a");
+    fs::write(source.join("b/util.aic"), util("b")).expect("b");
+    // The editor has the newer text of the main file.
+    fs::write(source.join("main.aic"), "module app.main;\n").expect("main");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let root = file_uri(dir.path());
+    let params = json!({"rootUri": root, "capabilities": {}});
+    let start = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params});
+    send_message(&mut stdin, &start);
+    assert_eq!(read_message(&mut stdout)["id"], 0);
+    let uri = file_uri(&source.join("main.aic"));
+    let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": main});
+    let params = json!({"textDocument": document});
+    let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params});
+    send_message(&mut stdin, &open);
+    let mut id = 0;
+    let mut ask = |method: &str, params: Value| {
+        id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        // The diagnostics of the file can come first.
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer;
+            }
+        }
+    };
+
+    let at = |line: usize, text: &str, part: &str| {
+        let row = main.lines().nth(line).expect("line");
+        let start = row.find(text).expect("text") + text.find(part).expect("part");
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": start}})
+    };
+    let file_of = |uri: &Value| {
+        let uri = uri.as_str().unwrap_or_default();
+        uri.rsplit("/src/").next().unwrap_or_default().to_string()
+    };
+    for (line, text, part) in [
+        (5, "b.util.Id", "Id"),
+        (5, "b.util.make", "make"),
+        (6, "y.half", "half"),
+    ] {
+        let definition = ask("textDocument/definition", at(line, text, part));
+        let found = file_of(&definition["result"]["uri"]);
+        assert_eq!(found, "b/util.aic", "{text}: {definition:#}");
+        let hover = ask("textDocument/hover", at(line, text, part));
+        let hover = hover["result"]["contents"]["value"]
+            .as_str()
+            .map(str::to_string);
+        assert!(hover.is_some_and(|it| it.contains(part)), "{text}");
+
+        let mut params = at(line, text, part);
+        params["newName"] = json!("other");
+        let rename = ask("textDocument/rename", params);
+        let changes = rename["result"]["changes"].as_object().expect("changes");
+        let mut files: Vec<String> = changes.keys().map(|uri| file_of(&json!(uri))).collect();
+        files.sort();
+        assert_eq!(files, ["b/util.aic", "main.aic"], "{text}: {rename:#}");
+        let edits = changes[&uri].as_array().expect("edits");
+        assert_eq!(edits.len(), 1, "{text}: {edits:#?}");
+        assert_eq!(edits[0]["range"]["start"], at(line, text, part)["position"]);
+    }
+
+    let mut params = at(5, "b.util.make", "make");
+    params["newName"] = json!("Id");
+    let refused = ask("textDocument/rename", params);
+    assert_eq!(refused["error"]["code"], -32803, "{refused:#}");
+    let reason = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(reason.contains("`Id` is declared already"), "{reason}");
+
+    ask("shutdown", Value::Null);
+    drop(stdin);
+    let status = child.wait().expect("wait lsp");
+    assert!(status.success(), "status={status:?}");
+}
