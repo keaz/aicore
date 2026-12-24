@@ -281,14 +281,16 @@ impl Checker<'_> {
                 (self.core_params.entry(function).or_default()).extend(params);
             }
         }
-        if !contract_mode {
-            for method in &needs.methods {
-                let module = self.core_method_module(method);
-                let key = self.resolved_function_key(method, module.as_deref());
-                self.record_call_edge(&key, span);
-                if self.total_active() {
-                    self.check_total_core_method(method, span);
-                }
+        for method in &needs.methods {
+            let module = self.core_method_module(method);
+            let key = self.resolved_function_key(method, module.as_deref());
+            if contract_mode {
+                self.record_indirect_use(key, IndirectUseKind::Implicit);
+                continue;
+            }
+            self.record_call_edge(&key, span);
+            if self.total_active() {
+                self.check_total_core_method(method, span);
             }
         }
         None
@@ -552,6 +554,15 @@ impl Checker<'_> {
     ) {
         let mut needs = CoreNeeds::default();
         let gap = self.core_gap(core, bound, &mut needs, &mut BTreeSet::new());
+        for method in &needs.methods {
+            let module = self.core_method_module(method);
+            self.indirect_uses
+                .extend(site.caller.clone().map(|caller| IndirectUse {
+                    caller,
+                    callee: self.resolved_function_key(method, module.as_deref()),
+                    kind: IndirectUseKind::Implicit,
+                }));
+        }
         let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
         let sig = self.fn_sig_for_key(&site.callee);
         let bounds = sig.and_then(|sig| sig.generic_bounds.get(param));

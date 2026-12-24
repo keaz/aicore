@@ -325,8 +325,20 @@ Output keys:
 - `transitive_callers`
 - `affected_tests`
 - `affected_contracts`
-- `blast_radius` (`small|medium|large`)
+- `callers_complete`: `false` when some callers cannot be found
+- `unknown_callers`: one sentence for each reason why callers can be missing
+- `blast_radius` (`small|medium|large|unknown`)
 
+`<function>` is a function (`area`), a method (`Sq::area`) or one of these after its module
+(`app.math.area`, `app.shapes.Sq::area`). A name that several modules declare is an error that lists
+the full names.
+
+The report covers the input, its imports and all other `.aic` files of the package, so also test
+files. Names carry their module; a function in a file without a `module` line is `path::name`, as in
+`aic test`. Calls in closures, contracts and struct invariants count, and so do implicit calls such as
+`==` for a type with `Eq`. A call through a trait counts for every implementation.
+
+`blast_radius` is `unknown` instead of `small` or `medium` when `callers_complete` is `false`.
 `affected_tests` can be empty; when callers are present, this indicates an untested impact zone.
 
 ## `aic suggest-effects` JSON output

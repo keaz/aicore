@@ -1,0 +1,4 @@
+[package]
+name = "agent_commands"
+version = "0.1.0"
+main = "src/main.aic"

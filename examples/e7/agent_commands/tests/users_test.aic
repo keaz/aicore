@@ -1,0 +1,13 @@
+import agent_commands.users;
+import std.testing;
+
+#[test]
+fn eighteen_is_adult() -> () effects { panic } {
+    assert_eq(adult(older(User {age: 17}, 1)), true);
+}
+
+#[test]
+#[should_panic]
+fn time_goes_forward() -> () effects { panic } {
+    assert_eq(older(User {age: 17}, 0 - 1).age, 16);
+}

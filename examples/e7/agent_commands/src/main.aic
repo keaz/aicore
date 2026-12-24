@@ -1,0 +1,23 @@
+module agent_commands.main;
+
+import agent_commands.users;
+// A small package for the commands that agents run on a project. Its files have
+// `module` lines, and `make cli-smoke` checks what `aic impact` reports here.
+//
+// Prints:
+//   42
+
+import std.io;
+
+fn points(user: User) -> Int {
+    if adult(user) {
+        42
+    } else {
+        0
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(points(older(User {age: 17}, 1)));
+    0
+}

@@ -1,0 +1,18 @@
+module agent_commands.users;
+
+pub struct User {
+    pub age: Int,
+}
+
+pub fn adult(user: User) -> Bool {
+    user.age >= 18
+}
+
+pub fn older(user: User, years: Int) -> User requires years >= 0 {
+    User {age: user.age + years}
+}
+
+// No test and no other function calls it.
+pub fn child(user: User) -> Bool {
+    !adult(user)
+}

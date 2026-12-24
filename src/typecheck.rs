@@ -87,6 +87,8 @@ pub struct TypecheckOutput {
     pub function_effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     pub generic_instantiations: Vec<ir::GenericInstantiation>,
     pub call_graph: BTreeMap<String, Vec<String>>,
+    /// Uses of functions that `call_graph` leaves out, see [`IndirectUse`].
+    pub indirect_uses: BTreeSet<IndirectUse>,
     pub holes: Vec<TypedHole>,
     pub let_binding_types: BTreeMap<ir::SymbolId, String>,
     /// Unannotated `let` bindings whose type only a later use fixed
@@ -142,6 +144,29 @@ pub struct TypecheckOutput {
     pub plain_expr_types: Vec<(ir::NodeId, &'static str)>,
     /// Type aliases by name: their type parameters and their target.
     pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
+}
+
+/// A use of a function that is not a plain call in the body of a function.
+/// The names are written like the keys of `TypecheckOutput::call_graph`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IndirectUse {
+    /// The function with the use, or `Type::invariant`: the invariant of a
+    /// struct is used by the functions that build or change such a struct.
+    pub caller: String,
+    pub callee: String,
+    pub kind: IndirectUseKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IndirectUseKind {
+    /// The caller runs it without calling it in its body: a contract calls it,
+    /// a struct with an invariant is written, or a generic function compares
+    /// or shows values with it.
+    Implicit,
+    /// The name is used as a value, so that other code can call it.
+    Value,
+    /// A call through a bound or a `dyn` value. The callee is `Trait::method`.
+    TraitMethod,
 }
 
 /// The checked types of a closure.
@@ -475,8 +500,11 @@ struct Checker<'a> {
     effect_usage: BTreeMap<String, BTreeSet<String>>,
     effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     call_graph: BTreeMap<String, Vec<CallEdge>>,
+    indirect_uses: BTreeSet<IndirectUse>,
     function_spans: BTreeMap<String, FunctionSpanInfo>,
     current_function: Option<String>,
+    /// The struct invariant that is checked now, as `Type::invariant`.
+    current_invariant: Option<String>,
     /// Spans of non-exhaustive `match` diagnostics in the current function
     /// whose fix inserts `unreachable(..)` arms.
     pending_match_arm_fixes: Vec<crate::span::Span>,
@@ -1297,12 +1325,14 @@ impl<'a> Checker<'a> {
             effect_usage: BTreeMap::new(),
             effect_reasons: BTreeMap::new(),
             call_graph: BTreeMap::new(),
+            indirect_uses: BTreeSet::new(),
             let_binding_types: BTreeMap::new(),
             expr_types: BTreeMap::new(),
             plain_expr_types: Vec::new(),
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             current_function: None,
+            current_invariant: None,
             pending_match_arm_fixes: Vec::new(),
             match_arm_panic_sites: Vec::new(),
             current_module: None,
@@ -2779,6 +2809,7 @@ impl<'a> Checker<'a> {
             function_effect_reasons: self.effect_reasons,
             generic_instantiations,
             call_graph,
+            indirect_uses: self.indirect_uses,
             holes: self.typed_holes,
             let_binding_types: self.let_binding_types,
             let_types_from_later_use: self.let_types_from_later_use,
@@ -4848,6 +4879,36 @@ impl<'a> Checker<'a> {
             });
     }
 
+    /// Records a use that `call_graph` leaves out, see [`IndirectUse`].
+    fn record_indirect_use(&mut self, callee: String, kind: IndirectUseKind) {
+        let caller = self.current_function.as_ref();
+        if let Some(caller) = caller.or(self.current_invariant.as_ref()).cloned() {
+            self.indirect_uses.insert(IndirectUse {
+                caller,
+                callee,
+                kind,
+            });
+        }
+    }
+
+    /// Records that the current function writes a value of the type `name`, so
+    /// that the invariant of the struct is checked.
+    fn record_struct_write(&mut self, name: &str) {
+        let base = Self::unqualified_name(base_type_name(name));
+        if self.invariant_structs.contains(base) {
+            let module = self.find_struct(name).map(|info| info.module.clone());
+            let key = self.invariant_key(module.as_deref(), base);
+            self.record_indirect_use(key, IndirectUseKind::Implicit);
+        }
+    }
+
+    fn invariant_key(&self, module: Option<&str>, strukt: &str) -> String {
+        let module = module
+            .or(self.current_module.as_deref())
+            .unwrap_or("<root>");
+        Self::qualified_function_key(module, &format!("{strukt}::invariant"))
+    }
+
     fn user_function_entries(&self) -> Vec<(String, String)> {
         self.program
             .items
@@ -5884,7 +5945,9 @@ impl<'a> Checker<'a> {
                 );
             }
             let mut ctx = ExprContext::default();
+            self.current_invariant = Some(self.invariant_key(None, &strukt.name));
             let ty = self.check_expr(inv, &mut locals, &BTreeSet::new(), &mut ctx, true);
+            self.current_invariant = None;
             if self.normalize_type(&ty) != "Bool" {
                 self.diagnostics.push(Diagnostic::error(
                     "E1203",
@@ -7203,6 +7266,9 @@ impl<'a> Checker<'a> {
             }
         }
         let ty = self.dereferenced_type(expr, ty);
+        if let ir::ExprKind::StructInit { name, .. } = &expr.kind {
+            self.record_struct_write(name);
+        }
         if !contract_mode && self.total_active() {
             match &expr.kind {
                 ir::ExprKind::Call { callee, .. } => self.classify_total_call(expr, callee, &ty),
@@ -7423,6 +7489,8 @@ impl<'a> Checker<'a> {
                         return "<?>".to_string();
                     }
 
+                    let key = self.resolved_function_key(name, value_module.as_deref());
+                    self.record_indirect_use(key, IndirectUseKind::Value);
                     let mut ret = sig.ret.clone();
                     if sig.is_async {
                         ret = format!("Async[{ret}]");
@@ -8672,9 +8740,11 @@ impl<'a> Checker<'a> {
                         }
                     }
 
-                    if !contract_mode {
-                        let callee_key =
-                            self.resolved_function_key(&resolved_name, resolved_module.as_deref());
+                    let callee_key =
+                        self.resolved_function_key(&resolved_name, resolved_module.as_deref());
+                    if contract_mode {
+                        self.record_indirect_use(callee_key, IndirectUseKind::Implicit);
+                    } else {
                         self.record_call_edge(&callee_key, expr.span);
                     }
 
@@ -10545,6 +10615,7 @@ impl<'a> Checker<'a> {
                     if field_ty == "<?>" {
                         return None;
                     }
+                    self.record_struct_write(&normalized);
                     let deref = rendered.starts_with('*');
                     rendered = crate::ast::render_field_access(&rendered, deref, name);
                     current = field_ty;
@@ -11135,6 +11206,7 @@ impl<'a> Checker<'a> {
                 .collect::<Vec<_>>();
 
             let rendered = format!("{trait_name}::{}", field);
+            self.record_indirect_use(rendered.clone(), IndirectUseKind::TraitMethod);
             if params.is_empty() {
                 self.diagnostics.push(Diagnostic::error(
                     "E1213",
@@ -11667,6 +11739,10 @@ impl<'a> Checker<'a> {
             self.refuse_direct_drop(&receiver, true, call_expr.span);
             return "<?>".to_string();
         }
+        self.record_indirect_use(
+            format!("{resolved_trait_name}::{method_name}"),
+            IndirectUseKind::TraitMethod,
+        );
 
         let method_params = method_sig
             .param_types

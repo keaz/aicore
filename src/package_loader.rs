@@ -624,7 +624,7 @@ pub(crate) fn resolve_entry_path(input: &Path) -> anyhow::Result<PathBuf> {
 /// Hidden directories (`.git`, `.aic-cache`, ...), `target` and `node_modules`
 /// are skipped. Unreadable directories are skipped instead of failing the load,
 /// and symlinked directories are visited at most once so link cycles terminate.
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) {
     let mut visited_dirs = BTreeSet::new();
     collect_aic_files_inner(root, out, &mut visited_dirs);
 }

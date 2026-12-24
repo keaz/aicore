@@ -6,7 +6,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::driver::{has_errors, run_frontend};
+use crate::driver::{
+    has_errors, run_frontend, run_frontend_with_options, FrontendOptions, FrontendOutput,
+};
 use crate::project_root::find_manifest_root;
 use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
 use crate::work_dir::WorkDir;
@@ -330,17 +332,40 @@ fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<St
     }
 
     let patched = add_io_effect_to_test_fns(&stripped, &test_names)?;
-    let with_import = ensure_std_io_import(&patched);
-    let (body, helpers) = if imports_std_testing(&with_import) {
-        (with_import, "")
-    } else {
-        (rewrite_assert_calls(&with_import), ASSERT_HELPERS)
-    };
 
     Ok(format!(
-        "{}\n{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
-        body, helpers, test_name
+        "{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
+        with_assertions(&patched),
+        test_name
     ))
+}
+
+/// Adds the assertions that the test runner gives a test file.
+fn with_assertions(source: &str) -> String {
+    let with_import = ensure_std_io_import(source);
+    if imports_std_testing(&with_import) {
+        with_import + "\n"
+    } else {
+        rewrite_assert_calls(&with_import) + "\n" + ASSERT_HELPERS
+    }
+}
+
+/// Whether `aic test` runs functions of a file with this text.
+pub(crate) fn has_test_functions(source: &str) -> bool {
+    source.contains("#[test]") || source.contains("#[property")
+}
+
+/// Checks a test file with the assertions of the test runner in place, so that
+/// calls in their arguments are known. The attributes of the tests stay.
+pub(crate) fn check_test_file(
+    file: &Path,
+    source: &str,
+    options: FrontendOptions,
+) -> anyhow::Result<FrontendOutput> {
+    let work = create_harness_temp_dir(file, "aicore-test-check")?;
+    let test_file = work.path().join("test_case.aic");
+    fs::write(&test_file, with_assertions(source))?;
+    run_frontend_with_options(&test_file, options)
 }
 
 /// Whether a test file imports `std.testing`. Its `assert`, `assert_eq` and

@@ -1571,7 +1571,8 @@ fn run_cli() -> anyhow::Result<i32> {
                 print!("{}", diagnostics_pretty(&front.diagnostics));
                 EXIT_DIAGNOSTIC_ERROR
             } else {
-                match aicore::impact::analyze(&front, &function) {
+                let options = FrontendOptions { offline };
+                match aicore::impact::analyze(&input, options, &front, &function) {
                     Ok(report) => {
                         println!("{}", serde_json::to_string_pretty(&report)?);
                         EXIT_OK

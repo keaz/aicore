@@ -61,7 +61,7 @@ These are the command outputs automation should parse directly:
 | `aic patch --json` | Structured patch JSON (`ok`, `applied_edits`, `previews`, `conflicts`) |
 | `aic ast --json` | AST+IR response including type/effect/import metadata |
 | `aic ir --emit json` | Canonical IR JSON |
-| `aic impact` | Impact report JSON (`direct_callers`, `transitive_callers`, `affected_tests`, ...) |
+| `aic impact` | Impact report JSON (`direct_callers`, `transitive_callers`, `affected_tests`, ...); check `callers_complete` before you call a change safe |
 | `aic suggest-effects` | Effect/capability suggestion JSON |
 | `aic suggest-contracts --json` | Contract suggestion JSON |
 | `aic metrics` / `aic coverage` / `aic bench` | Structured report JSON with optional threshold gating |
