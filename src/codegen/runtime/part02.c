@@ -3228,31 +3228,9 @@ int64_t aic_rt_buffer_read_i64_be(int64_t handle, int64_t* out_value) {
     return 0;
 }
 
+/* A `UInt64` has the bits of the `int64_t`, so every value fits. */
 int64_t aic_rt_buffer_read_u64_be(int64_t handle, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    AIC_RT_USE_BUFFER(slot, handle);
-    const unsigned char* bytes = NULL;
-    int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
-    if (err != 0) {
-        return err;
-    }
-    uint64_t raw = ((uint64_t)bytes[0] << 56) |
-        ((uint64_t)bytes[1] << 48) |
-        ((uint64_t)bytes[2] << 40) |
-        ((uint64_t)bytes[3] << 32) |
-        ((uint64_t)bytes[4] << 24) |
-        ((uint64_t)bytes[5] << 16) |
-        ((uint64_t)bytes[6] << 8) |
-        (uint64_t)bytes[7];
-    if (raw > (uint64_t)INT64_MAX) {
-        return 4;
-    }
-    if (out_value != NULL) {
-        *out_value = (int64_t)raw;
-    }
-    return 0;
+    return aic_rt_buffer_read_i64_be(handle, out_value);
 }
 
 int64_t aic_rt_buffer_read_i16_le(int64_t handle, int64_t* out_value) {
@@ -3354,30 +3332,7 @@ int64_t aic_rt_buffer_read_i64_le(int64_t handle, int64_t* out_value) {
 }
 
 int64_t aic_rt_buffer_read_u64_le(int64_t handle, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    AIC_RT_USE_BUFFER(slot, handle);
-    const unsigned char* bytes = NULL;
-    int64_t err = aic_rt_buffer_read_span(slot, 8, &bytes);
-    if (err != 0) {
-        return err;
-    }
-    uint64_t raw = ((uint64_t)bytes[7] << 56) |
-        ((uint64_t)bytes[6] << 48) |
-        ((uint64_t)bytes[5] << 40) |
-        ((uint64_t)bytes[4] << 32) |
-        ((uint64_t)bytes[3] << 24) |
-        ((uint64_t)bytes[2] << 16) |
-        ((uint64_t)bytes[1] << 8) |
-        (uint64_t)bytes[0];
-    if (raw > (uint64_t)INT64_MAX) {
-        return 4;
-    }
-    if (out_value != NULL) {
-        *out_value = (int64_t)raw;
-    }
-    return 0;
+    return aic_rt_buffer_read_i64_le(handle, out_value);
 }
 
 int64_t aic_rt_buffer_read_bytes(int64_t handle, int64_t count, char** out_ptr, int64_t* out_len) {
@@ -3596,31 +3551,8 @@ int64_t aic_rt_buffer_write_u32_be(int64_t handle, int64_t value) {
     return aic_rt_buffer_put_u32_be(slot, value);
 }
 
-int64_t aic_rt_buffer_write_i64_be(int64_t handle, int64_t value) {
-    uint64_t raw = (uint64_t)(int64_t)value;
-    unsigned char bytes[8];
-    bytes[0] = (unsigned char)((raw >> 56) & 0xFFu);
-    bytes[1] = (unsigned char)((raw >> 48) & 0xFFu);
-    bytes[2] = (unsigned char)((raw >> 40) & 0xFFu);
-    bytes[3] = (unsigned char)((raw >> 32) & 0xFFu);
-    bytes[4] = (unsigned char)((raw >> 24) & 0xFFu);
-    bytes[5] = (unsigned char)((raw >> 16) & 0xFFu);
-    bytes[6] = (unsigned char)((raw >> 8) & 0xFFu);
-    bytes[7] = (unsigned char)(raw & 0xFFu);
-    AIC_RT_USE_BUFFER(slot, handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 8);
-    return 0;
-}
-
-static int64_t aic_rt_buffer_put_u64_be(AicBufferSlot* slot, int64_t value) {
-    if (value < 0) {
-        return 4;
-    }
+/* The bits of an `Int64` or a `UInt64`. */
+static int64_t aic_rt_buffer_put_64_be(AicBufferSlot* slot, int64_t value) {
     uint64_t raw = (uint64_t)value;
     unsigned char bytes[8];
     bytes[0] = (unsigned char)((raw >> 56) & 0xFFu);
@@ -3640,9 +3572,14 @@ static int64_t aic_rt_buffer_put_u64_be(AicBufferSlot* slot, int64_t value) {
     return 0;
 }
 
+int64_t aic_rt_buffer_write_i64_be(int64_t handle, int64_t value) {
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_64_be(slot, value);
+}
+
 int64_t aic_rt_buffer_write_u64_be(int64_t handle, int64_t value) {
     AIC_RT_USE_BUFFER(slot, handle);
-    return aic_rt_buffer_put_u64_be(slot, value);
+    return aic_rt_buffer_put_64_be(slot, value);
 }
 
 int64_t aic_rt_buffer_write_i16_le(int64_t handle, int64_t value) {
@@ -3729,31 +3666,7 @@ int64_t aic_rt_buffer_write_u32_le(int64_t handle, int64_t value) {
     return aic_rt_buffer_put_u32_le(slot, value);
 }
 
-int64_t aic_rt_buffer_write_i64_le(int64_t handle, int64_t value) {
-    uint64_t raw = (uint64_t)(int64_t)value;
-    unsigned char bytes[8];
-    bytes[0] = (unsigned char)(raw & 0xFFu);
-    bytes[1] = (unsigned char)((raw >> 8) & 0xFFu);
-    bytes[2] = (unsigned char)((raw >> 16) & 0xFFu);
-    bytes[3] = (unsigned char)((raw >> 24) & 0xFFu);
-    bytes[4] = (unsigned char)((raw >> 32) & 0xFFu);
-    bytes[5] = (unsigned char)((raw >> 40) & 0xFFu);
-    bytes[6] = (unsigned char)((raw >> 48) & 0xFFu);
-    bytes[7] = (unsigned char)((raw >> 56) & 0xFFu);
-    AIC_RT_USE_BUFFER(slot, handle);
-    unsigned char* out = NULL;
-    int64_t err = aic_rt_buffer_write_span(slot, 8, &out);
-    if (err != 0) {
-        return err;
-    }
-    memcpy(out, bytes, 8);
-    return 0;
-}
-
-static int64_t aic_rt_buffer_put_u64_le(AicBufferSlot* slot, int64_t value) {
-    if (value < 0) {
-        return 4;
-    }
+static int64_t aic_rt_buffer_put_64_le(AicBufferSlot* slot, int64_t value) {
     uint64_t raw = (uint64_t)value;
     unsigned char bytes[8];
     bytes[0] = (unsigned char)(raw & 0xFFu);
@@ -3773,9 +3686,14 @@ static int64_t aic_rt_buffer_put_u64_le(AicBufferSlot* slot, int64_t value) {
     return 0;
 }
 
+int64_t aic_rt_buffer_write_i64_le(int64_t handle, int64_t value) {
+    AIC_RT_USE_BUFFER(slot, handle);
+    return aic_rt_buffer_put_64_le(slot, value);
+}
+
 int64_t aic_rt_buffer_write_u64_le(int64_t handle, int64_t value) {
     AIC_RT_USE_BUFFER(slot, handle);
-    return aic_rt_buffer_put_u64_le(slot, value);
+    return aic_rt_buffer_put_64_le(slot, value);
 }
 
 int64_t aic_rt_buffer_write_bytes(int64_t handle, const char* data_ptr, int64_t data_len, int64_t data_cap) {
@@ -3892,7 +3810,7 @@ int64_t aic_rt_buffer_patch_u64_be(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_put_u64_be(slot, value);
+    int64_t err = aic_rt_buffer_put_64_be(slot, value);
     slot->pos = saved_pos;
     return err;
 }
@@ -3940,7 +3858,7 @@ int64_t aic_rt_buffer_patch_u64_le(int64_t handle, int64_t offset, int64_t value
     }
     size_t saved_pos = slot->pos;
     slot->pos = target;
-    int64_t err = aic_rt_buffer_put_u64_le(slot, value);
+    int64_t err = aic_rt_buffer_put_64_le(slot, value);
     slot->pos = saved_pos;
     return err;
 }

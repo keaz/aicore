@@ -1133,7 +1133,7 @@ Notes:
   - `Int -> UInt32` wrapper paths reject negative or >`4294967295` values with `InvalidInput`.
   - `UInt32 -> Int` wrapper paths reject values above runtime `Int` compatibility ceiling (`2147483647`) with `InvalidInput`.
 - `buf_close` releases buffer storage explicitly; drop cleanup is idempotent and safe after explicit close.
-- unsigned reads/writes (`u16/u32/u64`) use typed `UInt16`/`UInt32`/`UInt64` signatures, and signed variants use `Int16`/`Int32`/`Int64`.
+- unsigned reads/writes (`u16/u32/u64`) use typed `UInt16`/`UInt32`/`UInt64` signatures, and signed variants use `Int16`/`Int32`/`Int64`. Every value of the type can be written and read.
 - An unsuffixed integer literal passed to a writer or patch helper takes the parameter's type: `buf_write_u8(buf, 1)`, `buf_write_i16_be(buf, -2)` and `buf_patch_u32_be(buf, 0, 9)` need no `u8`/`i16`/`u32` suffix. `aic check` rejects a literal outside the parameter's range (`buf_write_u8(buf, 256)` and `buf_write_u16_le(buf, -1)` are `E1204`). A narrower integer value widens into the parameter (`buf_write_u16_be(buf, b)` with `b: UInt8`); an `Int` value does not narrow (`E1214`), so convert it first (`buf_position_u32` for a position).
 - For explicit unsigned frame-length reads, prefer `buf_read_u32_be` + `buf_read_bytes_u32`; `buf_read_length_prefixed` stays as a signed-compatibility entrypoint.
 - Frame-length policy for Wave 5A treats protocol length prefixes as unsigned (`UInt32`) and tracks compatibility wrappers in `docs/numeric-api-adoption-wave5.md` (row `P1`).

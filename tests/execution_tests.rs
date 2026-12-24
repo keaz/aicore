@@ -18868,16 +18868,6 @@ fn is_invalid_input_unit(v: Result[(), BufferError]) -> Bool {
     }
 }
 
-fn is_invalid_input_u64(v: Result[UInt64, BufferError]) -> Bool {
-    match v {
-        Err(err) => match err {
-            InvalidInput => true,
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 fn main() -> Int effects { io } capabilities { io  } {
     let max_u16: UInt16 = 65535;
     let zero_u32: UInt32 = 0;
@@ -18910,7 +18900,8 @@ fn main() -> Int effects { io } capabilities { io  } {
     let signed = new_buffer(16);
     let _signed_write = buf_write_i64_be(signed, signed_minus_one);
     buf_reset(signed);
-    let invalid_u64_read = is_invalid_input_u64(buf_read_u64_be(signed));
+    let all_bits: UInt64 = 18446744073709551615;
+    let all_bits_read = u64_or(buf_read_u64_be(signed), fallback_u64) == all_bits;
 
     if end == 14
         && u16 == max_u16
@@ -18918,7 +18909,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         && u64 == sample_u64
         && invalid_u16_write
         && invalid_patch_offset
-        && invalid_u64_read {
+        && all_bits_read {
         print_int(42);
     } else {
         print_int(0);
@@ -18929,6 +18920,54 @@ fn main() -> Int effects { io } capabilities { io  } {
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
+}
+
+#[test]
+fn exec_buffer_u64_codecs_take_every_value() {
+    let src = r#"
+import std.io;
+import std.buffer;
+import std.bytes;
+import std.vec;
+
+const TOP: UInt64 = 9223372036854775808;
+
+fn shown(v: Result[UInt64, BufferError]) -> String {
+    match v { Ok(value) => f"{value}", Err(_) => "error" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let values = [9223372036854775807u64, TOP, TOP + 1u64, 18446744073709551615u64];
+    for value in values {
+        let buf = new_buffer(32);
+        let ok = buf_write_u64_be(buf, value).is_ok()
+            && buf_write_u64_le(buf, value).is_ok()
+            && buf_write_u64_be(buf, 0).is_ok()
+            && buf_write_u64_be(buf, 0).is_ok()
+            && buf_patch_u64_be(buf, 16, value).is_ok()
+            && buf_patch_u64_le(buf, 24, value).is_ok();
+        buf_reset(buf);
+        let (a, b) = (shown(buf_read_u64_be(buf)), shown(buf_read_u64_le(buf)));
+        let (c, d) = (shown(buf_read_u64_be(buf)), shown(buf_read_u64_le(buf)));
+        println_str(f"{ok} {a} {b} {c} {d}");
+    };
+
+    // The bytes have the order that the name says.
+    let buf = new_buffer(16);
+    let _ = buf_write_u64_be(buf, TOP + 1u64);
+    let _ = buf_write_u64_le(buf, TOP + 1u64);
+    let data = bytes.to_byte_values(buffer_to_bytes(buf));
+    let (first, last, le_first, le_last) = (data[0], data[7], data[8], data[15]);
+    println_str(f"{first} {last} {le_first} {le_last}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let same = |value: u64| format!("true {value} {value} {value} {value}\n");
+    let top = 1 << 63;
+    let lines = [top - 1, top, top + 1, u64::MAX].map(same).concat();
+    assert_eq!(stdout, format!("{lines}128 1 1 128\n"));
 }
 
 #[test]
