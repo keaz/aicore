@@ -364,7 +364,9 @@ impl Builder {
             .and_then(|scope| scope.expand(&written))
             .unwrap_or(written);
         let target_name = match &target.kind {
-            ast::TypeKind::Named { name, .. } => name.clone(),
+            ast::TypeKind::Named { name, .. } => {
+                ast::canonical_primitive_type_name(name).to_string()
+            }
             ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
             ast::TypeKind::Unit => "()".to_string(),
             ast::TypeKind::Hole => "<?>".to_string(),
@@ -840,12 +842,14 @@ impl Builder {
     }
 }
 
+/// The name of a type in the IR. `Float` is `Float64` from here on; only the
+/// AST keeps how the program spells it.
 fn type_repr(ty: &ast::TypeExpr) -> String {
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::Named { name, args } => {
             if args.is_empty() {
-                name.clone()
+                ast::canonical_primitive_type_name(name).to_string()
             } else {
                 let args = args.iter().map(type_repr).collect::<Vec<_>>().join(", ");
                 format!("{name}[{args}]")

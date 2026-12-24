@@ -2075,7 +2075,6 @@ enum LType {
     UInt128,
     Float32,
     Float64,
-    Float,
     Bool,
     Char,
     Unit,
@@ -5203,7 +5202,7 @@ fn integer_width_bits(ty: &LType) -> Option<u32> {
 fn float_width_bits(ty: &LType) -> Option<u32> {
     match ty {
         LType::Float32 => Some(32),
-        LType::Float64 | LType::Float => Some(64),
+        LType::Float64 => Some(64),
         _ => None,
     }
 }
@@ -5227,8 +5226,6 @@ fn float_common_type(lhs: &LType, rhs: &LType) -> Option<LType> {
     }
     Some(if lhs_bits == 32 {
         LType::Float32
-    } else if matches!(lhs, LType::Float) || matches!(rhs, LType::Float) {
-        LType::Float
     } else {
         LType::Float64
     })
@@ -5255,8 +5252,7 @@ fn numeric_primitive_type(repr: &str) -> Option<LType> {
         "UInt64" => LType::UInt64,
         "UInt128" => LType::UInt128,
         "Float32" => LType::Float32,
-        "Float64" => LType::Float64,
-        "Float" => LType::Float,
+        "Float64" | "Float" => LType::Float64,
         _ => return None,
     })
 }
@@ -5349,7 +5345,7 @@ fn llvm_type(ty: &LType) -> String {
         LType::Int64 | LType::UInt64 => "i64".to_string(),
         LType::Int128 | LType::UInt128 => "i128".to_string(),
         LType::Float32 => "float".to_string(),
-        LType::Float64 | LType::Float => "double".to_string(),
+        LType::Float64 => "double".to_string(),
         LType::Bool => "i1".to_string(),
         LType::Char => "i32".to_string(),
         LType::Unit => "void".to_string(),
@@ -5444,7 +5440,7 @@ fn default_value(ty: &LType) -> String {
         | LType::UInt64
         | LType::UInt128 => "0".to_string(),
         LType::Float32 => "0.0".to_string(),
-        LType::Float64 | LType::Float => llvm_float_literal(0.0_f64),
+        LType::Float64 => llvm_float_literal(0.0_f64),
         LType::Bool => "0".to_string(),
         LType::Char => "0".to_string(),
         LType::Unit => String::new(),
@@ -5561,7 +5557,6 @@ fn render_type(ty: &LType) -> String {
         LType::UInt128 => "UInt128".to_string(),
         LType::Float32 => "Float32".to_string(),
         LType::Float64 => "Float64".to_string(),
-        LType::Float => "Float".to_string(),
         LType::Bool => "Bool".to_string(),
         LType::Char => "Char".to_string(),
         LType::Unit => "()".to_string(),
@@ -5706,7 +5701,10 @@ fn split_top_level(text: &str) -> Vec<String> {
 fn const_value_ty(value: &ConstValue) -> LType {
     match value {
         ConstValue::Int { .. } => LType::Int,
-        ConstValue::Float(_) => LType::Float64,
+        ConstValue::Float { width, .. } => match width {
+            Some(ir::FloatLiteralWidth::W32) => LType::Float32,
+            _ => LType::Float64,
+        },
         ConstValue::Bool(_) => LType::Bool,
         ConstValue::Char(_) => LType::Char,
         ConstValue::Unit => LType::Unit,
@@ -5714,12 +5712,8 @@ fn const_value_ty(value: &ConstValue) -> LType {
     }
 }
 
-fn const_int_kind_of(ty: &LType) -> Option<const_eval::IntKind> {
-    let bits = integer_width_bits(ty)? as u8;
-    Some(const_eval::IntKind {
-        signed: is_signed_integer_type(ty),
-        bits,
-    })
+fn const_num_kind_of(ty: &LType) -> Option<const_eval::NumKind> {
+    const_eval::NumKind::from_type_name(&render_type(ty))
 }
 
 fn mangle(name: &str) -> String {

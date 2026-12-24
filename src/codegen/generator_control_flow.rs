@@ -3232,14 +3232,14 @@ impl<'a> Generator<'a> {
         mismatch_code: &'static str,
         stack: &mut Vec<String>,
     ) -> Option<ConstValue> {
-        let slot_kind = expected_ty.and_then(const_int_kind_of);
+        let slot_kind = expected_ty.and_then(const_num_kind_of);
         let value = self.eval_const_expr(context, expr, slot_kind, stack)?;
         let Some(expected_ty) = expected_ty else {
             return Some(value);
         };
         let matches_slot = match &value {
             ConstValue::Int { .. } => is_integral_type(expected_ty),
-            ConstValue::Float(_) => is_float_type(expected_ty),
+            ConstValue::Float { .. } => is_float_type(expected_ty),
             other => &const_value_ty(other) == expected_ty,
         };
         if !matches_slot {
@@ -3274,7 +3274,7 @@ impl<'a> Generator<'a> {
         &mut self,
         const_name: &str,
         expr: &ir::Expr,
-        expected: Option<const_eval::IntKind>,
+        expected: Option<const_eval::NumKind>,
         stack: &mut Vec<String>,
     ) -> Option<ConstValue> {
         let result = {
@@ -3331,8 +3331,9 @@ impl<'a> Generator<'a> {
                     ty,
                 }
             }
-            ConstValue::Float(v) => Value {
-                ty: LType::Float64,
+            // LLVM writes a `float` constant with the bits of the `double`.
+            ConstValue::Float { value: v, .. } => Value {
+                ty: const_value_ty(value),
                 repr: Some(llvm_float_literal(*v)),
             },
             ConstValue::Bool(v) => Value {

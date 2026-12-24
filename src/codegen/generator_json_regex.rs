@@ -60,7 +60,7 @@ impl<'a> Generator<'a> {
                 Some(self.gen_json_encode_int_call(args, span, fctx))
             }
             "encode_float"
-                if self.sig_matches_shape(name, &["Float"], "JsonValue")
+                if self.sig_matches_shape(name, &["Float64"], "JsonValue")
                     || self.sig_matches_shape(name, &["Float32"], "JsonValue")
                     || self.sig_matches_shape(name, &["Float64"], "JsonValue") =>
             {
@@ -332,7 +332,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let value = self.coerce_value_to_expected(value, &LType::Float, args[0].span, fctx)?;
+        let value = self.coerce_value_to_expected(value, &LType::Float64, args[0].span, fctx)?;
         let out_ptr_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         let out_len_slot = self.new_temp();
@@ -340,7 +340,7 @@ impl<'a> Generator<'a> {
         let value_repr = value
             .repr
             .clone()
-            .unwrap_or_else(|| default_value(&LType::Float));
+            .unwrap_or_else(|| default_value(&LType::Float64));
         let _err = self.new_temp();
         fctx.lines.push(format!(
             "  {} = call i64 @aic_rt_json_encode_float(double {}, i8** {}, i64* {})",
@@ -1461,9 +1461,7 @@ impl<'a> Generator<'a> {
             | LType::UInt32
             | LType::UInt64
             | LType::UInt128 => self.json_encode_integral_runtime(value, span, fctx),
-            LType::Float | LType::Float32 | LType::Float64 => {
-                self.json_encode_float_runtime(value, span, fctx)
-            }
+            LType::Float32 | LType::Float64 => self.json_encode_float_runtime(value, span, fctx),
             LType::Bool => self.json_encode_bool_runtime(value, span, fctx),
             LType::Char => self.json_encode_char_runtime(value, span, fctx),
             LType::String => self.json_encode_string_runtime(value, span, fctx),
@@ -1761,7 +1759,7 @@ impl<'a> Generator<'a> {
             | LType::UInt32
             | LType::UInt64
             | LType::UInt128 => self.json_decode_integral_runtime(target_ty, json, span, fctx),
-            LType::Float | LType::Float32 | LType::Float64 => {
+            LType::Float32 | LType::Float64 => {
                 self.json_decode_float_runtime(target_ty, json, span, fctx)
             }
             LType::Bool => self.json_decode_bool_runtime(json, span, fctx),
@@ -2084,9 +2082,7 @@ impl<'a> Generator<'a> {
             | LType::UInt32
             | LType::UInt64
             | LType::UInt128 => Some("{\"kind\":\"int\"}".to_string()),
-            LType::Float | LType::Float32 | LType::Float64 => {
-                Some("{\"kind\":\"float\"}".to_string())
-            }
+            LType::Float32 | LType::Float64 => Some("{\"kind\":\"float\"}".to_string()),
             LType::Bool => Some("{\"kind\":\"bool\"}".to_string()),
             LType::Char => Some("{\"kind\":\"char\"}".to_string()),
             LType::String => Some("{\"kind\":\"string\"}".to_string()),
@@ -2325,7 +2321,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let value = self.coerce_value_to_expected(value.clone(), &LType::Float, span, fctx)?;
+        let value = self.coerce_value_to_expected(value.clone(), &LType::Float64, span, fctx)?;
         let out_ptr_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         let out_len_slot = self.new_temp();
@@ -2337,7 +2333,7 @@ impl<'a> Generator<'a> {
             value
                 .repr
                 .clone()
-                .unwrap_or_else(|| default_value(&LType::Float)),
+                .unwrap_or_else(|| default_value(&LType::Float64)),
             out_ptr_slot,
             out_len_slot
         ));

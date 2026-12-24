@@ -4,10 +4,13 @@
 //! initializer `aic check` accepts also evaluates in `aic build`. Integer
 //! values are exact (`i128`) and carry the integer kind they were typed with;
 //! a result that does not fit its kind is an overflow error instead of a
-//! silently wrapped value.
+//! silently wrapped value. A `Float32` value is rounded after each operation,
+//! as at run time.
+
+use std::ops::{Add, Div, Mul, Sub};
 
 use crate::ast::{BinOp, UnaryOp};
-use crate::ir;
+use crate::ir::{self, FloatLiteralWidth};
 use crate::span::Span;
 
 /// Width and signedness of a compile-time integer.
@@ -105,6 +108,58 @@ impl IntKind {
     }
 }
 
+/// The type of a compile-time number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumKind {
+    Int(IntKind),
+    Float(FloatLiteralWidth),
+}
+
+impl NumKind {
+    /// Kind for a canonical number type name (`Int`, `UInt8`, `Float32`, ...).
+    pub fn from_type_name(name: &str) -> Option<NumKind> {
+        match name.trim() {
+            "Float32" => Some(NumKind::Float(FloatLiteralWidth::W32)),
+            "Float64" | "Float" => Some(NumKind::Float(FloatLiteralWidth::W64)),
+            name => IntKind::from_type_name(name).map(NumKind::Int),
+        }
+    }
+
+    fn int(self) -> Option<IntKind> {
+        match self {
+            NumKind::Int(kind) => Some(kind),
+            NumKind::Float(_) => None,
+        }
+    }
+
+    fn float(self) -> Option<FloatLiteralWidth> {
+        match self {
+            NumKind::Int(_) => None,
+            NumKind::Float(width) => Some(width),
+        }
+    }
+}
+
+fn round_float(value: f64, width: FloatLiteralWidth) -> f64 {
+    match width {
+        FloatLiteralWidth::W32 => f64::from(value as f32),
+        FloatLiteralWidth::W64 => value,
+    }
+}
+
+fn float_op<T>(op: BinOp, lhs: T, rhs: T) -> T
+where
+    T: Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
+{
+    match op {
+        BinOp::Add => lhs + rhs,
+        BinOp::Sub => lhs - rhs,
+        BinOp::Mul => lhs * rhs,
+        BinOp::Div => lhs / rhs,
+        _ => unreachable!("float arithmetic operator"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConstValue {
     /// An integer; `kind` is `None` for an unsuffixed literal that has not met
@@ -113,7 +168,12 @@ pub enum ConstValue {
         value: i128,
         kind: Option<IntKind>,
     },
-    Float(f64),
+    /// A float; `width` is `None` for an unsuffixed literal, which is not
+    /// rounded yet.
+    Float {
+        value: f64,
+        width: Option<FloatLiteralWidth>,
+    },
     Bool(bool),
     Char(char),
     Unit,
@@ -124,11 +184,19 @@ impl ConstValue {
     pub fn kind_name(&self) -> &'static str {
         match self {
             ConstValue::Int { .. } => "Int",
-            ConstValue::Float(_) => "Float",
+            ConstValue::Float { .. } => "Float",
             ConstValue::Bool(_) => "Bool",
             ConstValue::Char(_) => "Char",
             ConstValue::Unit => "()",
             ConstValue::String(_) => "String",
+        }
+    }
+
+    fn num_kind(&self) -> Option<NumKind> {
+        match self {
+            ConstValue::Int { kind, .. } => kind.map(NumKind::Int),
+            ConstValue::Float { width, .. } => width.map(NumKind::Float),
+            _ => None,
         }
     }
 
@@ -227,12 +295,12 @@ pub enum ConstLookup {
     Unknown,
 }
 
-/// Evaluates `expr`. `expected` is the integer kind of the slot the value is
+/// Evaluates `expr`. `expected` is the number kind of the slot the value is
 /// stored into; unsuffixed literals take it. `lookup` resolves references to
 /// other constants. `Ok(None)` means a referenced constant already failed.
 pub fn eval_expr(
     expr: &ir::Expr,
-    expected: Option<IntKind>,
+    expected: Option<NumKind>,
     lookup: &mut dyn FnMut(&str) -> ConstLookup,
 ) -> Result<Option<ConstValue>, ConstEvalError> {
     let value = match &expr.kind {
@@ -254,7 +322,13 @@ pub fn eval_expr(
             };
             ConstValue::Int { value: exact, kind }
         }
-        ir::ExprKind::Float(value, ..) => ConstValue::Float(*value),
+        ir::ExprKind::Float(value, meta) => {
+            let width = meta.as_deref().map(|meta| meta.kind.width);
+            ConstValue::Float {
+                value: width.map_or(*value, |width| round_float(*value, width)),
+                width,
+            }
+        }
         ir::ExprKind::Bool(value) => ConstValue::Bool(*value),
         ir::ExprKind::Char(value) => ConstValue::Char(*value),
         ir::ExprKind::String(value) => ConstValue::String(value.clone()),
@@ -273,13 +347,13 @@ pub fn eval_expr(
             op: UnaryOp::Neg,
             expr: inner,
         } if matches!(inner.kind, ir::ExprKind::Int(..)) => {
-            eval_negated_literal(inner, expected, expr.span)?
+            eval_negated_literal(inner, expected.and_then(NumKind::int), expr.span)?
         }
         ir::ExprKind::Unary { op, expr: inner } => {
             let Some(value) = eval_expr(inner, expected, lookup)? else {
                 return Ok(None);
             };
-            eval_unary(*op, value, expected, expr.span)?
+            eval_unary(*op, value, expected.and_then(NumKind::int), expr.span)?
         }
         ir::ExprKind::Binary { op, lhs, rhs } => {
             let operand_expected = if op.is_comparison() { None } else { expected };
@@ -290,7 +364,12 @@ pub fn eval_expr(
                 (op, &lhs),
                 (BinOp::And, ConstValue::Bool(false)) | (BinOp::Or, ConstValue::Bool(true))
             );
-            let rhs = match eval_expr(rhs, operand_expected, lookup) {
+            // The right operand has the type of the left one, but for shifts.
+            let rhs_expected = match op {
+                BinOp::Shl | BinOp::Shr | BinOp::Ushr => operand_expected,
+                _ => lhs.num_kind().or(operand_expected),
+            };
+            let rhs = match eval_expr(rhs, rhs_expected, lookup) {
                 // The right operand does not run, so it cannot trap. It still
                 // has to be a compile-time expression.
                 Err(error) if decided && error.kind.is_trap() => return Ok(Some(lhs)),
@@ -475,15 +554,20 @@ fn literal_apply(op: BinOp, lhs: Exact, rhs: Exact, kind: IntKind) -> Result<Exa
     }
 }
 
-/// Gives an untyped integer the kind of its slot and checks that it fits.
+/// Gives an untyped number the kind of its slot, and checks that an integer
+/// fits.
 /// Used for the final value of a constant or field default.
 pub fn fit_to_slot(
     value: ConstValue,
-    slot: Option<IntKind>,
+    slot: Option<NumKind>,
     span: Span,
 ) -> Result<ConstValue, ConstEvalError> {
     match (value, slot) {
-        (ConstValue::Int { value, .. }, Some(kind)) => {
+        (ConstValue::Float { value, .. }, Some(NumKind::Float(width))) => Ok(ConstValue::Float {
+            value: round_float(value, width),
+            width: Some(width),
+        }),
+        (ConstValue::Int { value, .. }, Some(NumKind::Int(kind))) => {
             if kind.contains(value) {
                 Ok(ConstValue::Int {
                     value,
@@ -523,7 +607,10 @@ fn eval_unary(
                 kind,
             })
         }
-        (UnaryOp::Neg, ConstValue::Float(v)) => Ok(ConstValue::Float(-v)),
+        (UnaryOp::Neg, ConstValue::Float { value, width }) => Ok(ConstValue::Float {
+            value: -value,
+            width,
+        }),
         (UnaryOp::Not, ConstValue::Bool(v)) => Ok(ConstValue::Bool(!v)),
         (UnaryOp::BitNot, ConstValue::Int { value, kind }) => {
             let kind_for_op = kind.or(expected).unwrap_or(IntKind::INT);
@@ -551,9 +638,28 @@ fn eval_binary(
     op: BinOp,
     lhs: ConstValue,
     rhs: ConstValue,
-    expected: Option<IntKind>,
+    expected: Option<NumKind>,
     span: Span,
 ) -> Result<ConstValue, ConstEvalError> {
+    // Two floats as the operation sees them, and their width.
+    let floats = match (&lhs, &rhs) {
+        (
+            ConstValue::Float {
+                value: a,
+                width: wa,
+            },
+            ConstValue::Float {
+                value: b,
+                width: wb,
+            },
+        ) => {
+            let width = wa.or(*wb).or(expected.and_then(NumKind::float));
+            let width = width.unwrap_or(FloatLiteralWidth::W64);
+            Some((round_float(*a, width), round_float(*b, width), width))
+        }
+        _ => None,
+    };
+    let expected = expected.and_then(NumKind::int);
     let unsupported = |lhs: &ConstValue, rhs: &ConstValue| ConstEvalError {
         kind: ConstEvalErrorKind::UnsupportedBinary {
             op,
@@ -564,12 +670,23 @@ fn eval_binary(
     };
     let err = |kind| ConstEvalError { kind, span };
 
+    if let (Some((a, b, width)), BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) = (floats, op) {
+        let value = match width {
+            FloatLiteralWidth::W32 => f64::from(float_op(op, a as f32, b as f32)),
+            FloatLiteralWidth::W64 => float_op(op, a, b),
+        };
+        return Ok(ConstValue::Float {
+            value,
+            width: Some(width),
+        });
+    }
+
     if op.is_comparison() {
         let ordering = match (&lhs, &rhs) {
             (ConstValue::Int { value: a, .. }, ConstValue::Int { value: b, .. }) => {
                 a.partial_cmp(b)
             }
-            (ConstValue::Float(a), ConstValue::Float(b)) => a.partial_cmp(b),
+            _ if floats.is_some() => floats.and_then(|(a, b, _)| a.partial_cmp(&b)),
             (ConstValue::Char(a), ConstValue::Char(b)) => a.partial_cmp(b),
             (ConstValue::String(a), ConstValue::String(b)) => {
                 a.as_bytes().partial_cmp(b.as_bytes())
@@ -632,15 +749,6 @@ fn eval_binary(
                     }),
                     _ => Err(err(ConstEvalErrorKind::Overflow { kind })),
                 }
-            }
-            (ConstValue::Float(a), ConstValue::Float(b)) if op != BinOp::Mod => {
-                Ok(ConstValue::Float(match op {
-                    BinOp::Add => a + b,
-                    BinOp::Sub => a - b,
-                    BinOp::Mul => a * b,
-                    BinOp::Div => a / b,
-                    _ => unreachable!("float arithmetic operator"),
-                }))
             }
             (ConstValue::String(a), ConstValue::String(b)) if op == BinOp::Add => {
                 Ok(ConstValue::String(format!("{a}{b}")))
@@ -797,6 +905,7 @@ mod tests {
 
     fn eval(e: &Expr, slot: Option<IntKind>) -> Result<ConstValue, ConstEvalErrorKind> {
         let mut lookup = |_: &str| ConstLookup::Unknown;
+        let slot = slot.map(NumKind::Int);
         eval_expr(e, slot, &mut lookup)
             .and_then(|value| fit_to_slot(value.expect("value"), slot, e.span))
             .map_err(|err| err.kind)
@@ -988,6 +1097,34 @@ mod tests {
             eval(&bin(BinOp::Ne, nan(), nan()), None),
             Ok(ConstValue::Bool(true))
         );
+    }
+
+    #[test]
+    fn float32_is_rounded_after_each_operation() {
+        let float = |value| expr(ExprKind::Float(value, None));
+        let mut lookup = |name: &str| match name {
+            "P" => ConstLookup::Value(ConstValue::Float {
+                value: 16777216.0,
+                width: Some(FloatLiteralWidth::W32),
+            }),
+            _ => ConstLookup::Unknown,
+        };
+        let p = || expr(ExprKind::Var("P".to_string()));
+        let mut value = |e: &Expr, slot| match eval_expr(e, slot, &mut lookup) {
+            Ok(Some(ConstValue::Float { value, .. })) => value,
+            Ok(Some(ConstValue::Bool(value))) => f64::from(u8::from(value)),
+            other => panic!("{other:?}"),
+        };
+        let twice = |start| bin(BinOp::Add, bin(BinOp::Add, start, float(1.0)), float(1.0));
+        assert_eq!(value(&twice(p()), None), 16777216.0);
+        let narrow = Some(NumKind::Float(FloatLiteralWidth::W32));
+        assert_eq!(value(&twice(float(16777216.0)), narrow), 16777216.0);
+        let wide = Some(NumKind::Float(FloatLiteralWidth::W64));
+        assert_eq!(value(&twice(float(16777216.0)), wide), 16777218.0);
+        // The right side of a comparison has the type of the left side.
+        let sum = bin(BinOp::Add, float(16777216.0), float(1.0));
+        assert_eq!(value(&bin(BinOp::Eq, p(), sum), None), 1.0);
+        assert_eq!(value(&bin(BinOp::Eq, p(), float(16777217.0)), None), 1.0);
     }
 
     #[test]

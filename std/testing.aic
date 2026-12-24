@@ -130,13 +130,6 @@ impl AssertValue[ISize] {
     }
 }
 
-impl AssertValue[Float] {
-    /// The value as an assertion report shows it.
-    fn assert_text(self: Float) -> String {
-        f"{self}"
-    }
-}
-
 impl AssertValue[Float32] {
     /// The value as an assertion report shows it.
     fn assert_text(self: Float32) -> String {

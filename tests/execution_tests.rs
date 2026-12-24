@@ -13997,6 +13997,83 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// `Float` and `Float64` were two types in code generation. `return result`
+/// even built and gave `Ok(0)`.
+#[test]
+fn exec_float_and_float64_are_one_type() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+struct Cell[T] { v: T }
+trait Bits[T] { fn bits(self: T) -> Int; }
+impl Bits[Float] { fn bits(self: Float) -> Int { 64 } }
+
+fn failed() -> Result[Int, Float64] { Err(1.5) }
+fn by_return() -> Result[Int, Float] { let result = failed(); return result; }
+fn by_try() -> Result[Int, Float] { let value = failed()?; Ok(value) }
+fn by_tail() -> Result[Int, Float] { failed() }
+fn sum(values: Vec[Float]) -> Float { let mut total = 0.0; for value in values { total += value; }; total }
+fn apply(f: Fn(Float) -> Float) -> Float { f(1.5) }
+fn branch(flag: Bool, x: Float) -> Float { if flag { let y = 1.5; y } else { x } }
+fn bits_of[T: Bits](value: T) -> Int { value.bits() }
+
+fn half(result: Result[Int, Float]) -> Int {
+    match result { Ok(value) => value, Err(error) => if error == 1.5 { 7 } else { 8 } }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(half(by_return()));
+    print_int(half(by_try()));
+    print_int(half(by_tail()));
+    let values: Vec[Float64] = [1.5, 2.5];
+    print_int(if sum(values) == 4.0 { 7 } else { 8 });
+    let cell: Cell[Float64] = Cell { v: 1.5 };
+    let same: Cell[Float] = cell;
+    print_int(if same.v == 1.5 { 7 } else { 8 });
+    print_int(if apply(|x: Float64| -> Float64 { x }) == branch(true, 2.5) { 7 } else { 8 });
+    let wide: Float64 = 2.5;
+    print_int(wide.bits() + bits_of(wide));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "7\n7\n7\n7\n7\n7\n128\n");
+}
+
+/// Constants were computed in `f64` and rounded once at the end, so `SUM` was
+/// 16777218.
+#[test]
+fn exec_float32_constants_round_like_the_same_code_at_run_time() {
+    let src = r#"
+import std.io;
+
+const START: Float32 = 16777216.0;
+const SUM: Float32 = START + 1.0 + 1.0;
+const REST: Float32 = 0.1f32 + 0.2f32 - 0.3f32;
+const EQUAL: Bool = START == 16777216.0 + 1.0;
+const WIDE: Float64 = 16777216.0 + 1.0 + 1.0;
+struct Limits { most: Float32 = 3.4e38f32 * 10.0f32 / 10.0f32, id: Int }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let start: Float32 = 16777216.0;
+    let sum: Float32 = start + 1.0 + 1.0;
+    let rest: Float32 = 0.1f32 + 0.2f32 - 0.3f32;
+    let most = 3.4e38f32 * 10.0f32 / 10.0f32;
+    print_int(if SUM == sum && SUM == start { 1 } else { 0 });
+    print_int(if REST == rest && REST == 0.0f32 { 1 } else { 0 });
+    print_int(if EQUAL && start == 16777216.0 + 1.0 { 1 } else { 0 });
+    print_int(if WIDE == 16777218.0 { 1 } else { 0 });
+    print_int(if Limits { id: 1 }.most == most { 1 } else { 0 });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "1\n1\n1\n1\n1\n");
+}
+
 #[test]
 fn exec_float_mixed_width_arithmetic_reports_type_error() {
     let src = r#"

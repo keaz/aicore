@@ -913,7 +913,7 @@ impl<'a> Generator<'a> {
                 extern_abi: None,
                 is_intrinsic: false,
                 intrinsic_abi: None,
-                params: vec![LType::Float],
+                params: vec![LType::Float64],
                 ret: LType::Unit,
             },
         );
@@ -5231,6 +5231,18 @@ impl<'a> Generator<'a> {
                     fctx.terminated = true;
                     return;
                 };
+                if value.ty != ret_hint {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E5007",
+                        format!(
+                            "return type mismatch in codegen: expected '{}', found '{}'",
+                            render_type(&ret_hint),
+                            render_type(&value.ty)
+                        ),
+                        self.file,
+                        expr.span,
+                    ));
+                }
                 let value = self.own_value(value, fctx);
                 self.emit_return_value(value, expr.span, fctx);
                 fctx.terminated = true;
@@ -6046,8 +6058,8 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            let arg = self.coerce_value_to_expected(arg, &LType::Float, args[0].span, fctx)?;
-            let repr = arg.repr.unwrap_or_else(|| default_value(&LType::Float));
+            let arg = self.coerce_value_to_expected(arg, &LType::Float64, args[0].span, fctx)?;
+            let repr = arg.repr.unwrap_or_else(|| default_value(&LType::Float64));
             fctx.lines
                 .push(format!("  call void @aic_rt_print_float(double {})", repr));
             return Some(Value {
@@ -6576,7 +6588,6 @@ impl<'a> Generator<'a> {
             LType::UInt128 => Some("UInt128".to_string()),
             LType::Float32 => Some("Float32".to_string()),
             LType::Float64 => Some("Float64".to_string()),
-            LType::Float => Some("Float".to_string()),
             LType::Bool => Some("Bool".to_string()),
             LType::Char => Some("Char".to_string()),
             LType::String => Some("String".to_string()),

@@ -8914,11 +8914,6 @@
     {
       "module": "std.testing",
       "kind": "impl",
-      "signature": "AssertValue[Float];"
-    },
-    {
-      "module": "std.testing",
-      "kind": "impl",
       "signature": "AssertValue[ISize];"
     },
     {

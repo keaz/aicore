@@ -63,7 +63,7 @@ fn num_kind(ty: &LType) -> Option<Num> {
             bits: 128,
         },
         LType::Float32 => Num::Float { bits: 32 },
-        LType::Float64 | LType::Float => Num::Float { bits: 64 },
+        LType::Float64 => Num::Float { bits: 64 },
         _ => return None,
     })
 }

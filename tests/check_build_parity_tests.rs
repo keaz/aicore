@@ -1607,6 +1607,40 @@ fn closed_parser_gaps_check_and_build_alike() {
 }
 
 #[test]
+fn a_constructor_before_a_question_mark_has_the_error_type_of_the_function() {
+    // Code generation took `Result[Int, Int]` for `Ok(4)` (`E5022`).
+    let functions = [
+        "fn f() -> Result[Int, String] { let v = Ok(4)?; Ok(v) }",
+        "struct E { code: Int }\nfn f() -> Result[Int, E] { let v = Ok(4)?; Ok(v) }",
+        "fn f() -> Result[Int, UInt8] { let v: Int = Ok(4)?; Ok(v) }",
+        "fn f() -> Result[Int, String] { Ok(Ok(4)? * 2) }",
+        "fn f() -> Result[Int, String] { let v = Ok(Ok(4)?)?; Ok(v) }",
+        "fn f() -> Result[Int, String] { let v: Int = Err(\"bad\")?; Ok(v) }",
+        "fn g[T](x: T) -> Result[T, String] { let v = Ok(x)?; Ok(v) }\nfn f() -> Result[Int, String] { g(4) }",
+        "fn f() -> Result[Int, String] { let g = |x: Int| -> Result[Int, String] { let v = Ok(x)?; Ok(v) }; g(4) }",
+    ];
+    for function in functions {
+        let source =
+            format!("{function}\nfn main() -> Int {{ match f() {{ Ok(v) => v, Err(_) => 0 }} }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+    let wrong =
+        "fn f() -> Result[Int, String] { let v: Int = Err(4)?; Ok(v) }\nfn main() -> Int { 0 }\n";
+    let (front, _path, _dir) = frontend_for_source(wrong);
+    assert_eq!(error_codes(&front), ["E1262"], "{:#?}", front.diagnostics);
+}
+
+#[test]
 fn an_impl_for_an_alias_is_one_for_its_type() {
     const SHOW: &str = "trait Show[T] { fn show(self: T) -> Int; }\nstruct S { n: Int }\n";
     let accepted = [
@@ -1633,15 +1667,17 @@ fn an_impl_for_an_alias_is_one_for_its_type() {
             "{source}"
         );
     }
-    let twice = format!(
-        "{SHOW}type A = S;\nimpl Show[A] {{ fn show(self: A) -> Int {{ 1 }} }}\nimpl Show[S] {{ fn show(self: S) -> Int {{ 2 }} }}\nfn main() -> Int {{ 0 }}\n"
-    );
-    let (front, _path, _dir) = frontend_for_source(&twice);
-    assert!(
-        error_codes(&front).contains(&"E1105".to_string()),
-        "{:#?}",
-        front.diagnostics
-    );
+    for (alias, name) in [("A", "S"), ("Float", "Float64")] {
+        let twice = format!(
+            "{SHOW}type A = S;\nimpl Show[{alias}] {{ fn show(self: {alias}) -> Int {{ 1 }} }}\nimpl Show[{name}] {{ fn show(self: {name}) -> Int {{ 2 }} }}\nfn main() -> Int {{ 0 }}\n"
+        );
+        let (front, _path, _dir) = frontend_for_source(&twice);
+        assert!(
+            error_codes(&front).contains(&"E1105".to_string()),
+            "{twice}\n{:#?}",
+            front.diagnostics
+        );
+    }
 }
 
 #[test]

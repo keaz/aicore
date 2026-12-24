@@ -1095,7 +1095,7 @@ impl<'a> Generator<'a> {
                 lines.push(format!("  {double} = fpext float {repr} to double"));
                 self.push_text_call("add_float", &format!("double {double}"), lines);
             }
-            LType::Float64 | LType::Float => {
+            LType::Float64 => {
                 self.push_text_call("add_float", &format!("double {repr}"), lines);
             }
             _ if is_integral_type(ty) => {

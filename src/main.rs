@@ -4301,7 +4301,7 @@ fn repl_type_expr_name(ty: &aicore::ast::TypeExpr) -> Result<&'static str, Strin
             }
             match name.as_str() {
                 "Int" => Ok("Int"),
-                "Float" => Ok("Float"),
+                "Float" | "Float64" => Ok("Float"),
                 "Bool" => Ok("Bool"),
                 "Char" => Ok("Int"),
                 "String" => Ok("String"),

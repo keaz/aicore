@@ -1247,7 +1247,7 @@ impl<'a> Checker<'a> {
                 is_unsafe: false,
                 is_extern: false,
                 extern_abi: None,
-                params: vec!["Float".to_string()],
+                params: vec!["Float64".to_string()],
                 param_names: vec!["value".to_string()],
                 mutable_receiver: false,
                 ret: "()".to_string(),
@@ -2403,7 +2403,7 @@ impl<'a> Checker<'a> {
     fn shallow_expr_type(expr: &ir::Expr, locals: &BTreeMap<String, String>) -> Option<String> {
         match &expr.kind {
             ir::ExprKind::Int(_, None) => Some("Int".to_string()),
-            ir::ExprKind::Float(_, None) => Some("Float".to_string()),
+            ir::ExprKind::Float(_, None) => Some("Float64".to_string()),
             ir::ExprKind::Bool(_) => Some("Bool".to_string()),
             ir::ExprKind::String(_) | ir::ExprKind::TemplateLiteral { .. } => {
                 Some("String".to_string())
@@ -3454,7 +3454,7 @@ impl<'a> Checker<'a> {
         stack: &mut Vec<String>,
     ) -> Option<crate::const_eval::ConstValue> {
         use crate::const_eval::{self, ConstLookup};
-        let slot_kind = const_eval::IntKind::from_type_name(&self.normalize_type(&pending.slot_ty));
+        let slot_kind = const_eval::NumKind::from_type_name(&self.normalize_type(&pending.slot_ty));
         let result = {
             let mut lookup = |name: &str| {
                 if !self.compile_time_evals.consts.contains_key(name)
@@ -6740,6 +6740,13 @@ impl<'a> Checker<'a> {
             ctx,
             contract_mode,
         );
+        // `Ok(4)` is a `Result[Int, <?>]` whatever type is expected.
+        let is_open = contains_unresolved_type(&ty) && self.failed_values == failed_start;
+        let ty = if is_open && self.types_compatible(&completed, &ty) {
+            self.merge_compatible_types(&ty, &completed)
+        } else {
+            ty
+        };
         if !contains_unresolved_type(&ty) {
             self.expr_type_hints
                 .insert(expr.node, self.normalize_type(&ty));

@@ -429,7 +429,7 @@ impl<'a> Generator<'a> {
                 Some(self.gen_string_int_to_string_call(args, span, fctx))
             }
             "float_to_string"
-                if self.sig_matches_shape(name, &["Float"], "String")
+                if self.sig_matches_shape(name, &["Float64"], "String")
                     || self.sig_matches_shape(name, &["Float32"], "String")
                     || self.sig_matches_shape(name, &["Float64"], "String") =>
             {
@@ -2503,19 +2503,19 @@ impl<'a> Generator<'a> {
     }
 
     fn sig_matches_unary_float_to_float(&self, name: &str) -> bool {
-        self.sig_matches_shape(name, &["Float"], "Float")
+        self.sig_matches_shape(name, &["Float64"], "Float64")
             || self.sig_matches_shape(name, &["Float32"], "Float32")
             || self.sig_matches_shape(name, &["Float64"], "Float64")
     }
 
     fn sig_matches_binary_float_to_float(&self, name: &str) -> bool {
-        self.sig_matches_shape(name, &["Float", "Float"], "Float")
+        self.sig_matches_shape(name, &["Float64", "Float64"], "Float64")
             || self.sig_matches_shape(name, &["Float32", "Float32"], "Float32")
             || self.sig_matches_shape(name, &["Float64", "Float64"], "Float64")
     }
 
     fn sig_matches_unary_float_to_int(&self, name: &str) -> bool {
-        self.sig_matches_shape(name, &["Float"], "Int")
+        self.sig_matches_shape(name, &["Float64"], "Int")
             || self.sig_matches_shape(name, &["Float32"], "Int")
             || self.sig_matches_shape(name, &["Float64"], "Int")
     }

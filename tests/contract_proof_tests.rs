@@ -36,7 +36,7 @@ impl Type {
             Type::Int8 => "Int8",
             Type::UInt8 => "UInt8",
             Type::Bool => "Bool",
-            Type::Float => "Float64",
+            Type::Float => "Float",
         }
     }
 
@@ -64,7 +64,7 @@ fn values_Int() -> Vec[Int] {
 fn values_Int8() -> Vec[Int8] { [-128i8, -8i8, -3i8, -1i8, 0i8, 1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 127i8] }
 fn values_UInt8() -> Vec[UInt8] { [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 8u8, 254u8, 255u8] }
 fn values_Bool() -> Vec[Bool] { [true, false] }
-fn values_Float64() -> Vec[Float64] { let zero = 0.0; [zero / zero, -1.5, 0.0, 2.0] }
+fn values_Float() -> Vec[Float] { let zero = 0.0; [zero / zero, -1.5, 0.0, 2.0] }
 
 fn attempt[T](work: Fn() -> T) -> Option[T] effects { concurrency } capabilities { concurrency } {
     match join_value(spawn(work)) {

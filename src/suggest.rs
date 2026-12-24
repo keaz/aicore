@@ -95,7 +95,7 @@ const fn alias(replacement: &'static str, module: Option<&'static str>) -> StdAl
 pub fn std_callable_alias(name: &str, arg_type: Option<&str>) -> Option<StdAlias> {
     let print_suffix = || match arg_type.map(str::trim) {
         Some("Int") => "int",
-        Some("Float") => "float",
+        Some("Float" | "Float64") => "float",
         Some("Bool") => "bool",
         _ => "str",
     };
@@ -140,7 +140,7 @@ pub fn std_callable_alias(name: &str, arg_type: Option<&str>) -> Option<StdAlias
         }
         "to_string" | "str" | "String::from" => match arg_type.map(str::trim) {
             Some("Int") => Some(alias("int_to_string", Some("std.string"))),
-            Some("Float") => Some(alias("float_to_string", Some("std.string"))),
+            Some("Float" | "Float64") => Some(alias("float_to_string", Some("std.string"))),
             Some("Bool") => Some(alias("bool_to_string", Some("std.string"))),
             _ => None,
         },
@@ -170,7 +170,9 @@ pub fn std_method_alias(receiver: &str, method: &str) -> Option<StdMethodAlias> 
         ("Vec", "at") => Some(Method("get", Some("std.vec"))),
         ("Map" | "Set" | "Deque", "length" | "size" | "count") => Some(Method("len", None)),
         ("Int", "to_string" | "toString") => Some(Function("int_to_string", string)),
-        ("Float", "to_string" | "toString") => Some(Function("float_to_string", string)),
+        ("Float" | "Float64", "to_string" | "toString") => {
+            Some(Function("float_to_string", string))
+        }
         ("Bool", "to_string" | "toString") => Some(Function("bool_to_string", string)),
         ("Option", "unwrap" | "expect") => Some(Help(
             "`Option` has no `unwrap`; use `unwrap_or(fallback)` or `match` on `Some`/`None`",
@@ -204,6 +206,16 @@ mod tests {
         assert_eq!(edit_distance("count", "countr"), 1);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
         assert_eq!(edit_distance("é", "e"), 1);
+    }
+
+    #[test]
+    fn both_names_of_float64_get_the_same_help() {
+        for float in ["Float", "Float64"] {
+            assert!(std_callable_alias("println", Some(float)).is_none());
+            let print = std_callable_alias("print", Some(float)).expect("print");
+            assert_eq!(print.replacement, "print_float");
+            assert!(std_method_alias(float, "to_string").is_some());
+        }
     }
 
     #[test]

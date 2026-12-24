@@ -777,7 +777,7 @@ fn parse_property_type(raw: &str) -> anyhow::Result<PropertyType> {
     let trimmed = raw.trim();
     match trimmed {
         "Int" => return Ok(PropertyType::Int),
-        "Float" => return Ok(PropertyType::Float),
+        "Float" | "Float64" => return Ok(PropertyType::Float),
         "Bool" => return Ok(PropertyType::Bool),
         "String" => return Ok(PropertyType::String),
         _ => {}
