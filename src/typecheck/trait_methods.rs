@@ -21,11 +21,10 @@ const ITERATOR_MODULE: &str = "std.iterator";
 /// A method of an `impl` block.
 #[derive(Debug)]
 pub(super) struct ImplMethod {
-    /// The module of the `impl`. A module has one written method with a name at
-    /// most (`E1100`).
+    /// The module of the `impl`.
     module: String,
-    /// The name of the function. An inherited method has another one than
-    /// `Type::method` when its module has a written method with that name.
+    /// The name of the function. It is another one than `Type::method` when the
+    /// module has several methods with that name (`ir_builder::method_names`).
     function: String,
     /// `None` for an inherent method.
     trait_name: Option<String>,
@@ -394,30 +393,40 @@ impl Checker<'_> {
         let mut shown: Vec<_> = offers
             .iter()
             .map(|offer| match offer {
+                Offer::Trait { module, name, .. } if module == ROOT_MODULE => {
+                    format!("trait '{}'", written(name))
+                }
                 Offer::Trait { module, name, .. } => format!("trait '{module}.{}'", written(name)),
                 Offer::Inherent(module) => format!("an `impl {ty}` in module '{module}'"),
             })
             .collect();
         shown.sort();
         let is_one_trait = offers.iter().all(|offer| offer == &offers[0]);
-        let message = match is_one_trait {
-            true => format!(
-                "ambiguous method '{method}' of '{ty}': {} is implemented for several types with this name",
-                shown[0]
-            ),
-            false => format!(
-                "ambiguous method '{method}' of '{ty}': it comes from {}",
-                shown.join(" and ")
-            ),
-        };
         let bound = offers.iter().find_map(|offer| match offer {
             Offer::Trait { name, is_bound, .. } => is_bound.then_some(name),
             Offer::Inherent(_) => None,
         });
+        let reason = match (is_one_trait, bound) {
+            (true, Some(_)) => format!(
+                "{} is implemented for several types with this name",
+                shown[0]
+            ),
+            (true, None) => format!("{} is implemented with several type arguments", shown[0]),
+            (false, _) => format!("it comes from {}", shown.join(" and ")),
+        };
+        let message = format!("ambiguous method '{method}' of '{ty}': {reason}");
         let help = match (is_one_trait, bound) {
-            (true, _) => format!(
+            (true, Some(_)) => format!(
                 "call the method on the value, `value.{method}(..)`, and give the value a type that names all its type arguments"
             ),
+            (true, None) => match offers.first() {
+                Some(Offer::Trait { name, .. }) => format!(
+                    "a supertrait says which type arguments of '{}' to use: with `trait Wanted[T]: {}[T, ..];` and an `impl Wanted[{ty}];`, call `value.{method}(..)` in a function such as `fn {method}_of[T: Wanted](value: T)`",
+                    written(name),
+                    written(name)
+                ),
+                _ => format!("rename one of the methods '{method}'"),
+            },
             (false, Some(bound)) => format!(
                 "a bound says which trait to use: call `value.{method}(..)` in a function such as `fn {method}_of[T: {bound}](value: T)`; a module that imports only one of the traits needs no bound"
             ),

@@ -23,7 +23,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Builder;
+use super::method_names::TakenNames;
+use super::{Builder, Module};
 use crate::ast;
 use crate::ir;
 use crate::span::Span;
@@ -32,8 +33,6 @@ use crate::type_params;
 
 /// The type parameter of the function with a default body when the trait has none.
 const SELF_TYPE: &str = "Self";
-
-type Module = Option<Vec<String>>;
 
 /// A trait with a default body or more.
 struct Defaults {
@@ -54,55 +53,20 @@ struct DefaultBody {
     own_generics: Vec<String>,
 }
 
-/// The names of the functions and methods of each module.
-struct TakenNames(BTreeSet<(Module, String)>);
-
-impl TakenNames {
-    /// A generated name for the function `method` of the type or trait `owner`.
-    fn generate(&mut self, module: &Module, owner: &str, method: &str) -> String {
-        let mut number = 1;
-        loop {
-            let name = format!("{}::{method}", generated_name(owner, number));
-            if self.0.insert((module.clone(), name.clone())) {
-                return name;
-            }
-            number += 1;
-        }
-    }
-
-    /// `owner::method`, or a generated name when the module has a function with
-    /// that one. Another trait can have a method with the same name.
-    fn take(&mut self, module: &Module, owner: &str, method: &str) -> String {
-        let name = format!("{owner}::{method}");
-        match self.0.insert((module.clone(), name.clone())) {
-            true => name,
-            false => self.generate(module, owner, method),
-        }
-    }
-}
-
 impl Builder {
     /// Moves the default bodies of the traits in `items` to functions at the end of
     /// `items`, in the order of the program, and adds the methods that an `impl`
-    /// leaves out. `modules` has the modules of the new functions too.
+    /// leaves out. `modules` has the modules of the new functions too, and `taken`
+    /// the names of the written ones.
     pub(super) fn separate_default_bodies(
         &mut self,
         program: &ast::Program,
         items: &mut Vec<ir::Item>,
         modules: &[Module],
+        mut taken: TakenNames,
     ) {
         if !program.items.iter().any(super::has_default_methods) {
             return;
-        }
-        let mut taken = TakenNames(BTreeSet::new());
-        for (item, module) in items.iter().zip(modules) {
-            let functions = match item {
-                ir::Item::Function(func) => std::slice::from_ref(func),
-                ir::Item::Impl(def) => &def.methods,
-                _ => &[],
-            };
-            let names = functions.iter().map(|it| (module.clone(), it.name.clone()));
-            taken.0.extend(names);
         }
         let types = self.types.iter().map(|ty| (ty.id, ty.repr.clone()));
         let types: BTreeMap<_, _> = types.collect();

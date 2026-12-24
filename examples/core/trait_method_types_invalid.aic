@@ -1,0 +1,42 @@
+// Calls and signatures of trait methods that `aic check` refuses.
+type Cents = Int;
+
+trait Pick[T] {
+    fn choose[U](self: T, first: U, second: U) -> U;
+    fn label(self: T) -> String;
+}
+
+trait Price[T] {
+    fn price(self: T) -> Cents;
+    fn label(self: T) -> String;
+}
+
+impl Pick[Int] {
+    fn choose[V](self: Self, first: V, second: V) -> V {
+        first
+    }
+    fn label(self: Self) -> String {
+        "chooser"
+    }
+}
+
+// E1108: `Cents` is `Int` and not `String`.
+impl Price[Int] {
+    fn price(self: Self) -> String {
+        "free"
+    }
+    fn label(self: Self) -> String {
+        "price"
+    }
+}
+
+// E1214: the first argument makes `U` an `Int`.
+fn picked[P: Pick](p: P) -> Int {
+    p.choose(10, "twenty")
+}
+
+fn main() -> Int {
+    // E2104: `Pick` and `Price` both have a method `label`.
+    let text = 5.label();
+    0
+}

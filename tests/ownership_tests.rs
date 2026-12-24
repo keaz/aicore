@@ -885,7 +885,7 @@ fn drop_is_only_for_types_that_run_it() {
     check_all(&[(
         "two impls for one type",
         "struct Lease { id: Int }\ntype Short = Lease;\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nimpl Drop[Short] { fn drop(self: Short) -> () { () } }\nfn main() -> Int { 0 }",
-        &["E1105", "E1100"],
+        &["E1105"],
     )]);
 }
 

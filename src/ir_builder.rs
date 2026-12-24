@@ -6,6 +6,7 @@ use crate::ir;
 use crate::self_type::without_self;
 
 mod default_methods;
+mod method_names;
 
 /// Name prefix of the hidden `Int` bindings that hold place-assignment
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
@@ -107,7 +108,8 @@ fn build_items(
         aliases.hide_expanded(&mut items);
     }
     if let Some(modules) = modules {
-        builder.separate_default_bodies(program, &mut items, modules);
+        let taken = builder.separate_methods(&mut items, modules);
+        builder.separate_default_bodies(program, &mut items, modules, taken);
     }
 
     ir::Program {
@@ -128,6 +130,9 @@ fn build_items(
         span: program.span,
     }
 }
+
+/// The path of the module of an item.
+type Module = Option<Vec<String>>;
 
 struct Builder {
     /// `None` when all types stay as they are written.

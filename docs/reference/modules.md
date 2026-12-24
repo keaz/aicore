@@ -46,7 +46,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - value namespace: functions
   - type namespace: structs/enums/traits (equal names in two modules: see below)
   - module namespace: import aliases/full module paths
-- Within one module and namespace, duplicate declarations are rejected (`E1100`).
+- Within one module and namespace, duplicate declarations are rejected (`E1100`). Methods of traits are not duplicates: see [Methods with equal names](#methods-with-equal-names).
 - Trait impl coherence is checked per trait + concrete type-argument tuple: a second `impl T[A]` is `E1105`.
 - Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. Std modules are exempt.
   - `pub` items are visible from every package.
@@ -90,7 +90,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
 
 ### Methods with equal names
 
-A type can have several methods with one name: an inherent one, and one of each trait that declares the name. A call on a value (`p.show()`), a call by the path (`P::show(p)`) and the method as a value (`P::show`) choose in this order:
+A type can have several methods with one name: an inherent one, and one of each trait that declares the name. They can be in one module or in several. A call on a value (`p.show()`), a call by the path (`P::show(p)`) and the method as a value (`P::show`) choose in this order:
 
 1. An inherent method (`impl P { fn show(self: P) .. }`).
 2. The method of a trait that the module sees. A module sees a trait that it declares, a trait of a module that it imports when the trait is not private there, and the trait of an `impl` in the module itself. For the traits of `std.traits` that a type has without an `impl`, `import std.traits;` counts.
@@ -100,10 +100,11 @@ A type can have several methods with one name: an inherent one, and one of each 
 - A method that an `impl` takes from the [default body](./generics.md#default-method-bodies) in the trait is a method of that trait in this order too. So an inherent method with its name comes first in a call on a value, and the trait's method still runs through a bound and in the default bodies.
 - A method of a trait hides the one with its name in a [supertrait](./generics.md#supertraits), so the two are not ambiguous.
 - `impl` blocks of one trait for `Vec[Int]` and for `Vec[String]` are told apart by the type of the value. A path has no value, so `Vec::total` is `E2104` there.
+- A type can have one trait with several type arguments, such as `impl Convert[Mile, Int]` and `impl Convert[Mile, String]`. The expected type does not choose, so `mile.convert()` is `E2104`. A supertrait says which one: `trait ToInt[T]: Convert[T, Int];` with `impl ToInt[Mile];`, and `value.convert()` in a function with the bound `T: ToInt`.
 - A `for` loop calls an inherent `iter` or `next`, or the one of the traits of `std.iterator`. Other traits with such a method do not change the loop.
 - Only the method of a trait `Drop` runs at the end of a value. Another trait can have a method `drop`.
 
-`examples/core/equal_method_names/` is a runnable project; its `src/main_invalid.aic` has the ambiguous call.
+`examples/core/equal_method_names/` is a runnable project; its `src/main_invalid.aic` has the ambiguous call. `examples/core/trait_method_types.aic` has such methods in one module.
 
 ## Example
 

@@ -437,3 +437,169 @@ fn main() -> Int { 0 }
         ],
     );
 }
+
+#[test]
+fn methods_of_several_traits_can_have_one_name() {
+    assert_lines(
+        r##"
+import std.io;
+trait Plain[T] { fn label(self: T) -> String; }
+trait Fancy[T] { fn label(self: T) -> String; fn stars(self: T) -> Int { 2 } }
+trait Convert[T, U] { fn convert(self: T) -> U; }
+trait Show { fn label(self: Self) -> String; }
+struct Mile { n: Int }
+struct Card { n: Int }
+impl Plain[Int] { fn label(self: Int) -> String { f"plain {self}" } }
+impl Fancy[Int] { fn label(self: Int) -> String { f"* {self} *" } }
+impl Convert[Mile, Int] { fn convert(self: Mile) -> Int { self.n * 1609 } }
+impl Convert[Mile, String] { fn convert(self: Mile) -> String { f"{self.n} mi" } }
+impl Fancy[Card] { fn label(self: Card) -> String { "fancy card" } }
+impl Card { fn label(self) -> String { "own card" } }
+impl Plain[Card] { fn label(self: Card) -> String { "plain card" } }
+impl Show[Card] { fn label(self: Card) -> String { "shown card" } }
+fn plain[T: Plain](x: T) -> String { x.label() }
+fn fancy[T: Fancy](x: T) -> String { x.label() }
+fn shown(x: dyn Show) -> String { x.label() }
+trait Metric[T]: Convert[T, Int] + Convert[T, String];
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(plain(1)); println_str(fancy(2));
+    println_str(plain(Card { n: 1 })); println_str(fancy(Card { n: 1 })); println_str(shown(Card { n: 1 }));
+    println_str(Card { n: 1 }.label()); println_str(Card::label(Card { n: 1 }));
+    let f = Card::label;
+    println_str(f(Card { n: 2 }));
+    0
+}
+"##,
+        &[
+            "plain 1",
+            "* 2 *",
+            "plain card",
+            "fancy card",
+            "shown card",
+            "own card",
+            "own card",
+            "own card",
+        ],
+    );
+}
+
+#[test]
+fn a_trait_can_be_there_for_several_type_arguments() {
+    assert_lines(
+        r##"
+import std.io;
+import std.vec;
+import std.string;
+trait Convert[T, U] { fn convert(self: T) -> U; fn both(self: T) -> (U, U) { (self.convert(), self.convert()) } }
+trait ToInt[T]: Convert[T, Int];
+trait ToText[T]: Convert[T, String];
+struct Mile { n: Int }
+impl Convert[Mile, Int] { fn convert(self: Mile) -> Int { self.n * 1609 } }
+impl Convert[Mile, String] { fn convert(self: Self) -> String { f"{self.n} mi" } }
+impl ToInt[Mile];
+impl ToText[Mile];
+trait Size[T] { fn size(self: T) -> Int; fn bump(&mut self) -> (); }
+impl Size[Vec[Int]] { fn size(self: Vec[Int]) -> Int { self[0] } fn bump(&mut self) -> () { self[0] = 9; } }
+impl Size[Vec[String]] { fn size(self: Vec[String]) -> Int { self[0].len() } fn bump(&mut self) -> () { self[0] = "long"; } }
+trait Close[T] { fn drop(self: T) -> Int; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Res { n: Int }
+impl Close[Res] { fn drop(self: Res) -> Int { self.n } }
+impl Drop[Res] { fn drop(self: Res) -> () effects { io } capabilities { io } { println_str(f"end {self.n}"); } }
+trait Next[T] { fn next(self: T) -> Int; }
+fn int_of[T: ToInt](x: T) -> Int { x.convert() }
+fn text_of[T: ToText](x: T) -> String { let (a, b) = x.both(); f"{a} {b}" }
+fn size_of[T: Size](x: T) -> Int { x.size() }
+fn closed[T: Close](x: T) -> Int { x.drop() }
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(int_of(Mile { n: 1 })); println_str(text_of(Mile { n: 2 }));
+    let a: Vec[Int] = [3]; let mut b: Vec[String] = ["ab"];
+    println_int(a.size() + b.size()); println_int(size_of(a) + size_of(b));
+    b.bump(); println_int(b.size());
+    println_int(closed(Res { n: 5 }));
+    0
+}
+"##,
+        &["1609", "2 mi 2 mi", "5", "5", "4", "5", "end 5"],
+    );
+}
+
+#[test]
+fn a_call_has_to_say_which_of_the_methods_it_means() {
+    assert_errors(
+        r##"
+import std.vec;
+trait Plain[T] { fn label(self: T) -> String; }
+trait Fancy[T] { fn label(self: T) -> String; }
+trait Convert[T, U] { fn convert(self: T) -> U; }
+trait Size[T] { fn size(self: T) -> Int; }
+struct Mile { n: Int }
+impl Plain[Int] { fn label(self: Int) -> String { "p" } }
+impl Fancy[Int] { fn label(self: Int) -> String { "f" } }
+impl Convert[Mile, Int] { fn convert(self: Mile) -> Int { 1 } }
+impl Convert[Mile, String] { fn convert(self: Mile) -> String { "m" } }
+impl Size[Vec[Int]] { fn size(self: Vec[Int]) -> Int { 1 } }
+impl Size[Vec[String]] { fn size(self: Vec[String]) -> Int { 2 } }
+fn value() -> String { 1.label() }
+fn path() -> String { Int::label(1) }
+fn several() -> Int { Mile { n: 1 }.convert() }
+fn of_vec(x: Vec[Int]) -> Int { Vec::size(x) }
+fn main() -> Int { 0 }
+"##,
+        &[
+            (
+                "E2104",
+                "1.label()",
+                "it comes from trait 'traits.main.Fancy' and trait",
+            ),
+            ("E2104", "Int::label", "it comes from trait"),
+            (
+                "E2104",
+                "Mile { n: 1 }.convert",
+                "is implemented with several type arguments",
+            ),
+            (
+                "E2104",
+                "Vec::size",
+                "is implemented for several types with this name",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn one_method_twice_stays_an_error() {
+    assert_errors(
+        r##"
+trait Plain[T] { fn label(self: T) -> Int; }
+struct Card { n: Int }
+impl Card { fn a(self) -> Int { 1 } }
+impl Card { fn a(self) -> Int { 2 } }
+impl Plain[Card] { fn label(self: Card) -> Int { 1 } fn label(self: Self) -> Int { 2 } }
+impl Plain[Card] { fn label(self: Card) -> Int { 3 } }
+fn main() -> Int { 0 }
+"##,
+        &[
+            (
+                "E1100",
+                "fn a(self) -> Int { 2 }",
+                "duplicate symbol 'Card::a'",
+            ),
+            (
+                "E1100",
+                "fn label(self: Self)",
+                "duplicate symbol 'Card::label'",
+            ),
+            (
+                "E1108",
+                "fn label(self: Self)",
+                "duplicate method 'Plain.label'",
+            ),
+            (
+                "E1105",
+                "impl Plain[Card] { fn label(self: Card) -> Int { 3 }",
+                "conflicting impl",
+            ),
+        ],
+    );
+}

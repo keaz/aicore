@@ -1,0 +1,111 @@
+import std.io;
+import std.string;
+
+// Methods of traits: type parameters of their own, `Self`, aliases in a signature,
+// and several traits with one method name.
+type Cents = Int;
+
+trait Pick[T] {
+    fn choose[U](self: T, first: U, second: U) -> U;
+    fn label(self: T) -> String;
+}
+
+trait Price[T] {
+    fn price(self: T) -> Cents;
+    fn label(self: T) -> String;
+}
+
+trait Convert[T, U] {
+    fn convert(self: T) -> U;
+}
+
+// A supertrait names the type arguments that a bound means.
+trait ToInt[T]: Convert[T, Int];
+
+trait ToText[T]: Convert[T, String];
+
+struct Item {
+    cents: Int,
+}
+
+impl Item {
+    // `Self` is `Item` in the whole method.
+    fn of(cents: Int) -> Self {
+        Self {cents: cents}
+    }
+    fn plus(self, other: Self) -> Self {
+        let Self { cents } = other;
+        Self::of(self.cents + cents)
+    }
+}
+
+// `Item` has two methods with the name `label`, one of each trait.
+impl Pick[Item] {
+    fn choose[V](self: Self, first: V, second: V) -> V {
+        if self.cents > 10 {
+            first
+        } else {
+            second
+        }
+    }
+    fn label(self: Self) -> String {
+        "chooser"
+    }
+}
+
+// `Cents` is `Int`, so the method has the signature of the trait.
+impl Price[Item] {
+    fn price(self: Self) -> Int {
+        self.cents
+    }
+    fn label(self: Self) -> String {
+        f"{self.cents} cents"
+    }
+}
+
+impl Convert[Item, Int] {
+    fn convert(self: Self) -> Int {
+        self.cents
+    }
+}
+
+impl Convert[Item, String] {
+    fn convert(self: Self) -> String {
+        f"<{self.cents}>"
+    }
+}
+
+impl ToInt[Item];
+
+impl ToText[Item];
+
+// The arguments say what `U` of `choose` is.
+fn picked[P: Pick](p: P) -> Int {
+    p.choose(10, 20) + p.choose("abc", "de").len()
+}
+
+fn pick_label[P: Pick](p: P) -> String {
+    p.label()
+}
+
+fn price_label[P: Price](p: P) -> String {
+    p.label()
+}
+
+fn number_of[T: ToInt](value: T) -> Int {
+    value.convert()
+}
+
+fn text_of[T: ToText](value: T) -> String {
+    value.convert()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let item = Item::of(9).plus(Item::of(3));
+    println_str(pick_label(item));
+    println_str(price_label(item));
+    println_str(text_of(item));
+    // 13 + 12 + 12 + 5 = 42.
+    print_int(picked(item) + number_of(item) + item.price() + text_of(item).len() + 1);
+    0
+}
