@@ -73,6 +73,10 @@ Optional overrides:
 - `AIC_STD_ROOT`: sets an explicit std directory
 - `aic setup --std-root /absolute/path/to/std`
 
+`aic setup` writes the `std` that this `aic` was built with, also when the source folder is gone. It replaces an older installed `std`, but it does not touch a folder that has other files.
+
+Run `aic setup` again after each update of `aic`. When a program uses an installed `std` that does not belong to the compiler, it gets the warning `E2127`.
+
 ## 5. Verify installation
 
 ```bash
@@ -107,7 +111,7 @@ aic run src/main.aic
 
 ### `aic setup` cannot resolve install location
 
-Set one of these and retry:
+When the message says that the folder has other files, choose a folder for `std` alone. Otherwise, set one of these and retry:
 
 ```bash
 export AIC_HOME="$HOME/.aic"

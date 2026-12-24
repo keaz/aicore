@@ -183,6 +183,7 @@
       "patterns": [
         "Cargo.lock",
         "Cargo.toml",
+        "src/build.rs",
         "src/driver.rs",
         "src/lib.rs",
         "src/machine_paths.rs",

@@ -85,6 +85,7 @@ pub fn load_entry_with_sources(
     loader.diagnostics.extend(dependency_context.diagnostics);
     loader.index_dependency_roots();
     loader.visit_entry()?;
+    loader.check_installed_std();
     Ok(loader.finish())
 }
 
@@ -297,6 +298,37 @@ impl<'a> Loader<'a> {
 
     fn visit_entry(&mut self) -> anyhow::Result<()> {
         self.visit_path(self.entry_path.clone(), true)
+    }
+
+    /// Warns when the program uses a file of an installed std that belongs to
+    /// another compiler, for example an older one. Nothing else shows it: such a
+    /// program can compile and do something else.
+    fn check_installed_std(&mut self) {
+        let Some(root) = toolchain::default_global_std_root().map(canonical_or_self) else {
+            return;
+        };
+        let mut files = self.ordered.iter();
+        if !files.any(|it| it.starts_with(&root) && !toolchain::is_own_std_file(&root, it)) {
+            return;
+        }
+        let entry = self.parse_cache.get(&self.entry_path);
+        let program = entry.and_then(|entry| entry.program.as_ref());
+        let mut imports = program.iter().flat_map(|program| &program.imports);
+        let import = imports.find(|import| import.path.first().is_some_and(|it| it == "std"));
+        let file = machine_paths::normalize_separators_path(&self.entry_path);
+        let message = format!(
+            "the installed standard library in '{}' does not belong to this compiler",
+            machine_paths::normalize_separators_path(&root)
+        );
+        self.diagnostics.push(
+            Diagnostic::warning(
+                "E2127",
+                message,
+                &file,
+                import.map_or_else(|| Span::new(0, 0), |import| import.span),
+            )
+            .with_help("run `aic setup` to install the standard library of this compiler"),
+        );
     }
 
     fn merge_program(

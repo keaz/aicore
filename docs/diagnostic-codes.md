@@ -213,6 +213,7 @@ Recent core-language additions:
 - `E2124`: package signature verification/trusted-key validation failure.
 - `E2125`: workspace manifest/member metadata is invalid or inconsistent.
 - `E2126`: workspace package dependency cycle detected.
+- `E2127`: warning: the program uses an installed standard library (`aic setup`) that does not belong to this compiler.
 - `E4001`: `requires` proved always false. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant` proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.

@@ -34,7 +34,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
     - `AIC_STD_ROOT` when set
     - project-local `std/` (legacy override)
     - bundled std: the `std/` directory of the source tree the `aic` binary was built from
-    - global toolchain std (`$AIC_HOME/toolchains/<aic-version>/std`, `AIC_HOME` defaulting to `~/.aic`) installed via `aic setup`
+    - global toolchain std (`$AIC_HOME/toolchains/<aic-version>/std`, `AIC_HOME` defaulting to `~/.aic`) installed via `aic setup`. When its file is not the one that the compiler was built with, the program gets the warning `E2127`: run `aic setup` again
   - for other imports, the conventional file `<root>/a/b.aic` or `<root>/src/a/b.aic` for `import a.b;`, when that file declares `module a.b;`
   - otherwise the loader indexes the project root once, parsing every `.aic` file below it, and resolves the import by its `module` declaration. The index skips hidden directories (`.git`, `.aic-cache`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
   - finally, the conventional file path even if its `module` declaration differs. That file is loaded, but its items belong to the module it declares, which the import does not name, so they are not reachable through this import.
@@ -154,3 +154,4 @@ fn main() -> Int { 0 }
 - `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait or constant that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
+- `E2127` (warning): the installed std does not belong to the compiler

@@ -53,20 +53,31 @@ pub fn std_import_roots(project_root: &Path) -> Vec<PathBuf> {
     dedup_paths(roots)
 }
 
+/// The std that a program without an own `std/` uses.
 pub fn default_std_root_for_tools() -> PathBuf {
-    if let Some(global_root) = preferred_global_std_root().filter(|path| path.exists()) {
-        return global_root;
-    }
-
-    bundled_std_root()
+    let mut roots = configured_std_root()
+        .into_iter()
+        .chain([bundled_std_root()])
+        .chain(default_global_std_root());
+    roots
+        .find(|root| root.exists())
+        .unwrap_or_else(bundled_std_root)
 }
 
-pub fn install_std(std_root_override: Option<&Path>) -> anyhow::Result<PathBuf> {
-    let source = canonical_or_self(bundled_std_root());
-    if !source.exists() {
-        anyhow::bail!("bundled std sources were not found at {}", source.display());
-    }
+/// The files of the std that this compiler was built with (`src/build.rs`).
+const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
+/// Whether `file` in the std folder `root` is a file of the std that this compiler
+/// was built with.
+pub fn is_own_std_file(root: &Path, file: &Path) -> bool {
+    let mut files = STD_FILES.iter();
+    let own = files.find(|(name, _)| root.join(name) == file);
+    own.is_some_and(|(_, text)| fs::read(file).is_ok_and(|found| found == text.as_bytes()))
+}
+
+/// Writes the std of this compiler to `std_root_override`, or to the place where
+/// the compiler looks for it.
+pub fn install_std(std_root_override: Option<&Path>) -> anyhow::Result<PathBuf> {
     let destination = std_root_override
         .map(|path| canonical_or_self(path.to_path_buf()))
         .or_else(preferred_global_std_root)
@@ -78,7 +89,7 @@ pub fn install_std(std_root_override: Option<&Path>) -> anyhow::Result<PathBuf> 
             )
         })?;
 
-    if source == destination {
+    if canonical_or_self(bundled_std_root()) == destination {
         return Ok(destination);
     }
 
@@ -90,34 +101,37 @@ pub fn install_std(std_root_override: Option<&Path>) -> anyhow::Result<PathBuf> 
     }
 
     if destination.exists() {
+        if let Some(other) = file_of_no_std(&destination)? {
+            anyhow::bail!(
+                "cannot install std into {} because it has other files, for example {}; choose a folder for std alone",
+                destination.display(),
+                other.display()
+            );
+        }
         fs::remove_dir_all(&destination)?;
     }
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
+    fs::create_dir_all(&destination)?;
+    for (name, text) in STD_FILES {
+        fs::write(destination.join(name), text)?;
     }
-
-    copy_dir_all(&source, &destination)?;
 
     Ok(destination)
 }
 
-fn copy_dir_all(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    fs::create_dir_all(destination)?;
-
-    let mut entries = fs::read_dir(source)?.collect::<Result<Vec<_>, _>>()?;
+/// A file in `folder` that shows that the folder is not an installed std, which
+/// has only `.aic` files with modules of `std`.
+fn file_of_no_std(folder: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.path());
-
     for entry in entries {
-        let path = entry.path();
-        let target = destination.join(entry.file_name());
-        if path.is_dir() {
-            copy_dir_all(&path, &target)?;
-        } else {
-            fs::copy(&path, &target)?;
+        let is_std_file = entry.path().extension().is_some_and(|it| it == "aic")
+            && fs::read_to_string(entry.path())
+                .is_ok_and(|text| text.lines().any(|line| line.starts_with("module std.")));
+        if !is_std_file && entry.file_name() != ".DS_Store" {
+            return Ok(Some(entry.path()));
         }
     }
-
-    Ok(())
+    Ok(None)
 }
 
 fn dedup_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
