@@ -10,6 +10,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::ir;
 use crate::match_usefulness;
 use crate::package_loader::{source_text, Sources, ON_DISK};
+use crate::parser::is_destructured_temporary;
 use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo};
 use crate::std_policy::find_deprecated_api;
 
@@ -295,6 +296,20 @@ impl PendingLet<'_> {
     /// Whether the first check of the initializer reported an error.
     fn initializer_failed(&self) -> bool {
         self.init_diagnostics.iter().any(is_error)
+    }
+
+    /// Whether this `let` is one step of a destructuring `let`, and the value
+    /// that it reads has no complete type. The `let` of that value reports it.
+    fn is_part_of_open_value(&self, scope: &BTreeMap<String, String>) -> bool {
+        let mut value = self.expr;
+        while let ir::ExprKind::FieldAccess { base, .. } = &value.kind {
+            value = base;
+        }
+        let ir::ExprKind::Var(name) = &value.kind else {
+            return false;
+        };
+        (is_destructured_temporary(name) || is_destructured_temporary(&self.name))
+            && (scope.get(name)).is_some_and(|ty| contains_unresolved_type(ty))
     }
 }
 
@@ -6681,20 +6696,35 @@ impl<'a> Checker<'a> {
             return;
         };
         if contains_unresolved_type(&final_ty) {
-            if pending.has_failed_value {
+            if pending.has_failed_value || pending.is_part_of_open_value(scope) {
                 return;
             }
+            let (binding, help) = if is_destructured_temporary(&pending.name) {
+                let example = match final_ty.as_str() {
+                    "<?>" => "Type".to_string(),
+                    ty => ty.replace("<?>", "Int"),
+                };
+                (
+                    "the value of this `let` pattern".to_string(),
+                    format!(
+                        "write the type after the whole pattern, for example \
+                         `let <pattern>: {example} = ...;`"
+                    ),
+                )
+            } else {
+                (
+                    format!("let binding '{}'", pending.name),
+                    "add an explicit type annotation on the binding".to_string(),
+                )
+            };
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1204",
-                    format!(
-                        "cannot infer concrete type for let binding '{}' (inferred '{}')",
-                        pending.name, final_ty
-                    ),
+                    format!("cannot infer concrete type for {binding} (inferred '{final_ty}')"),
                     self.file,
                     pending.span,
                 )
-                .with_help("add an explicit type annotation on the binding"),
+                .with_help(help),
             );
             self.close_open_calls(pending.expr);
             return;
@@ -23217,6 +23247,87 @@ fn main() -> Int { 0 }
         }
         let annotated = "fn main() -> Int { let P { x }: P = w().p; x }";
         assert_eq!(error_codes(&format!("{types}{annotated}")), ["E1245"]);
+    }
+
+    #[test]
+    fn a_let_pattern_without_a_complete_type_is_one_error() {
+        let types = "struct P[T] { x: T, y: Int }\nfn take(x: Option[Int]) -> Int { 1 }\n";
+        let pair = Some("Tuple[Option[Int], Int]");
+        for (body, about, example) in [
+            (
+                "let (a, b) = (None, 1);",
+                "the value of this `let` pattern",
+                pair,
+            ),
+            (
+                "let (_, b) = (None, 1);",
+                "the value of this `let` pattern",
+                pair,
+            ),
+            (
+                "let (a, b) = (None, 1); let n = take(a);",
+                "the value of this `let` pattern",
+                pair,
+            ),
+            (
+                "let (a, b) = (None, None);",
+                "the value of this `let` pattern",
+                Some("Tuple[Option[Int], Option[Int]]"),
+            ),
+            (
+                "let P { x: a, y } = P { x: None, y: 1 };",
+                "the value of this `let` pattern",
+                Some("P[Option[Int]]"),
+            ),
+            (
+                "let P { x: (a, b), .. } = P { x: (None, 2), y: 1 };",
+                "the value of this `let` pattern",
+                Some("P[Tuple[Option[Int], Int]]"),
+            ),
+            (
+                "let ((a, c), b) = ((None, 2), 1);",
+                "the value of this `let` pattern",
+                Some("Tuple[Tuple[Option[Int], Int], Int]"),
+            ),
+            (
+                "let whole @ (a, b) = (None, 1);",
+                "let binding 'whole'",
+                None,
+            ),
+            (
+                "let p = (None, 1); let (a, b) = p;",
+                "let binding 'p'",
+                None,
+            ),
+            (
+                "let Some(x) = None else { return 1; };",
+                "let binding 'x'",
+                None,
+            ),
+            (
+                "let Some(x) = Some(None) else { return 1; };",
+                "let binding 'x'",
+                None,
+            ),
+        ] {
+            let errors = |body: &str| {
+                let source = format!("{types}fn main() -> Int {{ {body} 0 }}");
+                let (program, _) = parse(&source, "test.aic");
+                let ir = build(&program.expect("program"));
+                let (resolution, _) = resolve(&ir, "test.aic");
+                check(&ir, &resolution, "test.aic").diagnostics
+            };
+            let found = errors(body);
+            assert_eq!(found.len(), 1, "{body} {found:#?}");
+            assert_eq!(found[0].code, "E1204", "{body}");
+            let message = format!("cannot infer concrete type for {about} (inferred");
+            assert!(found[0].message.starts_with(&message), "{found:#?}");
+            if let Some(ty) = example {
+                assert!(found[0].help[0].contains(&format!("`let <pattern>: {ty} = ...;`")));
+                let typed = body.replacen(" = ", &format!(": {ty} = "), 1);
+                assert_eq!(errors(&typed), [], "{typed}");
+            }
+        }
     }
 
     #[test]
