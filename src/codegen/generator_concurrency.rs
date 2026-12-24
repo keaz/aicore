@@ -1664,7 +1664,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let values = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _, _) = self.vec_element_info(&values.ty, "spawn_group", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&values.ty, "spawn_group", args[0].span)?;
         if elem_ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1744,7 +1744,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let tasks = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _, _) = self.vec_element_info(&tasks.ty, "select_first", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&tasks.ty, "select_first", args[0].span)?;
         let is_task_element = match elem_ty {
             LType::Struct(layout)
                 if base_type_name(&layout.repr) == "Task"

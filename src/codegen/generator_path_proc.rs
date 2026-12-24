@@ -815,7 +815,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let stages = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _, _) = self.vec_element_info(&stages.ty, "pipe_chain", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&stages.ty, "pipe_chain", args[0].span)?;
         if elem_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -971,7 +971,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (env_elem, _, _) = self.vec_element_info(&env_value.ty, "RunOptions.env", span)?;
+        let (env_elem, _) = self.vec_element_info(&env_value.ty, "RunOptions.env", span)?;
         if env_elem != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

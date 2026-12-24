@@ -187,12 +187,13 @@ impl<'a> Generator<'a> {
         None
     }
 
+    /// The type of the elements of `vec_ty`, and its text.
     pub(super) fn vec_element_info(
         &mut self,
         vec_ty: &LType,
         context: &str,
         span: crate::span::Span,
-    ) -> Option<(LType, String, i64)> {
+    ) -> Option<(LType, String)> {
         let LType::Struct(layout) = vec_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -252,15 +253,7 @@ impl<'a> Generator<'a> {
         let Some(elem_ty) = self.parse_type_repr(&elem_repr, span) else {
             return None;
         };
-        let normalized = elem_repr.replace(' ', "");
-        let elem_kind = match normalized.as_str() {
-            "Int" => 1,
-            "Bool" => 2,
-            "String" => 3,
-            "Option[Int]" => 4,
-            _ => 0,
-        };
-        Some((elem_ty, elem_repr, elem_kind))
+        Some((elem_ty, elem_repr))
     }
 
     pub(super) fn vec_elem_size(&mut self, elem_ty: &LType, fctx: &mut FnCtx) -> String {
@@ -504,8 +497,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let result_ty = self.vec_result_ty(name, span, expected_ty)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&result_ty, "new_vec_with_capacity", span)?;
+        let (elem_ty, _) = self.vec_element_info(&result_ty, "new_vec_with_capacity", span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_ptr_slot = self.new_temp();
         let out_len_slot = self.new_temp();
@@ -573,7 +565,7 @@ impl<'a> Generator<'a> {
             let inferred = format!("Vec[{}]", render_type(&value.ty));
             self.parse_type_repr(&inferred, span)?
         };
-        let (elem_ty, elem_repr, _elem_kind) = self.vec_element_info(&result_ty, "vec_of", span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&result_ty, "vec_of", span)?;
         if value.ty != elem_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -637,8 +629,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "get", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "get", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
@@ -714,8 +705,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, name, args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, name, args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{elem_repr}]"), span)?;
         let result_ty = self.parse_type_repr(
             &format!(
@@ -859,8 +849,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "first", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "first", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
@@ -916,8 +905,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "last", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "last", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
@@ -979,8 +967,7 @@ impl<'a> Generator<'a> {
         // type of the Vec.
         let vec_expected = expected_ty.filter(|ty| self.mentions_dyn(ty));
         let vec_value = self.gen_expr_with_expected(&args[0], vec_expected, fctx)?;
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "push", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "push", args[0].span)?;
         let value = self.gen_expr_with_expected(&args[1], Some(&elem_ty), fctx)?;
         let Some(value) = self.coerce_value_to_expected(value, &elem_ty, args[1].span, fctx) else {
             return None;
@@ -1030,8 +1017,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "pop", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "pop", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
@@ -1072,8 +1058,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "set", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "set", args[0].span)?;
         let value = self.gen_expr_with_expected(&args[2], Some(&elem_ty), fctx)?;
         let Some(value) = self.coerce_value_to_expected(value, &elem_ty, args[2].span, fctx) else {
             return None;
@@ -1143,8 +1128,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "insert", args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "insert", args[0].span)?;
         let value = self.gen_expr_with_expected(&args[2], Some(&elem_ty), fctx)?;
         let Some(value) = self.coerce_value_to_expected(value, &elem_ty, args[2].span, fctx) else {
             return None;
@@ -1210,8 +1194,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "remove_at", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "remove_at", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
@@ -1247,7 +1230,7 @@ impl<'a> Generator<'a> {
             return None;
         };
         let vec_value = self.gen_expr(vec, fctx)?;
-        let (elem_ty, elem_repr, _) = self.vec_element_info(&vec_value.ty, name, vec.span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, name, vec.span)?;
         let needle = self.gen_expr_with_expected(wanted, Some(&elem_ty), fctx)?;
         if needle.ty != elem_ty {
             let found = render_type(&needle.ty);
@@ -1320,8 +1303,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "reverse", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "reverse", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
@@ -1363,8 +1345,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "slice", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "slice", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
         let out_ptr_slot = self.new_temp();
@@ -1414,8 +1395,7 @@ impl<'a> Generator<'a> {
         }
         let left = self.gen_expr(&args[0], fctx)?;
         let right = self.gen_expr(&args[1], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&left.ty, "append", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&left.ty, "append", args[0].span)?;
         if left.ty != right.ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1469,8 +1449,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "clear", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "clear", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
@@ -1514,8 +1493,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (elem_ty, elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, name, args[0].span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, name, args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
@@ -1570,8 +1548,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let vec_value = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&vec_value.ty, "shrink_to_fit", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&vec_value.ty, "shrink_to_fit", args[0].span)?;
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);

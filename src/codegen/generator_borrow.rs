@@ -584,7 +584,7 @@ impl<'a> Generator<'a> {
             }
             None => "0".to_string(),
         };
-        let (elem_ty, elem_repr, _) = self.vec_element_info(&vec.ty, "get", vec_span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&vec.ty, "get", vec_span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{elem_repr}]"), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec, vec_span, fctx)?;
         let index = if read == ElementRead::Last {
@@ -758,7 +758,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let (elem_ty, elem_repr, _) = self.vec_element_info(&view.ty, "for", span)?;
+        let (elem_ty, elem_repr) = self.vec_element_info(&view.ty, "for", span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{elem_repr}]"), span)?;
         let vec_llvm = llvm_type(&view.ty);
         let elem_llvm = llvm_slot_type(&elem_ty);

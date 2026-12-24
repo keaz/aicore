@@ -770,8 +770,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let chars_vec = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) =
-            self.vec_element_info(&chars_vec.ty, "from_chars", args[0].span)?;
+        let (elem_ty, _) = self.vec_element_info(&chars_vec.ty, "from_chars", args[0].span)?;
         if elem_ty != LType::Char {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -874,7 +873,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let values = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _elem_repr, _elem_kind) = self.vec_element_info(
+        let (elem_ty, _) = self.vec_element_info(
             &values.ty,
             "aic_bytes_from_byte_values_intrinsic",
             args[0].span,

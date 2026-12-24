@@ -91,7 +91,7 @@ impl<'a> Generator<'a> {
     ) -> Option<(String, LType)> {
         if let Some((vec, index)) = ir::element_access(expr) {
             let (ptr, ty) = self.place_address(vec, for_change, fctx)?;
-            let (element, _, _) = self.vec_element_info(&ty, "index", expr.span)?;
+            let (element, _) = self.vec_element_info(&ty, "index", expr.span)?;
             let slot = fctx.mem.place_indexes.get(&index.node)?.clone();
             let index = self.new_temp();
             fctx.lines
@@ -456,7 +456,7 @@ impl<'a> Generator<'a> {
             _ => {
                 let (vec, _) = ir::element_access(expr)?;
                 let ty = self.place_type_without_codegen(vec, fctx)?;
-                let (element, _, _) = self.vec_element_info(&ty, "index", expr.span)?;
+                let (element, _) = self.vec_element_info(&ty, "index", expr.span)?;
                 Some(element)
             }
         }
@@ -627,7 +627,7 @@ impl<'a> Generator<'a> {
                 }
                 ir::PlaceProjection::Index { binding, span } => {
                     let index = self.load_place_index(binding, *span, fctx)?;
-                    let (elem_ty, _, _) =
+                    let (elem_ty, _) =
                         self.vec_element_info(&current.ty, "index assignment", *span)?;
                     self.vec_element_or_panic(&current, &index, &elem_ty, *span, fctx)?
                 }
@@ -685,7 +685,7 @@ impl<'a> Generator<'a> {
                     field_ty
                 }
                 ir::PlaceProjection::Index { span, .. } => {
-                    let (elem_ty, _, _) =
+                    let (elem_ty, _) =
                         self.vec_element_info(&current, "index assignment", *span)?;
                     elem_ty
                 }
@@ -796,7 +796,7 @@ impl<'a> Generator<'a> {
                 span: index_span,
             } => {
                 let index = self.load_place_index(binding, *index_span, fctx)?;
-                let (elem_ty, _, _) = self.vec_element_info(ty, "index assignment", *index_span)?;
+                let (elem_ty, _) = self.vec_element_info(ty, "index assignment", *index_span)?;
                 self.emit_hold(value, fctx);
                 let panic = ASSIGN_OUT_OF_BOUNDS;
                 let elem_ptr = self.vec_element_storage(
