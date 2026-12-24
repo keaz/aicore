@@ -13945,7 +13945,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         Ok(v) => v,
         Err(_) => 0.0,
     };
-    let f32_roundtrip = match decode_float(encode_float(1.25f32)) {
+    let f32_roundtrip = match decode_float(encode_float(1.25f32 as Float64)) {
         Ok(v) => v,
         Err(_) => 0.0,
     };
