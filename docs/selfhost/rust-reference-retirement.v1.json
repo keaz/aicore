@@ -147,6 +147,7 @@
         "src/typecheck/references.rs",
         "src/typecheck/supertraits.rs",
         "src/typecheck/trait_methods.rs",
+        "src/typecheck/unused_results.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

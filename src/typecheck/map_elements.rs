@@ -116,6 +116,13 @@ impl Checker<'_> {
         Some(("E1361", message, reason))
     }
 
+    /// Whether a value of type `ty` has one owner.
+    pub(super) fn has_one_owner(&self, ty: &str) -> bool {
+        let ty = self.normalize_type(ty);
+        self.single_owner_part(&ty, &mut BTreeSet::new(), &mut BTreeSet::new())
+            .is_some()
+    }
+
     /// The first part of `ty` that has one owner (a handle, a future, a type with
     /// a `drop` method), or that is a reference.
     fn single_owner_part(

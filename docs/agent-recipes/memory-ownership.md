@@ -98,7 +98,7 @@ fn main() -> Int effects { io } capabilities { io } {
 | `map.get(m, key)` | `Option[V]`: a copy of the value |
 | `map.insert(m, key, value)`, `map.remove(m, key)` | the same map; `m` has changed |
 | `map.entries(m)` | a `Vec` of entries with the fields `key` and `value`; `m` stays usable |
-| `vec.push(v, x)`, `vec.set(v, i, x)`, `vec.insert(v, i, x)`, `vec.remove_at(v, i)` | the new vector; `v` stays as it was, so write `v = vec.push(v, x);` |
+| `vec.push(v, x)`, `vec.set(v, i, x)`, `vec.insert(v, i, x)`, `vec.remove_at(v, i)` | the new vector; `v` stays as it was, so write `v = vec.push(v, x);` (as a statement alone it does nothing, warning `E6008`) |
 | `vec.pop(v)` | the vector without its last element, and not the element: read `vec.last(v)` first |
 | `vec.first(v)`, `vec.last(v)`, `vec.get(v, i)` | `Option[T]`; `v[i]` gives the element itself, and panics when there is none |
 | `vec.take_at(v, i)`, `vec.swap_remove(v, i)` | `(Option[T], Vec[T])`: the element and the rest, or `None` and the whole vector when there is no element `i` |

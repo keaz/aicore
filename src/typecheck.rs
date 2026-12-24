@@ -28,6 +28,7 @@ mod number_literals;
 mod references;
 mod supertraits;
 mod trait_methods;
+mod unused_results;
 
 use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
@@ -696,6 +697,8 @@ struct Checker<'a> {
     open_calls: BTreeMap<ir::NodeId, OpenCall>,
     /// Totality facts of every function and method, by symbol.
     total_fns: BTreeMap<ir::SymbolId, TotalFnFacts>,
+    /// The functions that only give a result, for `unused_results`.
+    functions_without_effects: BTreeMap<ir::SymbolId, &'a ir::Function>,
     /// Names of functions and methods by symbol, for recursion messages.
     function_names_by_symbol: BTreeMap<ir::SymbolId, String>,
     /// Structs whose `invariant` is checked at run time on construction.
@@ -1498,6 +1501,7 @@ impl<'a> Checker<'a> {
             failed_values: 0,
             open_calls: BTreeMap::new(),
             total_fns: collect_total_fn_facts(program),
+            functions_without_effects: unused_results::functions_without_effects(program),
             function_names_by_symbol: collect_function_names(program),
             invariant_structs: program
                 .items
@@ -3900,6 +3904,7 @@ impl<'a> Checker<'a> {
             self.observe_fn_return_hole(&func.name, &body_ty);
         }
         self.check_mutability(func);
+        self.check_unused_results(func);
         self.check_resource_protocols(func);
 
         if !self.types_compatible(&ret_type, &body_ty) {

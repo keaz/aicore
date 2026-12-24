@@ -77,6 +77,11 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 - `return expr` directly before a block's closing `}` may omit the `;`; it is then the block's tail expression (see `return_expr` in [Expressions](./expressions.md)).
 - Statements after a diverging statement (`return ...;`, `panic(...);`, `break;`, `continue;`) are unreachable, and a block that ends with one has the bottom type, so it satisfies any expected type.
 - Expression statements evaluate side effects and discard values. An expression that ends in a block (`if`, `match`, `while`, `loop`, `for`, `{ ... }`, `unsafe { ... }`) needs no `;` when more statements follow; directly before the closing `}` it is the block's tail.
+- A statement that only throws away a result is a warning (`E6008`). `vec.push(v, x);` changes nothing, because a `Vec` is a value and `push` returns the new one; write `v = vec.push(v, x);`. The same holds for the last value of a loop body and for the branches of an `if` or `match` whose value nothing uses. Write `let _ = f(x);` to throw a result away on purpose. There is no warning when the call can do something else:
+  - the function declares an effect, or is `async`, `unsafe` or `extern`;
+  - a parameter is a `RefMut`, a function value, a `dyn` value, or has a type parameter with a bound that is no core trait;
+  - a parameter is an object that changes in place, or contains one: `Map`, `Set`, `ByteBuffer`, a lock, a channel. So `map.insert(m, k, v);` is right as it is;
+  - the result, or a value made for the call, has one owner, so its end closes a handle or runs a `drop` method.
 - Runtime assertions are represented as `Stmt::Assert` in IR after contract lowering and must type-check as `Bool` (`E1206`). They are not user syntax: `assert(x)` in source is an unknown callable (`E1218`).
 - Missing statement semicolons are parser errors with deterministic autofix hints (insert `;`) for `let` (`E1033`), assignment (`E1062`), and `return` (`E1034`).
 - Scope is lexical; nested blocks create nested binding scopes.

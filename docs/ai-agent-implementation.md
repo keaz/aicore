@@ -1573,6 +1573,13 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Paths with different integer types, and paths that become a `dyn` value: `converted_type_of_paths` (`src/typecheck/branch_types.rs`) chooses the type of an `if`, `match` or `loop`. The type is recorded for the expression, and code generation converts the value at the end of each path (`widen_path_value`, `store_match_arm_value`). Where a `dyn` value is expected, code generation takes the recorded type, not the expected one: `Int` and `Int8` paths first become an `Int` when `Int8` has no `impl`. A loop collects its breaks in `LoopContext::breaks` and compares them at its end.
 - Tests: `tests/number_literal_tests.rs`. Examples: `examples/core/number_literal_types.aic` and `examples/core/number_literal_out_of_range_invalid.aic` (`E1204`), `examples/core/branch_integer_types.aic`.
 
+## Unused Results (`E6008`)
+
+- `src/typecheck/unused_results.rs` runs after the check of each function body, so it has the types and the functions that the calls mean (`call_symbols`). A default method that an `impl` inherits is not checked again.
+- The declaration of the function decides (`can_act`), not the types at the call: a function can do nothing with a value of an unbounded type parameter. A new type of the runtime that changes in place belongs in `HANDLE_TYPES` or `COUNTED_TYPES` of `src/ownership.rs`; then calls with it give no warning.
+- It says nothing about calls of trait methods through a bound or a `dyn` value, and nothing about function values.
+- Tests: `tests/unused_result_tests.rs`.
+
 ## Ranges, Range Patterns and `@` Bindings (SYNTAX-T11, #458)
 
 - Language surface: range values `a..b` / `a..=b` (`std.range::Range[T]`), slices `v[a..b]` (and the open forms), range patterns `lo..=hi` / `lo..hi` / `lo..` / `..=hi`, negative and float literal patterns, `name @ pattern`. Rules: `docs/reference/expressions.md`, `docs/reference/pattern-matching.md`.

@@ -1,6 +1,6 @@
 # Diagnostic Code Catalog
 
-This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (373 codes).
+This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (374 codes).
 
 Each code has one row: what the compiler reports, how to produce it, and how to fix it.
 `tests/diagnostic_catalog_tests.rs` runs every trigger and fix program in this table, so the
@@ -404,6 +404,7 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E6005` | warn-unused | With `--warn-unused`, a function that is not reachable from `main` (and is not extern or intrinsic) is reported as a warning. | `fn dead() -> Int { 1 } fn main() -> Int { 0 }` | `fn main() -> Int { 0 }` |
 | `E6006` | warn-unused | With `--warn-unused`, a local binding that is never read is reported as a warning with an underscore-prefix fix. | `fn main() -> Int { let value = 1; 0 }` | `fn main() -> Int { let _value = 1; 0 }` |
 | `E6007` | retired | Historical Windows build-target net/TLS strategy guard, no longer emitted since Windows parity landed. | Not emitted by the current compiler: no emit site exists in `src/` or `compiler/`; the code stays registered for compatibility. | If it appears, rebuild with current tooling; it comes from a stale compiler or stale generated artifacts. |
+| `E6008` | check | A statement throws away the result of a call whose function has no effects and cannot change anything of the caller; reported as a warning. | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x); x }` | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x) }` |
 
 ## Self-host meanings of shared codes
 

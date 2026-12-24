@@ -565,7 +565,7 @@ impl Checker<'_> {
 
     /// The variable at the start of a place, and the place as text. `None` when
     /// `expr` is not a place.
-    fn borrowed_path<'e>(&self, expr: &'e ir::Expr) -> Option<(&'e str, String)> {
+    pub(super) fn borrowed_path<'e>(&self, expr: &'e ir::Expr) -> Option<(&'e str, String)> {
         let (base, step) = match &expr.kind {
             ir::ExprKind::Var(name) => return Some((name, name.clone())),
             ir::ExprKind::FieldAccess { base, field } => (base.as_ref(), field.as_str()),
