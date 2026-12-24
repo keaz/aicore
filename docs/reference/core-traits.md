@@ -78,6 +78,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - A core trait can be implemented for a struct or enum of the program only. An `impl` for a built-in type, a type of `std` or a type parameter is `E1356`: the program could change what `==` means inside `std`. Put the value into a struct of the program.
 - An `impl` for one instance of a generic type (`impl Eq[Pair[Int]]`) is for this instance. `Pair[String]` keeps the comparison by fields.
+- An `impl` can be for all instances, `impl[T] Eq[Pair[T]]`, or for those whose type arguments have a trait: `impl[T: Display] Display[Pair[T]]`. A `Pair` that does not satisfy the bound does not have the trait. This also holds for `Eq`: with `impl[T: Shape] Eq[Pair[T]]`, a `Pair[String]` has no `==`, also not by its fields.
+- An `impl` for all types is `E1353`, also with a bound (`impl[T: Shape] Eq[T]`): each new `impl Shape` would change what `==` means for a type. Implement the core trait for each type, or for a generic struct that holds the value.
 - Only the traits of `std.traits` have these meanings. A trait `Eq` that a program declares itself changes no operator.
 - A method can be `total`, and then a `total fn` can use the operator (`E2013` otherwise).
 - The built-in implementations call the methods of the program for the parts: `[a] == [b]` and `Some(a) == Some(b)` run `impl Eq` of the item type.

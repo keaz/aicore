@@ -1,0 +1,153 @@
+module examples.core.generic_impls;
+
+import std.io;
+import std.string;
+import std.traits;
+import std.vec;
+
+// The type parameters of an `impl` come right after the word `impl`. All its
+// methods have them, so `Stack[Int]` and `Stack[String]` share this code.
+struct Stack[T] {
+    items: Vec[T],
+}
+
+impl[T] Stack[T] {
+    fn new() -> Stack[T] {
+        Stack {items: vec.new_vec()}
+    }
+    fn push(&mut self, item: T) -> () {
+        self.items = vec.push(self.items, item);
+    }
+    fn size(self: Stack[T]) -> Int {
+        vec.vec_len(self.items)
+    }
+    fn top(self: Stack[T]) -> Option[T] {
+        vec.last(self.items)
+    }
+    // A method can have type parameters of its own.
+    fn map[U](self: Stack[T], change: Fn(T) -> U) -> Stack[U] {
+        let mut out: Stack[U] = Stack::new();
+        for item in self.items {
+            out.push(change(item));
+        };
+        out
+    }
+}
+
+// Two blocks can have a method with one name when no type fits both heads.
+impl Stack[Int] {
+    fn total(self: Stack[Int]) -> Int {
+        let mut sum = 0;
+        for item in self.items {
+            sum += item;
+        };
+        sum
+    }
+}
+
+impl Stack[String] {
+    fn total(self: Stack[String]) -> Int {
+        let mut sum = 0;
+        for item in self.items {
+            sum += string.len(item);
+        };
+        sum
+    }
+}
+
+// An `impl` of a trait for every type with another trait.
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+trait Describe[T] {
+    fn describe(self: T) -> String;
+}
+
+impl[T: Shape] Describe[T] {
+    fn describe(self: T) -> String {
+        f"area {self.area()}"
+    }
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
+}
+
+// A stack is a shape when its items are shapes. So it has `describe` too, and a
+// stack of stacks of squares has it as well.
+impl[T: Shape] Shape[Stack[T]] {
+    fn area(self: Stack[T]) -> Int {
+        let mut sum = 0;
+        for item in self.items {
+            sum += item.area();
+        };
+        sum
+    }
+}
+
+fn largest[T: Describe](item: T) -> String {
+    f"<{item.describe()}>"
+}
+
+// The operators and f-strings use an `impl` for a generic type like every other one.
+struct Pair[A] {
+    first: A,
+    second: A,
+}
+
+impl[A: Display] Display[Pair[A]] {
+    fn display(self: Pair[A]) -> String {
+        f"({self.first}, {self.second})"
+    }
+}
+
+// `drop` runs once for each lease, whatever it holds.
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Lease[T] {
+    name: String,
+    value: T,
+}
+
+impl[T] Drop[Lease[T]] {
+    fn drop(self: Lease[T]) -> () effects { io } capabilities { io } {
+        println_str(f"end of {self.name}");
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut numbers: Stack[Int] = Stack::new();
+    numbers.push(20);
+    numbers.push(22);
+    let words = numbers.map(|n: Int| -> String {
+        f"no. {n}"
+    });
+    println_str(f"{numbers.size()} numbers, {words.total()} letters");
+    println_str(match words.top() {
+        Some(word) => word,
+        None => "none",
+    });
+    let mut squares: Stack[Square] = Stack::new();
+    squares.push(Square {side: 3});
+    squares.push(Square {side: 4});
+    println_str(squares.describe());
+    println_str(largest(Square {side: 5}));
+    let pairs = Pair {first: Pair {first: 1, second: 2}, second: Pair {first: 3, second: 4}};
+    println_str(f"{pairs}");
+    {
+        let first = Lease {name: "a number", value: 1};
+        let second = Lease {name: "a word", value: "x"};
+        println_int(first.value + string.len(second.value));
+    };
+    println_int(numbers.total());
+    0
+}

@@ -20,7 +20,7 @@ A non-`std.*` module that contains a `for` loop over a collection or an iterator
 - `Iterable[Collection, Item, State]` with `iter[A, B](self: Collection) -> LazyIter[Item, State]`
 - `LazyIterOps[IterType, Item, State]` for the adapter methods
 
-The trait methods `next` and `iter` declare two type parameters (`[A, B]`) that their signatures do not use. An impl of the trait must declare two as well, or the impl does not match the trait (`E1108`).
+The trait methods `next` and `iter` declare two type parameters (`[A, B]`) that their signatures do not use. An impl of the trait must declare two as well, or the impl does not match the trait (`E1108`). They are no type parameters of the `impl`: an iterator for a generic type has both, `impl[T] Iterator[Stack[T], T] { fn next[A, B](self: Stack[T]) -> IterStep[T, Stack[T]] { .. } }`.
 
 Built-in implementations:
 

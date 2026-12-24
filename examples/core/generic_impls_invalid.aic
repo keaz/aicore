@@ -1,0 +1,60 @@
+module examples.core.generic_impls_invalid;
+
+import std.vec;
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+trait Describe[T] {
+    fn describe(self: T) -> String;
+}
+
+struct Stack[T] {
+    items: Vec[T],
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
+}
+
+impl[T: Shape] Describe[T] {
+    fn describe(self: T) -> String {
+        f"area {self.area()}"
+    }
+}
+
+// A `Square` is a `Shape`, so both blocks are for it (E1351).
+impl Describe[Square] {
+    fn describe(self: Square) -> String {
+        "square"
+    }
+}
+
+// The block does not say that `T` is a type parameter (E1352).
+impl Shape[Stack[T]] {
+    fn area(self: Stack[T]) -> Int {
+        0
+    }
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+// `drop` would run for each value of the program (E1353).
+impl[T] Drop[T] {
+    fn drop(self: T) -> () {
+        ()
+    }
+}
+
+fn main() -> Int {
+    0
+}

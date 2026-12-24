@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Pattern Matching](./pattern-matching.md)
 
-This page documents generic syntax and inference/coherence behavior. Impl coherence is checked in `src/resolver.rs`, bounds and inference in `src/typecheck.rs`, and instantiation names come from `src/mangle.rs`.
+This page documents generic syntax and inference/coherence behavior. Equal `impl` blocks are found in `src/resolver.rs`, overlaps in `src/typecheck/impl_match.rs`, bounds and inference in `src/typecheck.rs`, and instantiation names come from `src/mangle.rs`.
 
 ## Grammar
 
@@ -24,12 +24,12 @@ trait_decl       = "trait" ident generics? supertraits? (";" | "{" trait_method*
 supertraits      = ":" supertrait ("+" supertrait)* ;
 supertrait       = trait_name type_args? ;         (* `Shape`, `Convert[T, Int]` *)
 trait_method     = ("async" | "unsafe")* "fn" ident generics? "(" ... ")" "->" type where_clause? ... (";" | block) ;
-impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
+impl_decl        = "impl" generics? type where_clause? (";" | "{" impl_method* "}") ;
 ```
 
 ## Semantics and Rules
 
-- Generic parameters are supported on functions, structs, enums, and traits. Bounds can be written on function, method, struct, enum and type alias parameters (`struct S[T: Show]`, `enum E[T: Show + Size]`); `where` clauses only on functions and trait methods. Bounds on type alias parameters must name known traits (`E1259`), but an applied alias is checked through the type it expands to: `type H[T: Show] = Holder[T];` is needed for `Holder`'s bound, and `H[Bool]` is `E1258` because `Holder[Bool]` is.
+- Generic parameters are supported on functions, structs, enums, traits, and `impl` blocks. Bounds can be written on function, method, struct, enum and type alias parameters (`struct S[T: Show]`, `enum E[T: Show + Size]`); `where` clauses only on functions, trait methods and `impl` blocks. Bounds on type alias parameters must name known traits (`E1259`), but an applied alias is checked through the type it expands to: `type H[T: Show] = Holder[T];` is needed for `Holder`'s bound, and `H[Bool]` is `E1258` because `Holder[Bool]` is.
 - Type arguments use square-bracket syntax (`Name[T]`).
 - Generic method declarations are supported inside both inherent impl blocks and trait impl blocks.
 - Function and trait-method declarations support `where` clauses, and inline bounds are equivalent to the same constraints written in `where`.
@@ -57,7 +57,7 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Trait bounds on generic params are validated:
   - bound traits must exist (`E1259`)
   - a bound `T: Show` needs a trait with exactly one type parameter, which stands for the implementing type: `trait Show[T] { fn show(self: T) -> Int; }` (`E1259` for other arities). A trait without type parameters, the kind `dyn` needs, cannot be a bound, and a trait with a type parameter cannot be used as `dyn` (`E1370`)
-  - concrete substitutions must have matching `impl Trait[ConcreteType];` (`E1258`)
+  - concrete substitutions must have a matching `impl` (`E1258`): `impl Trait[ConcreteType];`, or a [generic one](#generic-implementations) whose own bounds hold
   - a type parameter in scope satisfies a bound when its own bounds (inline or in a `where` clause) include the trait: `fn outer[T: Show](y: T) -> Int { inner(y) }` calls `fn inner[T: Show]`, and `fn outer[T](y: T)` or `fn outer[T: Size](y: T)` is `E1258` with the help ``add the bound to 'T' (`T: Show`)``. Inside a trait's method signatures, `Self` and the trait's own parameter satisfy that trait
 - Bounds on struct and enum parameters are checked like function bounds (#515). The declaration reports an unknown trait or a trait whose arity is not 1 (`E1259`). Every type that applies the struct or enum needs type arguments that satisfy the bounds (`E1258`, `type 'Bool' does not satisfy trait bound 'T: Show' of struct 'Holder'`):
   - types written in parameters, return types, struct fields, enum payloads, type aliases (also where an alias is applied), `let` and closure annotations, `impl` headers, `as` targets and explicit type arguments, including nested ones (`Option[Holder[Bool]]`, `(Int, Choice[Bool])`, `Fn(Holder[Bool]) -> Int`)
@@ -70,8 +70,8 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
   - A method that several bounds of the parameter declare (`T: ShowA + ShowB`) is `E2104`. Pass the value to a function that has one of the bounds, and call the method there.
   - A call on a value of a known type follows the rules in [Modules](./modules.md#methods-with-equal-names).
 - The traits of `std.traits` (`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone`) are also what the operators and `f"{x}"` use, and the types of the language have them without an `impl`: `fn newest[T: Ord](a: T, b: T) -> T { if a > b { a } else { b } }` works for `Int`, `String` and tuples. `==` needs no bound. See [Core Traits](core-traits.md).
-- Resolver enforces impl coherence for identical `(trait, type-argument tuple)` combinations (`E1105`).
-- Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise) and can expose generic behavior through method-level generics: `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`.
+- Two `impl` blocks of a trait for one type are an error: see [Overlaps](#overlaps).
+- Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise). The type parameters belong to the block, `impl[T] Box[T] { fn get(self: Box[T]) -> T { self.value } }`, or to each method, `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`: see [Generic implementations](#generic-implementations).
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
 - A trait method can have a body, which an `impl` can leave out: see [Default method bodies](#default-method-bodies).
 - A trait can ask for other traits: see [Supertraits](#supertraits).
@@ -84,6 +84,110 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Concrete generic instantiations are recorded in IR metadata (`generic_instantiations`) with deterministic mangled keys.
 - Mangled keys escape each component and join the type arguments with `_S`: `pair[Int, Bool]` is `fn_pair_SInt_SBool`. Generic functions that share a bare name across modules (a user `first[T]` and a `first[T]` in another module) are recorded as separate instantiations; their keys include the function symbol as `#<symbol>`, escaped as `_x23_` (`fn_first_x23_1_SInt`).
 - Mangling is injective, so distinct instantiations never share a name. `E1255` (mangling collision) remains only as an internal backstop.
+
+## Generic implementations
+
+The type parameters of an `impl` come right after the word: `impl[T] Stack[T]`. They hold for the whole block, so the block is for every `Stack`.
+
+```aic
+import std.io;
+import std.vec;
+
+struct Stack[T] { items: Vec[T] }
+
+impl[T] Stack[T] {
+    fn new() -> Stack[T] { Stack { items: vec.new_vec() } }
+    fn push(&mut self, item: T) -> () { self.items = vec.push(self.items, item); }
+    fn size(self: Stack[T]) -> Int { vec.vec_len(self.items) }
+    fn with[U](self: Stack[T], other: U) -> (Int, U) { (self.size(), other) }
+}
+
+impl Stack[Int] {
+    fn total(self: Stack[Int]) -> Int {
+        let mut sum = 0;
+        for item in self.items { sum += item; };
+        sum
+    }
+}
+
+trait Shape[T] { fn area(self: T) -> Int; }
+
+trait Describe[T] { fn describe(self: T) -> String; }
+
+struct Square { side: Int }
+
+impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
+
+// A stack of shapes is a shape.
+impl[T: Shape] Shape[Stack[T]] {
+    fn area(self: Stack[T]) -> Int {
+        let mut sum = 0;
+        for item in self.items { sum += item.area(); };
+        sum
+    }
+}
+
+// Everything with an area can describe itself.
+impl[T: Shape] Describe[T] {
+    fn describe(self: T) -> String { f"area {self.area()}" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut numbers = Stack::new::[Int]();
+    numbers.push(4);
+    numbers.push(5);
+    println_int(numbers.total()); // 9
+    println_int(numbers.with("more").0); // 2
+    let mut squares: Stack[Square] = Stack::new();
+    squares.push(Square { side: 3 });
+    println_str(squares.describe()); // area 9
+    0
+}
+```
+
+- **The name decides.** `impl[T] Stack[T]` adds methods to a type, and `impl[T: Shape] Describe[T]` implements a trait. Both have one form; the name after `impl[..]` is that of a type or of a trait. A declaration in the module counts first, then the imported modules. When a type and a trait of two imported modules have the name, it is the trait, and the path says it otherwise: `impl[T] shapes.Stack[T]`. A name that is neither is `E1103`. An alias stands for its type: with `type Ints = Stack[Int]`, `impl Ints { .. }` is a block for `Stack[Int]`.
+- **Bounds.** `impl[T: Shape] Describe[T]` and `impl[T] Describe[T] where T: Shape` are the same. The block is for the types whose arguments have the traits, and its methods can use them. A type satisfies a bound by such a block too: with the blocks above, a `Stack[Stack[Square]]` goes to a function with the bound `T: Describe`.
+- **Every type parameter is declared, and named by the header.** `impl Shape[Stack[T]]` without `[T]` is `E1352`, and the fix adds it. `impl[T, U] Stack[T]` is `E1352` too, because nothing says what `U` is.
+- **Type parameters of a method** come after those of the block: `Stack::with::[Int, Bool](numbers, true)`. A method cannot declare a name of the block again (`E1111`).
+- **Blocks without type arguments.** In `impl Stack { fn get[T](self: Stack[T], n: Int) -> T { .. } }` each method declares what it needs. This form stays valid.
+- **One instance.** `impl Stack[Int]` is for this instance. `impl Stack[Int]` and `impl Stack[String]` can both have a method `total`.
+- **Traits with several type parameters** take any types: `impl[T] Convert[Stack[T], T]`.
+- **Methods for all types** need a trait: `impl[T] T { .. }` is `E1106`.
+- Everything else works as for other blocks: default bodies, supertraits, `dyn` values, `async` methods and [core traits](./core-traits.md). A block `impl[T] Drop[Lease[T]]` has rules of its own, see [Memory](./memory.md#what-is-freed-and-when).
+- Types that need each other's bound do not have it: with only `impl[T: Left] Right[T]` and `impl[T: Right] Left[T]`, no type has one of the traits.
+- A method that calls itself with a larger type each time, such as `Stack[Stack[T]]` in a method of `Stack[T]`, would need an endless number of functions. It is `E1293`, or `E5037` in `aic build` when the call goes through another function.
+
+### Overlaps
+
+A type has one `impl` of a trait at most, so a call has one meaning. Two blocks that fit one type are `E1351`, and the message names the type and both places:
+
+```text
+impl[T: Shape] Describe[T] { .. }
+impl Describe[Square] { .. }     // E1351 when `Square` has `Shape`
+```
+
+- There is no "more special" block that wins. Give the special type a struct of its own, or make the general block smaller with a bound.
+- Bounds count. The two blocks above are fine as long as `Square` has no `Shape`, because the compiler sees the whole program. While the type is open, a bound counts as one that can hold: `impl[T: Shape] Describe[Stack[T]]` and `impl[T: Named] Describe[Stack[T]]` overlap, also while no type has both traits.
+- Traits with several type parameters compare all of them. `impl[T] To[T, Int]` and `impl[U] To[Vec[U], U]` meet at `To[Vec[Int], Int]`.
+- Two methods with one name for one type are `E1351` too when their blocks are in one module. In different modules each module calls its own.
+- Two `impl` blocks without type parameters for the same types are `E1105`.
+
+**What this costs.** Every module can implement every trait for every type, also when both come from other packages. The compiler checks the whole program and not each package, so:
+
+- A new `impl` in a package can give a program that uses it an overlap error, although neither changed anything else. This also holds for a new `impl Shape[Square]` that makes a bound true.
+- Two packages with an `impl` of one trait for one type cannot be used in one program.
+
+A package for others should therefore implement its own traits, or traits for its own types, and avoid blocks for all types of a trait that others implement.
+
+### Methods of the type come first
+
+When the header of a block of the type fits the value and the block has the method, the traits are not asked:
+
+- Among such blocks the bounds choose; the overlap check leaves one at most.
+- When no bound holds, the call is `E1258`. It does not fall back to a trait, because then a new bound or `impl` elsewhere would silently change what the call runs. The help names the trait's method if there is one; a function with a bound calls it.
+- Without a fitting header, the traits are asked. A block counts only when its bounds hold, and several are `E2104` ([Methods with equal names](./modules.md#methods-with-equal-names)).
+
+`examples/core/generic_impls.aic` is a runnable program, and `examples/core/generic_impls_invalid.aic` shows the errors.
 
 ## Default method bodies
 

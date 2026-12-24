@@ -210,9 +210,9 @@ The sections below intentionally separate `Current behavior` from `Target behavi
 
 - Current behavior:
   - Inline trait bounds on generics are available, including multi-bounds (`T: A + B`).
-  - Function and trait-method `where` clauses are implemented (including multi-bound forms).
+  - Function, trait-method and `impl` `where` clauses are implemented (including multi-bound forms).
   - Inline and `where` bounds can be mixed on the same declaration.
-  - `where` is not accepted on `struct`, `enum` or `impl` declarations (`E1011` on a struct, `E1016` on an enum, `E1058` on an impl). Inline bounds on struct and enum parameters (`struct S[T: A]`) are checked (#515): an unknown trait is `E1259` at the declaration, and every written type, struct literal, tuple-struct constructor or enum constructor whose type argument does not satisfy the bound is `E1258`.
+  - `where` is not accepted on `struct` or `enum` declarations (`E1011` on a struct, `E1016` on an enum). Inline bounds on struct and enum parameters (`struct S[T: A]`) are checked (#515): an unknown trait is `E1259` at the declaration, and every written type, struct literal, tuple-struct constructor or enum constructor whose type argument does not satisfy the bound is `E1258`.
 - Target behavior:
   - Extend `where`-clause support to additional declaration forms only if/when that scope is explicitly adopted.
   - Keep inline and `where` syntaxes semantically equivalent.

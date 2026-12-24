@@ -532,14 +532,18 @@ Notes:
 - **4.2** A trait method can have a default body, and an `impl` can leave the method out. [Generics](../reference/generics.md#default-method-bodies) has the rules.
   - *Checks:* the body is checked once, with the trait, also without an `impl`. In a loaded program it is a generic function in the module of the trait, and an `impl` that leaves the method out gets a method that calls it. So bounds, `dyn`, `async`, `&mut self`, ownership and leak checks work as for every other method.
   - *Decisions:* `drop` of the trait `Drop` cannot have a default body. Contracts on trait methods stay an error with a body too (`E1089`), until [#491]. In a default body `self.name()` always means the method of the trait. Two traits can give one type the same method; only a call that does not say which one is an error (`E2104`).
-  - *Limit:* until 4.4, an `impl` for a generic type (`impl Shape[Wrapper[V]]`) has to write one method at least, because only the type parameters of a method say what `V` is.
   - Code `E1342`; `E1098` is retired, and `E1343` and `E1344` are not used. Examples `examples/core/trait_default_methods.aic` (prints `end of lease 2` last) and `examples/core/trait_default_methods_invalid.aic`.
 - **4.3** A trait can name supertraits: `trait Solid[T]: Shape + Convert[T, Int]`. [Generics](../reference/generics.md#supertraits) has the rules.
   - *Checks:* an `impl` without the `impl` of a supertrait is an error at the `impl`. A bound gives the methods of all supertraits, and a trait that two paths reach counts once. The bounds of the other type parameters of a trait now hold at each `impl` (`E1258`); before, only an inherited default body checked them. A private trait of another module is `E2102` in a bound, a supertrait, an `impl` and a `dyn` type; before, only traits with `pub(crate)` were checked.
   - *Decisions:* a method hides the one with its name in a supertrait. A `dyn Solid` becomes a `dyn Shape` without a copy, because the vtable has a pointer to the vtable of each supertrait. A supertrait with several type parameters names all its type arguments, and this is the way to a bound for such a trait. A public trait can have a private supertrait: only the module of the supertrait can implement it.
-  - *Limits:* a `dyn` value satisfies no bound, also not one of its supertraits, and `f"{value}"` does not take a `dyn` value with the supertrait `Display`; `value.display()` works. A marker trait for a generic type (`impl Tag[Wrapper[V]];`) needs 4.4.
+  - *Limits:* a `dyn` value satisfies no bound, also not one of its supertraits, and `f"{value}"` does not take a `dyn` value with the supertrait `Display`; `value.display()` works.
   - Codes `E1349` and `E1350`. Examples `examples/core/supertraits.aic` (prints 42 last) and `examples/core/supertraits_invalid.aic`.
-- **4.4** `impl[T] Wrapper[T]` is a parse error today.
+- **4.4** An `impl` can have type parameters with bounds: `impl[T] Stack[T]` adds methods to a type, and `impl[T: Shape] Describe[T]` implements a trait for every type with another one. [Generics](../reference/generics.md#generic-implementations) has the rules.
+  - *Checks:* two blocks that fit one type are an error (`E1351`), over all modules, with bounds counted. A type parameter of the header has to be declared (`E1352`, with a fix); before, the methods declared it. A type now satisfies a bound by a block for a generic type (`impl Show[W[T]]` for a `W[Int]`); before, that was `E1258`.
+  - *Decisions:* no block goes before another one, so there is no specialization. Every module can implement every trait for every type. The price: a new `impl` in a package can give a program an overlap error, and two packages with an `impl` of one trait for one type cannot be used together. An inherent method hides the ones of traits as soon as its header fits, also when its bound does not hold. `Drop` and the traits of `std.traits` are not for all types (`E1353`).
+  - *Memory:* `impl[T] Drop[Lease[T]]` ends every lease once. `impl Drop[Lease[Int]]` is for this instance, and other leases end without a `drop`.
+  - *Limits:* a recursion through two functions that needs endlessly many types passes `aic check` and fails in `aic build` (`E5037`), as for other generic functions. `Iterator::next` and `Iterable::iter` keep their two spare type parameters until 4.5.
+  - Codes `E1351` to `E1353`. Examples `examples/core/generic_impls.aic` (prints 42 last) and `examples/core/generic_impls_invalid.aic`.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
 - **4.7** A `Map` takes every key type with `Hash` and `Eq`, and every value type that is data; a `Set` the same types as members. [Maps and Sets](../reference/maps-and-sets.md) has the rules.
   - *Order:* ascending keys when the key type has `Ord`, otherwise the order in which the keys came. It never depends on hashes, so it is the same in each run and on each platform. `UInt64` keys from 2^63 on came first before, because they were compared as signed numbers.
@@ -636,7 +640,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1342`-`E1344` | [#477] default methods (4.2); `E1343` and `E1344` are not used |
 | `E1345`-`E1348` | [#478] associated items (4.5) |
 | `E1349`-`E1350` | [#479] supertraits (4.3) |
-| `E1351`-`E1354` | [#480] generic and blanket impls (4.4) |
+| `E1351`-`E1354` | [#480] generic and blanket impls (4.4); `E1354` is not used |
 | `E1355`-`E1357` | [#481] core traits (4.1) |
 | `E1358`-`E1360` | [#482] derive (4.6) |
 | `E1361`-`E1362` | [#483] generic map keys (4.7) |

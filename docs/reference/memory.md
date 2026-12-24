@@ -196,7 +196,7 @@ fn main() -> Int {
 }
 ```
 
-To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `Drop` is implemented for one concrete type at a time: with `impl Drop[Named[Int]]`, a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
+To use a value in two places, pass it to functions that only read it, or read what you need from it before it moves. `impl[T] Drop[Named[T]]` is for all types `Named`. `impl Drop[Named[Int]]` is for this one only, and a `Named[Bool]` is still shared. See [`examples/core/drop_single_owner.aic`](../../examples/core/drop_single_owner.aic).
 
 `Map` and `Set` cannot store a value with one owner (`E1362`): keep such values in a `Vec` and store their indexes.
 
@@ -448,6 +448,9 @@ Examples: [`references.aic`](../../examples/core/references.aic), [`change_behin
   - a handle that moved is closed by its new owner and not in the scope it leaves; one that moved on some paths only is closed on the others
 - Language-level `Drop` methods:
   - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
+  - for a generic struct, `impl[T] Drop[Lease[T]] { fn drop(self: Lease[T]) -> () { ... } }` gives all instances a `drop`. It cannot ask for more than the struct does: `impl[T: Show] Drop[Lease[T]]` is `E1353`, except when the struct has the bound too (`struct Lease[T: Show]`). Otherwise some values would end without a `drop`, and nothing would say so
+  - `impl Drop[Lease[Int]]` is for this instance alone. **All other leases end without a `drop`**, also in a generic function that takes a `Lease[T]`
+  - an `impl[T] Drop[T]` for all types is `E1353`
   - `drop` in the trait ends with `;`. A default body is `E1342`, because each type needs its own end. Other traits can have default bodies, and a value with one owner that such a body takes is dropped as in every other function
   - a value of the type has one owner: `drop` runs once, when that owner goes away, wherever the value lives (a local, field, container, closure or async frame). A value that moved runs `drop` in the scope of its new owner, and one that moved on some paths only runs it at the end of its scope on the others
   - after `drop` returns, the memory of the value is freed and the handles in the fields of `self` are closed, unless `drop` closed them
@@ -854,7 +857,7 @@ These limits belong to the model. No later version is planned to remove them.
 | A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |
 | A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
 | A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |
-| `Drop` works for one concrete type at a time: a struct or enum of your program, or a handle type such as `Map[String, Int]`. For `String`, `Vec`, a tuple and other types it is `E1375`. | Put the value into a struct. |
+| `Drop` works for a struct or enum of your program, generic or not, and for a handle type such as `Map[String, Int]`. For `String`, `Vec`, a tuple and other types it is `E1375`. | Put the value into a struct. |
 | The signature does not show whether a function takes a parameter, so a change of the body can break its callers. | Look at the mode, see [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter). |
 | A copy that nobody meant is no error. It costs time and memory when the value changes later. | `aic check --report-shares`, and [`#[no_share]`](#no_share) where a copy would be too slow. |
 | A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
@@ -892,6 +895,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1340`: a closure with a captured `RefMut` runs in `panic.catch`
 - `E1341`: the closure for `panic.catch` changes a captured variable
 - `E1342`: `drop` of a trait `Drop` has a default body
+- `E1353`: a `Drop` implementation for all types, or with a bound that the struct does not have
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1362`: a `Map` or `Set` should keep such a value
 - `E1328`: a generic function that copies its argument is called with such a value

@@ -48,6 +48,7 @@ examples/core/std_type_without_import_invalid.aic E1313 # shows a std type used 
 examples/core/struct_literal_in_head_invalid.aic E1377 # shows struct literals that need parentheses before a block
 examples/core/total_functions_invalid.aic E2012,E2013,E2014,E2015 # shows one violation of each `total` function rule
 examples/core/supertraits_invalid.aic E1259,E1349,E1350 # shows a missing `impl` of a supertrait, a cycle and an unknown supertrait
+examples/core/generic_impls_invalid.aic E1351,E1352,E1353 # shows two `impl` blocks for one type, a type parameter that is not declared and a `Drop` for all types
 examples/core/trait_method_types_invalid.aic E1108,E1214,E2104 # shows another signature than that of the trait, a wrong argument of a generic trait method, and an ambiguous method
 examples/core/trait_unsupported_members_invalid.aic E1084,E1085 # shows unsupported trait members
 examples/core/trait_default_methods_invalid.aic E1107,E1229,E1342 # shows errors about default bodies of trait methods
