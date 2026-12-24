@@ -10558,6 +10558,9 @@ fn main() -> Int {
     assert_eq!(mode_list(&close["target"]), ["m takes unique"]);
     let size = json(&["context", "--for", "function", "map.size", "--json"]);
     assert_eq!(mode_list(&size["target"]), ["m borrows unique"]);
+    let finish = ["context", "--project", "src/main.aic", "--for", "function"];
+    let finish = run(&[&finish[..], &["finish"]].concat());
+    assert!(finish.contains("[d1] demo.modes.main"), "{finish}");
     let text = run(&["context", "--for", "function", "map.close_map"]);
     assert!(
         text.contains("  m takes: the caller loses the value"),

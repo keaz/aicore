@@ -548,6 +548,8 @@ JSON payload:
 
 When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
 
+`--project` is a folder or a file. A folder without `aic.toml` works too: the report then uses the `.aic` files in it.
+
 Functions of two modules can have one name, and each has its own dependencies and callers. For the program of the project, the type checker says which function a call means. For a file that the program does not load, the name of the call and the imports of the file say it, with these limits:
 
 - A method that several types of the visible modules have is listed for each of them. The same is true for a call through a trait, also in the program.

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
-use anyhow::bail;
+use anyhow::{bail, Context};
 use serde::Serialize;
 
 use crate::ast;
@@ -16,6 +16,7 @@ use crate::ownership::{self, ParameterMode};
 use crate::package_loader::resolve_entry_path;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
+use crate::project_root::{find_manifest_root, find_project_root, project_dir};
 use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::toolchain::default_std_root_for_tools;
@@ -100,8 +101,10 @@ struct TargetSelector {
     module: Option<String>,
 }
 
+/// The context of a function or a type. `project` is a folder or the file of a
+/// program.
 pub fn build_context_report(
-    project_root: &Path,
+    project: &Path,
     target_tokens: &[String],
     depth: usize,
     limit: Option<usize>,
@@ -110,7 +113,12 @@ pub fn build_context_report(
         bail!("--depth must be greater than 0");
     }
 
+    if !project_dir(project).exists() {
+        bail!("there is no file or folder `{}`", project.display());
+    }
     let selector = parse_target_selector(target_tokens)?;
+    let root = find_project_root(project);
+    let project_root = project_dir(&root);
     let mut symbols = symbol_query::list_symbols(project_root)?;
     let mut roots = vec![project_root.to_path_buf()];
     let is_project_target = symbols
@@ -134,15 +142,22 @@ pub fn build_context_report(
 
     let mut modes = ModeIndex::default();
     let mut call_graph = CallGraph::default();
-    let front = resolve_entry_path(project_root)
-        .and_then(|entry| run_frontend_with_options(&entry, FrontendOptions::default()));
+    let entry = match project.is_file() {
+        true => project,
+        false => project_root,
+    };
+    let front = resolve_entry_path(entry).and_then(|entry| {
+        run_frontend_with_options(&entry, FrontendOptions::default())
+            .with_context(|| format!("cannot load the program `{}`", entry.display()))
+    });
     match front {
         Ok(front) => {
             modes.add(&front);
             call_graph.add_program(&front);
         }
-        // A function of `std` has a context without a program too.
-        Err(_) if roots.len() > 1 => {}
+        // A folder of files without a program and a function of `std` have a
+        // context too: the files say which functions they call.
+        Err(_) if roots.len() > 1 || find_manifest_root(project).is_none() => {}
         Err(error) => return Err(error),
     }
     for root in &roots {
@@ -1421,6 +1436,37 @@ mod tests {
         let (callees, _) = calls(project.path(), "net.net_format_host_port");
         let intrinsic = "std.vec.aic_vec_push_intrinsic".to_string();
         assert!(callees.contains(&intrinsic), "{callees:?}");
+    }
+
+    #[test]
+    fn a_file_without_a_project_has_a_context() {
+        let folder = tempdir().expect("tempdir");
+        write_files(
+            folder.path(),
+            &[(
+                "task.aic",
+                "fn helper(n: Int) -> Int { n }\nfn main() -> Int { helper(1) }\n",
+            )],
+        );
+        let expected = (vec!["helper".to_string()], Vec::new());
+        assert_eq!(calls(folder.path(), "main"), expected);
+        assert_eq!(calls(&folder.path().join("task.aic"), "main"), expected);
+        let missing = folder.path().join("other.aic");
+        let error = build_context_report(&missing, &["main".to_string()], 1, None);
+        let error = error.expect_err("no file").to_string();
+        assert!(error.contains("other.aic`"), "{error}");
+
+        // A project has to name a file that exists.
+        write_files(
+            folder.path(),
+            &[(
+                "aic.toml",
+                "[package]\nname = \"p\"\nmain = \"src/app.aic\"\n",
+            )],
+        );
+        let error = build_context_report(folder.path(), &["main".to_string()], 1, None);
+        let error = error.expect_err("no main file").to_string();
+        assert!(error.contains("src/app.aic`"), "{error}");
     }
 
     #[test]

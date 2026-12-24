@@ -1670,15 +1670,14 @@ fn run_cli() -> anyhow::Result<i32> {
             project,
             json,
         } => {
-            let project_root = resolve_project_root(&project);
-            let report =
-                match context_query::build_context_report(&project_root, &target, depth, limit) {
-                    Ok(report) => report,
-                    Err(err) => {
-                        eprintln!("context: {err}");
-                        return Ok(EXIT_DIAGNOSTIC_ERROR);
-                    }
-                };
+            let report = match context_query::build_context_report(&project, &target, depth, limit)
+            {
+                Ok(report) => report,
+                Err(err) => {
+                    eprintln!("context: {err:#}");
+                    return Ok(EXIT_DIAGNOSTIC_ERROR);
+                }
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
