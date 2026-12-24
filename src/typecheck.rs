@@ -6578,7 +6578,7 @@ impl<'a> Checker<'a> {
         ty == NEVER_TYPE
     }
 
-    /// Records the type of a part of a generic struct literal or variant for
+    /// Records the type of a part of a generic struct literal or a variant for
     /// code generation, which lowers each part on its own: `[]` or `None()`
     /// gets its type from the parts before it (`Node { item: 1.5, kids: [] }`).
     fn record_part_type(&mut self, node: ir::NodeId, ty: &str, expected_ty: &str) {
@@ -8569,8 +8569,16 @@ impl<'a> Checker<'a> {
                                     contract_mode,
                                     payload_hint.as_deref(),
                                 );
-                                let arg_is_tuple = base_type_name(&self.normalize_type(&arg_ty))
-                                    == TUPLE_INTERNAL_NAME;
+                                let arg_norm = self.normalize_type(&arg_ty);
+                                let hint = payload_hint.unwrap_or_else(|| {
+                                    substitute_type_vars(
+                                        &payload_norm,
+                                        &generic_bindings,
+                                        &generic_set,
+                                    )
+                                });
+                                self.record_part_type(args[0].node, &arg_norm, &hint);
+                                let arg_is_tuple = base_type_name(&arg_norm) == TUPLE_INTERNAL_NAME;
                                 match tuple_arity {
                                     Some(arity)
                                         if arity > 1
@@ -8600,7 +8608,7 @@ impl<'a> Checker<'a> {
                                 // Without a hint from the context, the earlier
                                 // arguments type the later ones: `Nil()` in
                                 // `Cons("a", box.new_box(Nil()))`.
-                                let mut known = BTreeMap::new();
+                                let mut known = generic_bindings.clone();
                                 let items = args
                                     .iter()
                                     .zip(&item_types)
@@ -8624,10 +8632,11 @@ impl<'a> Checker<'a> {
                                             hint.as_deref(),
                                         );
                                         let item_norm = self.normalize_type(&ty);
-                                        if !generic_set.is_empty() {
-                                            let hint = hint.as_deref().unwrap_or("<?>");
-                                            self.record_part_type(arg.node, &item_norm, hint);
-                                        }
+                                        self.record_part_type(
+                                            arg.node,
+                                            &item_norm,
+                                            hint.as_deref().unwrap_or("<?>"),
+                                        );
                                         infer_generic_bindings(
                                             item_type,
                                             &item_norm,

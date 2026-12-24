@@ -1,6 +1,7 @@
 module examples.core.variant_fields;
 
 import std.io;
+import std.map;
 
 // Enum variants with several fields, positional or named.
 
@@ -9,6 +10,11 @@ enum Command {
     Resize(Int, Int),
     Rename(String),
     Quit,
+}
+
+enum Session {
+    Guest,
+    User(String, Map[String, Int]),
 }
 
 struct Window {
@@ -27,13 +33,22 @@ fn apply(win: Window, cmd: Command) -> Window {
     }
 }
 
+fn visits(session: Session) -> Int {
+    match session {
+        User(_, pages) => map.size(pages),
+        Guest => 0,
+    }
+}
+
 fn main() -> Int effects { io } capabilities { io } {
     let mut win = Window { x: 0, y: 0, w: 10, h: 10 };
     win = apply(win, Command::Move { dx: 5, dy: 3 });
     win = apply(win, Command::Resize(20, 4));
     win = apply(win, Rename("editor"));
     win = apply(win, Quit);
-    // x 5 + y 3 + w 20 + h 4 + 10 = 42
-    print_int(win.x + win.y + win.w + win.h + 10);
+    // The variant gives the empty map its type.
+    let session = User("ada", map.new_map());
+    // x 5 + y 3 + w 20 + h 4 + visits 0 + 10 = 42
+    print_int(win.x + win.y + win.w + win.h + visits(session) + 10);
     0
 }

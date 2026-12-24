@@ -876,6 +876,48 @@ fn lets_typed_by_a_later_use_build() {
 }
 
 #[test]
+fn payloads_typed_by_their_variant_build() {
+    // The checker recorded the type of `map.new_map()` for code generation
+    // only when the enum of the variant had type parameters. The build of the
+    // others failed with `E5012` (`aic_map_new_intrinsic`).
+    let types = "import std.map;\nimport std.set;\nimport std.vec;\nenum Session { Guest, User(String, Map[String, Int]) }\nenum Part { Tags(Map[String, Int]), Names(Vec[String]), Unique(Set[String]), Both(Vec[Int], Option[Int]), Of(Session) }\nenum Typed[T] { Item(T, Map[String, Int]), Only(Map[String, T]), First(Map[String, T], Int) }\nfn size(s: Session) -> Int { match s { User(_, tags) => map.size(tags), Guest => 0 } }\n";
+    let bodies = [
+        "let s = User(\"bob\", map.new_map()); size(s)",
+        "let s = User((\"bob\", map.new_map())); size(s)",
+        "let s = Session::User(\"bob\", map.new_map()); size(s)",
+        "let s = Tags(map.new_map()); 0",
+        "let s = Names(vec.new_vec()); 0",
+        "let s = Names([]); 0",
+        "let s = Unique(set.new_set()); 0",
+        "let s = Both(vec.new_vec(), None()); 0",
+        "let s = Both([], if true { None() } else { None() }); 0",
+        "let s = Of(User(\"bob\", map.new_map())); 0",
+        "let s = [User(\"bob\", map.new_map())]; vec.vec_len(s)",
+        "let s = (1, User(\"bob\", map.new_map())); s.0",
+        "let s = Some(User(\"bob\", map.new_map())); 0",
+        "match User(\"bob\", map.new_map()) { User(_, tags) => map.size(tags), Guest => 0 }",
+        "User(\"bob\", map.new_map()); 0",
+        "let s = Item(1, map.new_map()); 0",
+        "let s = Only::[Int](map.new_map()); 0",
+        "let s = First::[Int](map.new_map(), 1); 0",
+    ];
+    for body in bodies {
+        let source = format!("{types}fn main() -> Int {{ {body} }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn lets_no_later_use_types_still_fail_check() {
     // A binding whose type nothing fixes is still `E1204` in `aic check`;
     // before #513, a binding hidden by a new one of the same name before any
