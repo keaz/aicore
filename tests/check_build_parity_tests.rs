@@ -1749,20 +1749,53 @@ fn values_become_trait_objects_inside_new_containers() {
             "{source}"
         );
     }
+    // The parameters of a generic function that name no type parameter.
+    const GENERIC: &str = "fn all[T](by: T, v: Vec[dyn Speak]) -> Int { let mut n = 0; for s in v { n = n + s.speak(); } n }\nfn one[T](by: T, o: Option[dyn Speak]) -> Int { match o { Some(s) => s.speak(), None => 0 } }\nfn sum[T](by: T, v: Vec[Int]) -> Int { v.len }\nfn num[T](by: T, o: Option[Int]) -> Int { match o { Some(n) => n, None => 0 } }\ntype Ints = Vec[Int];\nfn len[T](by: T, v: Ints) -> Int { v.len }\nfn last[T](by: T, v: Vec[T]) -> Int { v.len }\n";
+    let calls = [
+        "one(\"a\", Some(Dog { n: 1 })) + one(1, None())",
+        "all(\"a\", [Dog { n: 1 }, Cat { n: 2 }]) + all(1, [Dog { n: 1 }, Dog { n: 2 }]) + all(1, [])",
+        "all(\"a\", vec.new_vec()) + one(\"a\", vec.get([Dog { n: 1 }], 0))",
+        // `E5012` as well, without a trait object.
+        "sum(\"a\", vec.new_vec()) + sum(\"a\", []) + len(1, vec.new_vec()) + last(1u8, vec.new_vec())",
+        "num(\"a\", Some(7i8))",
+    ];
+    for call in calls {
+        let source = format!("{SPEAK}{GENERIC}fn main() -> Int {{ {call} }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
     let refused = [
         // An existing container is not converted. These passed the check and
         // failed in code generation.
         ("fn main() -> Int { let dogs = [Dog { n: 1 }]; let v: Vec[dyn Speak] = dogs; v.len }\n", "E1204"),
         ("fn count(v: Option[dyn Speak]) -> Int { 1 }\nfn main() -> Int { let dog = Some(Dog { n: 1 }); count(dog) }\n", "E1214"),
+        ("struct Home { pet: Option[dyn Speak] }\nfn main() -> Int { let dog = Some(Dog { n: 1 }); let h = Home { pet: dog }; 0 }\n", "E1226"),
         // A type without the trait.
         ("fn main() -> Int { let v: Vec[dyn Speak] = [Dog { n: 1 }, 5]; v.len }\n", "E1214"),
     ];
-    for (body, code) in refused {
+    for (index, (body, code)) in refused.into_iter().enumerate() {
         let source = format!("{SPEAK}{body}");
         let (front, _path, _dir) = frontend_for_source(&source);
         assert_eq!(
             error_codes(&front),
             vec![code.to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        let explains = |help: &String| help.contains("a container that exists is not converted");
+        let is_explained = (front.diagnostics.iter()).any(|it| it.help.iter().any(explains));
+        assert_eq!(
+            is_explained,
+            index < 3,
             "{source}\n{:#?}",
             front.diagnostics
         );

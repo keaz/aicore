@@ -43,7 +43,7 @@ fn main() -> Int {
 `dyn Trait` can be used inside container types such as `Vec`, `Option`, `Result`, tuples and generic structs.
 
 - A new container takes values of different types: `let v: Vec[dyn Handler] = [A { base: 1 }, B { base: 2 }];`. The type that the context expects decides, so the annotation, the parameter type or the return type must name `dyn Handler`. The same holds for `Some(..)`, `Ok(..)`, `Err(..)`, a tuple, the variants of an enum, a generic struct and a generic function whose result has the type.
-- A container that exists already is not converted. With `let a = [A { base: 1 }];`, `let v: Vec[dyn Handler] = a;` is `E1204` and passing `a` for a `Vec[dyn Handler]` is `E1214`. Annotate the first name, or build a new container from the elements.
+- A container that exists already is not converted. With `let a = [A { base: 1 }];`, `let v: Vec[dyn Handler] = a;` is `E1204` and passing `a` for a `Vec[dyn Handler]` is `E1214`. A conversion would have to copy the container and put each element in a new box, which one line of code should not do unseen. The help text of the error says so. Annotate the first name, or build a new container from the elements.
 
 ```aic
 import std.vec;

@@ -4747,8 +4747,9 @@ impl<'a> Checker<'a> {
     /// still had holes when it was checked (`mk(None)` once `T` is fixed by
     /// another argument or the expected result type), so code generation
     /// lowers the argument as the instance the checker chose. The same holds
-    /// for a literal with the type that an earlier argument gave `T`:
-    /// `pick(int32s, 7)`.
+    /// for a literal with the type that an earlier argument gave `T`
+    /// (`pick(int32s, 7)`), and for a container whose type the parameter gives:
+    /// `Some(square)` for an `Option[dyn Shape]`.
     fn record_generic_argument_hints(
         &mut self,
         generic_set: &BTreeSet<String>,
@@ -4762,30 +4763,30 @@ impl<'a> Checker<'a> {
             let Some(arg_ty) = arg_types.get(arg_idx) else {
                 continue;
             };
-            if !contains_unresolved_type(arg_ty) {
-                if arg_ty != "Int" && takes_type_of_context(arg) {
-                    let known = self.normalize_type(arg_ty);
-                    self.expr_type_hints.insert(arg.node, known);
+            let param = arg_to_param.get(arg_idx).copied().flatten();
+            let refined = param
+                .and_then(|idx| params.get(idx))
+                .map(|param| substitute_type_vars(param, generic_bindings, generic_set))
+                .filter(|refined| {
+                    !contains_unresolved_type(refined)
+                        && !self.type_mentions_generic(refined, generic_set)
+                })
+                .map(|refined| self.normalize_type(&refined));
+            if contains_unresolved_type(arg_ty) {
+                if let Some(refined) = refined {
+                    self.expr_type_hints.insert(arg.node, refined);
+                    self.close_open_calls(arg);
                 }
                 continue;
             }
-            let Some(param) = arg_to_param
-                .get(arg_idx)
-                .copied()
-                .flatten()
-                .and_then(|idx| params.get(idx))
-            else {
-                continue;
-            };
-            let refined = substitute_type_vars(param, generic_bindings, generic_set);
-            if contains_unresolved_type(&refined)
-                || self.type_mentions_generic(&refined, generic_set)
-            {
-                continue;
+            let is_container =
+                |ty: &String| extract_generic_args(ty).is_some() && base_type_name(ty) != "Fn";
+            if let Some(refined) = refined.filter(is_container) {
+                self.expr_type_hints.insert(arg.node, refined);
+            } else if arg_ty != "Int" && takes_type_of_context(arg) {
+                let known = self.normalize_type(arg_ty);
+                self.expr_type_hints.insert(arg.node, known);
             }
-            let refined = self.normalize_type(&refined);
-            self.expr_type_hints.insert(arg.node, refined);
-            self.close_open_calls(arg);
         }
     }
 
@@ -16257,7 +16258,9 @@ impl<'a> Checker<'a> {
     /// Pushes a type mismatch `diagnostic`. When `found` differs from
     /// `expected` only in the integer width of a type argument
     /// (`Vec[UInt8]` for `Vec[Int]`), a help line says that widening
-    /// converts values, not type arguments.
+    /// converts values, not type arguments. The same holds for a value that
+    /// becomes a trait object: a conversion of its container would have to
+    /// make a copy with a new box for each element.
     fn push_type_mismatch(&mut self, expected: &str, found: &str, diagnostic: Diagnostic) {
         let expected_norm = self.normalize_type(expected);
         let found_norm = self.normalize_type(found);
@@ -16265,10 +16268,53 @@ impl<'a> Checker<'a> {
             Some((expected_arg, found_arg)) => diagnostic.with_help(format!(
                 "type arguments are invariant: a '{found_arg}' value widens to '{expected_arg}', but '{found}' is not '{expected}'; use the same integer type in both, or build the value from converted elements (`x as {expected_arg}`)"
             )),
-            None => diagnostic,
+            None => match self.trait_object_argument_mismatch(&expected_norm, &found_norm) {
+                Some((expected_arg, found_arg)) => {
+                    let container = strip_reference_types(&expected_norm);
+                    let container = crate::formatter::format_type_repr(container);
+                    diagnostic.with_help(format!(
+                        "a '{found_arg}' value becomes a '{expected_arg}', but a container that exists is not converted, because this would copy it; annotate the container with '{container}' where it is made, or build a new one from its elements"
+                    ))
+                }
+                None => diagnostic,
+            },
         };
         self.diagnostics.push(diagnostic);
         self.explain_reference_mismatch(expected, found);
+    }
+
+    /// The first pair of type arguments (expected, found) where `expected`
+    /// has a trait object and `found` a type that implements the trait
+    /// (`Vec[dyn Shape]` and `Vec[Square]`), when nothing else differs.
+    fn trait_object_argument_mismatch(
+        &self,
+        expected: &str,
+        found: &str,
+    ) -> Option<(String, String)> {
+        let expected_args = extract_generic_args(expected)?;
+        let found_args = extract_generic_args(found)?;
+        if base_type_name(expected) != base_type_name(found)
+            || expected_args.len() != found_args.len()
+        {
+            return None;
+        }
+        let is_container = !matches!(base_type_name(expected), "Fn" | "Ref" | "RefMut");
+        let mut first = None;
+        for (expected_arg, found_arg) in expected_args.into_iter().zip(found_args) {
+            let is_new_object = parse_dyn_trait_name(&expected_arg).is_some()
+                && parse_dyn_trait_name(&found_arg).is_none();
+            if self.types_compatible(&expected_arg, &found_arg) {
+                if is_new_object && !is_container {
+                    return None;
+                }
+                if is_new_object {
+                    first.get_or_insert((expected_arg, found_arg));
+                }
+                continue;
+            }
+            first.get_or_insert(self.trait_object_argument_mismatch(&expected_arg, &found_arg)?);
+        }
+        first
     }
 
     fn merge_compatible_types(&self, left: &str, right: &str) -> String {
@@ -16417,6 +16463,18 @@ fn type_argument_width_mismatch(expected: &str, found: &str) -> Option<(String, 
         first.get_or_insert(pair);
     }
     first
+}
+
+/// The type behind the references of `ty`: `Vec[Int]` for `Ref[Vec[Int]]`.
+fn strip_reference_types(ty: &str) -> &str {
+    let mut ty = ty;
+    while let Some(inner) = ["Ref[", "RefMut["]
+        .iter()
+        .find_map(|prefix| ty.strip_prefix(prefix)?.strip_suffix(']'))
+    {
+        ty = inner;
+    }
+    ty
 }
 
 /// `type_compatible` for a type argument: integer widths must match exactly
