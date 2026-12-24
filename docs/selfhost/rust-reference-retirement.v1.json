@@ -124,6 +124,7 @@
         "src/ownership/report.rs",
         "src/parser.rs",
         "src/resolver.rs",
+        "src/self_type.rs",
         "src/span.rs",
         "src/suggest.rs",
         "src/template_lowering.rs",

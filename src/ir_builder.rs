@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
 use crate::ir;
+use crate::self_type::without_self;
 
 mod default_methods;
 
@@ -44,10 +45,14 @@ pub fn add_modules_of_default_functions(
     }
 }
 
-/// The IR of one file, with every type as it is written. The formatter and the
-/// source tools use it.
+/// The IR of one file for the source tools. The aliases stay as they are written.
 pub fn build(program: &ast::Program) -> ir::Program {
-    build_items(program, None, None)
+    build_items(program, None, None, false)
+}
+
+/// Like [`build`], with `Self` as it is written too. The formatter uses it.
+pub fn build_as_written(program: &ast::Program) -> ir::Program {
+    build_items(program, None, None, true)
 }
 
 /// The IR of a loaded program, for the checker and the code generator. An alias
@@ -61,18 +66,20 @@ pub fn build_loaded(
     let aliases = AliasScope::new(program, item_modules, module_imports);
     let mut modules = item_modules.to_vec();
     add_modules_of_default_functions(program, &mut modules);
-    build_items(program, aliases, Some(&modules))
+    build_items(program, aliases, Some(&modules), false)
 }
 
 /// `modules` has the modules of all items of the IR. Without them a default body
-/// stays in its trait.
+/// stays in its trait. `keeps_self` keeps the word `Self` in an `impl`.
 fn build_items(
     program: &ast::Program,
     aliases: Option<AliasScope>,
     modules: Option<&[Option<Vec<String>>]>,
+    keeps_self: bool,
 ) -> ir::Program {
     let mut builder = Builder {
         aliases,
+        keeps_self,
         next_symbol: 1,
         next_place_index: 0,
         next_node: 1,
@@ -125,6 +132,7 @@ fn build_items(
 struct Builder {
     /// `None` when all types stay as they are written.
     aliases: Option<AliasScope>,
+    keeps_self: bool,
     next_symbol: u32,
     next_place_index: u32,
     next_node: u32,
@@ -515,6 +523,10 @@ impl Builder {
         target: &ast::TypeExpr,
         target_name: &str,
     ) -> ir::Function {
+        let method = &match self.keeps_self {
+            true => method.clone(),
+            false => without_self(method, target, target_name),
+        };
         let lowered_name = format!("{target_name}::{}", method.name);
         let symbol = self.push_symbol(&lowered_name, ir::SymbolKind::Function, method.span);
         let params = method
@@ -522,18 +534,16 @@ impl Builder {
             .iter()
             .map(|param| {
                 let sym = self.push_symbol(&param.name, ir::SymbolKind::Parameter, param.span);
-                let param_ty = substitute_self_type(&param.ty, target);
                 ir::Param {
                     symbol: sym,
                     name: param.name.clone(),
                     attrs: param.attrs.clone(),
-                    ty: self.lower_type(&param_ty),
+                    ty: self.lower_type(&param.ty),
                     mutable_receiver: param.mutable_receiver,
                     span: param.span,
                 }
             })
             .collect();
-        let ret_type = substitute_self_type(&method.ret_type, target);
         ir::Function {
             symbol,
             name: lowered_name,
@@ -556,7 +566,7 @@ impl Builder {
                 })
                 .collect(),
             params,
-            ret_type: self.lower_type(&ret_type),
+            ret_type: self.lower_type(&method.ret_type),
             effects: method.effects.clone(),
             capabilities: method.capabilities.clone(),
             requires: method.requires.as_ref().map(|e| self.lower_expr(e)),
@@ -924,29 +934,6 @@ fn type_repr(ty: &ast::TypeExpr) -> String {
         }
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
         ast::TypeKind::Hole => "<?>".to_string(),
-    }
-}
-
-fn substitute_self_type(ty: &ast::TypeExpr, target: &ast::TypeExpr) -> ast::TypeExpr {
-    match &ty.kind {
-        ast::TypeKind::Unit => ty.clone(),
-        ast::TypeKind::Hole => ty.clone(),
-        ast::TypeKind::DynTrait { .. } => ty.clone(),
-        ast::TypeKind::Named { name, args } if name == "Self" && args.is_empty() => {
-            let mut replaced = target.clone();
-            replaced.span = ty.span;
-            replaced
-        }
-        ast::TypeKind::Named { name, args } => ast::TypeExpr {
-            kind: ast::TypeKind::Named {
-                name: name.clone(),
-                args: args
-                    .iter()
-                    .map(|arg| substitute_self_type(arg, target))
-                    .collect(),
-            },
-            span: ty.span,
-        },
     }
 }
 

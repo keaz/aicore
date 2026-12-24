@@ -53,6 +53,7 @@ pub mod resolver;
 pub mod sandbox;
 pub mod sarif;
 pub mod scaffold;
+pub mod self_type;
 pub mod semantic_diff;
 pub mod session;
 pub mod span;

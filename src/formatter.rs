@@ -107,7 +107,7 @@ pub fn format_source(source: &str, file: &str) -> Result<String, FormatError> {
     let Some(program) = program else {
         return Err(FormatError::Diagnostics(diagnostics));
     };
-    let ir = ir_builder::build(&program);
+    let ir = ir_builder::build_as_written(&program);
     let (tokens, comments, _) = lexer::lex_with_comments(source, file);
     let original_comments = comments.clone();
     let context = SourceContext::new(source, &tokens, comments, &program);
@@ -397,9 +397,9 @@ impl<'a> SourceContext<'a> {
     }
 
     /// Source spelling of a `self` receiver parameter (`self`, `&self`,
-    /// `&mut self`, `self: Self`) with canonical spacing. The IR replaces the
-    /// receiver type with the impl target and drops the borrow, so the
-    /// source is the only record of how it was written.
+    /// `&mut self`, `self: Self`) with canonical spacing. The IR has one type
+    /// for all of these and drops the borrow, so the source is the only record
+    /// of how it was written.
     fn receiver_text(&self, span: Span) -> Option<String> {
         let start = self.token_index_at_or_after(span.start);
         let end = self
@@ -3636,6 +3636,12 @@ mod tests {
     #[test]
     fn casts_round_trip() {
         let src = "fn f(x: Int32, y: UInt8) -> Float64 {\n    let a = -x as Int64;\n    let b = y as Int * 2;\n    let c = (x as Int64) as Float64;\n    let d = -(x as Int64);\n    let e = x.checked_to_u8();\n    (a + d) as Float64 + c + b.to_f64()\n}\n";
+        assert_eq!(fmt(src), src);
+    }
+
+    #[test]
+    fn self_types_round_trip() {
+        let src = "impl Id {\n    fn next(self, other: Self) -> Self {\n        let Self { n } = other;\n        let all: Vec[Self] = [Self::make(n), Self {n: n}, Id {n: 1}];\n        match self {\n            Self { n: 0 } => other,\n            _ => Self(n),\n        }\n    }\n}\n";
         assert_eq!(fmt(src), src);
     }
 

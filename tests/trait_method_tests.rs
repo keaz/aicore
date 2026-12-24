@@ -315,3 +315,125 @@ fn main() -> Int { 0 }
         ],
     );
 }
+
+#[test]
+fn self_is_the_type_of_the_impl_in_a_whole_method() {
+    assert_lines(
+        r##"
+import std.io;
+trait Shape[T] { fn grow(self: T, by: Int) -> T; fn size(self: T) -> Int; }
+struct Sq { n: Int }
+struct Tup(Int, Int);
+struct Unit;
+enum Tree { Leaf(Int), Node { a: Int, b: Int }, End }
+struct Pair[A] { a: A, b: A }
+impl Shape[Sq] {
+    fn grow(self: Self, by: Int) -> Self { let r: Self = Self { n: self.n + by }; r }
+    fn size(self: Sq) -> Int { let f = |s: Self| -> Int { s.n }; let list: Option[Self] = Some(self); match list { Some(Self { n }) => n, None => 0 } }
+}
+impl Sq {
+    fn make(n: Int) -> Self { Self { n: n } }
+    fn two() -> Self { Self::make(2) }
+    fn sum(self, other: Self) -> Int { Self::size(other) + self.size() }
+}
+impl Tup { fn make(n: Int) -> Self { Self(n, n) } fn sum(self) -> Int { match self { Self(a, b) => a + b } } }
+impl Unit { fn make() -> Self { Self } }
+impl Tree {
+    fn make(n: Int) -> Self { if n == 0 { Self::End } else { if n == 1 { Self::Leaf(5) } else { Self::Node { a: n, b: n } } } }
+    fn sum(self) -> Int { match self { Self::Leaf(n) => n, Self::Node { a, b } => a + b, Self::End => 0 } }
+}
+impl Pair { fn both[A](n: A, m: A) -> Pair[A] { Self { a: n, b: m } } fn first[A](self: Pair[A]) -> A { match self { Self { a, b } => a } } fn third[A](a: A, b: A) -> Pair[A] { Self::both(b, a) } }
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(Sq::make(3).grow(4).size());
+    println_int(Sq::two().sum(Sq::make(5)));
+    println_int(Tup::make(3).sum());
+    println_int(Tree::make(0).sum() + Tree::make(1).sum() + Tree::make(4).sum());
+    println_int(Pair::third(4, 7).first());
+    0
+}
+"##,
+        &["7", "7", "6", "13", "7"],
+    );
+}
+
+#[test]
+fn self_can_be_a_type_of_the_language() {
+    assert_lines(
+        r##"
+import std.io;
+import std.vec;
+type Num = Int;
+trait Show[T] { fn show(self: T) -> String; fn zero(self: T) -> T; }
+impl Show[Num] { fn show(self: Self) -> String { let n: Self = self + 1; f"{n}" } fn zero(self: Self) -> Self { (self as Self) - self } }
+impl Show[Option[Int]] { fn show(self: Self) -> String { match self { Self::Some(n) => f"some {n}", Self::None => "none" } } fn zero(self: Self) -> Self { Self::None } }
+impl Show[Vec[Int]] { fn show(self: Self) -> String { f"{self.len()}" } fn zero(self: Self) -> Self { let made: Self = []; made } }
+struct Small { n: Int8, next: Option[Int] }
+impl Small {
+    fn at(n: Int8) -> Self requires n > 0 ensures result.n >= Self::low() { let Self { n: k, .. } = Self { n: n, next: None }; Self { n: k, next: None } }
+    fn low() -> Int8 { 1 }
+    async fn later(self) -> Self { let all: Vec[Self] = [self]; let mut last = Self::at(1); for s in all { last = s; } last }
+}
+async fn main() -> Int effects { io } capabilities { io } {
+    println_str(3.show());
+    println_int(4.zero());
+    println_str(Some(1).show());
+    println_str(Some(1).zero().show());
+    println_str([1, 2].show());
+    let last = await Small::at(3).later();
+    println_int(last.n);
+    0
+}
+"##,
+        &["4", "0", "some 1", "none", "2", "3"],
+    );
+}
+
+#[test]
+fn self_is_the_type_of_its_module() {
+    let item = |text: &str| {
+        format!(
+            r##"
+pub trait Make[T] {{ fn make(self: Int) -> String; }}
+pub struct Item {{ pub n: Int }}
+impl Item {{
+    pub fn text(n: Int) -> String {{ let made = Self {{ n: n }}; made.shown() }}
+    fn shown(self) -> String {{ match self {{ Self {{ n }} => f"{text} {{n}}" }} }}
+}}
+"##
+        )
+    };
+    let main = r##"
+import std.io;
+import a.one;
+import a.two;
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(one.Item::text(1));
+    println_str(two.Item::text(2));
+    0
+}
+"##;
+    assert_lines_of(
+        &[
+            ("a.one", &item("one")),
+            ("a.two", &item("two")),
+            ("main", main),
+        ],
+        &["one 1", "two 2"],
+    );
+}
+
+#[test]
+fn self_outside_of_an_impl_is_unknown() {
+    assert_errors(
+        r##"
+struct Card { n: Int }
+impl Card { fn wrong(self) -> Int { let s: Self = Self { m: 1, n: 1 }; s.n } }
+fn f(x: Self) -> Int { 0 }
+fn main() -> Int { 0 }
+"##,
+        &[
+            ("E1225", "m: 1", "struct member 'Card.m' does not exist"),
+            ("E1228", "x: Self", "unknown type 'Self'"),
+        ],
+    );
+}
