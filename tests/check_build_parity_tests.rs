@@ -380,6 +380,40 @@ fn calls_that_nothing_types_fail_check_once() {
 }
 
 #[test]
+fn literals_take_the_type_of_an_earlier_generic_argument() {
+    // Code generation lowered the literal as an `Int` and found no instance.
+    let items = "import std.vec;\nstruct Cell[T] { value: T }\nimpl Cell { fn put[T](self: Cell[T], x: T) -> T { x } }\nfn pick[T](a: Vec[T], x: T) -> T { x }\nfn last[T](a: T, b: T, c: T) -> T { c }\nfn some[T](a: T, x: Option[T]) -> T { match x { Some(v) => v, None => a } }\nfn inside[T](a: T, x: Cell[T]) -> T { x.value }\nfn from_generic[T](a: T) -> Int { last(1, 2, 3) }\n";
+    let bodies = [
+        "let r: Int32 = pick([a], 7);",
+        "let r: Int32 = last(a, -1, 3 + 4);",
+        "let r: Int32 = last(a, 1, a + 2);",
+        "let r: Int32 = some(a, Some(7));",
+        "let r: Int32 = inside(a, Cell { value: 7 });",
+        "let r: Int32 = Cell { value: a }.put(7);",
+        "let r: Int32 = last(a, 1, last(a, 2, { 7 }));",
+        "let r: Int = last(1, 2, 3); let s: Int32 = last(a, 2, 3);",
+        "let r: UInt64 = last(5u64, 0, 18446744073709551615);",
+        "let f: Float32 = 1.5; let r: Float32 = last(f, 2.5, 0.5);",
+        "let o: Option[Int32] = None(); let r: Int32 = o.unwrap_or(7);",
+        "let r: Int = from_generic(a);",
+    ];
+    for body in bodies {
+        let source = format!("{items}fn main() -> Int {{ let a: Int32 = 5; {body} 0 }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(
+            codegen_error_codes(&front, &path).is_empty(),
+            "{body}: {:?}",
+            codegen_error_codes(&front, &path)
+        );
+    }
+}
+
+#[test]
 fn closures_read_consts() {
     // A const in a closure was taken for a capture and failed with `E5031`.
     let cases = [

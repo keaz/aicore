@@ -4670,7 +4670,9 @@ impl<'a> Checker<'a> {
     /// Records the concrete type of each argument of a generic call that
     /// still had holes when it was checked (`mk(None)` once `T` is fixed by
     /// another argument or the expected result type), so code generation
-    /// lowers the argument as the instance the checker chose.
+    /// lowers the argument as the instance the checker chose. The same holds
+    /// for a literal with the type that an earlier argument gave `T`:
+    /// `pick(int32s, 7)`.
     fn record_generic_argument_hints(
         &mut self,
         generic_set: &BTreeSet<String>,
@@ -4681,10 +4683,14 @@ impl<'a> Checker<'a> {
         params: &[String],
     ) {
         for (arg_idx, arg) in args.iter().enumerate() {
-            if !arg_types
-                .get(arg_idx)
-                .is_some_and(|ty| contains_unresolved_type(ty))
-            {
+            let Some(arg_ty) = arg_types.get(arg_idx) else {
+                continue;
+            };
+            if !contains_unresolved_type(arg_ty) {
+                if arg_ty != "Int" && takes_type_of_context(arg) {
+                    let known = self.normalize_type(arg_ty);
+                    self.expr_type_hints.insert(arg.node, known);
+                }
                 continue;
             }
             let Some(param) = arg_to_param
@@ -17379,6 +17385,26 @@ fn foreign_primitive_type_name(name: &str) -> Option<&'static str> {
         "HashSet" => "Set",
         _ => return None,
     })
+}
+
+/// Whether the value of `expr` has a number literal without a type of its own:
+/// `7`, `-7`, `7 + 1`, `Some(7)` or `(7, x)`.
+fn takes_type_of_context(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Int(..) | ir::ExprKind::Float(..) => true,
+        ir::ExprKind::Unary { expr, .. } => takes_type_of_context(expr),
+        ir::ExprKind::Binary { lhs, rhs, .. } => {
+            takes_type_of_context(lhs) || takes_type_of_context(rhs)
+        }
+        ir::ExprKind::Call { args, .. } => args.iter().any(takes_type_of_context),
+        ir::ExprKind::StructInit { fields, .. } => fields
+            .iter()
+            .any(|(_, value, _)| takes_type_of_context(value)),
+        ir::ExprKind::Block { block } => {
+            (block.tail.as_ref()).is_some_and(|tail| takes_type_of_context(tail))
+        }
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
