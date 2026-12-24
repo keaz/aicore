@@ -62,9 +62,11 @@ fn assert_output(source: &str, expected: &str) {
 const NET_PRELUDE: &str = r#"
 import std.bytes;
 import std.concurrent;
+import std.http_server;
 import std.io;
 import std.net;
 import std.option;
+import std.panic;
 import std.proc;
 import std.router;
 import std.string;
@@ -1028,13 +1030,13 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     let mut timeouts = 0;
     let mut n = 0;
     while n < 600 {
-        timeouts = timeouts + match async_accept(l, 1) { Ok(_) => 0, Err(err) => timed_out(err) };
+        timeouts = timeouts + match net.async_accept(l, 1) { Ok(_) => 0, Err(err) => timed_out(err) };
         n = n + 1;
     };
     print_int(timeouts);
     print_int(active());
     let client = stream(address(l));
-    let server = match async_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } };
+    let server = match net.async_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } };
     print_int(one(server.handle > 0));
     timeouts = 0;
     n = 0;
@@ -1097,6 +1099,161 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 "#,
         "a; b; c; d",
+    );
+}
+
+/// An operation that nobody waits for any more.
+const FORGOTTEN: &str = r#"
+fn receive(s: TcpStream, count: Int) -> AsyncStringOp effects { net, concurrency } capabilities { net, concurrency } {
+    match async_tcp_recv_submit(s, count, 60000) { Ok(op) => op, Err(_) => AsyncStringOp { handle: 0 } }
+}
+fn text(op: AsyncStringOp) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match async_wait_string(op, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
+}
+fn read(s: TcpStream, count: Int) -> String effects { net } capabilities { net } {
+    match tcp_recv(s, count, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
+}
+fn write(s: TcpStream, data: String) -> () effects { net, time } capabilities { net, time } {
+    let _sent = tcp_send(s, bytes.from_string(data));
+    sleep_ms(80);
+}
+fn active() -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match async_runtime_pressure() { Ok(p) => p.active_ops, Err(_) => -1 }
+}
+fn in_time(start: Int) -> String effects { time } capabilities { time } {
+    if monotonic_ms() - start < 5000 { "in time" } else { "late" }
+}
+"#;
+
+#[test]
+fn a_forgotten_receive_gives_its_place_and_its_data_back() {
+    // There is room for 512 operations at the same time.
+    assert_net_output(
+        &format!(
+            "{FORGOTTEN}{}",
+            r#"
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let mut good = 0;
+    for i in 0..1500 { good = good + one(receive(server, 3).handle > 0); };
+    print_int(good);
+    print_int(active());
+
+    // Four receives have data. The operations end in the order of the vector.
+    let mut ops: Vec[AsyncStringOp] = vec.new_vec();
+    for i in 0..4 { ops = vec.push(ops, receive(server, 3)); };
+    write(client, "abcdefghijkl");
+    write(client, "mnop");
+    ops = vec.new_vec();
+    println_str(read(server, 5));
+    println_str(read(server, 100));
+    println_str(read(server, 100));
+
+    // These two end in the other order.
+    let later = receive(server, 3);
+    { let first = later; let second = receive(server, 3); write(client, "123456"); };
+    println_str(text(later));
+    println_str(read(server, 100));
+
+    // A request ends in the middle of the data that arrived with it.
+    write(client, "GET /a HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\nabcdefghi");
+    println_str(match http_server.read_request(server, 4096, 5000) { Ok(r) => r.path, Err(_) => "no request" });
+    { let first = receive(server, 2); sleep_ms(80); let second = receive(server, 2); sleep_ms(80); };
+    println_str(read(server, 100));
+
+    // A receive that waits gets what another one gives back.
+    let waits = { let first = receive(server, 10); write(client, "back"); let second = receive(server, 10); sleep_ms(80); second };
+    println_str(text(waits));
+    let id = server.handle;
+    let task = { let first = receive(server, 10); write(client, "again");
+        let started = try_spawn(|| -> String { read(TcpStream { handle: id }, 10) }); sleep_ms(80); started };
+    println_str(joined(task));
+
+    // The last copy ends the operation, also after a cancel.
+    let op = receive(server, 10);
+    let copy = op;
+    println_str(match async_cancel_string(copy) { Ok(done) => f"{done}", Err(_) => "error" });
+    println_str(text(op));
+    write(client, "end");
+    println_str(read(server, 100));
+    print_int(active());
+    let _end = async_shutdown();
+    0
+}
+"#
+        ),
+        "1500; 0; abcde; fghijkl; mnop; 123; 456; /a; abcdefghi; back; again; true; other; end; 0",
+    );
+}
+
+#[test]
+fn a_forgotten_accept_or_send_leaves_nothing_behind() {
+    assert_net_output(
+        &format!(
+            "{FORGOTTEN}{}",
+            r#"
+trait Drop[T] { fn drop(self: T) -> () effects { net, concurrency } capabilities { net, concurrency }; }
+/// Its `drop` makes an operation that waits, and forgets it.
+struct Peer { s: TcpStream, op: AsyncStringOp }
+impl Drop[Peer] {
+    fn drop(self: Peer) -> () effects { net, concurrency } capabilities { net, concurrency } {
+        let _op = receive(self.s, 10);
+    }
+}
+fn accept(l: TcpListener) -> AsyncIntOp effects { net, concurrency } capabilities { net, concurrency } {
+    match net.async_accept_submit(l, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } }
+}
+fn sends(s: TcpStream, data: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match async_tcp_send_submit(s, bytes.from_string(data)) { Ok(op) => one(op.handle > 0), Err(_) => 0 }
+}
+fn panics(s: TcpStream, l: TcpListener, data: String) -> Int effects { net, concurrency, panic } capabilities { net, concurrency } {
+    let waits = accept(l);
+    let _sent = sends(s, data);
+    let peer = Peer { s: TcpStream { handle: s.handle }, op: receive(s, 10) };
+    if peer.op.handle > 0 { panic("stop"); };
+    1
+}
+fn main() -> Int effects { io, net, concurrency, time, panic } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    // The accept did not end yet: the connection stays for the next one.
+    { let op = accept(l); sleep_ms(50); };
+    let client = stream(address(l));
+    let server = accepted(l);
+    print_int(one(server.handle > 0));
+    // It has a connection: that is closed.
+    let gone = { let op = accept(l); let c = stream(address(l)); sleep_ms(80); c };
+    println_str(read(gone, 10));
+
+    print_int(sends(server, "hello"));
+    println_str(read(client, 5));
+    // A send gives its place back at its end, so a program can be too fast.
+    let mut sent = 0;
+    let mut tries = 0;
+    while sent < 600 && tries < 5000 {
+        let started = sends(server, "x");
+        if started == 0 { sleep_ms(1); };
+        sent = sent + started;
+        tries = tries + 1;
+    };
+    let mut size = 0;
+    while size < 600 { size = size + match tcp_recv(client, 1000, 5000) { Ok(d) => bytes.byte_len(d), Err(_) => 1000 }; };
+    print_int(size);
+
+    // The peer reads nothing, so the send does not end. Nothing waits for it.
+    let start = monotonic_ms();
+    let big = string.repeat("x", 20000000);
+    println_str(match panic.catch(|| panics(client, l, big)) { Ok(_) => "no panic", Err(info) => info.message });
+    println_str(in_time(start));
+    print_int(active());
+    let _end = async_shutdown();
+    print_int(active());
+    0
+}
+"#
+        ),
+        "1; closed; 1; hello; 600; stop; in time; 1; 0",
     );
 }
 
@@ -1292,6 +1449,68 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 #[test]
+fn a_forgotten_tls_operation_gives_its_place_and_its_data_back() {
+    let Some(dir) = tls_dir() else { return };
+    // There is room for 256 operations at the same time.
+    let source = r#"
+fn receive(s: TlsStream, count: Int) -> AsyncStringOp effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_recv_submit(s, count, 60000) { Ok(op) => op, Err(_) => AsyncStringOp { handle: 0 } }
+}
+fn read(s: TlsStream, count: Int) -> String effects { net } capabilities { net } {
+    match tls_recv(s, count, 5000) { Ok(text) => text, Err(err) => tls_error(err) }
+}
+fn text(op: AsyncStringOp) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_wait_string(op, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => tls_error(err) }
+}
+fn sends(s: TlsStream, data: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_send_submit(s, bytes.from_string(data), 60000) { Ok(op) => one(op.handle > 0), Err(_) => 0 }
+}
+fn active() -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_runtime_pressure() { Ok(p) => p.active_ops, Err(_) => -1 }
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let both = pair(listener());
+    let client = both.0;
+    let server = both.1;
+    let mut good = 0;
+    for i in 0..600 { good = good + one(receive(server, 3).handle > 0); };
+    print_int(good);
+    print_int(active());
+
+    let _sent = tls_send(client, "abcdefghijkl");
+    // Each receive ends before the next one starts, so they have an order.
+    let mut ops: Vec[AsyncStringOp] = vec.new_vec();
+    for i in 0..4 { ops = vec.push(ops, receive(server, 3)); sleep_ms(80); };
+    let _more = tls_send(client, "mnop");
+    ops = vec.new_vec();
+    println_str(read(server, 5));
+    println_str(read(server, 100));
+    println_str(read(server, 100));
+
+    let waits = { let first = receive(server, 10); let _back = tls_send(client, "back"); sleep_ms(80);
+        let second = receive(server, 10); sleep_ms(80); second };
+    println_str(text(waits));
+
+    print_int(sends(server, "hello"));
+    println_str(read(client, 5));
+    // The peer reads nothing, so the send does not end. Nothing waits for it.
+    let start = monotonic_ms();
+    print_int(sends(client, string.repeat("x", 20000000)));
+    println_str(if monotonic_ms() - start < 5000 { "in time" } else { "late" });
+    print_int(active());
+    let _end = tls_async_shutdown();
+    print_int(active());
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "600; 0; abcde; fghijkl; mnop; back; 1; hello; 1; in time; 1; 0",
+    );
+}
+
+#[test]
 fn a_cancelled_tls_read_leaves_the_data_in_the_stream() {
     let Some(dir) = tls_dir() else { return };
     let source = r#"
@@ -1302,13 +1521,13 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     let server = both.1;
     let mut good = 0;
     for i in 0..1000 {
-        let id = match tls_async_recv_submit(client, 16, 10000) { Ok(op) => op.handle, Err(_) => 0 };
+        let op = match tls_async_recv_submit(client, 16, 10000) { Ok(op) => op, Err(_) => AsyncStringOp { handle: 0 } };
         let _sent = tls_send(server, "ping");
         // The cancel comes at another moment in each round.
         let mut spin = 0;
         while spin < (i % 40) * 40 { spin = spin + 1; };
-        let _cancelled = tls_async_cancel_string(AsyncStringOp { handle: id });
-        let got = match tls_async_wait_string(AsyncStringOp { handle: id }, 10000) {
+        let _cancelled = tls_async_cancel_string(op);
+        let got = match tls_async_wait_string(op, 10000) {
             Ok(data) => data.byte_len(),
             Err(_) => match tls_recv_bytes(client, 16, 2000) { Ok(data) => data.byte_len(), Err(_) => 0 },
         };
@@ -1575,25 +1794,66 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
 }
 
 #[test]
-fn an_operation_of_std_fs_keeps_its_result_until_the_wait() {
-    // The operation is only the id of its task.
-    assert_task_output(
-        r#"
-fn submitted(path: String) -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
-    match async_read_text_submit(path) { Ok(op) => op.handle, Err(_) => 0 }
+fn the_last_copy_of_a_file_operation_ends_it() {
+    let dir = tempdir().expect("tempdir");
+    let made = Command::new("mkfifo")
+        .arg(dir.path().join("pipe"))
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success());
+    let source = r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.proc;
+import std.time;
+
+fn read(path: String) -> AsyncFsTextOp effects { fs, concurrency } capabilities { fs, concurrency } {
+    match async_read_text_submit(path) { Ok(op) => op, Err(_) => AsyncFsTextOp { handle: 0 } }
 }
-fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, concurrency, time } {
+fn text(op: AsyncFsTextOp) -> String effects { concurrency, time } capabilities { concurrency, time } {
+    match async_wait_text(op, 10000) {
+        Ok(text) => text,
+        Err(err) => match err { NotFound => "not found", _ => "error" },
+    }
+}
+fn active() -> Int effects { fs, concurrency } capabilities { fs, concurrency } {
+    match async_runtime_pressure() { Ok(p) => p.active_ops, Err(_) => -1 }
+}
+fn main() -> Int effects { io, fs, concurrency, time, proc, env } capabilities { io, fs, concurrency, time, proc, env } {
+    let _written = write_text("data.txt", "data");
+    // 128 can run at the same time. Each one gives its place back at its end.
     let mut good = 0;
-    for i in 0..300 {
-        let id = submitted("/dev/null");
-        if i % 30 == 0 { sleep_ms(5); };
-        match async_wait_text(AsyncFsTextOp { handle: id }, 10000) { Ok(text) => if text == "" { good = good + 1; } else { () }, Err(_) => () };
+    let mut tries = 0;
+    while good < 1000 && tries < 20000 {
+        let op = read("data.txt");
+        if op.handle > 0 { good = good + 1; } else { sleep_ms(1); };
+        tries = tries + 1;
     };
     print_int(good);
+    while active() > 0 && tries < 30000 { sleep_ms(1); tries = tries + 1; };
+    // The copy keeps the operation, and only the first wait gets the result.
+    let copy = { let first = read("data.txt"); first };
+    let again = copy;
+    println_str(text(copy));
+    println_str(text(again));
+    // The number alone does not keep it.
+    let id = { let op = read("data.txt"); op.handle };
+    println_str(text(AsyncFsTextOp { handle: id }));
+    // The write waits until something reads the pipe. The end of its owner does not.
+    { let waits = async_write_text_submit("pipe", "written"); let _same = waits; sleep_ms(20); };
+    println_str("goes on");
+    println_str(match proc.run("cat pipe") { Ok(done) => done.stdout, Err(_) => "error" });
+    tries = 0;
+    while active() > 0 && tries < 5000 { sleep_ms(1); tries = tries + 1; };
+    print_int(active());
     0
 }
-"#,
-        "300",
+"#;
+    assert_program(
+        dir.path(),
+        source,
+        "1000; data; error; error; goes on; written; 0",
     );
 }
 
@@ -1685,6 +1945,7 @@ fn holds_all(begun: Sender[Int], input: Receiver[Int]) -> Int effects { net, pro
     let number = atomic_int(1);
     let flag = atomic_bool(true);
     let local = thread_local(|| -> Int { 1 });
+    let waits = net.async_accept_submit(l, 60000);
     scoped(|scope: Scope| -> Int { let _sent = send(begun, 1); let _n = recv(input); 1 })
 }
 fn main() -> Int effects { net, proc, env, concurrency } capabilities { net, proc, env, concurrency } {
@@ -1699,7 +1960,7 @@ fn main() -> Int effects { net, proc, env, concurrency } capabilities { net, pro
     assert_eq!(
         reported_handles(dir.path(), source),
         serde_json::json!({
-            "Arc": 1, "AtomicBool": 1, "AtomicInt": 1, "Channel": 2, "Mutex": 1, "ProcHandle": 1,
+            "Arc": 1, "AsyncOp": 1, "AtomicBool": 1, "AtomicInt": 1, "Channel": 2, "Mutex": 1, "ProcHandle": 1,
             "Router": 1, "RwLock": 1, "Scope": 1, "Task": 1, "TcpListener": 1, "TcpStream": 2,
             "ThreadLocal": 1, "UdpSocket": 1,
         })

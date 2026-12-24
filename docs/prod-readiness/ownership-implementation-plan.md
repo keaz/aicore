@@ -456,7 +456,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 - *Different from the plan:* a guard is part of this step, because a lock can only end after its guard. A guard whose value moved out closes its lock.
 - *Also counted:* `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal` and `Pool`. The last copy of a pool closes it.
-- *Not in this step:* the async operations of `std.fs`, `std.net` and `std.tls` stay plain ids, and the program must wait for each one.
+- *Later:* the async operations of `std.fs`, `std.net` and `std.tls` were plain ids after this step, and the program had to wait for each one. They count their copies now, too: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves).
 
 ### 3.16 MEM-T17: Take values out of containers, and views of large buffers
 

@@ -143,6 +143,7 @@ Language-level bridge:
 - `std.http_server.async_read_request` and `std.http_server.async_write_response` use dedicated async runtime intrinsics over the async net layer rather than falling back to the synchronous HTTP server helpers.
 - `std.http_server.async_serve(...)` composes async accept + native async read + handler dispatch + native async write, then closes the accepted connection before returning. A panic in the handler gives the client status 500 with an empty body, and `async_serve` returns `Ok`.
 - Wrapper methods preserve submit failures exactly: submit `Err` is returned directly, with no remapping.
+- An operation counts its copies, and the last copy ends it. See [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves).
 - Wait handles are single-consumer. Re-waiting the same completed handle returns `NetError::NotFound`.
 - Timeout while waiting keeps the operation pending and releases the claim so a later wait can retry.
 - TLS async wait follows the same retry model; timeout maps to `TlsError::Timeout`.
@@ -205,7 +206,7 @@ async fn accept_socket(listener: TcpListener) -> Result[TcpStream, NetError] eff
 
 - Queue-full submission returns `NetError::Timeout`.
 - Wait calls are single-consumer per operation handle.
-- Timeout while waiting does not destroy the in-flight operation; later wait can retry. The wrappers that submit and wait in one call cancel it.
+- Timeout while waiting does not destroy the in-flight operation; later wait can retry with the same value. The wrappers that submit and wait in one call cancel it.
 - Fs async submission is bounded by `AIC_RT_LIMIT_FS_ASYNC_OPS`; saturation returns `FsError::Timeout`.
 - `async_runtime_pressure` snapshots expose `active_ops`, `queue_depth`, `op_limit`, and `queue_limit`.
 - Net async pressure remains process-wide over the worker pool:

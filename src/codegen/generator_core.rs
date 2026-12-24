@@ -1962,147 +1962,27 @@ impl<'a> Generator<'a> {
                     };
                     self.emit_local_release(&slot, &mut async_case_fctx);
                 }
-                AsyncPendingKind::NetInt => {
-                    let typed = self.new_temp();
-                    lines.push(format!(
-                        "  {} = bitcast {}* {} to i64*",
-                        typed,
-                        llvm_type(&self.async_await_storage_ty()),
-                        await_slot_ptr
-                    ));
-                    let handle = self.new_temp();
-                    lines.push(format!("  {} = load i64, i64* {}", handle, typed));
-                    let cancelled = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", cancelled));
-                    let cancel = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_net_async_cancel(i64 {}, i64* {})",
-                        cancel, handle, cancelled
-                    ));
-                    let discard = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", discard));
-                    let wait = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_net_async_wait_int(i64 {}, i64 0, i64* {})",
-                        wait, handle, discard
-                    ));
-                    let _ = (cancel, wait);
-                }
-                AsyncPendingKind::NetString => {
-                    let typed = self.new_temp();
-                    lines.push(format!(
-                        "  {} = bitcast {}* {} to i64*",
-                        typed,
-                        llvm_type(&self.async_await_storage_ty()),
-                        await_slot_ptr
-                    ));
-                    let handle = self.new_temp();
-                    lines.push(format!("  {} = load i64, i64* {}", handle, typed));
-                    let cancelled = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", cancelled));
-                    let cancel = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_net_async_cancel(i64 {}, i64* {})",
-                        cancel, handle, cancelled
-                    ));
-                    let out_ptr = self.new_temp();
-                    lines.push(format!("  {} = alloca i8*", out_ptr));
-                    lines.push(format!("  store i8* null, i8** {out_ptr}"));
-                    let out_len = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", out_len));
-                    let wait = self.new_temp();
-                    lines.push(format!(
-                            "  {} = call i64 @aic_rt_net_async_wait_string(i64 {}, i64 0, i8** {}, i64* {})",
-                            wait, handle, out_ptr, out_len
-                        ));
-                    let discarded = self.new_temp();
-                    lines.push(format!("  {discarded} = load i8*, i8** {out_ptr}"));
-                    lines.push(format!("  call void @aic_rt_heap_free(i8* {discarded})"));
-                    let _ = (cancel, wait);
-                }
-                AsyncPendingKind::TlsInt => {
-                    let typed = self.new_temp();
-                    lines.push(format!(
-                        "  {} = bitcast {}* {} to i64*",
-                        typed,
-                        llvm_type(&self.async_await_storage_ty()),
-                        await_slot_ptr
-                    ));
-                    let handle = self.new_temp();
-                    lines.push(format!("  {} = load i64, i64* {}", handle, typed));
-                    let cancelled = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", cancelled));
-                    let cancel = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_tls_async_cancel(i64 {}, i64* {})",
-                        cancel, handle, cancelled
-                    ));
-                    let discard = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", discard));
-                    let wait = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_tls_async_wait_int(i64 {}, i64 0, i64* {})",
-                        wait, handle, discard
-                    ));
-                    let _ = (cancel, wait);
-                }
-                AsyncPendingKind::TlsString => {
-                    let typed = self.new_temp();
-                    lines.push(format!(
-                        "  {} = bitcast {}* {} to i64*",
-                        typed,
-                        llvm_type(&self.async_await_storage_ty()),
-                        await_slot_ptr
-                    ));
-                    let handle = self.new_temp();
-                    lines.push(format!("  {} = load i64, i64* {}", handle, typed));
-                    let cancelled = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", cancelled));
-                    let cancel = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_tls_async_cancel(i64 {}, i64* {})",
-                        cancel, handle, cancelled
-                    ));
-                    let out_ptr = self.new_temp();
-                    lines.push(format!("  {} = alloca i8*", out_ptr));
-                    lines.push(format!("  store i8* null, i8** {out_ptr}"));
-                    let out_len = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", out_len));
-                    let wait = self.new_temp();
-                    lines.push(format!(
-                            "  {} = call i64 @aic_rt_tls_async_wait_string(i64 {}, i64 0, i8** {}, i64* {})",
-                            wait, handle, out_ptr, out_len
-                        ));
-                    let discarded = self.new_temp();
-                    lines.push(format!("  {discarded} = load i8*, i8** {out_ptr}"));
-                    lines.push(format!("  call void @aic_rt_heap_free(i8* {discarded})"));
-                    let _ = (cancel, wait);
-                }
-                AsyncPendingKind::FsTask => {
-                    let typed = self.new_temp();
-                    lines.push(format!(
-                        "  {} = bitcast {}* {} to i64*",
-                        typed,
-                        llvm_type(&self.async_await_storage_ty()),
-                        await_slot_ptr
-                    ));
-                    let handle = self.new_temp();
-                    lines.push(format!("  {} = load i64, i64* {}", handle, typed));
-                    let cancelled = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", cancelled));
-                    let discard = self.new_temp();
-                    lines.push(format!("  {} = alloca i64", discard));
-                    let cancel = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_conc_cancel(i64 {}, i64* {})",
-                        cancel, handle, cancelled
-                    ));
-                    let join = self.new_temp();
-                    lines.push(format!(
-                        "  {} = call i64 @aic_rt_conc_join(i64 {}, i64* {})",
-                        join, handle, discard
-                    ));
-                    let _ = (cancel, join);
+                // The frame has a value of the operation, and the release of that ends
+                // a receive. A send and a file task would go on without a cancel.
+                AsyncPendingKind::NetString | AsyncPendingKind::TlsString => {}
+                AsyncPendingKind::NetInt | AsyncPendingKind::TlsInt | AsyncPendingKind::FsTask => {
+                    let cancel_fn = match kind {
+                        AsyncPendingKind::NetInt => "aic_rt_net_async_cancel",
+                        AsyncPendingKind::TlsInt => "aic_rt_tls_async_cancel",
+                        _ => "aic_rt_conc_cancel",
+                    };
+                    let [typed, handle, cancelled, status] = [(); 4].map(|()| self.new_temp());
+                    lines.extend([
+                        format!(
+                            "  {typed} = bitcast {}* {await_slot_ptr} to i64*",
+                            llvm_type(&self.async_await_storage_ty())
+                        ),
+                        format!("  {handle} = load i64, i64* {typed}"),
+                        format!("  {cancelled} = alloca i64"),
+                        format!(
+                            "  {status} = call i64 @{cancel_fn}(i64 {handle}, i64* {cancelled})"
+                        ),
+                    ]);
                 }
             }
             lines.extend(async_case_fctx.lines.drain(..));

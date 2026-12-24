@@ -657,6 +657,7 @@ Notes:
 - `tcp_set_send_buffer_size` and `tcp_set_recv_buffer_size` request kernel buffer sizes; read-back values may differ by platform/kernel.
 - `tcp_get_send_buffer_size_u32` / `tcp_get_recv_buffer_size_u32` expose validated non-negative getter surfaces without changing runtime `Int` intrinsics.
 - Async lifecycle control surface is protocol-neutral:
+  - An operation counts its copies, and the last copy ends it: [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves).
   - `async_cancel_*` returns `Ok(true)` when cancellation is applied and `Ok(false)` when the op already completed.
   - `async_poll_*` maps pending state to `Ok(None())` via zero-timeout waits.
   - `async_wait_many_*` returns the winning operation index and payload/value across arbitrary in-flight op sets.
@@ -837,6 +838,7 @@ Notes:
 - `tls_async_wait_*` timeout returns `TlsError::Timeout` and keeps the op pending so a later wait can retry.
 - `tls_async_cancel_*` marks pending ops as cancelled and surfaces `TlsError::Cancelled` from subsequent waits.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
+- The last copy of a TLS async op ends it, as for `std.net`. Data that a receive got already goes back into the stream.
 - Runnable async TLS submit/wait example: `examples/io/tls_async_submit_wait.aic`.
 - TLS peer metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) expose generic inputs for external pinning/compliance policies.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent while unsupported metadata paths map to `TlsError::ProtocolError`.

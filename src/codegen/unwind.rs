@@ -233,7 +233,6 @@ const RUNS_CODE: &[&str] = &[
     "conc_spawn_fn",
     "conc_spawn_fn_named",
     "conc_spawn_group",
-    "conc_task_disown",
     "conc_task_end",
     "conc_tl_end",
     "conc_tl_new",

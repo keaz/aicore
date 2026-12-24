@@ -622,13 +622,10 @@ intrinsic fn aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, Co
 intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
 /// `aic_conc_detach_intrinsic` in `std.concurrent`.
 ///
-/// Takes a channel, a mutex or a reader-writer lock, also that of a `Pool`, from its
-/// owner and returns its id. From now on the resource counts its owners and closes with the last one.
+/// Takes a channel, a task, a mutex or a reader-writer lock, also that of a `Pool`, from
+/// its owner and returns its id. From now on the resource counts its owners and closes with the last one.
 /// It starts with one owner, for a channel with one sender and one receiver. The
 /// caller makes them from the id with `aic_conc_own_handle_intrinsic`.
-///
-/// For a `Task` it returns the id of the task. A task without a `Task` keeps its
-/// result until a join through the id, also when it ends before.
 ///
 /// ## Example
 /// ```aic

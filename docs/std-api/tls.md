@@ -319,6 +319,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_async_wait_int` / `tls_async_wait_string` timeout returns `TlsError::Timeout` while keeping the operation pending for retry.
 - `tls_async_cancel_*` causes subsequent waits on the cancelled op to resolve as `TlsError::Cancelled`.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
+- The last copy of an operation ends it. Data that a receive got already goes back into the stream: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves).
 - On builds without TLS backend support, async and sync `std.tls` APIs return `TlsError::ProtocolError`.
 - Runnable async submit/wait usage example: `examples/io/tls_async_submit_wait.aic`.
 - Certificate metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) provide generic primitives for external pinning/policy libraries.

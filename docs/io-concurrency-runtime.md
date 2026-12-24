@@ -284,14 +284,46 @@ shows this.
   end at once, in the middle of their work, and no `drop` method runs for them. Join
   every task whose work matters. A run with `--check-leaks` waits up to 5 seconds for
   them, and then reports those that still run as `Task`.
-- The async operations of `std.fs` (`AsyncFsTextOp`, ...) are plain ids. Wait for each
-  one, also after a cancel: its result stays until then.
+- The async operations of `std.fs` are tasks and follow these rules, too:
+  [Async Operations End by Themselves](#async-operations-end-by-themselves).
 - Tasks, scopes, atomics and thread-locals have no fixed number. Each task has a thread,
   so the system sets a limit, often a few thousand. `try_spawn` returns `Io` then. Set
   `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
   is not joined or dropped yet.
 - `tl_get` of a thread-local that does not exist, for example `ThreadLocal { handle: 0 }`,
   panics, because it has no error to return.
+
+## Async Operations End by Themselves
+
+`AsyncIntOp` and `AsyncStringOp` of `std.net` and `std.tls`, and `AsyncFsTextOp`,
+`AsyncFsBytesOp` and `AsyncFsBoolOp` of `std.fs` count their copies as `Task[T]` does. A
+program does not have to wait for an operation. The last copy ends it, and never waits:
+
+| The last copy of | Not finished | Finished |
+|---|---|---|
+| a receive | It is cancelled. Nothing is taken from the stream. | Its data goes back into the stream, and the next read gets it first. |
+| an accept | It is cancelled. A new connection stays in the queue of the listener. | The connection is closed. |
+| a send | It goes on to its end, or to its timeout. | |
+| an operation of `std.fs` | It goes on to its end. Then its result is dropped. | Its result is dropped. |
+
+- An operation gives its place back at its end. So a program that forgets sends or
+  file operations faster than they end still gets `Timeout` from the next `_submit`.
+- Call `async_cancel_int` first to end a send early. The peer can have a part of the
+  data then.
+- Data that goes back keeps its place in the stream, also when several receives give
+  theirs back in another order. A receive that waits already gets it within about 50 ms.
+- `AsyncStringOp { handle: id }` is a second name and no owner. When the last owner is
+  gone, a wait through a second name gets `NotFound` (`ProtocolError` for `std.tls`),
+  unless it waited already. Then it gets the result.
+- The number in `op.handle` only names the operation. Do not compute with it: that of
+  `std.tls` is 2,305,843,009,213,693,952 (2^61) or more.
+- A future that is dropped while it waits cancels its operation, also a send, and does
+  not wait for it.
+- When `main` returns, operations that still run end at once. `--check-leaks` reports
+  those of `std.net` and `std.tls` as `AsyncOp`, and those of `std.fs` as `Task`.
+
+[`examples/io/async_ops_end_themselves.aic`](../examples/io/async_ops_end_themselves.aic)
+shows the rules.
 
 ## Objects and Threads
 

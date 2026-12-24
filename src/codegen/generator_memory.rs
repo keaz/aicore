@@ -2787,10 +2787,9 @@ impl<'a> Generator<'a> {
 
     /// The two runtime calls that std uses to say who owns a resource:
     /// `aic_*_own_handle_intrinsic(h)` returns `h` as the owner, and
-    /// `aic_conc_detach_intrinsic(h)` takes a channel or lock from its owner. It
-    /// returns the id for the values that share the object from then on, which
-    /// have to be made with the other call: one for each kind of them. For a
-    /// `Task` it returns the id of a task that a join through the id ends.
+    /// `aic_conc_detach_intrinsic(h)` takes a channel, lock or task from its owner.
+    /// It returns the id for the values that share the object from then on, which
+    /// have to be made with the other call: one for each kind of them.
     pub(super) fn gen_handle_builtin_call(
         &mut self,
         name: &str,
@@ -2860,15 +2859,7 @@ impl<'a> Generator<'a> {
         let id = self.emit_handle_id(&handle, fctx);
         if is_counted {
             // The count of this value stays with the object, and the caller makes
-            // an owner out of the id. A task goes on without an owner: the runtime
-            // takes the count away, unless `value` is a second name of the task.
-            if close_fn == "aic_rt_conc_task_end" {
-                self.declare_runtime("declare void @aic_rt_conc_task_disown(i64)");
-                let call = format!("  call void @aic_rt_conc_task_disown(i64 {handle})");
-                let mut lines = Vec::new();
-                self.push_if_owned(&handle, vec![call], &mut lines);
-                fctx.lines.extend(lines);
-            }
+            // an owner out of the id.
             return Some(Some(Value {
                 ty: LType::Int,
                 repr: Some(id),

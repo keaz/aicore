@@ -1173,12 +1173,12 @@ fn main() -> Int effects { io, net, concurrency, env } capabilities { io, net, c
     let mut submitted = 0;
     let mut resolved = 0;
     while submitted < 1000 {
-        let handle = match async_accept_submit(listener, 50) {
-            Ok(op) => op.handle,
-            Err(_) => 0,
+        let started = match async_accept_submit(listener, 50) {
+            Ok(op) => op,
+            Err(_) => AsyncIntOp { handle: 0 },
         };
-        if handle > 0 {
-            pending = vec.push(pending, AsyncIntOp { handle: handle });
+        if started.handle > 0 {
+            pending = vec.push(pending, started);
             submitted = submitted + 1;
         } else {
             if pending.len > 0 {
@@ -11171,6 +11171,7 @@ fn exec_net_async_queue_backpressure_and_shutdown() {
     let src = r#"
 import std.io;
 import std.net;
+import std.vec;
 
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
@@ -11178,18 +11179,15 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => TcpListener { handle: 0 },
     };
 
+    // The operations keep their places while the program holds them.
+    let mut pending: Vec[AsyncIntOp] = vec.new_vec();
     let mut i = 0;
     let mut timeout_errs = 0;
     while i < 320 {
-        let submitted = async_accept_submit(listener, 1);
-        let err_inc = match submitted {
-            Ok(_) => 0,
-            Err(err) => match err {
-                Timeout => 1,
-                _ => 1,
-            },
+        match async_accept_submit(listener, 1) {
+            Ok(op) => { pending = vec.push(pending, op); },
+            Err(_) => { timeout_errs = timeout_errs + 1; },
         };
-        timeout_errs = timeout_errs + err_inc;
         i = i + 1;
     };
 

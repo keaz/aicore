@@ -56,7 +56,9 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **Cycles.** A channel or lock that holds a copy of itself is never closed: a `Mutex` in the struct that the same mutex protects, or a message in a channel that carries the receiver of this channel. This is a leak and not a memory error. `--check-leaks` reports it with its type. Break the cycle by hand with `close_lock`, `close_rwlock` or `close_receiver`, or by replacing the value in the lock. Other values cannot form a cycle. The usual message with its own reply channel is no cycle.
 
-**What you still end yourself.** An async operation of `std.fs`, `std.net` or `std.tls` (`AsyncFsTextOp`, `AsyncIntOp`, ...) is a plain id: wait for each one that you submit. Join a task when its work matters, because the program does not wait for tasks when `main` returns. No other type needs a close call. Calling one early is allowed; for a type with one owner it takes the handle over.
+**And async operations.** `AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp` and `AsyncFsBoolOp` count their copies as well. The last copy cancels a receive or an accept, and data that a receive got already goes back into the stream. A send and an operation of `std.fs` go on to their end. [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves) has the details.
+
+**What you still end yourself.** Join a task when its work matters, because the program does not wait for tasks when `main` returns. No other type needs a close call. Calling one early is allowed; for a type with one owner it takes the handle over.
 
 **Second names.** A handle literal such as `TcpListener { handle: listener.handle }` makes a second name for a resource that something else owns. It never closes the resource, and it does not keep it open. Writing the field, `l.handle = id`, does the same as `l = TcpListener { handle: id }`: the old value goes, and `l` is a second name. Use one when a task works with a socket that stays with its owner:
 
@@ -609,7 +611,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - `aic run --check-leaks <input>` runs the program with a checking runtime. It tracks every heap block and reports:
   - **leaks**: blocks that are still live when the program ends
-  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. A task that nobody joined gets up to 5 seconds to end; one that still runs then is reported as `Task`, with everything that it uses. The async operations of `std.net` and `std.tls` are not in the report
+  - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. A task that nobody joined gets up to 5 seconds to end; one that still runs then is reported as `Task`, with everything that it uses. An async operation of `std.net` or `std.tls` that still runs is reported as `AsyncOp`
   - **memory errors**: a block that is released twice, used after it was freed, or written after it was freed. A correct compiler and runtime cause none, so report one as a bug, unless your own C code caused it
 - Normal mode (`aic run` without `--check-leaks`) keeps tracking disabled.
 - On clean runs, exit behavior is unchanged. A program that calls `exit` is not checked for leaks. One that panics is checked, except when `main` panics while tasks still run.

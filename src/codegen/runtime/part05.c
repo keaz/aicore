@@ -2921,45 +2921,28 @@ static int64_t aic_rt_http_server_map_net_error(int64_t net_err) {
     return 8;
 }
 
+/* How long the wait for an operation goes on after the time of the operation. */
+#define AIC_RT_HTTP_ASYNC_WAIT_MORE_MS 50
+
 static int64_t aic_rt_http_server_async_recv(
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
     char** out_chunk,
-    int64_t* out_chunk_len
+    int64_t* out_chunk_len,
+    int64_t* out_pos
 ) {
-    if (out_chunk != NULL) {
-        *out_chunk = NULL;
-    }
-    if (out_chunk_len != NULL) {
-        *out_chunk_len = 0;
-    }
     int64_t op_handle = 0;
-    int64_t submit_rc = aic_rt_net_async_recv_submit(conn, max_bytes, timeout_ms, &op_handle);
-    if (submit_rc != 0) {
-        return submit_rc;
+    int64_t rc = aic_rt_net_async_recv_submit(conn, max_bytes, timeout_ms, &op_handle);
+    if (rc != 0) {
+        return rc;
     }
-
-    int64_t wait_timeout_ms = timeout_ms;
-    if (wait_timeout_ms < INT64_MAX - 50) {
-        wait_timeout_ms += 50;
-    } else {
-        wait_timeout_ms = INT64_MAX;
-    }
-    int64_t wait_rc =
-        aic_rt_net_async_wait_string(op_handle, wait_timeout_ms, out_chunk, out_chunk_len);
-    if (wait_rc == 4) {
-        int64_t cancelled = 0;
-        if (aic_rt_net_async_cancel(op_handle, &cancelled) == 0 && cancelled == 1) {
-            char* cleanup_ptr = NULL;
-            int64_t cleanup_len = 0;
-            int64_t cleanup_rc =
-                aic_rt_net_async_wait_string(op_handle, 50, &cleanup_ptr, &cleanup_len);
-            free(cleanup_ptr);
-            (void)cleanup_rc;
-        }
-    }
-    return wait_rc;
+    int64_t wait_ms = timeout_ms < INT64_MAX - AIC_RT_HTTP_ASYNC_WAIT_MORE_MS
+        ? timeout_ms + AIC_RT_HTTP_ASYNC_WAIT_MORE_MS
+        : INT64_MAX;
+    rc = aic_rt_net_async_take_result(op_handle, 1, wait_ms, out_pos, out_chunk, out_chunk_len);
+    (void)aic_rt_async_op_end(op_handle);
+    return rc;
 }
 
 static int64_t aic_rt_http_server_async_send(
@@ -2968,34 +2951,23 @@ static int64_t aic_rt_http_server_async_send(
     int64_t payload_len,
     int64_t* out_sent
 ) {
-    if (out_sent != NULL) {
-        *out_sent = 0;
-    }
-    int64_t op_handle = 0;
-    int64_t submit_rc =
-        aic_rt_net_async_send_submit(conn, payload_ptr, payload_len, payload_len, &op_handle);
-    if (submit_rc != 0) {
-        return submit_rc;
-    }
-
-    int64_t wait_timeout_ms = 30000L;
     int64_t sent = 0;
-    int64_t wait_rc = aic_rt_net_async_wait_int(op_handle, wait_timeout_ms, &sent);
-    if (wait_rc == 4) {
-        int64_t cancelled = 0;
-        if (aic_rt_net_async_cancel(op_handle, &cancelled) == 0 && cancelled == 1) {
-            int64_t cleanup_sent = 0;
-            int64_t cleanup_rc = aic_rt_net_async_wait_int(op_handle, 50, &cleanup_sent);
-            (void)cleanup_rc;
+    int64_t op_handle = 0;
+    int64_t rc =
+        aic_rt_net_async_send_submit(conn, payload_ptr, payload_len, payload_len, &op_handle);
+    if (rc == 0) {
+        rc = aic_rt_net_async_wait_int(op_handle, 30000, &sent);
+        if (rc == 4) {
+            /* A send without an owner goes on. */
+            int64_t cancelled = 0;
+            (void)aic_rt_net_async_cancel(op_handle, &cancelled);
         }
-    }
-    if (wait_rc != 0) {
-        return wait_rc;
+        (void)aic_rt_async_op_end(op_handle);
     }
     if (out_sent != NULL) {
-        *out_sent = sent;
+        *out_sent = rc == 0 ? sent : 0;
     }
-    return 0;
+    return rc;
 }
 
 #define AIC_RT_HTTP_REQUEST_LINE_BYTES_DEFAULT 8192L
@@ -3618,10 +3590,12 @@ int64_t aic_rt_http_server_accept(int64_t listener, int64_t timeout_ms, int64_t*
     return aic_rt_http_server_map_net_error(rc);
 }
 
-/* Notes what a request says about its answer, and gives the bytes after it back. */
+/* Notes what a request says about its answer, and gives the bytes after it back.
+ * `rest_pos` is their position in the stream. */
 static int64_t aic_rt_http_server_end_read(
     int64_t conn,
     int answer,
+    int64_t rest_pos,
     const char* rest,
     size_t rest_len
 ) {
@@ -3630,7 +3604,7 @@ static int64_t aic_rt_http_server_end_read(
         return 8;
     }
     atomic_store(&slot->http_answer, answer);
-    return aic_rt_net_keep(conn, rest, rest_len);
+    return aic_rt_net_keep(conn, rest_pos, rest, rest_len);
 }
 
 static int aic_rt_http_server_answer_of(int64_t conn) {
@@ -3665,15 +3639,16 @@ int64_t aic_rt_http_server_wait_request(int64_t conn, int64_t timeout_ms, int64_
     for (;;) {
         char* chunk = NULL;
         int64_t chunk_len = 0;
-        int64_t rc = aic_rt_net_tcp_recv(
-            conn, 8192, aic_rt_net_time_left(deadline_ms), &chunk, &chunk_len
+        int64_t pos = 0;
+        int64_t rc = aic_rt_net_tcp_recv_at(
+            conn, 8192, aic_rt_net_time_left(deadline_ms), &chunk, &chunk_len, &pos
         );
         if (rc != 0) {
             return rc == 4 || rc == 8 ? 0 : aic_rt_http_server_map_net_error(rc);
         }
         size_t skipped = aic_rt_http_server_empty_lines(chunk, (size_t)chunk_len);
         size_t rest = (size_t)chunk_len - skipped;
-        rc = aic_rt_net_keep(conn, chunk + skipped, rest);
+        rc = aic_rt_net_keep(conn, pos + (int64_t)skipped, chunk + skipped, rest);
         free(chunk);
         if (rest > 0) {
             *out_ready = rc == 0;
@@ -3756,6 +3731,7 @@ static int64_t aic_rt_http_server_read_request_parts(
     size_t max_payload = (size_t)max_bytes;
     char* payload = (char*)malloc(max_payload + 1);
     size_t payload_n = 0;
+    int64_t end_pos = 0; /* the position after the payload in the stream */
     payload[0] = '\0';
 
     size_t header_marker = SIZE_MAX;
@@ -3925,8 +3901,9 @@ static int64_t aic_rt_http_server_read_request_parts(
         int64_t remaining = (int64_t)(max_payload - payload_n);
         char* chunk = NULL;
         int64_t chunk_len = 0;
-        int64_t recv_rc = (is_async ? aic_rt_http_server_async_recv : aic_rt_net_tcp_recv)(
-            conn, remaining, recv_timeout_ms, &chunk, &chunk_len
+        int64_t chunk_pos = 0;
+        int64_t recv_rc = (is_async ? aic_rt_http_server_async_recv : aic_rt_net_tcp_recv_at)(
+            conn, remaining, recv_timeout_ms, &chunk, &chunk_len, &chunk_pos
         );
         if (recv_rc != 0) {
             free(chunk);
@@ -3955,6 +3932,7 @@ static int64_t aic_rt_http_server_read_request_parts(
         memcpy(payload + payload_n, chunk + skipped, chunk_n - skipped);
         payload_n += chunk_n - skipped;
         payload[payload_n] = '\0';
+        end_pos = chunk_pos + (int64_t)chunk_n;
         free(chunk);
 
         if (header_marker == SIZE_MAX) {
@@ -4204,7 +4182,11 @@ static int64_t aic_rt_http_server_read_request_parts(
     }
     /* What follows belongs to the next read, for example the next request. */
     int64_t keep_rc = aic_rt_http_server_end_read(
-        conn, answer, payload + request_end, payload_n - request_end
+        conn,
+        answer,
+        end_pos - (int64_t)(payload_n - request_end),
+        payload + request_end,
+        payload_n - request_end
     );
     free(payload);
     if (keep_rc != 0) {
@@ -5493,6 +5475,7 @@ static int aic_rt_report_open_handles(void) {
         {"AtomicInt", 0},
         {"AtomicBool", 0},
         {"ThreadLocal", 0},
+        {"AsyncOp", 0}, /* of std.net or std.tls; one of std.fs is a Task */
     };
     const size_t kinds = sizeof(open) / sizeof(open[0]);
     open[0].count = aic_rt_slot_open_count(&aic_rt_maps);
@@ -5529,6 +5512,8 @@ static int aic_rt_report_open_handles(void) {
     open[18].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_ints);
     open[19].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_bools);
     open[20].count = aic_rt_slot_open_count(&aic_rt_conc_tls);
+    open[21].count = aic_rt_slot_open_count(&aic_rt_net_async_ops) +
+        aic_rt_slot_open_count(&aic_rt_tls_async_ops);
 #endif
     size_t total = 0;
     for (size_t i = 0; i < kinds; ++i) {

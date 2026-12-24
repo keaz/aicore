@@ -173,7 +173,7 @@ Behavior that changes without an error:
 - **`async_accept`, `async_tcp_send`, `async_tcp_recv`, `tls_async_send` and `tls_async_recv` that time out** cancel their operation. Before, the operation stayed, 512 of them stopped all later ones, and data that came later was lost. After a send that timed out, the peer can have a part of the data, as with `tcp_send_timeout`. To wait again, use the `_submit` functions.
 - **Files, sockets, TLS streams, processes, routers and routes have no fixed limit.** The variables `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES` and `AIC_RT_LIMIT_TLS_HANDLES` still set one, and `AIC_RT_LIMIT_ROUTER_ROUTES` sets one for the routes of a router.
 
-### 10. Tasks, atomics, thread-locals and pools end by themselves
+### 10. Tasks, atomics, thread-locals, pools and async operations end by themselves
 
 `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` count their copies as channels and locks do, and the last copy ends the object. See [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). Every program still compiles, and joins and `close_pool` by hand are still correct. These things behave differently:
 
@@ -183,6 +183,18 @@ Behavior that changes without an error:
 - **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
 - **`tl_get` of a thread-local that does not exist** ends the program with a panic. Before, it called itself for ever.
 - **`scope_join_all` returns an error once.** A second call returns `Ok(true)` when no other task failed since then.
+
+`AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp` and `AsyncFsBoolOp` count their copies too. See [Async Operations End by Themselves](io-concurrency-runtime.md#async-operations-end-by-themselves). No function changes. These things behave differently:
+
+- **An operation that nobody waits for ends.** Before, it kept its place and its result until the program ended, and after 512 of them in `std.net` or 256 in `std.tls` every new one failed. A receive or an accept is cancelled with its last copy. A send still goes on to its end.
+- **The number of an operation does not keep it.** This program has to change, because the operation ends with the `match`:
+
+  | Before | Now |
+  |---|---|
+  | `let id = match async_accept_submit(l, 50) { Ok(op) => op.handle, Err(_) => 0 };`, later `async_wait_int(AsyncIntOp { handle: id }, 1000)` | `let op = match async_accept_submit(l, 50) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };`, later `async_wait_int(op, 1000)` |
+
+- **The numbers of `std.tls` are other ones.** `op.handle` of an operation of `std.tls` has a mark now, so it is 2^61 or more. A program that prints it, stores it or compares it with a fixed number sees the difference. Whether two copies name the same operation is still `a.handle == b.handle`.
+- **A future that is dropped while it waits** no longer waits for its operation.
 - **A cancelled read of a TLS stream takes no data from it.** Before, data that came at the same moment could be lost. The next `tls_recv` gets it.
 
 ## Diagnostic Migration Map

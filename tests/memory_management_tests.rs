@@ -2571,34 +2571,30 @@ async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, co
 }
 
 /// Instead of `clang`: `main` first makes its future again and again, polls it
-/// one time more in each round, and drops it where it waits. The first poll of a
-/// task never finds its result, and the second one waits for it. So each `await` of
-/// a file operation stops once, on a fast machine and on a slow one.
+/// one time more in each round, and drops it where it waits. The first poll of an
+/// operation never finds its result, and the second one waits for it. So each
+/// `await` stops once, on a fast machine and on a slow one.
 #[cfg(unix)]
-const DROPS_AT_EACH_STOP: &str = r#"#!/bin/sh
-for file in "$@"; do
-  case "$file" in
-    *.ll)
-      sed -e '/^  /s/ i64 @aic_rt_async_drive(/ i64 @drop_at_each_stop(/' \
-        -e '/^  /s/ i64 @aic_rt_conc_join_poll(/ i64 @stop_once(/' "$file" > "$file.new"
-      grep -q '^declare i64 @aic_rt_async_poll_once' "$file" ||
-        echo 'declare i64 @aic_rt_async_poll_once(i8*, i8*, i8*)' >> "$file.new"
-      grep -q '^declare i64 @aic_rt_conc_join_poll' "$file" ||
-        echo 'declare i64 @aic_rt_conc_join_poll(i64, i64*)' >> "$file.new"
-      cat >> "$file.new" <<'LL'
-declare i32 @puts(i8*)
-@stop_once.task = internal global i64 0
-define i64 @stop_once(i64 %task, i64* %out) {
+const DROPS_AT_EACH_STOP: &str = r##"#!/bin/sh
+# stop_once NAME PARAMETERS ARGUMENTS PENDING: a function in place of the poll
+# function NAME, which returns PENDING while the operation runs.
+stop_once() {
+  sed "/^  /s/ i64 @$1(/ i64 @stop_once.$1(/" "$new" > "$new.next"
+  mv "$new.next" "$new"
+  grep -q "^declare i64 @$1(" "$new" || echo "declare i64 @$1($2)" >> "$new"
+  sed -e "s/NAME/$1/g" -e "s/(ARGUMENTS)/($3)/" -e "s/PENDING/$4/" >> "$new" <<'LL'
+@stop_once.NAME.op = internal global i64 0
+define i64 @stop_once.NAME(ARGUMENTS) {
 entry:
-  %before = load i64, i64* @stop_once.task
-  %is_known = icmp eq i64 %task, %before
-  store i64 %task, i64* @stop_once.task
+  %before = load i64, i64* @stop_once.NAME.op
+  %is_known = icmp eq i64 %op, %before
+  store i64 %op, i64* @stop_once.NAME.op
   br i1 %is_known, label %ask, label %first
 first:
-  ret i64 2
+  ret i64 PENDING
 ask:
-  %rc = call i64 @aic_rt_conc_join_poll(i64 %task, i64* %out)
-  %runs = icmp eq i64 %rc, 2
+  %rc = call i64 @NAME(ARGUMENTS)
+  %runs = icmp eq i64 %rc, PENDING
   br i1 %runs, label %again, label %ended
 again:
   call void @aic_rt_time_sleep_ms(i64 1)
@@ -2606,6 +2602,21 @@ again:
 ended:
   ret i64 %rc
 }
+LL
+}
+for file in "$@"; do
+  case "$file" in
+    *.ll)
+      new="$file.new"
+      sed '/^  /s/ i64 @aic_rt_async_drive(/ i64 @drop_at_each_stop(/' "$file" > "$new"
+      grep -q '^declare i64 @aic_rt_async_poll_once' "$file" ||
+        echo 'declare i64 @aic_rt_async_poll_once(i8*, i8*, i8*)' >> "$new"
+      stop_once aic_rt_conc_join_poll 'i64, i64*' 'i64 %op, i64* %out' 2
+      stop_once aic_rt_net_async_poll_int_once 'i64, i64*' 'i64 %op, i64* %out' -1
+      stop_once aic_rt_net_async_poll_string_once 'i64, i8**, i64*' \
+        'i64 %op, i8** %out, i64* %len' -1
+      cat >> "$new" <<'LL'
+declare i32 @puts(i8*)
 @drop_at_each_stop.text = private constant [5 x i8] c"stop\00"
 define i64 @drop_at_each_stop(i8* %last, i8* %last_poll, i8* %out) {
 entry:
@@ -2639,23 +2650,99 @@ finished:
   ret i64 0
 }
 LL
-      mv "$file.new" "$file"
+      mv "$new" "$file"
       ;;
   esac
 done
 exec "${AIC_REAL_CLANG:-clang}" "$@"
-"#;
+"##;
 
+/// Runs `source` with [`DROPS_AT_EACH_STOP`]. Returns what each round printed.
 #[cfg(unix)]
-#[test]
-fn a_future_that_is_dropped_while_it_waits_releases_its_temporaries_once() {
+fn rounds_with_a_drop_at_each_stop(source: &str) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempdir().expect("tempdir");
     let clang = dir.path().join("clang.sh");
     std::fs::write(&clang, DROPS_AT_EACH_STOP).expect("write script");
     std::fs::set_permissions(&clang, PermissionsExt::from_mode(0o755)).expect("chmod script");
-    let output = run_with_leak_check(
+    let clang = clang.to_str().expect("path");
+    let output = run_with_leak_check(source, &[], &[("AIC_CLANG", clang)]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
+    stdout.split("stop\n").map(str::to_string).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_future_that_is_dropped_while_it_waits_ends_its_network_operation() {
+    let start = std::time::Instant::now();
+    let rounds = rounds_with_a_drop_at_each_stop(
+        r#"
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.string;
+import std.time;
+
+fn listener() -> TcpListener effects { net } capabilities { net } {
+    match tcp_listen("127.0.0.1:0") { Ok(l) => l, Err(_) => TcpListener { handle: 0 } }
+}
+fn address(l: TcpListener) -> String effects { net } capabilities { net } {
+    match tcp_local_addr(l) { Ok(a) => a, Err(_) => "" }
+}
+fn stream(to: String) -> TcpStream effects { net } capabilities { net } {
+    match tcp_connect(to, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+}
+fn accepted(l: TcpListener) -> TcpStream effects { net } capabilities { net } {
+    match tcp_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+}
+fn comes_later(to: String) -> () effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let _task = try_spawn(|| -> Int {
+        sleep_ms(20);
+        let s = stream(to);
+        sleep_ms(20);
+        let _sent = tcp_send(s, bytes.from_string("late"));
+        let _end = tcp_recv(s, 10, 5000);
+        0
+    });
+}
+async fn accepts(l: TcpListener) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match await async_accept_submit(l, 60000) {
+        Ok(id) => match tcp_close(TcpStream { handle: id }) { Ok(_) => 1, Err(_) => 0 },
+        Err(_) => -1,
+    }
+}
+async fn receives(s: TcpStream) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match await async_tcp_recv_submit(s, 10, 60000) { Ok(data) => bytes.to_string_lossy(data), Err(_) => "error" }
+}
+async fn sends(s: TcpStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+    match await async_tcp_send_submit(s, bytes.from_string("hello")) { Ok(n) => n, Err(_) => -1 }
+}
+async fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    comes_later(address(l));
+    print_int(await accepts(TcpListener { handle: l.handle }));
+    comes_later(address(l));
+    println_str(await receives(accepted(l)));
+    print_int(await sends(stream(address(l))));
+    0
+}
+"#,
+    );
+    // Three operations, a round without a poll, and the last one without a stop.
+    assert_eq!(rounds.len(), 5, "{rounds:?}");
+    assert_eq!(rounds.last().map(String::as_str), Some("1\nlate\n5\n"));
+    // A drop that waits for its operation takes up to a minute.
+    assert!(start.elapsed().as_secs() < 50, "{:?}", start.elapsed());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_future_that_is_dropped_while_it_waits_releases_its_temporaries_once() {
+    let rounds = rounds_with_a_drop_at_each_stop(
         r#"
 import std.box;
 import std.fs;
@@ -2742,17 +2829,10 @@ async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, co
     match await left_early(0) { Ok(_) => n, Err(_) => 0 }
 }
 "#,
-        &[],
-        &[("AIC_CLANG", clang.to_str().expect("path"))],
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
-
-    let rounds = stdout.split("stop\n").collect::<Vec<_>>();
     // The program waits for 22 reads. One round ends before the first of them,
     // and the last one has no stop.
-    assert_eq!(rounds.len(), 24, "{stdout}");
+    assert_eq!(rounds.len(), 24, "{rounds:?}");
     for (stops, round) in rounds.iter().enumerate() {
         let names = |what: &str| {
             let mut names = round

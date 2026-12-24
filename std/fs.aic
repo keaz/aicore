@@ -1064,9 +1064,9 @@ fn async_read_text_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_read_text(path) {
-                Ok(task) => Ok(AsyncFsTextOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsTextOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {
@@ -1084,9 +1084,9 @@ fn async_write_text_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_write_text(path, content) {
-                Ok(task) => Ok(AsyncFsBoolOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {
@@ -1104,9 +1104,9 @@ fn async_append_text_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_append_text(path, content) {
-                Ok(task) => Ok(AsyncFsBoolOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {
@@ -1123,9 +1123,9 @@ fn async_read_bytes_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_read_bytes(path) {
-                Ok(task) => Ok(AsyncFsBytesOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBytesOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {
@@ -1143,9 +1143,9 @@ fn async_write_bytes_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_write_bytes(path, content) {
-                Ok(task) => Ok(AsyncFsBoolOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {
@@ -1163,9 +1163,9 @@ fn async_append_bytes_submit(
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_append_bytes(path, content) {
-                Ok(task) => Ok(AsyncFsBoolOp {
+                Ok(task) => Ok(concurrent.aic_conc_own_handle_intrinsic(AsyncFsBoolOp {
                     handle: concurrent.aic_conc_detach_intrinsic(task),
-                }),
+                })),
                 Err(err) => Err(fs_map_concurrency_error(err)),
             }
         } else {

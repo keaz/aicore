@@ -1,0 +1,92 @@
+import std.bytes;
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.net;
+import std.string;
+import std.time;
+import std.vec;
+
+// An async operation counts its copies, and the last copy ends it. So a program
+// can give up on an operation without a cancel: nothing stays behind, and no
+// data of a stream is lost.
+
+// Waits for one of two connections. The receive of the other one goes away at
+// the end of the function.
+fn first_answer(a: TcpStream, b: TcpStream) -> Result[Bytes, NetError] effects { concurrency, net, time } capabilities { concurrency, net, time } {
+    let from_a = async_tcp_recv_submit(a, 64, 60000)?;
+    let from_b = async_tcp_recv_submit(b, 64, 60000)?;
+    let answer = async_wait_any_string(from_a, from_b, 5000)?;
+    Ok(answer.payload)
+}
+
+fn serve(listener: TcpListener) -> Result[Int, NetError] effects { concurrency, net, time } capabilities { concurrency, net, time } {
+    let mut size = 0;
+    let quiet_client = tcp_connect(tcp_local_addr(listener)?, 5000)?;
+    let quiet = tcp_accept(listener, 5000)?;
+    let client = tcp_connect(tcp_local_addr(listener)?, 5000)?;
+    let server = tcp_accept(listener, 5000)?;
+
+    // Only 512 operations can exist at the same time, so each turn needs the
+    // places of the turns before.
+    for i in 0..1000 {
+        let _sent = tcp_send(client, bytes.from_string("ping"))?;
+        size = size + bytes.byte_len(first_answer(quiet, server)?);
+    };
+
+    // The first receive may already have the data when it goes away. Then the
+    // data goes back into the stream, and the next read gets it.
+    {
+        let _forgotten = async_tcp_recv_submit(server, 64, 60000)?;
+        let _sent = tcp_send(client, bytes.from_string("kept"))?;
+        sleep_ms(50);
+    };
+    size = size + bytes.byte_len(tcp_recv(server, 64, 5000)?);
+
+    // An accept that goes away takes no connection.
+    {
+        let _forgotten = async_accept_submit(listener, 60000)?;
+    };
+    let _late = tcp_connect(tcp_local_addr(listener)?, 5000)?;
+    let _accepted = tcp_accept(listener, 5000)?;
+    let _closed = tcp_close(quiet_client)?;
+    Ok(size)
+}
+
+// Nobody waits for this write. It still goes on to its end.
+fn write_without_waiting(path: String) -> Result[Int, FsError] effects { concurrency, fs, time } capabilities { concurrency, fs, time } {
+    {
+        let _forgotten = async_write_text_submit(path, "written")?;
+    };
+    while fs.async_runtime_pressure()?.active_ops > 0 {
+        sleep_ms(1);
+    };
+    Ok(string.len(read_text(path)?))
+}
+
+fn main() -> Int effects { concurrency, fs, io, net, time } capabilities { concurrency, fs, io, net, time } {
+    let received = match tcp_listen("127.0.0.1:0") {
+        Ok(listener) => match serve(listener) {
+            Ok(size) => size,
+            Err(_) => -1,
+        },
+        Err(_) => -2,
+    };
+    let still_active = match net.async_runtime_pressure() {
+        Ok(pressure) => pressure.active_ops + pressure.queue_depth,
+        Err(_) => -1,
+    };
+    let written = match temp_file("aic-forgotten-") {
+        Ok(path) => {
+            let size = match write_without_waiting(path) {
+                Ok(size) => size,
+                Err(_) => -1,
+            };
+            let _deleted = delete(path);
+            size
+        },
+        Err(_) => -2,
+    };
+    println_str(f"{received} {still_active} {written}");
+    0
+}

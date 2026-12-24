@@ -81,6 +81,11 @@ pub const HANDLE_TYPES: &[&str] = &[
 /// The std types whose values share one object of the runtime. The object
 /// counts them, and the last one to go away closes it.
 pub const COUNTED_TYPES: &[&str] = &[
+    "AsyncFsBoolOp",
+    "AsyncFsBytesOp",
+    "AsyncFsTextOp",
+    "AsyncIntOp",
+    "AsyncStringOp",
     "AtomicBool",
     "AtomicInt",
     "Mutex",

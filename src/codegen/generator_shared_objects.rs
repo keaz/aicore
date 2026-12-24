@@ -1,5 +1,6 @@
 //! The types of `std.concurrent` whose values share one object: channels, locks,
-//! tasks, atomics and thread-locals. The `Pool` of `std.pool` is one of them.
+//! tasks, atomics and thread-locals. The `Pool` of `std.pool` and the async
+//! operations of `std.fs`, `std.net` and `std.tls` belong to them too.
 //!
 //! A value of such a type is only the handle of an object in the runtime, which
 //! counts the values that own it. Each copy adds one, and the last value to go
@@ -50,7 +51,7 @@ pub(super) fn counted_handle(ty: &LType) -> Option<CountedHandle> {
     };
     let name = short_base_name(&layout.repr);
     let is_handle = field.name == "handle" && field.ty == LType::Int && !layout.drop_flag;
-    let is_generic = !matches!(name, "AtomicBool" | "AtomicInt");
+    let is_generic = !name.starts_with("Async") && !name.starts_with("Atomic");
     if !is_handle || !COUNTED_TYPES.contains(&name) || layout.repr.ends_with(']') != is_generic {
         return None;
     }
@@ -60,7 +61,11 @@ pub(super) fn counted_handle(ty: &LType) -> Option<CountedHandle> {
         "Mutex" => ("aic_rt_conc_mutex_retain", "aic_rt_conc_mutex_end"),
         // The handle of a pool is that of the lock around its link.
         "RwLock" | "Pool" => ("aic_rt_conc_rwlock_retain", "aic_rt_conc_rwlock_end"),
-        "Task" => ("aic_rt_conc_task_retain", "aic_rt_conc_task_end"),
+        // An operation of `std.fs` is a task.
+        "Task" | "AsyncFsBoolOp" | "AsyncFsBytesOp" | "AsyncFsTextOp" => {
+            ("aic_rt_conc_task_retain", "aic_rt_conc_task_end")
+        }
+        "AsyncIntOp" | "AsyncStringOp" => ("aic_rt_async_op_retain", "aic_rt_async_op_end"),
         "AtomicInt" => (
             "aic_rt_conc_atomic_int_retain",
             "aic_rt_conc_atomic_int_end",

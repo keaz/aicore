@@ -16,7 +16,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 |---|---|---|
 | plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them | always allowed |
 | data | `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
-| counted | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal`, `Pool` | always allowed; every copy is the same channel, lock or task, and it ends with the last copy |
+| counted | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal`, `Pool`, `AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp`, `AsyncFsBoolOp` | always allowed; every copy is the same channel, lock, task or operation, and it ends with the last copy |
 | unique | `Map`, `Set`, `FileHandle`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
 
 One unique field makes the whole struct unique.

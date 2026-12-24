@@ -3472,7 +3472,6 @@ typedef struct AicConcScopeSlot AicConcScopeSlot;
 typedef struct AicConcTaskSlot {
     AicOwnedSlot owned_slot;
     int owned;
-    int detached; /* std keeps the id, so the result waits for a join */
     int dropped;
     int finished; /* there is a result */
     int exited;   /* the thread does not run code of the program any more */
@@ -4311,7 +4310,6 @@ static AicConcTaskSlot* aic_rt_conc_task_take(int mode) {
     }
     atomic_store(&slot->owned_slot.owners, 1);
     slot->owned = 1;
-    slot->detached = 0;
     slot->dropped = 0;
     slot->finished = 0;
     slot->exited = 0;
@@ -4630,7 +4628,7 @@ int64_t aic_rt_conc_task_end(int64_t handle) {
     }
     pthread_mutex_lock(&slot->mutex);
     slot->owned = 0;
-    slot->dropped = !slot->detached;
+    slot->dropped = 1;
     int is_over = slot->over;
     int is_unwanted = slot->dropped && slot->exited && !slot->taken && slot->waiting == 0;
     slot->taken |= is_unwanted;
@@ -4643,17 +4641,6 @@ int64_t aic_rt_conc_task_end(int64_t handle) {
         (void)aic_rt_slot_end(slot);
     }
     return 0;
-}
-
-/* std keeps the id of the task and no `Task`: a join through the id ends it. */
-void aic_rt_conc_task_disown(int64_t handle) {
-    AIC_RT_USE_TASK(slot, handle);
-    if (slot != NULL) {
-        pthread_mutex_lock(&slot->mutex);
-        slot->detached = 1;
-        pthread_mutex_unlock(&slot->mutex);
-        (void)aic_rt_conc_task_end(handle);
-    }
 }
 
 int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value) {
