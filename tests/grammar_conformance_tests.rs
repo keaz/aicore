@@ -1475,8 +1475,10 @@ fn generated_programs_parse_without_errors() {
         let (_, diagnostics) = parse(&source, "generated.aic");
         let errors: Vec<String> = diagnostics
             .iter()
-            // The generated names are no names of attributes (rule L4).
-            .filter(|d| matches!(d.severity, Severity::Error) && d.code != "E1376")
+            // The generated names are no names of attributes (rule L4), and
+            // there are few of them, so they repeat (rule L5).
+            .filter(|d| matches!(d.severity, Severity::Error))
+            .filter(|d| !["E1376", "E1111", "E1252", "E1245"].contains(&d.code.as_str()))
             .map(|d| {
                 let at = d.spans.first().map_or(0, |span| span.start);
                 let (line, column) = line_column(&source, at);

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, SuggestedFix};
@@ -89,6 +90,31 @@ pub(crate) fn collect_pattern_binding_names(pattern: &Pattern, out: &mut Vec<Str
             collect_pattern_binding_names(pattern, out);
         }
         _ => {}
+    }
+}
+
+/// The first name that a pattern of a `let` without `else` binds for the second
+/// time. `seen` has the names bound so far.
+fn first_repeated_binding<'p>(
+    pattern: &'p Pattern,
+    seen: &mut BTreeSet<&'p str>,
+) -> Option<(&'p str, Span)> {
+    let repeated = |name: &'p str, seen: &mut BTreeSet<&'p str>| {
+        (!seen.insert(name)).then_some((name, pattern.span))
+    };
+    match &pattern.kind {
+        PatternKind::Var(name) => repeated(name, seen),
+        PatternKind::Variant { args, .. } => args
+            .iter()
+            .find_map(|arg| first_repeated_binding(arg, seen)),
+        PatternKind::Struct { fields, .. } => fields
+            .iter()
+            .find_map(|field| first_repeated_binding(&field.pattern, seen)),
+        PatternKind::Binding {
+            name,
+            pattern: inner,
+        } => repeated(name, seen).or_else(|| first_repeated_binding(inner, seen)),
+        _ => None,
     }
 }
 
@@ -2281,6 +2307,8 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
+                let is_repeated = params.iter().any(|p: &GenericParam| p.name == name);
+                self.refuse_repeated_name(is_repeated, "type parameter", &name, span);
                 params.push(GenericParam { name, bounds, span });
             } else {
                 break;
@@ -2566,7 +2594,9 @@ impl<'a> Parser<'a> {
             }
 
             let start = self.current_span().start;
-            let (name, _) = self.expect_ident("E1022", "expected parameter name")?;
+            let (name, name_span) = self.expect_ident("E1022", "expected parameter name")?;
+            let is_repeated = params.iter().any(|p: &Param| p.name == name);
+            self.refuse_repeated_name(is_repeated, "parameter", &name, name_span);
             self.expect(
                 |k| matches!(k, TokenKind::Colon),
                 "E1023",
@@ -2590,6 +2620,22 @@ impl<'a> Parser<'a> {
             "expected ')' after parameters",
         )?;
         Some(params)
+    }
+
+    /// `E1111`: a parameter or type parameter has the name of an earlier one of the
+    /// same list, so the earlier one could never be used.
+    fn refuse_repeated_name(&mut self, is_repeated: bool, kind: &str, name: &str, span: Span) {
+        if is_repeated {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1111",
+                    format!("{kind} '{name}' is declared more than once"),
+                    self.file,
+                    span,
+                )
+                .with_help(format!("give each {kind} a name of its own")),
+            );
+        }
     }
 
     /// Consumes the `,` after the parameter or receiver that ends at
@@ -3161,6 +3207,19 @@ impl<'a> Parser<'a> {
             // The statement is consumed; keep parsing the block.
             return Some(Vec::new());
         }
+        // The pattern becomes one `let` for each name, so this is the last place
+        // that sees two equal names. The checker sees the ones of a `let .. else`.
+        if let Some((name, at)) = first_repeated_binding(&pattern, &mut BTreeSet::new()) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E1252",
+                    format!("duplicate binding '{name}' in pattern"),
+                    self.file,
+                    at,
+                )
+                .with_help("each variable name may be bound at most once per pattern"),
+            );
+        }
         // `let whole @ PATTERN = expr;` binds `whole`, then destructures it.
         if let PatternKind::Binding {
             name,
@@ -3330,8 +3389,19 @@ impl<'a> Parser<'a> {
                 Some(TupleLetPattern::Tuple { items })
             }
             PatternKind::Struct { name, fields, .. } => {
-                let mut converted = Vec::new();
+                let mut converted: Vec<(String, TupleLetPattern)> = Vec::new();
                 for field in fields {
+                    if converted.iter().any(|(earlier, _)| *earlier == field.name) {
+                        self.diagnostics.push(Diagnostic::error(
+                            "E1245",
+                            format!(
+                                "duplicate field '{}' in struct pattern '{name}'",
+                                field.name
+                            ),
+                            self.file,
+                            field.pattern.span,
+                        ));
+                    }
                     converted.push((
                         field.name.clone(),
                         self.convert_let_pattern(&field.pattern)?,
@@ -4079,6 +4149,8 @@ impl<'a> Parser<'a> {
                 let param_start = self.current_span().start;
                 let (name, name_span) =
                     self.expect_ident("E1072", "expected closure parameter name")?;
+                let is_repeated = params.iter().any(|p: &ClosureParam| p.name == name);
+                self.refuse_repeated_name(is_repeated, "parameter", &name, name_span);
                 let ty = if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
                     self.bump();
                     Some(self.parse_type()?)
@@ -7432,6 +7504,50 @@ mod tests {
                 "{src}: {diagnostics:#?}"
             );
             assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_declared_or_bound_twice_is_refused() {
+        for (code, src) in [
+            ("E1111", "fn f[T, T](a: T) -> T { a }"),
+            ("E1111", "fn f[A, B, A](a: A, b: B) -> A { a }"),
+            ("E1111", "struct S[T, T] { a: T }"),
+            ("E1111", "enum E[T, T] { A(T), B }"),
+            ("E1111", "trait Show[T, T] { fn show(a: T) -> Int; }"),
+            (
+                "E1111",
+                "trait Show { fn show[T, T](self: Self, a: T) -> Int; }",
+            ),
+            ("E1111", "type Pair[T, T] = Vec[T];"),
+            ("E1111", "fn f(a: Int, a: Int) -> Int { a }"),
+            (
+                "E1111",
+                "struct S { a: Int }\nimpl S { fn m(self, self: Int) -> Int { 1 } }",
+            ),
+            ("E1111", "fn f() -> Int { let g = |a: Int, a: Int| a; 1 }"),
+            ("E1252", "fn f(t: (Int, Int)) -> Int { let (a, a) = t; a }"),
+            ("E1252", "fn f(p: P) -> Int { let P { x: a, y: a } = p; a }"),
+            (
+                "E1252",
+                "fn f(t: (Int, Int)) -> Int { let a @ (a, b) = t; b }",
+            ),
+            (
+                "E1245",
+                "fn f(p: P) -> Int { let P { x: a, x: b, .. } = p; a }",
+            ),
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let codes: Vec<_> = diagnostics.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
+        }
+        for src in [
+            "fn f(t: (Int, Int)) -> Int { let (a, _) = t; let (_, a) = t; a }",
+            "fn f[T](a: T) -> T { a }\nfn g[T](a: T) -> T { let h = |a: T| a; h(a) }",
+            "fn f(t: (Int, (Int, Int))) -> Int { let (a, (b, _)) = t; a + b }",
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            assert!(diagnostics.is_empty(), "{src}: {diagnostics:#?}");
         }
     }
 

@@ -53,6 +53,9 @@
       `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`,
       `path`, `query` or `validate` (E1096, E1097). Each has fixed
       targets and argument shapes. Another name is E1376.
+   L5 A parameter list, a list of generic parameters and a pattern do not
+      name the same thing twice (E1111, E1252), and a struct pattern has
+      each field once (E1245).
 
    Where this grammar is stricter than the parser
    -----------------------------------------------

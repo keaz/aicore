@@ -625,6 +625,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 
 | Range | Owner |
 |---|---|
+| `E1111` | a name declared twice in one parameter list (no issue) |
 | `E1314`-`E1319` | [#445] parity gaps (1.1) |
 | `E1320`-`E1321` | [#486] checked arithmetic (1.3) |
 | `E1322`-`E1326` | [#466] parse errors (2.2) |
@@ -661,7 +662,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4018`-`E4019` | [#496] testgen (5.5) |
 | `E4020`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
-| `E0011`+, `E1111`-`E1199`, `E2128`+, `E5039`+, `E6008`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5039`+, `E6008`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 

@@ -94,7 +94,7 @@ fn main() -> Int {
 - `name @ pattern` binds the whole matched value to `name` and also matches `pattern`, whose own bindings apply too: `x @ 1..=9 => x`, `whole @ Some(_) => whole`. In a plain `let`, `let pair @ (a, b) = expr;` binds `pair`, `a` and `b`.
 - Types with infinitely many values and no ranges (`String`, floats, generic parameters) are covered only by a `_` or binding arm.
 - Binding rules:
-  - each variable name may be bound only once per pattern tree (`(a, a)` is `E1252`)
+  - each variable name may be bound only once per pattern tree (`(a, a)` is `E1252`, in a `let` too)
   - bound variable types are derived from the scrutinee and variant payload structure
   - a binding is visible in its arm's guard and body only, and shadows an outer variable with the same name there; inside a closure it is a local of the closure, not a capture (also for `if let`, `while let` and `let ... else`)
 - Or-pattern rules (`p1 | p2 | ...`):
