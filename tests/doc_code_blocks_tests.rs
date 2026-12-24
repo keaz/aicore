@@ -26,8 +26,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Directories that never hold repository docs: VCS data, editor and agent
-/// state (all hidden directories), build output and generated graphs.
-const SKIPPED_DIRS: &[&str] = &["target", "graphify-out", "node_modules"];
+/// state (all hidden directories), build output and generated graphs. The files
+/// in `benchmarks/agent-tasks` have programs with gaps and wrong answers on
+/// purpose, and `make agent-tasks-check` compiles them.
+const SKIPPED_DIRS: &[&str] = &["target", "graphify-out", "node_modules", "agent-tasks"];
 
 /// A smaller count means the walk or the fence parser broke.
 const MIN_COMPILED_BLOCKS: usize = 50;
