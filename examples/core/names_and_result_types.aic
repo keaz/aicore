@@ -1,0 +1,91 @@
+module examples.core.names_and_result_types;
+
+// Two rules for names and types that `aic check` and `aic build` share.
+//
+// 1. A local wins over a function with the same name, also in a closure that
+//    captures the local.
+// 2. A call whose type arguments only its result names (`empty`, `try_channel`)
+//    takes them from a written type, also through `?` and `match`. Without a
+//    written type or a later use, `aic check` reports `E1212`: then write the
+//    type arguments, `try_channel::[Int]()`.
+//
+// Prints:
+//   101      `total` is the function here
+//   3        `total` is a local closure from here on
+//   9        a closure in a closure captures it too
+//   12       and so does a closure that runs in a task
+//   2        `empty` got its type through `?`
+//   text     the channel got its type through `match`
+//   42
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn total(n: Int) -> Int {
+    n + 100
+}
+
+fn empty[T](capacity: Int) -> Result[Vec[T], String] {
+    if capacity < 0 {
+        Err("the capacity is negative")
+    } else {
+        let items: Vec[T] = vec.new_vec_with_capacity(capacity);
+        Ok(items)
+    }
+}
+
+fn two_items() -> Result[Int, String] {
+    let numbers: Vec[Int] = empty(2)?;
+    Ok(vec.vec_len(vec.push(vec.push(numbers, 1), 2)))
+}
+
+fn send_text(text: String) -> String effects { concurrency } capabilities { concurrency } {
+    let ends: (Sender[String], Receiver[String]) = match try_channel() {
+        Ok(ends) => ends,
+        Err(_) => {
+            return "no channel";
+        },
+    };
+    let _sent = send(ends.0, text);
+    match recv(ends.1) {
+        Ok(received) => received,
+        Err(_) => "nothing",
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    println_int(total(1));
+
+    let total = |n: Int| -> Int {
+        n * 3
+    };
+    let once = |n: Int| -> Int {
+        total(n)
+    };
+    println_int(once(1));
+    let nested = |n: Int| -> Int {
+        let inner = |m: Int| -> Int {
+            total(m)
+        };
+        inner(n)
+    };
+    println_int(nested(3));
+    let in_task = match try_spawn(|| -> Int {
+        total(4)
+    }) {
+        Ok(task) => match join_value(task) {
+            Ok(value) => value,
+            Err(_) => -1,
+        },
+        Err(_) => -1,
+    };
+    println_int(in_task);
+
+    println_int(match two_items() {
+        Ok(count) => count,
+        Err(_) => -1,
+    });
+    println_str(send_text("text"));
+    println_int(42);
+    0
+}

@@ -479,6 +479,7 @@ impl Checker<'_> {
         }
         for operand in [lhs, rhs] {
             self.expr_type_hints.insert(operand.node, ty.clone());
+            self.close_open_calls(operand);
         }
     }
 

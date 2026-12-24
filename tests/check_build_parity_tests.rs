@@ -291,6 +291,94 @@ fn closure_pattern_bindings_and_module_calls_build() {
     }
 }
 
+/// Declarations for calls whose type arguments only the result names.
+const RESULT_TYPED_ITEMS: &str = "import std.concurrent;\nimport std.vec;\nstruct Maker { n: Int }\nimpl Maker { fn make[T](self) -> Option[T] { None() } }\nfn blank[T]() -> Option[Vec[T]] { let v: Vec[T] = vec.new_vec(); Some(v) }\nfn nothing[T]() -> Option[T] { None() }\nfn fails[E]() -> Result[Int, E] { Ok(4) }\nfn deep[T]() -> Option[Option[T]] { Some(None()) }\nstruct Ends { both: (Sender[Int], Receiver[Int]) }\nfn use_ends(ends: (Sender[Int], Receiver[Int])) -> Int { 6 }\n";
+
+#[test]
+fn calls_typed_by_their_context_through_try_and_match_build() {
+    // The checker did not pass a written type through `?` or `match` to a
+    // generic call whose type arguments only the result names. The build
+    // failed with `E5012`, or with `E5007` or `E5016` after it took the
+    // instance of another call.
+    let functions = [
+        "fn go() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = try_channel()?; Ok(use_ends(ends)) }",
+        "fn go() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } { let (a, b): (Sender[String], Receiver[String]) = try_buffered_channel(8)?; let _sent = send(a, \"x\"); Ok(1) }",
+        "fn go() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } { let one = try_channel::[Int]()?; let two: (Sender[String], Receiver[String]) = try_channel()?; Ok(use_ends(one)) }",
+        "fn go() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } { let e = Ends { both: try_channel()? }; Ok(use_ends(e.both) + use_ends(try_channel()?)) }",
+        "fn go() -> Result[(Sender[Int], Receiver[Int]), ConcurrencyError] effects { concurrency } capabilities { concurrency } { Ok(try_channel()?) }",
+        "fn go() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = match try_channel() { Ok(c) => c, Err(_) => { return 0; } }; use_ends(ends) }",
+        "fn go() -> Option[Int] { let v: Vec[Int] = blank()?; Some(vec.vec_len(v)) }",
+        "fn go() -> Option[Int] { let v = blank()?; Some(vec.vec_len(vec.push(v, 4))) }",
+        "fn go() -> Option[Int] { let n: Int = deep()??; Some(n) }",
+        "fn go() -> Result[Int, String] { let n = fails()?; Ok(n) }",
+        "fn go() -> Int { let e: String = match fails() { Ok(_) => \"ok\", Err(e) => e }; 0 }",
+        "fn go() -> Int { let Some(v) = blank() else { return 0; }; vec.vec_len(vec.push(v, 4)) }",
+        "fn go() -> Int { let n: Int = match Maker { n: 1 }.make() { Some(n) => { n }, None => 5 }; n }",
+        "fn go() -> Int { let f = || -> Option[Int] { let v: Vec[Int] = blank()?; Some(vec.vec_len(v)) }; match f() { Some(n) => n, None => 0 } }",
+        "struct Pair { a: Int, b: Int }\nfn go() -> Int { let p: Option[Pair] = nothing(); let n: Int = match nothing() { Some(n) => n, None => 5 }; n }",
+        "fn all[T](x: T) -> Option[Int] { let v: Vec[T] = blank()?; let w: Vec[T] = match blank() { Some(w) => w, None => vec.new_vec() }; Some(vec.vec_len(vec.push(v, x)) + vec.vec_len(w)) }\nfn go() -> Int { let a = all(1); let b = all(\"a\"); 0 }",
+    ];
+    for function in functions {
+        let source = format!("{RESULT_TYPED_ITEMS}{function}\nfn main() -> Int {{ 0 }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{function}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn calls_that_nothing_types_fail_check_once() {
+    // These passed `aic check`. Code generation failed, or took the instance
+    // of another call: in the last case `300` was stored as the `UInt8` 44.
+    let bodies = [
+        ("match nothing() { Some(_) => 1, None => 0 }", "`nothing::[Int]()`"),
+        ("if let Some(v) = blank() { vec.vec_len(v) } else { 0 }", "`blank::[Int]()`"),
+        ("blank(); 0", "`blank::[Int]()`"),
+        ("(1, blank()).0", "`blank::[Int]()`"),
+        ("match Maker { n: 1 }.make() { Some(_) => 1, None => 0 }", "`.make::[Int](..)`"),
+        ("let f = || -> Int { match nothing() { Some(_) => 1, None => 0 } }; f()", "`nothing::[Int]()`"),
+        ("let a: Option[Vec[UInt8]] = blank(); match blank() { Some(v) => match vec.get(vec.push(v, 300), 0) { Some(x) => x, None => 7 }, None => 9 }", "`blank::[Int]()`"),
+    ];
+    let mut sources = bodies
+        .map(|(body, help)| (format!("fn main() -> Int {{ {body} }}\n"), help))
+        .to_vec();
+    let effects = "effects { concurrency } capabilities { concurrency }";
+    sources.push((
+        format!(
+            "fn main() -> Int {effects} {{ if channel().0.handle > 0 {{ 0 }} else {{ 1 }} }}\n"
+        ),
+        "`channel::[Int]()`",
+    ));
+    sources.push((format!("fn go() -> Result[Int, ConcurrencyError] {effects} {{ try_buffered_channel(8)?; Ok(1) }}\nfn main() -> Int {{ 0 }}\n"), "`try_buffered_channel::[Int](..)`"));
+    for (source, help) in &sources {
+        let (front, _path, _dir) = frontend_for_source(&format!("{RESULT_TYPED_ITEMS}{source}"));
+        assert_eq!(
+            error_codes(&front),
+            vec!["E1212".to_string()],
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        let open = front.diagnostics.iter().find(|diag| diag.code == "E1212");
+        let open = open.expect("E1212");
+        assert!(
+            open.help.iter().any(|text| text.contains(help)),
+            "{open:#?}"
+        );
+    }
+    // The `let` around the call reports it already.
+    let source = format!("{RESULT_TYPED_ITEMS}fn go() -> Option[Int] {{ let v = blank()?; Some(1) }}\nfn main() -> Int {{ 0 }}\n");
+    let (front, _path, _dir) = frontend_for_source(&source);
+    assert_eq!(error_codes(&front), vec!["E1204".to_string()]);
+}
+
 #[test]
 fn closures_read_consts() {
     // A const in a closure was taken for a capture and failed with `E5031`.
