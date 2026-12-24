@@ -9240,6 +9240,163 @@ fn unit_pub_crate_items_report_e2102_from_other_packages() {
     }
 }
 
+const PRIVATE_ITEMS: &str = r#"module app.items;
+
+pub struct Open { pub v: Int }
+struct Sealed { pub v: Int = 4 }
+enum Mode { On, Off }
+trait Tag[T] {
+    fn tag(self: T) -> Int;
+    fn next_tag(self: T) -> Int { self.tag() + 1 }
+}
+trait Seen { fn seen(self: Self) -> Int; }
+pub trait Known[T] {
+    fn known(self: T) -> Int;
+    fn next_known(self: T) -> Int { self.known() + 1 }
+}
+
+impl Tag[Open] { fn tag(self: Open) -> Int { self.v } }
+impl Seen[Open] { fn seen(self: Open) -> Int { self.v } }
+impl Known[Sealed] { fn known(self: Sealed) -> Int { self.v } }
+impl Open {
+    fn peek(self) -> Int { self.v }
+    fn build() -> Open { Open { v: 1 } }
+    fn grow(&mut self) -> () { self.v = 9; }
+    pub fn twice(self) -> Int { self.peek() + Open::build().v }
+}
+impl Sealed { pub fn open(self) -> Int { self.v } }
+
+pub fn make() -> Open { Open { v: 1 } }
+pub fn sealed() -> Sealed { Sealed { v: 7 } }
+pub fn mode() -> Mode { On }
+pub fn tagged[T: Tag](value: T) -> Int { value.tag() }
+"#;
+
+fn check_beside_private_items(app_items: &str) -> aicore::driver::FrontendOutput {
+    let dir = tempdir().expect("tempdir");
+    let entry = dir.path().join("main.aic");
+    fs::write(dir.path().join("items.aic"), PRIVATE_ITEMS).expect("write items");
+    let source = format!("module app.main;\n\nimport app.items;\n\n{app_items}\n");
+    fs::write(&entry, source).expect("write main");
+    run_frontend(&entry).expect("frontend")
+}
+
+#[test]
+fn unit_private_items_report_e2102_from_other_modules() {
+    let in_main = |statements: &str| format!("fn main() -> Int {{ {statements} 0 }}");
+    let beside_main = |item: &str| format!("{item}\nfn main() -> Int {{ 0 }}");
+    let cases = [
+        (
+            in_main("let n = make().peek();"),
+            "symbol 'app.items.Open::peek'",
+        ),
+        (
+            in_main("let n = Open::peek(make());"),
+            "symbol 'app.items.Open::peek'",
+        ),
+        (
+            in_main("let n = app.items.Open::build();"),
+            "symbol 'app.items.Open::build'",
+        ),
+        (
+            in_main("let f = Open::peek;"),
+            "symbol 'app.items.Open::peek'",
+        ),
+        (
+            in_main("let mut o = make(); o.grow();"),
+            "symbol 'app.items.Open::grow'",
+        ),
+        (
+            in_main("let n = Sealed::default();"),
+            "symbol 'app.items.Sealed::default'",
+        ),
+        (in_main("let n = make().tag();"), "trait 'app.items.Tag'"),
+        (
+            in_main("let n = make().next_tag();"),
+            "trait 'app.items.Tag'",
+        ),
+        (
+            beside_main("fn f[T: Tag](x: T) -> Int { 0 }"),
+            "trait 'app.items.Tag'",
+        ),
+        (
+            beside_main("fn f[T: app.items.Tag](x: T) -> Int { 0 }"),
+            "trait 'app.items.Tag'",
+        ),
+        (
+            beside_main(
+                "struct Mine { v: Int }\nimpl Tag[Mine] { fn tag(self: Mine) -> Int { 1 } }",
+            ),
+            "trait 'app.items.Tag'",
+        ),
+        (
+            beside_main("fn f(x: dyn Seen) -> Int { 0 }"),
+            "trait 'app.items.Seen'",
+        ),
+        (
+            beside_main("fn f(s: Sealed) -> Int { 0 }"),
+            "type 'app.items.Sealed'",
+        ),
+        (
+            beside_main("fn f(s: app.items.Sealed) -> Int { 0 }"),
+            "type 'app.items.Sealed'",
+        ),
+        (
+            in_main("let s = Sealed { v: 1 };"),
+            "type 'app.items.Sealed'",
+        ),
+        (in_main("let n = sealed().v;"), "type 'app.items.Sealed'"),
+        (
+            in_main("let mut s = sealed(); s.v = 2;"),
+            "type 'app.items.Sealed'",
+        ),
+        (
+            in_main("let n = match sealed() { Sealed { v } => v };"),
+            "type 'app.items.Sealed'",
+        ),
+        (
+            beside_main("fn f(m: Mode) -> Int { 0 }"),
+            "type 'app.items.Mode'",
+        ),
+        (in_main("let m = Mode::On;"), "enum 'app.items.Mode'"),
+        (
+            in_main("let n = match mode() { On => 1, Off => 2 };"),
+            "enum 'app.items.Mode'",
+        ),
+    ];
+    for (source, item) in cases {
+        let out = check_beside_private_items(&source);
+        let errors = error_diagnostics(&out);
+        let expected = format!("{item} is private and not accessible from this module");
+        assert!(
+            !errors.is_empty()
+                && (errors.iter()).all(|d| d.code == "E2102" && d.message == expected),
+            "{source}: expected only {expected:?}, got {errors:#?}"
+        );
+    }
+}
+
+#[test]
+fn unit_private_items_do_not_stop_public_uses() {
+    // A value of a private type can be kept and passed on, and its public
+    // methods and the methods of a public trait work. A module can declare
+    // items with the names of private ones.
+    let out = check_beside_private_items(
+        r#"struct Sealed { k: Int }
+trait Tag[T] { fn tag(self: T) -> Int; }
+impl Tag[Sealed] { fn tag(self: Sealed) -> Int { self.k } }
+fn own[T: Tag](value: T) -> Int { value.tag() }
+
+fn main() -> Int {
+    let kept = sealed();
+    kept.open() + sealed().known() + sealed().next_known() + make().twice() + make().v
+        + tagged(make()) + own(Sealed { k: 6 }) + Sealed { k: 1 }.tag()
+}"#,
+    );
+    let errors = error_diagnostics(&out);
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 #[test]
 fn unit_pub_crate_boundary_keeps_same_named_items_of_the_using_package() {
     // `app` declares its own `Tag` trait and `Sealed` struct. They shadow

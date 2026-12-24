@@ -278,7 +278,7 @@ impl Builder {
         Some(ir::Function {
             symbol,
             name,
-            visibility: ast::Visibility::Private,
+            visibility: def.visibility,
             attrs: Vec::new(),
             is_async: false,
             is_unsafe: false,

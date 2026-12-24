@@ -140,7 +140,12 @@ fn function_info_for(f: &ir::Function) -> FunctionInfo {
     }
 }
 
-fn effective_visibility(module_name: &str, declared: Visibility, symbol_name: &str) -> Visibility {
+/// The items of `std` without a modifier are public.
+pub(crate) fn effective_visibility(
+    module_name: &str,
+    declared: Visibility,
+    symbol_name: &str,
+) -> Visibility {
     if declared != Visibility::Private {
         return declared;
     }

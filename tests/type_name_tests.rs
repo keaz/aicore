@@ -902,7 +902,7 @@ fn a_path_that_names_nothing_is_an_error() {
         ("fn f() -> Int { util.LIMIT }", alias),
         (
             "fn f(x: a.util.Hidden) -> Int { 1 }",
-            "E1228 unknown type 'a.util.Hidden'",
+            "E2102 type 'a.util.Hidden' is private and not accessible from this module",
         ),
         (
             "fn f() -> Int { a.util.Nope { h: 1 }; 1 }",

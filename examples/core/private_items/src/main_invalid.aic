@@ -1,0 +1,10 @@
+module private_items.main_invalid;
+
+import account;
+
+// `Entry` and `Account::add` are private in module `account`, so `aic check`
+// reports E2102 for both.
+fn main() -> Int {
+    let entry = Entry { amount: 1 };
+    Account::open().add(entry).balance()
+}

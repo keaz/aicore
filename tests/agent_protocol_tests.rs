@@ -638,7 +638,7 @@ pub fn mk() -> Int { 0 }
         fs::write(root.join("src/alone.aic"), alone).expect("write alone");
 
         let both = vec![entry, "shop.shapes"];
-        let private = "'Secret' is a type of module 'shop.shapes'; import the module and declare the type `pub` there";
+        let private = "mark 'shop.shapes.Secret' as `pub` or use it within module 'shop.shapes'.";
         let not_imported =
             "module 'shop.alone' declares 'Alone', but the program does not import it";
         for (ty, modules, message, help) in [
@@ -651,7 +651,7 @@ pub fn mk() -> Int { 0 }
             (
                 "Fn(User) -> Secret",
                 vec![],
-                "unknown type 'Secret'",
+                "type 'shop.shapes.Secret' is private and not accessible from this module",
                 private,
             ),
             ("Alone", vec![], "unknown type 'Alone'", not_imported),

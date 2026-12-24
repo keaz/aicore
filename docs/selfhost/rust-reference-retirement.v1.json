@@ -135,6 +135,7 @@
         "src/typecheck/branch_types.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/generic_parts.rs",
+        "src/typecheck/hidden_items.rs",
         "src/typecheck/map_elements.rs",
         "src/typecheck/module_values.rs",
         "src/typecheck/mutability.rs",

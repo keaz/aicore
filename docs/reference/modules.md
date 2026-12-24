@@ -51,7 +51,10 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
 - Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. Std modules are exempt.
   - `pub` items are visible from every package.
   - `pub(crate)` items are visible from every module of the package that declares them, and from no other package. Using a `pub(crate)` function, method, struct, enum (its type or a variant, also in a pattern), trait (a bound, an `impl`, `dyn`, or a call of one of its methods) or field from another package is `E2102`, for example ``symbol 'dep.main.secret' is `pub(crate)` in package 'dep' and not accessible from package 'app'``. Mark the item `pub` to export it.
-  - Known gap: private traits and private impl methods are not yet checked across modules.
+  - Private items follow the same rules one level lower: every use of the list above from another module is `E2102`, for example `type 'account.Entry' is private and not accessible from this module`.
+  - A method of an `impl Type` block has its own modifier: without `pub` only its module calls it, also when the type is `pub`. The methods of an `impl Trait[Type]` block have none: they are visible where the trait is. The generated `Type::default()` is as visible as the type.
+  - A public function can return a value of a private type. Another module can keep the value, pass it on and call its `pub` methods, but it cannot name the type, read or set a field, or match on it (`E2102`).
+  - `type` aliases and `const` items have no modifier (`E1091`); every module can use them.
 - Package boundary: every loaded module belongs to exactly one package.
   - A file under the root of a dependency (a directory with its own `aic.toml`, listed under `[dependencies]`) belongs to that dependency's package. When package roots nest (a dependency in `deps/util` inside the project), the deepest root that contains the file wins.
   - Every other file belongs to the project's package: the directory of the nearest `aic.toml` above the entry file.
@@ -122,6 +125,8 @@ fn main() -> Int {
 ```
 
 `main` returns `0`. Calling `math.helper(1)` from `src/main.aic` is `E2102`, because `helper` is not `pub`.
+
+`examples/core/private_items/` is a runnable project with a private struct, a private trait and a private method; its `src/main_invalid.aic` shows the `E2102` for a use from another module.
 
 Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `src/main_invalid.aic` shows the `E2104` for the short alias:
 

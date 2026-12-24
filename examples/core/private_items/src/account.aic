@@ -1,0 +1,30 @@
+module account;
+
+// `Entry` and `Audit` have no `pub`: other modules cannot name them.
+struct Entry { amount: Int }
+
+trait Audit[T] {
+    fn is_valid(self: T) -> Bool;
+}
+
+impl Audit[Entry] {
+    fn is_valid(self: Entry) -> Bool { self.amount > 0 }
+}
+
+pub struct Account { total: Int }
+
+impl Account {
+    pub fn open() -> Account { Account { total: 0 } }
+
+    pub fn balance(self) -> Int { self.total }
+
+    pub fn deposit(self, amount: Int) -> Account {
+        let entry = Entry { amount: amount };
+        if entry.is_valid() { self.add(entry) } else { self }
+    }
+
+    // A method without `pub` is for this module only.
+    fn add(self, entry: Entry) -> Account {
+        Account { total: self.total + entry.amount }
+    }
+}

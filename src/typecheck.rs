@@ -18,6 +18,7 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 mod branch_types;
 mod core_traits;
 mod generic_parts;
+mod hidden_items;
 mod map_elements;
 mod module_values;
 mod mutability;
@@ -2056,6 +2057,9 @@ impl<'a> Checker<'a> {
             return;
         }
         if base.contains('.') {
+            if self.report_crate_hidden_type(base, span) {
+                return;
+            }
             let diagnostic = self.unknown_in_module("E1228", base, span);
             self.diagnostics.push(diagnostic);
             return;
@@ -4191,6 +4195,7 @@ impl<'a> Checker<'a> {
         visibility: Visibility,
         span: crate::span::Span,
     ) -> Diagnostic {
+        let name = crate::type_names::written(name);
         if self.crate_item_outside_package(module, visibility) {
             return self.crate_boundary_diagnostic(
                 "symbol",
@@ -4239,10 +4244,10 @@ impl<'a> Checker<'a> {
         ))
     }
 
-    /// The `pub(crate)` struct or enum of another package that a type name
-    /// would resolve to if the package boundary did not hide it. Used to
+    /// The struct or enum that a type name would resolve to if it were not
+    /// private in another module or `pub(crate)` in another package. Used to
     /// report E2102 instead of "unknown type" for such names.
-    fn crate_hidden_type(&self, name: &str) -> Option<(String, String)> {
+    fn crate_hidden_type(&self, name: &str) -> Option<(String, String, Visibility)> {
         let base = base_type_name(name);
         let (qualifier, short) = match base.rsplit_once('.') {
             Some((module, short)) => (Some(module), short),
@@ -4280,35 +4285,36 @@ impl<'a> Checker<'a> {
                         .map(|info| info.visibility)
                 });
             if let Some(visibility) = visibility {
-                if self.crate_item_outside_package(&module, visibility) {
-                    return Some((module, short.to_string()));
+                if !self.field_is_accessible_from_current(&module, visibility) {
+                    return Some((module, short.to_string(), visibility));
                 }
             }
         }
         None
     }
 
-    /// Reports E2102 when `name` is a `pub(crate)` struct or enum of another
-    /// package. Returns whether it reported.
+    /// Reports E2102 when `name` is a struct or enum that the current module
+    /// cannot use. Returns whether it reported.
     fn report_crate_hidden_type(&mut self, name: &str, span: crate::span::Span) -> bool {
-        let Some((module, short)) = self.crate_hidden_type(name) else {
+        let Some((module, short, visibility)) = self.crate_hidden_type(name) else {
             return false;
         };
-        let diagnostic =
-            self.crate_boundary_diagnostic("type", &module, &format!("{module}.{short}"), span);
+        let diagnostic = self.hidden_item_diagnostic("type", &module, &short, visibility, span);
         self.diagnostics.push(diagnostic);
         true
     }
 
-    /// Reports E2102 when every trait named `trait_name` is `pub(crate)` in
-    /// another package. Traits resolve by name, so a trait of that name that
-    /// the current module may use wins. Returns whether it reported.
+    /// Reports E2102 when the current module cannot use any trait named
+    /// `trait_name`. Several modules can declare a trait that the compiler
+    /// knows by its name (`Drop`). Returns whether it reported.
     fn report_crate_hidden_trait(&mut self, trait_name: &str, span: crate::span::Span) -> bool {
-        if self.current_package().is_none() {
+        let short = Self::unqualified_name(trait_name);
+        let traits = &self.resolution.traits;
+        let info = traits.get(trait_name).or_else(|| traits.get(short));
+        if info.is_none_or(|it| self.field_is_accessible_from_current(&it.module, it.visibility)) {
             return false;
         }
-        let short = Self::unqualified_name(trait_name);
-        let mut hidden_module = None;
+        let mut hidden = None;
         for (index, item) in self.program.items.iter().enumerate() {
             let ir::Item::Trait(trait_def) = item else {
                 continue;
@@ -4317,22 +4323,23 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let module = self.module_name_for_item(index);
-            if !self.crate_item_outside_package(&module, trait_def.visibility) {
+            let visibility =
+                crate::resolver::effective_visibility(&module, trait_def.visibility, short);
+            if self.field_is_accessible_from_current(&module, visibility) {
                 return false;
             }
-            hidden_module.get_or_insert(module);
+            hidden.get_or_insert((module, visibility));
         }
-        let Some(module) = hidden_module else {
+        let Some((module, visibility)) = hidden else {
             return false;
         };
-        let diagnostic =
-            self.crate_boundary_diagnostic("trait", &module, &format!("{module}.{short}"), span);
+        let diagnostic = self.hidden_item_diagnostic("trait", &module, short, visibility, span);
         self.diagnostics.push(diagnostic);
         true
     }
 
     /// Reports E2102 when the enum variant `name` (`Variant` or
-    /// `Enum::Variant`) exists only in `pub(crate)` enums of other packages.
+    /// `Enum::Variant`) exists only in enums that the current module cannot use.
     /// Expressions name variants of imported modules only; a pattern names a
     /// variant of the scrutinee's enum wherever it is declared
     /// (`imported_only` false). Returns whether it reported.
@@ -4358,14 +4365,15 @@ impl<'a> Checker<'a> {
                     && enum_filter.is_none_or(|filter| {
                         Self::unqualified_name(filter) == Self::unqualified_name(enum_name)
                     })
-                    && self.crate_item_outside_package(module, info.visibility)
+                    && !self.field_is_accessible_from_current(module, info.visibility)
             })
-            .map(|((module, enum_name), _)| (module.clone(), enum_name.clone()));
-        let Some((module, enum_name)) = hidden else {
+            .map(|((module, enum_name), info)| {
+                (module.clone(), enum_name.clone(), info.visibility)
+            });
+        let Some((module, enum_name, visibility)) = hidden else {
             return false;
         };
-        let diagnostic =
-            self.crate_boundary_diagnostic("enum", &module, &format!("{module}.{enum_name}"), span);
+        let diagnostic = self.hidden_item_diagnostic("enum", &module, &enum_name, visibility, span);
         self.diagnostics.push(diagnostic);
         true
     }
@@ -7742,6 +7750,11 @@ impl<'a> Checker<'a> {
                         self.refuse_direct_drop(type_of_method(name), false, expr.span);
                         return render_fn_type(&sig.params, &sig.ret);
                     }
+                    if !internal_intrinsic_use
+                        && self.report_hidden_method(sig.symbol, name, expr.span)
+                    {
+                        return "<?>".to_string();
+                    }
                     if sig.mutable_receiver {
                         self.diagnostics.push(
                             Diagnostic::error(
@@ -8557,24 +8570,18 @@ impl<'a> Checker<'a> {
                             return "<?>".to_string();
                         }
                     }
-                    // A trait-impl method is part of its trait: a
-                    // `pub(crate)` trait of another package hides it.
-                    if !internal_intrinsic_use {
-                        let impl_trait = sig
-                            .symbol
-                            .and_then(|symbol| self.impl_method_traits.get(&symbol))
-                            .cloned();
-                        if let Some(trait_name) = impl_trait {
-                            if self.report_crate_hidden_trait(&trait_name, callee.span) {
-                                return "<?>".to_string();
-                            }
-                        }
-                    }
                     if self.is_drop_method(&sig, &resolved_name) {
                         for arg in args {
                             self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
                         }
                         self.refuse_direct_drop(type_of_method(&resolved_name), true, expr.span);
+                        return "<?>".to_string();
+                    }
+                    // A trait-impl method is part of its trait: a trait that
+                    // the module cannot use hides it.
+                    if !internal_intrinsic_use
+                        && self.report_hidden_method(sig.symbol, &resolved_name, callee.span)
+                    {
                         return "<?>".to_string();
                     }
                     if let Some(symbol) = sig.symbol {
@@ -10128,6 +10135,8 @@ impl<'a> Checker<'a> {
                 // only bind their names (a `for` loop over a source that is
                 // not iterable matches on `step.item`).
                 let failed_scrutinee = match_ty == "<?>";
+                // Each pattern of a type that the module cannot use is an error.
+                let is_hidden_type = self.hidden_type_of_value(&match_ty).is_some();
                 self.open_calls.remove(&expr.node);
                 let is_open_value = contains_unresolved_type(&match_ty)
                     && !failed_scrutinee
@@ -10149,6 +10158,7 @@ impl<'a> Checker<'a> {
                 for arm in arms {
                     let arm_pat = self.pattern_to_usefulness(&arm.pattern, &match_ty);
                     let redundant = !failed_scrutinee
+                        && !is_hidden_type
                         && !match_usefulness::is_useful(
                             &covered,
                             std::slice::from_ref(&arm_pat),
@@ -10868,10 +10878,13 @@ impl<'a> Checker<'a> {
                 }
 
                 let Some(info) = self.visible_struct_info(name).cloned() else {
+                    if self.report_crate_hidden_type(name, expr.span) {
+                        return "<?>".to_string();
+                    }
                     if name.contains('.') && !name.contains("::") {
                         let diagnostic = self.unknown_in_module("E1224", name, expr.span);
                         self.diagnostics.push(diagnostic);
-                    } else if !self.report_crate_hidden_type(name, expr.span) {
+                    } else {
                         self.diagnostics.push(Diagnostic::error(
                             "E1224",
                             format!("unknown struct '{}'", name),
@@ -10881,25 +10894,6 @@ impl<'a> Checker<'a> {
                     }
                     return "<?>".to_string();
                 };
-
-                if !self.field_is_accessible_from_current(&info.module, info.visibility) {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E2102",
-                            format!(
-                                "type '{}.{}' is private and not accessible from this module",
-                                info.module, name
-                            ),
-                            self.file,
-                            expr.span,
-                        )
-                        .with_help(format!(
-                            "mark '{}.{}' as `pub struct` or construct it within module '{}'.",
-                            info.module, name, info.module
-                        )),
-                    );
-                    return "<?>".to_string();
-                }
 
                 let generic_set = info.generics.iter().cloned().collect::<BTreeSet<_>>();
                 let mut generic_bindings = if let Some(expected) = expected_ty {
@@ -11124,6 +11118,9 @@ impl<'a> Checker<'a> {
                         && base_type_name(&normalized) != TUPLE_INTERNAL_NAME
                         && self.find_struct(&current).is_none()
                     {
+                        if self.report_hidden_type_of_value(&current, *span) {
+                            return None;
+                        }
                         self.diagnostics.push(Diagnostic::error(
                             "E1297",
                             format!(
@@ -11324,6 +11321,9 @@ impl<'a> Checker<'a> {
         }
         // The base's own error was already reported.
         if base_ty == "<?>" && self.error_count() > 0 {
+            return "<?>".to_string();
+        }
+        if self.report_hidden_type_of_value(base_ty, span) {
             return "<?>".to_string();
         }
         self.diagnostics.push(Diagnostic::error(
@@ -13866,15 +13866,17 @@ impl<'a> Checker<'a> {
                 has_rest,
             } => {
                 let Some(struct_info) = self.find_struct(&normalized_scrutinee_ty).cloned() else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E1245",
-                        format!(
-                            "struct pattern '{}' not valid for type '{}'",
-                            name, scrutinee_ty
-                        ),
-                        self.file,
-                        pattern.span,
-                    ));
+                    if !self.report_hidden_type_of_value(&normalized_scrutinee_ty, pattern.span) {
+                        self.diagnostics.push(Diagnostic::error(
+                            "E1245",
+                            format!(
+                                "struct pattern '{}' not valid for type '{}'",
+                                name, scrutinee_ty
+                            ),
+                            self.file,
+                            pattern.span,
+                        ));
+                    }
                     for field in fields {
                         self.check_pattern(&field.pattern, "<?>", locals, bound_names);
                     }

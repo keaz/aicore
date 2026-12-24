@@ -1,0 +1,10 @@
+module private_items.main;
+
+import account;
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let opened = Account::open().deposit(40).deposit(-5);
+    print_int(opened.deposit(2).balance());
+    0
+}
