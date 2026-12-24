@@ -64,6 +64,7 @@ pub mod synthesize;
 pub mod telemetry;
 pub mod template_lowering;
 pub mod test_harness;
+pub mod test_program;
 pub mod testgen;
 pub mod toolchain;
 pub mod totality;

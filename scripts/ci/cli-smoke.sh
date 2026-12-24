@@ -77,6 +77,8 @@ expect_json 'report["ok"] and report["modules"] == ["agent_commands.main", "agen
   validate-type 'Option[User]' --project "$AGENT_PROJECT"
 expect_json '[entry["function"] for entry in report["suggestions"]] == ["adult", "child", "main", "older", "points"]' \
   suggest-contracts "$AGENT_PROJECT" --json
+expect_json '[f["name"] for file in report["files"] for f in file["functions"] if f["covered"]] == ["adult", "older"]' \
+  coverage "$AGENT_PROJECT" --check --min 40
 
 [[ -f "$OBJ_ARTIFACT" ]]
 [[ -f "$LIB_ARTIFACT" ]]

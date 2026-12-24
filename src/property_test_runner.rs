@@ -3,15 +3,14 @@ use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Number, Value};
 
-use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::driver::{has_errors, run_frontend};
+use crate::driver::{has_errors, run_frontend_with_options};
 use crate::project_root::find_manifest_root;
-use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_program::{frontend_options, CallRecorder, TestProgram};
 use crate::work_dir::WorkDir;
 
 const PROPERTY_CATEGORY: &str = "property-test";
@@ -60,9 +59,9 @@ enum PropertyType {
 
 #[derive(Debug)]
 struct PropertyBinary {
-    // The folder of `exe` goes away with this value.
+    // The folder of `program` goes away with this value.
     _work: WorkDir,
-    exe: PathBuf,
+    program: TestProgram,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +75,15 @@ pub fn run_property_tests(
     root: &Path,
     filter: Option<&str>,
     seed: u64,
+) -> anyhow::Result<HarnessReport> {
+    run_property_tests_with_recorder(root, filter, seed, None)
+}
+
+pub fn run_property_tests_with_recorder(
+    root: &Path,
+    filter: Option<&str>,
+    seed: u64,
+    recorder: Option<&CallRecorder>,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
     collect_aic_files(root, &mut files)?;
@@ -132,6 +140,7 @@ pub fn run_property_tests(
     for _ in 0..worker_count {
         let queue = Arc::clone(&queue);
         let results = Arc::clone(&results);
+        let recorder = recorder.cloned();
         handles.push(std::thread::spawn(move || loop {
             let next = {
                 let mut lock = queue.lock().expect("queue lock poisoned");
@@ -142,7 +151,7 @@ pub fn run_property_tests(
                 break;
             };
 
-            let (passed, details) = match run_property_case(&case, seed) {
+            let (passed, details) = match run_property_case(&case, seed, recorder.as_ref()) {
                 Ok(details) => (true, details),
                 Err(err) => (false, err.to_string()),
             };
@@ -199,14 +208,18 @@ pub fn run_property_tests(
     Ok(report)
 }
 
-fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
+fn run_property_case(
+    case: &PropertyCase,
+    seed: u64,
+    recorder: Option<&CallRecorder>,
+) -> anyhow::Result<String> {
     if let Some(message) = &case.discovery_error {
         anyhow::bail!("property discovery failed: {message}");
     }
 
     let source = fs::read_to_string(&case.file)?;
     let transformed = transform_source_for_property_case(&source, case)?;
-    let binary = compile_property_case(&case.file, &transformed)?;
+    let binary = compile_property_case(&case.file, &transformed, recorder)?;
 
     let case_seed = compute_case_seed(seed, &case.file, &case.name);
     let mut rng = Lcg64::new(case_seed);
@@ -214,10 +227,10 @@ fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
     for iteration in 0..case.iterations {
         let args = generate_argument_object(&case.params, &mut rng);
         let iter_seed = case_seed.wrapping_add(iteration as u64);
-        match run_property_binary(&binary.exe, &args, iter_seed) {
+        match run_property_binary(&binary.program, &args, iter_seed) {
             Ok(()) => continue,
             Err(first_failure) => {
-                let shrunk = shrink_counterexample(&binary.exe, case, &args, iter_seed)?;
+                let shrunk = shrink_counterexample(&binary.program, case, &args, iter_seed)?;
                 let counterexample = serde_json::to_string(&args)?;
                 let shrunk_value = serde_json::to_string(&shrunk)?;
                 anyhow::bail!(
@@ -234,30 +247,27 @@ fn run_property_case(case: &PropertyCase, seed: u64) -> anyhow::Result<String> {
     ))
 }
 
-fn compile_property_case(file: &Path, transformed: &str) -> anyhow::Result<PropertyBinary> {
+fn compile_property_case(
+    file: &Path,
+    transformed: &str,
+    recorder: Option<&CallRecorder>,
+) -> anyhow::Result<PropertyBinary> {
     let work = create_harness_temp_dir(file, "aicore-property-test")?;
 
     let test_file = work.path().join("property_case.aic");
     fs::write(&test_file, transformed)?;
 
-    let front = run_frontend(&test_file)?;
+    let front = run_frontend_with_options(&test_file, frontend_options(recorder))?;
     if has_errors(&front.diagnostics) {
         anyhow::bail!("property test typecheck failed: {:#?}", front.diagnostics);
     }
 
-    let lowered = front.lowered();
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
-        Some(&front.resolution),
-        &test_file.to_string_lossy(),
-        CodegenOptions::default(),
-    )
-    .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
+    let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", recorder)?;
 
-    let exe = work.path().join("property-test-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
-
-    Ok(PropertyBinary { _work: work, exe })
+    Ok(PropertyBinary {
+        _work: work,
+        program,
+    })
 }
 
 fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<WorkDir> {
@@ -269,10 +279,14 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
 fn package_cache_root(file: &Path) -> Option<PathBuf> {
     find_manifest_root(file).map(|root| root.join(".aic-cache"))
 }
-fn run_property_binary(exe: &Path, args: &Value, seed: u64) -> Result<(), PropertyRunFailure> {
+fn run_property_binary(
+    program: &TestProgram,
+    args: &Value,
+    seed: u64,
+) -> Result<(), PropertyRunFailure> {
     let args_json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
 
-    let mut command = Command::new(exe);
+    let mut command = program.command();
     command.env("AIC_PROP_ARGS_JSON", args_json);
     command.env("AIC_TEST_MODE", "1");
     command.env("AIC_TEST_SEED", seed.to_string());
@@ -295,7 +309,7 @@ fn run_property_binary(exe: &Path, args: &Value, seed: u64) -> Result<(), Proper
         }
     }
 
-    match command.output() {
+    match program.output(&mut command) {
         Ok(output) if output.status.success() => Ok(()),
         Ok(output) => Err(PropertyRunFailure {
             status_code: output.status.code(),
@@ -336,7 +350,7 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
 }
 
 fn shrink_counterexample(
-    exe: &Path,
+    program: &TestProgram,
     case: &PropertyCase,
     original: &Value,
     seed: u64,
@@ -357,7 +371,7 @@ fn shrink_counterexample(
                     anyhow::bail!("property arguments must be a JSON object");
                 }
 
-                if run_property_binary(exe, &next, seed).is_err() {
+                if run_property_binary(program, &next, seed).is_err() {
                     current = next;
                     changed = true;
                     break;
@@ -1097,46 +1111,6 @@ fn is_fixture_harness_path(path: &Path) -> bool {
             || name == OsStr::new("compile-fail")
             || name == OsStr::new("golden")
     })
-}
-
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-
-    let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-
-        if path.is_dir() {
-            if matches!(
-                name,
-                ".git"
-                    | "target"
-                    | ".aic"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|ext| ext.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-
-    Ok(())
 }
 
 const ASSERT_HELPERS: &str = r#"

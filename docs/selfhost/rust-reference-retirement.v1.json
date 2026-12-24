@@ -239,6 +239,7 @@
         "src/symbol_query.rs",
         "src/synthesize.rs",
         "src/test_harness.rs",
+        "src/test_program.rs",
         "src/testgen.rs",
         "src/web_annotations.rs"
       ],

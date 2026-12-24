@@ -2,15 +2,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::driver::{
-    has_errors, run_frontend, run_frontend_with_options, FrontendOptions, FrontendOutput,
-};
+use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::project_root::find_manifest_root;
-use crate::test_harness::{HarnessCase, HarnessMode, HarnessReport};
+use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
+use crate::test_program::{frontend_options, CallRecorder, TestProgram};
 use crate::work_dir::WorkDir;
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
@@ -41,6 +38,15 @@ pub fn run_attribute_tests(
     root: &Path,
     filter: Option<&str>,
     seed: u64,
+) -> anyhow::Result<HarnessReport> {
+    run_attribute_tests_with_recorder(root, filter, seed, None)
+}
+
+pub fn run_attribute_tests_with_recorder(
+    root: &Path,
+    filter: Option<&str>,
+    seed: u64,
+    recorder: Option<&CallRecorder>,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
     collect_aic_files(root, &mut files)?;
@@ -97,6 +103,7 @@ pub fn run_attribute_tests(
     for _ in 0..worker_count {
         let queue = Arc::clone(&queue);
         let results = Arc::clone(&results);
+        let recorder = recorder.cloned();
         handles.push(std::thread::spawn(move || loop {
             let next = {
                 let mut lock = queue.lock().expect("queue lock poisoned");
@@ -107,7 +114,7 @@ pub fn run_attribute_tests(
                 break;
             };
 
-            let (passed, details) = match run_attribute_case(&case, seed) {
+            let (passed, details) = match run_attribute_case(&case, seed, recorder.as_ref()) {
                 Ok(details) => (true, details),
                 Err(err) => (false, err.to_string()),
             };
@@ -226,7 +233,11 @@ fn parse_fn_name(trimmed_line: &str) -> Option<String> {
     }
 }
 
-fn run_attribute_case(case: &AttributeTestCase, seed: u64) -> anyhow::Result<String> {
+fn run_attribute_case(
+    case: &AttributeTestCase,
+    seed: u64,
+    recorder: Option<&CallRecorder>,
+) -> anyhow::Result<String> {
     let source = fs::read_to_string(&case.file)?;
     let transformed = transform_source_for_test(&source, &case.name)?;
 
@@ -239,25 +250,15 @@ fn run_attribute_case(case: &AttributeTestCase, seed: u64) -> anyhow::Result<Str
     let test_file = work.path().join("test_case.aic");
     fs::write(&test_file, transformed)?;
 
-    let front = run_frontend(&test_file)?;
+    let front = run_frontend_with_options(&test_file, frontend_options(recorder))?;
 
     if has_errors(&front.diagnostics) {
         anyhow::bail!("attribute test typecheck failed: {:#?}", front.diagnostics);
     }
 
-    let lowered = front.lowered();
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
-        Some(&front.resolution),
-        &test_file.to_string_lossy(),
-        CodegenOptions::default(),
-    )
-    .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
+    let program = TestProgram::compile(&front, &case.file, work.path(), "attr-test-bin", recorder)?;
 
-    let exe = work.path().join("attr-test-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
-
-    let mut command = Command::new(&exe);
+    let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");
     command.env("AIC_TEST_SEED", seed.to_string());
     if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
@@ -279,7 +280,7 @@ fn run_attribute_case(case: &AttributeTestCase, seed: u64) -> anyhow::Result<Str
         }
     }
 
-    let output = command.output()?;
+    let output = program.output(&mut command)?;
 
     if case.should_panic {
         if output.status.success() {
@@ -478,46 +479,6 @@ fn is_fixture_harness_path(path: &Path) -> bool {
             || name == OsStr::new("compile-fail")
             || name == OsStr::new("golden")
     })
-}
-
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-
-    let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-
-        if path.is_dir() {
-            if matches!(
-                name,
-                ".git"
-                    | "target"
-                    | ".aic"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|ext| ext.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-
-    Ok(())
 }
 
 const ASSERT_HELPERS: &str = r#"

@@ -170,7 +170,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "coverage",
-        description: "Deterministic source/function coverage summary from check diagnostics",
+        description: "Run the tests and report the functions that they call",
         stable_flags: &["--check", "--min", "--report", "--offline"],
         output_modes: &["json"],
     },

@@ -269,7 +269,7 @@ enum Command {
         json: bool,
     },
     Coverage {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value = ".")]
         input: PathBuf,
         #[arg(long)]
         check: bool,
@@ -1921,8 +1921,14 @@ fn run_cli() -> anyhow::Result<i32> {
             report,
             offline,
         } => {
-            let diagnostics = collect_diagnostics(&input, offline, false)?;
-            let mut coverage_report = coverage::build_report(&input, &diagnostics)?;
+            let report_result = coverage::build_report(&input, resolve_test_seed(None), offline);
+            let mut coverage_report = match report_result {
+                Ok(coverage_report) => coverage_report,
+                Err(err) => {
+                    eprintln!("coverage: {err}");
+                    return Ok(EXIT_DIAGNOSTIC_ERROR);
+                }
+            };
             if check {
                 coverage::apply_threshold(&mut coverage_report, min);
             }
@@ -1930,12 +1936,8 @@ fn run_cli() -> anyhow::Result<i32> {
                 coverage::write_report(&report_path, &coverage_report)?;
             }
             println!("{}", serde_json::to_string_pretty(&coverage_report)?);
-            if coverage_report
-                .check
-                .as_ref()
-                .map(|result| result.passed)
-                .unwrap_or(true)
-            {
+            let reaches_minimum = coverage_report.check.is_none_or(|check| check.passed);
+            if reaches_minimum && coverage_report.tests.failed.is_empty() {
                 EXIT_OK
             } else {
                 EXIT_DIAGNOSTIC_ERROR

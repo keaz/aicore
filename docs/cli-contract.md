@@ -86,6 +86,7 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `aic session`
 - `aic patch`
 - `aic metrics`
+- `aic coverage`
 - `aic ir-migrate`
 - `aic migrate`
 - `aic lock`
@@ -817,6 +818,47 @@ Check mode:
 - Thresholds are loaded from nearest `aic.toml` `[metrics]` section.
 - `--max-cyclomatic` overrides configured `max_cyclomatic`.
 - Exit code is non-zero when any threshold violation is present.
+
+## `aic coverage` JSON output
+
+Usage:
+
+```bash
+aic coverage [path]
+aic coverage [path] --check --min 80 --report target/coverage.json
+```
+
+The command runs what `aic test` runs (attribute tests, property tests and `run-pass` fixtures) and
+reports the functions of `path` that the tests call. `path` is a file or a folder, by default the
+current folder. The tests are those of the package of `path`, or of `path` itself without a package.
+
+JSON payload:
+
+- `phase` (`coverage`)
+- `schema_version` (`2.0`)
+- `input`
+- `tests`
+  - `root`, `total`, `passed`
+  - `failed[]`: names of the failed tests; `aic test` shows why they failed
+- `summary`
+  - `files_total`, `functions_total`, `functions_covered`
+  - `coverage_pct`: `functions_covered` of `functions_total` in percent, `100.0` without functions
+- `check` (only with `--check`): `min_pct`, `passed`
+- `files[]` (files with a function): `path`, `functions_total`, `functions_covered`
+  - `functions[]`: `name` (`Type::method` for a method), `line`, `covered`
+
+The numbers count functions and not lines or branches: a function is covered when a test calls it, also
+when the test ends with a panic, and whatever part of it runs. `main` and functions that no test reaches
+count as not covered. A closure belongs to the function that has it. Test functions and the files in the
+folders `tests`, `run-pass`, `compile-fail` and `golden` below `path` do not count.
+
+Exit behavior:
+
+- returns `0` when all tests pass and, with `--check`, `coverage_pct` is at least `--min`
+- returns `1` when a test fails (the report is still printed), when the minimum is not reached, or when
+  a file of `path` does not parse (no report)
+
+Schema `1.0` called every function of a file without errors covered and ran no test.
 
 ## `aic diff --semantic` JSON output
 

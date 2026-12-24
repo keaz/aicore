@@ -138,7 +138,7 @@ Reasoning metadata notes:
 |---|---|---|
 | `aic setup [--std-root <path>]` | Installing std toolchain files | Required in clean environments before std imports work reliably |
 | `aic ast <input> --json` | Returning AST + IR + resolved metadata bundle | Requires `--json` |
-| `aic coverage <input> [--check --min <pct>]` | Coverage tracking and thresholds | JSON report, optional file write |
+| `aic coverage [path] [--check --min <pct>]` | Finding functions that no test calls, and thresholds | JSON report (`files[].functions[].covered`), optional file write |
 | `aic bench [--budget ...]` | Perf gate execution with trend report | JSON payload + optional compare baseline |
 | `aic repl [--json]` | Interactive expression/function effect probing | Session protocol useful for tooling |
 | `aic grammar --ebnf|--json` | Grammar artifact export | Contract/EBNF output |

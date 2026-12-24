@@ -2,15 +2,14 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::driver::{has_errors, run_frontend};
+use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::parser;
+use crate::test_program::{frontend_options, CallRecorder, TestProgram};
 use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +130,15 @@ pub fn run_harness_with_golden_mode(
     mode: HarnessMode,
     golden_mode: GoldenMode,
 ) -> anyhow::Result<HarnessReport> {
+    run_harness_with_recorder(root, mode, golden_mode, None)
+}
+
+pub fn run_harness_with_recorder(
+    root: &Path,
+    mode: HarnessMode,
+    golden_mode: GoldenMode,
+    recorder: Option<&CallRecorder>,
+) -> anyhow::Result<HarnessReport> {
     let root = root.to_path_buf();
     let mut files = Vec::new();
     collect_aic_files(&root, &mut files)?;
@@ -157,7 +165,7 @@ pub fn run_harness_with_golden_mode(
         }
 
         let result = match category.as_str() {
-            "run-pass" => run_pass_case(&file),
+            "run-pass" => run_pass_case(&file, recorder),
             "compile-fail" => compile_fail_case(&file),
             "golden" => golden_case(&file, golden_mode),
             _ => continue,
@@ -206,12 +214,12 @@ fn classify(path: &Path) -> Option<String> {
     None
 }
 
-fn run_pass_case(path: &Path) -> anyhow::Result<String> {
+fn run_pass_case(path: &Path, recorder: Option<&CallRecorder>) -> anyhow::Result<String> {
     let source = fs::read_to_string(path)?;
     let expected = parse_expect_line(&source, "// expect:")
         .ok_or_else(|| anyhow::anyhow!("missing `// expect:` in {}", path.display()))?;
 
-    let front = run_frontend(path)?;
+    let front = run_frontend_with_options(path, frontend_options(recorder))?;
     if has_errors(&front.diagnostics) {
         anyhow::bail!(
             "expected run-pass but got diagnostics: {:#?}",
@@ -219,20 +227,10 @@ fn run_pass_case(path: &Path) -> anyhow::Result<String> {
         )
     }
 
-    let lowered = front.lowered();
-    let llvm = emit_llvm_with_resolution_and_options(
-        &lowered,
-        Some(&front.resolution),
-        &path.to_string_lossy(),
-        CodegenOptions::default(),
-    )
-    .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
-
     let work = WorkDir::new("harness")?;
-    let exe = work.path().join("run-pass-bin");
-    compile_with_clang(&llvm.llvm_ir, &exe, work.path())?;
+    let program = TestProgram::compile(&front, path, work.path(), "run-pass-bin", recorder)?;
 
-    let mut command = Command::new(&exe);
+    let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");
     if std::env::var_os("AIC_TEST_SEED").is_none() {
         command.env("AIC_TEST_SEED", "0");
@@ -240,7 +238,7 @@ fn run_pass_case(path: &Path) -> anyhow::Result<String> {
     if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
         command.env("AIC_TEST_TIME_MS", "1767225600000");
     }
-    let output = command.output()?;
+    let output = program.output(&mut command)?;
     if !output.status.success() {
         anyhow::bail!(
             "program exited with status {:?}",
@@ -394,8 +392,13 @@ fn normalize_source(source: &str) -> String {
     normalized
 }
 
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+/// Adds the `.aic` files of the folder `root`, or `root` when it is a file.
+pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     if !root.exists() {
+        return Ok(());
+    }
+    if root.is_file() {
+        out.push(root.to_path_buf());
         return Ok(());
     }
     let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;

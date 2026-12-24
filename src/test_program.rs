@@ -1,0 +1,306 @@
+//! The programs that `aic test` compiles and runs, and for `aic coverage` the
+//! functions that they call.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+use crate::ast::{decode_internal_const, decode_internal_type_alias};
+use crate::codegen::{
+    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
+    CodegenOptions, CompileOptions, LinkOptions,
+};
+use crate::driver::{FrontendOptions, FrontendOutput};
+use crate::ir;
+use crate::span::Span;
+
+/// The C function that a function of a test program calls first.
+const CALL_MARK: &str = "aic_test_called";
+
+/// A function that a source file declares.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FunctionId {
+    pub file: PathBuf,
+    /// `Type::method` for a method.
+    pub name: String,
+    /// Counts the functions with this name in the file from 0. The test runner
+    /// changes the text of a test file, but not the order of its functions.
+    pub index: usize,
+}
+
+/// Collects the functions that the programs of a test run call.
+#[derive(Debug, Clone, Default)]
+pub struct CallRecorder {
+    pub offline: bool,
+    called: Arc<Mutex<BTreeSet<FunctionId>>>,
+}
+
+impl CallRecorder {
+    pub fn new(offline: bool) -> Self {
+        Self {
+            offline,
+            called: Arc::default(),
+        }
+    }
+
+    pub fn called(&self) -> BTreeSet<FunctionId> {
+        self.called.lock().expect("called functions").clone()
+    }
+}
+
+pub(crate) fn frontend_options(recorder: Option<&CallRecorder>) -> FrontendOptions {
+    FrontendOptions {
+        offline: recorder.is_some_and(|recorder| recorder.offline),
+    }
+}
+
+/// A compiled test program.
+#[derive(Debug)]
+pub(crate) struct TestProgram {
+    exe: PathBuf,
+    calls: Option<Calls>,
+}
+
+/// The program writes the position in `functions` of each function that it
+/// calls to `file`.
+#[derive(Debug)]
+struct Calls {
+    recorder: CallRecorder,
+    functions: Vec<FunctionId>,
+    file: PathBuf,
+}
+
+impl TestProgram {
+    /// Compiles `front` to `name` in `work`. The entry file of `front` may be a
+    /// changed copy of the test file `source`.
+    pub(crate) fn compile(
+        front: &FrontendOutput,
+        source: &Path,
+        work: &Path,
+        name: &str,
+        recorder: Option<&CallRecorder>,
+    ) -> anyhow::Result<Self> {
+        let mut lowered = front.lowered();
+        let mut link = LinkOptions::default();
+        let calls = match recorder {
+            Some(recorder) => {
+                let file = work.join("calls.txt");
+                let functions = mark_functions(front, source, &mut lowered);
+                let runtime = work.join("calls.c");
+                fs::write(&runtime, mark_runtime(&file, functions.len()))?;
+                link.objects.push(runtime);
+                Some(Calls {
+                    recorder: recorder.clone(),
+                    functions,
+                    file,
+                })
+            }
+            None => None,
+        };
+        let llvm = emit_llvm_with_resolution_and_options(
+            &lowered,
+            Some(&front.resolution),
+            &front.file,
+            CodegenOptions::default(),
+        )
+        .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
+        let exe = work.join(name);
+        let options = CompileOptions {
+            link,
+            ..CompileOptions::default()
+        };
+        compile_with_clang_artifact_with_options(
+            &llvm.llvm_ir,
+            &exe,
+            work,
+            ArtifactKind::Exe,
+            options,
+        )?;
+        Ok(Self { exe, calls })
+    }
+
+    pub(crate) fn command(&self) -> Command {
+        Command::new(&self.exe)
+    }
+
+    /// Runs `command`, which is one of this program.
+    pub(crate) fn output(&self, command: &mut Command) -> std::io::Result<Output> {
+        let output = command.output()?;
+        if let Some(calls) = &self.calls {
+            // There is no file when the program called none of the functions.
+            let text = fs::read_to_string(&calls.file).unwrap_or_default();
+            let positions = text.lines().filter_map(|line| line.parse::<usize>().ok());
+            let called = positions.filter_map(|position| calls.functions.get(position));
+            let mut all = calls.recorder.called.lock().expect("called functions");
+            all.extend(called.cloned());
+        }
+        Ok(output)
+    }
+}
+
+/// The functions with a body that `items` declare, with their names as in
+/// `FunctionId`.
+pub fn declared_functions(items: &[ir::Item]) -> impl Iterator<Item = &ir::Function> {
+    let functions = items.iter().flat_map(|item| match item {
+        ir::Item::Function(function) => std::slice::from_ref(function),
+        ir::Item::Impl(def) => def.methods.as_slice(),
+        ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => &[],
+    });
+    functions.filter(|function| {
+        !function.is_extern
+            && !function.is_intrinsic
+            && decode_internal_type_alias(&function.name).is_none()
+            && decode_internal_const(&function.name).is_none()
+    })
+}
+
+/// Gives the functions of one program their ids.
+#[derive(Debug, Default)]
+pub struct FunctionIds(BTreeMap<(PathBuf, String), usize>);
+
+impl FunctionIds {
+    pub fn next(&mut self, file: &Path, name: &str) -> FunctionId {
+        let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        let count = self.0.entry((file.clone(), name.to_string())).or_default();
+        *count += 1;
+        FunctionId {
+            file,
+            name: name.to_string(),
+            index: *count - 1,
+        }
+    }
+}
+
+/// Lets each function of `lowered` that is not one of `std` report its call,
+/// and returns these functions in the order of their marks.
+fn mark_functions(
+    front: &FrontendOutput,
+    source: &Path,
+    lowered: &mut ir::Program,
+) -> Vec<FunctionId> {
+    let mut ids = FunctionIds::default();
+    let mut functions = Vec::new();
+    let mut marks = BTreeMap::new();
+    let same_file = |left: &str, right: &str| {
+        left == right || fs::canonicalize(left).ok() == fs::canonicalize(right).ok()
+    };
+    for (item, module) in front.ir.items.iter().zip(&front.item_modules) {
+        let file = match module {
+            Some(module) if module[0] == "std" => continue,
+            Some(module) => front.module_files.get(&module.join(".")),
+            None => None,
+        };
+        let file = file.filter(|file| !same_file(file, &front.file));
+        let file = file.map_or(source, Path::new);
+        for function in declared_functions(std::slice::from_ref(item)) {
+            marks.insert(function.symbol, functions.len());
+            functions.push(ids.next(file, &function.name));
+        }
+    }
+
+    // No other node has these ids: the parser counts from 0, and the checker
+    // down from the last id.
+    let mut next_node = ir::NodeId::SYNTHETIC_FLOOR;
+    let mut node = || {
+        next_node -= 1;
+        ir::NodeId(next_node)
+    };
+    for item in &mut lowered.items {
+        let functions = match item {
+            ir::Item::Function(function) => std::slice::from_mut(function),
+            ir::Item::Impl(def) => def.methods.as_mut_slice(),
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => continue,
+        };
+        for function in functions {
+            let Some(mark) = marks.get(&function.symbol) else {
+                continue;
+            };
+            let span = function.span;
+            let mut expr = |kind| ir::Expr {
+                node: node(),
+                kind,
+                span,
+            };
+            let call = ir::ExprKind::Call {
+                callee: Box::new(expr(ir::ExprKind::Var(CALL_MARK.to_string()))),
+                args: vec![expr(ir::ExprKind::Int(*mark as u128, None))],
+                arg_names: Vec::new(),
+                symbol: None,
+                type_args: Vec::new(),
+            };
+            let expr = expr(call);
+            function.body.stmts.insert(0, ir::Stmt::Expr { expr, span });
+        }
+    }
+    let declaration = mark_declaration(lowered);
+    lowered.items.push(ir::Item::Function(declaration));
+    functions
+}
+
+/// `extern "C" fn aic_test_called(function: Int) -> ()`.
+fn mark_declaration(program: &mut ir::Program) -> ir::Function {
+    let mut type_id = |repr: &str| {
+        if let Some(ty) = program.types.iter().find(|ty| ty.repr == repr) {
+            return ty.id;
+        }
+        let last = program.types.iter().map(|ty| ty.id.0).max();
+        let id = ir::TypeId(last.map_or(0, |last| last + 1));
+        let repr = repr.to_string();
+        program.types.push(ir::TypeDef { id, repr });
+        id
+    };
+    let (int, unit) = (type_id("Int"), type_id("()"));
+    let last = program.symbols.iter().map(|symbol| symbol.id.0).max();
+    let symbol = last.map_or(0, |last| last + 1);
+    let span = Span::new(0, 0);
+    ir::Function {
+        symbol: ir::SymbolId(symbol),
+        name: CALL_MARK.to_string(),
+        visibility: crate::ast::Visibility::Private,
+        attrs: Vec::new(),
+        is_async: false,
+        is_unsafe: false,
+        is_extern: true,
+        extern_abi: Some("C".to_string()),
+        is_intrinsic: false,
+        intrinsic_abi: None,
+        is_total: false,
+        generics: Vec::new(),
+        params: vec![ir::Param {
+            symbol: ir::SymbolId(symbol + 1),
+            name: "function".to_string(),
+            attrs: Vec::new(),
+            ty: int,
+            mutable_receiver: false,
+            span,
+        }],
+        ret_type: unit,
+        effects: Vec::new(),
+        capabilities: Vec::new(),
+        requires: None,
+        ensures: None,
+        requires_clause_count: 0,
+        ensures_clause_count: 0,
+        body: ir::Block {
+            node: ir::NodeId(ir::NodeId::SYNTHETIC_FLOOR),
+            stmts: Vec::new(),
+            tail: None,
+            span,
+        },
+        span,
+    }
+}
+
+/// The C code of `aic_test_called`. It writes at the first call of a function
+/// and not at the end of the process, so that no kind of end loses a call.
+fn mark_runtime(file: &Path, functions: usize) -> String {
+    let path = file.to_string_lossy();
+    let path = path.bytes().map(|byte| format!("\\{byte:03o}"));
+    let path = path.collect::<String>();
+    let size = functions.max(1);
+    format!(
+        "#include <stdint.h>\n#include <stdio.h>\n\nstatic unsigned char called[{size}];\n\nvoid {CALL_MARK}(int64_t function) {{\n    if (__atomic_exchange_n(&called[function], 1, __ATOMIC_RELAXED)) {{\n        return;\n    }}\n    FILE* file = fopen(\"{path}\", \"ab\");\n    if (file != NULL) {{\n        fprintf(file, \"%lld\\n\", (long long)function);\n        fclose(file);\n    }}\n}}\n"
+    )
+}

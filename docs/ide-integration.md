@@ -16,7 +16,7 @@ Use `aic repl --json` for machine-consumable line-delimited JSON events (`ready`
 
 For deterministic tooling artifacts:
 
-- `aic coverage <input> --report <path>` emits a JSON coverage summary (and supports `--check --min <pct>` threshold gates).
+- `aic coverage <input> --report <path>` runs the tests and emits JSON with the functions that they call (and supports `--check --min <pct>` threshold gates).
 - `aic run <input> --profile --profile-output <path>` writes a deterministic profile JSON report with top functions and `self_time_ms`/`total_time_ms`.
 
 Implemented LSP capabilities:

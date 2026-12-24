@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use aicore::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
@@ -4252,70 +4252,193 @@ fn check_honors_custom_max_errors_and_keeps_order() {
     );
 }
 
-#[test]
-fn coverage_command_emits_deterministic_json_and_writes_report() {
-    let project = tempdir().expect("project");
-    let source = project.path().join("coverage_ok.aic");
-    fs::write(
-        &source,
-        "module coverage.ok;\nfn main() -> Int {\n    0\n}\n",
-    )
-    .expect("write coverage source");
-    let report_path = project.path().join("target/coverage/report.json");
-
-    let source_str = source.to_string_lossy().to_string();
-    let report_str = report_path.to_string_lossy().to_string();
-    let first = run_aic(&["coverage", &source_str, "--report", &report_str]);
-    assert_eq!(
-        first.status.code(),
-        Some(0),
-        "first stdout={}\nstderr={}",
-        String::from_utf8_lossy(&first.stdout),
-        String::from_utf8_lossy(&first.stderr)
-    );
-
-    let second = run_aic(&["coverage", &source_str, "--report", &report_str]);
-    assert_eq!(second.status.code(), Some(0));
-    assert_eq!(
-        first.stdout, second.stdout,
-        "coverage output should be deterministic"
-    );
-
-    let stdout_json: serde_json::Value =
-        serde_json::from_slice(&first.stdout).expect("coverage stdout json");
-    let report_json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&report_path).expect("read coverage report"))
-            .expect("coverage report json");
-
-    assert_eq!(stdout_json, report_json);
-    assert_eq!(stdout_json["phase"], "coverage");
-    assert_eq!(stdout_json["schema_version"], "1.0");
-    assert!(stdout_json["summary"]["coverage_pct"].is_number());
-    assert!(stdout_json["files"].is_array());
+/// `name:line` of the functions in a coverage report, by whether they ran.
+fn coverage_functions(report: &Value, covered: bool) -> Vec<String> {
+    let files = report["files"].as_array().expect("files").iter();
+    let functions = files.flat_map(|file| file["functions"].as_array().expect("functions"));
+    let functions = functions.filter(|function| function["covered"] == covered);
+    functions
+        .map(|function| {
+            format!(
+                "{}:{}",
+                function["name"].as_str().unwrap(),
+                function["line"]
+            )
+        })
+        .collect()
 }
 
 #[test]
-fn coverage_check_enforces_minimum_percentage() {
+fn coverage_reports_the_functions_that_the_tests_call() {
     let project = tempdir().expect("project");
-    let source = project.path().join("coverage_bad.aic");
-    fs::write(
-        &source,
-        "module coverage.bad;\nfn main() -> Int {\n    missing_fn()\n}\n",
-    )
-    .expect("write bad coverage source");
-    let source_str = source.to_string_lossy().to_string();
+    let write = |path: &str, text: &str| {
+        let path = project.path().join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write file");
+    };
+    write(
+        "aic.toml",
+        "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n",
+    );
+    write(
+        "src/main.aic",
+        "module shop.main;\nimport shop.lib;\nfn main() -> Int { lib.count(1) }\n",
+    );
+    write(
+        "src/lib.aic",
+        "module shop.lib;
+import std.io;
+const LIMIT: Int = 18;
+pub struct A { pub v: Int }
+pub struct B { pub v: Int }
+pub trait Show { fn show(self: Self) -> Int; }
+impl Show[A] { fn show(self: A) -> Int { 1 } }
+impl Show[B] { fn show(self: B) -> Int { 2 } }
+pub fn show_any(x: dyn Show) -> Int { x.show() }
+pub fn count(n: Int) -> Int { if n == 0 { 0 } else { count(n - 1) } }
+pub fn pick[T](a: T, b: T) -> T { b }
+pub fn never(n: Int) -> Int { only_from_never(n) }
+fn only_from_never(n: Int) -> Int { n + LIMIT }
+fn is_small(n: Int) -> Bool { n < LIMIT }
+pub fn small(n: Int) -> Int requires is_small(n) { n }
+pub fn fails() -> () effects { panic } { panic(\"no\") }
+pub fn after_panic() -> Int { 1 }
+pub fn half(n: Int) -> Int { n / 2 }
+pub async fn later(n: Int) -> Int { n }
+",
+    );
+    write(
+        "tests/lib_test.aic",
+        "module shop.lib_test;
+import shop.lib;
+fn helper() -> Int { lib.count(3) }
+#[test]
+fn test_values() -> () {
+    assert_eq(helper(), 0);
+    assert_eq(lib.show_any(A { v: 1 }), 1);
+    assert_eq(lib.pick(1, 2), 2);
+}
+#[test]
+#[should_panic]
+fn test_panic() -> () {
+    lib.fails();
+    lib.after_panic();
+}
+#[test]
+#[should_panic]
+fn test_requires() -> () {
+    lib.small(lib.count(0) + 20);
+}
+",
+    );
+    write(
+        "tests/half_test.aic",
+        "module shop.half_test;
+import shop.lib;
+#[property(iterations = 3)]
+fn prop_half(n: Int) -> () { assert_eq(lib.half(8), 4); }
+",
+    );
+    write(
+        "tests/run-pass/later.aic",
+        "// expect: 7
+import std.io;
+import shop.lib;
+async fn main() -> Int effects { io } capabilities { io } { print_int(await lib.later(7)); 0 }
+",
+    );
 
-    let fail = run_aic(&["coverage", &source_str, "--check", "--min", "75"]);
-    assert_eq!(fail.status.code(), Some(1));
-    let fail_json: serde_json::Value = serde_json::from_slice(&fail.stdout).expect("fail json");
-    assert_eq!(fail_json["phase"], "coverage");
-    assert_eq!(fail_json["check"]["min_pct"], 75.0);
-    assert_eq!(fail_json["check"]["passed"], false);
+    let root = project.path().to_string_lossy().to_string();
+    let report_path = project.path().join("target/coverage/report.json");
+    let report_arg = report_path.to_string_lossy().to_string();
+    let first = run_aic(&["coverage", &root, "--report", &report_arg]);
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let report: Value = serde_json::from_slice(&first.stdout).expect("coverage json");
+    let written = fs::read_to_string(&report_path).expect("read coverage report");
+    let written: Value = serde_json::from_str(&written).expect("coverage report json");
+    assert_eq!(report, written);
 
-    let pass = run_aic(&["coverage", &source_str, "--check", "--min", "0"]);
-    assert_eq!(pass.status.code(), Some(0));
-    let pass_json: serde_json::Value = serde_json::from_slice(&pass.stdout).expect("pass json");
-    assert_eq!(pass_json["check"]["passed"], true);
+    assert_eq!(report["phase"], "coverage");
+    assert_eq!(report["schema_version"], "2.0");
+    assert_eq!(report["tests"]["total"], 5, "{report:#}");
+    assert_eq!(report["tests"]["passed"], 5, "{report:#}");
+    assert_eq!(
+        coverage_functions(&report, true),
+        [
+            "A::show:7",
+            "show_any:9",
+            "count:10",
+            "pick:11",
+            "is_small:14",
+            "small:15",
+            "fails:16",
+            "half:18",
+            "later:19",
+        ]
+    );
+    assert_eq!(
+        coverage_functions(&report, false),
+        [
+            "B::show:8",
+            "never:12",
+            "only_from_never:13",
+            "after_panic:17",
+            "main:3",
+        ]
+    );
+    let summary = &report["summary"];
+    assert_eq!(summary["functions_covered"], 9);
+    assert_eq!(summary["functions_total"], 14);
+    assert_eq!(summary["coverage_pct"], 64.29);
+
+    // One file of the package, with the tests of the whole package.
+    let lib = project.path().join("src/lib.aic");
+    let lib = lib.to_string_lossy().to_string();
+    for (min, code) in [("69", 0), ("70", 1)] {
+        let out = run_aic(&["coverage", &lib, "--check", "--min", min]);
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).expect("coverage json");
+        assert_eq!(report["summary"]["coverage_pct"], 69.23);
+        assert_eq!(report["check"]["passed"], code == 0);
+    }
+}
+
+#[test]
+fn coverage_fails_when_a_test_fails_or_a_file_does_not_parse() {
+    let project = tempdir().expect("project");
+    let source = project.path().join("one.aic");
+    let source_arg = source.to_string_lossy().to_string();
+    // The folder of the file is no package, so only its own tests run.
+    fs::write(project.path().join("other.aic"), "fn (").expect("write other source");
+    let text = "fn used() -> Int { 1 }
+fn unused() -> Int { 2 }
+#[test]
+fn test_wrong() -> () { assert_eq(used(), 2); }
+";
+    fs::write(&source, text).expect("write source");
+
+    let out = run_aic(&["coverage", &source_arg]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).expect("coverage json");
+    let failed = report["tests"]["failed"].as_array().expect("failed tests");
+    let failed = failed.iter().map(|test| test.as_str().unwrap());
+    let failed = failed.map(|test| test.rsplit('/').next().unwrap());
+    assert_eq!(failed.collect::<Vec<_>>(), ["one.aic::test_wrong"]);
+    assert_eq!(coverage_functions(&report, true), ["used:1"]);
+    assert_eq!(coverage_functions(&report, false), ["unused:2"]);
+
+    // Without a test nothing runs, also when the program has no errors.
+    fs::write(&source, "fn main() -> Int { 0 }\n").expect("write source");
+    let out = run_aic(&["coverage", &source_arg, "--check", "--min", "1"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).expect("coverage json");
+    assert_eq!(report["summary"]["coverage_pct"], 0.0);
+
+    for input in [project.path(), Path::new("missing.aic")] {
+        let out = run_aic(&["coverage", &input.to_string_lossy()]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+    }
 }
 
 #[test]
@@ -9959,7 +10082,9 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
 
         let coverage: Value =
             serde_json::from_str(&ok(&["coverage", path])).expect("coverage json");
-        assert_eq!(coverage["summary"]["coverage_pct"], 100.0, "{coverage:#}");
+        // The test of the package runs, and it does not call `main`.
+        assert_eq!(coverage["tests"]["passed"], 1, "{coverage:#}");
+        assert_eq!(coverage["summary"]["coverage_pct"], 0.0, "{coverage:#}");
     }
 
     // Test runs compile a copy of each test file inside the project's cache.

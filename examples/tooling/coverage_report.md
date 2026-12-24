@@ -1,41 +1,54 @@
 # Coverage Report Example
 
-Generate deterministic coverage JSON for a file and persist it:
+Run the tests of a package and report the functions that they call:
 
 ```bash
-aic coverage examples/e7/cli_smoke.aic --report target/tooling/coverage.json
+aic coverage examples/e7/agent_commands --report target/tooling/coverage.json
 ```
 
 Gate with a minimum threshold:
 
 ```bash
-aic coverage examples/e7/cli_smoke.aic --check --min 80 --report target/tooling/coverage-check.json
+aic coverage examples/e7/agent_commands --check --min 40 --report target/tooling/coverage-check.json
 ```
 
-Report shape:
+`coverage_pct` counts functions, not lines. A function with `"covered": false` is one that no test
+calls:
 
 ```json
 {
   "phase": "coverage",
-  "schema_version": "1.0",
+  "schema_version": "2.0",
+  "input": "examples/e7/agent_commands",
+  "tests": {
+    "root": "examples/e7/agent_commands",
+    "total": 2,
+    "passed": 2,
+    "failed": []
+  },
   "summary": {
-    "files_total": 1,
-    "files_covered": 1,
-    "functions_total": 1,
-    "functions_covered": 1,
-    "coverage_pct": 100.0
+    "files_total": 2,
+    "functions_total": 5,
+    "functions_covered": 2,
+    "coverage_pct": 40.0
   },
   "check": {
-    "min_pct": 80.0,
+    "min_pct": 40.0,
     "passed": true
   },
   "files": [
     {
-      "path": "examples/e7/cli_smoke.aic",
-      "functions_total": 1,
-      "functions_covered": 1,
-      "error_count": 0
+      "path": "examples/e7/agent_commands/src/users.aic",
+      "functions_total": 3,
+      "functions_covered": 2,
+      "functions": [
+        { "name": "adult", "line": 7, "covered": true },
+        { "name": "older", "line": 11, "covered": true },
+        { "name": "child", "line": 16, "covered": false }
+      ]
     }
   ]
 }
 ```
+
+The example leaves out the entry of `src/main.aic`.

@@ -62,7 +62,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 
 - `aic check` / `aic diag`: frontend diagnostics, optional JSON/SARIF output (`src/sarif.rs`)
 - `aic impact`: frontend + typecheck call graph + test/contract cross-reference (`src/impact.rs`)
-- `aic coverage`: deterministic coverage JSON from scanned source functions + diagnostics (`src/coverage.rs`)
+- `aic coverage`: runs the tests and reports the functions that they call (`src/coverage.rs`); `src/test_program.rs` compiles the test programs and, only for this command, lets each function report its first call
 - `aic fmt`: parse + IR format with comment trivia from `lexer::lex_with_comments`, then re-parse self-check (`src/formatter.rs::format_source`, see [`aic fmt` guide](agent-tooling/commands/aic-fmt.md))
 - `aic ir`: frontend + IR emit
 - `aic build`: frontend + contract lowering + codegen + clang
