@@ -81,7 +81,7 @@ Runnable example: `examples/core/extern_effects.aic`.
 
 Two effects describe how control can leave a function instead of what it touches (VERIFY-T2, #487):
 
-- `panic`: the function may panic on purpose. A panic ends the task that it comes from, or the program when that is `main`, and releases everything on its way ([Panics](memory.md#panics)). `std.io.panic(msg)` has `effects { panic }`, so every function that can reach an explicit panic declares it, through the direct-call (`E2001`) and transitive (`E2005`) rules. A function that can fail no longer needs `io` for it, so it can stay otherwise pure.
+- `panic`: the function may panic on purpose. A panic ends the task that it comes from, or the program when that is `main`, and releases everything on its way ([Panics](memory.md#panics)). `std.panic.catch` stops it earlier, but does not remove the effect: a function with `panic.catch(|| io.panic("no"))` declares `panic` too. `std.io.panic(msg)` has `effects { panic }`, so every function that can reach an explicit panic declares it, through the direct-call (`E2001`) and transitive (`E2005`) rules. A function that can fail no longer needs `io` for it, so it can stay otherwise pure.
 - `diverge`: the function may never return. A `loop` (or `while true`) that no `break`, `return` or `?` can leave requires `diverge` (`E2001` at the loop and on the function), and callers inherit it like any other effect. Loops inside closures count for the closure, and a `break` of a nested loop does not leave the outer one.
 
 Neither effect needs a capability. Both are rejected in contracts like any other effect (`E2002`).

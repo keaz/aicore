@@ -52,7 +52,7 @@ mod report;
 
 pub use calls::{call_plan, CallModes};
 pub use data::{
-    analyze_data, check_kept_closures, DataOwnership, Keeper, KeptValue, Share, ShareReason,
+    analyze_data, check_captured_references, DataOwnership, Keeper, KeptValue, Share, ShareReason,
 };
 pub use intrinsics::known_summary;
 pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
@@ -174,7 +174,7 @@ pub struct Ownership {
     pub borrows: Borrows,
     /// Set by [`Ownership::count_every_copy`].
     pub counts_every_copy: bool,
-    /// A closure captured a reference, see [`check_kept_closures`].
+    /// A closure captured a reference, see [`check_captured_references`].
     pub captures_references: bool,
 }
 

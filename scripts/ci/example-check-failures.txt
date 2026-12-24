@@ -12,6 +12,8 @@
 examples/agent/fixable_imports.aic E1033 # input for the agent fix protocol (missing ';')
 examples/agent/fixable_match_and_imports.aic E1247,E1300,E1313 # input for one `apply-fixes` run that adds imports and match arms
 examples/core/bounded_type_parameters_invalid.aic E1258 # shows type arguments that do not satisfy bounds on struct and enum parameters
+examples/core/catch_panic_invalid.aic E1341 # shows a closure for `panic.catch` that changes captured variables
+examples/core/catch_panic_reference_invalid.aic E1340 # shows closures with a captured `RefMut` that run in `panic.catch`
 examples/core/char_and_byte_ranges_invalid.aic E1228,E1311 # shows `for` ranges of values that cannot be counted (loop head and `Range` value)
 examples/core/closure_capture_mutation_invalid.aic E1289 # shows the closure capture mutation error
 examples/core/const_evaluation_invalid.aic E1317 # shows const evaluation errors

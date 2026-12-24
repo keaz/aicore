@@ -774,6 +774,19 @@ intrinsic fn aic_conc_rwlock_write_unlock_intrinsic(rwlock: IntRwLock, value: In
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_conc_rwlock_close_intrinsic(rwlock: IntRwLock) -> Result[Bool, ConcurrencyError] effects { concurrency };
+/// `aic_conc_lock_clear_panic_intrinsic` in `std.concurrent`.
+///
+/// ## Example
+/// ```aic
+/// // Use `clear_panic` or `clear_rwlock_panic` instead.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `NotFound` when the handle names no lock, and `Closed` when it is closed.
+intrinsic fn aic_conc_lock_clear_panic_intrinsic(handle: Int, is_rwlock: Bool) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// `aic_conc_payload_store_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -3521,7 +3534,10 @@ fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout`: another guard holds the lock for too long.
+/// - `Panic`: a panic ended the last guard, so the value can be half changed. See
+///   `clear_panic`.
+/// - `Closed`, `NotFound`: the lock is closed, or there is none.
 fn lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
     lock_timeout(m, default_blocking_timeout_ms())
 }
@@ -3537,7 +3553,10 @@ fn lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { con
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout`: another guard holds the lock for too long.
+/// - `Panic`: a panic ended the last guard, so the value can be half changed. See
+///   `clear_panic`.
+/// - `Closed`, `NotFound`: the lock is closed, or there is none.
 fn try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
     lock_timeout(m, 0)
 }
@@ -3553,7 +3572,10 @@ fn try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout`: another guard holds the lock for too long.
+/// - `Panic`: a panic ended the last guard, so the value can be half changed. See
+///   `clear_panic`.
+/// - `Closed`, `NotFound`: the lock is closed, or there is none.
 fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_mutex_lock_intrinsic(IntMutex { handle: m.handle }, ms) {
         Ok(payload_id) => decode_mutex_locked_payload(m, payload_id),
@@ -3614,6 +3636,32 @@ fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T] {
 /// Returns module-defined error variants when the operation fails.
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency } {
     aic_conc_guard_end_intrinsic(g)
+}
+
+/// Removes the mark that a panic left on a `Mutex`.
+///
+/// A guard that ends because of a panic gives the lock its value back as it was at
+/// that moment, which can be half changed. So the lock is marked, and `lock`
+/// returns `Err(Panic)`. After `clear_panic` the lock gives out that value again.
+/// Check it, or put a new one in its place.
+///
+/// Returns `Ok(true)` when there was a mark.
+///
+/// ## Example
+/// ```aic
+/// match lock(m) {
+///     Err(Panic) => { let _ = clear_panic(m); reset(m) },
+///     other => other,
+/// }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Closed` when the lock is closed, and `NotFound` when there is none.
+fn clear_panic[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
+    aic_conc_lock_clear_panic_intrinsic(m.handle, false)
 }
 
 /// `close_lock` in `std.concurrent`.
@@ -3699,7 +3747,10 @@ fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } {
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout`: another guard holds the lock for too long.
+/// - `Panic`: a panic ended the last guard, so the value can be half changed. See
+///   `clear_rwlock_panic`.
+/// - `Closed`, `NotFound`: the lock is closed, or there is none.
 fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency } {
     match aic_conc_rwlock_read_intrinsic(
         IntRwLock { handle: rw.handle },
@@ -3721,7 +3772,10 @@ fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurre
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout`: another guard holds the lock for too long.
+/// - `Panic`: a panic ended the last guard, so the value can be half changed. See
+///   `clear_rwlock_panic`.
+/// - `Closed`, `NotFound`: the lock is closed, or there is none.
 fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
     match aic_conc_rwlock_write_lock_intrinsic(
         IntRwLock { handle: rw.handle },
@@ -3730,6 +3784,32 @@ fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effec
         Ok(payload_id) => decode_rwlock_write_payload(rw, payload_id),
         Err(err) => Err(err),
     }
+}
+
+/// Removes the mark that a panic left on a `RwLock`.
+///
+/// A guard that ends because of a panic gives the lock its value back as it was at
+/// that moment, which can be half changed. So the lock is marked, and `write_lock`
+/// returns `Err(Panic)`. After `clear_rwlock_panic` the lock gives out that value again.
+/// Check it, or put a new one in its place.
+///
+/// Returns `Ok(true)` when there was a mark.
+///
+/// ## Example
+/// ```aic
+/// match write_lock(m) {
+///     Err(Panic) => { let _ = clear_rwlock_panic(m); reset(m) },
+///     other => other,
+/// }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns `Closed` when the lock is closed, and `NotFound` when there is none.
+fn clear_rwlock_panic[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
+    aic_conc_lock_clear_panic_intrinsic(rw.handle, true)
 }
 
 /// `close_rwlock` in `std.concurrent`.

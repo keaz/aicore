@@ -1,0 +1,50 @@
+module examples.core.catch_many_panics;
+
+// 10,000 panics in one program. Each one leaves a function that owns text, vectors,
+// a map, a closure and the guard of a lock, and releases all of them once. So the
+// program uses no more memory at its end than after the first round (MEM-T6).
+//
+// Prints 10000. Standard error has the message of each panic.
+import std.concurrent;
+import std.io;
+import std.map;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn work(names: Vec[String], last: Mutex[String], round: Int) -> Int effects { concurrency, panic } capabilities { concurrency } {
+    let own = f"{names[0]} {round}";
+    let words = vec.push(names, own);
+    let mut sizes: Map[String, Int] = map.new_map();
+    sizes = map.insert(sizes, own, words.len);
+    let sum = |n: Int| -> Int { words.len + n + string.len(own) };
+    let Ok(found) = lock(last) else {
+        return 0;
+    };
+    let mut guard = found;
+    guard.value = f"{own} {map.size(sizes)}";
+    match round % 3 {
+        0 => sum(string.len(words[words.len])),
+        1 => sum(1) / (map.size(sizes) - 1),
+        _ => io.panic(f"round {round} of {sum(1)}"),
+    }
+}
+
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    let names = [f"round{1}", "two"];
+    let Ok(last) = try_new_mutex("none") else {
+        return 1;
+    };
+    let mut caught = 0;
+    for round in 0..10000 {
+        match panic.catch(|| work(names, last, round)) {
+            Ok(_) => return 1,
+            Err(_) => {
+                caught = caught + 1;
+            },
+        };
+        let _ = clear_panic(last);
+    };
+    println_int(caught);
+    0
+}

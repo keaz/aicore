@@ -1,0 +1,83 @@
+/// The `std.panic` module lets a program go on after a panic.
+///
+/// A panic is an error that the code does not expect: an index outside of a
+/// vector, an integer overflow, a failed contract, `panic(msg)`. It ends the
+/// closure that `catch` runs, and everything that this closure owns is released.
+/// Use `Result` for an error that a caller should handle.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.panic;
+/// import std.vec;
+///
+/// fn pick(values: Vec[Int], index: Int) -> Int {
+///     match panic.catch(|| values[index]) {
+///         Ok(value) => value,
+///         Err(_) => 0,
+///     }
+/// }
+/// ```
+module std.panic;
+
+/// What `catch` knows about a panic.
+///
+/// - `message` is the text that the panic also writes to standard error.
+/// - `line` and `column` are the place in the file with `main`. Both are 0 when the
+///   panic comes from another file, or from inside of `std`.
+///
+/// ## Example
+/// ```aic
+/// match panic.catch(work) {
+///     Ok(value) => value,
+///     Err(info) => { io.eprint_str(info.message); 0 },
+/// }
+/// ```
+struct PanicInfo {
+    message: String,
+    line: Int,
+    column: Int,
+}
+
+/// `aic_panic_catch_intrinsic` in `std.panic`.
+///
+/// ## Example
+/// ```aic
+/// // Use `panic.catch` instead.
+/// ```
+///
+/// ## Effects
+/// None.
+///
+/// ## Errors
+/// `Err(info)` when `body` panics.
+intrinsic fn aic_panic_catch_intrinsic[T](body: Fn() -> T) -> Result[T, PanicInfo];
+
+/// Runs `body` and returns its result, or `Err(info)` when it panics.
+///
+/// A panic releases everything that `body` owns, the newest value first, and runs
+/// the `drop` methods. It writes its message to standard error as every panic
+/// does. A `Mutex` or `RwLock` whose guard it ends is marked, see
+/// `concurrent.clear_panic`.
+///
+/// `body` cannot change a value outside of itself, because a panic could leave it
+/// half changed: it captures no `RefMut` (`E1340`) and changes no captured
+/// variable (`E1341`). Return the new value instead.
+///
+/// These end the program and are not caught: no memory, no stack, `exit`, and a
+/// panic in a `drop` method that runs because of another panic. On Windows and
+/// WebAssembly every panic ends the program.
+///
+/// ## Example
+/// ```aic
+/// let result = panic.catch(|| parse_all(text));
+/// ```
+///
+/// ## Effects
+/// The effects of `body` count where the closure is written, `panic` too.
+///
+/// ## Errors
+/// `Err(info)` when `body` panics.
+fn catch[T](body: Fn() -> T) -> Result[T, PanicInfo] {
+    aic_panic_catch_intrinsic(body)
+}

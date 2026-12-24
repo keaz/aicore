@@ -730,9 +730,40 @@ It prints `close 2`, `close 1` and `the task failed`. `read` only borrowed the s
 - **Not a panic:** [no memory](#running-out-of-memory), [no stack](#running-out-of-stack) and `exit`. No `drop` method runs then.
 - **Where it does not work.** On Windows and WebAssembly (`wasm32`), and in a function of an `obj` or `lib` artifact that C code calls, a panic writes its message and ends the program at once. No `drop` method runs.
 
-A mutex that a panic unlocks shows its value as it was at that moment, so it can be half changed. A mark for it and a function that catches a panic without a task are the next parts of MEM-T6 ([#474](https://github.com/keaz/aicore/issues/474)).
-
 Runnable example: [`examples/core/drop_on_panic.aic`](../../examples/core/drop_on_panic.aic).
+
+### Going on after a panic
+
+`panic.catch` from `std.panic` runs a closure and returns `Ok(result)`, or `Err(info)` when the closure panics. Use it around a piece of work that must not end the rest, such as one order of many. For an error that the caller should handle, use `Result`.
+
+```aic
+import std.io;
+import std.panic;
+
+fn share(total: Int, people: Int) -> Int { total / people }
+
+fn main() -> Int effects { io } capabilities { io } {
+    match panic.catch(|| share(100, 0)) {
+        Ok(value) => println_int(value),
+        Err(info) => println_str(f"failed: {info.message}"),
+    };
+    println_str("next order");
+    0
+}
+```
+
+It prints `failed: division_by_zero{op:div,type:Int}: integer division by zero` and `next order`.
+
+- **What `info` has.** `message`, and the `line` and `column` in the source file. Both are 0 when the panic comes from another file than that of `main`, or from inside of `std`. The message also goes to standard error, as for every panic.
+- **What is released:** everything that the closure owns, as in a task. A captured value with one owner, such as a file, moves into the closure and ends with it, as for every closure.
+- **The closure cannot change a value outside of itself.** A panic can stop it between two changes, and then the program would go on with a value that is half changed. So it cannot capture a `RefMut` (`E1340`) or change a captured variable (`E1341`). Return the new value, and assign it in the `Ok` case. A captured `Ref` is allowed.
+- **Effects.** `catch` has the effects of the closure. `panic` counts too: a function that catches its own `io.panic` still declares it.
+- **Inside of each other.** The closest `catch` or task gets the panic. A `drop` method that runs because of a panic can use `catch` itself.
+- **What it does not catch:** two panics at the same time, [no memory](#running-out-of-memory), [no stack](#running-out-of-stack) and `exit`. On Windows and WebAssembly (`wasm32`) it catches nothing, because every panic ends the program there.
+
+**A lock that a panic opened is marked.** When a panic ends the guard of a `Mutex` or `RwLock`, the lock gets its value back as it was at that moment, so it can be half changed. From then on `lock`, `read_lock` and `write_lock` return `Err(Panic)`. `clear_panic(m)` and `clear_rwlock_panic(rw)` remove the mark. The lock then gives out that value again: check it, or put a new one in its place. A guard that a `drop` method takes and gives back during a panic leaves no mark, because that code runs to its end.
+
+Runnable examples: [`examples/core/catch_panic.aic`](../../examples/core/catch_panic.aic), and [`examples/core/catch_many_panics.aic`](../../examples/core/catch_many_panics.aic) with 10,000 panics that leave no memory behind. [`catch_panic_invalid.aic`](../../examples/core/catch_panic_invalid.aic) and [`catch_panic_reference_invalid.aic`](../../examples/core/catch_panic_reference_invalid.aic) show the errors.
 
 ## Running out of memory
 
@@ -837,6 +868,8 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1334`: a place that ends while a reference to it is still used
 - `E1335`: `&mut` of a part of a struct with an `invariant`
 - `E1336`: reference to the number (`handle`) of a handle type of `std`
+- `E1340`: a closure with a captured `RefMut` runs in `panic.catch`
+- `E1341`: the closure for `panic.catch` changes a captured variable
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1362`: a `Map` or `Set` should keep such a value
 - `E1328`: a generic function that copies its argument is called with such a value

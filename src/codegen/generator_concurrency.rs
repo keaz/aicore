@@ -66,6 +66,7 @@ impl<'a> Generator<'a> {
             "write_lock_int" | "aic_conc_rwlock_write_lock_intrinsic" => "write_lock_int",
             "write_unlock_int" | "aic_conc_rwlock_write_unlock_intrinsic" => "write_unlock_int",
             "close_rwlock" | "aic_conc_rwlock_close_intrinsic" => "close_rwlock",
+            "aic_conc_lock_clear_panic_intrinsic" => "lock_clear_panic",
             "aic_conc_payload_store_intrinsic" => "payload_store",
             "aic_conc_payload_store_value_intrinsic" => "payload_store_value",
             "aic_conc_payload_take_intrinsic" => "payload_take",
@@ -324,6 +325,9 @@ impl<'a> Generator<'a> {
                 ) =>
             {
                 Some(self.gen_concurrency_close_rwlock_call(name, args, span, fctx))
+            }
+            "lock_clear_panic" => {
+                Some(self.gen_concurrency_lock_clear_panic_call(name, args, span, fctx))
             }
             "payload_store"
                 if self.sig_matches_shape(name, &["String"], "Result[Int, ConcurrencyError]") =>
@@ -2455,6 +2459,57 @@ impl<'a> Generator<'a> {
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),
+        };
+        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+    }
+
+    /// `aic_conc_lock_clear_panic_intrinsic(handle, is_rwlock)`.
+    fn gen_concurrency_lock_clear_panic_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [handle, is_rwlock] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "aic_conc_lock_clear_panic_intrinsic expects two arguments",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let handle = self.gen_expr(handle, fctx)?;
+        let is_rwlock = self.gen_expr(is_rwlock, fctx)?;
+        if (&handle.ty, &is_rwlock.ty) != (&LType::Int, &LType::Bool) {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                "aic_conc_lock_clear_panic_intrinsic expects (Int, Bool)",
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        self.declare_runtime("declare i64 @aic_rt_conc_lock_clear_panic(i64, i64, i64*)");
+        let out = self.alloc_entry_slot(&LType::Int, fctx);
+        let [kind, err, had_panic, ok] = [(); 4].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!(
+                "  {kind} = zext i1 {} to i64",
+                coerce_repr(&is_rwlock, &LType::Bool)
+            ),
+            format!(
+                "  {err} = call i64 @aic_rt_conc_lock_clear_panic(i64 {}, i64 {kind}, i64* {out})",
+                coerce_repr(&handle, &LType::Int)
+            ),
+            format!("  {had_panic} = load i64, i64* {out}"),
+            format!("  {ok} = icmp ne i64 {had_panic}, 0"),
+        ]);
+        let result_ty = self.concurrency_result_ty(name, span)?;
+        let ok_payload = Value {
+            ty: LType::Bool,
+            repr: Some(ok),
         };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }

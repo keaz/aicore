@@ -1,0 +1,67 @@
+module examples.core.catch_panic_reference_invalid;
+
+import std.panic;
+import std.vec;
+
+// The closure for `panic.catch` cannot capture a `RefMut`: a panic can stop it
+// between two changes, and the program would go on with a value that is half
+// changed. `catch_panic_invalid.aic` shows the same for a captured variable.
+
+struct Account {
+    balance: Int,
+    entries: Vec[Int],
+}
+
+impl Account {
+    fn add(&mut self, amount: Int) -> () {
+        self.balance = self.balance + amount;
+        self.entries = vec.push(self.entries, 100 / amount);
+    }
+}
+
+// E1340. For the amount 0, `add` panics after it has changed the balance.
+fn book(account: RefMut[Account], amount: Int) -> Bool {
+    match panic.catch(|| account.add(amount)) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn is_done(work: Fn() -> ()) -> Bool {
+    match panic.catch(work) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+// E1340: `is_done` runs the closure in `panic.catch`.
+fn book_twice(account: RefMut[Account], amount: Int) -> Bool {
+    is_done(|| {
+        account.add(amount);
+        account.add(amount);
+    })
+}
+
+// The valid form: the closure changes its own value and returns it.
+fn book_all_or_nothing(account: RefMut[Account], amount: Int) -> Bool {
+    let old = *account;
+    match panic.catch(|| -> Account {
+        let mut next = old;
+        next.add(amount);
+        next
+    }) {
+        Ok(next) => {
+            *account = next;
+            true
+        },
+        Err(_) => false,
+    }
+}
+
+fn main() -> Int {
+    let mut account = Account {balance: 1, entries: []};
+    let _ = book(&mut account, 1);
+    let _ = book_twice(&mut account, 1);
+    let _ = book_all_or_nothing(&mut account, 1);
+    account.balance
+}

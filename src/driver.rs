@@ -309,7 +309,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
 
     // The analysis of data relies on a program without errors.
     if !has_errors(&diagnostics) {
-        diagnostics.extend(ownership::check_kept_closures(
+        diagnostics.extend(ownership::check_captured_references(
             &ir,
             &typecheck,
             &file,

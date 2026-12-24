@@ -1,0 +1,90 @@
+module examples.core.catch_panic;
+
+// `panic.catch` runs a closure and returns `Err(info)` when it panics, so a program
+// goes on after an error that it did not expect (MEM-T6). The panic releases
+// everything that the closure owns. `drop_on_panic.aic` shows the same for a task.
+//
+// Prints:
+//   order 1: 50
+//   order 2 failed: division_by_zero{op:div,type:Int}: integer division by zero
+//   order 3 failed: no price for pears
+//   order 4: 8
+//   close 5               the panic leaves `work`, which owns the session
+//   order 5 failed: index_out_of_bounds{op:index}: index is out of bounds
+//   the stock is marked   the last order panicked while it held the lock
+//   42
+// Standard error has the message of each panic, with its line.
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Session {
+    order: Int,
+}
+
+impl Drop[Session] {
+    fn drop(self: Session) -> () effects { io } {
+        println_str(f"close {self.order}");
+    }
+}
+
+fn price(item: String) -> Int effects { panic } {
+    match item {
+        "apples" => 100,
+        "plums" => 8,
+        _ => {
+            io.panic(f"no price for {item}")
+        },
+    }
+}
+
+fn share(item: String, people: Int) -> Int effects { panic } {
+    price(item) / people
+}
+
+fn show(order: Int, result: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(value) => println_str(f"order {order}: {value}"),
+        Err(info) => println_str(f"order {order} failed: {info.message}"),
+    }
+}
+
+fn main() -> Int effects { concurrency, io, panic } capabilities { concurrency, io } {
+    show(1, panic.catch(|| share("apples", 2)));
+    show(2, panic.catch(|| share("apples", 0)));
+    show(3, panic.catch(|| share("pears", 1)));
+    show(4, panic.catch(|| share("plums", 1)));
+
+    let Ok(stock) = try_new_mutex(40) else {
+        return 1;
+    };
+    show(5, panic.catch(|| -> Int {
+        let session = Session {order: 5};
+        let Ok(found) = lock(stock) else {
+            return 0;
+        };
+        let mut guard = found;
+        guard.value = guard.value + 1;
+        let steps = [1];
+        guard.value = guard.value + steps[session.order];
+        guard.value
+    }));
+
+    // The panic came between two changes. So the lock does not give out the value
+    // until the program says that it knows about it.
+    match lock(stock) {
+        Err(Panic) => println_str("the stock is marked"),
+        _ => println_str("no mark"),
+    };
+    let _ = clear_panic(stock);
+    match lock(stock) {
+        Ok(guard) => println_int(guard.value + 1),
+        Err(_) => println_str("no lock"),
+    };
+    0
+}

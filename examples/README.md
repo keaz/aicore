@@ -19,6 +19,8 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `core/drop_on_panic.aic` - a panic in a task: `drop` runs for everything that the task owns, `join_value` returns `Panic`, and the program goes on
+- `core/catch_panic.aic` - `panic.catch` runs a closure and returns the message of its panic, and `clear_panic` opens a lock that a panic marked; `core/catch_panic_invalid.aic` and `core/catch_panic_reference_invalid.aic` show the errors
+- `core/catch_many_panics.aic` - 10,000 panics in one program that leave no memory behind
 - `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them

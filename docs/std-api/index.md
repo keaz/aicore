@@ -95,6 +95,7 @@ Current baseline snapshot (`schema_version: 1`) covers these modules:
 | `std.net` |
 | `std.numeric` |
 | `std.option` |
+| `std.panic` |
 | `std.path` |
 | `std.pool` |
 | `std.proc` |

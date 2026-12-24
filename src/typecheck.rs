@@ -535,6 +535,8 @@ struct Checker<'a> {
     /// Calls of `&mut self` methods, by call node. The borrow pass requires
     /// their receiver to be a mutable place.
     mutable_receiver_calls: BTreeMap<ir::NodeId, MutableReceiverCall>,
+    /// The arguments of `panic.catch`.
+    catch_bodies: BTreeSet<ir::NodeId>,
     /// See `TypecheckOutput::variant_callees`.
     variant_callees: BTreeMap<ir::NodeId, String>,
     /// See `TypecheckOutput::variant_struct_inits`.
@@ -1341,6 +1343,7 @@ impl<'a> Checker<'a> {
             struct_field_inferred: BTreeMap::new(),
             hole_function_symbols: BTreeMap::new(),
             mutable_receiver_calls: BTreeMap::new(),
+            catch_bodies: BTreeSet::new(),
             variant_callees: BTreeMap::new(),
             variant_struct_inits: BTreeMap::new(),
             pattern_rewrites: BTreeMap::new(),
@@ -6783,10 +6786,12 @@ impl<'a> Checker<'a> {
 
     /// Closures capture outer bindings by value. Assigning to a captured
     /// binding, or borrowing it mutably, would only change the closure's copy,
-    /// so both are rejected with E1289. Nested closures are checked when they
-    /// are reached, against their own parameters.
+    /// so both are rejected with E1289, or E1341 in the body of `panic.catch`.
+    /// Nested closures are checked when they are reached, against their own
+    /// parameters.
     fn check_closure_capture_mutation(
         &mut self,
+        closure: ir::NodeId,
         params: &[ir::ClosureParam],
         body: &ir::Block,
         outer_locals: &BTreeMap<String, String>,
@@ -6803,6 +6808,13 @@ impl<'a> Checker<'a> {
             &mut scopes,
             &mut violations,
         );
+        if self.catch_bodies.contains(&closure) {
+            for violation in violations {
+                let diagnostic = violation.refuse_in_catch(self.file);
+                self.diagnostics.push(diagnostic);
+            }
+            return;
+        }
         for violation in violations {
             let (message, help) = match violation.kind {
                 CapturedMutationKind::Assign => (
@@ -8191,6 +8203,9 @@ impl<'a> Checker<'a> {
                         }
                     }
 
+                    if resolved_name == "catch" && resolved_module.as_deref() == Some("std.panic") {
+                        self.catch_bodies.extend(args.iter().map(|arg| arg.node));
+                    }
                     if resolved_name == "panic" && resolved_module.as_deref() == Some("std.io") {
                         // `panic` aborts the program, so the call diverges.
                         sig.ret = NEVER_TYPE.to_string();
@@ -9292,7 +9307,7 @@ impl<'a> Checker<'a> {
                 ctx.loop_stack = outer_loops;
                 // Runs after the body is checked so `&mut self` method calls
                 // in it are resolved.
-                self.check_closure_capture_mutation(params, body, locals);
+                self.check_closure_capture_mutation(expr.node, params, body, locals);
                 if !self.types_compatible(&declared_ret, &body_ty) {
                     self.push_type_mismatch(
                         &declared_ret,
@@ -17485,6 +17500,27 @@ enum CapturedMutationKind {
     MutableBorrow,
     /// A call of the named `&mut self` method on the captured variable.
     MutatingMethodCall(String),
+}
+
+impl CapturedMutation {
+    /// The change is in a closure that is written as the argument of
+    /// `panic.catch`.
+    fn refuse_in_catch(&self, file: &str) -> Diagnostic {
+        let name = &self.name;
+        let what = match &self.kind {
+            CapturedMutationKind::Assign => format!("assign to captured variable '{name}'"),
+            CapturedMutationKind::MutableBorrow => {
+                format!("mutably borrow captured variable '{name}'")
+            }
+            CapturedMutationKind::MutatingMethodCall(method) => {
+                format!("call `&mut self` method '{method}' on captured variable '{name}'")
+            }
+        };
+        let message = format!("the body of 'panic.catch' cannot {what}");
+        Diagnostic::error("E1341", message, file, self.span).with_help(format!(
+            "a panic could leave '{name}' half changed: change a variable of the body, return the new value, and assign it to '{name}' in the `Ok` case"
+        ))
+    }
 }
 
 /// The binding at the root of a place expression (`a` in `a.b.c`).

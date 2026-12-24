@@ -289,7 +289,7 @@ Panic runtime signature:
 
 Codegen computes `line`/`column` from source spans and passes them for:
 
-- explicit `panic("...")`
+- explicit `panic("...")` and `io.panic("...")`
 - lowered contract/assert failure paths
 
 Runtime panic output includes location when available, for example:

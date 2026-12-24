@@ -151,10 +151,12 @@ pub fn analyze_data(
     program.ownership.data = DataOwnership { params, kept };
 }
 
-/// `E1332`: a closure that captured a reference is kept, so it can run after
-/// the place behind the reference is gone. The program must have passed
-/// [`check`]. Without such a closure this does nothing.
-pub fn check_kept_closures(
+/// Closures that captured a reference. `E1332`: something keeps the closure, so
+/// it can run after the place behind the reference is gone. `E1340`: the closure
+/// runs in `panic.catch` and can change the place, so the program could go on with
+/// a value that is half changed. The program must have passed [`check`]. Without
+/// such a closure this does nothing.
+pub fn check_captured_references(
     program: &ir::Program,
     checked: &TypecheckOutput,
     file: &str,
@@ -173,15 +175,22 @@ pub fn check_kept_closures(
         {
             continue;
         }
-        for (captured, keeper) in data.analyze(*symbol).kept_references {
-            let key = (
-                info.file.clone(),
-                captured.closure.start,
-                captured.name.clone(),
-            );
-            found
-                .entry(key)
-                .or_insert_with(|| captured.refuse(&keeper, &info.file));
+        let Analyzed {
+            kept_references,
+            caught_references,
+            ..
+        } = data.analyze(*symbol);
+        let kept = kept_references.into_iter().map(|(captured, keeper)| {
+            let refused = captured.refuse(&keeper, &info.file);
+            (captured, refused)
+        });
+        let caught = caught_references.into_iter().map(|(captured, runner)| {
+            let refused = captured.refuse_in_catch(runner.as_deref(), &info.file);
+            (captured, refused)
+        });
+        for (captured, refused) in kept.chain(caught) {
+            let key = (info.file.clone(), captured.closure.start, captured.name);
+            found.entry(key).or_insert(refused);
         }
     }
     found.into_values().collect()
@@ -205,8 +214,25 @@ impl Captured {
             "capture the value: read it before the closure, `let value = *{name};`, and use `value` in it"
         ))
     }
+
+    /// `runner` is the function that passes the closure to `panic.catch`.
+    fn refuse_in_catch(&self, runner: Option<&str>, file: &str) -> Diagnostic {
+        let name = &self.name;
+        let place = runner.map(|runner| format!(", where '{runner}' runs it"));
+        let message = format!(
+            "a closure that captured the `RefMut` '{name}' cannot run in 'panic.catch'{}",
+            place.unwrap_or_default()
+        );
+        Diagnostic::error("E1340", message, file, self.closure).with_help(format!(
+            "a panic could leave the value behind '{name}' half changed: read it before the closure, return the new value from the closure, and assign it to `*{name}` afterwards"
+        ))
+    }
 }
 
+/// The module with `catch`.
+const CATCH_MODULE: &str = "std.panic";
+/// What `catch` calls: it runs its argument.
+const CATCH_INTRINSIC: &str = "aic_panic_catch_intrinsic";
 /// The step from a `Vec` to an element that something reads out of it. It
 /// stands for the `Option` around the element too.
 const ELEMENT: &str = "[]";
@@ -276,6 +302,8 @@ pub(super) struct DataAnalysis<'a> {
     /// out.
     plain_types: HashMap<ir::NodeId, &'static str>,
     params: BTreeMap<ir::SymbolId, Vec<ParamMode>>,
+    /// The parameters of each function that `panic.catch` runs.
+    caught_params: BTreeMap<ir::SymbolId, BTreeSet<usize>>,
     /// Set when the modes are for generated code, see `calls.rs`: the functions
     /// that own all their parameters.
     owning: Option<&'a BTreeSet<ir::SymbolId>>,
@@ -314,6 +342,7 @@ impl<'a> DataAnalysis<'a> {
             handles: &program.ownership.functions,
             moves: &program.ownership.moves,
             params: BTreeMap::new(),
+            caught_params: BTreeMap::new(),
             borrows: BTreeMap::new(),
             owning,
             params_read: RefCell::default(),
@@ -370,28 +399,45 @@ impl<'a> DataAnalysis<'a> {
                 }
             }
             self.params.insert(*symbol, params);
+            if func.name == CATCH_INTRINSIC {
+                self.caught_params.insert(*symbol, BTreeSet::from([0]));
+            }
             if is_reached && !func.is_intrinsic && !func.is_extern {
                 pending.insert((self.order.group_of(*symbol), *symbol));
             }
         }
         let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
         while let Some((_, symbol)) = pending.pop_first() {
-            let Analyzed { takes, borrows, .. } = self.analyze(symbol);
+            let Analyzed {
+                takes,
+                caught_params,
+                borrows,
+                ..
+            } = self.analyze(symbol);
             if self.owning.is_some() {
                 self.borrows.insert(symbol, borrows);
             }
             for callee in self.params_read.take() {
                 readers.entry(callee).or_default().insert(symbol);
             }
+            let mut changed = BTreeSet::new();
             for (symbol, index) in takes {
                 let Some(modes) = self.params.get_mut(&symbol) else {
                     continue;
                 };
                 if modes[index] == ParamMode::Use {
                     modes[index] = ParamMode::Take;
-                    let again = readers.get(&symbol).into_iter().flatten();
-                    pending.extend(again.map(|reader| (self.order.group_of(*reader), *reader)));
+                    changed.insert(symbol);
                 }
+            }
+            for index in caught_params {
+                if self.caught_params.entry(symbol).or_default().insert(index) {
+                    changed.insert(symbol);
+                }
+            }
+            for symbol in changed {
+                let again = readers.get(&symbol).into_iter().flatten();
+                pending.extend(again.map(|reader| (self.order.group_of(*reader), *reader)));
             }
         }
     }
@@ -561,6 +607,11 @@ struct Analyzed {
     takes: BTreeSet<(ir::SymbolId, usize)>,
     kept: Vec<KeptValue>,
     kept_references: Vec<(Captured, Keeper)>,
+    /// The `RefMut`s in closures that `panic.catch` runs, with the function in
+    /// between.
+    caught_references: Vec<(Captured, Option<String>)>,
+    /// The parameters that are such a closure, or that one captured.
+    caught_params: BTreeSet<usize>,
     borrows: Borrows,
 }
 
@@ -601,8 +652,7 @@ enum LocalKind {
 
 impl Local {
     fn hold_references(&mut self, references: Vec<Captured>) {
-        let places = references.iter().map(|captured| captured.place.clone());
-        self.captures.extend(places);
+        self.captures.extend(places_behind(&references).cloned());
         self.references.extend(references);
     }
 
@@ -657,11 +707,28 @@ struct VecLoop {
 /// A reference that a closure captured.
 #[derive(Debug, Clone)]
 struct Captured {
-    /// The place behind it.
-    place: Place,
+    lent: Lent,
     /// The variable.
     name: String,
     closure: Span,
+}
+
+#[derive(Debug, Clone)]
+enum Lent {
+    /// The place behind the reference.
+    Place { place: Place, is_mutable: bool },
+    /// Stands for all references in the closure that the caller passes for the
+    /// parameter with this index.
+    InParam(usize),
+}
+
+/// The places behind the references, as far as the function knows them.
+fn places_behind(references: &[Captured]) -> impl Iterator<Item = &Place> {
+    let known = references.iter();
+    known.filter_map(|captured| match &captured.lent {
+        Lent::Place { place, .. } => Some(place),
+        Lent::InParam(_) => None,
+    })
 }
 
 /// Where the value of an expression is.
@@ -741,6 +808,9 @@ enum Need {
 enum Operand {
     Borrow,
     Keep(Keeper),
+    /// A closure for `panic.catch`, which borrows it. The name is that of the
+    /// function in between.
+    Catch(Option<String>),
     /// The receiver of a `&mut self` method.
     Change,
 }
@@ -765,6 +835,9 @@ struct Lowering<'l> {
     keeps: Vec<Keep>,
     /// The references in closures that something outside the function keeps.
     kept_references: Vec<(Captured, Keeper)>,
+    /// See [`Analyzed::caught_references`].
+    caught_references: Vec<(Captured, Option<String>)>,
+    caught_params: BTreeSet<usize>,
     /// The places that steps changed, in the order in which they were added.
     changes: Vec<Place>,
     takes: BTreeSet<(ir::SymbolId, usize)>,
@@ -800,6 +873,8 @@ impl<'l> Lowering<'l> {
             closure_depth: 0,
             keeps: Vec::new(),
             kept_references: Vec::new(),
+            caught_references: Vec::new(),
+            caught_params: BTreeSet::new(),
             changes: Vec::new(),
             takes: BTreeSet::new(),
             bodies: Vec::new(),
@@ -820,6 +895,13 @@ impl<'l> Lowering<'l> {
             };
             let ty = self.data.analysis.type_of_id(param.ty);
             let local = self.new_local(&param.name, &ty, kind);
+            if short_name(&self.data.analysis.expand(&ty)) == "Fn" {
+                self.locals[local].references.push(Captured {
+                    lent: Lent::InParam(index),
+                    name: param.name.clone(),
+                    closure: param.span,
+                });
+            }
             self.name_local(&param.name, local);
         }
         let mut steps = Vec::new();
@@ -897,6 +979,8 @@ impl<'l> Lowering<'l> {
             takes,
             kept,
             kept_references: self.kept_references,
+            caught_references: self.caught_references,
+            caught_params: self.caught_params,
             borrows: self.borrows,
         }
     }
@@ -1132,6 +1216,22 @@ impl<'l> Lowering<'l> {
         found
     }
 
+    /// `panic.catch` runs `value`, through the function `runner` if there is one.
+    fn catch(&mut self, value: &Value, runner: Option<String>) {
+        for captured in self.references_in(value) {
+            match captured.lent {
+                Lent::InParam(index) => {
+                    self.caught_params.insert(index);
+                }
+                Lent::Place { is_mutable, .. } => {
+                    if is_mutable {
+                        self.caught_references.push((captured, runner.clone()));
+                    }
+                }
+            }
+        }
+    }
+
     /// Something keeps `value`.
     fn keep(&mut self, value: &Value, keeper: Keeper, out: &mut Vec<Step>) {
         // A variable, a branch and a closure do not keep it longer than the
@@ -1142,7 +1242,9 @@ impl<'l> Lowering<'l> {
         );
         if !is_local {
             let references = self.references_in(value).into_iter();
-            let kept = references.map(|captured| (captured, keeper.clone()));
+            // A parameter that is kept is one that the function takes.
+            let known = references.filter(|it| matches!(it.lent, Lent::Place { .. }));
+            let kept = known.map(|captured| (captured, keeper.clone()));
             self.kept_references.extend(kept);
         }
         self.owners.closures.extend(&value.closures);
@@ -2112,14 +2214,19 @@ impl<'l> Lowering<'l> {
             if moves.is_some_and(|moves| moves.contains(&vec![name.clone()])) {
                 out.push(Step::Move(vec![place.clone()]));
             }
+            let mut references = Vec::new();
             if self.is_reference(&ty) {
-                if self.is_mutable_reference(&ty) {
+                let is_mutable = self.is_mutable_reference(&ty);
+                if is_mutable {
                     // Every call of the closure can change it. A name that
                     // borrows from there is older than the closure.
                     self.change(place.child(REFERENCE_FIELD), expr.span, out);
                 }
                 value.references.push(Captured {
-                    place: place.child(REFERENCE_FIELD),
+                    lent: Lent::Place {
+                        place: place.child(REFERENCE_FIELD),
+                        is_mutable,
+                    },
                     name: name.clone(),
                     closure: expr.span,
                 });
@@ -2130,14 +2237,15 @@ impl<'l> Lowering<'l> {
                     ty: ty.clone(),
                     ..Value::default()
                 };
-                value.references.extend(self.references_in(&capture));
+                references = self.references_in(&capture);
+                value.references.extend(references.iter().cloned());
                 if owns {
                     self.keep(&capture, Keeper::Closure, out);
                 } else {
                     value.captures.push(place);
                 }
             }
-            captured.push((name, ty));
+            captured.push((name, ty, references));
         }
         if !owns {
             value.closures.insert(expr.node);
@@ -2146,8 +2254,10 @@ impl<'l> Lowering<'l> {
         let loops = std::mem::take(&mut self.loops);
         self.closure_depth += 1;
         self.open_scope();
-        for (name, ty) in captured {
+        for (name, ty, references) in captured {
             let local = self.new_local(&name, &ty, LocalKind::Captured);
+            // The places behind them are in use as long as this closure is.
+            self.locals[local].references = references;
             self.name_local(&name, local);
         }
         for param in params {
@@ -2256,6 +2366,9 @@ impl<'l> Lowering<'l> {
                 if callee_info.takes(index) || is_boxed {
                     return self.kept_operand(operand, param, shown_name.clone());
                 }
+                if callee_info.catches.contains(&index) {
+                    return (*operand, Operand::Catch(callee_info.runner.clone()));
+                }
                 (*operand, Operand::Borrow)
             })
             .collect();
@@ -2319,11 +2432,18 @@ impl<'l> Lowering<'l> {
             let kept = kept.filter(|(_, mode)| **mode == ParamMode::Take);
             takes.extend(kept.map(|(index, _)| index));
         }
+        let catches = targets
+            .iter()
+            .filter_map(|t| self.data.caught_params.get(t));
+        let catches: BTreeSet<_> = catches.flatten().copied().collect();
+        let is_catch = |info: &&FnInfo| info.module.as_deref() == Some(CATCH_MODULE);
         // The operators and checks that the compiler inserts, and `panic`, read
         // their arguments. Nothing is known about any other name.
         let is_builtin = name.starts_with('$') || is_never(ty);
         CalleeInfo {
             takes,
+            catches,
+            runner: (!infos.iter().any(is_catch)).then(|| name.to_string()),
             takes_all: infos.is_empty() && !is_builtin,
             params: infos.first().map(|info| info.func.params.len()),
             param_types: match infos.as_slice() {
@@ -2486,6 +2606,9 @@ impl<'l> Lowering<'l> {
                 _ => Need::Borrow,
             };
             let mut value = self.eval(expr, &need, &mut steps);
+            if let Operand::Catch(runner) = &operand {
+                self.catch(&value, runner.clone());
+            }
             if value.span.is_some() {
                 value.span = Some(expr.span);
             }
@@ -2535,7 +2658,7 @@ impl<'l> Lowering<'l> {
         for (value, mode) in values.iter().zip(&modes) {
             match mode {
                 Operand::Keep(_) => {}
-                Operand::Borrow => {
+                Operand::Borrow | Operand::Catch(_) => {
                     let changes = self.is_mutable_reference(&value.ty);
                     for place in &value.places {
                         self.read(place, value.span.unwrap_or(span), out);
@@ -2543,7 +2666,7 @@ impl<'l> Lowering<'l> {
                             self.change(place.clone(), span, out);
                         }
                     }
-                    let behind = value.references.iter().map(|captured| &captured.place);
+                    let behind = places_behind(&value.references);
                     for place in value.captures.iter().chain(behind) {
                         self.read(place, span, out);
                     }
@@ -2574,6 +2697,10 @@ impl<'l> Lowering<'l> {
 
 struct CalleeInfo {
     takes: BTreeSet<usize>,
+    /// The arguments that `panic.catch` runs.
+    catches: BTreeSet<usize>,
+    /// The name of the function when it is not `panic.catch` itself.
+    runner: Option<String>,
     /// Nothing is known about the callee.
     takes_all: bool,
     params: Option<usize>,

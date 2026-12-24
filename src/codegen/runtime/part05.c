@@ -5806,6 +5806,22 @@ static void aic_rt_print_backtrace(void) {
 #endif
 }
 
+/* Keeps what the panic says for `catch` of std.panic. The function that owns the
+ * text is about to go away, so this is a copy. */
+static void aic_rt_panic_note(const char* ptr, int64_t len, int64_t line, int64_t column) {
+    AicRtPanicInfo* info = aic_rt_boundary == NULL ? NULL : aic_rt_boundary->info;
+    if (info == NULL || aic_rt_is_unwinding()) {
+        return;
+    }
+    if (ptr != NULL && len > 0) {
+        info->message.ptr = aic_rt_string_clone(ptr, len);
+        info->message.len = len;
+        info->message.cap = len;
+    }
+    info->line = line;
+    info->column = column;
+}
+
 void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column) {
     (void)cap;
     if (ptr == NULL) {
@@ -5826,9 +5842,17 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
         aic_rt_print_backtrace();
     }
     fflush(stderr);
+    aic_rt_panic_note(ptr, len, line, column);
     aic_rt_unwind();
     aic_rt_leak_report_disable();
     exit(1);
+}
+
+/* `catch` of std.panic: runs `body(record)`. Returns 1 when it panicked, else 0.
+ * `info` is a `PanicInfo`, which is empty without a panic. */
+int64_t aic_rt_panic_catch(void (*body)(void*), void* record, void* info) {
+    memset(info, 0, sizeof(AicRtPanicInfo));
+    return aic_rt_catch_info(body, record, (AicRtPanicInfo*)info);
 }
 
 typedef struct {

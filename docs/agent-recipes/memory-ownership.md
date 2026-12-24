@@ -268,6 +268,7 @@ fn main() -> Int {
 - A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
 - A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
 - For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.
+- A closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
 
 ## Rust Habits That Are Not Needed
 

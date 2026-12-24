@@ -91,6 +91,8 @@ Recent core-language additions:
 - `E1246`-`E1249`, `E1290`: the machine-applicable fix adds one `<pattern> => unreachable("...")` arm per missing pattern and declares `panic` on the function and its callers, so `aic diag apply-fixes` yields code that passes `aic check` in one run. There is no fix inside a `total fn`.
 - `E1300`, `E1301`, `E1304`, `E1313`, `E2102` (missing import): the machine-applicable fix inserts `import <module>;` after the last import. `E2102` gets it only when one module is the answer (a module that is not directly imported, or a function that exactly one module defines).
 - `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost. A change through a captured `RefMut` is allowed.
+- `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
+- `E1341`: the closure in a call of `panic.catch` assigns to, mutably borrows, or calls a `&mut self` method on a captured variable. It takes the place of `E1289` there, so a line never gets both.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
@@ -326,6 +328,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1336` | Reference to the field `handle` of a handle type of `std`. | Read the number first, `let id = value.handle;`, or lend the whole value: `&value`. |
 | `E1337` | Type arguments that grow at each step of a recursive type. | Refer to the type with the same type parameters. |
 | `E1338` | `*` on a value that is neither a `Box` nor a reference. | Remove the `*`. |
+| `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. |
+| `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

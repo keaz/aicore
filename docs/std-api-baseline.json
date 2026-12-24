@@ -1517,6 +1517,11 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
+      "signature": "aic_conc_lock_clear_panic_intrinsic(handle: Int, is_rwlock: Bool) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
       "signature": "aic_conc_mutex_close_intrinsic(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }",
       "modes": {
         "mutex": "takes"
@@ -1910,6 +1915,16 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "channel_timeout() -> ChannelError"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "clear_panic[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "clear_rwlock_panic[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -7334,6 +7349,21 @@
         "zip.other": "takes_if_result_kept",
         "zip.self": "takes_if_result_kept"
       }
+    },
+    {
+      "module": "std.panic",
+      "kind": "fn",
+      "signature": "aic_panic_catch_intrinsic[T](body: Fn[T]) -> Result[T, PanicInfo]"
+    },
+    {
+      "module": "std.panic",
+      "kind": "fn",
+      "signature": "catch[T](body: Fn[T]) -> Result[T, PanicInfo]"
+    },
+    {
+      "module": "std.panic",
+      "kind": "struct",
+      "signature": "PanicInfo { message: String, line: Int, column: Int }"
     },
     {
       "module": "std.path",

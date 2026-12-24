@@ -43,6 +43,7 @@ mod generator_map;
 mod generator_match;
 mod generator_memory;
 mod generator_net_tls_buffer;
+mod generator_panic;
 mod generator_path_proc;
 mod generator_place;
 mod generator_reference;
@@ -356,6 +357,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         runtime_symbol: "aic_rt_conc_rwlock_close",
         signatures: &[IntrinsicSignatureShape {
             params: &["IntRwLock"],
+            ret: "Result[Bool, ConcurrencyError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_lock_clear_panic_intrinsic",
+        runtime_symbol: "aic_rt_conc_lock_clear_panic",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Bool"],
             ret: "Result[Bool, ConcurrencyError]",
         }],
     },
@@ -1751,6 +1760,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Response"],
             ret: "Result[Int, ServerError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: generator_panic::CATCH_INTRINSIC,
+        runtime_symbol: "aic_rt_panic_catch",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Fn[T]"],
+            ret: "Result[T, PanicInfo]",
         }],
     },
 ];

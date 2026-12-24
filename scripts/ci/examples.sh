@@ -244,6 +244,8 @@ check_pass=(
   "examples/core/handle_ownership.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
+  "examples/core/catch_panic.aic"
+  "examples/core/catch_many_panics.aic"
   "examples/core/core_traits.aic"
   "examples/core/ownership_shares.aic"
   "examples/core/no_share.aic"
@@ -355,6 +357,8 @@ fmt_roundtrip=(
   "examples/core/handle_ownership.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
+  "examples/core/catch_panic.aic"
+  "examples/core/catch_many_panics.aic"
   "examples/core/core_traits.aic"
   "examples/core/ownership_shares.aic"
   "examples/core/no_share.aic"
@@ -416,6 +420,8 @@ check_fail=(
   "examples/core/no_share_invalid.aic"
   "examples/core/moved_by_call_invalid.aic"
   "examples/core/references_invalid.aic"
+  "examples/core/catch_panic_invalid.aic"
+  "examples/core/catch_panic_reference_invalid.aic"
   "examples/core/receiver_missing_comma_invalid.aic"
 )
 run_pass=(
@@ -593,6 +599,8 @@ run_pass=(
   "examples/core/handle_ownership.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
+  "examples/core/catch_panic.aic"
+  "examples/core/catch_many_panics.aic"
   "examples/core/core_traits.aic"
   "examples/core/ownership_shares.aic"
   "examples/core/no_share.aic"
@@ -879,12 +887,14 @@ expect_run_value() {
 check_run_value() {
   local file="$1"
   local expected="$2"
-  "${AIC[@]}" run "$file" >"$EXAMPLE_OUT"
+  # Keeps standard error out of the log: `catch_many_panics.aic` writes 10,000 lines.
+  check_run_success "$file"
   local got
   got="$(tr -d '\r' <"$EXAMPLE_OUT" | tail -n 1)"
   if [[ "$got" != "$expected" ]]; then
     echo "unexpected output for $file: expected '$expected' got '$got'" >&2
     cat "$EXAMPLE_OUT" >&2 || true
+    cat "$EXAMPLE_ERR" >&2 || true
     exit 1
   fi
 }
@@ -1390,6 +1400,8 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/core/handle_ownership.aic" "42"
     expect_run_value "examples/core/drop_single_owner.aic" "42"
     expect_run_value "examples/core/drop_on_panic.aic" "42"
+    expect_run_value "examples/core/catch_panic.aic" "42"
+    expect_run_value "examples/core/catch_many_panics.aic" "10000"
     expect_run_value "examples/core/core_traits.aic" "42"
     expect_run_value "examples/core/ownership_shares.aic" "3"
     expect_run_value "examples/core/no_share.aic" "42"

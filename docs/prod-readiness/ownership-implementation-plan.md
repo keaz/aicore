@@ -267,7 +267,7 @@ The issue stays as it is, with these decisions and additions:
 
 **Added acceptance.** A panic in a callee releases a value that the caller owns and the callee borrowed exactly once. The leak gate passes for a program that catches 10,000 panics.
 
-**Codes.** `E1340` and `E1341`.
+**Codes.** `E1340` and `E1341`. **Examples.** `examples/core/drop_on_panic.aic`, `catch_panic.aic`, `catch_many_panics.aic`, `catch_panic_invalid.aic`, `catch_panic_reference_invalid.aic`.
 
 **Status.** In progress in four parts.
 
@@ -276,11 +276,11 @@ The issue stays as it is, with these decisions and additions:
    - *What a landing pad releases:* all that the function owns at the call, the newest value first. Two calls with the same list share the code.
    - *Where a panic ends:* in a task, whose `join_value` then returns `Panic`, or in `main`, which ends the program with exit code 1. `drop` methods run in both cases.
    - *A panic in `drop`* does not keep the other values from their end. During another panic it ends the process.
-2. *A boundary for the program:* open. A function that catches a panic, marked mutexes, and the leak test with 10,000 panics. Decided on 2026-12-24:
+2. *A boundary for the program:* done locally (not pushed) on the same branch: a function that catches a panic, marked mutexes, and the leak test with 10,000 panics (`examples/core/catch_many_panics.aic`). Decided on 2026-12-24:
    - `std.panic` gets `fn catch[T](body: Fn() -> T) -> Result[T, PanicInfo]` with the effects of `body`, and `struct PanicInfo { message: String, line: Int, column: Int }`.
    - `E1340`: `body` captures a `RefMut`, or a value that holds one. The caller would see through it a value that the panic left half changed. Without it, nobody outside can see such a value: `body` owns all else that it captures, and the panic releases it.
    - `E1341`: `body` assigns to a captured variable, or changes it through `&mut self`. It replaces `E1289` there, so one line never gets both.
-   - `lock` of a marked mutex returns `Err(Panic)`, and `clear_panic` removes the mark.
+   - `lock` of a marked mutex returns `Err(Panic)`, and `clear_panic` removes the mark. A `RwLock` has the same rule, with `clear_rwlock_panic`.
 3. *`std.http_server`:* open. `serve_requests(server, handler)` with one boundary for each request, status 500 with an empty body, and a handler that panics in the soak test.
 4. *Targets without unwinding* (Windows, `wasm32`): open. A panic ends the program there, as before.
 

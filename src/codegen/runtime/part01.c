@@ -839,10 +839,17 @@ static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), voi
  * Windows has other tables for the unwinding, so each panic ends the program
  * there.
  */
+typedef struct {
+    AicString message;
+    int64_t line;
+    int64_t column;
+} AicRtPanicInfo;
+
 typedef struct AicRtBoundary {
     jmp_buf target;
-    uintptr_t frame; /* the frame of aic_rt_catch on the stack */
+    uintptr_t frame; /* the frame of aic_rt_catch_info on the stack */
     struct AicRtBoundary* outer;
+    AicRtPanicInfo* info; /* NULL when nobody asks for it */
     int is_unwinding;
 #ifndef _WIN32
     struct _Unwind_Exception exception;
@@ -851,12 +858,18 @@ typedef struct AicRtBoundary {
 
 static _Thread_local AicRtBoundary* aic_rt_boundary;
 
-/* Runs `body(env)`. Returns 1 when it ended with a panic, else 0. */
-static AIC_RT_NOINLINE int aic_rt_catch(void (*body)(void*), void* env) {
+/* Runs `body(env)`. Returns 1 when it ended with a panic, else 0. `info`, which can
+ * be NULL, gets what the panic says. */
+static AIC_RT_NOINLINE int aic_rt_catch_info(
+    void (*body)(void*),
+    void* env,
+    AicRtPanicInfo* info
+) {
     AicRtBoundary boundary;
     memset(&boundary, 0, sizeof(boundary));
     boundary.frame = (uintptr_t)__builtin_frame_address(0);
     boundary.outer = aic_rt_boundary;
+    boundary.info = info;
 #ifndef _WIN32
     if (_setjmp(boundary.target) != 0) {
         aic_rt_boundary = boundary.outer;
@@ -867,6 +880,15 @@ static AIC_RT_NOINLINE int aic_rt_catch(void (*body)(void*), void* env) {
     body(env);
     aic_rt_boundary = boundary.outer;
     return 0;
+}
+
+static int aic_rt_catch(void (*body)(void*), void* env) {
+    return aic_rt_catch_info(body, env, NULL);
+}
+
+/* Whether a panic leaves functions of this thread at the moment. */
+static int aic_rt_is_unwinding(void) {
+    return aic_rt_boundary != NULL && aic_rt_boundary->is_unwinding;
 }
 
 #ifndef _WIN32

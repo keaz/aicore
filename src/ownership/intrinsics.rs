@@ -198,6 +198,7 @@ const BORROWING: &[&str] = &[
     "aic_numeric_decimal_mul_intrinsic",
     "aic_numeric_decimal_parse_intrinsic",
     "aic_numeric_decimal_sub_intrinsic",
+    "aic_panic_catch_intrinsic",
     "aic_path_basename_intrinsic",
     "aic_path_dirname_intrinsic",
     "aic_path_extension_intrinsic",

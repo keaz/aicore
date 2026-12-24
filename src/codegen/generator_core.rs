@@ -6131,6 +6131,8 @@ impl<'a> Generator<'a> {
         if builtin_name == "panic"
             || builtin_name == crate::typecheck::UNREACHABLE_BUILTIN
             || name == "aic_io_panic_intrinsic"
+            // `io.panic(..)`. The function in `std` would not know this line.
+            || builtin_name == "aic_io_panic_intrinsic"
         {
             if args.len() != 1 {
                 self.diagnostics.push(Diagnostic::error(
@@ -6196,6 +6198,9 @@ impl<'a> Generator<'a> {
         if let Some(result) = self.gen_map_builtin_call(builtin_name, args, span, expected_ty, fctx)
         {
             return result;
+        }
+        if builtin_name == generator_panic::CATCH_INTRINSIC {
+            return self.gen_catch_call(args, span, fctx);
         }
         if builtin_name == "aic_box_new_intrinsic" {
             return self.gen_new_box_call(args, span, expected_ty, fctx);

@@ -3543,13 +3543,18 @@ typedef struct {
 } AicConcChannelSlot;
 
 /* A mutex or a reader-writer lock. A reader gets a second owner of the value, so
- * it does not hold the lock, and only a writer sets `locked`. */
+ * it does not hold the lock, and only a writer sets `locked`. `has_panic` is the
+ * mark of a value that a panic can have left half changed: the panic ended the
+ * guard. A guard from a `drop` method that runs because of the panic
+ * (`is_from_cleanup`) sets no mark. */
 typedef struct {
     AicOwnedSlot owned_slot;
     int ready;
     int closed;
     int counted;
     int locked;
+    int has_panic;
+    int is_from_cleanup;
     int64_t value;
     pthread_mutex_t mutex;
     pthread_cond_t unlocked;
@@ -5379,6 +5384,7 @@ static int64_t aic_rt_conc_lock_new(
     slot->closed = 0;
     slot->counted = 0;
     slot->locked = 0;
+    slot->has_panic = 0;
     slot->value = initial;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
@@ -5443,8 +5449,11 @@ static int64_t aic_rt_conc_lock_wait(
         if (status == 0) {
             if (slot->closed) {
                 status = 6;
+            } else if (slot->has_panic) {
+                status = 5;
             } else if (exclusive) {
                 slot->locked = 1;
+                slot->is_from_cleanup = aic_rt_is_unwinding();
                 value = slot->value;
                 slot->value = 0;
             } else {
@@ -5474,8 +5483,29 @@ static int64_t aic_rt_conc_lock_give_back(AicSlotTable* table, int64_t handle, i
     } else {
         slot->value = value;
         slot->locked = 0;
+        /* Without `counted` it is an `IntMutex`, which has no guard. */
+        slot->has_panic = slot->counted && !slot->is_from_cleanup && aic_rt_is_unwinding();
         /* Readers and writers wait for the same signal. */
         pthread_cond_broadcast(&slot->unlocked);
+    }
+    aic_rt_conc_lock_leave(table, slot);
+    return status;
+}
+
+/* Removes the mark of a panic. `out_had_panic` says whether there was one. */
+int64_t aic_rt_conc_lock_clear_panic(int64_t handle, int64_t is_rwlock, int64_t* out_had_panic) {
+    AicSlotTable* table = is_rwlock ? &aic_rt_conc_rwlocks : &aic_rt_conc_mutexes;
+    int64_t status = 0;
+    *out_had_panic = 0;
+    AicConcLockSlot* slot = aic_rt_conc_lock_enter(table, handle, &status);
+    if (slot == NULL) {
+        return status;
+    }
+    if (slot->closed) {
+        status = 6;
+    } else {
+        *out_had_panic = slot->has_panic;
+        slot->has_panic = 0;
     }
     aic_rt_conc_lock_leave(table, slot);
     return status;

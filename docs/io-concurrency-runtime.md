@@ -189,6 +189,7 @@ fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyErr
 fn guard_value[T](g: MutexGuard[T]) -> T
 fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]
 fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }
+fn clear_panic[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
 fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }
@@ -227,7 +228,7 @@ shows this.
 | The last `Sender` | The receivers get the values that are still in the channel, and then `Closed`. A waiting receiver wakes up. So a worker that reads until `Closed` ends when its producers are done. |
 | The last `Receiver` | The values in the channel are dropped, and senders get `Closed`. A waiting sender wakes up. |
 | The last `Mutex[T]` or `RwLock[T]` | The value is dropped. While a guard holds the lock, this happens at the end of the guard. |
-| A `MutexGuard[T]` | The lock gets its value back and opens, as with `unlock_guard`. This also happens on an early return or `?`. |
+| A `MutexGuard[T]` | The lock gets its value back and opens, as with `unlock_guard`. This also happens on an early return or `?`. When a panic ends the guard, the lock is marked too (see below). |
 
 - A copy counts wherever it is: in a local, a field, a container, a closure, a task
   or a message. A copy in a local goes away at the end of its scope. When its last use
@@ -239,6 +240,10 @@ shows this.
 - `close_sender`, `close_receiver`, `close_lock` and `close_rwlock` close the object
   early, for all copies. Every operation on another copy fails with `Closed` then,
   and closing it again returns `Ok(true)`.
+- A panic that ends a guard marks the lock, because the value can be half changed.
+  `lock`, `read_lock` and `write_lock` return `Err(Panic)` until `clear_panic(m)` or
+  `clear_rwlock_panic(rw)` removes the mark. See
+  [Going on after a panic](reference/memory.md#going-on-after-a-panic).
 - When you move the value out of a guard (`let value = guard.value;` with a value
   that has one owner), the guard has nothing to give back, so its end closes the lock.
 - A channel or lock can hold a copy of itself, for example a `Mutex` in the struct
@@ -523,6 +528,8 @@ Sunset policy:
   - A panic in a task writes its message, releases everything that the task owns ([Panics](reference/memory.md#panics)) and ends the task. Joining it returns `Err(Panic)`, and the other tasks go on.
   - Negative task input (`value < 0`) is treated as runtime task panic.
   - `join_task` returns `Err(Panic)` for that task.
+  - `panic.catch` of `std.panic` stops a panic without a task.
+  - A lock whose guard a panic ended returns `Err(Panic)` until `clear_panic` or `clear_rwlock_panic`. `IntMutex` and `IntRwLock` have no guard, so nothing marks them.
 - Channel shutdown:
   - The last `Sender`, the last `Receiver` and `close_channel` close the channel and wake blocked producers/consumers.
   - Blocking receives on empty closed channel return `Err(Closed)`.

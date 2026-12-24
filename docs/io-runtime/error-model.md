@@ -77,6 +77,7 @@ Remediation:
 - treat `Cancelled` and `Closed` as expected control flow outcomes
 - reserve retries for `Timeout`/transient `Io`
 - treat `Panic` as task failure boundary and isolate/restart worker units
+- `Panic` from `lock`, `read_lock` or `write_lock` means that a panic ended a guard of this lock: check or replace the value after `clear_panic` or `clear_rwlock_panic`
 
 ## Retry/Backoff Pattern
 

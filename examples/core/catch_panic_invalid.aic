@@ -1,0 +1,37 @@
+module examples.core.catch_panic_invalid;
+
+import std.panic;
+import std.vec;
+
+// A panic can stop a closure between two changes. So the closure for `panic.catch`
+// cannot change a value outside of itself. This file shows it for a variable, and
+// `catch_panic_reference_invalid.aic` for a reference. `catch_panic.aic` has the
+// valid forms.
+
+struct Account {
+    balance: Int,
+    entries: Vec[Int],
+}
+
+impl Account {
+    fn add(&mut self, amount: Int) -> () {
+        self.balance = self.balance + amount;
+        self.entries = vec.push(self.entries, 100 / amount);
+    }
+}
+
+fn main() -> Int {
+    let mut account = Account {balance: 1, entries: []};
+    let mut failed = 0;
+
+    // E1341, twice. `add` panics after it has changed the balance.
+    let result = panic.catch(|| {
+        failed = failed + 1;
+        account.add(0);
+    });
+
+    match result {
+        Ok(_) => 0,
+        Err(_) => failed,
+    }
+}
