@@ -223,6 +223,21 @@ fn core_functions_exist_only_when_used() {
     assert_eq!(twice.matches("define internal i1 @aic_eq_").count(), 1);
 }
 
+/// The LLVM IR of `source` with the callees that the checker chose.
+fn checked_llvm(source: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    fs::write(&file, source).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics={:#?}",
+        front.diagnostics
+    );
+    let lowered = lower_runtime_asserts(&front.ir);
+    emit_llvm(&lowered, "main.aic").expect("llvm").llvm_ir
+}
+
 #[test]
 fn tail_return_fibonacci_emits_musttail() {
     let src = r#"
@@ -239,17 +254,11 @@ fn main() -> Int {
 fib_tail(10, 0, 1)
 }
 "#;
-    let (program, diags) = parse(src, "tail_self.aic");
-    assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
-    let ir = build(&program.expect("program"));
-    let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "tail_self.aic").expect("llvm");
+    let llvm_ir = checked_llvm(src);
     assert!(
-        output
-            .llvm_ir
-            .contains("musttail call i64 @aic_fib_tail(i64"),
+        llvm_ir.contains("musttail call i64 @aic_fib_tail(i64"),
         "llvm missing musttail for fibonacci self recursion:\n{}",
-        output.llvm_ir
+        llvm_ir
     );
 }
 
@@ -268,17 +277,11 @@ fn main() -> Int {
 fib_tail(10, 0, 1)
 }
 "#;
-    let (program, diags) = parse(src, "tail_expr_fib.aic");
-    assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
-    let ir = build(&program.expect("program"));
-    let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "tail_expr_fib.aic").expect("llvm");
+    let llvm_ir = checked_llvm(src);
     assert!(
-        output
-            .llvm_ir
-            .contains("musttail call i64 @aic_fib_tail(i64"),
+        llvm_ir.contains("musttail call i64 @aic_fib_tail(i64"),
         "llvm missing musttail for tail-expression fibonacci:\n{}",
-        output.llvm_ir
+        llvm_ir
     );
 }
 
@@ -307,20 +310,16 @@ fn main() -> Int {
 if is_even(10) { 1 } else { 0 }
 }
 "#;
-    let (program, diags) = parse(src, "tail_mutual.aic");
-    assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
-    let ir = build(&program.expect("program"));
-    let lowered = lower_runtime_asserts(&ir);
-    let output = emit_llvm(&lowered, "tail_mutual.aic").expect("llvm");
+    let llvm_ir = checked_llvm(src);
     assert!(
-        output.llvm_ir.contains("musttail call i1 @aic_is_odd(i64"),
+        llvm_ir.contains("musttail call i1 @aic_is_odd(i64"),
         "llvm missing musttail for even->odd:\n{}",
-        output.llvm_ir
+        llvm_ir
     );
     assert!(
-        output.llvm_ir.contains("musttail call i1 @aic_is_even(i64"),
+        llvm_ir.contains("musttail call i1 @aic_is_even(i64"),
         "llvm missing musttail for odd->even:\n{}",
-        output.llvm_ir
+        llvm_ir
     );
 }
 

@@ -4158,7 +4158,7 @@ fn collect_drop_impl_methods(
     (drop_impls, symbols)
 }
 
-fn collect_direct_calls_in_block(block: &ir::Block, out: &mut BTreeSet<String>) {
+fn collect_direct_calls_in_block(block: &ir::Block, out: &mut BTreeSet<ir::SymbolId>) {
     for stmt in &block.stmts {
         match stmt {
             ir::Stmt::Let { expr, .. }
@@ -4177,14 +4177,15 @@ fn collect_direct_calls_in_block(block: &ir::Block, out: &mut BTreeSet<String>) 
     }
 }
 
-fn collect_direct_calls_in_expr(expr: &ir::Expr, out: &mut BTreeSet<String>) {
+fn collect_direct_calls_in_expr(expr: &ir::Expr, out: &mut BTreeSet<ir::SymbolId>) {
     match &expr.kind {
-        ir::ExprKind::Call { callee, args, .. } => {
-            if let Some(path) = extract_callee_path(callee) {
-                if path.len() == 1 {
-                    out.insert(path[0].clone());
-                }
-            }
+        ir::ExprKind::Call {
+            callee,
+            args,
+            symbol,
+            ..
+        } => {
+            out.extend(*symbol);
             collect_direct_calls_in_expr(callee, out);
             for arg in args {
                 collect_direct_calls_in_expr(arg, out);
@@ -4246,37 +4247,35 @@ fn collect_direct_calls_in_expr(expr: &ir::Expr, out: &mut BTreeSet<String>) {
     }
 }
 
-fn collect_recursive_call_targets(program: &ir::Program) -> BTreeMap<String, BTreeSet<String>> {
-    let mut direct_calls = BTreeMap::<String, BTreeSet<String>>::new();
+/// The functions that each function calls and that can call it back. The checker
+/// chose the callees: modules can have functions with equal names.
+fn collect_recursive_call_targets(
+    program: &ir::Program,
+) -> BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> {
+    let mut direct_calls = BTreeMap::<ir::SymbolId, BTreeSet<ir::SymbolId>>::new();
     for item in &program.items {
         let ir::Item::Function(func) = item else {
             continue;
         };
         let mut calls = BTreeSet::new();
         collect_direct_calls_in_block(&func.body, &mut calls);
-        direct_calls.insert(func.name.clone(), calls);
+        direct_calls.insert(func.symbol, calls);
     }
 
-    let mut recursive_targets = BTreeMap::<String, BTreeSet<String>>::new();
-    for (caller, callees) in &direct_calls {
-        for callee in callees {
-            let is_recursive_edge = if callee == caller {
-                true
-            } else {
-                direct_calls
-                    .get(callee)
-                    .map(|targets| targets.contains(caller))
-                    .unwrap_or(false)
-            };
-            if is_recursive_edge {
-                recursive_targets
-                    .entry(caller.clone())
-                    .or_default()
-                    .insert(callee.clone());
-            }
-        }
-    }
-    recursive_targets
+    let calls_back = |caller: ir::SymbolId, callee: ir::SymbolId| {
+        callee == caller
+            || direct_calls
+                .get(&callee)
+                .is_some_and(|targets| targets.contains(&caller))
+    };
+    direct_calls
+        .iter()
+        .map(|(caller, callees)| {
+            let callees = callees.iter().copied();
+            let recursive = callees.filter(|callee| calls_back(*caller, *callee));
+            (*caller, recursive.collect())
+        })
+        .collect()
 }
 
 struct Generator<'a> {
@@ -4342,7 +4341,7 @@ struct Generator<'a> {
     async_ready_helpers: BTreeMap<String, (String, String, String)>,
     fn_value_adapters: BTreeMap<String, String>,
     function_modules_by_symbol: BTreeMap<ir::SymbolId, String>,
-    recursive_call_targets: BTreeMap<String, BTreeSet<String>>,
+    recursive_call_targets: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>>,
     dyn_traits: BTreeMap<String, DynTraitInfo>,
     dyn_vtable_globals: BTreeMap<String, String>,
     generated_dyn_wrappers: BTreeSet<String>,
@@ -4391,7 +4390,6 @@ struct FnCtx {
     async_inner_ret: Option<LType>,
     debug_scope: Option<usize>,
     loop_stack: Vec<LoopFrame>,
-    current_fn_name: String,
     current_fn_llvm_name: String,
     current_fn_sig: FnSig,
     tail_return_mode: bool,
@@ -4420,7 +4418,6 @@ impl FnCtx {
             async_inner_ret: None,
             debug_scope: None,
             loop_stack: Vec::new(),
-            current_fn_name: name.to_string(),
             current_fn_llvm_name: name.to_string(),
             current_fn_sig: FnSig {
                 is_extern: false,

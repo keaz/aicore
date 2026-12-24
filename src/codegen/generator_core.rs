@@ -1357,7 +1357,6 @@ impl<'a> Generator<'a> {
             async_inner_ret: async_inner_ret.clone(),
             debug_scope,
             loop_stack: Vec::new(),
-            current_fn_name: func.name.clone(),
             current_fn_llvm_name: llvm_name.to_string(),
             current_fn_sig: sig.clone(),
             tail_return_mode: false,
@@ -1671,7 +1670,6 @@ impl<'a> Generator<'a> {
             async_inner_ret: None,
             debug_scope: None,
             loop_stack: Vec::new(),
-            current_fn_name: poll_name.to_string(),
             current_fn_llvm_name: poll_name.to_string(),
             current_fn_sig: FnSig {
                 is_extern: false,
@@ -1912,7 +1910,6 @@ impl<'a> Generator<'a> {
             async_inner_ret: None,
             debug_scope: None,
             loop_stack: Vec::new(),
-            current_fn_name: drop_name.to_string(),
             current_fn_llvm_name: drop_name.to_string(),
             current_fn_sig: FnSig {
                 is_extern: false,
@@ -2001,7 +1998,6 @@ impl<'a> Generator<'a> {
             async_inner_ret: None,
             debug_scope: None,
             loop_stack: Vec::new(),
-            current_fn_name: drop_name.to_string(),
             current_fn_llvm_name: drop_name.to_string(),
             current_fn_sig: FnSig {
                 is_extern: false,
@@ -3083,7 +3079,6 @@ impl<'a> Generator<'a> {
                 async_inner_ret: None,
                 debug_scope: None,
                 loop_stack: Vec::new(),
-                current_fn_name: drop_name.clone(),
                 current_fn_llvm_name: drop_name.clone(),
                 current_fn_sig: FnSig {
                     is_extern: false,
@@ -4311,10 +4306,16 @@ impl<'a> Generator<'a> {
         if fctx.async_inner_ret.is_some() || fctx.async_poll_ctx.is_some() {
             return false;
         }
-        let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        let ir::ExprKind::Call {
+            callee,
+            args,
+            symbol,
+            ..
+        } = &expr.kind
+        else {
             return false;
         };
-        self.try_emit_musttail_call(callee, args, fctx)
+        self.try_emit_musttail_call(callee, args, *symbol, fctx)
     }
 
     pub(super) fn try_emit_musttail_tail_expr_return(
@@ -4326,37 +4327,41 @@ impl<'a> Generator<'a> {
         {
             return false;
         }
-        let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        let ir::ExprKind::Call {
+            callee,
+            args,
+            symbol,
+            ..
+        } = &expr.kind
+        else {
             return false;
         };
-        self.try_emit_musttail_call(callee, args, fctx)
+        self.try_emit_musttail_call(callee, args, *symbol, fctx)
     }
 
     pub(super) fn try_emit_musttail_call(
         &mut self,
         callee: &ir::Expr,
         args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
         fctx: &mut FnCtx,
     ) -> bool {
-        let Some(path) = extract_callee_path(callee) else {
+        // A call of a function value has no symbol.
+        let (ir::ExprKind::Var(callee_name), Some(symbol)) = (&callee.kind, symbol) else {
             return false;
         };
-        if path.len() != 1 {
-            return false;
-        }
-        let callee_name = &path[0];
-        let Some(callee_sig) = self.fn_sig(callee_name).cloned() else {
+        // An instance of a generic function has no signature by symbol.
+        let Some(callee_sig) = self.callee_sig(callee_name, Some(symbol)) else {
             return false;
         };
         if callee_sig.is_extern || callee_sig.is_intrinsic {
             return false;
         }
-        let caller = &fctx.current_fn_name;
         let recursive_target = self
-            .recursive_call_targets
-            .get(caller)
-            .map(|targets| targets.contains(callee_name))
-            .unwrap_or(false);
+            .fn_symbols
+            .get(&fctx.current_fn_llvm_name)
+            .and_then(|caller| self.recursive_call_targets.get(caller))
+            .is_some_and(|targets| targets.contains(&symbol));
         if !recursive_target {
             return false;
         }
@@ -4368,11 +4373,7 @@ impl<'a> Generator<'a> {
         if args.len() != callee_sig.params.len() {
             return false;
         }
-        let callee_llvm = if *callee_name == fctx.current_fn_name {
-            fctx.current_fn_llvm_name.clone()
-        } else {
-            mangle(callee_name)
-        };
+        let callee_llvm = self.callee_llvm_name(callee_name, Some(symbol));
         let modes = if callee_llvm == fctx.current_fn_llvm_name {
             fctx.mem.param_modes.clone()
         } else {
