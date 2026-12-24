@@ -5445,6 +5445,24 @@ static void aic_rt_count_open_locks(AicSlotTable* table, size_t* counted, size_t
 }
 #endif
 
+/* The thread of a cancelled TLS operation sees the cancel a moment later. Until then
+ * it has memory that is no leak. Gives up after two seconds. */
+static void aic_rt_wait_for_cancelled_threads(void) {
+#if !defined(_WIN32) || defined(AIC_RT_WINDOWS_SHARED_RUNTIME)
+    for (int waited_ms = 0; waited_ms < 2000; ++waited_ms) {
+        if (atomic_load(&aic_rt_tls_async_threads) == 0) {
+            return;
+        }
+        int64_t active = 0;
+        (void)aic_rt_tls_async_pressure(&active, NULL, NULL, NULL);
+        if (atomic_load(&aic_rt_tls_async_threads) <= active) {
+            return;
+        }
+        aic_rt_time_sleep_ms(1);
+    }
+#endif
+}
+
 /* Reports the resources that nothing closed: the owner is a leak itself, or a
  * program made an id without an owner, such as the result of an asynchronous
  * accept. A channel or a lock that an owner of its own keeps open, for example a

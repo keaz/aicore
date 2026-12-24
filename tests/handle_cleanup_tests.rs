@@ -1511,6 +1511,27 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 #[test]
+fn a_program_can_end_right_after_it_forgets_a_tls_operation() {
+    // The thread of the operation still has memory at that moment. The leak
+    // report waits for it.
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let both = pair(listener());
+    let op = match tls_async_recv_submit(both.1, 1000, 60000) { Ok(op) => op, Err(_) => AsyncStringOp { handle: 0 } };
+    sleep_ms(50);
+    print_int(one(op.handle > 0));
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "1",
+    );
+}
+
+#[test]
 fn an_await_in_a_closure_waits_for_every_kind_of_operation() {
     let Some(dir) = tls_dir() else { return };
     let source = r#"

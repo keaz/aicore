@@ -1936,12 +1936,14 @@ static void aic_rt_leak_trace(const AicRtTrack* track) {
 
 static void aic_rt_release_process_values(void);
 static int aic_rt_report_open_handles(void);
+static void aic_rt_wait_for_cancelled_threads(void);
 
 static void aic_rt_leak_report_if_needed(void) {
     if (aic_rt_leak_report_disabled) {
         return;
     }
     aic_rt_release_process_values();
+    aic_rt_wait_for_cancelled_threads();
     size_t leak_count = 0;
     size_t leak_bytes = 0;
     const char* first_site = "unknown";

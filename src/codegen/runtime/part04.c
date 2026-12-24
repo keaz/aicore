@@ -4170,6 +4170,7 @@ static AicSlotTable aic_rt_tls_streams = AIC_RT_SLOT_TABLE_INIT(AicTlsSlot);
 static AicSlotTable aic_rt_tls_async_ops = AIC_RT_ASYNC_OP_TABLE_INIT(AicTlsAsyncOp);
 static int64_t aic_rt_tls_table_limit = AIC_RT_SLOT_MAX;
 static int64_t aic_rt_tls_async_op_limit = AIC_RT_TLS_ASYNC_OP_CAP;
+static atomic_int aic_rt_tls_async_threads = 0;
 static pthread_once_t aic_rt_tls_limits_once = PTHREAD_ONCE_INIT;
 #if AIC_RT_TLS_OPENSSL
 static pthread_once_t aic_rt_tls_init_once = PTHREAD_ONCE_INIT;
@@ -4665,8 +4666,15 @@ static int64_t aic_rt_tls_recv_some(
 #endif
 }
 
+static void aic_rt_tls_async_thread_ends(atomic_int** threads) {
+    (void)atomic_fetch_sub(*threads, 1);
+}
+
 /* The submitting thread entered the operation for this thread. */
 static void* aic_rt_tls_async_worker_main(void* raw) {
+    /* Runs last, when the thread holds nothing any more. */
+    atomic_int* threads AIC_RT_ON_EXIT(aic_rt_tls_async_thread_ends) = &aic_rt_tls_async_threads;
+    (void)threads;
     AicTlsAsyncOp* op AIC_RT_ON_EXIT(aic_rt_tls_async_op_leave) = (AicTlsAsyncOp*)raw;
     int64_t err = 0;
     int64_t sent = 0;
@@ -4768,7 +4776,9 @@ static int64_t aic_rt_tls_async_submit(
     int64_t op_id = aic_rt_slot_open(op) + AIC_RT_TLS_OP_MARK;
     AIC_RT_USE_TLS_OP(for_worker, op_id);
     pthread_t worker;
+    (void)atomic_fetch_add(&aic_rt_tls_async_threads, 1);
     if (pthread_create(&worker, NULL, aic_rt_tls_async_worker_main, for_worker) != 0) {
+        (void)atomic_fetch_sub(&aic_rt_tls_async_threads, 1);
         (void)aic_rt_slot_end(op);
         return 7;
     }
