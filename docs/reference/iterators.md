@@ -47,7 +47,7 @@ fn letters() -> Int {
 
 Every other `for value in source { ... }` lowers to a compiler-generated loop:
 
-1. `let mut iter = aic_for_into_iter(source);`: when the source's type has a method `iter`, this calls `source.iter()`; otherwise, when the type has a method `next`, the source itself is the iterator state. A type with neither is not iterable (`E1228`).
+1. `let mut iter = aic_for_into_iter(source);`: when the source's type has a method `iter`, this calls `source.iter()`; otherwise, when the type has a method `next`, the source itself is the iterator state. An inherent method and the methods of `Iterable` and `Iterator` go before a method with the same name of another trait. A type with neither is not iterable (`E1228`).
 2. Each pass calls `let step = aic_for_next_iter(iter);`, which is `iter.next()`.
 3. `step.item` is matched: on `None` the loop ends; on `Some(value)` the loop stores `step.iter` back into `iter` and runs the body with `value` bound.
 

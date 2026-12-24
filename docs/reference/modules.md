@@ -67,7 +67,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   2. a function from an imported user or package (non-std) module
   3. a function from an imported std module
   If more than one candidate remains at the winning level (for example two imported user modules both define `size`, or `std.vec` and `std.map` both provide `get` and the program defines none), the call is ambiguous (`E2104`); qualify it as `module.name(...)`. The same order applies to a function used as a value (`apply(count, 1)`). Code generation lowers the call to the function the checker picked, with that function's own signature, so a user `first(v: Vec[Int]) -> Int` next to std `first[T](v: Vec[T]) -> Option[T]` builds and runs the user function; this holds when both functions are generic too.
-- Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body.
+- Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body. When several `impl` blocks have the method, see [Methods with equal names](#methods-with-equal-names).
 - Unqualified callable names become diagnostics when ambiguous across imported modules (`E2104`).
 - Equal names of types, traits and constants: two modules of a program can each declare an `Id`, and they stay two types, also when one module imports both. A value of one is never accepted for the other; messages then show the module, as in `expected 'a.util.Id', found 'b.util.Id'`. A name that is written means, in this order:
   1. a type parameter in scope (for a constant: a parameter or a local variable)
@@ -83,6 +83,21 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - Ambiguity is per module: only the imports of the module that uses the alias count. If `c.mid` imports both `util` modules and the entry module imports only `a.util`, `util.one()` works in the entry module and is `E2104` in `c.mid`.
   - A one-segment qualifier that is itself the full path of an imported module names that module: with `import util; import a.util;`, `util.f()` calls module `util` and `a.util.f()` calls `a.util`.
   - A local binding with the alias's name shadows it (`let util = 3; util + 1` is a local).
+
+### Methods with equal names
+
+A type can have several methods with one name: an inherent one, and one of each trait that declares the name. A call on a value (`p.show()`), a call by the path (`P::show(p)`) and the method as a value (`P::show`) choose in this order:
+
+1. An inherent method (`impl P { fn show(self: P) .. }`).
+2. The method of a trait that the module sees. A module sees a trait that it declares, a trait of a module that it imports when the trait is not private there, and the trait of an `impl` in the module itself. For the traits of `std.traits` that a type has without an `impl`, `import std.traits;` counts.
+3. The method of a trait that the module does not see, when there is no other method, no function of an imported std module and no field with the name.
+
+- When two traits of one step have the method, the call is `E2104`, for example ``ambiguous method 'show' of 'P': it comes from trait 'a.one.ShowA' and trait 'b.two.ShowB'``. A function with a bound says which one: `fn show_of[T: ShowA](value: T) -> Int { value.show() }`. In a module that imports only one of the traits, the call needs no bound.
+- `impl` blocks of one trait for `Vec[Int]` and for `Vec[String]` are told apart by the type of the value. A path has no value, so `Vec::total` is `E2104` there.
+- A `for` loop calls an inherent `iter` or `next`, or the one of the traits of `std.iterator`. Other traits with such a method do not change the loop.
+- Only the method of a trait `Drop` runs at the end of a value. Another trait can have a method `drop`.
+
+`examples/core/equal_method_names/` is a runnable project; its `src/main_invalid.aic` has the ambiguous call.
 
 ## Example
 
@@ -135,6 +150,6 @@ fn main() -> Int { 0 }
 - `E2101`: non-entry module missing `module` declaration
 - `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
-- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, an enum variant, or a type, trait or constant that two imports declare
+- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait or constant that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds

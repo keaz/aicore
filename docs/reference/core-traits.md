@@ -17,6 +17,8 @@ The module `std.traits` declares six traits that the language itself uses. The r
 
 The operators and the interpolation need no import. `import std.traits;` is needed to write an `impl`, to use a trait as a bound, and to call a method such as `x.cmp(y)`.
 
+A program can declare a trait with the name of a core trait, such as its own `Eq`. It is a trait of its own: the operators do not use it, and a bound means the `Eq` that the module sees. A module that sees both writes the path, `T: std.traits.Eq` (see [Modules](./modules.md)).
+
 ## Which types have which trait
 
 | Type | `Eq` | `Ord` | `Hash` | `Display` | `Debug` | `Clone` |

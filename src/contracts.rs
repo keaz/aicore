@@ -264,6 +264,9 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
         if let Some(type_args) = lowered.call_type_args.get(&original).cloned() {
             lowered.call_type_args.insert(copy, type_args);
         }
+        if let Some(symbol) = lowered.value_symbols.get(&original).copied() {
+            lowered.value_symbols.insert(copy, symbol);
+        }
     }
 
     lowered

@@ -985,9 +985,9 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// The functions a call without a resolved target can reach: the iterator
-    /// methods behind a `for` loop, or a method of a trait that bounds a type
-    /// parameter or of a `dyn` value, where any implementation can run.
+    /// The functions a call without a resolved target can reach: the `next` of
+    /// a range behind a `for` loop, or a method of a `dyn` value, where any
+    /// implementation can run.
     fn named_targets(
         &self,
         name: &str,
@@ -995,7 +995,9 @@ impl<'a> Analysis<'a> {
         is_method_syntax: bool,
     ) -> Vec<ir::SymbolId> {
         let method = match name {
-            FOR_ITERATOR => "iter",
+            // The checker names the method `iter` that a loop calls. Without one
+            // the value is its own iterator.
+            FOR_ITERATOR => return Vec::new(),
             FOR_NEXT => "next",
             _ if is_method_syntax => {
                 let suffix = format!("::{name}");

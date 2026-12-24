@@ -1,0 +1,3 @@
+[package]
+name = "equal_method_names"
+main = "src/main.aic"

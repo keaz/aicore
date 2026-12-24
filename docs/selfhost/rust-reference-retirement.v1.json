@@ -133,6 +133,7 @@
         "src/typecheck/map_elements.rs",
         "src/typecheck/mutability.rs",
         "src/typecheck/references.rs",
+        "src/typecheck/trait_methods.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

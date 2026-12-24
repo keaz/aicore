@@ -78,6 +78,11 @@ pub struct Program {
     /// driver after type checking; not part of the serialized IR.
     #[serde(skip)]
     pub call_type_args: BTreeMap<NodeId, CallTypeArgs>,
+    /// The function that the checker chose for each name of a function used as a
+    /// value, by the node of the name. Filled by the driver after type checking;
+    /// not part of the serialized IR.
+    #[serde(skip)]
+    pub value_symbols: BTreeMap<NodeId, SymbolId>,
     /// What each function does with the resource handles it gets. Filled by
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]
@@ -86,7 +91,15 @@ pub struct Program {
     /// checking; not part of the serialized IR.
     #[serde(skip)]
     pub core_impls: crate::core_traits::CoreImpls,
+    /// Filled by the driver after type checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub trait_method_impls: TraitMethodImpls,
 }
+
+/// The methods that implement each method of a trait, by the type as
+/// `typecheck::impl_type_key` writes it. A call through a bound names the method
+/// of the trait.
+pub type TraitMethodImpls = BTreeMap<SymbolId, BTreeMap<String, SymbolId>>;
 
 pub fn migrate_json_to_current(input: &str) -> anyhow::Result<Program> {
     let mut value: Value = serde_json::from_str(input)?;

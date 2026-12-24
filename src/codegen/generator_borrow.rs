@@ -648,7 +648,10 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Option<LetBinding>> {
         let mode = *self.last_uses.borrows().loops.get(&symbol)?;
-        let ir::ExprKind::Call { args, .. } = &expr.kind else {
+        let ir::ExprKind::Call {
+            args, symbol: iter, ..
+        } = &expr.kind
+        else {
             return None;
         };
         let [source] = args.as_slice() else {
@@ -663,7 +666,7 @@ impl<'a> Generator<'a> {
             || !self.borrows_value(true, &vec.ty)
         {
             // Such as an instance of a generic function for values with one owner.
-            return Some(self.gen_other_loop_start(symbol, name, vec, source.span, fctx));
+            return Some(self.gen_other_loop_start((symbol, name), vec, *iter, source.span, fctx));
         }
         let scope = fctx.drop_scopes.len().saturating_sub(2);
         let borrowed = self
@@ -711,13 +714,13 @@ impl<'a> Generator<'a> {
 
     fn gen_other_loop_start(
         &mut self,
-        symbol: ir::SymbolId,
-        name: &str,
+        (symbol, name): (ir::SymbolId, &str),
         source: Value,
+        iter: Option<ir::SymbolId>,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<LetBinding> {
-        let iterator = self.gen_iterator_of(source, span, fctx)?;
+        let iterator = self.gen_iterator_of(source, iter, span, fctx)?;
         let iterator = self.own_value(iterator, fctx);
         let slot = self.let_slot(symbol, &iterator.ty, fctx);
         self.store_in_slot(&iterator, &slot, fctx);

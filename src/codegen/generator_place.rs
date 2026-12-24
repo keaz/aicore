@@ -195,14 +195,13 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_mutable_receiver_method_call(
         &mut self,
         base: &ir::Expr,
-        method: &str,
         args: &[ir::Expr],
         symbol: Option<ir::SymbolId>,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Option<Value>> {
         let ty = self.place_type_without_codegen(base, fctx)?;
-        let (name, symbol) = self.mutable_receiver_method(&ty, method, symbol)?;
+        let (name, symbol) = self.mutable_receiver_method(&ty, symbol)?;
         let Some((receiver, value)) = self.receiver_place(base, fctx)? else {
             return Some(None);
         };
@@ -455,24 +454,16 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// The `Type::method` name, and the checker's symbol when it names that
-    /// method, of a `&mut self` method called on a value of type `ty`, when
-    /// there is one.
+    /// The method that a call of `symbol` runs on a value of type `ty`, when it
+    /// takes `&mut self`.
     fn mutable_receiver_method(
         &self,
         ty: &LType,
-        method: &str,
         symbol: Option<ir::SymbolId>,
     ) -> Option<(String, Option<ir::SymbolId>)> {
-        let repr = match ty {
-            LType::Struct(layout) => &layout.repr,
-            LType::Enum(layout) => &layout.repr,
-            _ => return None,
-        };
-        let name = format!("{}::{}", base_type_name(repr), method);
-        let symbol = self.callee_symbol(&name, symbol);
-        self.has_mutable_receiver(&name, symbol)
-            .then_some((name, symbol))
+        let (name, symbol) = self.called_method(symbol, ty)?;
+        self.has_mutable_receiver(&name, Some(symbol))
+            .then_some((name, Some(symbol)))
     }
 
     pub(super) fn gen_place_assign(

@@ -29,6 +29,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/element_references.aic` - references to elements of a `Vec` that changes in a loop, is in a shared box, or has maps and values with a `drop` method as elements
 - `core/explicit_drop_invalid.aic` - calls of a `drop` method, which only the owner of a value may run
 - `core/moved_by_call_invalid.aic` - a value that is used after a call took it over, with the line in the called function that keeps it
+- `core/equal_method_names/` - two traits with a method `text` for one type, and how a bound says which one runs; `src/main_invalid.aic` shows the ambiguous call
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching

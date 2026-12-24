@@ -18,6 +18,7 @@ mod core_traits;
 mod map_elements;
 mod mutability;
 mod references;
+mod trait_methods;
 pub(crate) use core_traits::impl_type_key;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
@@ -98,6 +99,8 @@ pub struct TypecheckOutput {
     pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// See `ir::Program::value_symbols`.
+    pub value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     /// Final types of call arguments whose generic instantiation was only
     /// fixed by the enclosing call (see `ir::Program::expr_type_hints`).
@@ -106,6 +109,8 @@ pub struct TypecheckOutput {
     pub call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
     /// The methods that implement core traits.
     pub core_impls: CoreImpls,
+    /// See `ir::Program::trait_method_impls`.
+    pub trait_method_impls: ir::TraitMethodImpls,
     /// Inferred types of `_` holes in signatures and struct fields.
     pub hole_types: TypedHoleTypes,
     /// Variant expressions to canonicalize before codegen, by node: a bare
@@ -641,6 +646,12 @@ struct Checker<'a> {
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// The methods of all `impl` blocks, by name.
+    impl_methods: BTreeMap<String, Vec<trait_methods::ImplMethod>>,
+    /// The module of the method that a method call runs, until the call is
+    /// checked as a call of a function.
+    chosen_methods: BTreeMap<ir::NodeId, String>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
     call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
@@ -1440,6 +1451,9 @@ impl<'a> Checker<'a> {
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
+            value_symbols: BTreeMap::new(),
+            impl_methods: BTreeMap::new(),
+            chosen_methods: BTreeMap::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
             call_type_args: BTreeMap::new(),
@@ -1472,6 +1486,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.core_impls = self.collect_core_impls();
+        self.impl_methods = self.collect_impl_methods();
         self.drop_targets = self.collect_drop_targets();
         for (index, item) in self.program.items.iter().enumerate() {
             self.activate_item_file(index);
@@ -2807,6 +2822,7 @@ impl<'a> Checker<'a> {
         self.check_generic_core_bindings();
         self.check_generic_map_bindings();
         self.check_generic_json_bindings();
+        let trait_method_impls = self.collect_trait_method_impls();
         let generic_instantiations = self
             .instantiation_seen
             .into_values()
@@ -2872,10 +2888,12 @@ impl<'a> Checker<'a> {
             let_types_from_later_use: self.let_types_from_later_use,
             call_arg_orders: self.call_arg_orders,
             call_symbols: self.call_symbols,
+            value_symbols: self.value_symbols,
             call_target_modules: self.call_target_modules,
             expr_type_hints: self.expr_type_hints,
             call_type_args: self.call_type_args,
             core_impls: self.core_impls,
+            trait_method_impls,
             hole_types,
             variant_callees: self.variant_callees,
             variant_struct_inits: self.variant_struct_inits,
@@ -7591,7 +7609,15 @@ impl<'a> Checker<'a> {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                let value_candidates = self.prefer_local_callable_modules(value_candidates);
+                // A method goes by its trait, as in a call.
+                let method_module = self.module_of_called_method(expr.node, name, expr.span);
+                let Ok(method_module) = method_module.transpose() else {
+                    return "<?>".to_string();
+                };
+                let value_candidates = match &method_module {
+                    Some(chosen) => vec![chosen.clone()],
+                    None => self.prefer_local_callable_modules(value_candidates),
+                };
                 if value_candidates.len() > 1 {
                     self.diagnostics.push(
                         Diagnostic::error(
@@ -7621,6 +7647,7 @@ impl<'a> Checker<'a> {
                             .get(&(module_name.clone(), name.clone()))
                         {
                             if !internal_intrinsic_use
+                                && method_module.is_none()
                                 && !self.function_is_accessible_from_current(module_name, info)
                             {
                                 let diagnostic = self.inaccessible_function_diagnostic(
@@ -7691,6 +7718,8 @@ impl<'a> Checker<'a> {
 
                     let key = self.resolved_function_key(name, value_module.as_deref());
                     self.record_indirect_use(key, IndirectUseKind::Value);
+                    self.value_symbols
+                        .extend(sig.symbol.map(|symbol| (expr.node, symbol)));
                     let mut ret = sig.ret.clone();
                     if sig.is_async {
                         ret = format!("Async[{ret}]");
@@ -8146,6 +8175,14 @@ impl<'a> Checker<'a> {
                 }
 
                 let mut resolved_module: Option<String> = None;
+                // The module of a method (`P::show(p)`, `p.show()`).
+                let method_module = match qualified {
+                    true => None,
+                    false => self.module_of_called_method(expr.node, &name, callee.span),
+                };
+                let Ok(method_module) = method_module.transpose() else {
+                    return "<?>".to_string();
+                };
                 let resolved_name = if qualified {
                     let qualifier = &call_path[..call_path.len() - 1];
                     let Some(module) = self.resolve_qualifier_module(qualifier) else {
@@ -8325,8 +8362,13 @@ impl<'a> Checker<'a> {
                                 .collect::<Vec<_>>()
                         })
                         .unwrap_or_default();
-                    let visible_candidate_modules =
-                        self.prefer_local_callable_modules(visible_candidate_modules);
+                    let visible_candidate_modules = match &method_module {
+                        Some(chosen) => visible_candidate_modules
+                            .into_iter()
+                            .filter(|module| module == chosen)
+                            .collect(),
+                        None => self.prefer_local_callable_modules(visible_candidate_modules),
+                    };
 
                     if visible_candidate_modules.len() > 1 {
                         self.diagnostics.push(
@@ -8375,7 +8417,8 @@ impl<'a> Checker<'a> {
                     }
                 }
 
-                let sig = if let Some(module_name) = resolved_module.as_ref() {
+                let callee_module = method_module.or_else(|| resolved_module.clone());
+                let sig = if let Some(module_name) = callee_module.as_ref() {
                     self.module_functions
                         .get(&(module_name.clone(), resolved_name.clone()))
                         .cloned()
@@ -8977,7 +9020,7 @@ impl<'a> Checker<'a> {
                     }
 
                     let callee_key =
-                        self.resolved_function_key(&resolved_name, resolved_module.as_deref());
+                        self.resolved_function_key(&resolved_name, callee_module.as_deref());
                     if contract_mode {
                         self.record_indirect_use(callee_key, IndirectUseKind::Implicit);
                     } else {
@@ -8986,7 +9029,7 @@ impl<'a> Checker<'a> {
 
                     self.check_polymorphic_recursion(
                         &resolved_name,
-                        resolved_module.as_deref(),
+                        callee_module.as_deref(),
                         &generic_bindings,
                         expr.span,
                     );
@@ -9028,7 +9071,7 @@ impl<'a> Checker<'a> {
                     }
                     if !generic_bindings.is_empty() {
                         let callee =
-                            self.resolved_function_key(&resolved_name, resolved_module.as_deref());
+                            self.resolved_function_key(&resolved_name, callee_module.as_deref());
                         let bindings = generic_bindings
                             .iter()
                             .map(|(param, bound)| (param.clone(), self.normalize_type(bound)))
@@ -11442,40 +11485,26 @@ impl<'a> Checker<'a> {
             );
         }
 
-        if let Some(sig) = self.functions.get(&assoc_name) {
-            if sig.mutable_receiver {
-                self.mutable_receiver_calls.insert(
-                    call_expr.node,
-                    MutableReceiverCall {
-                        method: field.to_string(),
-                        method_syntax: true,
-                    },
-                );
-            }
-            let mut call_args = Vec::with_capacity(args.len() + 1);
-            call_args.push(base.clone());
-            call_args.extend(args.iter().cloned());
-            let synthetic = ir::Expr {
-                node: call_expr.node,
-                kind: ir::ExprKind::Call {
-                    callee: Box::new(ir::Expr {
-                        node: call_expr.node,
-                        kind: ir::ExprKind::Var(assoc_name),
-                        span: base.span,
-                    }),
-                    args: call_args,
-                    arg_names: Vec::new(),
-                    // `x.m::[A, B](..)` names all of `m`'s generic parameters.
-                    type_args: match &call_expr.kind {
-                        ir::ExprKind::Call { type_args, .. } => type_args.clone(),
-                        _ => Vec::new(),
-                    },
-                    symbol: None,
-                },
-                span: call_expr.span,
-            };
-            return self.check_expr_with_expected(
-                &synthetic,
+        let (in_loop, has_type_args) = match &call_expr.kind {
+            ir::ExprKind::Call {
+                callee, type_args, ..
+            } => (
+                matches!(&callee.kind, ir::ExprKind::Var(name) if is_loop_helper(name)),
+                !type_args.is_empty(),
+            ),
+            _ => (false, false),
+        };
+        let mut last_choice = self.choose_method(&assoc_name, Some(&receiver_ty), in_loop);
+        // Only a method of an `impl` takes type arguments.
+        let goes_first = |choice: &trait_methods::MethodChoice| !choice.is_last || has_type_args;
+        if let Some(choice) = last_choice.take_if(|choice| goes_first(choice)) {
+            return self.check_impl_method_call(
+                choice,
+                assoc_name,
+                base,
+                field,
+                args,
+                call_expr,
                 locals,
                 allowed_effects,
                 ctx,
@@ -11484,8 +11513,7 @@ impl<'a> Checker<'a> {
             );
         }
 
-        if matches!(&call_expr.kind, ir::ExprKind::Call { type_args, .. } if !type_args.is_empty())
-        {
+        if has_type_args {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1312",
@@ -11502,12 +11530,18 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        let mut bounds = self.find_trait_bound_methods(&receiver_ty, field);
+        if bounds.len() > 1 {
+            let traits: Vec<_> = bounds.into_iter().map(|bound| bound.trait_name).collect();
+            self.report_ambiguous_bounds(&receiver_ty, field, &traits, call_expr.span);
+            return "<?>".to_string();
+        }
         if let Some(TraitBoundMethod {
             trait_name,
             method: method_sig,
             bindings: mut type_bindings,
             trait_generics,
-        }) = self.find_trait_bound_method(&receiver_ty, field)
+        }) = bounds.pop()
         {
             if is_drop_of_trait(&trait_name, field) {
                 for arg in args {
@@ -11515,6 +11549,10 @@ impl<'a> Checker<'a> {
                 }
                 self.refuse_direct_drop(&receiver_ty, true, call_expr.span);
                 return "<?>".to_string();
+            }
+            if self.core_trait_of(&trait_name).is_none() {
+                // The type of an instance decides which `impl` runs.
+                self.call_symbols.insert(call_expr.node, method_sig.symbol);
             }
             if method_sig.mutable_receiver {
                 self.mutable_receiver_calls.insert(
@@ -11778,6 +11816,21 @@ impl<'a> Checker<'a> {
             contract_mode,
         ) {
             return ty;
+        }
+        if let Some(choice) = last_choice {
+            return self.check_impl_method_call(
+                choice,
+                assoc_name,
+                base,
+                field,
+                args,
+                call_expr,
+                locals,
+                allowed_effects,
+                ctx,
+                contract_mode,
+                expected_ty,
+            );
         }
         self.report_unknown_method(base, field, args, &receiver_ty, call_expr);
         "<?>".to_string()
@@ -12318,7 +12371,12 @@ impl<'a> Checker<'a> {
             }
         }
         let iter_assoc = format!("{receiver_name}::iter");
-        if self.functions.contains_key(&iter_assoc) {
+        let next_assoc = format!("{receiver_name}::next");
+        // A method `iter` of another trait does not count when the type has the
+        // `next` of an iterator.
+        if self.functions.contains_key(&iter_assoc)
+            && (self.has_loop_method(&iter_assoc) || !self.has_loop_method(&next_assoc))
+        {
             return self.check_method_call(
                 source,
                 "iter",
@@ -12333,7 +12391,6 @@ impl<'a> Checker<'a> {
             );
         }
 
-        let next_assoc = format!("{receiver_name}::next");
         if self.functions.contains_key(&next_assoc) {
             return source_ty;
         }
@@ -12621,39 +12678,43 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// Finds `method_name` on a trait that bounds the type parameter
+    /// Finds `method_name` on the traits that bound the type parameter
     /// `receiver_ty` of the current function.
-    fn find_trait_bound_method(
+    fn find_trait_bound_methods(
         &self,
         receiver_ty: &str,
         method_name: &str,
-    ) -> Option<TraitBoundMethod> {
+    ) -> Vec<TraitBoundMethod> {
         let receiver_base = base_type_name(receiver_ty);
-        let current = self.current_function.as_ref()?;
         // In a file with a `module` line the key is `module::name`, which
         // `self.functions` (bare names) does not hold.
-        let current_sig = self.fn_sig_for_key(current)?;
-        let bounds = current_sig.generic_bounds.get(receiver_base)?;
-        for bound_trait in bounds {
+        let current = self.current_function.as_ref();
+        let current_sig = current.and_then(|current| self.fn_sig_for_key(current));
+        let bounds = current_sig.and_then(|sig| sig.generic_bounds.get(receiver_base));
+        let mut found: Vec<TraitBoundMethod> = Vec::new();
+        for bound_trait in bounds.into_iter().flatten() {
             let Some((_, trait_info)) = self.lookup_trait_info(bound_trait) else {
                 continue;
             };
             let Some(method) = trait_info.methods.get(method_name) else {
                 continue;
             };
+            if found.iter().any(|it| it.method.symbol == method.symbol) {
+                continue;
+            }
             let mut bindings = BTreeMap::new();
             bindings.insert("Self".to_string(), receiver_ty.to_string());
             if trait_info.generics.len() == 1 {
                 bindings.insert(trait_info.generics[0].clone(), receiver_ty.to_string());
             }
-            return Some(TraitBoundMethod {
+            found.push(TraitBoundMethod {
                 trait_name: bound_trait.clone(),
                 method: method.clone(),
                 bindings,
                 trait_generics: trait_info.generics.clone(),
             });
         }
-        None
+        found
     }
 
     fn extract_callee_path(&self, callee: &ir::Expr) -> Option<Vec<String>> {
@@ -18688,6 +18749,11 @@ fn contains_reference_type(ty: &str) -> bool {
 /// `Lease` of `Lease::drop`.
 fn type_of_method(name: &str) -> &str {
     name.rsplit_once("::").map_or(name, |(ty, _)| ty)
+}
+
+/// Whether `name` is one of the calls that a `for` loop makes.
+fn is_loop_helper(name: &str) -> bool {
+    matches!(name, "aic_for_into_iter" | "aic_for_next_iter")
 }
 
 /// Whether the method is `drop` of the trait `Drop`, which the compiler calls.

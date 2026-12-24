@@ -1,0 +1,24 @@
+module equal_method_names.main;
+
+import audit.log;
+import screen.view;
+import shop.order;
+import std.io;
+
+// `View` and `Entry` both have a method `text`, and an `Order` has both traits.
+// A call through a bound runs the method of the trait of that bound.
+fn shown[T: View](value: T) -> String {
+    value.text()
+}
+
+fn logged[T: Entry](value: T) -> String {
+    value.text()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let order = Order {name: "cup", cents: 250};
+    println_str(f"{shown(order)}, {logged(order)}");
+    println_str(f"{screen.view.line(order)}, {audit.log.line(order)}");
+    println_str(audit.log.note(order));
+    0
+}

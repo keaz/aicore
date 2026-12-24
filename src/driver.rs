@@ -228,8 +228,10 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
                 generic_instantiations: Vec::new(),
                 expr_type_hints: Default::default(),
                 call_type_args: Default::default(),
+                value_symbols: Default::default(),
                 ownership: Default::default(),
                 core_impls: Default::default(),
+                trait_method_impls: Default::default(),
                 span: crate::span::Span::new(0, 0),
             },
             resolution: Resolution {
@@ -465,6 +467,8 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.expr_type_hints = checked.expr_type_hints.clone();
     ir.call_type_args = checked.call_type_args.clone();
     ir.core_impls = checked.core_impls.clone();
+    ir.value_symbols = checked.value_symbols.clone();
+    ir.trait_method_impls = checked.trait_method_impls.clone();
     apply_call_arg_orders(ir, &checked.call_arg_orders);
     apply_call_symbols(ir, &checked.call_symbols);
     apply_call_target_modules(ir, &checked.call_target_modules);

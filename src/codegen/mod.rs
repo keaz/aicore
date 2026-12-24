@@ -4127,7 +4127,7 @@ fn collect_internal_aliases_and_consts(
 fn collect_drop_impl_methods(
     program: &ir::Program,
     type_map: &BTreeMap<ir::TypeId, String>,
-) -> (BTreeMap<String, String>, BTreeSet<ir::SymbolId>) {
+) -> (BTreeMap<String, ir::SymbolId>, BTreeSet<ir::SymbolId>) {
     let mut drop_impls = BTreeMap::new();
     let mut symbols = BTreeSet::new();
     for item in &program.items {
@@ -4151,9 +4151,7 @@ fn collect_drop_impl_methods(
             continue;
         };
         symbols.insert(drop_method.symbol);
-        drop_impls
-            .entry(target_repr)
-            .or_insert_with(|| drop_method.name.clone());
+        drop_impls.entry(target_repr).or_insert(drop_method.symbol);
     }
     (drop_impls, symbols)
 }
@@ -4309,7 +4307,8 @@ struct Generator<'a> {
     enum_templates: BTreeMap<String, EnumTemplate>,
     enum_templates_by_module: BTreeMap<(String, String), EnumTemplate>,
     variant_ctors: BTreeMap<String, Vec<VariantCtor>>,
-    drop_impl_methods: BTreeMap<String, String>,
+    /// The `drop` method of each type that has one.
+    drop_impl_methods: BTreeMap<String, ir::SymbolId>,
     /// Whether `==` on a type compares a type that contains itself.
     recursive_core_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.

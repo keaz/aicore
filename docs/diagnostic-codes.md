@@ -190,7 +190,7 @@ Recent core-language additions:
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
 - `E2102`: symbol not accessible: a private item or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
 - `E2103`: module import cycle (including a module importing itself).
-- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
+- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits or several bounds of a type parameter have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
 - `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`.
 - `E2107`: locked path dependency missing or its checksum differs from `aic.lock`.

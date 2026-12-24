@@ -4297,9 +4297,16 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(output, fctx))
     }
 
+    /// Whether `ty` has a `drop` method. Layouts ask this while the functions
+    /// still get their names in the generated code.
+    pub(super) fn has_drop_impl(&self, ty: &LType) -> bool {
+        self.drop_impl_methods.contains_key(&render_type(ty))
+    }
+
+    /// The function in the generated code that is the `drop` method of `ty`.
     pub(super) fn drop_impl_method_for_type(&self, ty: &LType) -> Option<String> {
-        let ty_repr = render_type(ty);
-        self.drop_impl_methods.get(&ty_repr).cloned()
+        let method = self.drop_impl_methods.get(&render_type(ty))?;
+        self.fn_llvm_names.get(method).cloned()
     }
 
     pub(super) fn try_emit_musttail_return(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> bool {
@@ -4747,7 +4754,8 @@ impl<'a> Generator<'a> {
                     ));
                     None
                 } else if let Some(sig) = self.fn_sig(name).cloned() {
-                    self.gen_function_value(name, &sig, expr.span, fctx)
+                    let symbol = self.program.value_symbols.get(&expr.node).copied();
+                    self.gen_function_value(name, symbol, &sig, expr.span, fctx)
                 } else {
                     self.diagnostics.push(Diagnostic::error(
                         "E5001",
@@ -5858,10 +5866,10 @@ impl<'a> Generator<'a> {
         }
 
         if name == "aic_for_into_iter" {
-            return self.gen_for_into_iter_call(args, span, expected_ty, fctx);
+            return self.gen_for_into_iter_call(args, call_symbol, span, expected_ty, fctx);
         }
         if name == "aic_for_next_iter" {
-            return self.gen_for_next_iter_call(args, span, expected_ty, fctx);
+            return self.gen_for_next_iter_call(args, call_symbol, span, expected_ty, fctx);
         }
         if name == crate::ast::TEMPLATE_FORMAT_BUILTIN {
             return self.gen_template_format_call(args, span, fctx);
@@ -6383,22 +6391,49 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if let Some(value) =
-            self.gen_mutable_receiver_method_call(base, field, args, symbol, span, fctx)
-        {
+        if let Some(value) = self.gen_mutable_receiver_method_call(base, args, symbol, span, fctx) {
             return value;
         }
         let receiver = self.gen_expr(base, fctx)?;
-        if let LType::DynTrait(trait_name) = &receiver.ty {
+        if let (LType::DynTrait(trait_name), None) = (&receiver.ty, symbol) {
             let trait_name = trait_name.clone();
             return self.gen_dyn_trait_method_call(receiver, &trait_name, field, args, span, fctx);
         }
-        let receiver_type_name = self.method_receiver_type_name(&receiver, base.span)?;
-
-        let associated = format!("{receiver_type_name}::{field}");
+        let Some((method, symbol)) = self.called_method(symbol, &receiver.ty) else {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "E5012",
+                    format!(
+                        "internal error: no method for the call of '{field}' on a value of type '{}'",
+                        render_type(&receiver.ty)
+                    ),
+                    self.file,
+                    span,
+                )
+                .with_help("this is a defect of the compiler"),
+            );
+            return None;
+        };
         let mut values = vec![receiver];
-        self.gen_args_after_receiver(&associated, symbol, args, &mut values, fctx)?;
-        self.gen_named_function_call_with_values(&associated, symbol, values, span, fctx)
+        self.gen_args_after_receiver(&method, Some(symbol), args, &mut values, fctx)?;
+        self.gen_named_function_call_with_values(&method, Some(symbol), values, span, fctx)
+    }
+
+    /// The method that runs for a call of `symbol` on a value of type `ty`, with
+    /// its name. The checker chose `symbol`. A method of a trait, which a call
+    /// through a bound names, stands for that of the `impl` for `ty`.
+    pub(super) fn called_method(
+        &self,
+        symbol: Option<ir::SymbolId>,
+        ty: &LType,
+    ) -> Option<(String, ir::SymbolId)> {
+        let symbol = symbol?;
+        let method = match self.program.trait_method_impls.get(&symbol) {
+            Some(impls) => *impls.get(&crate::typecheck::impl_type_key(&render_type(ty)))?,
+            None => symbol,
+        };
+        let name = self.fn_names_by_symbol.get(&method)?;
+        Some((name.clone(), method))
     }
 
     /// Adds the arguments that follow the receiver in a call of the method
@@ -7268,6 +7303,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_for_into_iter_call(
         &mut self,
         args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
         span: crate::span::Span,
         _expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
@@ -7282,29 +7318,29 @@ impl<'a> Generator<'a> {
             return None;
         }
         let receiver = self.gen_expr(&args[0], fctx)?;
-        self.gen_iterator_of(receiver, args[0].span, fctx)
+        self.gen_iterator_of(receiver, symbol, args[0].span, fctx)
     }
 
-    /// The iterator of a `for` loop over `receiver`.
+    /// The iterator of a `for` loop over `receiver`: the result of the method
+    /// `iter` that the checker chose, or the value itself.
     pub(super) fn gen_iterator_of(
         &mut self,
         receiver: Value,
+        symbol: Option<ir::SymbolId>,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let receiver_name = self.method_receiver_type_name(&receiver, span)?;
-        let iter_assoc = format!("{receiver_name}::iter");
-        if self.has_callable_name(&iter_assoc) {
-            // `for` desugaring: the checker resolved no call here, so the
-            // callee is found by its `Type::iter` name.
+        if let Some((method, symbol)) = self.called_method(symbol, &receiver.ty) {
+            let values = vec![receiver];
             return self.gen_named_function_call_with_values(
-                &iter_assoc,
-                None,
-                vec![receiver],
+                &method,
+                Some(symbol),
+                values,
                 span,
                 fctx,
             );
         }
+        let receiver_name = self.method_receiver_type_name(&receiver, span)?;
         let next_assoc = format!("{receiver_name}::next");
         if self.has_callable_name(&next_assoc) {
             return Some(self.share_value(receiver, fctx));
@@ -7327,6 +7363,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_for_next_iter_call(
         &mut self,
         args: &[ir::Expr],
+        symbol: Option<ir::SymbolId>,
         span: crate::span::Span,
         _expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
@@ -7344,9 +7381,8 @@ impl<'a> Generator<'a> {
         if let Some(elem) = native_range_element(&receiver.ty) {
             return self.gen_native_range_next(receiver, elem, span, fctx);
         }
-        let receiver_name = self.method_receiver_type_name(&receiver, args[0].span)?;
-        let next_assoc = format!("{receiver_name}::next");
-        if !self.has_callable_name(&next_assoc) {
+        let Some((method, symbol)) = self.called_method(symbol, &receiver.ty) else {
+            let receiver_name = self.method_receiver_type_name(&receiver, args[0].span)?;
             self.diagnostics.push(
                 Diagnostic::error(
                     "E5012",
@@ -7360,10 +7396,8 @@ impl<'a> Generator<'a> {
                 .with_help("implement `next` for this iterator type"),
             );
             return None;
-        }
-        // `for` desugaring: the checker resolved no call here, so the callee
-        // is found by its `Type::next` name.
-        self.gen_named_function_call_with_values(&next_assoc, None, vec![receiver], span, fctx)
+        };
+        self.gen_named_function_call_with_values(&method, Some(symbol), vec![receiver], span, fctx)
     }
 
     /// `$for_range_step(cur)`: the counter step of `for x in a..b`. The
@@ -7857,7 +7891,6 @@ impl<'a> Generator<'a> {
         let chosen = self.call_type_args.last().cloned().flatten();
         let is_callee = |chosen: &ir::CallTypeArgs| match symbol {
             Some(symbol) => symbol == chosen.callee,
-            // The calls that a `for` loop makes have no symbol.
             None => self.callee_symbol(name, Some(chosen.callee)).is_some(),
         };
         if let Some(chosen) = chosen.filter(is_callee) {
@@ -8229,11 +8262,13 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_function_value(
         &mut self,
         name: &str,
+        symbol: Option<ir::SymbolId>,
         sig: &FnSig,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some(symbol) = self.resolve_function_value_symbol(name, fctx) else {
+        let symbol = symbol.or_else(|| self.resolve_function_value_symbol(name, fctx));
+        let Some(symbol) = symbol else {
             self.diagnostics.push(Diagnostic::error(
                 "E5034",
                 format!(
@@ -8902,11 +8937,9 @@ impl<'a> Generator<'a> {
     /// The checker's symbol for a call lowered under `name`, kept only when
     /// it is a function declared as `name`. A call can be lowered under
     /// another name than the function the checker resolved: `json.encode`
-    /// lowers to `aic_json_serde_encode_intrinsic`, and a trait-bound
-    /// method call in a generic body resolves to the trait's method while
-    /// each instance calls the concrete type's impl method. There the
-    /// symbol does not name the callee, so it is dropped and the callers
-    /// fall back to the bare name.
+    /// lowers to `aic_json_serde_encode_intrinsic`. There the symbol does not
+    /// name the callee, so it is dropped and the callers fall back to the bare
+    /// name. For a call through a trait bound see `called_method`.
     pub(super) fn callee_symbol(
         &self,
         name: &str,
@@ -8922,9 +8955,8 @@ impl<'a> Generator<'a> {
     /// Signature of the non-generic function a call to `name` reaches. With
     /// a symbol from `callee_symbol` it is that function's own signature.
     /// Without one the bare-name lookup is the only option: the call was
-    /// synthesized by codegen (for-in desugaring, invariant helpers), was
-    /// lowered to a std intrinsic, or dispatches through a trait bound, and
-    /// no checker symbol names the callee.
+    /// synthesized by codegen (invariant helpers) or was lowered to a std
+    /// intrinsic, and no checker symbol names the callee.
     pub(super) fn callee_sig(&self, name: &str, symbol: Option<ir::SymbolId>) -> Option<FnSig> {
         match symbol {
             Some(symbol) => self.fn_sigs_by_symbol.get(&symbol).cloned(),

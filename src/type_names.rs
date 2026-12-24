@@ -130,11 +130,11 @@ fn is_known(name: &str) -> bool {
         || crate::ownership::COUNTED_TYPES.contains(&name)
 }
 
-/// Whether the compiler knows a trait by `name`. A program can declare it in
-/// more than one module, and all of them are that trait.
+/// Whether each trait with this name is the one that the compiler knows. A program
+/// can declare it in more than one module. The traits of `std.traits` are not
+/// among them: an `Eq` of the program is a trait of its own.
 fn is_known_trait(name: &str) -> bool {
     matches!(name, "Drop" | "Send" | "Sync")
-        || crate::core_traits::CoreTrait::from_name(name).is_some()
 }
 
 /// `text` with each name that [`separate`] made as a reader knows it: with the

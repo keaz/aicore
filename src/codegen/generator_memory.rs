@@ -575,7 +575,7 @@ impl<'a> Generator<'a> {
     /// right to unlock of a guard.
     pub(super) fn with_drop_flag(&mut self, mut ty: LType) -> LType {
         // The id of a handle already says whether a value owns it.
-        let has_drop = self.drop_impl_method_for_type(&ty).is_some() || is_guard_kind(&ty);
+        let has_drop = self.has_drop_impl(&ty) || is_guard_kind(&ty);
         if !has_drop || handle_leaf(&ty).is_some() {
             return ty;
         }
@@ -1311,7 +1311,7 @@ impl<'a> Generator<'a> {
         lines.extend(owned);
         lines.extend([
             resume,
-            format!("  call void @{}({llvm_ty}* {slot})", mangle(method)),
+            format!("  call void @{method}({llvm_ty}* {slot})"),
             unwind::disown(&state_ptr),
             unwind::disown(&slot),
             format!("  call void @aic_rt_release_resume(i64* {state_ptr})"),

@@ -1,0 +1,17 @@
+module screen.view;
+
+import shop.order;
+
+pub trait View[T] {
+    fn text(self: T) -> String;
+}
+
+impl View[Order] {
+    fn text(self: Order) -> String {
+        f"{self.name} for {self.cents} cents"
+    }
+}
+
+pub fn line[T: View](value: T) -> String {
+    value.text()
+}

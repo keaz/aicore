@@ -1,0 +1,22 @@
+module audit.log;
+
+import shop.order;
+
+pub trait Entry[T] {
+    fn text(self: T) -> String;
+}
+
+impl Entry[Order] {
+    fn text(self: Order) -> String {
+        f"order {self.name}"
+    }
+}
+
+pub fn line[T: Entry](value: T) -> String {
+    value.text()
+}
+
+// This module sees one trait with a method `text`, so the call needs no bound.
+pub fn note(order: Order) -> String {
+    f"new {order.text()}"
+}
