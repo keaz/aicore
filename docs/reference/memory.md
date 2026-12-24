@@ -836,6 +836,7 @@ These limits belong to the model. No later version is planned to remove them.
 | The program does not wait for its tasks. When `main` returns, a task that still runs ends in the middle of its work, and no `drop` runs for it. | Join every task whose work matters. |
 | Without memory or stack the program ends at once: no `drop` runs, no handle closes, and nothing in the program can catch it. | Set limits for sizes from outside and use `vec.try_reserve`, see [Running out of memory](#running-out-of-memory). Use a loop for data that can be nested without a limit, see [Running out of stack](#running-out-of-stack). |
 | `exit` ends the program without cleanup, and the leak check does not run. | Return from `main` instead. |
+| On Windows and WebAssembly (`wasm32`) a panic ends the program: no `drop` runs, no handle closes, and `panic.catch` does not catch it. A better way is not planned at the moment (2026-12-24). | Use functions that return an `Option` or a `Result`, such as `vec.get` and `checked_add`. Run a server on Linux or macOS. |
 | A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |
 | A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
 | A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |

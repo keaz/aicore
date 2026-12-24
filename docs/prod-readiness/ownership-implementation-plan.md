@@ -56,7 +56,7 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
 | Closed with 3.15: tasks, scopes, channels, locks, sockets, processes and routers were never closed automatically | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
 | Closed with 3.15: fixed limits for tasks, channels, locks, sockets, processes, routers and files, for example 128 tasks | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
-| A panic runs no `drop` and closes nothing, and one bad request ends a server (done, except on Windows and WebAssembly) | [#474] | 3.5 |
+| Closed with 3.5: a panic ran no `drop` and closed nothing, and one bad request ended a server. On Windows and WebAssembly this stays, see [below](#limits-that-stay-by-decision) | [#474] | 3.5 |
 | A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |
 | No recursive data types | Seen: `struct Node { kids: Vec[Node] }` is `E1294` | 3.3 |
 | Values that cross to another thread are copied in full | ADR 0001 | 4.9 |
@@ -75,6 +75,7 @@ These are the price of having no lifetimes and no garbage collector. They are do
 - **A change to a value with a second owner copies it once.** The share report and `#[no_share]` show where.
 - **C code is trusted.** `extern "C"` functions can break every rule. `--check-leaks` and `--asan` help to find such errors.
 - **One allocator.** There are no arenas and no allocators chosen by the program.
+- **A panic on Windows or WebAssembly ends the program.** It runs no `drop`, and `panic.catch` does not catch it. Decided on 2026-12-24: no work on Windows at the moment, and no unwinding for `wasm32`.
 
 ## Changes to existing issues
 
@@ -269,7 +270,7 @@ The issue stays as it is, with these decisions and additions:
 
 **Codes.** `E1340` and `E1341`. **Examples.** `examples/core/drop_on_panic.aic`, `catch_panic.aic`, `catch_many_panics.aic`, `catch_panic_invalid.aic`, `catch_panic_reference_invalid.aic`, `examples/io/http_server_panic.aic`.
 
-**Status.** In progress in four parts.
+**Status.** Done locally (not pushed), in three parts.
 
 1. *Unwinding, `drop` on panic, `main` and tasks:* done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`.
    - *Which calls become `invoke`:* a call that a panic can leave, in a function that owns something at that point. The code generator writes down where each function starts and stops to own a value, and `src/codegen/unwind.rs` follows this through the blocks.
@@ -286,7 +287,8 @@ The issue stays as it is, with these decisions and additions:
    - After a panic the client gets status 500 with an empty body and `connection: close`. `async_serve` does the same.
    - `serve_requests` follows the rules of HTTP for a connection: requests that come together, `connection: close` and `keep-alive`, HTTP/1.0, idle clients.
    - The soak test sends requests whose handler panics while it holds two locks.
-4. *Targets without unwinding* (Windows, `wasm32`): open. A panic ends the program there, as before.
+
+Windows and WebAssembly (`wasm32`) have no unwinding: a panic ends the program there, as before. This is no open work but a [limit that stays](#limits-that-stay-by-decision), by a decision of 2026-12-24.
 
 ### 3.10 MEM-T11: Show parameter modes and check `#[no_share]`
 
@@ -501,7 +503,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 - *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,600 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). One of 16 handlers panics (3.5). Open: nothing ran on Linux yet.
 - *Speed gate:* `make memory-speed`, part of `make ci`, compares the instructions and cycles of seven programs of 3.2, 3.8 and 3.9 with a baseline and fails for a loss of more than 20%. All programs are within the targets of their steps. See [Speed gate](../verification-quality/memory-gates.md#speed-gate). Open: it judges only on macOS and only on a processor with a baseline.
 - *Test with AI agents:* 21 tasks in [`benchmarks/agent-tasks/`](../../benchmarks/agent-tasks/README.md), each with a check that runs without a person, and `scripts/ci/agent-tasks.py`, which gives them to an agent and records the results. `make agent-tasks-check`, part of `make ci`, tests the tasks themselves. Open: no model has worked on them yet, and references (3.4) and a panic that ends one task only (3.5) have no task.
-- *Reference page:* `docs/reference/memory.md` describes the model of ADR 0002 and has the section [Limits that stay](../reference/memory.md#limits-that-stay). Open: the section on references comes with 3.4, and the sentence about panics changes with 3.5.
+- *Reference page:* `docs/reference/memory.md` describes the model of ADR 0002 and has the section [Limits that stay](../reference/memory.md#limits-that-stay). Open: the section on references comes with 3.4.
 
 **Codes.** None. **Size.** M.
 
