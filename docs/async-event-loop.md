@@ -148,6 +148,7 @@ Language-level bridge:
 - TLS async wait follows the same retry model; timeout maps to `TlsError::Timeout`.
 - `async_cancel_*` / `tls_async_cancel_*` are idempotent and report whether cancellation was applied via `Bool`.
 - `async_poll_*` / `tls_async_poll_*` perform zero-timeout probes and return `Option` without blocking.
+- Receives of `std.net` that wait at the same time on one stream get its data in the order in which they were submitted. This holds for the one worker of the default setting (`AIC_RT_LIMIT_NET_ASYNC_WORKERS`). With more workers, and for a TLS stream, start the next receive after the result of the one before.
 - `async_wait_many_*` / `tls_async_wait_many_*` scan operations in deterministic index order and return the winning index plus payload/value.
 - `async_wait_any_*` / `tls_async_wait_any_*` remain compatibility wrappers over `wait_many_*` for two-op selection.
 

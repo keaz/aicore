@@ -1062,6 +1062,45 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 }
 
 #[test]
+fn receives_of_one_stream_get_its_data_in_order() {
+    assert_net_output(
+        r#"
+fn receive(s: TcpStream) -> AsyncStringOp effects { net, concurrency } capabilities { net, concurrency } {
+    match async_tcp_recv_submit(s, 10, 5000) { Ok(op) => op, Err(_) => AsyncStringOp { handle: 0 } }
+}
+fn text(op: AsyncStringOp) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match async_wait_string(op, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(err) => net_error(err) }
+}
+fn send(s: TcpStream, data: String) -> () effects { net, time } capabilities { net, time } {
+    let _sent = tcp_send(s, bytes.from_string(data));
+    sleep_ms(80);
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let one = receive(server);
+    let two = receive(server);
+    let three = receive(server);
+    let four = receive(server);
+    sleep_ms(80);
+    send(client, "a");
+    send(client, "b");
+    send(client, "c");
+    send(client, "d");
+    println_str(text(one));
+    println_str(text(two));
+    println_str(text(three));
+    println_str(text(four));
+    let _end = async_shutdown();
+    0
+}
+"#,
+        "a; b; c; d",
+    );
+}
+
+#[test]
 fn there_is_no_fixed_number_of_sockets_processes_and_routers() {
     assert_net_output(
         r#"

@@ -2036,6 +2036,17 @@ static int64_t aic_rt_net_async_worker_target_locked(void) {
     return target;
 }
 
+/* The worker is done with an operation. The others keep their order: receives of one
+ * stream get its data in the order in which they started. */
+static void aic_rt_net_async_forget(int64_t* active_ops, int64_t* active_len, int64_t index) {
+    *active_len -= 1;
+    memmove(
+        active_ops + index,
+        active_ops + index + 1,
+        (size_t)(*active_len - index) * sizeof(*active_ops)
+    );
+}
+
 static void* aic_rt_net_async_worker_main(void* raw) {
     (void)raw;
     aic_rt_net_async_limits_ensure();
@@ -2091,8 +2102,7 @@ static void* aic_rt_net_async_worker_main(void* raw) {
         int64_t now_ms = aic_rt_net_async_now_ms();
         for (int64_t i = 0; i < active_len;) {
             if (aic_rt_net_async_handle_timeout(active_ops[i], now_ms)) {
-                active_ops[i] = active_ops[active_len - 1];
-                active_len -= 1;
+                aic_rt_net_async_forget(active_ops, &active_len, i);
             } else {
                 i += 1;
             }
@@ -2120,8 +2130,7 @@ static void* aic_rt_net_async_worker_main(void* raw) {
                         continue;
                     }
                     if (aic_rt_net_async_try_progress(active_ops[i], watchers[w].ready)) {
-                        active_ops[i] = active_ops[active_len - 1];
-                        active_len -= 1;
+                        aic_rt_net_async_forget(active_ops, &active_len, i);
                     } else {
                         i += 1;
                     }
@@ -2132,8 +2141,7 @@ static void* aic_rt_net_async_worker_main(void* raw) {
         now_ms = aic_rt_net_async_now_ms();
         for (int64_t i = 0; i < active_len;) {
             if (aic_rt_net_async_handle_timeout(active_ops[i], now_ms)) {
-                active_ops[i] = active_ops[active_len - 1];
-                active_len -= 1;
+                aic_rt_net_async_forget(active_ops, &active_len, i);
             } else {
                 i += 1;
             }
