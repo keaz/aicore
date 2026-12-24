@@ -126,6 +126,12 @@ fn trade[T](a: RefMut[T], b: RefMut[T]) -> () { let old = *a; *a = *b; *b = old;
 
 fn put[T](a: RefMut[T], b: T) -> () { *a = b; }
 
+fn same(now: String, was: String) -> () { let _ = ["ok"][if now == was { 0 } else { 1 }]; }
+
+fn all(v: Vec[String]) -> Vec[String] { v }
+
+fn fill(s: RefMut[String], v: Vec[String]) -> () { let was = sv(v); *s = both(*s, "+"); same(sv(v), was); }
+
 fn see(u: Ref[User]) -> String { both(u.name, sv(u.tags)) }
 
 fn change(all: User) -> String { let mut u = all; u.name = keep("gone"); u.tags = vec.push(u.tags, "gone"); see(&u) }
@@ -1077,7 +1083,10 @@ class Lender(Generator):
 
     def statement(self, env: Env, depth: int) -> list[Node]:
         if self.chance(0.3):
-            forms = [self.lend, self.lend, self.call_with_reference, self.give_and_lend]
+            forms = [
+                self.lend, self.lend, self.lend_element, self.call_with_reference,
+                self.change_element, self.give_and_lend,
+            ]
             return self.random.choice(forms)(env, depth)
         return super().statement(env, depth)
 
@@ -1123,7 +1132,88 @@ class Lender(Generator):
             f"late({name}, |x: Int| -> String {{ {name}.name }})",
         ])
         value = Node("code", f"let {name} = ", self.expr("U", env, 1), ";")
-        return [value, self.note(Node("S", call))]
+        if self.chance(0.6):
+            return [value, self.note(Node("S", call))]
+        look = self.note(Node("S", f"over({name}, &{name}.tags[0])"))
+        return [value, Node("stmt", f"if {name}.tags.len > 0 {{", Node("block", look), "} else { () };")]
+
+    def lend_element(self, env: Env, depth: int) -> list[Node]:
+        """A block with a reference to the first element of a vector, or to a part
+        of it. It runs only when the vector has an element."""
+        mutable = self.chance(0.7)
+        names = self.variables(env, "UVW", mutable)
+        if not names:
+            return []
+        name = self.random.choice(names)
+        vector, kind = (f"{name}.tags", "V") if env[name].type == "U" else (name, env[name].type)
+        part, part_kind = "", "S"
+        if kind == "W":
+            parts = [("", "U"), ("", "U"), (".name", "S"), (".tags", "V"), (".best", "O")]
+            part, part_kind = self.random.choice(parts)
+        reference = self.name("r")
+        inner = dict(env)
+        if mutable:
+            del inner[name]
+        else:
+            inner[name] = Var(env[name].type)
+        inner[f"(*{reference})"] = Var(part_kind, mutable)
+        if mutable:
+            self.changeable.add(f"(*{reference})")
+        form = "&mut " if mutable else "&"
+        start = Node("code", f"let {reference} = {form}{vector}[0]{part};")
+        block, _ = self.branches(
+            lambda: self.body(inner, depth + 1, [start]), lambda: Node("block")
+        )
+        return [Node("stmt", f"if {vector}.len > 0 {{", block, "} else { () };")]
+
+    def change_element(self, env: Env, _depth: int) -> list[Node]:
+        """A call that changes the first element of a vector in its place. In
+        half of the cases another variable keeps the vector, and the program
+        stops when it has another value after the call. The builds of one program
+        cannot show such a mistake when all of them make it."""
+        start = []
+        names = self.variables(env, "UVW", mutable=True)
+        if not names or self.chance(0.3):
+            names = [self.name("team")]
+            users = self.user(env, 1), ", ", self.user(env, 1)
+            start.append(Node("code", f"let mut {names[0]} = [", *users, "];"))
+            env[names[0]] = Var("W", True, self.loops)
+        kind = self.random.choice(sorted({env[name].type for name in names}))
+        name = self.random.choice([name for name in names if env[name].type == kind])
+        vector, kind = (f"{name}.tags", "V") if kind == "U" else (name, kind)
+        rest = {other: var for other, var in env.items() if other != name}
+        lent = f"&mut {vector}[0]"
+        options: list[tuple[float, Make]] = []
+        if kind == "V":
+            options += [
+                (1, lambda: Node("code", f"put({lent}, ", self.string(rest, 1), ");")),
+                # The call reads the vector before it changes the element.
+                (0.5, lambda: Node("code", f"put({lent}, keep({vector}[0]));")),
+                # Another argument makes a second owner of the vector.
+                (0.5, lambda: Node("code", f"fill({lent}, all({vector}));")),
+            ]
+        else:
+            # The arguments of a method can read the vector, also the element.
+            options += [
+                (1, lambda: Node("code", f"{vector}[0].rename(", self.string(env, 1), ");")),
+                (1, lambda: Node("code", f"{vector}[0].tag(", self.string(env, 1), ");")),
+                (1, lambda: Node("code", f"dress({lent}, ", self.vector(rest, 1), ", ",
+                                 self.string(rest, 1), ");")),
+                (1, lambda: Node("code", f"grow({lent}.tags, ", self.string(rest, 1), ");")),
+            ]
+            if others := self.variables(rest, "U", mutable=True):
+                other = self.random.choice(others)
+                options.append((1, lambda: Node("code", f"trade({lent}, &mut {other});")))
+        change = [self.choose(options)]
+        if self.chance(0.5):
+            kept, was = self.name("own"), self.name("was")
+            shown = f"{SHOW[kind]}({kept})"
+            change = [
+                Node("code", f"let {kept} = {vector};\nlet {was} = {shown};"), *change,
+                Node("code", f"same({shown}, {was});"),
+            ]
+        look = Node("stmt", f"if {vector}.len > 0 {{", Node("block", *change), "} else { () };")
+        return [*start, look]
 
     def call_with_reference(self, env: Env, _depth: int) -> list[Node]:
         """A call that changes a variable of this function."""
