@@ -37,6 +37,13 @@ See `docs/std-api/testing.md`. Files that do not import `std.testing` still
 get the runner's built-in `assert` / `assert_eq` / `assert_ne` (no values in
 the report, and `aic check` reports `E1218` for them).
 
+`aic test` runs each function of a file that has `#[test]`. The function is not
+`async` and not in an `impl` block, and `#[should_panic]` needs `#[test]` next
+to it. Line breaks, comments and other attributes between them do not matter.
+Anywhere else these attributes, like an unknown one (`#[tset]`), are `E1376`:
+`aic check` refuses the file, and `aic test` has a failed case
+`<file>::<attributes>`.
+
 ## Property tests
 
 ```aic

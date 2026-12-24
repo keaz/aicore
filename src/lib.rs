@@ -63,6 +63,7 @@ pub mod symbol_query;
 pub mod synthesize;
 pub mod telemetry;
 pub mod template_lowering;
+mod test_functions;
 pub mod test_harness;
 pub mod test_program;
 pub mod testgen;

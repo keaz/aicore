@@ -9,6 +9,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::driver::{has_errors, run_frontend_with_options};
 use crate::project_root::find_manifest_root;
+use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{frontend_options, CallRecorder, TestProgram};
 use crate::work_dir::WorkDir;
@@ -575,154 +576,49 @@ fn generate_ascii_string(rng: &mut Lcg64) -> String {
 }
 
 fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
+    let tests = TestFile::new(source);
     let mut out = Vec::new();
-    let lines = source.lines().collect::<Vec<_>>();
-    let mut pending_property: Option<Result<usize, String>> = None;
-
-    let mut index = 0usize;
-    while index < lines.len() {
-        let trimmed = lines[index].trim();
-
-        if trimmed.starts_with("#[property") {
-            pending_property = Some(parse_property_iterations(trimmed));
-            index += 1;
-            continue;
-        }
-
-        let Some(iteration_result) = pending_property.take() else {
-            index += 1;
+    for test in tests.functions() {
+        let TestKind::Property { iterations } = test.kind else {
             continue;
         };
-
-        if trimmed.is_empty() || trimmed.starts_with("//") {
-            pending_property = Some(iteration_result);
-            index += 1;
-            continue;
-        }
-
-        let mut signature = trimmed.to_string();
-        while !signature.contains('{') && index + 1 < lines.len() {
-            index += 1;
-            let next = lines[index].trim();
-            signature.push(' ');
-            signature.push_str(next);
-            if next.contains('{') {
-                break;
-            }
-        }
-
-        match parse_property_signature(&signature) {
-            Ok((name, params)) => {
-                let mut typed_params = Vec::new();
-                let mut parse_error = None;
-                for (param_name, raw_ty) in params {
-                    match parse_property_type(&raw_ty) {
-                        Ok(ty) => typed_params.push(PropertyParam {
-                            name: param_name,
-                            ty,
-                        }),
-                        Err(err) => {
-                            parse_error = Some(format!(
-                                "unsupported property parameter type `{raw_ty}` in `{name}`: {err}"
-                            ));
-                            break;
-                        }
-                    }
-                }
-
-                let iterations = iteration_result.unwrap_or(DEFAULT_ITERATIONS);
-                out.push(PropertyCase {
-                    file: file.to_path_buf(),
-                    name,
-                    iterations,
-                    params: typed_params,
-                    discovery_error: parse_error,
-                });
-            }
-            Err(err) => {
-                out.push(PropertyCase {
-                    file: file.to_path_buf(),
-                    name: "<invalid-property>".to_string(),
-                    iterations: iteration_result.unwrap_or(DEFAULT_ITERATIONS),
-                    params: Vec::new(),
-                    discovery_error: Some(err),
-                });
-            }
-        }
-
-        index += 1;
+        let typed_params = parse_property_parameters(&test.signature).and_then(|params| {
+            params
+                .into_iter()
+                .map(|(name, raw_ty)| match parse_property_type(&raw_ty) {
+                    Ok(ty) => Ok(PropertyParam { name, ty }),
+                    Err(err) => Err(format!(
+                        "unsupported property parameter type `{raw_ty}` in `{}`: {err}",
+                        test.name
+                    )),
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let (params, discovery_error) = match typed_params {
+            Ok(params) => (params, None),
+            Err(err) => (Vec::new(), Some(err)),
+        };
+        out.push(PropertyCase {
+            file: file.to_path_buf(),
+            name: test.name.clone(),
+            iterations: iterations.unwrap_or(DEFAULT_ITERATIONS),
+            params,
+            discovery_error,
+        });
     }
-
     out
 }
 
-fn parse_property_iterations(raw_attr: &str) -> Result<usize, String> {
-    let trimmed = raw_attr.trim();
-    if trimmed == "#[property]" {
-        return Ok(DEFAULT_ITERATIONS);
-    }
-
-    let prefix = "#[property(";
-    let suffix = ")]";
-    if !trimmed.starts_with(prefix) || !trimmed.ends_with(suffix) {
-        return Err("expected #[property] or #[property(iterations = N)]".to_string());
-    }
-
-    let inner = &trimmed[prefix.len()..trimmed.len() - suffix.len()];
-    for segment in inner.split(',') {
-        let part = segment.trim();
-        let Some(value) = part.strip_prefix("iterations") else {
-            continue;
-        };
-        let Some(raw_number) = value.trim().strip_prefix('=') else {
-            return Err("expected iterations = N".to_string());
-        };
-        let parsed = raw_number
-            .trim()
-            .parse::<usize>()
-            .map_err(|_| "iterations must be a positive integer".to_string())?;
-        if parsed == 0 {
-            return Err("iterations must be greater than zero".to_string());
-        }
-        return Ok(parsed);
-    }
-
-    Err("missing iterations = N in #[property(...)]".to_string())
-}
-
-fn parse_property_signature(signature: &str) -> Result<(String, Vec<(String, String)>), String> {
-    let mut line = signature.trim();
-    if let Some(rest) = line.strip_prefix("pub ") {
-        line = rest.trim_start();
-    }
-    let Some(rest) = line.strip_prefix("fn ") else {
-        return Err("property attribute must attach to a function declaration".to_string());
-    };
-
-    let mut name = String::new();
-    let mut chars = rest.chars().peekable();
-    while let Some(ch) = chars.peek().copied() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            name.push(ch);
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if name.is_empty() {
-        return Err("unable to parse property function name".to_string());
-    }
-
-    let remainder = &rest[name.len()..];
-    let open_index = remainder
+/// The names and types of the parameters in the signature of a function.
+fn parse_property_parameters(signature: &str) -> Result<Vec<(String, String)>, String> {
+    let open_index = signature
         .find('(')
         .ok_or_else(|| "property function signature missing '('".to_string())?;
     let params_start = open_index + 1;
 
     let mut depth = 1i32;
     let mut params_end = None;
-    for (offset, ch) in remainder[params_start..].char_indices() {
+    for (offset, ch) in signature[params_start..].char_indices() {
         match ch {
             '(' => depth += 1,
             ')' => {
@@ -738,7 +634,7 @@ fn parse_property_signature(signature: &str) -> Result<(String, Vec<(String, Str
 
     let params_end =
         params_end.ok_or_else(|| "property function signature missing ')'".to_string())?;
-    let params_raw = &remainder[params_start..params_end];
+    let params_raw = &signature[params_start..params_end];
 
     let mut params = Vec::new();
     for part in split_top_level(params_raw, ',') {
@@ -770,7 +666,7 @@ fn parse_property_signature(signature: &str) -> Result<(String, Vec<(String, Str
         params.push((param_name, raw_ty));
     }
 
-    Ok((name, params))
+    Ok(params)
 }
 
 fn parse_property_type(raw: &str) -> anyhow::Result<PropertyType> {
@@ -855,43 +751,13 @@ fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
 }
 
 fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyhow::Result<String> {
-    if source.contains("fn main(") {
+    let tests = TestFile::new(source);
+    if tests.defines_main() {
         anyhow::bail!(
             "property tests must not define `main`; test runner injects its own entrypoint"
         );
     }
-
-    let stripped = strip_test_attributes(source);
-    let mut with_effects = stripped;
-    let mut property_names = discover_property_tests(source, Path::new("memory"))
-        .into_iter()
-        .filter_map(|entry| {
-            if entry.discovery_error.is_none() && entry.name != "<invalid-property>" {
-                Some(entry.name)
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    if !property_names.iter().any(|name| name == &case.name) {
-        property_names.push(case.name.clone());
-    }
-    property_names.sort();
-    property_names.dedup();
-    for name in property_names {
-        with_effects = add_io_effect_to_property_fn(&with_effects, &name)?;
-    }
-    let with_io_import = ensure_import(&with_effects, "import std.io;");
-    let with_env_import = ensure_import(&with_io_import, "import std.env;");
-    let with_json_import = ensure_import(&with_env_import, "import std.json;");
-    // A file that imports `std.testing` uses its assertions (see
-    // `attr_test_runner::imports_std_testing`).
-    let uses_std_testing = crate::attr_test_runner::imports_std_testing(&with_json_import);
-    let (rewritten, helpers) = if uses_std_testing {
-        (with_json_import, "")
-    } else {
-        (rewrite_assert_calls(&with_json_import), ASSERT_HELPERS)
-    };
+    let runnable = tests.runnable(&["std.io", "std.env", "std.json"]);
     let stem = sanitize_identifier(&case.name);
     let struct_name = format!("PropertyArgs{stem}");
     let run_name = format!("property_run_{}", stem.to_ascii_lowercase());
@@ -912,9 +778,8 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
         .join(", ");
 
     Ok(format!(
-        "{}\n{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
-        rewritten,
-        helpers,
+        "{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
+        runnable,
         struct_name,
         struct_fields,
         exec_name,
@@ -962,140 +827,6 @@ fn render_property_type(ty: &PropertyType) -> String {
     }
 }
 
-fn strip_test_attributes(source: &str) -> String {
-    let mut out = String::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("#[test]")
-            || trimmed.starts_with("#[should_panic]")
-            || trimmed.starts_with("#[property")
-        {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-fn add_io_effect_to_property_fn(source: &str, function_name: &str) -> anyhow::Result<String> {
-    let mut out = String::new();
-    let mut in_signature = false;
-    let mut signature_has_effects = false;
-    let mut signature_has_capabilities = false;
-    let mut found = false;
-
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-
-        if !in_signature && !found {
-            if let Some(name) = parse_fn_name(trimmed) {
-                if name == function_name {
-                    in_signature = true;
-                    signature_has_effects = trimmed.contains("effects {");
-                    signature_has_capabilities = trimmed.contains("capabilities {");
-                }
-            }
-        }
-
-        if in_signature {
-            if trimmed.contains("effects {") {
-                signature_has_effects = true;
-            }
-            if trimmed.contains("capabilities {") {
-                signature_has_capabilities = true;
-            }
-            // Assertions panic, so every property function has `panic`.
-            let patched_line = crate::effects::add_effect_to_signature(line, "panic");
-            let line = patched_line.as_str();
-
-            if let Some(brace_index) = line.rfind('{') {
-                if signature_has_effects && signature_has_capabilities {
-                    out.push_str(line);
-                } else {
-                    let (prefix, suffix) = line.split_at(brace_index);
-                    let mut patched = prefix.trim_end().to_string();
-                    if !signature_has_effects {
-                        patched.push_str(" effects { io, panic }");
-                    }
-                    if !signature_has_capabilities {
-                        patched.push_str(" capabilities { io }");
-                    }
-                    out.push_str(&patched);
-                    out.push(' ');
-                    out.push_str(suffix);
-                }
-                out.push('\n');
-                in_signature = false;
-                found = true;
-                continue;
-            }
-        }
-
-        out.push_str(line);
-        out.push('\n');
-    }
-
-    if !found {
-        anyhow::bail!(
-            "property function '{}' must keep '{{' in its signature declaration",
-            function_name
-        );
-    }
-
-    Ok(out)
-}
-
-fn parse_fn_name(trimmed_line: &str) -> Option<String> {
-    let line = if let Some(rest) = trimmed_line.strip_prefix("pub ") {
-        rest
-    } else {
-        trimmed_line
-    };
-
-    let rest = line.strip_prefix("fn ")?;
-    let name = rest
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>();
-
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
-}
-
-fn ensure_import(source: &str, import_line: &str) -> String {
-    if source.lines().any(|line| line.trim() == import_line) {
-        return source.to_string();
-    }
-
-    let mut out = String::new();
-    let mut inserted = false;
-    for line in source.lines() {
-        out.push_str(line);
-        out.push('\n');
-        if !inserted && line.trim_start().starts_with("module ") {
-            out.push_str(import_line);
-            out.push('\n');
-            inserted = true;
-        }
-    }
-
-    if !inserted {
-        format!("{}\n{}", import_line, out)
-    } else {
-        out
-    }
-}
-
-fn rewrite_assert_calls(source: &str) -> String {
-    source
-        .replace("assert_eq(", "test_assert_eq_internal(")
-        .replace("assert_ne(", "test_assert_ne_internal(")
-        .replace("assert(", "test_assert_internal(")
-}
-
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     seed.hash(&mut hasher);
@@ -1112,32 +843,6 @@ fn is_fixture_harness_path(path: &Path) -> bool {
             || name == OsStr::new("golden")
     })
 }
-
-const ASSERT_HELPERS: &str = r#"
-fn test_assert_internal(cond: Bool) -> () effects { panic } {
-    if cond {
-        ()
-    } else {
-        panic("assert failed")
-    }
-}
-
-fn test_assert_eq_internal[T](left: T, right: T) -> () effects { panic } {
-    if left == right {
-        ()
-    } else {
-        panic("assert_eq failed: left != right")
-    }
-}
-
-fn test_assert_ne_internal[T](left: T, right: T) -> () effects { panic } {
-    if left != right {
-        ()
-    } else {
-        panic("assert_ne failed: left == right")
-    }
-}
-"#;
 
 #[derive(Debug, Clone)]
 struct Lcg64 {
@@ -1175,29 +880,15 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::{
-        discover_property_tests, parse_property_iterations, parse_property_signature,
-        run_property_tests,
-    };
-
-    #[test]
-    fn parses_property_iterations_attribute() {
-        assert_eq!(parse_property_iterations("#[property]"), Ok(100));
-        assert_eq!(
-            parse_property_iterations("#[property(iterations = 42)]"),
-            Ok(42)
-        );
-        assert!(parse_property_iterations("#[property(iterations = 0)]").is_err());
-    }
+    use super::{discover_property_tests, parse_property_parameters, run_property_tests};
 
     #[test]
     fn parses_property_signature_with_supported_types() {
         let signature = "fn prop(v: Vec[Int], maybe: Option[String], flag: Bool) -> () {";
-        let parsed = parse_property_signature(signature).expect("parse signature");
-        assert_eq!(parsed.0, "prop");
-        assert_eq!(parsed.1.len(), 3);
-        assert_eq!(parsed.1[0].0, "v");
-        assert_eq!(parsed.1[0].1, "Vec[Int]");
+        let parsed = parse_property_parameters(signature).expect("parse signature");
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].0, "v");
+        assert_eq!(parsed[0].1, "Vec[Int]");
     }
 
     #[test]
@@ -1208,8 +899,9 @@ fn prop_default(x: Int) -> () {
     assert_eq(x, x);
 }
 
-#[property(iterations = 12)]
-fn prop_custom(flag: Bool) -> () {
+#[property(iterations = 12)] pub(crate) fn prop_custom(
+    flag: Bool // a comment
+) -> () {
     assert(flag || !flag);
 }
 "#;

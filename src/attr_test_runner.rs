@@ -4,13 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::diagnostics::Diagnostic;
+use crate::driver::{
+    diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput,
+};
 use crate::project_root::find_manifest_root;
+use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{frontend_options, CallRecorder, TestProgram};
 use crate::work_dir::WorkDir;
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
+/// The case of a file with attributes that do nothing.
+const ATTRIBUTES_CASE: &str = "<attributes>";
 
 fn env_truthy(name: &str, default: bool) -> bool {
     let Some(raw) = std::env::var_os(name) else {
@@ -32,6 +38,8 @@ struct AttributeTestCase {
     file: PathBuf,
     name: String,
     should_panic: bool,
+    /// The errors to report in place of a run.
+    attribute_errors: Vec<Diagnostic>,
 }
 
 pub fn run_attribute_tests(
@@ -71,6 +79,10 @@ pub fn run_attribute_tests_with_recorder(
                         .to_string_lossy()
                         .to_ascii_lowercase()
                         .contains(&needle)
+                    // The test that the filter names can be one that never runs.
+                    || !case.attribute_errors.is_empty()
+                        && fs::read_to_string(&case.file)
+                            .is_ok_and(|text| text.to_ascii_lowercase().contains(&needle))
             });
         }
     }
@@ -172,65 +184,20 @@ pub fn run_attribute_tests_with_recorder(
 }
 
 fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase> {
-    let mut out = Vec::new();
-    let mut pending_test = false;
-    let mut pending_should_panic = false;
-
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("#[test]") {
-            pending_test = true;
-            continue;
-        }
-
-        if trimmed.starts_with("#[should_panic]") {
-            if pending_test {
-                pending_should_panic = true;
-            }
-            continue;
-        }
-
-        if pending_test {
-            if let Some(name) = parse_fn_name(trimmed) {
-                out.push(AttributeTestCase {
-                    file: file.to_path_buf(),
-                    name,
-                    should_panic: pending_should_panic,
-                });
-                pending_test = false;
-                pending_should_panic = false;
-                continue;
-            }
-
-            // Attribute block must attach to a function declaration.
-            if !trimmed.is_empty() && !trimmed.starts_with("//") {
-                pending_test = false;
-                pending_should_panic = false;
-            }
-        }
-    }
-
-    out
-}
-
-fn parse_fn_name(trimmed_line: &str) -> Option<String> {
-    let line = if let Some(rest) = trimmed_line.strip_prefix("pub ") {
-        rest
-    } else {
-        trimmed_line
+    let case = |name: &str, should_panic, attribute_errors| AttributeTestCase {
+        file: file.to_path_buf(),
+        name: name.to_string(),
+        should_panic,
+        attribute_errors,
     };
-
-    let rest = line.strip_prefix("fn ")?;
-    let name = rest
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>();
-
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    let errors = attribute_errors(source, &file.to_string_lossy());
+    let errors = (!errors.is_empty()).then(|| case(ATTRIBUTES_CASE, false, errors));
+    let tests = TestFile::new(source);
+    let tests = tests.functions().iter().filter_map(|test| match test.kind {
+        TestKind::Test { should_panic } => Some(case(&test.name, should_panic, Vec::new())),
+        TestKind::Property { .. } => None,
+    });
+    errors.into_iter().chain(tests).collect()
 }
 
 fn run_attribute_case(
@@ -238,6 +205,9 @@ fn run_attribute_case(
     seed: u64,
     recorder: Option<&CallRecorder>,
 ) -> anyhow::Result<String> {
+    if !case.attribute_errors.is_empty() {
+        anyhow::bail!("{}", diagnostics_pretty(&case.attribute_errors));
+    }
     let source = fs::read_to_string(&case.file)?;
     let transformed = transform_source_for_test(&source, &case.name)?;
 
@@ -317,43 +287,23 @@ fn package_cache_root(file: &Path) -> Option<PathBuf> {
 }
 
 fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<String> {
-    let test_names = discover_attribute_tests(source, Path::new("memory"))
-        .into_iter()
-        .map(|case| case.name)
-        .collect::<Vec<_>>();
-    if !test_names.iter().any(|name| name == test_name) {
-        anyhow::bail!("did not find test function '{}' in source", test_name);
-    }
-
-    let stripped = strip_test_attributes(source);
-    if stripped.contains("fn main(") {
+    let tests = TestFile::new(source);
+    if tests.defines_main() {
         anyhow::bail!(
             "attribute tests must not define `main`; test runner injects its own entrypoint"
         );
     }
 
-    let patched = add_io_effect_to_test_fns(&stripped, &test_names)?;
-
     Ok(format!(
         "{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
-        with_assertions(&patched),
+        tests.runnable(&["std.io"]),
         test_name
     ))
 }
 
-/// Adds the assertions that the test runner gives a test file.
-fn with_assertions(source: &str) -> String {
-    let with_import = ensure_std_io_import(source);
-    if imports_std_testing(&with_import) {
-        with_import + "\n"
-    } else {
-        rewrite_assert_calls(&with_import) + "\n" + ASSERT_HELPERS
-    }
-}
-
 /// Whether `aic test` runs functions of a file with this text.
 pub(crate) fn has_test_functions(source: &str) -> bool {
-    source.contains("#[test]") || source.contains("#[property")
+    !TestFile::new(source).functions().is_empty()
 }
 
 /// Checks a test file with the assertions of the test runner in place, so that
@@ -365,111 +315,8 @@ pub(crate) fn check_test_file(
 ) -> anyhow::Result<FrontendOutput> {
     let work = create_harness_temp_dir(file, "aicore-test-check")?;
     let test_file = work.path().join("test_case.aic");
-    fs::write(&test_file, with_assertions(source))?;
+    fs::write(&test_file, TestFile::new(source).checkable())?;
     run_frontend_with_options(&test_file, options)
-}
-
-/// Whether a test file imports `std.testing`. Its `assert`, `assert_eq` and
-/// `assert_ne` then come from that module, which prints structured reports,
-/// so the runner neither renames the calls nor injects its own helpers.
-pub(crate) fn imports_std_testing(source: &str) -> bool {
-    source.lines().any(|line| {
-        let line = line.trim();
-        line == "import std.testing;" || line.starts_with("import std.testing ")
-    })
-}
-
-fn strip_test_attributes(source: &str) -> String {
-    let mut out = String::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("#[test]") || trimmed.starts_with("#[should_panic]") {
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
-fn add_io_effect_to_test_fns(source: &str, test_names: &[String]) -> anyhow::Result<String> {
-    let mut out = String::new();
-    let mut patched_count = 0usize;
-
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        let indent_len = line.len() - trimmed.len();
-        let indent = &line[..indent_len];
-        if let Some(name) = parse_fn_name(trimmed) {
-            if test_names.iter().any(|test_name| test_name == &name) {
-                let brace_idx = trimmed.rfind('{').ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "test function '{}' must keep '{{' on the same line as the signature",
-                        name
-                    )
-                })?;
-
-                let mut prefix = trimmed[..brace_idx].trim_end().to_string();
-                if !prefix.contains("->") {
-                    prefix.push_str(" -> ()");
-                }
-                // Assertions panic, so every test function has `panic`.
-                if prefix.contains("effects {") {
-                    prefix = crate::effects::add_effect_to_signature(&prefix, "panic");
-                } else {
-                    prefix.push_str(" effects { io, panic }");
-                }
-                if !prefix.contains("capabilities {") {
-                    prefix.push_str(" capabilities { io }");
-                }
-                let suffix = &trimmed[brace_idx..];
-
-                out.push_str(indent);
-                out.push_str(&prefix);
-                out.push_str(suffix);
-                out.push('\n');
-                patched_count += 1;
-                continue;
-            }
-        }
-
-        out.push_str(line);
-        out.push('\n');
-    }
-    if patched_count == 0 {
-        anyhow::bail!("did not find any discovered test functions in transformed source");
-    }
-
-    Ok(out)
-}
-fn ensure_std_io_import(source: &str) -> String {
-    if source.lines().any(|line| line.trim() == "import std.io;") {
-        return source.to_string();
-    }
-
-    let mut out = String::new();
-    let mut inserted = false;
-    for line in source.lines() {
-        out.push_str(line);
-        out.push('\n');
-        if !inserted && line.trim_start().starts_with("module ") {
-            out.push_str("import std.io;\n");
-            inserted = true;
-        }
-    }
-
-    if !inserted {
-        format!("import std.io;\n{}", out)
-    } else {
-        out
-    }
-}
-
-fn rewrite_assert_calls(source: &str) -> String {
-    source
-        .replace("assert_eq(", "test_assert_eq_internal(")
-        .replace("assert_ne(", "test_assert_ne_internal(")
-        .replace("assert(", "test_assert_internal(")
 }
 
 fn is_fixture_harness_path(path: &Path) -> bool {
@@ -480,32 +327,6 @@ fn is_fixture_harness_path(path: &Path) -> bool {
             || name == OsStr::new("golden")
     })
 }
-
-const ASSERT_HELPERS: &str = r#"
-fn test_assert_internal(cond: Bool) -> () effects { panic } {
-    if cond {
-        ()
-    } else {
-        panic("assert failed")
-    }
-}
-
-fn test_assert_eq_internal[T](left: T, right: T) -> () effects { panic } {
-    if left == right {
-        ()
-    } else {
-        panic("assert_eq failed: left != right")
-    }
-}
-
-fn test_assert_ne_internal[T](left: T, right: T) -> () effects { panic } {
-    if left != right {
-        ()
-    } else {
-        panic("assert_ne failed: left == right")
-    }
-}
-"#;
 
 #[cfg(test)]
 mod tests {
@@ -586,6 +407,94 @@ fn test_division_by_zero() -> () {
         let filtered = run_attribute_tests(dir.path(), Some("addition"), 0).expect("run filtered");
         assert_eq!(filtered.total, 1, "report={filtered:#?}");
         assert_eq!(filtered.failed, 0, "report={filtered:#?}");
+    }
+
+    #[test]
+    fn a_test_runs_wherever_its_line_breaks_are() {
+        // The runner read the file line by line. It did not run the tests that
+        // fail here, without a message, and could not run the others.
+        let source = r#"
+import std.string;
+struct P { x: Int }
+#[test] fn one_line() -> () { assert_eq(1, 2); }
+#[test]
+pub(crate) fn in_the_crate() -> () { assert_eq(1, 2); }
+#[test]
+#[no_share]
+fn other_attribute() -> () { assert_eq(1, 2); }
+# [ test ]
+fn with_spaces() -> () { assert_eq(1, 2); }
+#[test]
+/* a note */
+fn after_a_comment() -> () { assert_eq(1, 2); }
+#[should_panic] #[test] fn panic_first() -> () { assert_eq(1, 2); }
+#[test]
+fn many_lines(
+) -> () {
+    assert_eq(1, 1);
+}
+#[test]
+fn blocks() -> () { if true { assert(true); }; let p = P { x: 1 }; assert_eq(p.x, 1); }
+#[test]
+fn text() -> () { assert_eq("assert(".len(), 7); }
+/*
+#[test]
+fn ghost() -> () { assert(false); }
+*/
+fn more() -> String { """
+    #[test]
+    fn ghost() -> () { assert(false); }
+    """ }
+fn helper() -> () { }
+"#;
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join("a.aic"), source).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        let name = |file: &str| file.rsplit("::").next().unwrap_or_default().to_string();
+        let names = |passed: bool| {
+            let cases = report
+                .cases
+                .iter()
+                .filter(move |case| case.passed == passed);
+            cases.map(|case| name(&case.file)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(false),
+            [
+                "after_a_comment",
+                "in_the_crate",
+                "one_line",
+                "other_attribute",
+                "with_spaces"
+            ],
+            "{report:#?}"
+        );
+        assert_eq!(
+            names(true),
+            ["blocks", "many_lines", "panic_first", "text"],
+            "{report:#?}"
+        );
+    }
+
+    #[test]
+    fn a_file_with_an_unknown_attribute_has_a_failed_case() {
+        let dir = tempdir().expect("tempdir");
+        let source = "#[tset]\nfn adds() -> () { assert_eq(1, 1); }\n";
+        fs::write(dir.path().join("a.aic"), source).expect("write source");
+        let source = "#[test]\nfn starts_the_file() { assert_eq(1, 1); }\n";
+        fs::write(dir.path().join("b.aic"), source).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        assert_eq!((report.total, report.failed), (2, 1), "{report:#?}");
+        assert!(report.cases[0].file.ends_with("a.aic::<attributes>"));
+        assert!(
+            report.cases[0].details.contains("did you mean `#[test]`?"),
+            "{report:#?}"
+        );
+        // The filter names a test of the file, so it does not hide the reason.
+        let filtered = run_attribute_tests(dir.path(), Some("adds"), 0).expect("run");
+        assert_eq!(filtered.failed, 1, "{filtered:#?}");
+        let other = run_attribute_tests(dir.path(), Some("other"), 0).expect("run");
+        assert_eq!(other.total, 0, "{other:#?}");
     }
 
     #[test]
