@@ -474,6 +474,52 @@ fn vectors_of_unit_values_build() {
     }
 }
 
+/// A trait whose method gives the width of the float it is called on.
+const FLOAT_WIDTH_ITEMS: &str = "import std.vec;\ntrait Width { fn width(self) -> Int; }\nimpl Width[Float32] { fn width(self: Float32) -> Int { 32 } }\nimpl Width[Float64] { fn width(self: Float64) -> Int { 64 } }\nstruct Point { x: Float32 }\nfn single(x: Float32) -> Int { 32 }\nfn double(x: Float64) -> Int { 64 }\nfn last[T](a: T, b: T) -> T { b }\n";
+
+#[test]
+fn float_literals_take_the_type_of_their_suffix_and_sign() {
+    // `aic check` took `1.5f32` for a `Float64`, and `-0.5` did not take the
+    // expected type: these gave `E1204`, `E1214` and others, or failed in the
+    // build.
+    let bodies = [
+        "let x = 1.5f32; let y: Float32 = x;",
+        "let x: Float32 = -0.5; let y: Float32 = -0.5f32; let z: Float32 = -(0.5 + 0.25); let w: Float32 = - -0.5;",
+        "let a: Float32 = 0.5; let same = -a == -0.5 && a > -0.5f32;",
+        "single(-0.5); single(-1.5f32); double(-0.5); double(1.5f64);",
+        "let p = Point { x: -0.5 }; let t: (Float32, Int) = (-0.5, 1); let o: Option[Float32] = Some(-0.5);",
+        "let v = [1.5f32, 0.5, -0.5]; let first: Option[Float32] = vec.get(v, 0);",
+        "let r: Float32 = last(1.5f32, -2.5);",
+        "let x: Float32 = if true { -0.5 } else { 0.5f32 }; let f = |x: Float32| -> Float32 { -0.5 };",
+    ];
+    let mut sources = bodies
+        .map(|body| format!("fn main() -> Int {{ {body} 0 }}\n"))
+        .to_vec();
+    sources.push("const HALF: Float32 = -0.5;\nconst MORE: Float32 = HALF + 1.5f32;\nfn quarter() -> Float32 { -0.25 }\nfn main() -> Int { 0 }\n".to_string());
+    for source in &sources {
+        let (front, path, _dir) = frontend_for_source(&format!("{FLOAT_WIDTH_ITEMS}{source}"));
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(codegen_error_codes(&front, &path).is_empty(), "{source}");
+    }
+
+    let refused = [
+        ("let x = 1.5f32; let y: Float64 = x;", "E1204"),
+        ("let y: Float64 = 1.5f32;", "E1204"),
+        ("let y: Float32 = 1.5f64;", "E1204"),
+        ("double(-0.5f32);", "E1214"),
+        ("let x = 0.5f32 + 0.5f64;", "E1230"),
+    ];
+    for (body, code) in refused {
+        let source = format!("{FLOAT_WIDTH_ITEMS}fn main() -> Int {{ {body} 0 }}\n");
+        let (front, _path, _dir) = frontend_for_source(&source);
+        assert_eq!(error_codes(&front), vec![code.to_string()], "{body}");
+    }
+}
+
 #[test]
 fn closures_read_consts() {
     // A const in a closure was taken for a capture and failed with `E5031`.

@@ -7075,7 +7075,15 @@ impl<'a> Checker<'a> {
         literal_ty
     }
 
-    fn check_float_literal_expr(&self, expected_ty: Option<&str>) -> String {
+    /// Types a float literal. A suffix fixes the type; a literal without one
+    /// takes the expected float type, or `Float64` when none is expected.
+    fn check_float_literal_expr(&self, expr: &ir::Expr, expected_ty: Option<&str>) -> String {
+        if let Some(meta) = expr.float_literal_metadata() {
+            return match meta.kind.width {
+                crate::ast::FloatLiteralWidth::W32 => "Float32".to_string(),
+                crate::ast::FloatLiteralWidth::W64 => "Float64".to_string(),
+            };
+        }
         self.float_expected_type_hint(expected_ty)
             .unwrap_or_else(|| "Float64".to_string())
     }
@@ -7163,7 +7171,7 @@ impl<'a> Checker<'a> {
     ) -> String {
         match &expr.kind {
             ir::ExprKind::Int(value, ..) => self.check_int_literal_expr(expr, *value, expected_ty),
-            ir::ExprKind::Float(_, ..) => self.check_float_literal_expr(expected_ty),
+            ir::ExprKind::Float(_, ..) => self.check_float_literal_expr(expr, expected_ty),
             ir::ExprKind::Bool(_) => "Bool".to_string(),
             ir::ExprKind::Char(_) => "Char".to_string(),
             ir::ExprKind::String(_) => "String".to_string(),
@@ -9784,7 +9792,19 @@ impl<'a> Checker<'a> {
                         return self.check_negated_int_literal_expr(inner, value, expected_ty);
                     }
                 }
-                let ty = self.check_expr(inner, locals, allowed_effects, ctx, contract_mode);
+                // `-0.5` takes the expected float type, as `0.5` does.
+                let operand_expected = match op {
+                    crate::ast::UnaryOp::Neg => self.float_expected_type_hint(expected_ty),
+                    _ => None,
+                };
+                let ty = self.check_expr_with_expected(
+                    inner,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                    operand_expected.as_deref(),
+                );
                 let ty_norm = self.normalize_type(&ty);
                 if self.has_failed(&ty_norm) {
                     return match op {
