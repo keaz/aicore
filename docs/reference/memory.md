@@ -164,7 +164,7 @@ error[E1277]: use of moved value 'scores'
 
 **Names in a `match`.** `x` in `match m { Some(x) => ... }` is a name for the value where it is. When something can put another value there, the name is lost, and its next use is `E1277`: an assignment to `m`, to a part that holds the value or to an element of the vector around it, a `&mut self` method on `m`, a call with `&mut m`, and a closure that changes `m` through a reference. Use `x` before the change.
 
-**Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`).
+**Partial moves.** A field, tuple element or payload can move on its own (`let m = holder.m;`). The other parts stay usable and are closed by the original owner. The whole value, and calls that read the moved part, are `E1277` until the part is assigned again (`holder.m = map.new_map();`). A `&mut self` method that gives the part a new value before it reads it can be called in between.
 
 **Values that keep their parts.** Moving a handle out of these is `E1327`:
 

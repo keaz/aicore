@@ -537,6 +537,62 @@ fn a_value_with_a_drop_method_has_one_owner() {
     check_all(&cases);
 }
 
+/// A method with `&mut self` can be called while a part of the value is moved
+/// out, when it does not read that part before it gives it a new value.
+#[test]
+fn a_method_that_changes_its_receiver_needs_the_parts_that_it_reads() {
+    let methods = r#"
+trait Look[T] { fn look(&mut self) -> Int; }
+impl Look[Holder] { fn look(&mut self) -> Int { self.n } }
+impl Holder {
+    fn size(&mut self) -> Int { self.n = 0; map.size(self.m) }
+    fn swap(&mut self) -> Int { let old = [self.m]; self.m = open(); old.len }
+    fn deep(&mut self) -> Int { self.size() + 1 }
+    fn maybe(&mut self) -> Int { if flag() { self.m = open(); }; map.size(self.m) }
+    fn looped(&mut self) -> Int { while flag() { self.m = open(); }; map.size(self.m) }
+    fn count(&mut self) -> Int { self.n = self.n + 1; self.n }
+    fn reset(&mut self) -> Int { self.m = open(); map.size(self.m) + self.n }
+    fn either(&mut self) -> Int { if flag() { self.m = open(); } else { self.m = open(); }; self.shown() }
+    fn shown(self) -> Int { map.size(self.m) }
+"#;
+    let moved = |name: &str| {
+        format!("E1277 use of moved value '{name}': '{name}.m' was moved out of it [{name}.m: ")
+    };
+    let calls = [
+        ("size", false),
+        ("swap", false),
+        ("deep", false),
+        ("maybe", false),
+        ("looped", false),
+        ("count", true),
+        ("reset", true),
+        ("either", true),
+        ("look", true),
+    ];
+    for (method, is_valid) in calls {
+        let programs = [
+            (
+                "self",
+                format!("{methods}\n    fn go(&mut self) -> Int {{ let kept = [self.m]; let k = self.{method}(); self.m = open(); k + kept.len }}\n}}"),
+            ),
+            (
+                "h",
+                format!("{methods}\n}}\nfn go() -> Int {{ let mut h = Holder {{ m: open(), n: 1 }}; let kept = [h.m]; h.{method}() + kept.len }}"),
+            ),
+        ];
+        for (name, source) in programs {
+            let found = errors(&source);
+            match is_valid {
+                true => assert!(found.is_empty(), "{name}.{method}: {found:#?}"),
+                false => assert!(
+                    found.len() == 1 && found[0].starts_with(&moved(name)),
+                    "{name}.{method}: {found:#?}"
+                ),
+            }
+        }
+    }
+}
+
 #[test]
 fn a_guard_cannot_change_a_matched_value_with_one_owner() {
     const LEASE: &str = "struct Lease { name: String }\nimpl Drop[Lease] { fn drop(self: Lease) -> () { () } }\nstruct Room { lease: Lease, note: String, n: Int }\nimpl Room { fn rename(&mut self, s: String) -> Bool { self.note = s; true } }\nfn lease(n: Int) -> Lease { Lease { name: f\"l{n}\" } }\nfn room(n: Int) -> Room { Room { lease: lease(n), note: f\"n{n}\", n: n } }\n";

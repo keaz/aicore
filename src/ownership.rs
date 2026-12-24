@@ -670,6 +670,8 @@ struct State {
     loans: BTreeMap<RootId, Loans>,
     /// The references that must not be used any more.
     broken: BTreeMap<RootId, Broken>,
+    /// The parts of `&mut self` that the method has given a new value.
+    filled: BTreeSet<Place>,
 }
 
 impl State {
@@ -696,6 +698,7 @@ impl State {
         for (root, broken) in other.broken {
             self.broken.entry(root).or_insert(broken);
         }
+        self.filled.retain(|place| other.filled.contains(place));
     }
 
     fn forget_root(&mut self, root: RootId) {
@@ -2068,8 +2071,16 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         for alias in self.with_origins(place) {
             let read: Vec<Place> = parts.iter().map(|part| alias.join(part)).collect();
-            if let RootKind::Param(param) = self.roots[alias.root].kind {
-                let paths = read.iter().map(|place| place.path.clone());
+            let param = match self.roots[alias.root].kind {
+                RootKind::Param(param) => Some(param),
+                RootKind::MutableSelf => Some(0),
+                _ => None,
+            };
+            if let Some(param) = param {
+                let filled = &self.state.filled;
+                let is_new = |place: &Place| filled.iter().any(|filled| place.is_within(filled));
+                let paths = read.iter().filter(|place| !is_new(place));
+                let paths = paths.map(|place| place.path.clone());
                 self.summary.read.entry(param).or_default().extend(paths);
             }
             let hit = self
@@ -2676,6 +2687,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.replaced.push((place.clone(), span));
         self.lose_names(&place, span);
         self.state.moved.retain(|moved, _| !moved.is_within(&place));
+        if self.roots[root].kind == RootKind::MutableSelf {
+            self.state.filled.insert(place.clone());
+        }
         if path.is_empty() {
             self.state.views.remove(&root);
             self.state.carried.remove(&root);
