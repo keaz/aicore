@@ -10,6 +10,7 @@ python3 scripts/ci/agent-tasks.py run DIR --agent "COMMAND"
 
 - `DIR` is a new folder outside of this repository, so that the agent does not find the examples and the answers.
 - `COMMAND` is a shell command that starts the agent. It runs once for each task, in the folder `DIR/tasks/NAME`, and gets the text of the task on its standard input. It has 15 minutes (`--agent-seconds`). Let the agent run `./aic` and change `task.aic`, and nothing else.
+- `--task NAME` runs only this task. It can be there more than once. Try one task first, to see the time and the cost.
 - To start the agents in another way, use `prepare DIR`, let one agent work in each folder of `DIR/tasks/` with the text in `TASK.md`, and then use `score DIR`.
 
 A folder has the text, the guide, the start file `task.aic` and a compiler `./aic`. This compiler keeps a copy of `task.aic` for each command in `DIR/log/NAME/`, so the versions that did not compile can be read later.
@@ -53,8 +54,12 @@ agent-tasks: E1277 in 2 tasks: branch-move, store-map
 | `channel-end` | A channel ends with its last sender |
 | `tasks-share-map` | Tasks share a map through a `Mutex` |
 | `from-rust` | Nothing needs a `&`, a `.clone()` or a lifetime |
-
-Two rules have no task yet, because the compiler does not have them: references as parameters (step 3.4 of the plan), and a panic that ends one task only (3.5). `MISSING` in the script lists them, and each run prints them.
+| `change-for-caller` | A function with a `RefMut` parameter changes the value of its caller, and not its copies |
+| `two-accounts` | All elements of a vector count as one place, so one reference ends before the next one starts |
+| `change-the-best` | A function returns no reference, and a returned element is a copy |
+| `failed-orders` | `panic.catch` goes on after a panic, and its closure changes nothing outside |
+| `task-that-panics` | A panic in a task ends only this task |
+| `lock-after-panic` | A lock that a panic opened is marked, and its value can be half changed |
 
 ## Change or add a task
 

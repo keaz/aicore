@@ -39,9 +39,6 @@ GUIDE = examples.ROOT / "docs/agent-recipes/memory-ownership.md"
 # The check replaces everything from this line on.
 END_OF_ANSWER = "// ---- The end of your code. The check puts other code below this line. ----"
 
-# Rules that have no task yet, because the compiler does not have them yet.
-MISSING = ("references as parameters (3.4)", "a panic that ends one task only (3.5)")
-
 PROGRAM_SECONDS = 20
 AGENT_SECONDS = 900
 
@@ -159,6 +156,11 @@ def read_tasks() -> list[Task]:
     return [read_task(path) for path in sorted(TASKS.glob("*.md")) if path.name != "README.md"]
 
 
+def tasks_in(folder: Path) -> list[Task]:
+    """The tasks that `prepare` put into this folder."""
+    return [task for task in read_tasks() if (folder / "tasks" / task.name).is_dir()]
+
+
 def with_check(answer: str, check: str) -> str:
     """The answer with `check` in place of the end of the file."""
     imports = [line for line in IMPORT.findall(check) if line not in answer]
@@ -241,14 +243,17 @@ def self_test(options: argparse.Namespace) -> int:
         for problem in found
     ]
     print(f"agent-tasks: {len(tasks)} tasks in {time.monotonic() - started:.0f} s")
-    print(f"agent-tasks: no task yet for {' and '.join(MISSING)}")
     for problem in problems:
         print(f"agent-tasks: FAILED {problem}", file=sys.stderr)
     return 1 if problems else 0
 
 
 def prepare(options: argparse.Namespace) -> int:
-    folder = options.folder.resolve()
+    folder, chosen = options.folder.resolve(), read_tasks()
+    if options.task:
+        chosen = [task for task in chosen if task.name in options.task]
+    if unknown := set(options.task or ()) - {task.name for task in chosen}:
+        raise SystemExit(f"agent-tasks: no task {', '.join(sorted(unknown))}")
     if folder.is_relative_to(examples.ROOT):
         raise SystemExit("agent-tasks: use a folder outside of the repository, without other help")
     if folder.exists() and any(folder.iterdir()):
@@ -263,8 +268,9 @@ def prepare(options: argparse.Namespace) -> int:
         "AIC_CLANG": str(clang),
         "AIC_REAL_CLANG": os.environ.get("AIC_CLANG") or "clang",
         "AIC_RUNTIME_CACHE": str(tools / "runtime"),
+        "TMPDIR": tempfile.gettempdir(),
     }
-    for task in read_tasks():
+    for task in chosen:
         work, log = folder / "tasks" / task.name, folder / "log" / task.name
         work.mkdir(parents=True)
         log.mkdir(parents=True)
@@ -297,7 +303,7 @@ def stop_commands(log: Path) -> None:
 
 def run(options: argparse.Namespace) -> int:
     prepare(options)
-    for task in read_tasks():
+    for task in tasks_in(options.folder.resolve()):
         work = options.folder.resolve() / "tasks" / task.name
         started = time.monotonic()
         transcript = work.parent / f"{task.name}.txt"
@@ -347,7 +353,7 @@ def score(options: argparse.Namespace) -> int:
     folder = options.folder.resolve()
     aic = str(folder / "compiler/aic")
     os.environ["AIC_STD_ROOT"] = str(folder / "compiler/std")
-    tasks = read_tasks()
+    tasks = tasks_in(folder)
     results = list(
         examples.map_parallel(lambda t: score_task(aic, folder, t), tasks, options.jobs)
     )
@@ -369,7 +375,6 @@ def score(options: argparse.Namespace) -> int:
     for code, names in sorted(tasks_with.items(), key=lambda item: (-len(item[1]), item[0])):
         if len(names) > 1:
             print(f"agent-tasks: {code} in {len(names)} tasks: {', '.join(sorted(names))}")
-    print(f"agent-tasks: no task yet for {' and '.join(MISSING)}")
     judged = [
         {
             "task": result.task,
@@ -394,6 +399,8 @@ def main() -> int:
         examples.add_common_options(command)
         if function is not self_test:
             command.add_argument("folder", type=Path)
+        if function in (prepare, run):
+            command.add_argument("--task", action="append", help="only this task; more than once")
         if function is run:
             command.add_argument("--agent", required=True, help="a shell command")
             command.add_argument("--agent-seconds", type=int, default=AGENT_SECONDS)
