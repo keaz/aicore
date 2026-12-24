@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -58,6 +58,8 @@ pub struct ValidateTypeResponse {
     pub kind: Option<&'static str>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_types: Vec<String>,
+    /// The modules of the package that can write the type.
+    pub modules: Vec<String>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -152,6 +154,7 @@ struct FastContext {
     project_root: PathBuf,
     file_label: String,
     ir: ir::Program,
+    item_modules: Vec<Option<Vec<String>>>,
     resolution: Resolution,
     symbol_records: Vec<SymbolRecord>,
     type_strings: BTreeMap<ir::TypeId, String>,
@@ -225,6 +228,7 @@ impl FastContext {
             project_root,
             file_label,
             ir,
+            item_modules: load.item_modules,
             resolution,
             symbol_records,
             type_strings,
@@ -234,6 +238,22 @@ impl FastContext {
 
     fn has_errors(&self) -> bool {
         self.diagnostics.iter().any(Diagnostic::is_error)
+    }
+
+    /// The modules of the package, the entry module first.
+    fn package_modules(&self) -> Vec<String> {
+        let entry = self.resolution.entry_module.clone();
+        let entry = entry.unwrap_or_else(|| "<root>".to_string());
+        let packages = &self.resolution.module_packages;
+        let is_of_package = |module: &String| {
+            *module != entry
+                && !module.starts_with("std.")
+                && packages.get(module) == packages.get(&entry)
+        };
+        let modules = self.item_modules.iter().flatten();
+        let modules = modules.map(|module| module.join("."));
+        let others = modules.filter(is_of_package).collect::<BTreeSet<_>>();
+        std::iter::once(entry.clone()).chain(others).collect()
     }
 
     fn find_symbol_record(&self, module: Option<&str>, name: &str) -> Option<&SymbolRecord> {
@@ -420,6 +440,7 @@ pub fn validate_type(
             canonical: None,
             kind: None,
             named_types: Vec::new(),
+            modules: Vec::new(),
             diagnostics: parsed.diagnostics,
         });
     }
@@ -436,6 +457,7 @@ pub fn validate_type(
             canonical: None,
             kind: None,
             named_types: Vec::new(),
+            modules: Vec::new(),
             diagnostics: context.diagnostics,
         });
     }
@@ -461,12 +483,30 @@ pub fn validate_type(
         &context.ir,
         &context.resolution,
         &context.file_label,
+        &context.item_modules,
+        &context.package_modules(),
         &parsed.rendered,
     );
     if let Some(normalized_type) = preflight.normalized_type {
         canonical = Some(normalized_type);
     }
     diagnostics.extend(preflight.diagnostics);
+    for name in &named_types {
+        let unknown = format!("unknown type '{name}'");
+        let declared = context.symbol_records.iter().find(|symbol| {
+            matches!(symbol.kind, SymbolKind::Struct | SymbolKind::Enum) && symbol.name == *name
+        });
+        let Some(module) = declared.and_then(|symbol| symbol.module.as_ref()) else {
+            continue;
+        };
+        for diagnostic in &mut diagnostics {
+            if diagnostic.message == unknown && !context.package_modules().contains(module) {
+                diagnostic.help = vec![format!(
+                    "module '{module}' declares '{name}', but the program does not import it"
+                )];
+            }
+        }
+    }
     sort_diagnostics(&mut diagnostics);
 
     Ok(ValidateTypeResponse {
@@ -479,6 +519,7 @@ pub fn validate_type(
         canonical,
         kind,
         named_types,
+        modules: preflight.modules,
         diagnostics,
     })
 }
@@ -679,7 +720,7 @@ fn type_expr_kind(type_expr: &TypeExpr) -> &'static str {
 }
 
 fn collect_named_types(type_expr: &TypeExpr) -> Vec<String> {
-    let mut names = std::collections::BTreeSet::new();
+    let mut names = BTreeSet::new();
     collect_named_types_inner(type_expr, &mut names);
     names.into_iter().collect()
 }

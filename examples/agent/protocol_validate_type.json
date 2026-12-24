@@ -8,5 +8,6 @@
   "canonical": "Result[User, AppError]",
   "kind": "named",
   "named_types": ["AppError", "Result", "User"],
+  "modules": ["api_conformance.main", "api_conformance.math", "api_conformance.models"],
   "diagnostics": []
 }

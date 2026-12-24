@@ -232,7 +232,7 @@ aic suggest --partial add --project examples/e7/api_conformance --limit 5
 Behavior:
 
 - `validate-call` checks callable existence, arity, and argument compatibility via parser/resolver/typechecker fast paths only
-- `validate-type` checks type-expression syntax plus resolver-visible named types without codegen
+- `validate-type` checks type-expression syntax plus resolver-visible named types without codegen; `modules[]` lists the modules of the package that can write the type
 - `suggest --partial` ranks workspace symbol candidates deterministically by match bucket, edit distance, name-length delta, kind priority, module, name, file, and span
 - performance budget is front-end only: no codegen, execution, artifact writes, or session/daemon mutation
 - default candidate cap is `8`; callers may lower or raise it with `--limit`

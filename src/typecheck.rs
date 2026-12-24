@@ -331,6 +331,8 @@ pub struct PreflightCallResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreflightTypeResult {
     pub normalized_type: Option<String>,
+    /// The modules that can write the type.
+    pub modules: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -345,14 +347,31 @@ pub fn validate_call_fast(
     checker.preflight_validate_call(target, arg_types)
 }
 
+/// Checks `ty` as if each of `modules` wrote it. When none of them can, the
+/// result is that of the module with the fewest errors, the first one on a tie.
 pub fn validate_type_fast(
     program: &ir::Program,
     resolution: &Resolution,
     file: &str,
+    item_modules: &[Option<Vec<String>>],
+    modules: &[String],
     ty: &str,
 ) -> PreflightTypeResult {
-    let mut checker = Checker::new(program, resolution, file, None, None);
-    checker.preflight_validate_type(ty)
+    let mut checker = Checker::new(program, resolution, file, Some(item_modules), None);
+    let mut best: Option<PreflightTypeResult> = None;
+    for module in modules {
+        checker.current_module = Some(module.clone());
+        let mut result = checker.preflight_validate_type(ty);
+        if result.normalized_type.is_some() {
+            result.modules.push(module.clone());
+        }
+        match &mut best {
+            Some(best) if best.normalized_type.is_some() => best.modules.extend(result.modules),
+            Some(best) if best.diagnostics.len() <= result.diagnostics.len() => {}
+            _ => best = Some(result),
+        }
+    }
+    best.unwrap_or_else(|| checker.preflight_validate_type(ty))
 }
 
 /// A method found on a trait that bounds a type parameter of the current
@@ -1947,6 +1966,15 @@ impl<'a> Checker<'a> {
         let mut diag =
             Diagnostic::error("E1228", format!("unknown type '{}'", base), self.file, span);
         match self.closest_type_name(unqualified) {
+            Some(suggested) if suggested == unqualified => {
+                let structs = self.resolution.module_struct_infos.keys();
+                let mut declared = structs.chain(self.resolution.module_enum_infos.keys());
+                if let Some((module, _)) = declared.find(|(_, name)| name == unqualified) {
+                    diag = diag.with_help(format!(
+                        "'{unqualified}' is a type of module '{module}'; import the module and declare the type `pub` there"
+                    ));
+                }
+            }
             Some(suggested) => {
                 diag = diag.with_help(format!("did you mean '{}'?", suggested));
             }
@@ -3006,6 +3034,7 @@ impl<'a> Checker<'a> {
         };
         PreflightTypeResult {
             normalized_type,
+            modules: Vec::new(),
             diagnostics,
         }
     }
@@ -3027,7 +3056,11 @@ impl<'a> Checker<'a> {
             return;
         }
 
+        let errors_before = self.error_count();
         self.check_written_type(trimmed, span);
+        if self.error_count() > errors_before {
+            return;
+        }
 
         let base = canonical_builtin_type_name(base_type_name(trimmed));
         let args = extract_generic_args(trimmed).unwrap_or_default();

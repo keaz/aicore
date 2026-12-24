@@ -50,7 +50,7 @@ These are the command outputs automation should parse directly:
 | `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
-| `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `diagnostics`) |
+| `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |
 | `aic suggest --partial` | Ranked symbol candidate JSON (`candidate_count`, `candidates[]`) |
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
 | `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`) |

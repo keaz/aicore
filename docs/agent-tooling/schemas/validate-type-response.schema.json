@@ -11,6 +11,7 @@
     "fast_path",
     "project_root",
     "type_expr",
+    "modules",
     "diagnostics"
   ],
   "properties": {
@@ -45,6 +46,13 @@
       ]
     },
     "named_types": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "modules": {
+      "description": "The modules of the package that can write the type, the entry module first. `<root>` is a file without a `module` line. Empty when `ok` is false.",
       "type": "array",
       "items": {
         "type": "string"

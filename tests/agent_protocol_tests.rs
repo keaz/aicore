@@ -610,6 +610,70 @@ fn validate_and_suggest_json_validate_against_published_schemas() {
 }
 
 #[test]
+fn validate_type_knows_the_types_of_the_package() {
+    let schema = read_json("docs/agent-tooling/schemas/validate-type-response.schema.json");
+    let schema = JSONSchema::compile(&schema).expect("compile validate-type schema");
+    let main = "import std.vec;
+import shop.shapes;
+struct User { age: Int }
+type Users = Vec[User];
+enum Mode { On, Off }
+fn main() -> Int { 0 }
+";
+    let shapes = "module shop.shapes;
+import std.vec;
+struct Secret { s: Int }
+pub struct Sq { pub s: Int }
+pub fn mk() -> Int { 0 }
+";
+    let alone = "module shop.alone;\npub struct Alone { pub s: Int }\n";
+    for (line, entry) in [("module shop.main;\n", "shop.main"), ("", "<root>")] {
+        let project = tempdir().expect("project");
+        let root = project.path();
+        fs::create_dir_all(root.join("src")).expect("mkdir src");
+        let manifest = "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n";
+        fs::write(root.join("aic.toml"), manifest).expect("write manifest");
+        fs::write(root.join("src/main.aic"), format!("{line}{main}")).expect("write main");
+        fs::write(root.join("src/shapes.aic"), shapes).expect("write shapes");
+        fs::write(root.join("src/alone.aic"), alone).expect("write alone");
+
+        let both = vec![entry, "shop.shapes"];
+        let private = "'Secret' is a type of module 'shop.shapes'; import the module and declare the type `pub` there";
+        let not_imported =
+            "module 'shop.alone' declares 'Alone', but the program does not import it";
+        for (ty, modules, message, help) in [
+            ("User", vec![entry], "", ""),
+            ("Vec[User]", vec![entry], "", ""),
+            ("Mode", vec![entry], "", ""),
+            ("Users", both.clone(), "", ""),
+            ("Vec[Sq]", both, "", ""),
+            ("Vec[Secret]", vec!["shop.shapes"], "", ""),
+            (
+                "Fn(User) -> Secret",
+                vec![],
+                "unknown type 'Secret'",
+                private,
+            ),
+            ("Alone", vec![], "unknown type 'Alone'", not_imported),
+            ("Usr", vec![], "unknown type 'Usr'", "did you mean 'User'?"),
+        ] {
+            let out = run_aic(&["validate-type", ty, "--project", &root.to_string_lossy()]);
+            let report: Value = serde_json::from_slice(&out.stdout).expect("validate-type");
+            assert!(schema.is_valid(&report), "{ty}: {report:#}");
+            assert_eq!(report["ok"], message.is_empty(), "{ty}: {report:#}");
+            assert_eq!(out.status.success(), message.is_empty(), "{ty}");
+            assert_eq!(report["modules"], json!(modules), "{ty}");
+            let diagnostics = report["diagnostics"].as_array().expect("diagnostics");
+            let found = diagnostics.iter().map(|it| (&it["message"], &it["help"]));
+            let expected = (json!(message), json!([help]));
+            let expected = [(&expected.0, &expected.1)];
+            let expected = &expected[..usize::from(!message.is_empty())];
+            assert_eq!(found.collect::<Vec<_>>(), expected, "{ty}");
+        }
+    }
+}
+
+#[test]
 fn query_and_symbols_json_validate_against_published_schemas() {
     let project_path = repo_root().join("examples/e7/symbol_query");
     let project_str = project_path.to_str().expect("project path");

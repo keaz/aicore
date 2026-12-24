@@ -461,11 +461,16 @@ JSON payload:
 - optional `canonical`
 - optional `kind` (`unit|named|dyn_trait|hole`)
 - optional `named_types[]`
+- `modules[]`: the modules of the package that can write the type, the entry module first (`<root>` for
+  a file without a `module` line)
 - `diagnostics[]`
 
 Behavior:
 
 - validates type-expression syntax and resolver visibility against the current project/import context
+- `ok` is `true` when at least one module of the package can write the type: a private type is valid
+  in its own module, and `modules` then holds only that module
+- when no module can write it, `diagnostics[]` are those of the module with the fewest errors
 - combines parser diagnostics for malformed expressions with fast-path type availability/arity diagnostics
 - performance budget is front-end only: parse, resolve, and type-shape validation; no codegen, execution, artifact writes, or daemon state mutation
 - returns `1` when any error diagnostics are present

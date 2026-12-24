@@ -73,6 +73,8 @@ sys.exit(not eval(sys.argv[1]))' "$condition"; then
 AGENT_PROJECT="examples/e7/agent_commands"
 expect_json 'report["direct_callers"] == ["agent_commands.main.points", "agent_commands.users.child", "tests/users_test.aic::eighteen_is_adult"] and report["callers_complete"]' \
   impact adult "$AGENT_PROJECT"
+expect_json 'report["ok"] and report["modules"] == ["agent_commands.main", "agent_commands.users"]' \
+  validate-type 'Option[User]' --project "$AGENT_PROJECT"
 
 [[ -f "$OBJ_ARTIFACT" ]]
 [[ -f "$LIB_ARTIFACT" ]]
