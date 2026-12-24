@@ -11179,11 +11179,12 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => TcpListener { handle: 0 },
     };
 
-    // The operations keep their places while the program holds them.
+    // The operations keep their places while the program holds them. There are 512
+    // places, so some are refused also when the queue of 64 empties in time.
     let mut pending: Vec[AsyncIntOp] = vec.new_vec();
     let mut i = 0;
     let mut timeout_errs = 0;
-    while i < 320 {
+    while i < 600 {
         match async_accept_submit(listener, 1) {
             Ok(op) => { pending = vec.push(pending, op); },
             Err(_) => { timeout_errs = timeout_errs + 1; },
