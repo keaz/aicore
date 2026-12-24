@@ -2,6 +2,11 @@ module example.deprecated_api_use;
 
 import std.time;
 
-fn main() -> Int effects { time } capabilities { time  } {
-    now()
+fn main() -> Int effects { time } capabilities { time } {
+    // The time is not the result: an exit code only has the low 8 bits of it.
+    if now() > 0 {
+        0
+    } else {
+        1
+    }
 }
