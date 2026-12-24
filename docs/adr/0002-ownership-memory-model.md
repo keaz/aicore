@@ -200,6 +200,7 @@ A function whose own modes differ from the convention gets a small wrapper that 
 - They can be parameters and locals.
 - They cannot be stored in a struct, enum, tuple or container, returned from a function, captured by a closure that escapes, held across `await`, or sent to another thread.
 - While a `RefMut` to a place is used, no other access to an overlapping place is allowed. The end of a borrow is its last use, not the end of the scope.
+- A value with one owner stays behind the reference. Only a statement that gives the place a new value can use the old one up: `*m = map.insert(*m, k, v)`.
 
 So a reference can never outlive its referent, and the language never needs lifetime parameters. `RefMut[T]` is `inout` in [Hylo][hylo] and in Swift. The survey found essentially no use of `Ref` or `RefMut` in signatures in `examples/` and `std/`, so the restriction costs existing code almost nothing. Code that would store a reference stores the value: for data this is a share, O(1).
 

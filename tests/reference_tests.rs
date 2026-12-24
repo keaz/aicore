@@ -358,6 +358,11 @@ fn a_reference_only_lends_the_value() {
             "E1327 cannot move '*o': it is behind a reference, and its owner keeps it",
         ),
         (
+            "a value that is kept in the same statement",
+            "fn take(o: RefMut[Opened], v: RefMut[Vec[Opened]]) -> () { *v = vec.push(*v, *o); }",
+            "E1327 cannot move '*o': it is behind a reference, and its owner keeps it",
+        ),
+        (
             "a value that is gone",
             "fn clear(m: RefMut[Vec[Opened]]) -> () { *m = []; }\nfn f(m: RefMut[Vec[Opened]]) -> Int { match vec.get(*m, 0) { Some(o) => { clear(m); o.value }, None => 0 } }",
             "E1277 use of moved value 'o.value': its owner '*m' no longer holds it",
@@ -468,6 +473,133 @@ fn the_help_for_a_parameter_names_what_works() {
         let found = found.map(|found| &found.help[..]).unwrap_or_default();
         assert_eq!(found, *help, "{source}");
     }
+}
+
+/// The place behind a reference is empty only inside of the statement that
+/// gives it a new value.
+#[test]
+fn a_statement_can_use_up_the_value_that_it_replaces() {
+    const LEAVES: &str = "E1327 cannot move '*r': it is behind a reference, and the code can leave the statement before '*r' has a new value [";
+    const GONE: &str = "E1277 use of moved value '*r' [*r: value moved here";
+    // A name, the code after `*r = `, and the error or the place where the code
+    // leaves the statement.
+    let statements = [
+        ("a call", "next(*r)", ""),
+        ("nested calls", "next(next(*r))", ""),
+        ("one branch", "if c { next(*r) } else { open() }", ""),
+        ("a name for it", "{ let old = *r; next(old) }", ""),
+        (
+            "a statement inside",
+            "{ let old = *r; *r = open(); *r = next(*r); old }",
+            "",
+        ),
+        (
+            "a loop inside",
+            "{ let old = *r; loop { if c { break; }; }; old }",
+            "",
+        ),
+        (
+            "a closure that returns",
+            "{ let old = *r; let f = |n: Int| -> Int { if c { return n; }; 2 }; f(1); old }",
+            "",
+        ),
+        (
+            "the last value before a panic",
+            "{ let old = *r; if c { panic(\"stop\") }; old }",
+            "",
+        ),
+        (
+            "`return`",
+            "{ let old = *r; if c { return Ok(1); }; old }",
+            "at return Ok(1);",
+        ),
+        ("`?`", "with(*r, fail()?)", "at fail()?"),
+        (
+            "`break`",
+            "{ let old = *r; if c { break; }; old }",
+            "at break",
+        ),
+        (
+            "`continue`",
+            "{ let old = *r; if c { continue; }; old }",
+            "at continue",
+        ),
+        (
+            "`break` of an outer loop",
+            "{ let old = *r; loop { if c { break 'all; }; break; }; old }",
+            "at break 'all",
+        ),
+        ("two uses", "first(*r, *r)", GONE),
+        (
+            "a read",
+            "with(*r, r.value)",
+            "E1277 use of moved value 'r.value' [*r: value moved here, into 'with'",
+        ),
+        ("a reference", "with(*r, size(&*r))", GONE),
+        (
+            "a move in a loop",
+            "{ let mut old = open(); for i in 0..2 { old = *r; }; old }",
+            GONE,
+        ),
+        (
+            "the reference itself",
+            "{ let old = *r; change(r); old }",
+            GONE,
+        ),
+        (
+            "a closure that reads",
+            "{ let old = *r; let f = |n: Int| r.value + n; f(1); old }",
+            GONE,
+        ),
+        (
+            "a closure that changes",
+            "{ let old = *r; let f = |n: Int| -> Int { change(r); n }; f(1); old }",
+            GONE,
+        ),
+        (
+            "the lender",
+            "{ let old = *r; size(&a); old }",
+            "E1264 cannot take immutable borrow of 'a' while a mutable borrow is active",
+        ),
+        (
+            "a closure that moves it",
+            "{ let f = || -> Opened { next(*r) }; f() }",
+            "E1327 cannot move '*r': it is behind a reference, and its owner keeps it",
+        ),
+    ];
+    let helpers = "fn next(o: Opened) -> Opened { o }\nfn with(o: Opened, n: Int) -> Opened { let mut p = o; p.value = n; p }\nfn first(a: Opened, b: Opened) -> Opened { let kept = [b]; a }\nfn size(o: Ref[Opened]) -> Int { o.value }\nfn change(o: RefMut[Opened]) -> () { *o = next(*o); }\nfn fail() -> Result[Int, Int] { Err(1) }\n";
+    let programs = statements.map(|(name, value, error)| {
+        let effects = if value.contains("panic") { "effects { panic } " } else { "" };
+        let source = format!("{helpers}fn run(c: Bool) -> Result[Int, Int] {effects}{{ let mut a = open(); let r = &mut a; 'all: while c {{ *r = {value}; }}; Ok(a.value) }}");
+        let error = match error.strip_prefix("at ") {
+            Some(at) => format!("{LEAVES}{at}: the code can leave the statement here]"),
+            None => error.to_string(),
+        };
+        (name, source, error)
+    });
+    let programs = programs.each_ref();
+    check_all(&programs.map(|(name, source, error)| (*name, source.as_str(), error.as_str())));
+
+    let parts = "struct Two { a: Opened, b: Opened, n: Int }\nstruct Closes { o: Opened }\ntrait Drop[T] { fn drop(self: T) -> (); }\nimpl Drop[Closes] { fn drop(self: Closes) -> () { () } }\nfn next(o: Opened) -> Opened { o }\nfn with(o: Opened, n: Int) -> Opened { let mut p = o; p.value = n; p }\nfn count(t: RefMut[Two]) -> Int { t.n }\n";
+    let cases = [
+        ("a field", "fn f(t: RefMut[Two]) -> () { t.a = next(t.a); t.b = with(t.b, t.a.value + t.n); }", ""),
+        ("parts of the place", "fn f(t: RefMut[Two]) -> () { *t = Two { a: t.b, b: next(t.a), n: t.n + 1 }; }", ""),
+        ("a payload", "fn f(o: RefMut[Option[Opened]]) -> () { *o = match *o { Some(x) => Some(next(x)), None => Some(open()) }; }", ""),
+        ("items of a loop", "fn f(v: RefMut[Vec[Opened]]) -> () { *v = { let mut out: Vec[Opened] = []; for x in *v { out = vec.push(out, next(x)); }; out }; }", ""),
+        ("the contents of a box", "fn f(b: RefMut[Box[Opened]]) -> () { **b = next(**b); *b = box.new_box(next(**b)); }", ""),
+        ("another part", "fn f(t: RefMut[Two]) -> () { t.a = next(t.b); }", "E1327 cannot move 't.b': it is behind a reference, and its owner keeps it"),
+        ("one part twice", "fn f(t: RefMut[Two]) -> () { *t = Two { a: t.a, b: t.a, n: 1 }; }", "E1277 use of moved value 't.a'"),
+        ("a call with the rest", "fn f(t: RefMut[Two]) -> () { t.a = { let old = t.a; let n = count(t); with(old, n) }; }", "E1277 use of moved value '*t': 't.a' was moved out of it"),
+        ("a part that stays empty", "fn f(t: RefMut[Two], c: Bool) -> () { *t = { let a = t.a; if c { return (); }; Two { a: a, b: open(), n: 1 } }; }", "E1327 cannot move 't.a': it is behind a reference, and the code can leave the statement before 't.a' has a new value"),
+        ("a part that `drop` needs", "fn f(c: RefMut[Closes]) -> () { c.o = next(c.o); }", "E1327 cannot move 'c.o' out of '*c': type 'Closes' has a `drop` method, which needs the whole value"),
+        ("an element", "fn f(v: RefMut[Vec[Opened]]) -> () { v[0] = next(v[0]); }", "E1327 "),
+        ("a type parameter", "fn f[T](v: RefMut[Vec[T]], x: T) -> () { *v = vec.push(*v, x); }\nfn g(v: RefMut[Vec[Opened]]) -> () { f(v, open()); }", ""),
+        ("a type parameter that stays empty", "fn f[T](p: RefMut[T], c: Bool) -> () { *p = { let old = *p; if c { return (); }; old }; }\nfn main() -> Int { let mut n = 1; f(&mut n, true); n }", ""),
+        ("the same for a value with one owner", "fn f[T](p: RefMut[T], c: Bool) -> () { *p = { let old = *p; if c { return (); }; old }; }\nfn main() -> Int { let mut o = open(); f(&mut o, true); o.value }", "E1328 'f' copies values of its type parameter 'T'"),
+    ];
+    let programs = cases.map(|(name, source, error)| (name, format!("{parts}{source}"), error));
+    let programs = programs.each_ref();
+    check_all(&programs.map(|(name, source, error)| (*name, source.as_str(), *error)));
 }
 
 #[test]
@@ -939,6 +1071,124 @@ fn main() -> Int effects { io } capabilities { io } {
             "drop 2",
         ],
     );
+}
+
+#[test]
+fn a_replaced_value_moves_into_the_new_one_and_ends_once() {
+    let body = r#"
+struct Two { a: D, b: D, m: Map[String, Int], n: Int }
+enum Chain { End, Link(D, Box[Chain]) }
+fn up(d: D) -> D { let mut e = d; e.id = e.id + 1; e }
+fn add(d: D, n: Int) -> D { let mut e = d; e.id = e.id + n; e }
+fn put(m: RefMut[Map[String, Int]], k: String, v: Int) -> () { *m = map.insert(*m, k, v); }
+fn append[T](v: RefMut[Vec[T]], x: T) -> () { *v = vec.push(*v, x); }
+fn replace[T](r: RefMut[T], x: T) -> T { let mut old = x; *r = { let t = old; old = *r; t }; old }
+fn turn(t: RefMut[Two]) -> () { t.m = map.insert(t.m, "n", t.n); *t = Two { a: up(t.b), b: t.a, m: t.m, n: t.n + 1 }; }
+fn work(s: RefMut[Option[D]]) -> () { *s = match *s { Some(d) => if d.id > 21 { None() } else { Some(up(d)) }, None => Some(D { id: 30 }) }; }
+fn cut(c: RefMut[Chain]) -> () { *c = match *c { End => End(), Link(_, rest) => *rest }; }
+fn size(c: Ref[Chain]) -> Int { match *c { End => 0, Link(_, rest) => 1 + size(&*rest) } }
+fn fail(n: Int) -> Int effects { panic } { if n > 0 { panic("stop") } else { n } }
+fn later(d: RefMut[D], n: Int) -> () effects { panic } { *d = { let mut e = *d; e.id = e.id + fail(n); e }; }
+fn inner(t: RefMut[Two], n: Int) -> () effects { panic } { *t = Two { a: t.b, b: add(t.a, fail(n)), m: t.m, n: 0 }; }
+fn payload(s: RefMut[Option[D]], n: Int) -> () effects { panic } { *s = match *s { Some(d) => { let e = d; Some(add(e, fail(n))) }, None => None() }; }
+fn two(n: Int) -> Two { let m: Map[String, Int] = map.new_map(); Two { a: D { id: n }, b: D { id: n + 1 }, m: m, n: 5 } }
+
+fn values() -> () effects { io } capabilities { io } {
+    let mut m: Map[String, Int] = map.new_map();
+    put(&mut m, "a", 1); put(&mut m, "b", 2);
+    let r = &mut m;
+    for i in 0..3 { *r = map.insert(map.insert(*r, f"x{i}", i), f"y{i}", i); };
+    say(f"{map.size(m)}");
+    let mut t = two(10);
+    turn(&mut t); turn(&mut t);
+    say(f"{t.a.id} {t.b.id} {map.size(t.m)} {t.n}");
+}
+fn slots() -> () effects { io } capabilities { io } {
+    let mut s = Some(D { id: 20 });
+    work(&mut s); work(&mut s); work(&mut s);
+    say("empty");
+    work(&mut s);
+    let old = replace(&mut s, None());
+    say(match old { Some(d) => f"{d.id}", None => "none" });
+    let mut n = 1;
+    say(f"{replace(&mut n, 2)} {n}");
+}
+fn lists() -> () effects { io } capabilities { io } {
+    let mut v = [D { id: 40 }];
+    append(&mut v, D { id: 41 });
+    let r = &mut v;
+    *r = { let mut out: Vec[D] = []; for d in *r { out = vec.push(out, add(d, 10)); }; out };
+    say(f"{v[0].id} {v[1].id}");
+    let mut c = Link(D { id: 60 }, box.new_box(Link(D { id: 61 }, box.new_box(End()))));
+    let q = &mut c;
+    *q = Link(D { id: 62 }, box.new_box(*q));
+    cut(&mut c); cut(&mut c);
+    say(f"{size(&c)}");
+    let mut b = box.new_box(D { id: 70 });
+    let p = &mut b;
+    **p = up(**p);
+    *p = box.new_box(up(**p));
+    say(f"{(*b).id}");
+}
+fn stopped(n: Int, kind: Int) -> Int effects { io, panic } capabilities { io } {
+    let mut d = D { id: 80 };
+    let mut t = two(81);
+    let mut s = Some(D { id: 83 });
+    if kind == 0 { later(&mut d, n); } else { if kind == 1 { inner(&mut t, n); } else { payload(&mut s, n); }; };
+    say(f"{d.id} {t.b.id}");
+    1
+}
+fn main() -> Int effects { io, panic } capabilities { io } {
+    values(); slots(); lists();
+    for kind in 0..3 {
+        say(match panic.catch(|| stopped(1, kind)) { Ok(_) => "done", Err(e) => e.message });
+    };
+    stopped(0, 1);
+    0
+}
+"#;
+    let (lines, stderr) = run(&format!("import std.panic;{PROGRAM}{body}"), &[]);
+    let expected = [
+        "8",
+        "11 12 1 7",
+        "drop 11",
+        "drop 12",
+        "drop 22",
+        "empty",
+        "30",
+        "1 2",
+        "drop 30",
+        "50 51",
+        "drop 62",
+        "drop 60",
+        "1",
+        "72",
+        "drop 72",
+        "drop 61",
+        "drop 50",
+        "drop 51",
+        "drop 80",
+        "drop 83",
+        "drop 81",
+        "drop 82",
+        "stop",
+        "drop 83",
+        "drop 81",
+        "drop 82",
+        "drop 80",
+        "stop",
+        "drop 83",
+        "drop 81",
+        "drop 82",
+        "drop 80",
+        "stop",
+        "80 81",
+        "drop 83",
+        "drop 82",
+        "drop 81",
+        "drop 80",
+    ];
+    assert_eq!(lines, expected, "{stderr}");
 }
 
 #[test]

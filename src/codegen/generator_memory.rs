@@ -130,10 +130,21 @@ impl MemCtx {
     /// Records that `repr` was read from the part `path` of `root`, from which
     /// nobody takes it.
     pub(super) fn track_place(&mut self, repr: &str, root: Local, path: Vec<usize>) {
+        self.track_place_with_moves(repr, root, path, MovedParts::new());
+    }
+
+    /// Like `track_place`, for a value whose parts `moved` move out.
+    pub(super) fn track_place_with_moves(
+        &mut self,
+        repr: &str,
+        root: Local,
+        path: Vec<usize>,
+        moved: MovedParts,
+    ) {
         let place = ValuePlace {
             root,
             path,
-            moved: MovedParts::new(),
+            moved,
             last_use: None,
             can_transfer: false,
         };
@@ -216,6 +227,10 @@ pub(super) struct MemCtx {
     /// the pattern bindings that stand for a part of one. Nothing is released
     /// or taken through them.
     borrowed_slots: BTreeSet<String>,
+    /// The slots of the references, and those of the pattern bindings that
+    /// stand for a part of what is behind one. The ownership pass lets a value
+    /// move out of there only when the statement fills the place again.
+    pub(super) reference_slots: BTreeSet<String>,
     /// The arguments `&place` and `&mut place` with a place in a box or in a
     /// vector, by the register that gets the address right before the call, see
     /// `gen_argument`.
@@ -2600,10 +2615,12 @@ impl<'a> Generator<'a> {
             })
     }
 
-    fn moved_parts(&self, node: ir::NodeId, root: &Local, fctx: &FnCtx) -> MovedParts {
+    pub(super) fn moved_parts(&self, node: ir::NodeId, root: &Local, fctx: &FnCtx) -> MovedParts {
         // The caller owns what a borrowed slot holds. A move out of it only
         // gives this function a reference of its own.
-        if fctx.mem.borrowed_slots.contains(&root.ptr) {
+        if fctx.mem.borrowed_slots.contains(&root.ptr)
+            && !fctx.mem.reference_slots.contains(&root.ptr)
+        {
             return MovedParts::new();
         }
         self.program
@@ -2932,6 +2949,9 @@ impl<'a> Generator<'a> {
         };
         if fctx.mem.borrowed_slots.contains(&place.root.ptr) {
             fctx.mem.borrowed_slots.insert(slot.to_string());
+        }
+        if fctx.mem.reference_slots.contains(&place.root.ptr) {
+            fctx.mem.reference_slots.insert(slot.to_string());
         }
         let llvm_ty = llvm_slot_type(&value.ty);
         let ptr = self.place_ptr(&place, fctx);

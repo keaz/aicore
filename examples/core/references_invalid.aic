@@ -1,5 +1,7 @@
 module examples.core.references_invalid;
 
+import std.map;
+import std.string;
 import std.vec;
 
 // A reference is only valid as long as its place is. So it can be a parameter
@@ -24,6 +26,17 @@ fn append(items: RefMut[Vec[Int]], more: Vec[Int]) -> () {
     for item in more {
         *items = vec.push(*items, item);
     }
+}
+
+// E1327: with `return` the map of the caller would stay empty.
+fn count(words: RefMut[Map[String, Int]], word: String) -> () {
+    *words = {
+        let old = *words;
+        if len(word) == 0 {
+            return ();
+        };
+        map.insert(old, word, 1)
+    };
 }
 
 fn swap(a: RefMut[Int], b: RefMut[Int]) -> () {

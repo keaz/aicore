@@ -631,7 +631,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         if field == REFERENCE_FIELD {
-            return self.gen_dereference(base, fctx);
+            return self.gen_dereference(node, base, fctx);
         }
         let value = self.gen_expr(base, fctx)?;
         if field == DEREF_FIELD {

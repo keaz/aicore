@@ -1,0 +1,105 @@
+// A value with one owner (a map, a file, a type with a `drop` method) cannot
+// move out from behind a reference, because its owner keeps it. A statement
+// that puts a new value into the same place can use the old one up:
+//
+//     *place = change(*place);
+//
+// The place is empty only inside of the statement. The code there cannot use
+// the place again, and it cannot leave the statement with `return`, `?`,
+// `break` or `continue`. See `references_invalid.aic`.
+
+import std.io;
+import std.map;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+// A job with one owner: it reports once when it ends.
+struct Job {
+    name: String,
+    steps: Int,
+}
+
+impl Drop[Job] {
+    fn drop(self: Job) -> () effects { io } capabilities { io } {
+        println_str(f"{self.name} ends after {self.steps}");
+    }
+}
+
+struct Worker {
+    job: Option[Job],
+    done: Vec[Job],
+    prices: Map[String, Int],
+}
+
+fn start(name: String) -> Job {
+    Job {name: name, steps: 0}
+}
+
+fn step(job: Job) -> Job {
+    let mut next = job;
+    next.steps = next.steps + 1;
+    next
+}
+
+// The payload moves out of the option and goes back in.
+fn work(slot: RefMut[Option[Job]]) -> () {
+    *slot = match *slot {
+        Some(job) => Some(step(job)),
+        None => Some(start("spare")),
+    };
+}
+
+// The same for a field, and for every type.
+fn price(worker: RefMut[Worker], name: String, value: Int) -> () {
+    worker.prices = map.insert(worker.prices, name, value);
+}
+
+fn append[T](list: RefMut[Vec[T]], item: T) -> () {
+    *list = vec.push(*list, item);
+}
+
+// Puts `new` into the place and returns what was there.
+fn replace[T](place: RefMut[T], new: T) -> T {
+    let mut other = new;
+    *place = {
+        let next = other;
+        other = *place;
+        next
+    };
+    other
+}
+
+fn total() -> Int effects { io } capabilities { io } {
+    let prices: Map[String, Int] = map.new_map();
+    let mut worker = Worker {job: None, done: vec.new_vec(), prices: prices};
+    work(&mut worker.job);
+    work(&mut worker.job);
+    work(&mut worker.job);
+    match replace(&mut worker.job, Some(start("next"))) {
+        Some(job) => append(&mut worker.done, job),
+        None => (),
+    };
+    work(&mut worker.job);
+    price(&mut worker, "spare", 40);
+    price(&mut worker, "next", 2);
+
+    let mut sum = 0;
+    for job in worker.done {
+        println_str(f"{job.name} has {job.steps}");
+    };
+    for name in ["spare", "next"] {
+        sum = sum + match map.get(worker.prices, name) {
+            Some(value) => value,
+            None => 0,
+        };
+    };
+    sum
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(total());
+    0
+}

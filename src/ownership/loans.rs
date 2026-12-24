@@ -221,6 +221,11 @@ impl Walker<'_, '_> {
     pub(super) fn eval_reference(&mut self, place: &Place, ty: &str, span: Span) -> Flow {
         let mutable = short_name(&self.analysis.expand(ty)) == "RefMut";
         let target = place.child(REFERENCE_FIELD);
+        let targets = self.with_origins(&target);
+        let is_missing = |moved: &Place| targets.iter().any(|target| target.overlaps(moved));
+        if self.state.moved.keys().any(is_missing) {
+            self.use_place(&target, span);
+        }
         if mutable {
             self.access(&target, Access::BorrowMut, span);
         }

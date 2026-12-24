@@ -1676,6 +1676,10 @@ struct Walker<'w, 'a> {
     /// The `RefMut` variable that an argument passes on, by the root of the
     /// argument, see `hold_loans`.
     passed_on: BTreeMap<RootId, RootId>,
+    /// The places behind references that the statements around the current code
+    /// fill again, as in `*m = map.insert(*m, k, v)`, with the number of loops
+    /// around the statement. Only they can give their value away.
+    refilled: Vec<(Place, usize)>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -1720,6 +1724,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             replaced: Vec::new(),
             changed: Vec::new(),
             passed_on: BTreeMap::new(),
+            refilled: Vec::new(),
         }
     }
 
@@ -1937,6 +1942,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             let more = self.state.views.get(&place.root).cloned();
             join_views(&mut views, more.unwrap_or_default());
             if place.is_behind_reference() {
+                if self.is_refilled(&place) {
+                    continue;
+                }
                 let ty = self.place_type(&place).unwrap_or_default();
                 if let Some(only_if) = self.holds(&ty).only_if() {
                     let lenders = self.lenders_of(&place);
@@ -1976,10 +1984,9 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// Whether the value in `place` belongs to another owner, or to the
     /// closure around the code.
     fn is_kept(&self, place: &Place) -> bool {
-        self.with_origins(place)
-            .iter()
-            .any(|place| self.roots[place.root].kind == RootKind::Captured)
-            || !self.views_of(place).is_empty()
+        self.with_origins(place).iter().any(|place| {
+            self.roots[place.root].kind == RootKind::Captured && !place.is_behind_reference()
+        }) || !self.views_of(place).is_empty()
     }
 
     // ---- diagnostics ----
@@ -2253,8 +2260,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             return;
         };
         let mut places = self.with_origins(place);
-        // What is behind a reference stays there.
-        places.retain(|place| !place.is_behind_reference());
+        // What is behind a reference stays there, or the statement fills the place.
+        places.retain(|place| !place.is_behind_reference() || self.is_refilled(place));
         if places.is_empty() {
             return;
         }
@@ -2269,8 +2276,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             _ => None,
         };
         for alias in &places {
+            let owners = self.reached(alias).0;
             let mut state = std::mem::take(&mut self.state);
-            self.lose_owner(alias, &mut state, span, taker);
+            for owner in owners {
+                self.lose_owner(&owner, &mut state, span, taker);
+            }
             self.state = state;
         }
         for alias in places {
@@ -2305,7 +2315,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         span: Span,
         only_if: &OnlyIf,
     ) -> bool {
-        if self.roots[alias.root].kind == RootKind::Captured {
+        if self.roots[alias.root].kind == RootKind::Captured && !alias.is_behind_reference() {
             let owner = Owner::Other("the closure".to_string());
             let ty = self.place_type(alias).unwrap_or_default();
             self.report_kept(&self.describe(place), &ty, &owner, span, only_if);
@@ -2358,8 +2368,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let message = format!(
                     "cannot move '{name}': it is behind a reference, and its owner keeps it"
                 );
-                let help = "use the value where it is, or take it by value and return it";
-                self.unique_error("E1327", message, span, help.to_string(), ty);
+                let help = format!("use the value where it is, or give the place a new value in the same statement: `{name} = change({name})`");
+                self.unique_error("E1327", message, span, help, ty);
                 return;
             }
         }
@@ -2540,7 +2550,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
                 self.eval(expr, Want::Nothing);
             }
-            ir::Stmt::Return { expr, .. } => self.eval_return(expr.as_ref()),
+            ir::Stmt::Return { expr, span } => self.eval_return(expr.as_ref(), *span),
         }
     }
 
@@ -2618,6 +2628,72 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn eval_assign(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        compound: bool,
+        expr: &ir::Expr,
+        span: Span,
+    ) {
+        let assigned = self
+            .lookup(target)
+            .map(|root| Place::assigned(root, path))
+            .filter(|place| !compound && place.is_behind_reference())
+            .filter(|place| place.vector_around().is_none());
+        let is_refilled = assigned.is_some();
+        self.refilled
+            .extend(assigned.map(|place| (place, self.loops.len())));
+        self.assign(target, path, compound, expr, span);
+        if is_refilled {
+            self.refilled.pop();
+        }
+    }
+
+    /// Whether the statement around the current code fills `place` again.
+    fn is_refilled(&self, place: &Place) -> bool {
+        self.refilled
+            .iter()
+            .any(|(refilled, _)| fills(refilled, place))
+    }
+
+    /// The code leaves its statement, for a loop around it (`Some`) or for the
+    /// caller. A place behind a reference must not stay empty.
+    fn check_refilled(&mut self, outer_loop: Option<usize>, span: Span) {
+        if self.state.unreachable {
+            return;
+        }
+        let is_left = |place: &Place| {
+            let mut statements = self
+                .refilled
+                .iter()
+                .filter(|(refilled, _)| fills(refilled, place));
+            outer_loop.is_none_or(|index| statements.any(|(_, loops)| index < *loops))
+        };
+        let empty: Vec<_> = (self.state.moved.iter())
+            .filter(|(place, _)| place.is_behind_reference() && is_left(place))
+            .map(|(place, why)| (place.clone(), why.clone()))
+            .collect();
+        for (place, why) in empty {
+            self.state.moved.remove(&place);
+            if let Some(params) = &why.only_if {
+                self.copies_type_params(params, why.span);
+                continue;
+            }
+            let name = self.describe(&place);
+            let ty = self.place_type(&place).unwrap_or_default();
+            let message = format!(
+                "cannot move '{name}': it is behind a reference, and the code can leave the statement before '{name}' has a new value"
+            );
+            let help =
+                format!("compute the value that can leave the statement before '{name}' is used");
+            let file = self.info.file.clone();
+            let diagnostic = self.unique_error("E1327", message, why.span, help, &ty);
+            let label = "the code can leave the statement here".to_string();
+            Self::note(diagnostic, &file, span, label);
+        }
+    }
+
+    fn assign(
         &mut self,
         target: &str,
         path: &[ir::PlaceProjection],
@@ -2743,7 +2819,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
-    fn eval_return(&mut self, expr: Option<&ir::Expr>) {
+    fn eval_return(&mut self, expr: Option<&ir::Expr>, span: Span) {
         match expr {
             Some(expr) => {
                 let flow = self.eval(expr, Want::Value);
@@ -2753,6 +2829,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             None => self.check_function_exit(),
         }
+        self.check_refilled(None, span);
         self.state.unreachable = true;
     }
 
@@ -2965,6 +3042,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     flow = self.finish_branch(found, value, Want::Value);
                 }
                 if let Some(index) = self.loop_index(label.as_deref()) {
+                    self.check_refilled(Some(index), expr.span);
                     let ended = self.scope_roots[self.loops[index].depth..].concat();
                     self.leave_scope_of(&ended, &mut flow, expr.span);
                     let state = self.state_outside(self.loops[index].depth);
@@ -2976,6 +3054,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             ir::ExprKind::Continue { label } => {
                 if let Some(index) = self.loop_index(label.as_deref()) {
+                    self.check_refilled(Some(index), expr.span);
                     let state = self.state_outside(self.loops[index].depth);
                     self.loops[index].continues.join(state);
                 }
@@ -2983,7 +3062,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 Flow::default()
             }
             ir::ExprKind::Return { expr: value } => {
-                self.eval_return(value.as_deref());
+                self.eval_return(value.as_deref(), expr.span);
                 Flow::default()
             }
             ir::ExprKind::Match {
@@ -3025,6 +3104,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             ir::ExprKind::Try { expr: inner } => {
                 let flow = self.eval(inner, Want::Value);
+                self.check_refilled(None, expr.span);
                 self.check_function_exit();
                 if !self.holds(&self.expr_type(expr)).any() {
                     return Flow::default();
@@ -3211,6 +3291,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let scopes = std::mem::take(&mut self.scopes);
         let scope_roots = std::mem::take(&mut self.scope_roots);
         let loops = std::mem::take(&mut self.loops);
+        let refilled = std::mem::take(&mut self.refilled);
         self.closures += 1;
         self.open_scope();
         for (name, ty) in captured {
@@ -3232,6 +3313,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         self.closures -= 1;
         self.loops = loops;
+        self.refilled = refilled;
         self.scope_roots = scope_roots;
         self.scopes = scopes;
         self.state = outer;
@@ -3943,6 +4025,15 @@ fn handle_owner(expr: &ir::Expr) -> Option<&ir::Expr> {
         ir::ExprKind::FieldAccess { base, field } if field == "handle" => Some(base),
         _ => None,
     }
+}
+
+/// Whether a new value in `refilled` also fills `place`. An element of a vector
+/// inside does not count: nothing marks the element as empty.
+fn fills(refilled: &Place, place: &Place) -> bool {
+    place.is_within(refilled)
+        && !place.path[refilled.path.len()..]
+            .iter()
+            .any(|step| step == ELEMENT_STEP)
 }
 
 /// The part of `path` before the first payload: the generated code moves a

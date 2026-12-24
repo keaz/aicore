@@ -146,8 +146,62 @@ fn mark(d: RefMut[Noisy], s: String) -> () { d.name = both(d.name, s); d.tags = 
 
 fn renew(d: RefMut[Noisy], new: Noisy) -> () effects { io } capabilities { io } { *d = new; }
 
+fn add(d: Noisy, s: String) -> Noisy { let mut e = d; e.tags = vec.push(e.tags, both(e.name, s)); e }
+
+fn add_in(d: RefMut[Noisy], s: String) -> () { *d = add(*d, s); }
+
+fn take_out[T](r: RefMut[T], new: T) -> T { let mut old = new; *r = { let next = old; old = *r; next }; old }
+
+fn held(o: Ref[Option[Noisy]]) -> Int { match *o { Some(d) => d.tags.len, None => 0 } }
+
+fn lots(v: Ref[Vec[Noisy]]) -> Int { let mut n = 0; for i in 0..v.len { n = n + v[i].tags.len; }; n }
+
 fn show(r: Result[String, String]) -> () effects { io } capabilities { io } { match r { Ok(s) => println_str(both("ok", s)), Err(s) => println_str(both("err", s)) } }
 '''
+
+# Statements that make the new value of the place behind the reference `@` from the
+# old one, by the type of the place: how a value of it starts, how many tags it has,
+# and the statements. Each one adds one tag. `both` can panic in them, also while the
+# place is empty.
+USE_UP = {
+    "Noisy": ("$", "@.tags.len", [
+        "*@ = add(*@, s);",
+        "add_in(@, s);",
+        "*@ = { let t = *@; let u = both(s, t.name); add(t, u) };",
+        "*@ = { let mut t = *@; let u = both(s, \"m\"); t.tags = vec.push(t.tags, both(u, s)); t };",
+        "*@ = if flag(sl(s)) { add(*@, s) } else { let t = *@; add(t, both(s, \"e\")) };",
+        "*@ = { let mut t = *@; let mut i = 0; loop { i = i + 1; if i > 2 { break; } else { () }; "
+        "t.name = both(t.name, s); }; add(t, s) };",
+        "*@ = add(take_out(@, noisy(s, [s])), s);",
+        "*@ = { let t = *@; *@ = noisy(both(s, \"i\"), [s]); add(t, s) };",
+    ]),
+    "Crate": ("Crate { left: $, right: $, label: \"crate\" }", "@.left.tags.len + @.right.tags.len", [
+        "@.left = add(@.left, s);",
+        "add_in(&mut @.right, s);",
+        "@.right = { let t = @.right; add(t, both(@.left.name, s)) };",
+        "*@ = Crate { left: @.right, right: add(@.left, s), label: both(s, \"l\") };",
+        "*@ = Crate { left: add(@.left, both(s, @.right.name)), right: @.right, label: @.label };",
+        "*@ = match *@ { Crate { left, right, label } => Crate { left: right, right: add(left, label), "
+        "label: s } };",
+    ]),
+    "Option": ("Some($)", "held(&*@)", [
+        "*@ = match *@ { Some(d) => Some(add(d, s)), None => Some(noisy(s, [s])) };",
+        "*@ = match *@ { Some(d) => { let e = d; let u = both(s, \"o\"); Some(add(e, u)) }, None => None() };",
+        "*@ = { let t = take_out(@, None()); match t { Some(d) => Some(add(d, s)), None => None() } };",
+    ]),
+    "Vec": ("[$, $]", "lots(&*@)", [
+        "*@ = vec.push(*@, noisy(s, [both(s, \"v\")]));",
+        "*@ = { let mut out: Vec[Noisy] = []; for d in *@ { out = vec.push(out, d); }; "
+        "vec.push(out, noisy(both(s, \"w\"), [s])) };",
+        "*@ = { let (x, rest) = vec.take_at(*@, 0); match x { Some(d) => vec.push(rest, add(d, s)), "
+        "None => rest } };",
+    ]),
+    "Box": ("box.new_box($)", "(**@).tags.len", [
+        "**@ = add(**@, s);",
+        "add_in(&mut **@, s);",
+        "*@ = box.new_box(add(**@, s));",
+    ]),
+}
 
 # Where a program can panic, with the text of the prelude for it. `both` is in most
 # expressions, so a panic in a call can come everywhere. A second panic, in a `drop`
@@ -1085,7 +1139,7 @@ class Lender(Generator):
         if self.chance(0.3):
             forms = [
                 self.lend, self.lend, self.lend_element, self.call_with_reference,
-                self.change_element, self.give_and_lend,
+                self.change_element, self.give_and_lend, self.use_up,
             ]
             return self.random.choice(forms)(env, depth)
         return super().statement(env, depth)
@@ -1136,6 +1190,27 @@ class Lender(Generator):
             return [value, self.note(Node("S", call))]
         look = self.note(Node("S", f"over({name}, &{name}.tags[0])"))
         return [value, Node("stmt", f"if {name}.tags.len > 0 {{", Node("block", look), "} else { () };")]
+
+    def use_up(self, env: Env, _depth: int) -> list[Node]:
+        """Changes a value with one owner behind a `RefMut`, see `USE_UP`. The
+        program stops when a statement loses or repeats a tag."""
+        start, tags, forms = USE_UP[self.random.choice(list(USE_UP))]
+        name, reference, was = self.name("own"), self.name("r"), self.name("was")
+        first, *others = start.split("$")
+        value: list[Node | str] = [first]
+        for rest in others:
+            value += ["noisy(", self.string(env, 1), ", ", self.vector(env, 1), ")", rest]
+        text = lambda form: form.replace("@", reference)
+        parts = [
+            Node("code", f"let mut {name} = ", *value, ";"),
+            Node("code", f"let {reference} = &mut {name};\nlet {was} = {text(tags)};"),
+        ]
+        steps = self.random.randrange(1, 4)
+        for _ in range(steps):
+            new = self.string({**env, "s": Var("S")} if len(parts) > 2 else env, 1)
+            parts.append(Node("code", "let s = ", new, ";\n" + text(self.random.choice(forms))))
+        parts.append(Node("code", f'same(f"{{{text(tags)}}}", f"{{{was} + {steps}}}");'))
+        return [Node("stmt", "{", Node("block", *parts), "};")]
 
     def lend_element(self, env: Env, depth: int) -> list[Node]:
         """A block with a reference to the first element of a vector, or to a part

@@ -419,9 +419,13 @@ Memory:
 
 - A change through a `RefMut` keeps the [value semantics](#value-semantics-of-collections): what shares storage with the place does not see it. The storage is copied before the first change when it has a second owner, and later changes work in place. The contents of a box get their own cell when `&mut *b` is taken, and a vector its own elements when `&mut v[i]` is taken.
 - The index in `&v[i]` is checked when the reference is made. An element that does not exist stops the program with `index_out_of_bounds{op:index}`.
-- What a reference names belongs to its owner. Nothing is moved out from behind a reference, and the end of a reference releases nothing. For a value with one owner, `*r` is therefore only a name for the value in its place, also as the result of a function such as `fn current(r: Ref[Job]) -> Job { *r }`. The caller can read it. To keep it is `E1327`, and to use it after the owner gave the value up is `E1277`. `*r = value` releases the old value, and runs its `drop`.
+- What a reference names belongs to its owner, and the end of a reference releases nothing. For a value with one owner, `*r` is only a name for the value in its place, also as the result of a function such as `fn current(r: Ref[Job]) -> Job { *r }`. The caller can read it. To keep it is `E1327`, and to use it after the owner gave the value up is `E1277`. `*r = value` releases the old value, and runs its `drop`.
+- A value with one owner does not move out from behind a reference (`E1327`), except in the statement that gives the same place a new value: `*m = map.insert(*m, k, v);`, `r.job = next(r.job);`, `*slot = match *slot { Some(job) => Some(next(job)), None => None };`. The place is empty until the statement ends:
+  - A second use of the place in between is `E1277`, also through a call, a closure or another reference.
+  - The code cannot leave the statement in between with `return`, `?`, `break` or `continue` (`E1327`). Compute what can leave before the statement. A panic can leave it: the owner then releases an empty place, and nothing is released twice.
+  - An element of a vector does not count as such a place, and neither does a part of a type with a `drop` method. Change it with a function that gets `&mut v[i]`, or take it out with `vec.take_at`.
 
-Examples: [`references.aic`](../../examples/core/references.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
+Examples: [`references.aic`](../../examples/core/references.aic), [`change_behind_reference.aic`](../../examples/core/change_behind_reference.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
 
 ## Semantics and Rules
 
@@ -870,7 +874,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
 - `E1278`: move of a value with a resource handle or a `drop` method while a reference to it is still used
 - `E1298`: assignment through a `Ref`
-- `E1327`: move of such a value out of something that keeps it, or from behind a reference
+- `E1327`: move of such a value out of something that keeps it, or from behind a reference without a new value in the same statement
 - `E1332`: a reference that gets away from its place: stored, returned, captured by a closure that something keeps, held across `await`, or given to another thread
 - `E1333`: an argument that overlaps with a `RefMut` argument of the same call
 - `E1334`: a place that ends while a reference to it is still used

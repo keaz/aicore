@@ -6,7 +6,8 @@
 //!
 //! The value behind a reference is a place like any other one. Its root is the
 //! slot of the reference, which holds the address (`Local::indirect`). Nothing
-//! is taken or released there (ADR 0002, rule 10).
+//! is released there, and a value is taken only when the same statement fills
+//! the place again (ADR 0002, rule 10).
 
 use super::generator_borrow::Alias;
 use super::generator_memory::ValuePlace;
@@ -138,8 +139,14 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// The value behind the reference `base`, which stays where it is.
-    pub(super) fn gen_dereference(&mut self, base: &ir::Expr, fctx: &mut FnCtx) -> Option<Value> {
+    /// The value behind the reference `base`. It stays where it is, unless the
+    /// statement around the expression `node` fills the place again.
+    pub(super) fn gen_dereference(
+        &mut self,
+        node: ir::NodeId,
+        base: &ir::Expr,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
         let root = match referenced_local(base, fctx) {
             Some(root) => {
                 self.note_reference(&root.ptr, None, fctx);
@@ -169,7 +176,9 @@ impl<'a> Generator<'a> {
         let value = self.load_local(&root, fctx);
         if self.type_has_shared(&value.ty) {
             let repr = value.repr.as_deref().unwrap_or_default();
-            fctx.mem.track_place(repr, root, Vec::new());
+            let moved = self.moved_parts(node, &root, fctx);
+            fctx.mem
+                .track_place_with_moves(repr, root, Vec::new(), moved);
         }
         Some(value)
     }
@@ -178,6 +187,7 @@ impl<'a> Generator<'a> {
     /// value that says so, it came from the caller: a parameter, or what a
     /// closure captured.
     pub(super) fn note_reference(&mut self, slot: &str, value: Option<&Value>, fctx: &mut FnCtx) {
+        fctx.mem.reference_slots.insert(slot.to_string());
         let known = fctx.mem.aliases.get(slot);
         let Some(value) = value else {
             if known.is_none() {
