@@ -526,6 +526,8 @@ struct Walk<'a> {
     new: Option<&'a str>,
     item: usize,
     generics: Vec<TypeParameter>,
+    /// The type that `Self` is in an `impl`.
+    self_type: Option<&'a str>,
     locals: Vec<Variable>,
     /// The types of the values that the `let` statements of an item give to a name.
     lets: BTreeMap<(usize, String), BTreeSet<String>>,
@@ -689,6 +691,11 @@ impl<'a> Walk<'a> {
 
     /// The items that `path`, a name with or without a module, can mean.
     fn items_named(&self, path: &str, group: Group) -> Vec<usize> {
+        // The word `Self` itself is no name of the type.
+        let path = match self.self_type {
+            Some(ty) if path == "Self" && !self.is(path) => ty,
+            _ => path,
+        };
         match path.rsplit_once('.') {
             Some((module, name)) => self.names.find_in(module, name, group),
             None => self.names.find(path, group),
@@ -1064,7 +1071,13 @@ impl<'a> Walk<'a> {
                 }
                 def.target.iter().for_each(|it| self.ty(it));
                 def.trait_args.iter().for_each(|it| self.ty(it));
+                let target = def.target.iter().chain(def.trait_args.first()).next();
+                self.self_type = target.and_then(|ty| match &ty.kind {
+                    ast::TypeKind::Named { name, .. } => Some(name.as_str()),
+                    _ => None,
+                });
                 self.walk_methods(index, &def.methods);
+                self.self_type = None;
             }
         }
         self.generics.clear();
@@ -1902,6 +1915,7 @@ impl Names {
                 new: self.new.as_deref(),
                 item: 0,
                 generics: Vec::new(),
+                self_type: None,
                 locals: Vec::new(),
                 lets: BTreeMap::new(),
                 bound: None,
@@ -2834,6 +2848,131 @@ mod tests {
         }
         // `Left` and `Right` have nothing to do with each other.
         assert_eq!(changed("fn ^turn", "other").len(), 2);
+    }
+
+    #[test]
+    fn a_rename_keeps_equal_method_names_of_several_traits_apart() {
+        let project = one_file(
+            "module app.main;\n\
+             trait Plain[T] { fn label(self: T) -> Int; fn pick[U](self: T, a: U, b: U) -> U; }\n\
+             trait Fancy[T] { fn label(self: T) -> Int; }\n\
+             trait To[T, U] { fn to(self: T) -> U; }\n\
+             trait ToInt[T]: To[T, Int];\n\
+             struct Card { n: Int }\n\
+             impl Card { fn label(self) -> Int { self.n } fn of(n: Int) -> Self { Self { n: n } } }\n\
+             impl Plain[Card] {\n\
+             \x20   fn label(self: Self) -> Int { let Self { n } = self; Self::of(n).n + 1 }\n\
+             \x20   fn pick[V](self: Self, a: V, b: V) -> V { if self.n > 1 { a } else { b } }\n\
+             }\n\
+             impl Fancy[Card] { fn label(self: Self) -> Int { self.n + 2 } }\n\
+             impl To[Card, Int] { fn to(self: Self) -> Int { self.n } }\n\
+             impl To[Card, Bool] { fn to(self: Self) -> Bool { self.n > 0 } }\n\
+             impl ToInt[Card];\n\
+             fn plain[P: Plain](x: P) -> Int { x.label() + x.pick(1, 2) }\n\
+             fn fancy[P: Fancy](x: P) -> Int { x.label() }\n\
+             fn int[P: ToInt](x: P) -> Int { x.to() }\n\
+             fn main() -> Int { let c = Card::of(3); c.label() + plain(c) + fancy(c) + int(c) }\n",
+        );
+        let changed = |mark: &str, new: &str| {
+            let lines = project.changed_lines("src/main.aic", mark, new);
+            let lines = lines.into_iter().map(|line| line.replace("main.aic: ", ""));
+            lines.collect::<Vec<_>>()
+        };
+        let plain = [
+            "trait Plain[T] { fn text(self: T) -> Int; fn pick[U](self: T, a: U, b: U) -> U; }",
+            "fn text(self: Self) -> Int { let Self { n } = self; Self::of(n).n + 1 }",
+            "fn plain[P: Plain](x: P) -> Int { x.text() + x.pick(1, 2) }",
+        ];
+        for mark in ["Plain[T] { fn ^label", "x.^label() + x.pick"] {
+            assert_eq!(changed(mark, "text"), plain, "{mark}");
+        }
+        assert_eq!(
+            changed("Fancy[Card] { fn ^label", "text"),
+            [
+                "trait Fancy[T] { fn text(self: T) -> Int; }",
+                "impl Fancy[Card] { fn text(self: Self) -> Int { self.n + 2 } }",
+                "fn fancy[P: Fancy](x: P) -> Int { x.text() }",
+            ]
+        );
+        assert_eq!(
+            changed("c.^label()", "text"),
+            [
+                "impl Card { fn text(self) -> Int { self.n } fn of(n: Int) -> Self { Self { n: n } } }",
+                "fn main() -> Int { let c = Card::of(3); c.text() + plain(c) + fancy(c) + int(c) }",
+            ]
+        );
+        assert_eq!(
+            changed("x.^to()", "into"),
+            [
+                "trait To[T, U] { fn into(self: T) -> U; }",
+                "impl To[Card, Int] { fn into(self: Self) -> Int { self.n } }",
+                "impl To[Card, Bool] { fn into(self: Self) -> Bool { self.n > 0 } }",
+                "fn int[P: ToInt](x: P) -> Int { x.into() }",
+            ]
+        );
+        assert_eq!(
+            changed("x.^pick(1, 2)", "take"),
+            [
+                "trait Plain[T] { fn label(self: T) -> Int; fn take[U](self: T, a: U, b: U) -> U; }",
+                "fn take[V](self: Self, a: V, b: V) -> V { if self.n > 1 { a } else { b } }",
+                "fn plain[P: Plain](x: P) -> Int { x.label() + x.take(1, 2) }",
+            ]
+        );
+        assert_eq!(
+            changed("Self::^of(n)", "with"),
+            [
+                "impl Card { fn label(self) -> Int { self.n } fn with(n: Int) -> Self { Self { n: n } } }",
+                "fn label(self: Self) -> Int { let Self { n } = self; Self::with(n).n + 1 }",
+                "fn main() -> Int { let c = Card::with(3); c.label() + plain(c) + fancy(c) + int(c) }",
+            ]
+        );
+        let changed = changed("struct ^Card", "Sheet");
+        assert_eq!(changed.len(), 8, "{changed:#?}");
+        let changed = project.changed_lines("src/main.aic", "Card { ^n: Int", "count");
+        assert_eq!(changed.len(), 7, "{changed:#?}");
+    }
+
+    #[test]
+    fn a_rename_knows_the_parts_of_self() {
+        let project = one_file(
+            "module app.main;\n\
+             trait Turn[T] { fn turn(self: T) -> T; }\n\
+             enum Light { Red, Green(Int) }\n\
+             struct Point { x: Int, y: Int }\n\
+             impl Turn[Light] {\n\
+             \x20   fn turn(self: Self) -> Self { match self { Self::Red => Self::Green(1), Green(n) => Self::Red } }\n\
+             }\n\
+             impl Turn[Point] {\n\
+             \x20   fn turn(self: Self) -> Self {\n\
+             \x20       let made: Self = Self { x: self.y, y: self.x };\n\
+             \x20       match made { Self { x, .. } => Self { x: x, y: made.y } }\n\
+             \x20   }\n\
+             }\n\
+             fn main() -> Int { Point { x: 1, y: 2 }.turn().x }\n",
+        );
+        let lines = |mark: &str, new: &str| {
+            let lines = project.changed_lines("src/main.aic", mark, new);
+            let lines = lines.into_iter().map(|line| line.replace("main.aic: ", ""));
+            lines.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines("Self::^Red =>", "Stop"),
+            [
+                "enum Light { Stop, Green(Int) }",
+                "fn turn(self: Self) -> Self { match self { Self::Stop => Self::Green(1), Green(n) => Self::Stop } }",
+            ]
+        );
+        assert_eq!(
+            lines("Point { ^x: Int", "left"),
+            [
+                "struct Point { left: Int, y: Int }",
+                "let made: Self = Self { left: self.y, y: self.left };",
+                "match made { Self { left: x, .. } => Self { left: x, y: made.y } }",
+                "fn main() -> Int { Point { left: 1, y: 2 }.turn().left }",
+            ]
+        );
+        let reason = project.refusal("src/main.aic", "let made: ^Self", "Other");
+        assert!(reason.contains("a type of the language"), "{reason}");
     }
 
     #[test]
