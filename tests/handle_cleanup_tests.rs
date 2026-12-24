@@ -1555,6 +1555,52 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 #[test]
+fn a_send_without_an_owner_has_no_result_for_a_second_name() {
+    let Some(dir) = tls_dir() else { return };
+    // Whether the send is over when its owner goes away makes no difference.
+    let source = r#"
+fn sent(op: AsyncIntOp) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match async_wait_int(op, 5000) { Ok(n) => f"sent {n}", Err(err) => match err { NotFound => "not found", _ => net_error(err) } }
+}
+fn tls_sent(op: AsyncIntOp) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_wait_int(op, 5000) { Ok(n) => f"sent {n}", Err(err) => match err { ProtocolError => "not found", _ => tls_error(err) } }
+}
+fn send(s: TcpStream) -> AsyncIntOp effects { net, concurrency } capabilities { net, concurrency } {
+    match async_tcp_send_submit(s, bytes.from_string("hello")) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } }
+}
+fn tls_send_later(s: TlsStream) -> AsyncIntOp effects { net, concurrency } capabilities { net, concurrency } {
+    match tls_async_send_submit(s, bytes.from_string("hello"), 5000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } }
+}
+fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    let both = pair(l);
+    let mut found = 0;
+    let mut tls_found = 0;
+    for _ in 0..50 {
+        let id = { let op = send(client); op.handle };
+        found = found + one(sent(AsyncIntOp { handle: id }) != "not found");
+        let tls_id = { let op = tls_send_later(both.0); op.handle };
+        tls_found = tls_found + one(tls_sent(AsyncIntOp { handle: tls_id }) != "not found");
+    };
+    print_int(found);
+    print_int(tls_found);
+    println_str(sent(send(client)));
+    println_str(tls_sent(tls_send_later(both.0)));
+    let _end = async_shutdown();
+    let _tls_end = tls_async_shutdown();
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "0; 0; sent 5; sent 5",
+    );
+}
+
+#[test]
 fn a_program_can_end_right_after_it_forgets_a_tls_operation() {
     // The thread of the operation still has memory at that moment. The leak
     // report waits for it.
@@ -1733,6 +1779,40 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
         "dropped a; run a; close a; over; run b; close b; over; run c; still there true; close c; \
          cancel; close d; over; run e; joined e; close e; not found; not found; over",
     );
+}
+
+#[test]
+fn a_task_that_is_over_has_no_result_for_a_second_name() {
+    // The `drop` of the thread-local value keeps the thread of the task busy after the task
+    // has its result.
+    let dir = tempdir().expect("tempdir");
+    let source = r#"
+import std.concurrent;
+import std.io;
+import std.time;
+
+trait Drop[T] { fn drop(self: T) -> () effects { time } capabilities { time }; }
+struct Slow { number: Int }
+impl Drop[Slow] {
+    fn drop(self: Slow) -> () effects { time } capabilities { time } { sleep_ms(1000); }
+}
+fn result(id: Int) -> String effects { concurrency } capabilities { concurrency } {
+    let task: Task[String] = Task { handle: id };
+    match join_value(task) { Ok(text) => text, Err(err) => match err { NotFound => "not found", _ => "other" } }
+}
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let local = thread_local(|| -> Slow { Slow { number: 1 } });
+    let works = || -> String { sleep_ms(400); f"result {tl_get(local).number}" };
+    // This join waits before the end of the task.
+    let early = { let task = spawn(works); task.handle };
+    println_str(result(early));
+    let late = { let task = spawn(works); task.handle };
+    sleep_ms(900);
+    println_str(result(late));
+    0
+}
+"#;
+    assert_program(dir.path(), source, "result 1; not found");
 }
 
 #[test]

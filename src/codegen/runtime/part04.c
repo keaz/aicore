@@ -2528,7 +2528,7 @@ static int64_t aic_rt_net_async_take_result(
         pthread_mutex_unlock(&op->mutex);
         return 6;
     }
-    if (op->claimed) {
+    if (op->claimed || op->abandoned) {
         pthread_mutex_unlock(&op->mutex);
         return 1;
     }
@@ -4929,7 +4929,7 @@ static int64_t aic_rt_tls_async_take_result(
     if (pthread_mutex_lock(&op->mutex) != 0) {
         return 7;
     }
-    if (op->op_kind != op_kind || op->claimed) {
+    if (op->op_kind != op_kind || op->claimed || op->abandoned) {
         pthread_mutex_unlock(&op->mutex);
         return 5;
     }

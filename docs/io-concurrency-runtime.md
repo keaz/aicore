@@ -314,7 +314,9 @@ program does not have to wait for an operation. The last copy ends it, and never
   theirs back in another order. A receive that waits already gets it within about 50 ms.
 - `AsyncStringOp { handle: id }` is a second name and no owner. When the last owner is
   gone, a wait through a second name gets `NotFound` (`ProtocolError` for `std.tls`),
-  unless it waited already. Then it gets the result.
+  also when a send still runs. A wait that started before that gets the result.
+- The operations of `std.fs` have no such exception: without an owner, every wait gets
+  `InvalidInput`. Give the thread that waits a copy of the operation.
 - The number in `op.handle` only names the operation. Do not compute with it: that of
   `std.tls` is 2,305,843,009,213,693,952 (2^61) or more.
 - A future that is dropped while it waits cancels its operation, also a send, and does

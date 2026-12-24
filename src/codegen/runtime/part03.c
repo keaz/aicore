@@ -4583,6 +4583,12 @@ static int64_t aic_rt_conc_join_internal(
     if (error != 0) {
         return aic_rt_conc_map_errno(error);
     }
+    if (slot->dropped && slot->finished && use != AIC_CONC_RESULT_DISCARD) {
+        /* The thread of the task releases the result, because no owner is left. Whether
+         * it did that already must make no difference. */
+        pthread_mutex_unlock(&slot->mutex);
+        return 1;
+    }
     /* The scope of a task waits until another thread has released the result, and
      * not only until the task is finished. */
     slot->waiting += 1;
