@@ -1,0 +1,43 @@
+module examples.core.branch_integer_types;
+
+// The paths of `if`, `match` and `loop` can give integers of different types. The
+// value has the widest of them, and the others widen without a cast.
+
+import std.io;
+
+fn level(sample: UInt8, known: Bool, fallback: Int) -> Int {
+    let shown = if known {
+        sample
+    } else {
+        fallback
+    };
+    shown + 1000
+}
+
+fn read(step: UInt8, offset: Int8) -> Int {
+    // Neither type holds the values of the other. The result says `Int`.
+    match step {
+        0 => offset,
+        _ => step,
+    }
+}
+
+fn first_over(limit: UInt16, start: UInt8) -> UInt16 {
+    let mut next = start;
+    loop {
+        if next == 255 {
+            break limit;
+        };
+        if next as UInt16 > limit {
+            break next;
+        };
+        next = next.saturating_mul(2);
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"level {level(7, true, 300)} {level(7, false, 300)}");
+    println_str(f"read {read(0, -5)} {read(9, -5)}");
+    println_str(f"first over {first_over(100, 3)} {first_over(1000, 3)}");
+    0
+}

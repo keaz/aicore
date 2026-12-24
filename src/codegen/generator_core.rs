@@ -4568,7 +4568,7 @@ impl<'a> Generator<'a> {
 
     /// Parses a type the checker recorded for `expr`. Inside a generic
     /// instance the instance's type arguments replace the type parameters.
-    /// The type of an `if` or `match` is only a hint for lowering branches
+    /// The type of an `if`, `match` or `loop` is only a hint for lowering branches
     /// that need context (`None`, `Err(e)`): when it cannot be lowered here
     /// (a closure type, a parameter of an enclosing scope), it is dropped
     /// without a diagnostic and the branches are lowered as before.
@@ -4579,7 +4579,7 @@ impl<'a> Generator<'a> {
         };
         if !matches!(
             expr.kind,
-            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
+            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
         ) {
             return self.parse_type_repr(&concrete, expr.span);
         }
@@ -4971,7 +4971,9 @@ impl<'a> Generator<'a> {
             ir::ExprKind::While { cond, body, label } => {
                 self.gen_while(cond, body, label.as_deref(), fctx)
             }
-            ir::ExprKind::Loop { body, label } => self.gen_loop(body, label.as_deref(), fctx),
+            ir::ExprKind::Loop { body, label } => {
+                self.gen_loop(body, label.as_deref(), expected_ty, fctx)
+            }
             ir::ExprKind::Return { expr: value } => {
                 self.gen_return(value.as_deref(), expr.span, fctx);
                 Some(Value {

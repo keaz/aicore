@@ -1,7 +1,8 @@
-//! The type of a number literal without a suffix, and of the other values that
-//! get their type from a value beside them (`[]`, `None()`).
+//! The type of a number literal without a suffix, of the other values that get
+//! their type from a value beside them (`[]`, `None()`), and of branches with
+//! integers of different types.
 //!
-//! It takes the type that its context expects, and next to a value it takes the
+//! A literal takes the type that its context expects, and next to a value it takes the
 //! type of that value, on both sides. Most lines call `wrapping_add` or `~`,
 //! whose results say the width.
 
@@ -255,6 +256,77 @@ fn a_literal_outside_of_the_type_is_a_range_error() {
     for (source, expected) in cases {
         let error = first_error(source);
         assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
+fn integers_of_different_types_meet_in_the_widest_type_of_the_paths() {
+    // `if c { i } else { n }` failed in the build, and the other order in the check.
+    let declarations = r#"
+fn pick(c: Bool, n: UInt8, i: Int) -> Int { if c { n } else { i } }
+fn byte(n: Int) -> UInt8 { if n > 100 { 250 } else { byte(n + 50) } }
+fn big(n: Int) -> Int { n * 1000 }
+fn tail(c: Bool) -> Int { if c { byte(3) } else { big(3) } }
+fn turn(k: UInt8, i: Int, n: UInt8, m: Int16) -> Int {
+    let value = loop {
+        if k == 0 { break n; };
+        if k == 1 { break m; };
+        break i;
+    };
+    value + 1000
+}
+"#;
+    let head = "let i = 300; let n = 200u8; let m = -5i8; let c = n > 3;";
+    let cases = [
+        ("let x = if c { n } else { i }; println_str(f\"{x + 1000}\");", "1200"),
+        ("let x = if c { i } else { n }; println_str(f\"{x + 1000}\");", "1300"),
+        ("let x: Int = if !c { i } else if c { n } else { m }; println_str(f\"{x + 1000}\");", "1200"),
+        ("println_str(f\"{pick(true, n, i)} {pick(false, n, i)} {tail(true)} {tail(false)}\");", "200 300 250 3000"),
+        ("let x = match n { 1 => m, 200 => n, _ => i }; println_str(f\"{x + 1000}\");", "1200"),
+        ("let x = match m { -5 => m, _ => 7i16 }; println_str(f\"{x.wrapping_sub(32767)}\");", "32764"),
+        ("println_str(f\"{turn(0, i, n, -6)} {turn(1, i, n, -6)} {turn(2, i, n, -6)}\");", "1200 994 1300"),
+        ("let x = 'o: loop { loop { if c { break 'o n; }; break; }; break 'o i; }; println_str(f\"{x + 1000}\");", "1200"),
+        // The expected type holds both, and neither of them holds the other.
+        ("let x: Int = if c { m } else { n }; let y: Int = match n { 1 => m, _ => n }; println_str(f\"{x} {y}\");", "-5 200"),
+        ("let x: Int = loop { if !c { break m; }; break n; }; println_str(f\"{x}\");", "200"),
+        ("let o = Some(if c { n } else { i }); println_str(f\"{o == Some(200)}\");", "true"),
+        ("let x = if let Some(k) = Some(n) { k } else { i }; println_str(f\"{x + 1000}\");", "1200"),
+        // The same for a part of a type.
+        ("let o = loop { if !c { break None; }; break Some(n); }; println_str(f\"{o == Some(200u8)}\");", "true"),
+    ];
+    let cases = cases.map(|(source, line)| (format!("{head} {source}"), line));
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(source, line)| (source.as_str(), *line))
+        .collect();
+    assert_prints(declarations, &cases);
+}
+
+#[test]
+fn paths_without_a_common_type_are_errors() {
+    let head = "let i = 300; let n = 200u8; let m = -5i8; let c = n > 3;";
+    let cases = [
+        ("let x = if c { m } else { n };", "E1220"),
+        ("let x = match n { 1 => m, _ => n };", "E1221"),
+        (
+            "let x = loop { if c { break m; }; break n; };",
+            "E1274 break type 'UInt8' does not match loop break type 'Int8'",
+        ),
+        // The second `if` is a path of the first one and needs a type of its own.
+        (
+            "let x = if c { i } else if c { n } else { m };",
+            "E1220 if branches must have same type (then 'UInt8', else 'Int8')",
+        ),
+        ("while c { break n; };", "E1274"),
+        ("let x = if c { Some(n) } else { Some(i) };", "E1220"),
+        (
+            "let x: UInt8 = if c { n } else { i };",
+            "E1204 let binding 'x' expected type 'UInt8', found 'Int'",
+        ),
+    ];
+    for (source, expected) in cases {
+        let error = first_error(&format!("{head} {source}"));
+        assert!(error.starts_with(expected), "{source}: {error}");
     }
 }
 

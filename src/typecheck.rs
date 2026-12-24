@@ -14,6 +14,7 @@ use crate::std_policy::find_deprecated_api;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
+mod branch_types;
 mod core_traits;
 mod generic_parts;
 mod map_elements;
@@ -717,7 +718,8 @@ struct ExprContext {
 
 #[derive(Debug, Clone, Default)]
 struct LoopContext {
-    break_ty: Option<String>,
+    /// The type and the place of each `break` of the loop.
+    breaks: Vec<(String, crate::span::Span)>,
     /// The type that the context expects of the loop.
     expected_ty: Option<String>,
     /// `'label` of a labeled loop, without the quote.
@@ -7185,7 +7187,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Records the type of an `if` or `match` expression for code
+    /// Records the type of an `if`, `match` or `loop` expression for code
     /// generation. Codegen lowers each branch on its own: without this
     /// type, a branch such as `None` or `Err(e)` that only gets its full
     /// type from a sibling branch (`Some(1)`, `Ok(f"{v}")`) lowers to an
@@ -7502,7 +7504,7 @@ impl<'a> Checker<'a> {
         }
         if matches!(
             expr.kind,
-            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
+            ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
         ) {
             self.record_branching_expr_type(expr, &ty, expected_ty);
         }
@@ -9876,7 +9878,11 @@ impl<'a> Checker<'a> {
                 let else_missing = else_block.stmts.is_empty()
                     && else_block.tail.is_none()
                     && else_block.span.start == else_block.span.end;
-                if !self.is_never_type(&then_ty) && !self.types_compatible(&then_ty, &else_ty) {
+                if let Some(ty) = self.integer_type_of_paths(&[&then_ty, &else_ty], expected_ty) {
+                    ty
+                } else if !self.is_never_type(&then_ty)
+                    && !self.types_compatible(&then_ty, &else_ty)
+                {
                     let diagnostic = if else_missing {
                         Diagnostic::error(
                             "E1220",
@@ -9934,13 +9940,14 @@ impl<'a> Checker<'a> {
                 }
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
-                    break_ty: Some("()".to_string()),
+                    breaks: vec![("()".to_string(), expr.span)],
                     expected_ty: None,
                     label: label.clone(),
                 });
                 let _ = self.check_block(body, locals, "()", allowed_effects, ctx, contract_mode);
                 let loop_ctx = ctx.loop_stack.pop().unwrap_or_default();
-                loop_ctx.break_ty.unwrap_or_else(|| "()".to_string())
+                self.type_of_breaks(&loop_ctx.breaks, None)
+                    .unwrap_or_else(|| "()".to_string())
             }
             ir::ExprKind::Loop { body, label } => {
                 if !contract_mode {
@@ -9951,7 +9958,7 @@ impl<'a> Checker<'a> {
                 }
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
-                    break_ty: None,
+                    breaks: Vec::new(),
                     expected_ty: expected_ty.map(str::to_string),
                     label: label.clone(),
                 });
@@ -9959,7 +9966,8 @@ impl<'a> Checker<'a> {
                 let loop_ctx = ctx.loop_stack.pop().unwrap_or_default();
                 // A `loop` without `break` only exits through `return` or a
                 // panic, so it never produces a value.
-                loop_ctx.break_ty.unwrap_or_else(|| NEVER_TYPE.to_string())
+                let ty = self.type_of_breaks(&loop_ctx.breaks, expected_ty);
+                ty.unwrap_or_else(|| NEVER_TYPE.to_string())
             }
             ir::ExprKind::Break {
                 expr: break_expr,
@@ -9982,7 +9990,10 @@ impl<'a> Checker<'a> {
                     let mut loops = ctx.loop_stack.iter().rev();
                     let expected = loops
                         .find(|target| label.is_none() || target.label == *label)
-                        .and_then(|target| target.expected_ty.clone().or(target.break_ty.clone()));
+                        .and_then(|target| {
+                            let first = target.breaks.first().map(|(ty, _)| ty.clone());
+                            target.expected_ty.clone().or(first)
+                        });
                     self.check_expr_with_expected(
                         break_expr,
                         locals,
@@ -9999,33 +10010,12 @@ impl<'a> Checker<'a> {
                 else {
                     return NEVER_TYPE.to_string();
                 };
-                let loop_ctx = &mut ctx.loop_stack[target];
                 let break_ty = if break_ty == NEVER_TYPE {
                     "()".to_string()
                 } else {
                     break_ty
                 };
-                match &loop_ctx.break_ty {
-                    Some(expected) => {
-                        if !self.types_compatible(expected, &break_ty) {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E1274",
-                                    format!(
-                                        "break type '{}' does not match loop break type '{}'",
-                                        break_ty, expected
-                                    ),
-                                    self.file,
-                                    expr.span,
-                                )
-                                .with_help("ensure every `break` in the loop has the same type"),
-                            );
-                        }
-                    }
-                    None => {
-                        loop_ctx.break_ty = Some(break_ty);
-                    }
-                }
+                ctx.loop_stack[target].breaks.push((break_ty, expr.span));
                 // `break` transfers control to the loop exit; the expression
                 // itself never produces a value.
                 NEVER_TYPE.to_string()
@@ -10292,6 +10282,11 @@ impl<'a> Checker<'a> {
                     NEVER_TYPE.to_string()
                 } else if arm_types.is_empty() {
                     "()".to_string()
+                } else if let Some(ty) = self.integer_type_of_paths(
+                    &arm_types.iter().map(String::as_str).collect::<Vec<_>>(),
+                    expected_ty,
+                ) {
+                    ty
                 } else {
                     let first = arm_types[0].clone();
                     for ty in arm_types.iter().skip(1) {

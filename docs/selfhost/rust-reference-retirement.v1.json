@@ -132,6 +132,7 @@
         "src/type_names.rs",
         "src/type_params.rs",
         "src/typecheck.rs",
+        "src/typecheck/branch_types.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/generic_parts.rs",
         "src/typecheck/map_elements.rs",

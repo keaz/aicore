@@ -4473,6 +4473,8 @@ struct LoopFrame {
     source_label: Option<String>,
     break_label: String,
     continue_label: String,
+    /// The type that the context expects of the loop.
+    expected_ty: Option<LType>,
     result_ty: Option<LType>,
     result_slot: Option<String>,
     scope_depth: usize,

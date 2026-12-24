@@ -482,6 +482,23 @@ impl<'a> Generator<'a> {
             .unwrap_or_else(|| value.clone())
     }
 
+    /// The value at the end of a path of an `if` or `loop` whose paths give
+    /// integers of different types, as the type of the whole expression.
+    fn widen_path_value(
+        &mut self,
+        value: Value,
+        expected_ty: Option<&LType>,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        match expected_ty {
+            Some(expected_ty) if !fctx.terminated => {
+                self.widen_integer_field_value(&value, expected_ty, span, fctx)
+            }
+            _ => value,
+        }
+    }
+
     pub(super) fn gen_tuple_init(
         &mut self,
         fields: &[(String, ir::Expr, crate::span::Span)],
@@ -1352,6 +1369,7 @@ impl<'a> Generator<'a> {
             source_label: source_label.map(str::to_string),
             break_label: exit_label.clone(),
             continue_label: cond_label.clone(),
+            expected_ty: None,
             result_ty: None,
             result_slot: None,
             scope_depth: saved_drop_scopes.len(),
@@ -1429,6 +1447,7 @@ impl<'a> Generator<'a> {
         &mut self,
         body: &ir::Block,
         source_label: Option<&str>,
+        expected_ty: Option<&LType>,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let body_label = self.new_label("loop_body");
@@ -1445,6 +1464,7 @@ impl<'a> Generator<'a> {
             source_label: source_label.map(str::to_string),
             break_label: exit_label.clone(),
             continue_label: body_label.clone(),
+            expected_ty: expected_ty.cloned(),
             result_ty: None,
             result_slot: None,
             scope_depth: saved_drop_scopes.len(),
@@ -1534,7 +1554,9 @@ impl<'a> Generator<'a> {
         };
         fctx.loop_stack[loop_index].broken = true;
         if let Some(break_expr) = break_expr {
-            let value = self.gen_expr(break_expr, fctx)?;
+            let expected_ty = fctx.loop_stack[loop_index].expected_ty.clone();
+            let value = self.gen_expr_with_expected(break_expr, expected_ty.as_ref(), fctx)?;
+            let value = self.widen_path_value(value, expected_ty.as_ref(), break_expr.span, fctx);
             // `break ()` needs no result slot: the loop's value is `()`.
             if value.ty != LType::Unit && fctx.loop_stack[loop_index].result_slot.is_none() {
                 let ptr = self.alloc_entry_slot(&value.ty, fctx);
@@ -1669,7 +1691,10 @@ impl<'a> Generator<'a> {
         fctx.tail_return_mode = branches.is_tail;
         let then_value = self.gen_block_with_expected_tail(then_block, expected_ty, fctx);
         fctx.tail_return_mode = false;
-        let then_value = then_value.map(|value| self.branch_value(value, &mut branches, fctx));
+        let then_value = then_value.map(|value| {
+            let value = self.widen_path_value(value, expected_ty, then_block.span, fctx);
+            self.branch_value(value, &mut branches, fctx)
+        });
         let in_flight = then_value.as_ref();
         let in_flight = in_flight.filter(|value| self.branches_own(&branches, &value.ty));
         self.close_region_around(in_flight, fctx);
@@ -1717,7 +1742,10 @@ impl<'a> Generator<'a> {
         fctx.tail_return_mode = branches.is_tail;
         let else_value = self.gen_block_with_expected_tail(else_block, expected_ty, fctx);
         fctx.tail_return_mode = false;
-        let else_value = else_value.map(|value| self.branch_value(value, &mut branches, fctx));
+        let else_value = else_value.map(|value| {
+            let value = self.widen_path_value(value, expected_ty, else_block.span, fctx);
+            self.branch_value(value, &mut branches, fctx)
+        });
         let in_flight = else_value.as_ref();
         let in_flight = in_flight.filter(|value| self.branches_own(&branches, &value.ty));
         self.close_region_around(in_flight, fctx);
