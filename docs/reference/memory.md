@@ -448,6 +448,7 @@ Examples: [`references.aic`](../../examples/core/references.aic), [`change_behin
   - a handle that moved is closed by its new owner and not in the scope it leaves; one that moved on some paths only is closed on the others
 - Language-level `Drop` methods:
   - declare the trait in your module, `trait Drop[T] { fn drop(self: T) -> () ...; }`, and implement it: `impl Drop[MyType] { fn drop(self: MyType) -> () { ... } }`
+  - `drop` in the trait ends with `;`. A default body is `E1342`, because each type needs its own end. Other traits can have default bodies, and a value with one owner that such a body takes is dropped as in every other function
   - a value of the type has one owner: `drop` runs once, when that owner goes away, wherever the value lives (a local, field, container, closure or async frame). A value that moved runs `drop` in the scope of its new owner, and one that moved on some paths only runs it at the end of its scope on the others
   - after `drop` returns, the memory of the value is freed and the handles in the fields of `self` are closed, unless `drop` closed them
   - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
@@ -890,6 +891,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1336`: reference to the number (`handle`) of a handle type of `std`
 - `E1340`: a closure with a captured `RefMut` runs in `panic.catch`
 - `E1341`: the closure for `panic.catch` changes a captured variable
+- `E1342`: `drop` of a trait `Drop` has a default body
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1362`: a `Map` or `Set` should keep such a value
 - `E1328`: a generic function that copies its argument is called with such a value

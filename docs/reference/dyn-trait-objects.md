@@ -11,7 +11,7 @@ This page describes runtime trait objects using `dyn Trait`. Object safety is ch
 - `data_ptr`: pointer to heap-allocated concrete value
 - `vtable_ptr`: pointer to method table for `(Trait, ConcreteType)`
 
-A concrete value becomes a `dyn Trait` where that type is expected (a `let` annotation, an argument, a return value, a `Vec[dyn Trait]` element). The concrete type needs an `impl Trait[ConcreteType]`. Method calls like `h.method(...)` are dispatched through the vtable at runtime.
+A concrete value becomes a `dyn Trait` where that type is expected (a `let` annotation, an argument, a return value, a `Vec[dyn Trait]` element). The concrete type needs an `impl Trait[ConcreteType]`. Method calls like `h.method(...)` are dispatched through the vtable at runtime. The table also has the methods that the `impl` leaves out because the trait has a [default body](./generics.md#default-method-bodies) for them.
 
 ## Basic usage
 
@@ -91,7 +91,7 @@ fn main() -> Int {
 A trait can be used as `dyn Trait` only when it is object-safe:
 
 - Trait-level generics are not allowed.
-- Trait methods must not be generic.
+- Trait methods must not be generic. This and the next rules also hold for a method with a default body.
 - The first method parameter must be `Self`.
 - `Self` may only appear in the receiver position (`other: Self` and `o: Option[Self]` are rejected).
 - `Self` may not appear in return types (`-> Self`, `-> Option[Self]`).

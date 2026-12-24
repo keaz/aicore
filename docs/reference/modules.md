@@ -93,6 +93,7 @@ A type can have several methods with one name: an inherent one, and one of each 
 3. The method of a trait that the module does not see, when there is no other method, no function of an imported std module and no field with the name.
 
 - When two traits of one step have the method, the call is `E2104`, for example ``ambiguous method 'show' of 'P': it comes from trait 'a.one.ShowA' and trait 'b.two.ShowB'``. A function with a bound says which one: `fn show_of[T: ShowA](value: T) -> Int { value.show() }`. In a module that imports only one of the traits, the call needs no bound.
+- A method that an `impl` takes from the [default body](./generics.md#default-method-bodies) in the trait is a method of that trait in this order too. So an inherent method with its name comes first in a call on a value, and the trait's method still runs through a bound and in the default bodies.
 - `impl` blocks of one trait for `Vec[Int]` and for `Vec[String]` are told apart by the type of the value. A path has no value, so `Vec::total` is `E2104` there.
 - A `for` loop calls an inherent `iter` or `next`, or the one of the traits of `std.iterator`. Other traits with such a method do not change the loop.
 - Only the method of a trait `Drop` runs at the end of a value. Another trait can have a method `drop`.

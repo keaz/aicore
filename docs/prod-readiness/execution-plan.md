@@ -529,7 +529,11 @@ Notes:
   - *Decisions:* a struct or enum has `==` when every part has it, and an `impl Eq` replaces that; the other traits need an `impl` until `#[derive]` (4.6). `Float` has `Eq` and no `Ord` or `Hash`, because of NaN. A hash is the same in every run and on every platform. A value with one owner has no `Clone` unless its author writes one.
   - *Memory:* comparing, hashing and formatting only borrow, make no second owner, and work for values with one owner.
   - Codes `E1355` (`<` without `Ord`), `E1356` (an `impl` for a type that is not of the program) and `E1357` (a method that takes a value with one owner). `E1204`, `E1228` and `E1291` name the part that has no trait. Examples `examples/core/core_traits.aic` (prints 42 last) and `examples/core/core_traits_invalid.aic`.
-- **4.2** Default bodies report `E1098` today.
+- **4.2** A trait method can have a default body, and an `impl` can leave the method out. [Generics](../reference/generics.md#default-method-bodies) has the rules.
+  - *Checks:* the body is checked once, with the trait, also without an `impl`. In a loaded program it is a generic function in the module of the trait, and an `impl` that leaves the method out gets a method that calls it. So bounds, `dyn`, `async`, `&mut self`, ownership and leak checks work as for every other method.
+  - *Decisions:* `drop` of the trait `Drop` cannot have a default body. Contracts on trait methods stay an error with a body too (`E1089`), until [#491]. In a default body `self.name()` always means the method of the trait. Two traits can give one type the same method; only a call that does not say which one is an error (`E2104`).
+  - *Limit:* until 4.4, an `impl` for a generic type (`impl Shape[Wrapper[V]]`) has to write one method at least, because only the type parameters of a method say what `V` is.
+  - Code `E1342`; `E1098` is retired, and `E1343` and `E1344` are not used. Examples `examples/core/trait_default_methods.aic` (prints `end of lease 2` last) and `examples/core/trait_default_methods_invalid.aic`.
 - **4.4** `impl[T] Wrapper[T]` is a parse error today.
 - **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
 - **4.7** A `Map` takes every key type with `Hash` and `Eq`, and every value type that is data; a `Set` the same types as members. [Maps and Sets](../reference/maps-and-sets.md) has the rules.
@@ -623,7 +627,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1332`-`E1336` | [#472] references and borrows (3.4) |
 | `E1337`-`E1339` | [#473] `Box` and recursive types (3.3); `E1339` is not used |
 | `E1340`-`E1341` | [#474] panic boundary (3.5) |
-| `E1342`-`E1344` | [#477] default methods (4.2) |
+| `E1342`-`E1344` | [#477] default methods (4.2); `E1343` and `E1344` are not used |
 | `E1345`-`E1348` | [#478] associated items (4.5) |
 | `E1349`-`E1350` | [#479] supertraits (4.3) |
 | `E1351`-`E1354` | [#480] generic and blanket impls (4.4) |

@@ -20,8 +20,8 @@ call_type_args   = "::" type_args ;   (* before a call's arguments: f::[Int](x) 
 fn_decl          = "fn" ident generics? "(" ... ")" "->" type where_clause? ... ;
 struct_decl      = "struct" ident generics? "{" ... "}" ... ;
 enum_decl        = "enum" ident generics? "{" ... "}" ;
-trait_decl       = "trait" ident generics? (";" | "{" trait_method_sig* "}") ;
-trait_method_sig = ("async" | "unsafe")* "fn" ident generics? "(" ... ")" "->" type where_clause? ... ";" ;
+trait_decl       = "trait" ident generics? (";" | "{" trait_method* "}") ;
+trait_method     = ("async" | "unsafe")* "fn" ident generics? "(" ... ")" "->" type where_clause? ... (";" | block) ;
 impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 ```
 
@@ -69,7 +69,8 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Resolver enforces impl coherence for identical `(trait, type-argument tuple)` combinations (`E1105`).
 - Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise) and can expose generic behavior through method-level generics: `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`.
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
-- Traits do not support associated types (`E1084`), associated constants (`E1085`) or default method bodies (`E1098`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`) and implement every method body in the `impl` block. Default bodies are roadmap Wave 4, item 4.2 ([#477](https://github.com/keaz/aicore/issues/477)); associated types and constants are item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
+- A trait method can have a body, which an `impl` can leave out: see [Default method bodies](#default-method-bodies).
+- Traits do not support associated types (`E1084`) or associated constants (`E1085`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`). They are roadmap Wave 4, item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
 - Built-in constructor behavior participates in generic inference:
   - `Some(v)` => `Option[T]`
   - `None` => `Option[<?>]` until constrained
@@ -78,6 +79,50 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Concrete generic instantiations are recorded in IR metadata (`generic_instantiations`) with deterministic mangled keys.
 - Mangled keys escape each component and join the type arguments with `_S`: `pair[Int, Bool]` is `fn_pair_SInt_SBool`. Generic functions that share a bare name across modules (a user `first[T]` and a `first[T]` in another module) are recorded as separate instantiations; their keys include the function symbol as `#<symbol>`, escaped as `_x23_` (`fn_first_x23_1_SInt`).
 - Mangling is injective, so distinct instantiations never share a name. `E1255` (mangling collision) remains only as an internal backstop.
+
+## Default method bodies
+
+A method in a `trait` can have a body. An `impl` that leaves the method out takes this body; an `impl` that has the method uses its own.
+
+```aic
+import std.io;
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+    fn name(self: T) -> String { "shape" }
+    fn describe(self: T) -> String { f"{self.name()} of {self.area()}" }
+}
+
+struct Square { side: Int }
+struct Circle { radius: Int }
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int { self.side * self.side }
+}
+
+impl Shape[Circle] {
+    fn area(self: Circle) -> Int { 3 * self.radius * self.radius }
+    fn name(self: Circle) -> String { "circle" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(Square { side: 4 }.describe()); // shape of 16
+    println_str(Circle { radius: 2 }.describe()); // circle of 12
+    0
+}
+```
+
+- The compiler checks a default body once, with the trait, also when no `impl` uses it. Inside of it the first type parameter of the trait (and `Self`) is any type with the trait: the body can call the methods of the trait on `self`, and those of the bounds of the parameter (`trait Report[T: Shape]`), but it cannot read a field (`E1229`). Its effects and capabilities are those that the method declares (`E2001`, `E2009`).
+- A call on `self` runs the method of the trait for the type, so `describe` above prints the `name` of `impl Shape[Circle]`. This also holds when the type has an inherent method with that name.
+- A method without a default body stays required (`E1107`), and an own method of an `impl` must match the signature of the trait (`E1108`).
+- The names in a default body mean what they mean in the module of the trait. It can use private functions, constants and types of that module, and the `impl` can be in another one. The method is as visible as the trait.
+- Everything else works as for a method that the `impl` writes: calls through a bound, by the path (`Square::describe(s)`), as a function value and on a `dyn` value; `self`, `&self` and `&mut self`; type parameters of the method; `async`; `#[no_share]`. A value with one owner has one owner in the default body too, and its `drop` runs at the same place.
+- An `impl` must fit the bodies that it takes. A type that does not satisfy a bound of the trait is `E1258` there. A type with one owner is `E1328` when a body copies a value of the type (`[self, self]`): write the method in this `impl`, or change the body so that it moves the value.
+- The method `drop` of a trait `Drop` cannot have a default body (`E1342`), because each type needs its own end. A method of a trait cannot have a contract, with a body or without one (`E1089`).
+- When a type has the same method from the default bodies of two traits, a call on a value is `E2104`, as for [methods with equal names](./modules.md#methods-with-equal-names). A function with a bound says which one.
+- A default body is a generic function, so a recursion through it needs stack for each call: there is no [guaranteed tail call](../runtime-performance/tail-call-optimization.md).
+
+`examples/core/trait_default_methods.aic` is a runnable program, and `examples/core/trait_default_methods_invalid.aic` shows the errors.
 
 ## Example
 

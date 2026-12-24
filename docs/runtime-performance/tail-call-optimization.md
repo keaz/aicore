@@ -20,6 +20,7 @@ A function with a large result, such as an enum with several payload types, pass
 - Non-tail recursion (for example `1 + recurse(n - 1)`)
 - Calls that are not in direct return position, also when they end a block inside an operand (for example `1 + match n { 0 => { a }, _ => { f(n - 1, a) } }`)
 - Signature-mismatched calls
+- Calls in a generic function, or in the default body of a trait method
 
 ## Agent-Friendly Rules
 
