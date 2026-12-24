@@ -5822,10 +5822,17 @@ impl<'a> Generator<'a> {
         };
         let resolves_to_user_function = self.call_resolves_to_user_function(call_symbol);
         let exact_sig = call_symbol.and_then(|symbol| self.fn_sigs_by_symbol.get(&symbol).cloned());
-        let builtin_name = if resolves_to_user_function {
+        // A generic function has no exact signature. A signature found by name
+        // is the one of another function: `concurrent.arc_new` is not the
+        // intrinsic for a `String`, and `concurrent.join` is not `path.join`.
+        let intrinsic = qualified_builtin_intrinsic(call_path);
+        let calls_generic_function = call_symbol.is_some() && exact_sig.is_none();
+        let builtin_name = if resolves_to_user_function
+            || (calls_generic_function && self.fn_sigs.contains_key(intrinsic.unwrap_or(name)))
+        {
             ""
         } else {
-            match qualified_builtin_intrinsic(call_path) {
+            match intrinsic {
                 // A qualified call such as `proc.wait(h)` may lower straight to
                 // its intrinsic only when the std wrapper has the intrinsic's
                 // signature. Wrappers that convert arguments or results

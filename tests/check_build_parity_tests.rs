@@ -414,6 +414,39 @@ fn literals_take_the_type_of_an_earlier_generic_argument() {
 }
 
 #[test]
+fn qualified_calls_of_generic_std_functions_build() {
+    // A generic function was lowered as the function or intrinsic of another
+    // module that has its name: `concurrent.arc_new` as the one for a
+    // `String`, `concurrent.join` as `path.join`.
+    let items = "import std.concurrent;\nimport std.env;\nimport std.map;\nimport std.path;\nimport std.regex;\nimport std.string;\nimport std.vec;\nfn arc_get(n: Int) -> String { \"abc\" }\n";
+    let bodies = [
+        "let a = concurrent.arc_new(7); let b = concurrent.arc_clone(a); let n: Int = match concurrent.arc_get(b) { Ok(v) => v, Err(_) => 0 };",
+        "let a = std.concurrent.arc_new(\"abc\"); let s: String = match std.concurrent.arc_get(a) { Ok(v) => v, Err(_) => arc_get(1) };",
+        "let n: Int = concurrent.arc_strong_count(concurrent.arc_new([1, 2]));",
+        "let closed = concurrent.close_rwlock(concurrent.new_rwlock(7));",
+        "let t = concurrent.spawn(|| -> Int { 4 }); let n: Int = match concurrent.join(t) { Ok(v) => v, Err(_) => 0 };",
+        "let s = path.join(string.join([\"a\", \"b\"], \"-\"), \"c\");",
+        "let v = vec.set([1, 2], 0, 5); let n = vec.get(v, 0); let found = vec.contains(v, 2) && string.contains(\"ab\", \"b\");",
+        "let i = vec.index_of([1, 2], 2); let j = string.index_of(\"ab\", \"b\"); let e = vec.is_empty([1]) || string.is_empty(\"\");",
+        "let m = map.insert(map.new_map(), \"a\", 4); let n = map.get(m, \"a\"); let rest = map.remove(m, \"a\");",
+    ];
+    for body in bodies {
+        let source = format!("{items}fn main() -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{ {body} 0 }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        assert!(
+            codegen_error_codes(&front, &path).is_empty(),
+            "{body}: {:?}",
+            codegen_error_codes(&front, &path)
+        );
+    }
+}
+
+#[test]
 fn closures_read_consts() {
     // A const in a closure was taken for a capture and failed with `E5031`.
     let cases = [
