@@ -7,7 +7,11 @@ Every `*.aic` file under `examples/` must pass `aic check`, unless
 when the list names a file that no longer exists, names a file twice, or has
 no reason for an entry, so the list cannot go stale unnoticed.
 
-Usage: examples-check-all.py <aic command...>
+The gate works with a copy of the compiler: every `cargo` command that runs at
+the same time, as in `make -j ci`, puts a new file in the place of
+`target/debug/aic`, and a program that starts in that moment is not found.
+
+Usage: examples-check-all.py <path of aic>
 """
 
 from __future__ import annotations
@@ -16,8 +20,10 @@ import concurrent.futures
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTATIONS = ROOT / "scripts" / "ci" / "example-check-failures.txt"
@@ -49,9 +55,9 @@ def load_expectations() -> tuple[dict[str, frozenset[str]], list[str]]:
     return expected, errors
 
 
-def check(aic: list[str], path: str) -> tuple[str, bool, frozenset[str], str]:
+def check(aic: str, path: str) -> tuple[str, bool, frozenset[str], str]:
     result = subprocess.run(
-        [*aic, "check", path],
+        [aic, "check", path],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -62,8 +68,7 @@ def check(aic: list[str], path: str) -> tuple[str, bool, frozenset[str], str]:
 
 
 def main() -> int:
-    aic = sys.argv[1:]
-    if not aic:
+    if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     expected, errors = load_expectations()
@@ -75,7 +80,11 @@ def main() -> int:
         if ".aic-cache" not in path.relative_to(ROOT).parts
     )
     workers = max(1, min(8, os.cpu_count() or 1))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+    with (
+        tempfile.TemporaryDirectory(prefix="aic-compiler.") as folder,
+        concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
+    ):
+        aic = shutil.copy2(sys.argv[1], folder)
         results = list(pool.map(lambda path: check(aic, path), files))
 
     for path, passed, codes, output in results:
