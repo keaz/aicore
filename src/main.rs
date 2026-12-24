@@ -2583,8 +2583,9 @@ fn run_cli() -> anyhow::Result<i32> {
                         let project_root = find_project_root(&input);
                         let link = resolve_native_link_options(&project_root)?;
                         let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
-                        if has_errors(&front.diagnostics) {
-                            print!("{}", diagnostics_pretty(&front.diagnostics));
+                        let diagnostics = front.build_diagnostics(artifact.to_codegen());
+                        if has_errors(&diagnostics) {
+                            print!("{}", diagnostics_pretty(&diagnostics));
                             EXIT_DIAGNOSTIC_ERROR
                         } else {
                             let lowered = front.lowered_for(artifact.to_codegen());
@@ -2646,8 +2647,9 @@ fn run_cli() -> anyhow::Result<i32> {
                 let project_root = find_project_root(&input);
                 let link = resolve_native_link_options(&project_root)?;
                 let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
-                if has_errors(&front.diagnostics) {
-                    print!("{}", diagnostics_pretty(&front.diagnostics));
+                let diagnostics = front.build_diagnostics(artifact.to_codegen());
+                if has_errors(&diagnostics) {
+                    print!("{}", diagnostics_pretty(&diagnostics));
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
                     let lowered = front.lowered_for(artifact.to_codegen());
@@ -5002,8 +5004,9 @@ fn build_file(
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_with_options(input, FrontendOptions { offline })?;
-    if has_errors(&front.diagnostics) {
-        print!("{}", diagnostics_pretty(&front.diagnostics));
+    let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    if has_errors(&diagnostics) {
+        print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(EXIT_DIAGNOSTIC_ERROR);
     }
 

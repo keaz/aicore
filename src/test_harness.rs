@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::codegen::ArtifactKind;
 use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
 use crate::formatter::format_program;
 use crate::ir_builder;
@@ -220,11 +221,9 @@ fn run_pass_case(path: &Path, recorder: Option<&CallRecorder>) -> anyhow::Result
         .ok_or_else(|| anyhow::anyhow!("missing `// expect:` in {}", path.display()))?;
 
     let front = run_frontend_with_options(path, frontend_options(recorder))?;
-    if has_errors(&front.diagnostics) {
-        anyhow::bail!(
-            "expected run-pass but got diagnostics: {:#?}",
-            front.diagnostics
-        )
+    let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    if has_errors(&diagnostics) {
+        anyhow::bail!("expected run-pass but got diagnostics: {diagnostics:#?}")
     }
 
     let work = WorkDir::new("harness")?;

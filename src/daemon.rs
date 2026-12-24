@@ -403,7 +403,8 @@ impl DaemonState {
 
         let (front, frontend_cache_hit) =
             self.frontend_output(&input, offline, &output_fingerprint)?;
-        if has_errors(&front.diagnostics) {
+        let diagnostics = front.build_diagnostics(artifact.to_codegen());
+        if has_errors(&diagnostics) {
             return Ok(json!({
                 "protocol_version": DAEMON_PROTOCOL_VERSION,
                 "phase": "build",
@@ -415,7 +416,7 @@ impl DaemonState {
                 "frontend_cache_hit": frontend_cache_hit,
                 "fingerprint": fingerprint,
                 "has_errors": true,
-                "diagnostics": front.diagnostics,
+                "diagnostics": diagnostics,
                 "output_sha256": Value::Null,
                 "duration_ms": started.elapsed().as_millis(),
             }));

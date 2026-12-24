@@ -635,8 +635,11 @@ Diagnostics:
   - two rows share a trigger program, or two non-`reserved` rows share a description (the placeholder
     pattern this test replaced);
   - a trigger does not report its code, or a fix reports it or any error.
-- `E5037` is the only `build` row: the check/build parity policy (`docs/diagnostic-codes.md`) allows
-  no other codegen error after a clean `aic check`. Every other `E5xxx` row is `internal` and names
+- `E5037` and `E5039` are the only `build` rows. `E5039` (an executable without `main`) comes from
+  `FrontendOutput::build_diagnostics`, which each command that makes an executable asks before code
+  generation. `Resolution::entry_main` is the `main` that starts the program; code generation gives it
+  the name `aic_main`, also when an imported module has a `main`. The check/build parity policy
+  (`docs/diagnostic-codes.md`) allows no other codegen error after a clean `aic check`. Every other `E5xxx` row is `internal` and names
   the checker code that reports its programs first. A new `build` row is a parity bug to fix, not to
   document.
 - Const initializers and struct field defaults: the checker and code generation share the evaluator

@@ -63,8 +63,9 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
             offline: options.offline,
         },
     )?;
-    if has_errors(&front.diagnostics) {
-        print!("{}", diagnostics_pretty(&front.diagnostics));
+    let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    if has_errors(&diagnostics) {
+        print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(RunProfileOutcome {
             exit_code: EXIT_DIAGNOSTIC_ERROR,
         });

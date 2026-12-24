@@ -249,7 +249,7 @@ Stable `pkg` flags include:
 
 Stable `build` flags include:
 
-- `--artifact` (`exe|obj|lib`)
+- `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`)
 - `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`)
 - `--debug-info`
 - `--release` (defaults optimization level to `O2`)

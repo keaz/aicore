@@ -6933,6 +6933,58 @@ fn run_refuses_two_sanitizers_at_once() {
 }
 
 #[test]
+fn an_executable_needs_a_main_in_its_entry_file() {
+    let folder = tempdir().expect("tempdir");
+    let write = |name: &str, text: &str| {
+        fs::write(folder.path().join(name), text).expect("write source");
+    };
+    write("tool.aic", "module tool;\npub fn main() -> Int { 3 }\n");
+    // The `main` of an import ran in place of the missing one.
+    write(
+        "app.aic",
+        "module app;\nimport tool;\npub fn go() -> Int { tool.main() }\n",
+    );
+
+    for args in [
+        &["build", "app.aic", "-o", "app"][..],
+        &["run", "app.aic"],
+        &["run", "--profile", "app.aic"],
+    ] {
+        let output = run_aic_in_dir(folder.path(), args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{args:?} stdout={stdout}");
+        assert!(stdout.contains("error[E5039]"), "{args:?} stdout={stdout}");
+        assert!(stdout.contains("app.aic:1:1"), "{args:?} stdout={stdout}");
+        assert!(
+            stdout.contains("--artifact lib"),
+            "{args:?} stdout={stdout}"
+        );
+    }
+    for args in [
+        &["check", "app.aic"][..],
+        &["build", "app.aic", "--artifact", "obj", "-o", "app.o"],
+        &["build", "app.aic", "--artifact", "lib", "-o", "libapp.a"],
+        &["build", "tool.aic", "-o", "tool"],
+    ] {
+        let output = run_aic_in_dir(folder.path(), args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{args:?} stdout={stdout}");
+    }
+
+    let mut daemon = DaemonHarness::spawn(folder.path());
+    let answer = daemon.request(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "build",
+        "params": { "input": "app.aic", "output": "app" }
+    }));
+    assert_eq!(answer["result"]["has_errors"], true, "{answer:#}");
+    let codes = &answer["result"]["diagnostics"];
+    assert_eq!(codes[0]["code"], "E5039", "{answer:#}");
+    daemon.shutdown();
+}
+
+#[test]
 fn workspace_check_and_build_execute_in_deterministic_order() {
     let workspace = tempdir().expect("workspace");
     write_workspace_demo(workspace.path());

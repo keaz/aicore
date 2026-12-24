@@ -84,6 +84,31 @@ impl FrontendOutput {
         ownership::share_report(&self.ir)
     }
 
+    /// The diagnostics of a build: those of the check, and `E5039` when an
+    /// executable has no `main` to start with. The one of an imported module is
+    /// a function like the others.
+    pub fn build_diagnostics(&self, artifact: ArtifactKind) -> Vec<Diagnostic> {
+        let mut diagnostics = self.diagnostics.clone();
+        if artifact != ArtifactKind::Exe || has_errors(&diagnostics) {
+            return diagnostics;
+        }
+        if self.resolution.entry_main().is_none() {
+            let mut missing = [Diagnostic::error(
+                "E5039",
+                "the program has no `main` function in its entry file",
+                &self.file,
+                crate::span::Span::new(0, 0),
+            )
+            .with_help(
+                "add `fn main() -> Int { 0 }`, build a library with `aic build --artifact lib`, \
+                 or run the tests of the file with `aic test`",
+            )];
+            attach_line_columns(&mut missing);
+            diagnostics.extend(missing);
+        }
+        diagnostics
+    }
+
     /// The program for the code generator: contracts are assertions, and the
     /// functions have their calling convention. The program must have no
     /// errors.
@@ -1671,7 +1696,7 @@ pub fn build_with_artifact_options(
     let project_root = find_project_root(path);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend(path)?;
-    if has_errors(&front.diagnostics) {
+    if has_errors(&front.build_diagnostics(artifact.to_codegen())) {
         anyhow::bail!("build failed due to diagnostics")
     }
 

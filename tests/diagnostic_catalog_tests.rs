@@ -12,8 +12,8 @@
 //! - `check`: the frontend (`aic check`) must report the code for the trigger.
 //! - `warn-unused`: as `check`, plus the unused-analysis warnings that
 //!   `aic check --warn-unused` adds.
-//! - `build`: the trigger passes the frontend and code generation reports
-//!   the code.
+//! - `build`: the trigger passes the frontend, and the build of an
+//!   executable or code generation reports the code.
 //!
 //! In every runnable mode the fix must not report the code and must have no
 //! error-severity diagnostics at all.
@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
+use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions};
 use aicore::diagnostic_catalog::{
     parse_catalog, parse_selfhost_meanings, program_of, split_cells, CatalogRow, DESCRIBED_MODES,
     RUNNABLE_MODES,
@@ -198,7 +198,10 @@ fn run_program(source: &str, mode: &str) -> Report {
             }
         }
     };
-    let mut diagnostics = front.diagnostics.clone();
+    let mut diagnostics = match mode {
+        "build" => front.build_diagnostics(ArtifactKind::Exe),
+        _ => front.diagnostics.clone(),
+    };
     if mode == "warn-unused" {
         diagnostics.extend(analyze_unused_warnings(
             &front,
@@ -206,7 +209,7 @@ fn run_program(source: &str, mode: &str) -> Report {
             source,
         ));
     }
-    if mode == "build" && !has_errors(&front.diagnostics) {
+    if mode == "build" && !has_errors(&diagnostics) {
         let lowered = front.lowered();
         if let Err(codegen) = emit_llvm_with_resolution_and_options(
             &lowered,

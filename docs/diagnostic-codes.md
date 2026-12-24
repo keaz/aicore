@@ -234,6 +234,7 @@ Recent core-language additions:
 - `E5036`: backstop for JSON encode/decode of a function, `dyn`, `Async` or `Vec` value; the checker reports `E1319` first.
 - `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch.
 - `E5038`: backstop for a `let` whose initializer code generation could not lower without reporting why; it is reported at the `let` instead of dropping the binding or storing a default value.
+- `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `aic test`.
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
 - `E6005`: unreachable/unused function warning.
@@ -248,6 +249,8 @@ A program that passes `aic check` must also build. `tests/check_build_parity_tes
 | Code | Why the checker cannot catch it |
 |---|---|
 | `E5037` | Mutual polymorphic recursion (`f[T]` -> `g[Option[T]]` -> `f`) needs whole-program instantiation; the checker catches the direct form (`E1293`). |
+
+`E5039` does not belong to this list. It is about what the build makes: a file without `main` is right as a library, and `aic check` does not know that an executable is wanted.
 
 Any other `E5xxx` after a clean check is a compiler bug: add a checker rule (or fix code generation) and keep the gate green.
 
