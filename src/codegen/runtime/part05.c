@@ -3562,6 +3562,7 @@ int64_t aic_rt_http_server_accept(int64_t listener, int64_t timeout_ms, int64_t*
 }
 
 static int64_t aic_rt_http_server_read_request_parts(
+    int is_async,
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -3779,7 +3780,9 @@ static int64_t aic_rt_http_server_read_request_parts(
         int64_t remaining = (int64_t)(max_payload - payload_n);
         char* chunk = NULL;
         int64_t chunk_len = 0;
-        int64_t recv_rc = aic_rt_net_tcp_recv(conn, remaining, recv_timeout_ms, &chunk, &chunk_len);
+        int64_t recv_rc = (is_async ? aic_rt_http_server_async_recv : aic_rt_net_tcp_recv)(
+            conn, remaining, recv_timeout_ms, &chunk, &chunk_len
+        );
         if (recv_rc != 0) {
             free(chunk);
             free(payload);
@@ -4069,7 +4072,8 @@ static int64_t aic_rt_http_server_read_request_parts(
     return 0;
 }
 
-int64_t aic_rt_http_server_read_request(
+static int64_t aic_rt_http_server_read_request_with(
+    int is_async,
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -4085,6 +4089,7 @@ int64_t aic_rt_http_server_read_request(
     int64_t query_handle = 0;
     int64_t headers_handle = 0;
     int64_t rc = aic_rt_http_server_read_request_parts(
+        is_async,
         conn,
         max_bytes,
         timeout_ms,
@@ -4117,162 +4122,7 @@ int64_t aic_rt_http_server_read_request(
     return rc;
 }
 
-int64_t aic_rt_http_server_write_response(
-    int64_t conn,
-    int64_t status,
-    int64_t headers_handle,
-    const char* body_ptr,
-    int64_t body_len,
-    int64_t body_cap,
-    int64_t* out_sent
-) {
-    (void)body_cap;
-    if (out_sent != NULL) {
-        *out_sent = 0;
-    }
-    if (status < 100 || status > 599) {
-        return 1;
-    }
-    if (body_len < 0 || (body_len > 0 && body_ptr == NULL)) {
-        return 1;
-    }
-
-    AIC_RT_USE_MAP(headers_slot, headers_handle);
-    if (headers_slot == NULL || headers_slot->type != &aic_rt_map_strings) {
-        return 3;
-    }
-
-    char* reason = NULL;
-    int64_t reason_len = 0;
-    int64_t reason_rc = aic_rt_http_status_reason(status, &reason, &reason_len);
-    if (reason_rc != 0) {
-        return 1;
-    }
-
-    uint32_t* order = aic_rt_map_sorted_order(headers_slot);
-
-    size_t headers_bytes = 0;
-    for (size_t i = 0; i < headers_slot->len; ++i) {
-        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
-        const char* key_ptr = entry->key_ptr;
-        const char* value_ptr = entry->value_ptr;
-        if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->value_len > 0 && value_ptr == NULL)) {
-            continue;
-        }
-        if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
-            continue;
-        }
-        int64_t valid = aic_rt_http_validate_header(
-            key_ptr,
-            entry->key_len,
-            entry->key_len,
-            value_ptr,
-            entry->value_len,
-            entry->value_len
-        );
-        if (valid != 0) {
-            free(order);
-            free(reason);
-            return 3;
-        }
-        headers_bytes += (size_t)entry->key_len + 2 + (size_t)entry->value_len + 2;
-    }
-
-    char status_buf[32];
-    int status_len = snprintf(status_buf, sizeof(status_buf), "%" PRId64, status);
-    if (status_len <= 0 || (size_t)status_len >= sizeof(status_buf)) {
-        free(order);
-        free(reason);
-        return 9;
-    }
-    char content_len_buf[32];
-    int content_len_len = snprintf(content_len_buf, sizeof(content_len_buf), "%" PRId64, body_len);
-    if (content_len_len <= 0 || (size_t)content_len_len >= sizeof(content_len_buf)) {
-        free(order);
-        free(reason);
-        return 9;
-    }
-
-    size_t total = 0;
-    total += 9 + (size_t)status_len + 1 + (size_t)reason_len + 2;
-    total += headers_bytes;
-    total += 16 + (size_t)content_len_len + 2;
-    total += 2;
-    total += (size_t)body_len;
-    if (total > (size_t)INT64_MAX) {
-        free(order);
-        free(reason);
-        return 9;
-    }
-
-    char* wire = (char*)malloc(total + 1);
-
-    size_t pos = 0;
-    memcpy(wire + pos, "HTTP/1.1 ", 9);
-    pos += 9;
-    memcpy(wire + pos, status_buf, (size_t)status_len);
-    pos += (size_t)status_len;
-    wire[pos++] = ' ';
-    memcpy(wire + pos, reason, (size_t)reason_len);
-    pos += (size_t)reason_len;
-    wire[pos++] = '\r';
-    wire[pos++] = '\n';
-
-    for (size_t i = 0; i < headers_slot->len; ++i) {
-        const AicMapEntryString* entry = aic_rt_map_string_entry(headers_slot, order[i]);
-        const char* key_ptr = entry->key_ptr;
-        const char* value_ptr = entry->value_ptr;
-        if ((entry->key_len > 0 && key_ptr == NULL) ||
-            (entry->value_len > 0 && value_ptr == NULL)) {
-            continue;
-        }
-        if (aic_rt_ascii_eq_lit_ci(key_ptr, (size_t)entry->key_len, "content-length")) {
-            continue;
-        }
-        memcpy(wire + pos, key_ptr, (size_t)entry->key_len);
-        pos += (size_t)entry->key_len;
-        wire[pos++] = ':';
-        wire[pos++] = ' ';
-        memcpy(wire + pos, value_ptr, (size_t)entry->value_len);
-        pos += (size_t)entry->value_len;
-        wire[pos++] = '\r';
-        wire[pos++] = '\n';
-    }
-
-    memcpy(wire + pos, "content-length: ", 16);
-    pos += 16;
-    memcpy(wire + pos, content_len_buf, (size_t)content_len_len);
-    pos += (size_t)content_len_len;
-    wire[pos++] = '\r';
-    wire[pos++] = '\n';
-    wire[pos++] = '\r';
-    wire[pos++] = '\n';
-
-    if (body_len > 0) {
-        memcpy(wire + pos, body_ptr, (size_t)body_len);
-        pos += (size_t)body_len;
-    }
-    wire[pos] = '\0';
-
-    /* Nothing may wait for the headers while the response is sent. */
-    aic_rt_map_leave(&headers_slot);
-    int64_t sent = 0;
-    int64_t send_rc = aic_rt_net_tcp_send(conn, wire, (int64_t)pos, (int64_t)pos, &sent);
-    free(wire);
-    free(order);
-    free(reason);
-
-    if (send_rc != 0) {
-        return aic_rt_http_server_map_net_error(send_rc);
-    }
-    if (out_sent != NULL) {
-        *out_sent = sent;
-    }
-    return 0;
-}
-
-static int64_t aic_rt_http_server_async_read_request_parts(
+int64_t aic_rt_http_server_read_request(
     int64_t conn,
     int64_t max_bytes,
     int64_t timeout_ms,
@@ -4285,500 +4135,20 @@ static int64_t aic_rt_http_server_async_read_request_parts(
     char** out_body_ptr,
     int64_t* out_body_len
 ) {
-    if (out_method_ptr != NULL) {
-        *out_method_ptr = NULL;
-    }
-    if (out_method_len != NULL) {
-        *out_method_len = 0;
-    }
-    if (out_path_ptr != NULL) {
-        *out_path_ptr = NULL;
-    }
-    if (out_path_len != NULL) {
-        *out_path_len = 0;
-    }
-    if (out_body_ptr != NULL) {
-        *out_body_ptr = NULL;
-    }
-    if (out_body_len != NULL) {
-        *out_body_len = 0;
-    }
-    if (max_bytes <= 0) {
-        return 7;
-    }
-    if (timeout_ms < 0) {
-        return 8;
-    }
-    aic_rt_http_limits_ensure();
-
-    size_t request_line_limit = (size_t)aic_rt_http_request_line_bytes_limit;
-    size_t header_bytes_limit = (size_t)aic_rt_http_header_bytes_limit;
-    int64_t header_count_limit = aic_rt_http_header_count_limit;
-    size_t body_bytes_limit = (size_t)aic_rt_http_body_bytes_limit;
-    int64_t read_idle_ms_limit = aic_rt_http_read_idle_ms_limit;
-    int64_t effective_total_timeout_ms =
-        timeout_ms > 0 ? timeout_ms : aic_rt_http_read_total_ms_limit;
-    int64_t deadline_ms = -1;
-    if (effective_total_timeout_ms > 0) {
-        int64_t now_ms = aic_rt_http_now_ms();
-        if (now_ms >= 0) {
-            if (effective_total_timeout_ms > INT64_MAX - now_ms) {
-                deadline_ms = INT64_MAX;
-            } else {
-                deadline_ms = now_ms + effective_total_timeout_ms;
-            }
-        }
-    }
-
-    size_t max_payload = (size_t)max_bytes;
-    char* payload = (char*)malloc(max_payload + 1);
-    size_t payload_n = 0;
-    payload[0] = '\0';
-
-    size_t header_marker = SIZE_MAX;
-    size_t delimiter_len = 0;
-    size_t line_end = SIZE_MAX;
-    int64_t content_length = 0;
-    int has_content_length = 0;
-    int has_chunked_transfer = 0;
-    int headers_parsed = 0;
-
-    while (1) {
-        if (header_marker != SIZE_MAX) {
-            if (!headers_parsed) {
-                line_end = 0;
-                while (line_end < header_marker && payload[line_end] != '\n') {
-                    line_end++;
-                }
-                if (line_end >= header_marker) {
-                    free(payload);
-                    return 1;
-                }
-                size_t request_line_len = line_end;
-                if (request_line_len > 0 && payload[request_line_len - 1] == '\r') {
-                    request_line_len--;
-                }
-                if (request_line_len > request_line_limit) {
-                    free(payload);
-                    return 1;
-                }
-
-                size_t headers_start = line_end + 1;
-                if (headers_start > header_marker) {
-                    free(payload);
-                    return 1;
-                }
-                size_t headers_len = header_marker - headers_start;
-                if (headers_len > header_bytes_limit) {
-                    free(payload);
-                    return 3;
-                }
-                int64_t headers_rc = aic_rt_http_server_headers_to_map(
-                    payload + headers_start,
-                    headers_len,
-                    out_headers_handle,
-                    &content_length,
-                    &has_content_length,
-                    &has_chunked_transfer,
-                    header_count_limit
-                );
-                if (headers_rc != 0) {
-                    free(payload);
-                    return headers_rc;
-                }
-                headers_parsed = 1;
-
-                if (has_content_length) {
-                    size_t body_start = header_marker + delimiter_len;
-                    if (content_length < 0 ||
-                        (size_t)content_length > body_bytes_limit ||
-                        body_start > max_payload ||
-                        (size_t)content_length > (max_payload - body_start)) {
-                        free(payload);
-                        return 7;
-                    }
-                }
-            }
-
-            size_t body_start = header_marker + delimiter_len;
-            size_t available_body = body_start <= payload_n ? (payload_n - body_start) : 0;
-            if (has_chunked_transfer) {
-                size_t wire_len = 0;
-                size_t decoded_len = 0;
-                int chunk_rc = aic_rt_http_server_chunked_parse(
-                    payload + body_start,
-                    available_body,
-                    NULL,
-                    0,
-                    body_bytes_limit,
-                    &wire_len,
-                    &decoded_len
-                );
-                if (chunk_rc == 0) {
-                    break;
-                }
-                if (chunk_rc == 2) {
-                    free(payload);
-                    return 1;
-                }
-                if (chunk_rc == 3) {
-                    free(payload);
-                    return 7;
-                }
-            } else if (has_content_length && available_body >= (size_t)content_length) {
-                break;
-            } else if (!has_content_length) {
-                break;
-            }
-        }
-
-        if (payload_n >= max_payload) {
-            free(payload);
-            return 7;
-        }
-
-        if (line_end == SIZE_MAX) {
-            for (size_t i = 0; i < payload_n; ++i) {
-                if (payload[i] == '\n') {
-                    line_end = i;
-                    break;
-                }
-            }
-            if (line_end == SIZE_MAX) {
-                if (payload_n > request_line_limit) {
-                    free(payload);
-                    return 1;
-                }
-            } else {
-                size_t request_line_len = line_end;
-                if (request_line_len > 0 && payload[request_line_len - 1] == '\r') {
-                    request_line_len--;
-                }
-                if (request_line_len > request_line_limit) {
-                    free(payload);
-                    return 1;
-                }
-            }
-        }
-        if (header_marker == SIZE_MAX && line_end != SIZE_MAX && line_end + 1 <= payload_n) {
-            size_t header_prefix_len = payload_n - (line_end + 1);
-            if (header_prefix_len > header_bytes_limit + 4) {
-                free(payload);
-                return 3;
-            }
-        }
-
-        int64_t recv_timeout_ms = read_idle_ms_limit;
-        if (deadline_ms >= 0) {
-            int64_t now_ms = aic_rt_http_now_ms();
-            if (now_ms >= 0) {
-                if (now_ms >= deadline_ms) {
-                    free(payload);
-                    return 5;
-                }
-                int64_t remaining_deadline = deadline_ms - now_ms;
-                if (recv_timeout_ms > remaining_deadline) {
-                    recv_timeout_ms = remaining_deadline;
-                }
-            }
-        }
-        if (recv_timeout_ms <= 0) {
-            free(payload);
-            return 5;
-        }
-
-        int64_t remaining = (int64_t)(max_payload - payload_n);
-        char* chunk = NULL;
-        int64_t chunk_len = 0;
-        int64_t recv_rc =
-            aic_rt_http_server_async_recv(conn, remaining, recv_timeout_ms, &chunk, &chunk_len);
-        if (recv_rc != 0) {
-            free(chunk);
-            free(payload);
-            if (recv_rc == 4) {
-                return 5;
-            }
-            if (recv_rc == 8) {
-                return 6;
-            }
-            return 8;
-        }
-        if (chunk == NULL || chunk_len <= 0) {
-            free(chunk);
-            free(payload);
-            return 6;
-        }
-
-        size_t chunk_n = (size_t)chunk_len;
-        if (chunk_n > (max_payload - payload_n)) {
-            free(chunk);
-            free(payload);
-            return 7;
-        }
-        memcpy(payload + payload_n, chunk, chunk_n);
-        payload_n += chunk_n;
-        payload[payload_n] = '\0';
-        free(chunk);
-
-        if (header_marker == SIZE_MAX) {
-            size_t found_marker = SIZE_MAX;
-            size_t found_delim = 0;
-            if (aic_rt_http_server_find_header_delimiter(payload, payload_n, &found_marker, &found_delim)) {
-                header_marker = found_marker;
-                delimiter_len = found_delim;
-            }
-        }
-
-        if (line_end != SIZE_MAX) {
-            size_t request_line_len = line_end;
-            if (request_line_len > 0 && payload[request_line_len - 1] == '\r') {
-                request_line_len--;
-            }
-            if (request_line_len > request_line_limit) {
-                free(payload);
-                return 1;
-            }
-        }
-        if (header_marker == SIZE_MAX && line_end != SIZE_MAX && line_end + 1 <= payload_n) {
-            size_t header_prefix_len = payload_n - (line_end + 1);
-            if (header_prefix_len > header_bytes_limit + 4) {
-                free(payload);
-                return 3;
-            }
-        }
-    }
-
-    if (header_marker == SIZE_MAX || line_end == SIZE_MAX) {
-        free(payload);
-        return 1;
-    }
-
-    size_t request_line_end = line_end;
-    if (request_line_end > 0 && payload[request_line_end - 1] == '\r') {
-        request_line_end--;
-    }
-
-    size_t sp1 = 0;
-    while (sp1 < request_line_end && payload[sp1] != ' ') {
-        sp1++;
-    }
-    if (sp1 == 0 || sp1 >= request_line_end) {
-        free(payload);
-        return 1;
-    }
-    size_t sp2 = sp1 + 1;
-    while (sp2 < request_line_end && payload[sp2] != ' ') {
-        sp2++;
-    }
-    if (sp2 <= sp1 + 1 || sp2 >= request_line_end) {
-        free(payload);
-        return 1;
-    }
-
-    const char* method_ptr = payload;
-    size_t method_len = sp1;
-    const char* target_ptr = payload + sp1 + 1;
-    size_t target_len = sp2 - (sp1 + 1);
-    const char* version_ptr = payload + sp2 + 1;
-    size_t version_len = request_line_end - (sp2 + 1);
-    if (!((version_len == 8 && memcmp(version_ptr, "HTTP/1.1", 8) == 0) ||
-          (version_len == 8 && memcmp(version_ptr, "HTTP/1.0", 8) == 0))) {
-        free(payload);
-        return 1;
-    }
-    if (has_chunked_transfer && memcmp(version_ptr, "HTTP/1.1", 8) != 0) {
-        free(payload);
-        return 3;
-    }
-
-    int64_t method_tag = 0;
-    if (aic_rt_http_parse_method(method_ptr, (int64_t)method_len, (int64_t)method_len, &method_tag) != 0) {
-        free(payload);
-        return 2;
-    }
-    if (aic_rt_http_validate_target(target_ptr, (int64_t)target_len, (int64_t)target_len) != 0) {
-        free(payload);
-        return 4;
-    }
-
-    char* method_owned = aic_rt_copy_bytes(method_ptr, method_len);
-
-    char* path_owned = NULL;
-    const char* query_src = NULL;
-    size_t query_len = 0;
-    char* query_owned = NULL;
-
-    if (target_len > 0 && target_ptr[0] == '/') {
-        size_t qmark = 0;
-        while (qmark < target_len && target_ptr[qmark] != '?') {
-            qmark++;
-        }
-        size_t path_len = qmark;
-        if (path_len == 0) {
-            path_owned = aic_rt_copy_bytes("/", 1);
-        } else {
-            path_owned = aic_rt_copy_bytes(target_ptr, path_len);
-        }
-        if (qmark < target_len) {
-            query_src = target_ptr + qmark + 1;
-            query_len = target_len - (qmark + 1);
-        }
-    } else {
-        char* scheme = NULL;
-        char* host = NULL;
-        char* fragment = NULL;
-        int64_t path_len_long = 0;
-        int64_t query_len_long = 0;
-        int64_t parse_rc = aic_rt_url_parse(
-            target_ptr,
-            (int64_t)target_len,
-            (int64_t)target_len,
-            &scheme,
-            NULL,
-            &host,
-            NULL,
-            NULL,
-            &path_owned,
-            &path_len_long,
-            &query_owned,
-            &query_len_long,
-            &fragment,
-            NULL
-        );
-        free(scheme);
-        free(host);
-        free(fragment);
-        if (parse_rc != 0) {
-            free(path_owned);
-            free(query_owned);
-            free(method_owned);
-            free(payload);
-            return 4;
-        }
-        if (path_len_long <= 0) {
-            free(path_owned);
-            path_owned = aic_rt_copy_bytes("/", 1);
-        }
-        query_src = query_owned;
-        query_len = query_len_long > 0 ? (size_t)query_len_long : 0;
-    }
-
-    int64_t query_rc = aic_rt_http_server_query_to_map(query_src, query_len, out_query_handle);
-    if (query_rc != 0) {
-        free(query_owned);
-        free(path_owned);
-        free(method_owned);
-        free(payload);
-        return query_rc;
-    }
-    free(query_owned);
-
-    size_t body_start = header_marker + delimiter_len;
-    size_t available_body = body_start <= payload_n ? (payload_n - body_start) : 0;
-    size_t body_len = 0;
-    char* body_owned = NULL;
-    if (has_chunked_transfer) {
-        size_t wire_len = 0;
-        size_t decoded_len = 0;
-        int chunk_rc = aic_rt_http_server_chunked_parse(
-            payload + body_start,
-            available_body,
-            NULL,
-            0,
-            body_bytes_limit,
-            &wire_len,
-            &decoded_len
-        );
-        if (chunk_rc == 1) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 6;
-        }
-        if (chunk_rc == 2) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 1;
-        }
-        if (chunk_rc == 3) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 7;
-        }
-        body_owned = (char*)malloc(decoded_len + 1);
-        int copy_rc = aic_rt_http_server_chunked_parse(
-            payload + body_start,
-            available_body,
-            body_owned,
-            decoded_len,
-            body_bytes_limit,
-            &wire_len,
-            &decoded_len
-        );
-        if (copy_rc != 0) {
-            free(body_owned);
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            if (copy_rc == 1) {
-                return 6;
-            }
-            if (copy_rc == 3) {
-                return 7;
-            }
-            return 1;
-        }
-        body_len = decoded_len;
-        body_owned[body_len] = '\0';
-    } else {
-        body_len = available_body;
-        if (has_content_length) {
-            body_len = (size_t)content_length;
-            if (available_body < body_len) {
-                free(path_owned);
-                free(method_owned);
-                free(payload);
-                return 6;
-            }
-        }
-        if (body_len > body_bytes_limit) {
-            free(path_owned);
-            free(method_owned);
-            free(payload);
-            return 7;
-        }
-        body_owned = aic_rt_copy_bytes(payload + body_start, body_len);
-    }
-    free(payload);
-
-    if (out_method_ptr != NULL) {
-        *out_method_ptr = method_owned;
-    } else {
-        free(method_owned);
-    }
-    if (out_method_len != NULL) {
-        *out_method_len = (int64_t)method_len;
-    }
-    int64_t path_len_out = (int64_t)strlen(path_owned);
-    if (out_path_ptr != NULL) {
-        *out_path_ptr = path_owned;
-    } else {
-        free(path_owned);
-    }
-    if (out_path_len != NULL) {
-        *out_path_len = path_len_out;
-    }
-    if (out_body_ptr != NULL) {
-        *out_body_ptr = body_owned;
-    } else {
-        free(body_owned);
-    }
-    if (out_body_len != NULL) {
-        *out_body_len = (int64_t)body_len;
-    }
-    return 0;
+    return aic_rt_http_server_read_request_with(
+        0,
+        conn,
+        max_bytes,
+        timeout_ms,
+        out_method_ptr,
+        out_method_len,
+        out_path_ptr,
+        out_path_len,
+        out_query_handle,
+        out_headers_handle,
+        out_body_ptr,
+        out_body_len
+    );
 }
 
 int64_t aic_rt_http_server_async_read_request(
@@ -4794,9 +4164,8 @@ int64_t aic_rt_http_server_async_read_request(
     char** out_body_ptr,
     int64_t* out_body_len
 ) {
-    int64_t query_handle = 0;
-    int64_t headers_handle = 0;
-    int64_t rc = aic_rt_http_server_async_read_request_parts(
+    return aic_rt_http_server_read_request_with(
+        1,
         conn,
         max_bytes,
         timeout_ms,
@@ -4804,41 +4173,22 @@ int64_t aic_rt_http_server_async_read_request(
         out_method_len,
         out_path_ptr,
         out_path_len,
-        &query_handle,
-        &headers_handle,
+        out_query_handle,
+        out_headers_handle,
         out_body_ptr,
         out_body_len
     );
-    if (rc != 0) {
-        /* A refused request reaches nobody who could close its maps. */
-        if (query_handle != 0) {
-            (void)aic_rt_map_close(query_handle);
-            query_handle = 0;
-        }
-        if (headers_handle != 0) {
-            (void)aic_rt_map_close(headers_handle);
-            headers_handle = 0;
-        }
-    }
-    if (out_query_handle != NULL) {
-        *out_query_handle = query_handle;
-    }
-    if (out_headers_handle != NULL) {
-        *out_headers_handle = headers_handle;
-    }
-    return rc;
 }
 
-int64_t aic_rt_http_server_async_write_response(
+static int64_t aic_rt_http_server_write_response_with(
+    int is_async,
     int64_t conn,
     int64_t status,
     int64_t headers_handle,
     const char* body_ptr,
     int64_t body_len,
-    int64_t body_cap,
     int64_t* out_sent
 ) {
-    (void)body_cap;
     if (out_sent != NULL) {
         *out_sent = 0;
     }
@@ -4970,7 +4320,9 @@ int64_t aic_rt_http_server_async_write_response(
     /* Nothing may wait for the headers while the response is sent. */
     aic_rt_map_leave(&headers_slot);
     int64_t sent = 0;
-    int64_t send_rc = aic_rt_http_server_async_send(conn, wire, (int64_t)pos, &sent);
+    int64_t send_rc = is_async
+        ? aic_rt_http_server_async_send(conn, wire, (int64_t)pos, &sent)
+        : aic_rt_net_tcp_send(conn, wire, (int64_t)pos, (int64_t)pos, &sent);
     free(wire);
     free(order);
     free(reason);
@@ -4983,6 +4335,49 @@ int64_t aic_rt_http_server_async_write_response(
     }
     return 0;
 }
+
+int64_t aic_rt_http_server_write_response(
+    int64_t conn,
+    int64_t status,
+    int64_t headers_handle,
+    const char* body_ptr,
+    int64_t body_len,
+    int64_t body_cap,
+    int64_t* out_sent
+) {
+    (void)body_cap;
+    return aic_rt_http_server_write_response_with(
+        0,
+        conn,
+        status,
+        headers_handle,
+        body_ptr,
+        body_len,
+        out_sent
+    );
+}
+
+int64_t aic_rt_http_server_async_write_response(
+    int64_t conn,
+    int64_t status,
+    int64_t headers_handle,
+    const char* body_ptr,
+    int64_t body_len,
+    int64_t body_cap,
+    int64_t* out_sent
+) {
+    (void)body_cap;
+    return aic_rt_http_server_write_response_with(
+        1,
+        conn,
+        status,
+        headers_handle,
+        body_ptr,
+        body_len,
+        out_sent
+    );
+}
+
 
 typedef struct {
     int active;
