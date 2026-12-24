@@ -13,7 +13,9 @@ use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::ir;
-use crate::lsp_names::{ir_functions_of, struct_let, written_functions};
+use crate::lsp_names::{
+    ir_functions_of, item_with_code_of, struct_let, written_functions, FunctionAt,
+};
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
 use crate::package_loader::Sources;
@@ -47,7 +49,7 @@ pub fn analyze_unused_warnings(
     let uses = Uses::collect(front, &modules);
     let mut diagnostics = unused_imports(front, options, &written, &uses, source);
     diagnostics.extend(unused_functions(front, &uses));
-    let labels = labels_of_arguments(front);
+    let labels = labels_of_arguments(front, &uses.functions);
     for (index, item) in front.ast.items.iter().enumerate() {
         if uses.names.module_of(index) != uses.names.module() {
             continue;
@@ -204,9 +206,9 @@ fn unused_functions(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
 
 /// The names in front of arguments, `f(name: value)`. A parameter with such a
 /// name cannot get another one without a change of the call.
-fn labels_of_arguments(front: &FrontendOutput) -> BTreeSet<String> {
+fn labels_of_arguments(front: &FrontendOutput, functions: &Functions) -> BTreeSet<String> {
     let mut labels = BTreeSet::new();
-    visit_calls(&front.ir, |_, expr| {
+    visit_calls(front, functions, |_, expr| {
         if let ir::ExprKind::Call { arg_names, .. } = &expr.kind {
             labels.extend(arg_names.iter().flatten().cloned());
         }
@@ -214,9 +216,19 @@ fn labels_of_arguments(front: &FrontendOutput) -> BTreeSet<String> {
     labels
 }
 
-fn visit_calls(program: &ir::Program, mut visit: impl FnMut(usize, &ir::Expr)) {
-    for (index, item) in program.items.iter().enumerate() {
+type Functions = BTreeMap<ir::SymbolId, FunctionAt>;
+
+/// Visits the expressions of the program with the item that each one is in.
+fn visit_calls(
+    front: &FrontendOutput,
+    functions: &Functions,
+    mut visit: impl FnMut(usize, &ir::Expr),
+) {
+    for (index, item) in front.ir.items.iter().enumerate() {
         for func in ir_functions_of(item) {
+            let Some(index) = item_with_code_of(front, functions, index, func) else {
+                continue;
+            };
             let contracts = func.requires.iter().chain(&func.ensures);
             contracts.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
             ownership::visit_block(&func.body, &mut |expr| visit(index, expr));
@@ -237,6 +249,8 @@ struct Uses<'a> {
     variants: BTreeMap<&'a str, Vec<usize>>,
     /// The modules that declare something the file uses.
     modules: BTreeSet<String>,
+    /// Where the functions that a call can name are written.
+    functions: Functions,
     /// The items that each item of the file uses.
     of_items: BTreeMap<usize, BTreeSet<usize>>,
     /// The item of the use.
@@ -255,13 +269,14 @@ impl<'a> Uses<'a> {
             }
         }
         let mut names = Names::collect(program, modules);
-        let entry = names.module_of(program.items.len());
-        names.enter(entry.clone());
+        names.enter_entry();
+        let entry = names.module().to_string();
         let mut uses = Uses {
             program,
             names,
             variants,
             modules: BTreeSet::new(),
+            functions: BTreeMap::new(),
             of_items: BTreeMap::new(),
             item: 0,
         };
@@ -273,30 +288,32 @@ impl<'a> Uses<'a> {
                 uses.implementation(index, def);
             }
         }
-        // Methods, and calls that the compiler adds. The items behind the ones of
-        // the program are methods that a trait gives to a type.
+        // Methods, and calls that the compiler adds.
         let modules_of_items: Vec<_> = (0..program.items.len())
             .map(|index| uses.names.module_of(index))
             .collect();
         let functions = written_functions(front, &modules_of_items);
-        let own_traits = (program.items.iter().zip(&modules_of_items))
-            .filter(|(item, module)| matches!(item, ast::Item::Trait(_)) && **module == entry);
-        let has_traits = own_traits.count() > 0;
-        visit_calls(&front.ir, |index, expr| {
-            let is_own = match modules_of_items.get(index) {
-                Some(module) => *module == entry,
-                None => has_traits,
-            };
+        // The methods that an `impl` takes from its trait.
+        let inherited: BTreeMap<_, _> = (front.ir.items.iter().enumerate())
+            .flat_map(|(index, item)| ir_functions_of(item).iter().map(move |it| (index, it)))
+            .filter(|(_, func)| func.default_method == ir::DefaultMethod::Inherited)
+            .map(|(index, func)| (func.symbol, index))
+            .collect();
+        visit_calls(front, &functions, |index, expr| {
             let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
                 return;
             };
             let symbol = symbol.or_else(|| front.typecheck.call_symbols.get(&expr.node).copied());
-            let function = symbol.and_then(|symbol| functions.get(&symbol));
-            if let Some(function) = function.filter(|_| is_own) {
-                uses.item = index;
-                uses.function(function.item);
+            let Some(symbol) = symbol.filter(|_| modules_of_items[index] == entry) else {
+                return;
+            };
+            uses.item = index;
+            let written = functions.get(&symbol).map(|at| at.item);
+            for item in written.into_iter().chain(inherited.get(&symbol).copied()) {
+                uses.function(item);
             }
         });
+        uses.functions = functions;
         uses
     }
 
@@ -1134,6 +1151,46 @@ mod tests {
             messages,
             ["unused variable 'gone'", "unused variable 'unused'"]
         );
+    }
+
+    #[test]
+    fn a_file_without_a_module_has_only_the_imports_that_it_writes() {
+        let source = "import std.io;\n\
+                      fn main() -> Int effects { io } capabilities { io } { print_int(1); 0 }\n";
+        assert_eq!(analyze_files(&[("main.aic", source)]), []);
+    }
+
+    #[test]
+    fn a_default_body_can_use_a_function_and_an_import() {
+        let shapes = "module a.shapes;\nimport a.kinds;\n\
+                      pub trait Shape[T] { fn size(self: T) -> Int { 2 } }\n\
+                      impl Shape[Room] { }\n";
+        let kinds = "module a.kinds;\n\
+                     pub struct Room { pub n: Int = 1 }\n\
+                     pub fn room() -> Room { Room { n: 1 } }\n";
+        // `Room` has a `default` function, which is behind the items of the program.
+        for module in ["", "module demo.main;\n"] {
+            let main = format!(
+                "{module}import a.shapes;\nimport a.kinds;\nimport std.io;\n\
+                 trait Half[T] {{ fn half(self: T) -> Int {{ helper() }} }}\n\
+                 fn helper() -> Int {{ 1 }}\n\
+                 fn dead() -> Int {{ 2 }}\n\
+                 fn main() -> Int {{ kinds.room().size() }}\n"
+            );
+            let dead = match module {
+                "" => "function dead",
+                _ => "function demo.main.dead",
+            };
+            assert_eq!(
+                unused(&[
+                    ("main.aic", &main),
+                    ("a/shapes.aic", shapes),
+                    ("a/kinds.aic", kinds),
+                ]),
+                ["import std.io", dead],
+                "{module}"
+            );
+        }
     }
 
     #[test]

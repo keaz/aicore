@@ -286,7 +286,8 @@ pub(crate) fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
 }
 
 /// Where the functions that a call can name are written. `modules` has the module
-/// or the file of each item.
+/// or the file of each item. A method that an `impl` leaves out is written in the
+/// trait.
 pub(crate) fn written_functions<M: Ord>(
     front: &FrontendOutput,
     modules: &[M],
@@ -300,18 +301,55 @@ pub(crate) fn written_functions<M: Ord>(
             written.entry(key).or_insert(FunctionAt { item, method });
         }
     }
+    let default_body = |trait_name: &str, name: &str| {
+        let mut items = front.ir.items.iter();
+        let item = items
+            .position(|it| matches!(it, ir::Item::Trait(def) if def.name == trait_name))
+            .filter(|item| *item < front.ast.items.len())?;
+        let methods = functions_of(&front.ast.items[item]);
+        let method = Some(methods.iter().position(|it| it.name == name)?);
+        Some(FunctionAt { item, method })
+    };
     let mut functions = BTreeMap::new();
-    // The functions behind the items of the file are methods that a trait gives
-    // to a type.
-    for (module, item) in modules.iter().zip(&front.ir.items) {
+    for (index, item) in front.ir.items.iter().enumerate() {
         for func in ir_functions_of(item) {
             let name = func.name.rsplit("::").next().unwrap_or(&func.name);
-            if let Some(at) = written.get(&(module, func.span.start, name)) {
-                functions.insert(func.symbol, *at);
-            }
+            let at = match (func.default_method, item) {
+                (ir::DefaultMethod::Inherited, ir::Item::Impl(def)) => {
+                    default_body(&def.trait_name, name)
+                }
+                (ir::DefaultMethod::Body, _) => {
+                    trait_of_body(func).and_then(|trait_name| default_body(trait_name, name))
+                }
+                _ => modules
+                    .get(index)
+                    .and_then(|module| written.get(&(module, func.span.start, name)).copied()),
+            };
+            functions.extend(at.map(|at| (func.symbol, at)));
         }
     }
     functions
+}
+
+/// The trait of a function with a default body. It is the last bound of the first
+/// type parameter.
+fn trait_of_body(func: &ir::Function) -> Option<&str> {
+    func.generics.first()?.bounds.last().map(String::as_str)
+}
+
+/// The item of the source with the code of `func`, which is in the item `index` of
+/// the IR. The code that the compiler adds has none.
+pub(crate) fn item_with_code_of(
+    front: &FrontendOutput,
+    functions: &BTreeMap<ir::SymbolId, FunctionAt>,
+    index: usize,
+    func: &ir::Function,
+) -> Option<usize> {
+    match func.default_method {
+        ir::DefaultMethod::Body => functions.get(&func.symbol).map(|at| at.item),
+        ir::DefaultMethod::Inherited => None,
+        _ => Some(index).filter(|index| *index < front.ast.items.len()),
+    }
 }
 
 impl Checked {
@@ -335,8 +373,11 @@ impl Checked {
                 _ => {}
             }
         }
-        for (item, found) in front.ir.items.iter().enumerate().take(modules.len()) {
+        for (item, found) in front.ir.items.iter().enumerate() {
             for func in ir_functions_of(found) {
+                let Some(item) = item_with_code_of(front, &checked.functions, item, func) else {
+                    continue;
+                };
                 for param in &func.params {
                     checked.add_variable(item, &param.name, types(param.ty));
                 }
@@ -980,6 +1021,17 @@ impl<'a> Walk<'a> {
                     self.claim_declaration(meaning);
                 }
                 self.push_generics(&def.generics);
+                // A default body knows the type of `self` by the trait.
+                if self.generics.is_empty() {
+                    self.generics.push(TypeParameter {
+                        variable: Variable {
+                            name: "Self".to_string(),
+                            meaning: None,
+                        },
+                        bounds: Vec::new(),
+                    });
+                }
+                self.generics[0].bounds.push(def.name.clone());
                 self.walk_methods(index, &def.methods);
                 let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
                 self.header(def.span.start, end);
@@ -2088,25 +2140,41 @@ impl Names {
                 _ => Vec::new(),
             };
             let items = || program.front.ast.items.iter().enumerate();
+            let is_changed = |index: usize, item: &ast::Item| {
+                let edits = edits.get(&program.files_of_items[index]);
+                edits.into_iter().flatten().any(|edit| {
+                    functions_of(item).iter().any(|func| {
+                        func.name == self.word
+                            && (func.span.start..func.span.end).contains(&edit.start)
+                    })
+                })
+            };
+            // An `impl` has the methods with a default body too.
+            let traits_with = |is_wanted: &dyn Fn(usize, &ast::Item) -> bool| {
+                let traits = items().filter_map(|(index, item)| match item {
+                    ast::Item::Trait(def) if is_wanted(index, item) => Some(def.name.as_str()),
+                    _ => None,
+                });
+                traits.collect::<BTreeSet<_>>()
+            };
+            let is_one_of = |traits: &BTreeSet<&str>, item: &ast::Item| {
+                let ast::Item::Impl(def) = item else {
+                    return false;
+                };
+                let name = def.trait_name.rsplit('.').next();
+                !def.is_inherent && name.is_some_and(|name| traits.contains(name))
+            };
+            let changed_traits = traits_with(&is_changed);
             let changed: BTreeSet<String> = items()
                 .filter(|(index, item)| {
-                    let edits = edits
-                        .get(&program.files_of_items[*index])
-                        .into_iter()
-                        .flatten();
-                    let functions = functions_of(item);
-                    edits.into_iter().any(|edit| {
-                        let is_name = |func: &ast::Function| {
-                            func.name == self.word
-                                && (func.span.start..func.span.end).contains(&edit.start)
-                        };
-                        functions.iter().any(is_name)
-                    })
+                    is_changed(*index, item) || is_one_of(&changed_traits, item)
                 })
                 .flat_map(|(_, item)| owners(item))
                 .collect();
+            let new_traits = traits_with(&|_, item| has_new(functions_of(item)));
             let taken = items().find(|(_, item)| {
-                has_new(functions_of(item)) && owners(item).iter().any(|it| changed.contains(it))
+                (has_new(functions_of(item)) || is_one_of(&new_traits, item))
+                    && owners(item).iter().any(|it| changed.contains(it))
             });
             if let Some((index, _)) = taken {
                 let file = program.files_of_items[index].display();
@@ -2515,6 +2583,73 @@ mod tests {
             project.changed_lines("src/shapes.aic", "twice[^T", "S"),
             ["shapes.aic: pub fn twice[S: Area](of: S) -> Int { of.area() * 2 }"]
         );
+    }
+
+    #[test]
+    fn a_rename_covers_the_default_bodies_of_a_trait() {
+        let project = Project::new(&[
+            (
+                "src/shapes.aic",
+                "module shapes;\n\
+                 pub struct Room { pub area: Int }\n\
+                 pub trait Shape[T] {\n\
+                 \x20   fn area(self: T) -> Int;\n\
+                 \x20   fn twice(self: T, area: Int) -> Int { let n = self.area(); n + area }\n\
+                 }\n\
+                 pub trait Size { fn len(self) -> Int { self.half() * 2 } fn half(self) -> Int; }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import shapes;\n\
+                 impl Shape[Room] { fn area(self: Room) -> Int { self.area } }\n\
+                 struct Square { side: Int }\n\
+                 impl Shape[Square] {\n\
+                 \x20   fn area(self: Square) -> Int { self.side }\n\
+                 \x20   fn twice(self: Square, by: Int) -> Int { by }\n\
+                 }\n\
+                 impl Square { fn edge(self) -> Int { self.side } }\n\
+                 impl Room { fn edge(self) -> Int { self.area } }\n\
+                 fn main() -> Int { Room { area: 3 }.twice(1) + Square { side: 1 }.twice(1) }\n",
+            ),
+        ]);
+        let expected = [
+            "main.aic: fn double(self: Square, by: Int) -> Int { by }",
+            "main.aic: fn main() -> Int { Room { area: 3 }.double(1) + Square { side: 1 }.double(1) }",
+            "shapes.aic: fn double(self: T, area: Int) -> Int { let n = self.area(); n + area }",
+        ];
+        for (file, mark) in [
+            ("src/shapes.aic", "fn ^twice"),
+            ("src/main.aic", "fn ^twice"),
+            ("src/main.aic", "3 }.^twice"),
+        ] {
+            assert_eq!(
+                project.changed_lines(file, mark, "double"),
+                expected,
+                "{mark}"
+            );
+        }
+        assert_eq!(
+            project.changed_lines("src/shapes.aic", "fn ^area", "size"),
+            [
+                "main.aic: impl Shape[Room] { fn size(self: Room) -> Int { self.area } }",
+                "main.aic: fn size(self: Square) -> Int { self.side }",
+                "shapes.aic: fn size(self: T) -> Int;",
+                "shapes.aic: fn twice(self: T, area: Int) -> Int { let n = self.size(); n + area }",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/shapes.aic", "fn ^half", "part"),
+            ["shapes.aic: pub trait Size { fn len(self) -> Int { self.part() * 2 } fn part(self) -> Int; }"]
+        );
+        // `Room` has the default `twice` and its own `edge`.
+        for (file, mark, new) in [
+            ("src/main.aic", "impl Room { fn ^edge", "twice"),
+            ("src/shapes.aic", "fn ^twice", "edge"),
+        ] {
+            let reason = project.refusal(file, mark, new);
+            assert!(reason.contains("for the same type"), "{mark}: {reason}");
+        }
     }
 
     #[test]

@@ -662,6 +662,12 @@ impl<'a> Names<'a> {
         self.current = module;
     }
 
+    /// Enters the module of the entry file.
+    pub(crate) fn enter_entry(&mut self) {
+        let module = self.entry_module.as_ref();
+        self.current = module.map_or_else(|| ROOT_MODULE.to_string(), |path| path.join("."));
+    }
+
     pub(crate) fn module(&self) -> &str {
         &self.current
     }
