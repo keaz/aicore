@@ -16984,6 +16984,32 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_items_after_a_struct_with_defaults_keep_their_module() {
+    // `Config::default` is one more item than the source has. The items after it
+    // must not count as items of the next module.
+    let src = r#"module app.main;
+import std.io;
+import a.util;
+
+struct Local { x: Int = 1 }
+fn after() -> Int { let local = Local::default(); local.x }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(a.util.first());
+    println_int(a.util.last() + after());
+    0
+}
+"#;
+    let util =
+        "module a.util;\nimport std.vec;\npub struct Config { pub x: Int = 3 }\nstruct Blank;\n\
+                pub fn first() -> Int { let c = Config::default(); let e = Blank; c.x }\n\
+                pub fn last() -> Int { let v: Vec[Int] = [1, 2]; vec.vec_len(v) }\n";
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", util)]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "3\n3\n");
+}
+
+#[test]
 fn exec_imports_sharing_a_last_segment_call_each_module_by_full_path() {
     // `a.util` and `b.util` both end in `util` and both declare `same`.
     // Full-path calls reach their own module, from the entry module and

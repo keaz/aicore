@@ -8,6 +8,26 @@ use crate::ir;
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
 pub const PLACE_INDEX_BINDING_PREFIX: &str = "$place_index";
 
+/// Whether the builder adds `Name::default()` for the struct: every field has a
+/// default value.
+fn has_default_function(def: &ast::StructDef) -> bool {
+    def.fields.iter().all(|field| field.default_value.is_some())
+}
+
+/// Adds the modules of the functions that the builder puts after the items of
+/// the program, so that `item_modules` has the module of every item of the IR.
+pub fn add_modules_of_default_functions(
+    program: &ast::Program,
+    item_modules: &mut Vec<Option<Vec<String>>>,
+) {
+    item_modules.resize(program.items.len(), None);
+    for (index, item) in program.items.iter().enumerate() {
+        if matches!(item, ast::Item::Struct(def) if has_default_function(def)) {
+            item_modules.push(item_modules[index].clone());
+        }
+    }
+}
+
 /// The IR of one file, with every type as it is written. The formatter and the
 /// source tools use it.
 pub fn build(program: &ast::Program) -> ir::Program {
@@ -39,20 +59,19 @@ fn build_with_aliases(program: &ast::Program, aliases: Option<AliasScope>) -> ir
     };
 
     let mut items = Vec::new();
+    // They come last: the module of an item is found by its index.
+    let mut default_functions = Vec::new();
     for (index, item) in program.items.iter().enumerate() {
         if let Some(aliases) = &mut builder.aliases {
             aliases.enter_item(index);
         }
-        match item {
-            ast::Item::Struct(def) => {
-                items.push(ir::Item::Struct(builder.lower_struct(def)));
-                if let Some(default_fn) = builder.lower_struct_default_fn(def) {
-                    items.push(ir::Item::Function(default_fn));
-                }
-            }
-            _ => items.push(builder.lower_item(item)),
+        items.push(builder.lower_item(item));
+        if let ast::Item::Struct(def) = item {
+            let function = builder.lower_struct_default_fn(def);
+            default_functions.extend(function.map(ir::Item::Function));
         }
     }
+    items.extend(default_functions);
     if let Some(aliases) = &builder.aliases {
         aliases.hide_expanded(&mut items);
     }
@@ -187,7 +206,7 @@ impl Builder {
     }
 
     fn lower_struct_default_fn(&mut self, def: &ast::StructDef) -> Option<ir::Function> {
-        if !def.fields.iter().all(|field| field.default_value.is_some()) {
+        if !has_default_function(def) {
             return None;
         }
 

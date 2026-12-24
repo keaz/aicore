@@ -49,8 +49,8 @@ impl FrontendOutput {
     /// those of `std` and of other packages. An index finds the item in `ast`
     /// and in `ir`. The module is empty in a file without a `module` line.
     pub fn package_items(&self) -> impl Iterator<Item = (usize, Option<String>)> + '_ {
-        let modules = self.item_modules.iter().enumerate();
-        modules.filter_map(|(index, module)| {
+        let modules = self.item_modules.iter().take(self.ast.items.len());
+        modules.enumerate().filter_map(|(index, module)| {
             let module = module.as_ref().map(|module| module.join("."));
             let is_own = |module: &String| self.resolution.is_module_of_entry_package(module);
             module
@@ -275,6 +275,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
 
     let ir_build_started = Instant::now();
     let mut ir = ir_builder::build_loaded(&ast, &item_modules, &load.module_imports);
+    ir_builder::add_modules_of_default_functions(&ast, &mut item_modules);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();
     diagnostics.extend(normalize_effect_declarations_with_context(
