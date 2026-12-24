@@ -1,16 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
 
+use anyhow::Context;
 use serde::Serialize;
 
-use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, BinOp, Block, Expr, ExprKind, Function,
-    Item, Stmt, UnaryOp,
-};
-use crate::driver::FrontendOutput;
-use crate::ir;
+use crate::ast::{decode_internal_const, decode_internal_type_alias, BinOp, UnaryOp};
+use crate::codegen::divisor_facts::collect_bound_names_in_block;
+use crate::diagnostics::Diagnostic;
+use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::formatter::ContractPrinter;
+use crate::ir::{self, Block, Expr, ExprKind, Function, Item, Stmt};
+use crate::ir_builder;
+use crate::machine_paths::canonical_machine_path_buf;
+use crate::ownership::visit_expr;
+use crate::package_loader::Sources;
+use crate::totality::{for_each_child, Child};
 use crate::type_names::shown_in;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct SuggestContractsResponse {
     pub suggestions: Vec<FunctionContractSuggestion>,
 }
@@ -31,12 +39,6 @@ pub struct ContractClauseSuggestion {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VarContext {
-    Value,
-    Callee,
-}
-
 #[derive(Default)]
 struct ClauseAccumulator {
     by_expr: BTreeMap<String, ClauseEvidence>,
@@ -54,29 +56,168 @@ struct FunctionEntry<'a> {
     function: &'a Function,
 }
 
-enum ReturnObservation<'a> {
+/// A value that the function returns.
+enum Returned<'a> {
     Expr(&'a Expr),
     Unit,
+    /// `?` returns an error that no expression of the function shows.
+    Error,
 }
 
-struct ReturnEvidence {
-    expr: String,
-    confidence: f64,
-    reason: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ClauseKind {
+    Requires,
+    Ensures,
 }
 
-/// The functions of the package that get a suggestion.
-pub fn analyze(front: &FrontendOutput) -> SuggestContractsResponse {
-    let mut functions = collect_functions(front);
+/// A clause with its place in the program.
+#[derive(Clone)]
+struct Candidate {
+    kind: ClauseKind,
+    /// The index of the function in the list of the functions.
+    function: usize,
+    file: String,
+    /// The start of the body, because the clauses are before it.
+    offset: usize,
+    clause: ContractClauseSuggestion,
+}
+
+impl Candidate {
+    fn text(&self) -> String {
+        let keyword = match self.kind {
+            ClauseKind::Requires => "requires",
+            ClauseKind::Ensures => "ensures",
+        };
+        format!("{keyword} {} ", self.clause.expr)
+    }
+}
+
+/// The functions of the package that get a suggestion. `front` is the program at
+/// `front.file`, and it has no errors.
+///
+/// The compiler accepts the program with all the clauses. So no clause calls a
+/// function with effects or compares values without `==`.
+pub fn analyze(
+    front: &FrontendOutput,
+    options: FrontendOptions,
+) -> anyhow::Result<SuggestContractsResponse> {
+    // The IR of `front` has what the checker changed in expressions.
+    let program = ir_builder::build(&front.ast);
+    let mut functions = collect_functions(front, &program);
     functions.sort_by(|left, right| (&left.name, &left.module).cmp(&(&right.name, &right.module)));
 
-    let suggestions = functions.into_iter().map(analyze_function);
-    let suggestions = suggestions.filter(|suggestion| {
-        !suggestion.suggested_requires.is_empty() || !suggestion.suggested_ensures.is_empty()
-    });
-    SuggestContractsResponse {
-        suggestions: suggestions.collect(),
+    let mut printer = ContractPrinter::new(&program);
+    let types = program.types.iter();
+    let changeable = types.filter(|it| it.repr.starts_with("RefMut["));
+    let changeable: BTreeSet<_> = changeable.map(|it| it.id).collect();
+    let mut candidates = Vec::new();
+    for (index, entry) in functions.iter().enumerate() {
+        let module = entry.module.as_ref();
+        let file = module.and_then(|module| front.module_files.get(module));
+        for (kind, clause) in clauses_of(entry.function, &changeable, &mut printer) {
+            candidates.push(Candidate {
+                kind,
+                function: index,
+                file: file.unwrap_or(&front.file).clone(),
+                offset: entry.function.body.span.start,
+                clause,
+            });
+        }
     }
+
+    let mut suggestions: BTreeMap<usize, FunctionContractSuggestion> = BTreeMap::new();
+    for candidate in accepted(front, options, candidates)? {
+        let entry = &functions[candidate.function];
+        let suggestion =
+            suggestions
+                .entry(candidate.function)
+                .or_insert_with(|| FunctionContractSuggestion {
+                    function: entry.name.clone(),
+                    module: entry.module.clone(),
+                    suggested_requires: Vec::new(),
+                    suggested_ensures: Vec::new(),
+                });
+        let clauses = match candidate.kind {
+            ClauseKind::Requires => &mut suggestion.suggested_requires,
+            ClauseKind::Ensures => &mut suggestion.suggested_ensures,
+        };
+        clauses.push(candidate.clause);
+    }
+    Ok(SuggestContractsResponse {
+        suggestions: suggestions.into_values().collect(),
+    })
+}
+
+/// The candidates that the compiler accepts, in the same order.
+fn accepted(
+    front: &FrontendOutput,
+    options: FrontendOptions,
+    mut candidates: Vec<Candidate>,
+) -> anyhow::Result<Vec<Candidate>> {
+    while !candidates.is_empty() {
+        let (places, errors) = errors_with(front, options, &candidates)?;
+        if errors.is_empty() {
+            break;
+        }
+        let is_refused = |index: usize| {
+            let (start, end) = places[index];
+            let mut spans = errors.iter().flat_map(|error| &error.spans);
+            spans.any(|span| {
+                span.file == candidates[index].file && start <= span.start && span.start < end
+            })
+        };
+        let refused: Vec<bool> = (0..candidates.len()).map(is_refused).collect();
+        if !refused.contains(&true) {
+            // The error is at another place, for example in the body.
+            if candidates.len() == 1 {
+                return Ok(Vec::new());
+            }
+            let rest = candidates.split_off(candidates.len() / 2);
+            let mut found = accepted(front, options, candidates)?;
+            found.extend(accepted(front, options, rest)?);
+            return Ok(found);
+        }
+        let mut refused = refused.into_iter();
+        candidates.retain(|_| !refused.next().unwrap_or(false));
+    }
+    Ok(candidates)
+}
+
+/// Compiles the program with the clauses. The result has the start and the end of
+/// each clause in the changed text of its file.
+fn errors_with(
+    front: &FrontendOutput,
+    options: FrontendOptions,
+    candidates: &[Candidate],
+) -> anyhow::Result<(Vec<(usize, usize)>, Vec<Diagnostic>)> {
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by_key(|index| candidates[*index].offset);
+    let mut places = vec![(0, 0); candidates.len()];
+    let mut texts: BTreeMap<&str, String> = BTreeMap::new();
+    let mut added: BTreeMap<&str, usize> = BTreeMap::new();
+    for index in order {
+        let candidate = &candidates[index];
+        if !texts.contains_key(candidate.file.as_str()) {
+            let text = fs::read_to_string(&candidate.file)
+                .with_context(|| format!("failed to read {}", candidate.file))?;
+            texts.insert(&candidate.file, text);
+        }
+        let text = texts.get_mut(candidate.file.as_str()).expect("inserted");
+        let added = added.entry(&candidate.file).or_default();
+        let clause = candidate.text();
+        let start = candidate.offset + *added;
+        text.insert_str(start, &clause);
+        *added += clause.len();
+        places[index] = (start, start + clause.len());
+    }
+    let texts = texts.into_iter();
+    let sources: Sources = texts
+        .map(|(file, text)| (canonical_machine_path_buf(Path::new(file)), text))
+        .collect();
+    let changed = run_frontend_with_sources(Path::new(&front.file), options, &sources)?;
+    let mut errors = changed.diagnostics;
+    errors.retain(|diagnostic| has_errors(std::slice::from_ref(diagnostic)));
+    Ok((places, errors))
 }
 
 pub fn format_text(response: &SuggestContractsResponse) -> String {
@@ -118,10 +259,13 @@ fn append_clause_lines(lines: &mut Vec<String>, clauses: &[ContractClauseSuggest
     }
 }
 
-fn collect_functions(front: &FrontendOutput) -> Vec<FunctionEntry<'_>> {
+fn collect_functions<'a>(
+    front: &FrontendOutput,
+    program: &'a ir::Program,
+) -> Vec<FunctionEntry<'a>> {
     let mut functions = Vec::new();
     for (index, module) in front.package_items() {
-        match &front.ast.items[index] {
+        match &program.items[index] {
             Item::Function(function) => {
                 if decode_internal_type_alias(&function.name).is_some()
                     || decode_internal_const(&function.name).is_some()
@@ -134,65 +278,74 @@ fn collect_functions(front: &FrontendOutput) -> Vec<FunctionEntry<'_>> {
                     function,
                 });
             }
-            Item::Trait(trait_def) => {
-                // A method with a default body has no contract either (`E1089`).
-                for method in trait_def.methods.iter().filter(|it| !it.is_default) {
-                    functions.push(FunctionEntry {
-                        name: format!("{}::{}", trait_def.name, method.name),
-                        module: module.clone(),
-                        function: method,
-                    });
-                }
-            }
-            Item::Impl(impl_def) => {
-                // The IR has the name with the type: `Money::eq`.
-                let ir::Item::Impl(lowered) = &front.ir.items[index] else {
+            // A method of a trait has no contract.
+            Item::Struct(_) | Item::Enum(_) | Item::Trait(_) => {}
+            Item::Impl(def) => {
+                // The IR of `front` has the name with the type: `Money::eq`.
+                let Item::Impl(checked) = &front.ir.items[index] else {
                     continue;
                 };
-                for (method, lowered) in impl_def.methods.iter().zip(&lowered.methods) {
+                for (method, checked) in def.methods.iter().zip(&checked.methods) {
                     functions.push(FunctionEntry {
-                        name: shown_in(&lowered.name, module.as_deref()).into_owned(),
+                        name: shown_in(&checked.name, module.as_deref()).into_owned(),
                         module: module.clone(),
                         function: method,
                     });
                 }
             }
-            Item::Struct(_) | Item::Enum(_) => {}
         }
     }
+    functions.retain(|entry| !entry.function.is_extern && !entry.function.is_intrinsic);
     functions
 }
 
-fn analyze_function(entry: FunctionEntry<'_>) -> FunctionContractSuggestion {
-    let param_names = entry
-        .function
-        .params
-        .iter()
-        .map(|param| param.name.clone())
-        .collect::<BTreeSet<_>>();
+/// `changeable` are the types that give access to the value of the caller.
+fn clauses_of(
+    function: &Function,
+    changeable: &BTreeSet<ir::TypeId>,
+    printer: &mut ContractPrinter,
+) -> Vec<(ClauseKind, ContractClauseSuggestion)> {
+    let params = function.params.iter();
+    let references = params.filter(|it| it.mutable_receiver || changeable.contains(&it.ty));
+    let mut analysis = Analysis {
+        references: references.map(|it| it.name.as_str()).collect(),
+        params: function.params.iter().map(|it| it.name.as_str()).collect(),
+        changed: BTreeSet::new(),
+        printer,
+        requires: ClauseAccumulator::default(),
+        ensures: ClauseAccumulator::default(),
+    };
+    collect_bound_names_in_block(&function.body, &mut analysis.changed);
+    analysis.guards_of_block(&function.body);
+    analysis.postcondition(function);
 
-    let mut requires = ClauseAccumulator::default();
-    collect_requires_from_block(&entry.function.body, &param_names, &mut requires);
-
-    let mut ensures = ClauseAccumulator::default();
-    infer_postconditions(entry.function, &param_names, &mut ensures);
-
-    let existing_requires = entry.function.requires.as_ref().and_then(expr_to_string);
-    let existing_ensures = entry.function.ensures.as_ref().and_then(expr_to_string);
-
-    FunctionContractSuggestion {
-        function: entry.name,
-        module: entry.module,
-        suggested_requires: requires.into_suggestions(existing_requires.as_deref()),
-        suggested_ensures: ensures.into_suggestions(existing_ensures.as_deref()),
-    }
+    let written = |contract: &Option<Expr>, printer: &mut ContractPrinter| {
+        let mut texts = BTreeSet::new();
+        let mut rest: Vec<&Expr> = contract.iter().collect();
+        while let Some(expr) = rest.pop() {
+            texts.insert(printer.print(expr));
+            if let ExprKind::Binary {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } = &expr.kind
+            {
+                rest.extend([&**lhs, &**rhs]);
+            }
+        }
+        texts
+    };
+    let requires = written(&function.requires, analysis.printer);
+    let ensures = written(&function.ensures, analysis.printer);
+    let requires = analysis.requires.into_suggestions(&requires);
+    let ensures = analysis.ensures.into_suggestions(&ensures);
+    let requires = requires.map(|clause| (ClauseKind::Requires, clause));
+    let ensures = ensures.map(|clause| (ClauseKind::Ensures, clause));
+    requires.chain(ensures).collect()
 }
 
 impl ClauseAccumulator {
     fn add(&mut self, expr: String, confidence: f64, reason: &str) {
-        if expr.trim().is_empty() {
-            return;
-        }
         let confidence = normalize_confidence(confidence);
         let entry = self.by_expr.entry(expr).or_default();
         if confidence > entry.confidence {
@@ -201,511 +354,262 @@ impl ClauseAccumulator {
         entry.reasons.insert(reason.to_string());
     }
 
-    fn into_suggestions(self, skip: Option<&str>) -> Vec<ContractClauseSuggestion> {
-        self.by_expr
-            .into_iter()
-            .filter_map(|(expr, evidence)| {
-                if skip == Some(expr.as_str()) {
-                    return None;
-                }
-                Some(ContractClauseSuggestion {
-                    expr,
-                    confidence: evidence.confidence,
-                    reason: evidence.reasons.into_iter().collect::<Vec<_>>().join("; "),
-                })
-            })
-            .collect()
+    /// The clauses without the `written` ones that the function has.
+    fn into_suggestions(
+        self,
+        written: &BTreeSet<String>,
+    ) -> impl Iterator<Item = ContractClauseSuggestion> + '_ {
+        let clauses = self.by_expr.into_iter();
+        let clauses = clauses.filter(|(expr, _)| !written.contains(expr));
+        clauses.map(|(expr, evidence)| ContractClauseSuggestion {
+            expr,
+            confidence: evidence.confidence,
+            reason: evidence.reasons.into_iter().collect::<Vec<_>>().join("; "),
+        })
     }
 }
 
-fn collect_requires_from_block(
-    block: &Block,
-    param_names: &BTreeSet<String>,
-    requires: &mut ClauseAccumulator,
-) {
-    for stmt in &block.stmts {
-        match stmt {
-            Stmt::Let { expr, .. } | Stmt::Expr { expr, .. } => {
-                collect_requires_from_expr(expr, param_names, requires);
-            }
-            Stmt::Assign { path, expr, .. } => {
-                for index in crate::ast::place_index_exprs(path) {
-                    collect_requires_from_expr(index, param_names, requires);
-                }
-                collect_requires_from_expr(expr, param_names, requires);
-            }
-            Stmt::Return { expr, .. } => {
-                if let Some(expr) = expr {
-                    collect_requires_from_expr(expr, param_names, requires);
-                }
-            }
-            Stmt::Assert { expr, .. } => {
-                add_condition_candidates(
-                    expr,
-                    param_names,
-                    0.96,
-                    "assertion checks this condition",
-                    requires,
-                );
-            }
-        }
-    }
-    if let Some(tail) = block.tail.as_deref() {
-        collect_requires_from_expr(tail, param_names, requires);
-    }
+/// Finds the clauses for one function.
+struct Analysis<'a, 'p> {
+    params: BTreeSet<&'a str>,
+    /// The names that the body declares or assigns. Such a name does not have the
+    /// value of the argument, for example after `let x = x + 1;`.
+    changed: BTreeSet<String>,
+    /// The parameters that a call can change for the caller, such as `&mut self`.
+    references: BTreeSet<&'a str>,
+    printer: &'p mut ContractPrinter,
+    requires: ClauseAccumulator,
+    ensures: ClauseAccumulator,
 }
 
-fn collect_requires_from_expr(
-    expr: &Expr,
-    param_names: &BTreeSet<String>,
-    requires: &mut ClauseAccumulator,
-) {
-    match &expr.kind {
-        ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            add_condition_candidates(
-                cond,
-                param_names,
-                0.78,
-                "conditional guard checks this condition",
-                requires,
-            );
-            collect_requires_from_block(then_block, param_names, requires);
-            collect_requires_from_block(else_block, param_names, requires);
-        }
-        ExprKind::While { cond, body, .. } => {
-            add_condition_candidates(
-                cond,
-                param_names,
-                0.66,
-                "loop guard checks this condition",
-                requires,
-            );
-            collect_requires_from_block(body, param_names, requires);
-        }
-        ExprKind::Loop { body, .. } => collect_requires_from_block(body, param_names, requires),
-        ExprKind::Match { expr, arms } => {
-            collect_requires_from_expr(expr, param_names, requires);
-            for arm in arms {
-                if let Some(guard) = arm.guard.as_ref() {
-                    add_condition_candidates(
-                        guard,
-                        param_names,
-                        0.74,
-                        "match guard checks this condition",
-                        requires,
-                    );
+impl<'a> Analysis<'a, '_> {
+    fn guards_of_block(&mut self, block: &'a Block) {
+        for stmt in &block.stmts {
+            match stmt {
+                Stmt::Let { expr, .. } | Stmt::Expr { expr, .. } | Stmt::Assign { expr, .. } => {
+                    self.guards(expr)
                 }
-                collect_requires_from_expr(&arm.body, param_names, requires);
-            }
-        }
-        ExprKind::Call { callee, args, .. } => {
-            if let ExprKind::Var(name) = &callee.kind {
-                if name == "assert" {
-                    if let Some(first) = args.first() {
-                        add_condition_candidates(
-                            first,
-                            param_names,
-                            0.95,
-                            "assertion-style call checks this condition",
-                            requires,
-                        );
-                    }
+                Stmt::Return { expr, .. } => expr.iter().for_each(|expr| self.guards(expr)),
+                Stmt::Assert { expr, .. } => {
+                    self.condition(expr, 0.96, "assertion checks this condition")
                 }
             }
-            collect_requires_from_expr(callee, param_names, requires);
-            for arg in args {
-                collect_requires_from_expr(arg, param_names, requires);
+        }
+        if let Some(tail) = &block.tail {
+            self.guards(tail);
+        }
+    }
+
+    fn guards(&mut self, expr: &'a Expr) {
+        match &expr.kind {
+            ExprKind::If { cond, .. } => {
+                self.condition(cond, 0.78, "conditional guard checks this condition")
             }
-        }
-        ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                collect_requires_from_expr(arg, param_names, requires);
+            ExprKind::While { cond, .. } => {
+                self.condition(cond, 0.66, "loop guard checks this condition")
             }
-        }
-        ExprKind::Binary { lhs, rhs, .. } => {
-            collect_requires_from_expr(lhs, param_names, requires);
-            collect_requires_from_expr(rhs, param_names, requires);
-        }
-        ExprKind::Unary { expr, .. }
-        | ExprKind::Borrow { expr, .. }
-        | ExprKind::Await { expr }
-        | ExprKind::Try { expr } => collect_requires_from_expr(expr, param_names, requires),
-        ExprKind::FieldAccess { base, .. } => {
-            collect_requires_from_expr(base, param_names, requires)
-        }
-        ExprKind::StructInit { fields, .. } => {
-            for (_, value, _) in fields {
-                collect_requires_from_expr(value, param_names, requires);
-            }
-        }
-        ExprKind::UnsafeBlock { block } | ExprKind::Block { block } => {
-            collect_requires_from_block(block, param_names, requires)
-        }
-        ExprKind::Break { expr, .. } | ExprKind::Return { expr } => {
-            if let Some(expr) = expr.as_deref() {
-                collect_requires_from_expr(expr, param_names, requires);
-            }
-        }
-        ExprKind::Closure { .. }
-        | ExprKind::Continue { .. }
-        | ExprKind::Int(_, ..)
-        | ExprKind::Float(_, ..)
-        | ExprKind::Bool(_)
-        | ExprKind::Char(_)
-        | ExprKind::String(_)
-        | ExprKind::Unit
-        | ExprKind::Var(_) => {}
-    }
-}
-
-fn add_condition_candidates(
-    expr: &Expr,
-    param_names: &BTreeSet<String>,
-    confidence: f64,
-    reason: &str,
-    requires: &mut ClauseAccumulator,
-) {
-    match &expr.kind {
-        ExprKind::Binary {
-            op: BinOp::And,
-            lhs,
-            rhs,
-        } => {
-            add_condition_candidates(lhs, param_names, confidence, reason, requires);
-            add_condition_candidates(rhs, param_names, confidence, reason, requires);
-        }
-        ExprKind::Binary { op: BinOp::Or, .. } => {
-            add_single_condition(expr, param_names, confidence * 0.6, reason, requires)
-        }
-        _ => {
-            if is_condition_shape(expr) {
-                add_single_condition(expr, param_names, confidence, reason, requires);
-            }
-        }
-    }
-}
-
-fn add_single_condition(
-    expr: &Expr,
-    param_names: &BTreeSet<String>,
-    confidence: f64,
-    reason: &str,
-    requires: &mut ClauseAccumulator,
-) {
-    if !expr_references_params(expr, param_names)
-        || !expr_uses_only_contract_visible_values(expr, param_names)
-    {
-        return;
-    }
-    let Some(rendered) = expr_to_string(expr) else {
-        return;
-    };
-    requires.add(rendered, confidence, reason);
-}
-
-fn infer_postconditions(
-    function: &Function,
-    param_names: &BTreeSet<String>,
-    ensures: &mut ClauseAccumulator,
-) {
-    let mut observations = Vec::new();
-    collect_explicit_returns_from_block(&function.body, &mut observations);
-    if let Some(tail) = function.body.tail.as_deref() {
-        observations.push(ReturnObservation::Expr(tail));
-    }
-
-    if observations.is_empty() {
-        return;
-    }
-
-    let total_observations = observations.len();
-    let mut representable = 0usize;
-    let mut by_expr = BTreeMap::<String, ReturnEvidence>::new();
-    for observation in observations {
-        let Some(evidence) = return_observation_evidence(observation, param_names) else {
-            continue;
-        };
-        representable += 1;
-        by_expr.entry(evidence.expr.clone()).or_insert(evidence);
-    }
-
-    if by_expr.len() != 1 || representable != total_observations {
-        return;
-    }
-
-    let evidence = by_expr.into_values().next().expect("single evidence");
-    ensures.add(
-        format!("result == {}", evidence.expr),
-        evidence.confidence,
-        &evidence.reason,
-    );
-}
-
-fn collect_explicit_returns_from_block<'a>(
-    block: &'a Block,
-    observations: &mut Vec<ReturnObservation<'a>>,
-) {
-    for stmt in &block.stmts {
-        match stmt {
-            Stmt::Return { expr, .. } => match expr {
-                Some(expr) => observations.push(ReturnObservation::Expr(expr)),
-                None => observations.push(ReturnObservation::Unit),
-            },
-            Stmt::Let { expr, .. } | Stmt::Expr { expr, .. } => {
-                collect_explicit_returns_from_expr(expr, observations)
-            }
-            Stmt::Assign { path, expr, .. } => {
-                for index in crate::ast::place_index_exprs(path) {
-                    collect_explicit_returns_from_expr(index, observations);
+            ExprKind::Match { arms, .. } => {
+                for guard in arms.iter().filter_map(|arm| arm.guard.as_ref()) {
+                    self.condition(guard, 0.74, "match guard checks this condition");
                 }
-                collect_explicit_returns_from_expr(expr, observations);
             }
-            Stmt::Assert { expr, .. } => collect_explicit_returns_from_expr(expr, observations),
+            ExprKind::Call { callee, args, .. } => {
+                let is_assert = matches!(&callee.kind, ExprKind::Var(name) if name == "assert");
+                if let (true, Some(first)) = (is_assert, args.first()) {
+                    self.condition(first, 0.95, "assertion-style call checks this condition");
+                }
+            }
+            // The body of a closure runs later, or never.
+            ExprKind::Closure { .. } => return,
+            _ => {}
         }
+        for_each_child(expr, &mut |child| match child {
+            Child::Expr(expr) => self.guards(expr),
+            Child::Block(block) => self.guards_of_block(block),
+        });
     }
-    if let Some(tail) = block.tail.as_deref() {
-        collect_explicit_returns_from_expr(tail, observations);
-    }
-}
 
-fn collect_explicit_returns_from_expr<'a>(
-    expr: &'a Expr,
-    observations: &mut Vec<ReturnObservation<'a>>,
-) {
-    match &expr.kind {
-        ExprKind::If {
-            then_block,
-            else_block,
-            ..
-        } => {
-            collect_explicit_returns_from_block(then_block, observations);
-            collect_explicit_returns_from_block(else_block, observations);
-        }
-        ExprKind::While { body, .. } | ExprKind::Loop { body, .. } => {
-            collect_explicit_returns_from_block(body, observations);
-        }
-        ExprKind::Match { arms, .. } => {
-            for arm in arms {
-                collect_explicit_returns_from_expr(&arm.body, observations);
+    fn condition(&mut self, expr: &Expr, confidence: f64, reason: &str) {
+        match &expr.kind {
+            ExprKind::Binary {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } => {
+                self.condition(lhs, confidence, reason);
+                self.condition(rhs, confidence, reason);
             }
-        }
-        ExprKind::UnsafeBlock { block } | ExprKind::Block { block } => {
-            collect_explicit_returns_from_block(block, observations);
-        }
-        ExprKind::Binary { lhs, rhs, .. } => {
-            collect_explicit_returns_from_expr(lhs, observations);
-            collect_explicit_returns_from_expr(rhs, observations);
-        }
-        ExprKind::Unary { expr, .. }
-        | ExprKind::Borrow { expr, .. }
-        | ExprKind::Await { expr }
-        | ExprKind::Try { expr } => collect_explicit_returns_from_expr(expr, observations),
-        ExprKind::Call { callee, args, .. } => {
-            collect_explicit_returns_from_expr(callee, observations);
-            for arg in args {
-                collect_explicit_returns_from_expr(arg, observations);
+            ExprKind::Binary { op: BinOp::Or, .. } => {
+                self.single_condition(expr, confidence * 0.6, reason)
             }
+            _ if is_condition_shape(expr) => self.single_condition(expr, confidence, reason),
+            _ => {}
         }
-        ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                collect_explicit_returns_from_expr(arg, observations);
-            }
-        }
-        ExprKind::StructInit { fields, .. } => {
-            for (_, value, _) in fields {
-                collect_explicit_returns_from_expr(value, observations);
-            }
-        }
-        ExprKind::FieldAccess { base, .. } => {
-            collect_explicit_returns_from_expr(base, observations)
-        }
-        ExprKind::Break { expr, .. } => {
-            if let Some(value) = expr.as_deref() {
-                collect_explicit_returns_from_expr(value, observations);
-            }
-        }
-        ExprKind::Return { expr } => match expr.as_deref() {
-            Some(value) => observations.push(ReturnObservation::Expr(value)),
-            None => observations.push(ReturnObservation::Unit),
-        },
-        ExprKind::Closure { .. }
-        | ExprKind::Continue { .. }
-        | ExprKind::Int(_, ..)
-        | ExprKind::Float(_, ..)
-        | ExprKind::Bool(_)
-        | ExprKind::Char(_)
-        | ExprKind::String(_)
-        | ExprKind::Unit
-        | ExprKind::Var(_) => {}
     }
-}
 
-fn return_observation_evidence(
-    observation: ReturnObservation<'_>,
-    param_names: &BTreeSet<String>,
-) -> Option<ReturnEvidence> {
-    match observation {
-        ReturnObservation::Unit => Some(ReturnEvidence {
-            expr: "()".to_string(),
-            confidence: 0.92,
-            reason: "function returns unit on all observed paths".to_string(),
-        }),
-        ReturnObservation::Expr(expr) => {
-            if !expr_uses_only_contract_visible_values(expr, param_names) {
-                return None;
+    fn single_condition(&mut self, expr: &Expr, confidence: f64, reason: &str) {
+        let mut names = BTreeSet::new();
+        collect_names(expr, &mut names);
+        let has_param = names.iter().any(|name| self.params.contains(name));
+        if has_param && self.is_visible(expr) {
+            let text = self.printer.print(expr);
+            self.requires.add(text, confidence, reason);
+        }
+    }
+
+    /// Whether `expr` has the same value in a contract as in the body, as far as
+    /// the names tell. The compiler finds the names that a contract cannot use.
+    fn is_visible(&self, expr: &Expr) -> bool {
+        let mut names = BTreeSet::new();
+        collect_names(expr, &mut names);
+        !names.iter().any(|name| self.changed.contains(*name))
+            && !self.can_change_argument(expr)
+            && is_plain(expr)
+    }
+
+    /// Whether `expr` has a call that gets a mutable reference. A contract must not
+    /// do that again.
+    fn can_change_argument(&self, expr: &Expr) -> bool {
+        let mut found = false;
+        visit_expr(expr, &mut |expr| {
+            let mut names = BTreeSet::new();
+            if let ExprKind::Call { .. } = expr.kind {
+                collect_names(expr, &mut names);
             }
-            let rendered = expr_to_string(expr)?;
-            let (confidence, reason) = match &expr.kind {
-                ExprKind::Int(_, ..)
-                | ExprKind::Float(_, ..)
-                | ExprKind::Bool(_)
-                | ExprKind::Char(_)
-                | ExprKind::String(_)
-                | ExprKind::Unit => (
-                    0.92,
-                    "function returns this literal on all observed paths".to_string(),
-                ),
-                ExprKind::Var(name) if param_names.contains(name) => (
-                    0.88,
-                    format!("function returns parameter `{name}` on all observed paths"),
-                ),
-                _ => (
-                    0.72,
-                    "function returns the same parameter-derived expression on all observed paths"
-                        .to_string(),
-                ),
+            found |= !names.is_disjoint(&self.references);
+        });
+        found
+    }
+
+    fn postcondition(&mut self, function: &'a Function) {
+        let mut returned = Vec::new();
+        returned_by_block(&function.body, &mut returned);
+        if let Some(tail) = &function.body.tail {
+            returned.push(Returned::Expr(tail));
+        }
+
+        let mut found: Option<(String, f64, String)> = None;
+        for returned in returned {
+            let Some(evidence) = self.evidence(returned) else {
+                return;
             };
-            Some(ReturnEvidence {
-                expr: rendered,
-                confidence,
-                reason,
-            })
+            if found.as_ref().is_some_and(|(text, ..)| *text != evidence.0) {
+                return;
+            }
+            found = Some(evidence);
         }
+        if let Some((text, confidence, reason)) = found {
+            self.ensures.add(text, confidence, &reason);
+        }
+    }
+
+    fn evidence(&mut self, returned: Returned) -> Option<(String, f64, String)> {
+        let expr = match returned {
+            Returned::Error => return None,
+            Returned::Unit => {
+                let reason = "function returns unit on all observed paths";
+                return Some(("result == ()".to_string(), 0.92, reason.to_string()));
+            }
+            Returned::Expr(expr) => expr,
+        };
+        let mut names = BTreeSet::new();
+        collect_names(expr, &mut names);
+        // In a postcondition, `result` is the returned value.
+        if names.contains("result") || !self.is_visible(expr) {
+            return None;
+        }
+        let (confidence, reason) = match &expr.kind {
+            ExprKind::Int(..)
+            | ExprKind::Float(..)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::String(_)
+            | ExprKind::Unit => (
+                0.92,
+                "function returns this literal on all observed paths".to_string(),
+            ),
+            ExprKind::Var(name) if self.params.contains(name.as_str()) => (
+                0.88,
+                format!("function returns parameter `{name}` on all observed paths"),
+            ),
+            _ => (
+                0.72,
+                "function returns the same parameter-derived expression on all observed paths"
+                    .to_string(),
+            ),
+        };
+        let text = self.printer.print_result(expr);
+        Some((text, confidence, reason))
     }
 }
 
-fn expr_references_params(expr: &Expr, param_names: &BTreeSet<String>) -> bool {
-    let mut vars = BTreeSet::new();
-    collect_value_vars(expr, VarContext::Value, &mut vars);
-    vars.iter().any(|name| param_names.contains(name))
-}
-
-fn expr_uses_only_contract_visible_values(expr: &Expr, param_names: &BTreeSet<String>) -> bool {
-    let mut vars = BTreeSet::new();
-    collect_value_vars(expr, VarContext::Value, &mut vars);
-    vars.into_iter()
-        .all(|name| param_names.contains(&name) || is_constructor_symbol(&name))
-}
-
-fn is_constructor_symbol(name: &str) -> bool {
-    name.chars()
-        .next()
-        .map(|ch| ch.is_uppercase())
-        .unwrap_or(false)
-}
-
-fn collect_value_vars(expr: &Expr, context: VarContext, out: &mut BTreeSet<String>) {
-    match &expr.kind {
-        ExprKind::Var(name) => {
-            if matches!(context, VarContext::Value) {
-                out.insert(name.clone());
-            }
-        }
-        ExprKind::Call { callee, args, .. } => {
-            collect_value_vars(callee, VarContext::Callee, out);
-            for arg in args {
-                collect_value_vars(arg, VarContext::Value, out);
-            }
-        }
-        ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                collect_value_vars(arg, VarContext::Value, out);
-            }
-        }
-        ExprKind::FieldAccess { base, .. } => collect_value_vars(base, VarContext::Value, out),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            collect_value_vars(lhs, VarContext::Value, out);
-            collect_value_vars(rhs, VarContext::Value, out);
-        }
-        ExprKind::Unary { expr, .. }
-        | ExprKind::Borrow { expr, .. }
-        | ExprKind::Await { expr }
-        | ExprKind::Try { expr } => collect_value_vars(expr, VarContext::Value, out),
-        ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            collect_value_vars(cond, VarContext::Value, out);
-            collect_value_vars_block(then_block, out);
-            collect_value_vars_block(else_block, out);
-        }
-        ExprKind::While { cond, body, .. } => {
-            collect_value_vars(cond, VarContext::Value, out);
-            collect_value_vars_block(body, out);
-        }
-        ExprKind::Loop { body, .. }
-        | ExprKind::UnsafeBlock { block: body }
-        | ExprKind::Block { block: body } => {
-            collect_value_vars_block(body, out);
-        }
-        ExprKind::Match { expr, arms } => {
-            collect_value_vars(expr, VarContext::Value, out);
-            for arm in arms {
-                if let Some(guard) = arm.guard.as_ref() {
-                    collect_value_vars(guard, VarContext::Value, out);
-                }
-                collect_value_vars(&arm.body, VarContext::Value, out);
-            }
-        }
-        ExprKind::StructInit { fields, .. } => {
-            for (_, value, _) in fields {
-                collect_value_vars(value, VarContext::Value, out);
-            }
-        }
-        ExprKind::Break { expr, .. } | ExprKind::Return { expr } => {
-            if let Some(value) = expr.as_deref() {
-                collect_value_vars(value, VarContext::Value, out);
-            }
-        }
-        ExprKind::Closure { .. }
-        | ExprKind::Continue { .. }
-        | ExprKind::Int(_, ..)
-        | ExprKind::Float(_, ..)
-        | ExprKind::Bool(_)
-        | ExprKind::Char(_)
-        | ExprKind::String(_)
-        | ExprKind::Unit => {}
-    }
-}
-
-fn collect_value_vars_block(block: &Block, out: &mut BTreeSet<String>) {
+fn returned_by_block<'a>(block: &'a Block, out: &mut Vec<Returned<'a>>) {
     for stmt in &block.stmts {
         match stmt {
-            Stmt::Let { expr, .. } | Stmt::Expr { expr, .. } => {
-                collect_value_vars(expr, VarContext::Value, out);
-            }
-            Stmt::Assign { path, expr, .. } => {
-                for index in crate::ast::place_index_exprs(path) {
-                    collect_value_vars(index, VarContext::Value, out);
-                }
-                collect_value_vars(expr, VarContext::Value, out);
-            }
-            Stmt::Return { expr, .. } => {
-                if let Some(expr) = expr {
-                    collect_value_vars(expr, VarContext::Value, out);
-                }
-            }
-            Stmt::Assert { expr, .. } => collect_value_vars(expr, VarContext::Value, out),
+            Stmt::Return { expr, .. } => out.push(match expr {
+                Some(expr) => Returned::Expr(expr),
+                None => Returned::Unit,
+            }),
+            Stmt::Let { expr, .. }
+            | Stmt::Expr { expr, .. }
+            | Stmt::Assign { expr, .. }
+            | Stmt::Assert { expr, .. } => returned_by_expr(expr, out),
         }
     }
-    if let Some(tail) = block.tail.as_deref() {
-        collect_value_vars(tail, VarContext::Value, out);
+    if let Some(tail) = &block.tail {
+        returned_by_expr(tail, out);
     }
+}
+
+fn returned_by_expr<'a>(expr: &'a Expr, out: &mut Vec<Returned<'a>>) {
+    match &expr.kind {
+        ExprKind::Return { expr } => out.push(match expr {
+            Some(expr) => Returned::Expr(expr),
+            None => Returned::Unit,
+        }),
+        ExprKind::Try { .. } => out.push(Returned::Error),
+        // A `return` in a closure leaves only the closure.
+        ExprKind::Closure { .. } => return,
+        _ => {}
+    }
+    for_each_child(expr, &mut |child| match child {
+        Child::Expr(expr) => returned_by_expr(expr, out),
+        Child::Block(block) => returned_by_block(block, out),
+    });
+}
+
+fn collect_names<'a>(expr: &'a Expr, out: &mut BTreeSet<&'a str>) {
+    if let ExprKind::Var(name) = &expr.kind {
+        out.insert(name);
+    }
+    for_each_child(expr, &mut |child| {
+        if let Child::Expr(expr) = child {
+            collect_names(expr, out);
+        }
+    });
+}
+
+/// Whether `expr` has no block, and nothing that leaves the function.
+fn is_plain(expr: &Expr) -> bool {
+    let mut plain = true;
+    visit_expr(expr, &mut |expr| {
+        plain &= !matches!(
+            expr.kind,
+            ExprKind::If { .. }
+                | ExprKind::While { .. }
+                | ExprKind::Loop { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Closure { .. }
+                | ExprKind::Break { .. }
+                | ExprKind::Return { .. }
+                | ExprKind::Continue { .. }
+                | ExprKind::Await { .. }
+                | ExprKind::Try { .. }
+                | ExprKind::UnsafeBlock { .. }
+                | ExprKind::Block { .. }
+        );
+    });
+    plain
 }
 
 fn is_condition_shape(expr: &Expr) -> bool {
@@ -731,189 +635,13 @@ fn normalize_confidence(value: f64) -> f64 {
     (value.clamp(0.0, 1.0) * 100.0).round() / 100.0
 }
 
-fn expr_to_string(expr: &Expr) -> Option<String> {
-    render_expr(expr, 0)
-}
-
-fn render_expr(expr: &Expr, parent_prec: u8) -> Option<String> {
-    const PREC_OR: u8 = 1;
-    const PREC_AND: u8 = 2;
-    const PREC_BIT_OR: u8 = 3;
-    const PREC_BIT_XOR: u8 = 4;
-    const PREC_BIT_AND: u8 = 5;
-    const PREC_COMPARE: u8 = 6;
-    const PREC_SHIFT: u8 = 7;
-    const PREC_ADD: u8 = 8;
-    const PREC_MUL: u8 = 9;
-    const PREC_UNARY: u8 = 10;
-    const PREC_POSTFIX: u8 = 11;
-
-    match &expr.kind {
-        ExprKind::Int(value, ..) => Some(value.to_string()),
-        ExprKind::Float(value, ..) => Some(format_float_literal(*value)),
-        ExprKind::Bool(value) => Some(value.to_string()),
-        ExprKind::Char(value) => Some(format!("{:?}", value)),
-        ExprKind::String(value) => serde_json::to_string(value).ok(),
-        ExprKind::Unit => Some("()".to_string()),
-        ExprKind::Var(name) => Some(name.clone()),
-        ExprKind::Unary { op, expr } => {
-            let symbol = match op {
-                UnaryOp::Neg => "-",
-                UnaryOp::Not => "!",
-                UnaryOp::BitNot => "~",
-            };
-            let rendered = format!("{symbol}{}", render_expr(expr, PREC_UNARY)?);
-            parenthesize(rendered, PREC_UNARY, parent_prec)
-        }
-        ExprKind::Binary { op, lhs, rhs } => {
-            let (symbol, prec) = match op {
-                BinOp::Or => ("||", PREC_OR),
-                BinOp::And => ("&&", PREC_AND),
-                BinOp::BitOr => ("|", PREC_BIT_OR),
-                BinOp::BitXor => ("^", PREC_BIT_XOR),
-                BinOp::BitAnd => ("&", PREC_BIT_AND),
-                BinOp::Eq => ("==", PREC_COMPARE),
-                BinOp::Ne => ("!=", PREC_COMPARE),
-                BinOp::Lt => ("<", PREC_COMPARE),
-                BinOp::Le => ("<=", PREC_COMPARE),
-                BinOp::Gt => (">", PREC_COMPARE),
-                BinOp::Ge => (">=", PREC_COMPARE),
-                BinOp::Shl => ("<<", PREC_SHIFT),
-                BinOp::Shr => (">>", PREC_SHIFT),
-                BinOp::Ushr => (">>>", PREC_SHIFT),
-                BinOp::Add => ("+", PREC_ADD),
-                BinOp::Sub => ("-", PREC_ADD),
-                BinOp::Mul => ("*", PREC_MUL),
-                BinOp::Div => ("/", PREC_MUL),
-                BinOp::Mod => ("%", PREC_MUL),
-            };
-            let left = render_expr(lhs, prec)?;
-            let right = render_expr(rhs, prec + 1)?;
-            parenthesize(format!("{left} {symbol} {right}"), prec, parent_prec)
-        }
-        ExprKind::Call { callee, args, .. } => {
-            let callee = render_expr(callee, PREC_POSTFIX)?;
-            let mut rendered_args = Vec::with_capacity(args.len());
-            for arg in args {
-                rendered_args.push(render_expr(arg, 0)?);
-            }
-            parenthesize(
-                format!("{callee}({})", rendered_args.join(", ")),
-                PREC_POSTFIX,
-                parent_prec,
-            )
-        }
-        ExprKind::TemplateLiteral { template, args } => {
-            Some(render_template_literal(template, args))
-        }
-        ExprKind::FieldAccess { base, field } if crate::ast::is_dereference(field) => parenthesize(
-            format!("*{}", render_expr(base, PREC_UNARY)?),
-            PREC_UNARY,
-            parent_prec,
-        ),
-        ExprKind::FieldAccess { base, field } => parenthesize(
-            format!("{}.{}", render_expr(base, PREC_POSTFIX)?, field),
-            PREC_POSTFIX,
-            parent_prec,
-        ),
-        ExprKind::Borrow { mutable, expr } => {
-            let prefix = if *mutable { "&mut " } else { "&" };
-            parenthesize(
-                format!("{prefix}{}", render_expr(expr, PREC_UNARY)?),
-                PREC_UNARY,
-                parent_prec,
-            )
-        }
-        ExprKind::Await { expr } => parenthesize(
-            format!("await {}", render_expr(expr, PREC_UNARY)?),
-            PREC_UNARY,
-            parent_prec,
-        ),
-        ExprKind::Try { expr } => parenthesize(
-            format!("{}?", render_expr(expr, PREC_POSTFIX)?),
-            PREC_POSTFIX,
-            parent_prec,
-        ),
-        ExprKind::StructInit { name, fields } => {
-            let mut rendered_fields = Vec::with_capacity(fields.len());
-            for (field, value, _) in fields {
-                rendered_fields.push(format!("{field}: {}", render_expr(value, 0)?));
-            }
-            let literal = format!("{name} {{ {} }}", rendered_fields.join(", "));
-            // A contract is a head: a struct literal operand in it needs
-            // parentheses, or its `{` could start the function body.
-            Some(if parent_prec > 0 {
-                format!("({literal})")
-            } else {
-                literal
-            })
-        }
-        ExprKind::If { .. }
-        | ExprKind::While { .. }
-        | ExprKind::Loop { .. }
-        | ExprKind::Match { .. }
-        | ExprKind::Closure { .. }
-        | ExprKind::Break { .. }
-        | ExprKind::Return { .. }
-        | ExprKind::Continue { .. }
-        | ExprKind::UnsafeBlock { .. }
-        | ExprKind::Block { .. } => None,
-    }
-}
-
-fn render_template_literal(template: &str, args: &[Expr]) -> String {
-    let mut out = String::from("f\"");
-    for (idx, text) in crate::ast::template_texts(template).iter().enumerate() {
-        push_escaped_template_segment(&mut out, text);
-        if let Some(arg) = args.get(idx) {
-            out.push('{');
-            out.push_str(&render_expr(arg, 0).unwrap_or_else(|| "_".to_string()));
-            out.push('}');
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn push_escaped_template_segment(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '{' => out.push_str("{{"),
-            '}' => out.push_str("}}"),
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\0"),
-            _ => out.push(ch),
-        }
-    }
-}
-
-fn parenthesize(expr: String, precedence: u8, parent_prec: u8) -> Option<String> {
-    if precedence < parent_prec {
-        Some(format!("({expr})"))
-    } else {
-        Some(expr)
-    }
-}
-
-fn format_float_literal(value: f64) -> String {
-    let mut rendered = value.to_string();
-    if !rendered.contains('.') && !rendered.contains('e') && !rendered.contains('E') {
-        rendered.push_str(".0");
-    }
-    rendered
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use tempfile::tempdir;
 
-    use crate::driver::{run_frontend_with_options, FrontendOptions};
+    use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions};
     use crate::suggest_contracts::{analyze, format_text};
 
     #[test]
@@ -932,7 +660,7 @@ mod tests {
                 "        0\n",
                 "    }\n",
                 "}\n",
-                "fn passthrough[T](x: T) -> T effects { io } {\n",
+                "fn passthrough[T](x: T) -> T effects { io } capabilities { io } {\n",
                 "    print_int(1);\n",
                 "    x\n",
                 "}\n",
@@ -942,8 +670,8 @@ mod tests {
 
         let front = run_frontend_with_options(&source_path, FrontendOptions { offline: false })
             .expect("frontend");
-        let first = analyze(&front);
-        let second = analyze(&front);
+        let first = analyze(&front, FrontendOptions::default()).expect("suggestions");
+        let second = analyze(&front, FrontendOptions::default()).expect("suggestions");
         assert_eq!(first, second, "suggestions must be deterministic");
 
         let bounded = first
@@ -981,6 +709,101 @@ mod tests {
         }
     }
 
+    /// The clauses for the function `f` in `source`.
+    fn clauses(source: &str) -> Vec<String> {
+        let project = tempdir().expect("temp project");
+        let path = project.path().join("main.aic");
+        let head = "module app.main;\nimport std.io;\nimport std.vec;\n\
+                    struct P { n: Int }\nfn plus(n: Int) -> Int { n + 1 }\n\
+                    fn main() -> Int { 0 }\n";
+        fs::write(&path, format!("{head}{source}\n")).expect("write source");
+        let options = FrontendOptions::default();
+        let front = run_frontend_with_options(&path, options).expect("frontend");
+        assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+        let found = analyze(&front, options).expect("suggestions").suggestions;
+        let is_f = |name: &str| name == "f" || name.ends_with("::f");
+        let mut found = found.into_iter().filter(|it| is_f(&it.function));
+        let Some(found) = found.next() else {
+            return Vec::new();
+        };
+        let requires = found.suggested_requires.iter();
+        let requires = requires.map(|it| format!("requires {}", it.expr));
+        let ensures = found.suggested_ensures.iter();
+        let ensures = ensures.map(|it| format!("ensures {}", it.expr));
+        requires.chain(ensures).collect()
+    }
+
+    #[test]
+    fn the_compiler_accepts_every_suggestion() {
+        for (source, expected) in [
+            // The operators and the literals look as in the source.
+            (
+                "fn f(n: Int) -> Bool { n % 2 == 0 }",
+                "result == (n % 2 == 0)",
+            ),
+            (
+                "fn f(n: Int) -> Int { n ^ n * 17 }",
+                "result == (n ^ n * 17)",
+            ),
+            (
+                "fn f(a: Int, b: Int) -> (Int, Int) { (b, a) }",
+                "result == (b, a)",
+            ),
+            ("fn f(v: Vec[Int]) -> Int { v[0] }", "result == v[0]"),
+            ("fn f(n: Int) -> Vec[Int] { [n, 1] }", "result == [n, 1]"),
+            ("fn f(n: UInt8) -> Int { n as Int }", "result == n as Int"),
+            ("fn f(n: Int) -> P { P { n: n } }", "result == (P {n: n})"),
+            ("fn f(n: Int) -> Int { plus(n) }", "result == plus(n)"),
+        ] {
+            let expected = [format!("ensures {expected}")];
+            assert_eq!(clauses(source), expected, "{source}");
+        }
+        for source in [
+            // A function with effects, a value without `==`, and a loose name.
+            "fn f(n: Int) -> () effects { io } capabilities { io } { print_int(n) }",
+            "fn f(g: Fn(Int) -> Int) -> Fn(Int) -> Int { g }",
+            "fn f(n: Int) -> Int { let m = n; m }",
+        ] {
+            assert_eq!(clauses(source), [""; 0], "{source}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_is_about_the_arguments() {
+        for (source, expected) in [
+            ("fn f(n: Int) -> Int { let n = n + 1; n }", vec![]),
+            ("fn f(n: Int) -> Int { let n = n - 1; if n > 0 { 1 } else { 2 } }", vec![]),
+            ("fn f(o: Option[Int], n: Int) -> Int { match o { Some(n) => n, None => n }; n }", vec![]),
+            // The error of `?` is another result.
+            ("fn f(o: Option[Int], n: Int) -> Option[Int] { let m = o?; Some(n) }", vec![]),
+            // The `return` of a closure is not one of the function.
+            (
+                "fn f(n: Int) -> Int { let g = || -> Int { return 1; }; g(); n }",
+                vec!["ensures result == n"],
+            ),
+            // A contract must not do the change again.
+            ("impl P { fn f(&mut self) -> Int { self.add() }\n\
+              fn add(&mut self) -> Int { self.n += 1; self.n } }", vec![]),
+            (
+                "impl P { fn f(&mut self, n: Int) -> Bool { if n > self.max() { false } else { n < 9 } }\n\
+                 fn max(self) -> Int { 5 } }",
+                vec![],
+            ),
+            (
+                "impl P { fn f(self, n: Int) -> Int { assert(n > self.max()); 1 }\n\
+                 fn max(self) -> Int { 5 } }\nfn assert(b: Bool) -> () { () }",
+                vec!["requires n > self.max()", "ensures result == 1"],
+            ),
+            // The function has two of the clauses.
+            (
+                "fn f(n: Int) -> Int requires n > 0 && n < 9 { if n > 0 && n < 9 && n != 5 { n } else { 0 } }",
+                vec!["requires n != 5"],
+            ),
+        ] {
+            assert_eq!(clauses(source), expected, "{source}");
+        }
+    }
+
     #[test]
     fn suggest_contracts_text_mode_is_human_readable() {
         let project = tempdir().expect("temp project");
@@ -1001,7 +824,7 @@ mod tests {
 
         let front = run_frontend_with_options(&source_path, FrontendOptions { offline: false })
             .expect("frontend");
-        let report = analyze(&front);
+        let report = analyze(&front, FrontendOptions::default()).expect("suggestions");
         let text = format_text(&report);
         assert!(text.contains("function pick"));
         assert!(text.contains("requires:"));

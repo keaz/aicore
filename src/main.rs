@@ -71,6 +71,7 @@ use aicore::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
     MODES_SCHEMA_VERSION,
 };
+use aicore::suggest_contracts::{self, SuggestContractsResponse};
 use aicore::symbol_query;
 use aicore::synthesize;
 use aicore::telemetry;
@@ -1602,13 +1603,19 @@ fn run_cli() -> anyhow::Result<i32> {
             json,
             offline,
         } => {
-            let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
+            let options = FrontendOptions { offline };
+            let front = run_frontend_with_options(&input, options)?;
             let has_any_errors = has_errors(&front.diagnostics);
-            let report = aicore::suggest_contracts::analyze(&front);
+            let report = match has_any_errors {
+                true => SuggestContractsResponse::default(),
+                false => suggest_contracts::analyze(&front, options)?,
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if has_any_errors {
+                println!("suggest-contracts: not computed, because the program has errors");
             } else {
-                println!("{}", aicore::suggest_contracts::format_text(&report));
+                println!("{}", suggest_contracts::format_text(&report));
             }
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR

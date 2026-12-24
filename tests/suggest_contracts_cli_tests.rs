@@ -188,6 +188,20 @@ fn suggestions_are_for_functions_of_the_package_only() {
             .collect::<Vec<_>>()
     };
 
+    assert_eq!(
+        suggested_functions(&["suggest-effects", &input]),
+        expected(&[("shop.main", "log"), ("shop.main", "main")])
+    );
+
+    // Contracts are for a program without errors.
+    let main = package.path().join("src/main.aic");
+    let text = fs::read_to_string(&main).expect("read main");
+    let text = text.replace("-> () {", "-> () effects { io } capabilities { io } {");
+    let text = text.replace(
+        "effects { io } { log",
+        "effects { io } capabilities { io } { log",
+    );
+    fs::write(&main, text).expect("write main");
     // `unclear` has no suggestion, and `number` belongs to another package.
     assert_eq!(
         suggested_functions(&["suggest-contracts", &input, "--json"]),
@@ -195,13 +209,26 @@ fn suggestions_are_for_functions_of_the_package_only() {
             ("shop.shapes", "Sq::eq"),
             ("shop.main", "area"),
             ("shop.shapes", "area"),
-            ("shop.main", "log"),
             ("shop.main", "main"),
             ("shop.shapes", "size"),
         ])
     );
+}
+
+#[test]
+fn a_program_with_errors_gets_no_suggestions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, "fn main() -> Int { nope(1); 0 }\n").expect("write source");
+    let path = path.to_string_lossy().to_string();
+    let output = run_aic(&["suggest-contracts", &path]);
+    assert_eq!(output.status.code(), Some(1));
     assert_eq!(
-        suggested_functions(&["suggest-effects", &input]),
-        expected(&[("shop.main", "log"), ("shop.main", "main")])
+        String::from_utf8_lossy(&output.stdout),
+        "suggest-contracts: not computed, because the program has errors\n"
+    );
+    assert_eq!(
+        suggested_functions(&["suggest-contracts", &path, "--json"]),
+        []
     );
 }

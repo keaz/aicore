@@ -399,6 +399,13 @@ Contract inference scope:
 
 - precondition suggestions come from guard/comparison/assertion-style usage patterns
 - postcondition suggestions come from deterministic return expression patterns where feasible
+- the program has no errors with all the suggested clauses. For example, no clause calls a function with
+  effects (`E2002`)
+- a clause is about the arguments of the call: there is none with a name that the body declares again or
+  assigns, and none that passes `&mut self` or a `RefMut` to a function
+- a program with errors gets no suggestions. The text mode says so, and the exit code is `1`
+- a suggestion is a guess from the code, not a proof. `result == x` is false when `x` is a `Float` with the
+  value NaN
 - confidence scores are bounded in `[0.0, 1.0]`
 
 Text mode:

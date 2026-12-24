@@ -3,14 +3,31 @@ module examples.e7.suggest_contracts_demo;
 import std.io;
 
 fn bounded_index(idx: Int, limit: Int) -> Int {
-  if idx >= 0 && idx < limit {
-    idx
-  } else {
-    0
-  }
+    if idx >= 0 && idx < limit {
+        idx
+    } else {
+        0
+    }
 }
 
 fn passthrough[T](value: T) -> T effects { io } capabilities { io } {
-  print_int(1);
-  value
+    print_int(1);
+    value
+}
+
+// The clause has parentheses: `result == n % 2 == 0` compares `result == n % 2`
+// with `0`.
+fn is_even(n: Int) -> Bool {
+    n % 2 == 0
+}
+
+// No suggestion: a contract cannot call a function with effects.
+fn report(n: Int) -> () effects { io } capabilities { io } {
+    print_int(n)
+}
+
+// No suggestion: the second `n` is not the argument.
+fn next(n: Int) -> Int {
+    let n = n + 1;
+    n
 }

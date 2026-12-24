@@ -36,6 +36,29 @@ pub fn format_program(program: &ir::Program) -> String {
     Printer::new(program, None).program(program)
 }
 
+/// Prints expressions as the clauses of a contract.
+pub(crate) struct ContractPrinter(Printer<'static>);
+
+impl ContractPrinter {
+    /// A printer for the expressions of `program`.
+    pub(crate) fn new(program: &ir::Program) -> Self {
+        Self(Printer::new(program, None))
+    }
+
+    pub(crate) fn print(&mut self, condition: &ir::Expr) -> String {
+        self.0.head(condition, 0, 0);
+        std::mem::take(&mut self.0.out)
+    }
+
+    /// `result == value`
+    pub(crate) fn print_result(&mut self, value: &ir::Expr) -> String {
+        let (equal_prec, equal) = binop_info(BinOp::Eq);
+        self.0.out.push_str(&format!("result {equal} "));
+        self.0.head(value, equal_prec + 1, 0);
+        std::mem::take(&mut self.0.out)
+    }
+}
+
 /// Why [`format_source`] could not produce formatted text.
 #[derive(Debug)]
 pub enum FormatError {
