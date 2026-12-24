@@ -7263,6 +7263,7 @@ impl<'a> Generator<'a> {
             "  {} = load i8*, i8** {}",
             vtable_ptr, vtable_ptr_ptr
         ));
+        self.panic_if_empty(&vtable_ptr, span, fctx);
 
         let entries_ptr = self.new_temp();
         fctx.lines.push(format!(
@@ -8560,6 +8561,7 @@ impl<'a> Generator<'a> {
             "  {} = extractvalue {} {}, 1",
             env_raw, pair_ty, callee_repr
         ));
+        self.panic_if_empty(&fn_raw, span, fctx);
 
         let typed_fn = self.new_temp();
         let fn_sig_text = format!(

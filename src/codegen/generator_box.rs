@@ -14,10 +14,16 @@
 //!   shared (see [`Generator::take_from_cells`]).
 //!
 //! A unique value (ADR 0002) has one owner by itself, so its box has one, too.
+//!
+//! A box without a cell is only in a place that a panic left empty. The read of
+//! one is a panic too, see [`Generator::panic_if_empty`].
 
 use super::generator_memory::{llvm_size_of, BOX_STEP};
 use super::*;
 use crate::ast::BOX_CELL_FIELD;
+
+/// What the read of a place says whose value a panic took away.
+const EMPTY_PLACE: &str = "empty_place: an earlier panic left this place without a value";
 
 /// Whether `ty` is the std `Box[T]`.
 pub(super) fn is_box_type(ty: &LType) -> bool {
@@ -136,6 +142,7 @@ impl<'a> Generator<'a> {
         &mut self,
         value: &Value,
         node: Option<ir::NodeId>,
+        span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let contents = self.box_contents(&value.ty)?;
@@ -151,7 +158,8 @@ impl<'a> Generator<'a> {
             llvm_type(&value.ty),
             coerce_repr(value, &value.ty)
         ));
-        let (ptr, _) = self.cell_ptr(&cell, &contents, fctx);
+        let (ptr, raw) = self.cell_ptr(&cell, &contents, fctx);
+        self.panic_if_empty(&raw, span, fctx);
         let llvm_ty = llvm_slot_type(&contents);
         let repr = self.new_temp();
         fctx.lines
@@ -207,8 +215,11 @@ impl<'a> Generator<'a> {
         ptr: &str,
         box_ty: &LType,
         contents: &LType,
+        span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> String {
+        let (_, raw) = self.cell_of(ptr, box_ty, contents, fctx);
+        self.panic_if_empty(&raw, span, fctx);
         let own = self.own_cell_fn(contents);
         let llvm_ty = llvm_slot_type(contents);
         let box_llvm = llvm_type(box_ty);
@@ -220,6 +231,69 @@ impl<'a> Generator<'a> {
             format!("  {cell} = call {llvm_ty}* @{own}(i64* {slot})"),
         ]);
         cell
+    }
+
+    /// Panics when `ptr`, the `i8*` in a box, a closure or a `dyn` value, is
+    /// null. No value of the program has a null there. A place has one after its
+    /// value went into a call that panicked, and before the place got the new
+    /// value: a `drop` method and whoever opens the lock again can read it.
+    pub(super) fn panic_if_empty(&mut self, ptr: &str, span: crate::span::Span, fctx: &mut FnCtx) {
+        let (line, column) = self.span_line_col(span);
+        self.push_panic_if_empty(ptr, (line, column), &mut fctx.lines);
+    }
+
+    /// `panic_if_empty` for a function that the compiler makes, which has no
+    /// line of the program.
+    pub(super) fn push_panic_if_empty(
+        &mut self,
+        ptr: &str,
+        (line, column): (u64, u64),
+        lines: &mut Vec<String>,
+    ) {
+        self.define_panic_if_empty();
+        lines.push(format!(
+            "  call void @aic_mem_panic_if_empty(i8* {ptr}, i64 {line}, i64 {column})"
+        ));
+    }
+
+    fn define_panic_if_empty(&mut self) {
+        if !self.null_checked_fns.insert("aic_mem_panic_if_empty") {
+            return;
+        }
+        let (bytes, len_with_nul) = escape_c_string_bytes(EMPTY_PLACE);
+        let len = len_with_nul - 1;
+        self.globals.push(format!(
+            "@aic_mem_empty_place = private unnamed_addr constant [{len_with_nul} x i8] c\"{bytes}\""
+        ));
+        self.deferred_fn_defs.push(
+            [
+                "define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column) alwaysinline {",
+                "entry:",
+                "  %is_empty = icmp eq i8* %ptr, null",
+                "  br i1 %is_empty, label %empty, label %full",
+                "empty:",
+                "  call void @aic_mem_panic_empty(i64 %line, i64 %column)",
+                "  unreachable",
+                "full:",
+                "  ret void",
+                "}",
+            ]
+            .map(str::to_string)
+            .into(),
+        );
+        self.deferred_fn_defs.push(vec![
+            "define internal void @aic_mem_panic_empty(i64 %line, i64 %column) noinline cold {"
+                .to_string(),
+            "entry:".to_string(),
+            format!(
+                "  %text = getelementptr inbounds [{len_with_nul} x i8], [{len_with_nul} x i8]* @aic_mem_empty_place, i64 0, i64 0"
+            ),
+            format!(
+                "  call void @aic_rt_panic(i8* %text, i64 {len}, i64 {len}, i64 %line, i64 %column)"
+            ),
+            "  unreachable".to_string(),
+            "}".to_string(),
+        ]);
     }
 
     /// `define T* @own(i64* %slot)`: the cell of the box in `%slot`, which

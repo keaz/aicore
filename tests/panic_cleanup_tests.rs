@@ -512,3 +512,38 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         "{stderr}"
     );
 }
+
+/// `self.cell` has no value while `next` runs. A `drop` method that reads it
+/// because `next` panicked is a second panic, and no access to a null pointer.
+#[test]
+fn a_drop_method_that_reads_a_place_without_a_value_ends_the_process() {
+    let source = r#"
+struct Inner { cell: Box[Int], text: String }
+struct Outer { inner: Inner }
+impl Drop[Outer] {
+    fn drop(self: Outer) -> () effects { io } {
+        println_str(f"text '{self.inner.text}'");
+        println_int(*self.inner.cell);
+    }
+}
+fn next(cell: Box[Int], n: Int) -> Box[Int] { box.new_box(*cell + fail(n)) }
+impl Inner { fn change(&mut self, n: Int) -> () { self.cell = next(self.cell, n); } }
+fn main() -> Int effects { io } capabilities { io } {
+    let mut outer = Outer { inner: Inner { cell: box.new_box(9), text: "a" } };
+    outer.inner.change(0);
+    println_int(*outer.inner.cell);
+    outer.inner.change(1);
+    println_str("not here");
+    0
+}
+"#;
+    let stderr = assert_ends(source, "9; text 'a'", 1);
+    assert!(
+        stderr.contains("empty_place: an earlier panic left this place without a value"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("a `drop` method panicked during another panic"),
+        "{stderr}"
+    );
+}

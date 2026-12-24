@@ -388,7 +388,7 @@ impl<'a> Generator<'a> {
                 // The checker put this pattern around one for the value in the
                 // box, which is its only field.
                 for contents in fields {
-                    let value = self.open_box(value, None, fctx)?;
+                    let value = self.open_box(value, None, contents.pattern.span, fctx)?;
                     self.gen_pattern_test(&contents.pattern, &value, fail_label, bindings, fctx)?;
                 }
                 Some(())

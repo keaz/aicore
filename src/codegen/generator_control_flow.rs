@@ -636,7 +636,7 @@ impl<'a> Generator<'a> {
         let value = self.gen_expr(base, fctx)?;
         if field == DEREF_FIELD {
             let value = self.store_temporary(value, fctx);
-            let contents = self.open_box(&value, Some(node), fctx);
+            let contents = self.open_box(&value, Some(node), span, fctx);
             if contents.is_none() {
                 self.diagnostics.push(Diagnostic::error(
                     "E5005",

@@ -559,10 +559,14 @@ impl<'a> Generator<'a> {
             return default_value(contents);
         }
         let llvm_ty = llvm_slot_type(contents);
-        let [cell, ptr, result] = std::array::from_fn(|_| self.new_temp());
+        let [address, cell, ptr, result] = std::array::from_fn(|_| self.new_temp());
         lines.extend([
-            format!("  {cell} = extractvalue {{ i64 }} {value}, 0"),
-            format!("  {ptr} = inttoptr i64 {cell} to {llvm_ty}*"),
+            format!("  {address} = extractvalue {{ i64 }} {value}, 0"),
+            format!("  {cell} = inttoptr i64 {address} to i8*"),
+        ]);
+        self.push_panic_if_empty(&cell, (0, 0), lines);
+        lines.extend([
+            format!("  {ptr} = bitcast i8* {cell} to {llvm_ty}*"),
             format!("  {result} = load {llvm_ty}, {llvm_ty}* {ptr}"),
         ]);
         result

@@ -154,6 +154,7 @@ impl<'a> Generator<'a> {
             ),
             format!("  {cell} = inttoptr i64 {address} to i8*"),
         ]);
+        self.panic_if_empty(&cell, span, fctx);
         Some(self.call_json_fn(&encode, &json_ty, &format!("i8* {cell}"), fctx))
     }
 

@@ -15,17 +15,20 @@ use tempfile::tempdir;
 /// `fail` panics for every number from 1 on. A lease from 900 on panics in its
 /// `drop` method.
 const PRELUDE: &str = r#"
+import std.box;
 import std.bytes;
 import std.concurrent;
 import std.fs;
 import std.http_server;
 import std.io;
+import std.json;
 import std.map;
 import std.net;
 import std.panic;
 import std.string;
 import std.time;
 import std.tls;
+import std.traits;
 import std.vec;
 
 trait Drop[T] { fn drop(self: T) -> () effects { concurrency, io }; }
@@ -57,6 +60,7 @@ fn name(error: ConcurrencyError) -> String {
 "#;
 
 const OUT_OF_BOUNDS: &str = "panic: index_out_of_bounds{op:index}: index is out of bounds";
+const EMPTY_PLACE: &str = "panic: empty_place: an earlier panic left this place without a value";
 
 fn run_program(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
@@ -73,7 +77,8 @@ fn run_program(source: &str) -> Output {
 }
 
 /// Runs `items` and a `main` with `body`, and compares the lines that it prints.
-/// `PANIC` stands for the message of `fail`.
+/// `PANIC` stands for the message of `fail`, and `EMPTY` for that of a read in a
+/// place without a value.
 fn assert_output_with(items: &str, body: &str, expected: &[&str], code: i32) -> String {
     let output = run_program(&format!(
         "{items}
@@ -87,12 +92,10 @@ fn main() -> Int effects {{ concurrency, fs, io, net, panic, time }} capabilitie
     let stderr = String::from_utf8_lossy(&output.stderr);
     let expected: Vec<&str> = expected
         .iter()
-        .map(|line| {
-            if *line == "PANIC" {
-                OUT_OF_BOUNDS
-            } else {
-                line
-            }
+        .map(|line| match *line {
+            "PANIC" => OUT_OF_BOUNDS,
+            "EMPTY" => EMPTY_PLACE,
+            line => line,
         })
         .collect();
     let lines: Vec<&str> = stdout.lines().collect();
@@ -714,6 +717,98 @@ fn path(result: Result[Request, ServerError]) -> String {
             "own",
             "/one[]",
             "own",
+        ],
+        0,
+    );
+}
+
+/// `*place = next(*place)` and `self.part = next(self.part)` hand the old value
+/// to the call. When the call panics, the place has no value: a lock can still
+/// give it out. The read of a box, a closure or a `dyn` value is a panic then,
+/// and other values are empty.
+#[test]
+fn a_place_that_a_panic_left_empty_panics_or_reads_as_empty() {
+    assert_output_with(
+        r#"
+trait Shape { fn area(self: Self) -> Int; }
+struct Square { side: Int }
+impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
+
+enum Chain { Node(Int, Box[Chain]), End }
+struct State { cell: Box[Int], chain: Chain, text: String, items: Vec[Int] }
+struct Job { names: Map[String, Int], call: Fn(Int) -> Int, shape: dyn Shape, n: Int }
+
+fn next_cell(cell: Box[Int], n: Int) -> Box[Int] { let more = fail(n); let mut c = cell; *c = *c + more; c }
+fn next_chain(chain: Chain, n: Int) -> Chain { let more = fail(n); Node(more, box.new_box(chain)) }
+fn next_text(text: String, n: Int) -> String { let more = fail(n); f"{text}{more}" }
+fn next_items(items: Vec[Int], n: Int) -> Vec[Int] { let more = fail(n); vec.push(items, more) }
+fn next_job(job: Job, n: Int) -> Job { let more = fail(n); let mut j = job; j.n = more; j }
+fn total(chain: Chain) -> Int { match chain { Node(n, rest) => n + total(*rest), End => 0 } }
+fn first(chain: Chain) -> Int { match chain { Node(n, _) => n, End => -1 } }
+
+impl State {
+    fn change(&mut self, part: Int) -> () {
+        if part == 0 { self.cell = next_cell(self.cell, 1); };
+        if part == 1 { self.chain = next_chain(self.chain, 1); };
+        if part == 2 { self.text = next_text(self.text, 1); };
+        if part == 3 { self.items = next_items(self.items, 1); };
+    }
+}
+fn change_job(job: RefMut[Job]) -> () { *job = next_job(*job, 1); }
+fn new_state() -> State {
+    State { cell: box.new_box(9), chain: Node(5, box.new_box(End())), text: "text", items: [1, 2] }
+}
+"#,
+        r#"
+        let m = new_mutex(new_state());
+        for part in 0..4 {
+            say(panic.catch(|| -> Int {
+                let Ok(guard) = lock(m) else { return 0; };
+                let mut g = guard;
+                g.value.change(part);
+                1
+            }));
+            let _ = clear_panic(m);
+        };
+        let Ok(guard) = lock(m) else { return 1; };
+        let mut g = guard;
+        let s = g.value;
+        say(panic.catch(|| -> Int { *s.cell }));
+        say(panic.catch(|| -> Int { let mut own = s; *own.cell = 4; *own.cell }));
+        say(panic.catch(|| -> Int { if s.cell == box.new_box(1) { 1 } else { 2 } }));
+        say(panic.catch(|| -> Int { if s.cell < box.new_box(1) { 1 } else { 2 } }));
+        say(panic.catch(|| -> Int { string.len(s.cell.debug()) }));
+        say(panic.catch(|| -> Int { string.len(s.cell.clone().debug()) }));
+        say(panic.catch(|| -> Int { match json.encode(s.cell) { Ok(_) => 1, Err(_) => 2 } }));
+        say(panic.catch(|| -> Int { total(s.chain) }));
+        println_str(f"{first(s.chain)} '{s.text}' {s.items.len}");
+        g.value = new_state();
+        println_int(*g.value.cell + total(g.value.chain));
+        unlock_guard(g);
+
+        let names: Map[String, Int] = map.new_map();
+        let jobs = new_mutex(Job { names: map.insert(names, "a", 1), call: |n: Int| -> Int { n + 1 }, shape: Square { side: 3 }, n: 7 });
+        say(panic.catch(|| -> Int {
+            let Ok(guard) = lock(jobs) else { return 0; };
+            let mut g = guard;
+            change_job(&mut g.value);
+            1
+        }));
+        let _ = clear_panic(jobs);
+        let read = |part: Int| -> Int {
+            let Ok(guard) = try_lock(jobs) else { return 0; };
+            if part == 0 { return (guard.value.call)(1); };
+            if part == 1 { return guard.value.shape.area(); };
+            map.size(guard.value.names) + guard.value.n
+        };
+        for part in 0..3 {
+            say(panic.catch(|| -> Int { read(part) }));
+            let _ = clear_panic(jobs);
+        };
+        "#,
+        &[
+            "PANIC", "PANIC", "PANIC", "PANIC", "EMPTY", "EMPTY", "EMPTY", "EMPTY", "EMPTY",
+            "EMPTY", "EMPTY", "EMPTY", "0 '' 0", "14", "PANIC", "EMPTY", "EMPTY", "value 0",
         ],
         0,
     );

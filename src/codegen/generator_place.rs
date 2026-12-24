@@ -121,8 +121,12 @@ impl<'a> Generator<'a> {
                 let (ptr, ty) = self.place_address(base, for_change, fctx)?;
                 let contents = self.box_contents(&ty)?;
                 let cell = match for_change {
-                    true => self.own_cell(&ptr, &ty, &contents, fctx),
-                    false => self.cell_of(&ptr, &ty, &contents, fctx).0,
+                    true => self.own_cell(&ptr, &ty, &contents, expr.span, fctx),
+                    false => {
+                        let (cell, raw) = self.cell_of(&ptr, &ty, &contents, fctx);
+                        self.panic_if_empty(&raw, expr.span, fctx);
+                        cell
+                    }
                 };
                 Some((cell, contents))
             }
@@ -584,8 +588,8 @@ impl<'a> Generator<'a> {
         };
         for projection in path {
             current = match projection {
-                ir::PlaceProjection::Field { name, .. } if name == DEREF_FIELD => {
-                    self.open_box(&current, None, fctx)?
+                ir::PlaceProjection::Field { name, span } if name == DEREF_FIELD => {
+                    self.open_box(&current, None, *span, fctx)?
                 }
                 ir::PlaceProjection::Field { name, span } => {
                     let (index, field_ty) = self.place_field(&current.ty, name, "place", *span)?;
@@ -747,7 +751,7 @@ impl<'a> Generator<'a> {
                 let (index, field_ty) = self.place_field(ty, name, "place", *field_span)?;
                 if index == BOX_STEP {
                     self.emit_hold(value, fctx);
-                    let cell = self.own_cell(ptr, ty, &field_ty, fctx);
+                    let cell = self.own_cell(ptr, ty, &field_ty, *field_span, fctx);
                     return self.assign_at(&cell, &field_ty, rest, value, span, fctx);
                 }
                 if rest.is_empty() && handle_index(ty) == Some(index) {

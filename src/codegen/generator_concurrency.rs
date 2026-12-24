@@ -778,8 +778,12 @@ impl<'a> Generator<'a> {
             format!("  %pair = load {}, {}* %ctx", fn_pair_ty, fn_pair_ty),
             format!("  %fn_ptr = extractvalue {} %pair, 0", fn_pair_ty),
             format!("  %fn_env = extractvalue {} %pair, 1", fn_pair_ty),
-            format!("  %fn_typed = bitcast i8* %fn_ptr to {}", fn_sig_ty),
         ];
+        self.push_panic_if_empty("%fn_ptr", (0, 0), &mut lines);
+        lines.push(format!(
+            "  %fn_typed = bitcast i8* %fn_ptr to {}",
+            fn_sig_ty
+        ));
         if *fn_layout.ret == LType::Unit {
             lines.push("  call void %fn_typed(i8* %fn_env)".to_string());
             lines.push("  ret i64 0".to_string());

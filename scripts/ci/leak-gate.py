@@ -52,6 +52,9 @@ NOT_COMPARED = {
 # Programs that print something else in the reference build although the normal
 # build is right, each with the reason.
 SHOWS_COUNTS = {
+    "examples/core/empty_place_after_panic.aic": (
+        "a call takes the only copy out of a place, so a panic in it leaves the place empty"
+    ),
     "examples/core/take_from_vec.aic": "a vector gives its room back only when it has one owner",
 }
 

@@ -1,0 +1,95 @@
+import std.box;
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.vec;
+
+// `self.route = next(self.route, ..)` hands the old route to `next`. When `next`
+// panics, `route` has no value. The lock is marked then. Whoever removes the
+// mark puts a new value in, before anybody reads the old one.
+
+enum Route {
+    Stop(Int, Box[Route]),
+    End,
+}
+
+struct Plan {
+    route: Route,
+    changes: Int,
+}
+
+fn next(route: Route, numbers: Vec[Int], index: Int) -> Route {
+    Stop(numbers[index], box.new_box(route))
+}
+
+impl Plan {
+    fn add(&mut self, numbers: Vec[Int], index: Int) -> () {
+        self.route = next(self.route, numbers, index);
+        self.changes = self.changes + 1;
+    }
+}
+
+fn total(route: Route) -> Int {
+    match route {
+        Stop(n, rest) => n + total(*rest),
+        End => 0,
+    }
+}
+
+fn new_plan() -> Plan {
+    Plan {route: End(), changes: 0}
+}
+
+fn report(result: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(value) => println_str(f"total {value}"),
+        Err(info) => println_str(f"failed: {info.message}"),
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let Ok(plan) = try_new_mutex(new_plan()) else {
+        return 1;
+    };
+    let numbers = [10, 20, 30];
+    let add = |index: Int| -> Int {
+        let Ok(guard) = lock(plan) else {
+            return -1;
+        };
+        let mut g = guard;
+        g.value.add(numbers, index);
+        total(g.value.route)
+    };
+    report(panic.catch(|| -> Int {
+        add(0)
+    }));
+    report(panic.catch(|| -> Int {
+        add(1)
+    }));
+    report(panic.catch(|| -> Int {
+        add(3)
+    }));
+    match lock(plan) {
+        Ok(_) => println_str("open"),
+        Err(_) => println_str("marked"),
+    };
+
+    // A read of the empty place is a panic, too.
+    let _ = clear_panic(plan);
+    report(panic.catch(|| -> Int {
+        let Ok(guard) = lock(plan) else {
+            return -1;
+        };
+        total(guard.value.route)
+    }));
+
+    let _ = clear_panic(plan);
+    let Ok(guard) = lock(plan) else {
+        return 1;
+    };
+    unlock_guard(guard_set(guard, new_plan()));
+    report(panic.catch(|| -> Int {
+        add(0)
+    }));
+    0
+}
