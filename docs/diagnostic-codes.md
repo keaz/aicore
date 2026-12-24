@@ -74,7 +74,7 @@ Recent core-language additions:
 - `E1088`: `::` in a path expression not followed by an identifier.
 - `E1089`: trait method signature with `requires`/`ensures`, or without its terminating `;`.
 - `E1092`: positional call argument after a named argument.
-- `E1100`: duplicate symbol in one module namespace. `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
+- `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
 - `E1106`: inherent `impl` for an undeclared type.
 - `E1107`: duplicate method in a trait, or a trait impl that is missing trait methods.
 - `E1108`: trait impl method whose signature or receiver differs from the trait, or a method defined twice in one impl.
@@ -189,7 +189,7 @@ Recent core-language additions:
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
 - `E2102`: symbol not accessible: a private item or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
 - `E2103`: module import cycle (including a module importing itself).
-- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
+- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
 - `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`.
 - `E2107`: locked path dependency missing or its checksum differs from `aic.lock`.

@@ -1,0 +1,41 @@
+module shop.order;
+
+// `post.parcel` declares an `Item`, a `State` and a `LIMIT` too. Inside of this
+// module the names mean the declarations below.
+
+pub struct Item {
+    pub name: String,
+    pub count: Int,
+}
+
+pub enum State {
+    Open,
+    Paid { cents: Int },
+}
+
+const LIMIT: Int = 20;
+
+impl Item {
+    pub fn is_large(self) -> Bool {
+        self.count > LIMIT
+    }
+}
+
+pub fn item(name: String, count: Int) -> Item {
+    Item {name: name, count: count}
+}
+
+pub fn pay(item: Item, price: Int) -> State {
+    if item.count == 0 {
+        Open
+    } else {
+        Paid {cents: item.count * price}
+    }
+}
+
+pub fn cents(state: State) -> Int {
+    match state {
+        Open => 0,
+        Paid { cents } => cents,
+    }
+}

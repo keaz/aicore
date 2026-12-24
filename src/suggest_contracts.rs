@@ -8,6 +8,7 @@ use crate::ast::{
 };
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::type_names::shown_in;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SuggestContractsResponse {
@@ -149,7 +150,7 @@ fn collect_functions(front: &FrontendOutput) -> Vec<FunctionEntry<'_>> {
                 };
                 for (method, lowered) in impl_def.methods.iter().zip(&lowered.methods) {
                     functions.push(FunctionEntry {
-                        name: lowered.name.clone(),
+                        name: shown_in(&lowered.name, module.as_deref()).into_owned(),
                         module: module.clone(),
                         function: method,
                     });

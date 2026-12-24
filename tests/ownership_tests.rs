@@ -114,7 +114,10 @@ fn a_handle_moves_once_on_every_path() {
         (
             "in a struct with the name of a primitive type",
             "struct Float32 { m: Map[String, Int] }\nfn main() -> Int { let a = Float32 { m: open() }; let b = a; size_of(a.m) + size_of(b.m) }",
-            &["E1277 use of moved value 'a.m'"],
+            &[
+                "E1100 'Float32' is a type of the language, so a program cannot declare it []",
+                "E1277 use of moved value 'a.m' [a: value moved here]",
+            ],
         ),
         (
             "let",

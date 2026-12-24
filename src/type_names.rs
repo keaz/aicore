@@ -1,0 +1,976 @@
+//! One name for each type of a loaded program.
+//!
+//! The passes after the IR builder find a type by its short name. Two modules
+//! can each declare a type `Id`, and a program can declare a type with a name
+//! that the compiler knows, such as `Task`. [`separate`] gives such a type a
+//! name of its own before the IR is built, where the module and the type
+//! parameters in scope are known. Traits and constants with equal names get
+//! names of their own in the same way. A program without equal names stays as it
+//! is.
+//!
+//! The new name is the written one, followed by the module between two letters
+//! that no source name can have: `Idǀaǁutilǂ` for `Id` of the module `a.util`.
+//! They are letters, so text that is split into words keeps the name in one
+//! piece. [`shown`] turns the names in a text into `a.util.Id`, and [`written`]
+//! into `Id`.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ast::{
+    self, decode_internal_const, decode_internal_type_alias, encode_internal_const,
+    encode_internal_type_alias, struct_variant_payload_name,
+};
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+const OPEN: char = '\u{01C0}';
+const SEPARATOR: char = '\u{01C1}';
+const CLOSE: char = '\u{01C2}';
+
+const ROOT_MODULE: &str = "<root>";
+
+/// Types that the syntax of the language names. A program cannot declare a type
+/// with one of these names.
+const LANGUAGE_TYPES: &[&str] = &[
+    "Bool", "Char", "Float", "Float32", "Float64", "Fn", "ISize", "Int", "Int128", "Int16",
+    "Int32", "Int64", "Int8", "Tuple", "UInt", "UInt128", "UInt16", "UInt32", "UInt64", "UInt8",
+    "USize",
+];
+
+/// Types that every module can name without an import. A program can declare its
+/// own.
+const PRELUDE_TYPES: &[&str] = &["Async", "Option", "Ref", "RefMut", "Result", "String"];
+
+/// The other types of `std` that the compiler finds by their name, besides the
+/// handle types of [`crate::ownership`].
+const KNOWN_TYPES: &[&str] = &[
+    "AsyncFsBoolOp",
+    "AsyncFsBytesOp",
+    "AsyncFsTextOp",
+    "AsyncIntOp",
+    "AsyncRuntimePressure",
+    "AsyncStringOp",
+    "BigInt",
+    "BigUInt",
+    "Box",
+    "BufferError",
+    "Bytes",
+    "ChannelError",
+    "ConcurrencyError",
+    "CryptoError",
+    "DateTime",
+    "Decimal",
+    "Deque",
+    "EnvEntry",
+    "EnvError",
+    "FsAsyncRuntimePressure",
+    "FsError",
+    "GuardKind",
+    "HttpError",
+    "HttpHeader",
+    "HttpMethod",
+    "HttpRequest",
+    "HttpResponse",
+    "IntChannelSelection",
+    "IntTaskSelection",
+    "IoError",
+    "IterStep",
+    "JsonError",
+    "JsonKind",
+    "JsonValue",
+    "MutexGuard",
+    "NetError",
+    "Ordering",
+    "ProcError",
+    "RandError",
+    "Range",
+    "Regex",
+    "RegexError",
+    "RegexMatch",
+    "Request",
+    "Response",
+    "RouteMatch",
+    "RouterError",
+    "RunOptions",
+    "Scope",
+    "ServerError",
+    "SignalError",
+    "TcpReader",
+    "TimeError",
+    "TlsError",
+    "Url",
+    "UrlError",
+    "Vec",
+];
+
+/// Types that every module can name without an import.
+pub fn prelude_types() -> impl Iterator<Item = &'static str> {
+    PRELUDE_TYPES.iter().copied()
+}
+
+/// The types of `std` and of the language that the compiler finds by their name,
+/// and that a program can declare too.
+pub fn known_types() -> impl Iterator<Item = &'static str> {
+    let handles = crate::ownership::HANDLE_TYPES.iter();
+    let handles = handles.chain(crate::ownership::COUNTED_TYPES);
+    let others = PRELUDE_TYPES.iter().chain(KNOWN_TYPES);
+    let all: BTreeSet<&str> = handles.chain(others).copied().collect();
+    all.into_iter()
+}
+
+fn is_known(name: &str) -> bool {
+    KNOWN_TYPES.contains(&name)
+        || PRELUDE_TYPES.contains(&name)
+        || crate::ownership::HANDLE_TYPES.contains(&name)
+        || crate::ownership::COUNTED_TYPES.contains(&name)
+}
+
+/// Whether the compiler knows a trait by `name`. A program can declare it in
+/// more than one module, and all of them are that trait.
+fn is_known_trait(name: &str) -> bool {
+    matches!(name, "Drop" | "Send" | "Sync")
+        || crate::core_traits::CoreTrait::from_name(name).is_some()
+}
+
+/// `text` with each name that [`separate`] made as a reader knows it: with the
+/// module in front when another type of the program has the same name.
+pub fn shown(text: &str) -> Cow<'_, str> {
+    decoded(text, |module, name| {
+        match module.replace(SEPARATOR, ".").as_str() {
+            // In a file without a module, and next to the type of another one.
+            "." if has_word(text, name) => format!("{ROOT_MODULE}.{name}"),
+            "" | "." => name.to_string(),
+            module => format!("{module}.{name}"),
+        }
+    })
+}
+
+/// Whether `name` is in the text as the name of a type that has no name of its
+/// own.
+fn has_word(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(start, _)| {
+        let is_end = |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        is_end(text[..start].chars().next_back())
+            && is_end(text[start + name.len()..].chars().next())
+    })
+}
+
+/// `text` with each name that [`separate`] made as the source declares it.
+pub fn written(text: &str) -> Cow<'_, str> {
+    decoded(text, |_, name| name.to_string())
+}
+
+/// Like [`shown`], for a text about the module `module`: its own types have no
+/// module in front.
+pub fn shown_in<'t>(text: &'t str, module: Option<&str>) -> Cow<'t, str> {
+    decoded(text, |found, name| {
+        match found.replace(SEPARATOR, ".").trim_matches('.') {
+            "" => name.to_string(),
+            found if module == Some(found) => name.to_string(),
+            found => format!("{found}.{name}"),
+        }
+    })
+}
+
+/// [`shown`] for a text that nobody else needs.
+pub fn shown_string(text: String) -> String {
+    match shown(&text) {
+        Cow::Owned(new) => new,
+        Cow::Borrowed(_) => text,
+    }
+}
+
+/// Text of a program can have the letters too, but not in this form.
+fn decoded(text: &str, render: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
+    if !text.contains(OPEN) {
+        return Cow::Borrowed(text);
+    }
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(OPEN) {
+        let name = before.trim_end_matches(is_part).len();
+        let module = after.trim_start_matches(|c| is_part(c) || c == SEPARATOR);
+        let is_name = name < before.len() && module.starts_with(CLOSE);
+        if !is_name {
+            out.push_str(before);
+            out.push(OPEN);
+            rest = after;
+            continue;
+        }
+        out.push_str(&before[..name]);
+        out.push_str(&render(
+            &after[..after.len() - module.len()],
+            &before[name..],
+        ));
+        rest = &module[CLOSE.len_utf8()..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+/// A letter of a name that [`separate`] made, for names in LLVM and in C. No
+/// other name has a `$` there.
+pub fn is_marker(c: char) -> bool {
+    matches!(c, OPEN | SEPARATOR | CLOSE)
+}
+
+/// The module is empty when no other type of the program has the name.
+fn separate_name(name: &str, module: &str) -> String {
+    let module = match module {
+        ROOT_MODULE => SEPARATOR.to_string(),
+        module => module.replace('.', &SEPARATOR.to_string()),
+    };
+    format!("{name}{OPEN}{module}{CLOSE}")
+}
+
+/// Names of two groups never stand for each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    /// Structs, enums and aliases.
+    Types,
+    Traits,
+    /// Constants, and the functions, which can hide a constant. A function keeps
+    /// its name, because the checker finds functions by module.
+    Values,
+}
+
+impl Group {
+    fn noun(self) -> &'static str {
+        match self {
+            Group::Types => "type",
+            Group::Traits => "trait",
+            Group::Values => "constant",
+        }
+    }
+}
+
+struct Declaration {
+    module: String,
+    group: Group,
+    is_function: bool,
+    visibility: ast::Visibility,
+    /// Its own name, when it has one.
+    renamed: Option<String>,
+}
+
+/// What a written name stands for.
+enum Meaning {
+    /// A type parameter, a type of `std` or of the language, a type that no
+    /// other shares its name with, or nothing.
+    AsWritten,
+    Renamed(String),
+    /// A name for several types that the module sees, and which they are.
+    Ambiguous {
+        first: String,
+        found: Vec<String>,
+    },
+}
+
+/// The program with a name of its own for each type.
+pub struct Separated {
+    /// `None` when the program has no equal names.
+    pub program: Option<ast::Program>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// What [`separate`] has to know about the loaded modules.
+pub struct Modules<'a> {
+    pub of_items: &'a [Option<Vec<String>>],
+    pub imports: &'a BTreeMap<String, BTreeSet<String>>,
+    pub packages: &'a BTreeMap<String, String>,
+    pub files: &'a BTreeMap<String, String>,
+    pub entry_file: &'a str,
+}
+
+/// Gives the types and traits of `program` that share a name with another one
+/// a name of their own, everywhere in the program.
+pub fn separate(program: &ast::Program, modules: &Modules) -> Separated {
+    let mut names = Names::collect(program, modules);
+    names.choose(program);
+    let is_changed = (names.declarations.values().flatten()).any(|found| found.renamed.is_some());
+    if !is_changed {
+        return Separated {
+            program: None,
+            diagnostics: names.diagnostics,
+        };
+    }
+    let mut program = program.clone();
+    for (index, item) in program.items.iter_mut().enumerate() {
+        names.current = names.module_of(index);
+        if !is_std(&names.current) {
+            names.item(item);
+        }
+    }
+    Separated {
+        program: Some(program),
+        diagnostics: names.diagnostics,
+    }
+}
+
+fn is_std(module: &str) -> bool {
+    module == "std" || module.starts_with("std.")
+}
+
+struct Names<'a> {
+    modules: &'a Modules<'a>,
+    entry_module: Option<Vec<String>>,
+    /// The types and traits with one name, each in the order of the program.
+    declarations: BTreeMap<String, Vec<Declaration>>,
+    /// The struct behind `Variant { .. }` of an enum, with the enum and the
+    /// variant.
+    payloads: BTreeMap<(String, String), (String, String)>,
+    current: String,
+    /// The type parameters and the variables in scope.
+    generics: Vec<String>,
+    locals: Vec<String>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Names<'a> {
+    fn collect(program: &ast::Program, modules: &'a Modules<'a>) -> Self {
+        let mut names = Names {
+            modules,
+            entry_module: program.module.as_ref().map(|module| module.path.clone()),
+            declarations: BTreeMap::new(),
+            payloads: BTreeMap::new(),
+            current: String::new(),
+            generics: Vec::new(),
+            locals: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        for (index, item) in program.items.iter().enumerate() {
+            let module = names.module_of(index);
+            let (name, group, visibility) = match item {
+                ast::Item::Struct(def) => (def.name.as_str(), Group::Types, def.visibility),
+                ast::Item::Enum(def) => {
+                    for variant in &def.variants {
+                        let payload = struct_variant_payload_name(&def.name, &variant.name);
+                        let is_payload = variant.payload.as_ref().is_some_and(|ty| {
+                            matches!(&ty.kind, ast::TypeKind::Named { name, .. } if *name == payload)
+                        });
+                        if is_payload {
+                            names.payloads.insert(
+                                (module.clone(), payload),
+                                (def.name.clone(), variant.name.clone()),
+                            );
+                        }
+                    }
+                    (def.name.as_str(), Group::Types, def.visibility)
+                }
+                ast::Item::Trait(def) => (def.name.as_str(), Group::Traits, def.visibility),
+                // An alias and a constant are visible wherever their module is
+                // imported.
+                ast::Item::Function(func) => {
+                    let public = ast::Visibility::Public;
+                    if let Some(name) = decode_internal_type_alias(&func.name) {
+                        (name, Group::Types, public)
+                    } else if let Some(name) = decode_internal_const(&func.name) {
+                        (name, Group::Values, public)
+                    } else {
+                        (func.name.as_str(), Group::Values, func.visibility)
+                    }
+                }
+                ast::Item::Impl(_) => continue,
+            };
+            let is_function = matches!(item, ast::Item::Function(func) if func.name == name);
+            if group == Group::Types && !is_std(&module) && LANGUAGE_TYPES.contains(&name) {
+                names.diagnostics.push(
+                    Diagnostic::error(
+                        "E1100",
+                        format!(
+                            "'{name}' is a type of the language, so a program cannot declare it"
+                        ),
+                        names.file_of(&module),
+                        item.span(),
+                    )
+                    .with_help("give the type another name"),
+                );
+            }
+            let visibility = match visibility {
+                ast::Visibility::Private if is_std(&module) => ast::Visibility::Public,
+                visibility => visibility,
+            };
+            let found = names.declarations.entry(name.to_string()).or_default();
+            found.push(Declaration {
+                module,
+                group,
+                is_function,
+                visibility,
+                renamed: None,
+            });
+        }
+        names
+    }
+
+    fn module_of(&self, index: usize) -> String {
+        let module = match self.modules.of_items.get(index) {
+            Some(module) => module.as_ref(),
+            None => self.entry_module.as_ref(),
+        };
+        module.map_or_else(|| ROOT_MODULE.to_string(), |path| path.join("."))
+    }
+
+    fn file_of(&self, module: &str) -> &'a str {
+        let modules = self.modules;
+        (modules.files.get(module)).map_or(modules.entry_file, String::as_str)
+    }
+
+    /// Decides which declarations get a new name.
+    fn choose(&mut self, program: &ast::Program) {
+        let built_in: BTreeSet<(String, String)> = (program.items.iter().enumerate())
+            .filter_map(|(index, item)| match item {
+                ast::Item::Enum(def) if is_built_in_enum(def) => {
+                    Some((self.module_of(index), def.name.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut chosen = Vec::new();
+        for (name, found) in &self.declarations {
+            for declaration in found {
+                let module = &declaration.module;
+                let group = declaration.group;
+                let keeps_name = match group {
+                    Group::Types => {
+                        LANGUAGE_TYPES.contains(&name.as_str())
+                            || built_in.contains(&(module.clone(), name.clone()))
+                    }
+                    Group::Traits => is_known_trait(name),
+                    Group::Values => declaration.is_function,
+                };
+                if is_std(module) || keeps_name {
+                    continue;
+                }
+                let is_shared =
+                    (found.iter()).any(|other| other.group == group && other.module != *module);
+                let new = if is_shared {
+                    separate_name(name, module)
+                } else if group == Group::Types && is_known(name) {
+                    separate_name(name, "")
+                } else {
+                    continue;
+                };
+                chosen.push((name.clone(), module.clone(), group, new));
+            }
+        }
+        // The struct behind `Variant { .. }` is found by the name of its enum,
+        // so both change together.
+        let payloads = std::mem::take(&mut self.payloads);
+        let enums: BTreeMap<(String, String), String> = (payloads.iter())
+            .filter_map(|((module, payload), (owner, _))| {
+                let of = |wanted: &str| {
+                    (chosen.iter())
+                        .find(|(name, found, group, _)| {
+                            *group == Group::Types && name == wanted && found == module
+                        })
+                        .map(|(.., new)| new.clone())
+                };
+                let new =
+                    of(owner).or_else(|| of(payload).map(|_| separate_name(owner, module)))?;
+                Some(((module.clone(), owner.clone()), new))
+            })
+            .collect();
+        for ((module, owner), new) in &enums {
+            chosen.push((owner.clone(), module.clone(), Group::Types, new.clone()));
+        }
+        for ((module, payload), (owner, variant)) in &payloads {
+            if let Some(new) = enums.get(&(module.clone(), owner.clone())) {
+                let new = struct_variant_payload_name(new, variant);
+                chosen.push((payload.clone(), module.clone(), Group::Types, new));
+            }
+        }
+        for (name, module, group, new) in chosen {
+            let declarations = self.declarations.get_mut(&name).into_iter().flatten();
+            for declaration in declarations.filter(|it| !it.is_function) {
+                if declaration.module == module && declaration.group == group {
+                    declaration.renamed = Some(new.clone());
+                }
+            }
+        }
+        self.payloads = payloads;
+    }
+
+    /// What `name` stands for in the current module. A type parameter hides
+    /// everything, then the own module wins over the imports.
+    fn meaning(&self, name: &str, group: Group) -> Meaning {
+        let Some(found) = self.declarations.get(name) else {
+            return Meaning::AsWritten;
+        };
+        let of_kind = || found.iter().filter(|it| it.group == group);
+        let is_hidden = match group {
+            Group::Types => self.generics.iter().any(|generic| generic == name),
+            Group::Traits => false,
+            Group::Values => self.locals.iter().any(|local| local == name),
+        };
+        if is_hidden || of_kind().all(|declaration| declaration.renamed.is_none()) {
+            return Meaning::AsWritten;
+        }
+        let as_meaning = |declaration: &Declaration| match &declaration.renamed {
+            Some(new) => Meaning::Renamed(new.clone()),
+            None => Meaning::AsWritten,
+        };
+        if let Some(own) = of_kind().find(|it| it.module == self.current) {
+            return as_meaning(own);
+        }
+        // Only a function of the own module hides a constant.
+        let others = || of_kind().filter(|it| !it.is_function && self.is_accessible(it));
+        let imports = self.modules.imports.get(&self.current);
+        let imported: Vec<&Declaration> = others()
+            .filter(|it| imports.is_some_and(|imports| imports.contains(&it.module)))
+            .collect();
+        let mut places: Vec<String> = Vec::new();
+        for declaration in &imported {
+            // The types of `std` with one name are one type to the compiler.
+            let is_listed = is_std(&declaration.module)
+                && (imported.iter())
+                    .take_while(|it| !std::ptr::eq(**it, *declaration))
+                    .any(|it| is_std(&it.module));
+            if !is_listed {
+                places.push(format!("module '{}'", declaration.module));
+            }
+        }
+        let is_prelude = group == Group::Types && PRELUDE_TYPES.contains(&name);
+        let from_std = imported.iter().any(|it| is_std(&it.module));
+        if is_prelude && !from_std && !places.is_empty() {
+            places.push("the language".to_string());
+        }
+        if places.len() > 1 {
+            let first = (imported.iter()).find_map(|it| it.renamed.clone());
+            return Meaning::Ambiguous {
+                first: first.unwrap_or_else(|| name.to_string()),
+                found: places,
+            };
+        }
+        if let Some(declaration) = imported.first() {
+            return as_meaning(declaration);
+        }
+        // The checker finds a type of a module that the current one does not
+        // import, when no other type has that name.
+        let mut others = others();
+        match (others.next(), others.next()) {
+            (Some(only), None) if !is_prelude => as_meaning(only),
+            _ => Meaning::AsWritten,
+        }
+    }
+
+    fn is_accessible(&self, declaration: &Declaration) -> bool {
+        let packages = self.modules.packages;
+        match declaration.visibility {
+            ast::Visibility::Public => true,
+            ast::Visibility::Crate => {
+                packages.get(&declaration.module) == packages.get(&self.current)
+            }
+            ast::Visibility::Private => false,
+        }
+    }
+
+    /// The name of its own for `name`, written at `span`.
+    fn renamed(&mut self, name: &str, group: Group, span: Span) -> Option<String> {
+        match self.meaning(name, group) {
+            Meaning::AsWritten => None,
+            Meaning::Renamed(new) => Some(new),
+            Meaning::Ambiguous { first, found } => {
+                let file = self.file_of(&self.current);
+                self.diagnostics
+                    .push(ambiguous_name(group.noun(), name, &found, file, span));
+                Some(first)
+            }
+        }
+    }
+
+    /// `path` with the name of the type in its first segment replaced:
+    /// `Enum::Variant` or `Type::method`.
+    fn path(&mut self, path: &mut String, span: Span) {
+        let Some((owner, member)) = path.split_once("::") else {
+            return;
+        };
+        if let Some(new) = self.renamed(owner, Group::Types, span) {
+            *path = format!("{new}::{member}");
+        }
+    }
+
+    fn item(&mut self, item: &mut ast::Item) {
+        match item {
+            ast::Item::Function(func) => self.function(func),
+            ast::Item::Struct(def) => {
+                self.with_generics(&mut def.generics, |names| {
+                    for field in &mut def.fields {
+                        names.ty(&mut field.ty);
+                        if let Some(value) = &mut field.default_value {
+                            names.expr(value);
+                        }
+                    }
+                    // An invariant names the fields like variables.
+                    let fields = def.fields.iter().map(|field| field.name.clone());
+                    names.locals.extend(fields);
+                    if let Some(invariant) = &mut def.invariant {
+                        names.expr(invariant);
+                    }
+                    names.locals.clear();
+                });
+                self.declared(&mut def.name, Group::Types);
+            }
+            ast::Item::Enum(def) => {
+                self.with_generics(&mut def.generics, |names| {
+                    for payload in def.variants.iter_mut().flat_map(|it| &mut it.payload) {
+                        names.ty(payload);
+                    }
+                });
+                self.declared(&mut def.name, Group::Types);
+            }
+            ast::Item::Trait(def) => {
+                self.with_generics(&mut def.generics, |names| {
+                    def.methods.iter_mut().for_each(|it| names.function(it));
+                });
+                self.declared(&mut def.name, Group::Traits);
+            }
+            ast::Item::Impl(def) => {
+                let group = match def.is_inherent {
+                    true => Group::Types,
+                    false => Group::Traits,
+                };
+                if let Some(new) = self.renamed(&def.trait_name, group, def.span) {
+                    def.trait_name = new;
+                }
+                match (&mut def.target, def.is_inherent) {
+                    // The name above and the target are one written name.
+                    (Some(target), true) => {
+                        if let ast::TypeKind::Named { name, .. } = &mut target.kind {
+                            name.clone_from(&def.trait_name);
+                        }
+                    }
+                    (Some(target), false) => self.ty(target),
+                    (None, _) => {}
+                }
+                def.trait_args.iter_mut().for_each(|arg| self.ty(arg));
+                def.methods.iter_mut().for_each(|it| self.function(it));
+            }
+        }
+    }
+
+    /// The name of a declaration of the current module.
+    fn declared(&self, name: &mut String, group: Group) {
+        let found = self.declarations.get(name.as_str()).into_iter().flatten();
+        let own = found
+            .filter(|it| it.module == self.current && it.group == group)
+            .find_map(|it| it.renamed.clone());
+        if let Some(new) = own {
+            *name = new;
+        }
+    }
+
+    fn with_generics(&mut self, generics: &mut [ast::GenericParam], run: impl FnOnce(&mut Self)) {
+        let before = self.generics.len();
+        self.generics
+            .extend(generics.iter().map(|generic| generic.name.clone()));
+        for generic in generics {
+            for bound in &mut generic.bounds {
+                if let Some(new) = self.renamed(bound, Group::Traits, generic.span) {
+                    *bound = new;
+                }
+            }
+        }
+        run(self);
+        self.generics.truncate(before);
+    }
+
+    fn function(&mut self, func: &mut ast::Function) {
+        self.with_generics(&mut func.generics, |names| {
+            for param in &mut func.params {
+                names.ty(&mut param.ty);
+            }
+            names.ty(&mut func.ret_type);
+            let params = func.params.iter().map(|param| param.name.clone());
+            names.locals.extend(params);
+            names.block(&mut func.body);
+            // A postcondition names the result like a variable.
+            names.locals.push("result".to_string());
+            for clause in func.requires.iter_mut().chain(&mut func.ensures) {
+                names.expr(clause);
+            }
+            names.locals.clear();
+        });
+        if let Some(name) = decode_internal_type_alias(&func.name) {
+            let mut name = name.to_string();
+            self.declared(&mut name, Group::Types);
+            func.name = encode_internal_type_alias(&name);
+        } else if let Some(name) = decode_internal_const(&func.name) {
+            let mut name = name.to_string();
+            self.declared(&mut name, Group::Values);
+            func.name = encode_internal_const(&name);
+        }
+    }
+
+    fn ty(&mut self, ty: &mut ast::TypeExpr) {
+        match &mut ty.kind {
+            ast::TypeKind::Named { name, args } => {
+                // `&T` is a reference also where a program has a type `Ref`. It
+                // ends with its argument, and `Ref[T]` with a bracket.
+                let is_reference = matches!(name.as_str(), "Ref" | "RefMut")
+                    && matches!(&args[..], [target] if target.span.end == ty.span.end);
+                args.iter_mut().for_each(|arg| self.ty(arg));
+                if is_reference {
+                    return;
+                }
+                if let Some(new) = self.renamed(name, Group::Types, ty.span) {
+                    *name = new;
+                }
+            }
+            ast::TypeKind::DynTrait { trait_name } => {
+                if let Some(new) = self.renamed(trait_name, Group::Traits, ty.span) {
+                    *trait_name = new;
+                }
+            }
+            ast::TypeKind::Unit | ast::TypeKind::Hole => {}
+        }
+    }
+
+    fn block(&mut self, block: &mut ast::Block) {
+        let scope = self.locals.len();
+        for stmt in &mut block.stmts {
+            match stmt {
+                ast::Stmt::Let {
+                    name,
+                    ty,
+                    expr,
+                    span,
+                    ..
+                } => {
+                    self.struct_let(name, *span, true);
+                    if let Some(written) = ty {
+                        let reported = self.diagnostics.len();
+                        self.ty(written);
+                        if self.diagnostics.len() > reported {
+                            // The value has the type that was meant.
+                            *ty = None;
+                        }
+                    }
+                    self.expr(expr);
+                    self.locals.push(name.clone());
+                }
+                ast::Stmt::Assign { path, expr, .. } => {
+                    for projection in path {
+                        if let ast::PlaceProjection::Index { index, .. } = projection {
+                            self.expr(index);
+                        }
+                    }
+                    self.expr(expr);
+                }
+                ast::Stmt::Return { expr, .. } => {
+                    if let Some(expr) = expr {
+                        self.expr(expr);
+                    }
+                }
+                ast::Stmt::Expr { expr, .. } | ast::Stmt::Assert { expr, .. } => self.expr(expr),
+            }
+        }
+        if let Some(tail) = &mut block.tail {
+            self.expr(tail);
+        }
+        self.locals.truncate(scope);
+    }
+
+    /// `let Id { n } = value;` binds the value to a name that ends with the name
+    /// of the struct. An ambiguous name is reported at the binding only.
+    fn struct_let(&mut self, binding: &mut String, span: Span, is_binding: bool) {
+        let Some(rest) = binding.strip_prefix(crate::parser::STRUCT_LET_TMP_PREFIX) else {
+            return;
+        };
+        let Some((id, name)) = rest.split_once("__") else {
+            return;
+        };
+        let reported = self.diagnostics.len();
+        if let Some(new) = self.renamed(name, Group::Types, span) {
+            *binding = format!("{}{id}__{new}", crate::parser::STRUCT_LET_TMP_PREFIX);
+        }
+        if !is_binding {
+            self.diagnostics.truncate(reported);
+        }
+    }
+
+    fn expr(&mut self, expr: &mut ast::Expr) {
+        use ast::ExprKind::*;
+        let span = expr.span;
+        match &mut expr.kind {
+            Int(..) | Float(..) | Bool(_) | Char(_) | String(_) | Unit | Continue { .. } => {}
+            Var(name) => {
+                self.path(name, span);
+                self.struct_let(name, span, false);
+                if let Some(new) = self.renamed(name, Group::Values, span) {
+                    *name = new;
+                }
+            }
+            TemplateLiteral { args, .. } => args.iter_mut().for_each(|arg| self.expr(arg)),
+            Call {
+                callee,
+                args,
+                type_args,
+                ..
+            } => {
+                self.expr(callee);
+                type_args.iter_mut().for_each(|arg| self.ty(arg));
+                args.iter_mut().for_each(|arg| self.expr(arg));
+            }
+            Closure {
+                params,
+                ret_type,
+                body,
+            } => {
+                for ty in params.iter_mut().flat_map(|param| &mut param.ty) {
+                    self.ty(ty);
+                }
+                if let Some(ty) = ret_type {
+                    self.ty(ty);
+                }
+                let scope = self.locals.len();
+                let names = params.iter().map(|param| param.name.clone());
+                self.locals.extend(names);
+                self.block(body);
+                self.locals.truncate(scope);
+            }
+            If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                self.block(else_block);
+            }
+            While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            Loop { body, .. } => self.block(body),
+            Break { expr, .. } | Return { expr } => {
+                if let Some(expr) = expr {
+                    self.expr(expr);
+                }
+            }
+            Match { expr, arms } => {
+                self.expr(expr);
+                for arm in arms {
+                    let scope = self.locals.len();
+                    self.pattern(&mut arm.pattern);
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&mut arm.body);
+                    self.locals.truncate(scope);
+                }
+            }
+            Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            Unary { expr, .. } | Borrow { expr, .. } | Await { expr } | Try { expr } => {
+                self.expr(expr);
+            }
+            UnsafeBlock { block } | Block { block } => self.block(block),
+            StructInit { name, fields } => {
+                self.struct_name(name, span);
+                for (_, value, _) in fields {
+                    self.expr(value);
+                }
+            }
+            FieldAccess { base, .. } => self.expr(base),
+        }
+    }
+
+    /// The name in `Id { .. }` or `Enum::Variant { .. }`.
+    fn struct_name(&mut self, name: &mut String, span: Span) {
+        if name.contains("::") {
+            self.path(name, span);
+        } else if let Some(new) = self.renamed(name, Group::Types, span) {
+            *name = new;
+        }
+    }
+
+    fn pattern(&mut self, pattern: &mut ast::Pattern) {
+        use ast::PatternKind::*;
+        let span = pattern.span;
+        match &mut pattern.kind {
+            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) | Range { .. } => {
+            }
+            Var(name) => self.locals.push(name.clone()),
+            Or { patterns } => patterns.iter_mut().for_each(|it| self.pattern(it)),
+            Variant { name, args } => {
+                self.path(name, span);
+                args.iter_mut().for_each(|arg| self.pattern(arg));
+            }
+            Struct { name, fields, .. } => {
+                // `Move { x }` can also be a variant of the matched enum.
+                let is_variant = self.payloads.values().any(|(_, variant)| variant == name);
+                let meaning = self.meaning(name, Group::Types);
+                if !(is_variant && matches!(meaning, Meaning::Ambiguous { .. })) {
+                    self.struct_name(name, span);
+                }
+                for field in fields {
+                    self.pattern(&mut field.pattern);
+                }
+            }
+            Binding { name, pattern } => {
+                self.locals.push(name.clone());
+                self.pattern(pattern);
+            }
+        }
+    }
+}
+
+/// `enum Option[T] { None, Some(T) }` and `enum Result[T, E] { Ok(T), Err(E) }`:
+/// the types of the language, declared again.
+fn is_built_in_enum(def: &ast::EnumDef) -> bool {
+    let expected: &[(&str, Option<usize>)] = match def.name.as_str() {
+        "Option" => &[("None", None), ("Some", Some(0))],
+        "Result" => &[("Err", Some(1)), ("Ok", Some(0))],
+        _ => return false,
+    };
+    let mut variants: Vec<(&str, Option<usize>)> = Vec::new();
+    for variant in &def.variants {
+        let parameter = match &variant.payload {
+            None => None,
+            Some(ty) => {
+                let ast::TypeKind::Named { name, args } = &ty.kind else {
+                    return false;
+                };
+                let position = def.generics.iter().position(|it| it.name == *name);
+                match position {
+                    Some(position) if args.is_empty() => Some(position),
+                    _ => return false,
+                }
+            }
+        };
+        variants.push((variant.name.as_str(), parameter));
+    }
+    variants.sort_unstable();
+    let parameters = expected.iter().filter(|(_, it)| it.is_some()).count();
+    variants == expected && def.generics.len() == parameters
+}
+
+/// `E2104` for a type or trait name that several of the modules a module sees
+/// declare. `places` are these modules.
+pub fn ambiguous_name(
+    kind: &str,
+    name: &str,
+    places: &[String],
+    file: &str,
+    span: Span,
+) -> Diagnostic {
+    let message = format!(
+        "{kind} name '{name}' is ambiguous: {} declare it",
+        joined(places)
+    );
+    Diagnostic::error("E2104", message, file, span).with_help(format!(
+        "rename one of the declarations, or import only one of the modules in the module that writes '{name}'"
+    ))
+}
+
+/// `a`, `b` and `c` as a list in a sentence.
+fn joined(parts: &[String]) -> String {
+    match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => parts.concat(),
+    }
+}

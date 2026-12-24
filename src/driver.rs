@@ -26,6 +26,7 @@ use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
 use crate::telemetry;
+use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
 use crate::web_annotations;
 use crate::work_dir::WorkDir;
@@ -274,7 +275,22 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
     ));
 
     let ir_build_started = Instant::now();
-    let mut ir = ir_builder::build_loaded(&ast, &item_modules, &load.module_imports);
+    let separated = type_names::separate(
+        &ast,
+        &type_names::Modules {
+            of_items: &item_modules,
+            imports: &load.module_imports,
+            packages: &load.module_packages,
+            files: &load.module_files,
+            entry_file: &file,
+        },
+    );
+    diagnostics.extend(separated.diagnostics);
+    let mut ir = ir_builder::build_loaded(
+        separated.program.as_ref().unwrap_or(&ast),
+        &item_modules,
+        &load.module_imports,
+    );
     ir_builder::add_modules_of_default_functions(&ast, &mut item_modules);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();

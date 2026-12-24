@@ -355,6 +355,7 @@ fn file_for_module<'a>(
 }
 
 fn contract_message(kind: &str, owner: &str) -> String {
+    let owner = crate::type_names::written(owner);
     format!("contract_violation{{kind:{kind},owner:{owner}}}: {kind} failed in {owner}")
 }
 

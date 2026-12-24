@@ -1,0 +1,29 @@
+module equal_names.main;
+
+import post.parcel;
+import shop.order;
+import std.io;
+import std.string;
+
+// Both imports declare `Item`, `State` and `LIMIT`. They are different types and
+// values, and the compiler never takes one for the other. This module can use
+// them as long as it does not have to write one of the names: `let item: Item`
+// is E2104 here (see `main_invalid.aic`).
+//
+// `std.concurrent` has a `Task`, and the compiler treats its values in a special
+// way. The `Task` of this module is a struct like any other.
+struct Task {
+    handle: Int,
+    title: String,
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let item = shop.order.item("cup", 3);
+    let paid = shop.order.cents(shop.order.pay(item, 250));
+    let grams = post.parcel.grams(post.parcel.pack(item.count, 300));
+    let task = Task {handle: 5, title: "send"};
+    let copy = task;
+    println_str(f"{task.title} {copy.handle + task.handle}");
+    println_str(f"{item.name}: {paid} cents, {grams} grams, large: {item.is_large()}");
+    0
+}

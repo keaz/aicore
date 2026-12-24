@@ -10,6 +10,7 @@ use crate::ir;
 use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
 use crate::std_policy::find_deprecated_api;
+use crate::type_names::{shown, shown_in, written};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocFormat {
@@ -58,6 +59,9 @@ struct DocModule {
 struct DocItem {
     kind: String,
     name: String,
+    /// The name in links, which no other item of its kind has.
+    #[serde(skip)]
+    link_name: String,
     signature: String,
     summary: Option<String>,
     doc: Option<String>,
@@ -134,12 +138,17 @@ pub fn generate_docs(
                         note: entry.note.to_string(),
                     });
                 let meta = source_meta
-                    .get(&(module.clone(), "fn".to_string(), func.name.clone()))
+                    .get(&(
+                        module.clone(),
+                        "fn".to_string(),
+                        written(&func.name).into_owned(),
+                    ))
                     .cloned()
                     .unwrap_or_default();
                 DocItem {
                     kind: "fn".to_string(),
                     name: func.name.clone(),
+                    link_name: String::new(),
                     signature: render_function_signature(func, &type_map),
                     summary: meta.summary,
                     doc: meta.doc,
@@ -222,8 +231,19 @@ pub fn generate_docs(
             if let Some(ret_ty) = &item.return_type {
                 let base = base_type_name(ret_ty);
                 if known_types.contains(base) {
-                    item.return_type_link = Some(format!("#type-{}", anchor_token(base)));
+                    item.return_type_link = Some(format!("#type-{}", anchor_token(&shown(base))));
                 }
+            }
+            item.link_name = shown(&item.name).into_owned();
+            let texts = [&mut item.name, &mut item.signature].into_iter();
+            let optional = [
+                &mut item.return_type,
+                &mut item.requires,
+                &mut item.ensures,
+                &mut item.invariant,
+            ];
+            for text in texts.chain(optional.into_iter().flatten()) {
+                *text = shown_in(text, Some(&module.module)).into_owned();
             }
         }
     }
@@ -364,12 +384,17 @@ fn build_non_function_doc_item(
     invariant: Option<String>,
 ) -> DocItem {
     let meta = source_meta
-        .get(&(module.to_string(), kind.to_string(), name.to_string()))
+        .get(&(
+            module.to_string(),
+            kind.to_string(),
+            written(name).into_owned(),
+        ))
         .cloned()
         .unwrap_or_default();
     DocItem {
         kind: kind.to_string(),
         name: name.to_string(),
+        link_name: String::new(),
         signature,
         summary: meta.summary,
         doc: meta.doc,
@@ -600,12 +625,12 @@ fn anchor_token(raw: &str) -> String {
 
 fn item_anchor(item: &DocItem) -> String {
     if item.kind == "struct" || item.kind == "enum" || item.kind == "trait" {
-        return format!("type-{}", anchor_token(&item.name));
+        return format!("type-{}", anchor_token(&item.link_name));
     }
     format!(
         "item-{}-{}",
         anchor_token(&item.kind),
-        anchor_token(&item.name)
+        anchor_token(&item.link_name)
     )
 }
 

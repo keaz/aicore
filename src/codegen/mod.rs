@@ -2326,7 +2326,7 @@ impl DebugState {
 
     fn new_subprogram(&mut self, source_name: &str, linkage_name: &str, line: u64) -> usize {
         let line = line.max(1);
-        let source_name = escape_llvm_string(source_name);
+        let source_name = escape_llvm_string(&crate::type_names::written(source_name));
         let linkage_name = escape_llvm_string(linkage_name);
         self.push_node(format!(
             "distinct !DISubprogram(name: \"{source_name}\", linkageName: \"{linkage_name}\", scope: !{}, file: !{}, line: {}, type: !{}, scopeLine: {}, spFlags: DISPFlagDefinition, unit: !{})",
@@ -5723,6 +5723,8 @@ fn mangle(name: &str) -> String {
     for c in name.chars() {
         if c.is_ascii_alphanumeric() || c == '_' {
             out.push(c);
+        } else if crate::type_names::is_marker(c) {
+            out.push('$');
         } else {
             out.push('_');
         }

@@ -22,6 +22,7 @@ use crate::machine_paths::canonical_machine_path;
 use crate::package_loader::{collect_aic_files, resolve_entry_path};
 use crate::parser;
 use crate::project_root::{find_manifest_root, project_dir};
+use crate::type_names::shown_in;
 use crate::typecheck::IndirectUseKind;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -177,10 +178,13 @@ impl Graph {
         let modules = (front.item_modules.iter().flatten())
             .map(|module| module.join("."))
             .collect::<BTreeSet<_>>();
-        let full_name = |module: Option<&str>, name: &str| match (module, label) {
-            (Some(module), _) => format!("{module}.{name}"),
-            (None, Some(label)) => format!("{label}::{name}"),
-            (None, None) => name.to_string(),
+        let full_name = |module: Option<&str>, name: &str| {
+            let name = shown_in(name, module);
+            match (module, label) {
+                (Some(module), _) => format!("{module}.{name}"),
+                (None, Some(label)) => format!("{label}::{name}"),
+                (None, None) => name.into_owned(),
+            }
         };
         // The checker writes `module::name` and `module::Type::method`.
         let name_of_key = |key: &str| match key.split_once("::") {
@@ -204,7 +208,7 @@ impl Graph {
             let module = module.as_deref();
             let mut add = |name: &str, function: Option<&ir::Function>| {
                 let full = full_name(module, name);
-                let node = FunctionNode::new(module, name, function, label);
+                let node = FunctionNode::new(module, &shown_in(name, module), function, label);
                 self.functions.entry(full.clone()).or_insert(node);
                 full
             };

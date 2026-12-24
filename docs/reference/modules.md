@@ -44,7 +44,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
 - Import cycles are detected and reported deterministically (`E2103`, for example `import cycle detected: cy.a -> cy.b -> cy.a`).
 - Resolver keeps separate namespaces:
   - value namespace: functions
-  - type namespace: structs/enums/traits
+  - type namespace: structs/enums/traits (equal names in two modules: see below)
   - module namespace: import aliases/full module paths
 - Within one module and namespace, duplicate declarations are rejected (`E1100`).
 - Trait impl coherence is checked per trait + concrete type-argument tuple: a second `impl T[A]` is `E1105`.
@@ -69,6 +69,12 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   If more than one candidate remains at the winning level (for example two imported user modules both define `size`, or `std.vec` and `std.map` both provide `get` and the program defines none), the call is ambiguous (`E2104`); qualify it as `module.name(...)`. The same order applies to a function used as a value (`apply(count, 1)`). Code generation lowers the call to the function the checker picked, with that function's own signature, so a user `first(v: Vec[Int]) -> Int` next to std `first[T](v: Vec[T]) -> Option[T]` builds and runs the user function; this holds when both functions are generic too.
 - Method calls (`value.get()`) resolve to methods of the receiver's type and never to a free function from another module; effect and capability checks follow the method's own body.
 - Unqualified callable names become diagnostics when ambiguous across imported modules (`E2104`).
+- Equal names of types, traits and constants: two modules of a program can each declare an `Id`, and they stay two types, also when one module imports both. A value of one is never accepted for the other; messages then show the module, as in `expected 'a.util.Id', found 'b.util.Id'`. A name that is written means, in this order:
+  1. a type parameter in scope (for a constant: a parameter or a local variable)
+  2. the declaration of the module itself
+  3. the declaration of a directly imported module. When two imports declare the name, its use is `E2104` and names both modules, for example `type name 'Id' is ambiguous: module 'a.util' and module 'b.util' declare it`. This also holds for an import of the program next to one of `std`, unlike for functions: the program's own `Box` does not silently stand for the one of `std.box`.
+  - Only a written name can be ambiguous. A module can import both modules and pass their values on, as in `a.util.show(a.util.make())`, and a pattern without the name of the enum (`Dot => ...`) uses the type of the matched value.
+  - The module tells the types apart, and a program has every module path once, also when it consists of several packages (`E2105`).
 - Imports that share a last segment: a module can import two modules whose paths end in the same segment (`import a.util; import b.util;`, or a user `app.vec` next to `std.vec`). The imports themselves are not an error, even when nothing from either module is used.
   - Call each module by its full path: `a.util.one() + b.util.two()`. This also holds when both modules declare a function of the same name; `a.util.same()` and `b.util.same()` reach their own module in `aic check` and `aic build`.
   - The short alias `util` names neither module. Using it (`util.one()`, or `util.one` as a value) is `E2104` at that use, for example ``ambiguous module alias 'util': imports 'a.util' and 'b.util' both end in 'util'``. When exactly one of the modules declares the called function, the help names it (``only 'a.util' declares 'one'; write `a.util.one(...)` ``) and the diagnostic carries a fix that replaces `util` with `a.util`. Otherwise the help lists the full paths to choose from.
@@ -111,6 +117,8 @@ fn main() -> Int {
 }
 ```
 
+`examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `src/main_invalid.aic` writes one of the names in a module that imports both, which is `E2104`.
+
 An import that no file provides is `E2100`:
 
 ```aic error=E2100
@@ -125,6 +133,6 @@ fn main() -> Int { 0 }
 - `E2101`: non-entry module missing `module` declaration
 - `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
-- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, or an enum variant
+- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, an enum variant, or a type, trait or constant that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds

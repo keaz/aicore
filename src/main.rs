@@ -77,6 +77,7 @@ use aicore::telemetry;
 use aicore::test_harness::{run_harness_with_golden_mode, GoldenMode, HarnessMode, ReplayMetadata};
 use aicore::testgen;
 use aicore::toolchain::install_std;
+use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -1554,7 +1555,8 @@ fn run_cli() -> anyhow::Result<i32> {
             let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
             let has_any_errors = has_errors(&front.diagnostics);
             let response = build_ast_response(front);
-            println!("{}", serde_json::to_string_pretty(&response)?);
+            let response = shown_string(serde_json::to_string_pretty(&response)?);
+            println!("{response}");
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR
             } else {
@@ -2140,8 +2142,10 @@ fn run_cli() -> anyhow::Result<i32> {
                 EXIT_DIAGNOSTIC_ERROR
             } else {
                 match emit {
-                    EmitKind::Json => println!("{}", serde_json::to_string_pretty(&front.ir)?),
-                    EmitKind::Text => println!("{}", format_program(&front.ir)),
+                    EmitKind::Json => {
+                        println!("{}", shown_string(serde_json::to_string_pretty(&front.ir)?))
+                    }
+                    EmitKind::Text => println!("{}", shown_string(format_program(&front.ir))),
                 }
                 EXIT_OK
             }

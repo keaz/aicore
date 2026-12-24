@@ -266,9 +266,6 @@ impl Checker<'_> {
     /// Reports `&x.handle` for a handle type of std: one bit of the number says
     /// whether `x` owns the resource. Reading the field removes that bit, and an
     /// assignment makes `x` a second name. A reference could do neither.
-    ///
-    /// Generated code knows types by their short name, so this includes a type
-    /// of the program with the name and the only field of such a handle.
     fn refuse_handle_number(
         &mut self,
         borrowed: &ir::Expr,

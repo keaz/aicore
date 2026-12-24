@@ -1,0 +1,4 @@
+[package]
+name = "equal_type_names"
+version = "0.1.0"
+main = "src/main.aic"

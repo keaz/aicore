@@ -96,9 +96,6 @@ pub struct TypecheckOutput {
     /// `let_binding_types` is that type, and the driver writes it into the
     /// binding so code generation lowers the initializer as that type.
     pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
-    /// For each module outside of `std`: the names of handle types of `std` that
-    /// stand for a type of the program there.
-    pub own_handle_names: BTreeMap<String, BTreeSet<String>>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -370,7 +367,12 @@ pub fn validate_type_fast(
             result.modules.push(module.clone());
         }
         match &mut best {
-            Some(best) if best.normalized_type.is_some() => best.modules.extend(result.modules),
+            Some(best) if best.normalized_type.is_some() => {
+                // The same name can mean another type there.
+                if best.normalized_type == result.normalized_type {
+                    best.modules.extend(result.modules);
+                }
+            }
             Some(best) if best.diagnostics.len() <= result.diagnostics.len() => {}
             _ => best = Some(result),
         }
@@ -452,6 +454,19 @@ fn desugared_arm_kind(pattern: &ir::Pattern) -> Option<DesugaredArm> {
         crate::ast::LET_ELSE_BINDING => Some(DesugaredArm::LetElse),
         _ => None,
     }
+}
+
+/// See [`Checker::separated_types`].
+fn separated_types(resolution: &Resolution) -> BTreeMap<String, BTreeMap<String, String>> {
+    let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let structs = resolution.module_struct_infos.keys();
+    for (module, name) in structs.chain(resolution.module_enum_infos.keys()) {
+        if let std::borrow::Cow::Owned(written) = crate::type_names::written(name) {
+            let modules = out.entry(written).or_default();
+            modules.insert(module.clone(), name.clone());
+        }
+    }
+    out
 }
 
 /// Splits `Enum::Variant` into its enum and variant names.
@@ -563,6 +578,9 @@ struct Checker<'a> {
     // Whether any struct or enum declares a bound on a generic parameter;
     // when none does, written types need no bound walk.
     has_bounded_type_decls: bool,
+    /// The structs and enums with a name of their own (`type_names`), by the
+    /// name in the source and the module.
+    separated_types: BTreeMap<String, BTreeMap<String, String>>,
     // Struct/enum declarations (module, name) that contain themselves, with
     // the containment path for the E1294 message.
     infinite_types: BTreeMap<TypeKey, InfiniteType>,
@@ -1387,6 +1405,7 @@ impl<'a> Checker<'a> {
                 )
                 .any(|bounds| !bounds.is_empty()),
             infinite_types: BTreeMap::new(),
+            separated_types: separated_types(resolution),
             const_types,
             compile_time_evals: CompileTimeEvals::default(),
             current_item_index: 0,
@@ -1977,7 +1996,8 @@ impl<'a> Checker<'a> {
             Some(suggested) if suggested == unqualified => {
                 let structs = self.resolution.module_struct_infos.keys();
                 let mut declared = structs.chain(self.resolution.module_enum_infos.keys());
-                if let Some((module, _)) = declared.find(|(_, name)| name == unqualified) {
+                let is_wanted = |name: &str| crate::type_names::written(name) == unqualified;
+                if let Some((module, _)) = declared.find(|(_, name)| is_wanted(name)) {
                     diag = diag.with_help(format!(
                         "'{unqualified}' is a type of module '{module}'; import the module and declare the type `pub` there"
                     ));
@@ -2674,7 +2694,8 @@ impl<'a> Checker<'a> {
             .chain(self.resolution.traits.keys())
             .chain(self.type_aliases.keys())
         {
-            candidates.insert(Self::unqualified_name(key).to_string());
+            let name = crate::type_names::written(Self::unqualified_name(key));
+            candidates.insert(name.into_owned());
         }
         candidates.remove("()");
         let lowered = name.to_ascii_lowercase();
@@ -2741,50 +2762,12 @@ impl<'a> Checker<'a> {
         loaded
     }
 
-    /// See [`TypecheckOutput::own_handle_names`]. A type of the module itself
-    /// comes before the ones of its imports, as in the code generator.
-    fn own_handle_names(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let resolution = self.resolution;
-        let declares = |module: &String, name: &str| {
-            let key = (module.clone(), name.to_string());
-            resolution.module_struct_infos.contains_key(&key)
-                || resolution.module_enum_infos.contains_key(&key)
-        };
-        let entry = resolution.entry_module.clone();
-        let entry = entry.unwrap_or_else(|| ROOT_MODULE.to_string());
-        let mut modules = resolution.module_imports.clone();
-        (modules.entry(entry)).or_insert_with(|| resolution.imports.clone());
-        let mut own = BTreeMap::new();
-        for (module, imports) in &modules {
-            if is_std_module_name(module) {
-                continue;
-            }
-            let names = crate::ownership::HANDLE_TYPES
-                .iter()
-                .chain(crate::ownership::COUNTED_TYPES)
-                .filter(|name| {
-                    let places = std::iter::once(module).chain(imports);
-                    let mut declared = places.filter(|place| declares(place, name));
-                    declared
-                        .next()
-                        .is_some_and(|place| !is_std_module_name(place))
-                })
-                .map(|name| name.to_string())
-                .collect::<BTreeSet<_>>();
-            if !names.is_empty() {
-                own.insert(module.clone(), names);
-            }
-        }
-        own
-    }
-
     fn finish(mut self) -> TypecheckOutput {
         self.report_open_calls();
         self.flush_deferred_holes();
         self.check_generic_core_bindings();
         self.check_generic_map_bindings();
         self.check_generic_json_bindings();
-        let own_handle_names = self.own_handle_names();
         let generic_instantiations = self
             .instantiation_seen
             .into_values()
@@ -2839,7 +2822,6 @@ impl<'a> Checker<'a> {
                 .collect(),
         };
         TypecheckOutput {
-            own_handle_names,
             diagnostics: self.diagnostics,
             function_effect_usage: self.effect_usage,
             function_effect_reasons: self.effect_reasons,
@@ -2885,6 +2867,9 @@ impl<'a> Checker<'a> {
                 diagnostics: self.take_preflight_diagnostics(),
             };
         };
+        let arg_types = (arg_types.iter())
+            .map(|ty| self.type_written_for_tool(ty, module.as_deref()))
+            .collect::<Vec<_>>();
 
         if arg_types.len() != sig.params.len() {
             self.diagnostics.push(
@@ -3035,6 +3020,7 @@ impl<'a> Checker<'a> {
     }
 
     fn preflight_validate_type(&mut self, ty: &str) -> PreflightTypeResult {
+        let ty = &self.type_written_for_tool(ty, None);
         self.validate_preflight_type_repr(ty, crate::span::Span::new(0, 0));
         let diagnostics = self.take_preflight_diagnostics();
         let normalized_type = if diagnostics.iter().any(Diagnostic::is_error) {
@@ -4173,7 +4159,12 @@ impl<'a> Checker<'a> {
         };
         modules.dedup();
         for module in modules {
-            let key = (module.clone(), short.to_string());
+            let separated = self.separated_types.get(short);
+            let own = separated.and_then(|modules| modules.get(&module));
+            let key = (
+                module.clone(),
+                own.map_or(short, String::as_str).to_string(),
+            );
             let visibility = self
                 .resolution
                 .module_struct_infos
@@ -7584,14 +7575,15 @@ impl<'a> Checker<'a> {
                     );
                 }
                 // A unit struct used as a value (`Origin`) is its only value.
+                let strukt = self.struct_meant_by(name, expr.span);
                 if self
-                    .visible_struct_info(name)
+                    .visible_struct_info(&strukt)
                     .is_some_and(|info| info.shape == crate::ast::StructShape::Unit)
                 {
                     let init = ir::Expr {
                         node: expr.node,
                         kind: ir::ExprKind::StructInit {
-                            name: name.clone(),
+                            name: strukt,
                             fields: Vec::new(),
                         },
                         span: expr.span,
@@ -7980,11 +7972,12 @@ impl<'a> Checker<'a> {
                     && !expected_ty.is_some_and(|ty| self.is_variant_of(&name, ty))
                     && !self.own_variant_hides_structs(&name)
                 {
-                    if let Some(shape) = self.visible_struct_info(&name).map(|info| info.shape) {
+                    let strukt = self.struct_meant_by(&name, callee.span);
+                    if let Some(shape) = self.visible_struct_info(&strukt).map(|info| info.shape) {
                         if shape != crate::ast::StructShape::Named {
                             return self.check_tuple_struct_ctor(
                                 expr,
-                                &name,
+                                &strukt,
                                 shape,
                                 args,
                                 locals,
@@ -13079,6 +13072,11 @@ impl<'a> Checker<'a> {
                 .insert(pattern.node, rewritten.clone());
             return self.check_pattern(&rewritten, scrutinee_ty, locals, bound_names);
         }
+        if let ir::PatternKind::Variant { name, .. } = &pattern.kind {
+            if !self.is_variant_of(name, &normalized_scrutinee_ty) {
+                self.struct_meant_by(name, pattern.span);
+            }
+        }
         match self.tuple_struct_pattern(pattern, &normalized_scrutinee_ty) {
             Some(Ok(rewritten)) => {
                 self.pattern_rewrites
@@ -15612,6 +15610,7 @@ impl<'a> Checker<'a> {
         if !is_struct && self.unit_variant_callee(name).is_some() {
             return None;
         }
+        let name = &self.struct_candidates(name)[0];
         let info = self.visible_struct_info(name)?;
         if info.shape == crate::ast::StructShape::Named {
             return None;
@@ -15644,6 +15643,101 @@ impl<'a> Checker<'a> {
             },
             span: pattern.span,
         }))
+    }
+
+    /// The struct that a constructor or a pattern without fields names, as in
+    /// `Meters(5)` and `Origin`. The names of types are replaced before the
+    /// checker runs (`type_names`), but such a name can also be one of a variant,
+    /// a function or a variable. `E2104` when two imports declare it.
+    fn struct_meant_by(&mut self, name: &str, span: crate::span::Span) -> String {
+        let mut found = self.struct_candidates(name);
+        if found.len() > 1 {
+            let diagnostic = self.ambiguous_type(name, &found, span);
+            self.diagnostics.push(diagnostic);
+        }
+        found.swap_remove(0)
+    }
+
+    fn struct_candidates(&self, name: &str) -> Vec<String> {
+        self.type_candidates(name, |ty| self.visible_struct_info(ty).is_some())
+    }
+
+    fn ambiguous_type(&self, name: &str, found: &[String], span: crate::span::Span) -> Diagnostic {
+        let module_of = |ty: &String| {
+            let structure = self.visible_struct_info(ty).map(|info| &info.module);
+            structure.or_else(|| self.visible_enum_info(ty).map(|info| &info.module))
+        };
+        let places = found.iter().filter_map(module_of);
+        let places: Vec<_> = places.map(|module| format!("module '{module}'")).collect();
+        crate::type_names::ambiguous_name("type", name, &places, self.file, span)
+    }
+
+    /// The structs and enums called `name` that the current module sees, by the
+    /// names that the checker knows them by; never empty.
+    fn type_candidates(&self, name: &str, is_visible: impl Fn(&str) -> bool) -> Vec<String> {
+        let as_written = || vec![name.to_string()];
+        let Some(separated) = self.separated_types.get(name) else {
+            return as_written();
+        };
+        let in_module = |module: &String| {
+            let key = (module.clone(), name.to_string());
+            let own = self.resolution.module_struct_infos.contains_key(&key)
+                || self.resolution.module_enum_infos.contains_key(&key);
+            let own = own.then(|| name.to_string());
+            own.or_else(|| separated.get(module).cloned())
+        };
+        if let Some(own) = in_module(&self.current_module_name()) {
+            return vec![own];
+        }
+        let mut found = Vec::new();
+        for ty in (self.imports_for_current_module().iter()).filter_map(in_module) {
+            if is_visible(&ty) && !found.contains(&ty) {
+                found.push(ty);
+            }
+        }
+        if found.is_empty() {
+            // As for every type, the only one of that name is found without an
+            // import.
+            let is_shared = self.resolution.structs.contains_key(name)
+                || self.resolution.enums.contains_key(name);
+            return match separated.values().collect::<Vec<_>>()[..] {
+                [only] if !is_shared => vec![only.clone()],
+                _ => as_written(),
+            };
+        }
+        found
+    }
+
+    /// `ty`, which a person wrote for a tool, with the names that the checker
+    /// knows the types by. Of two types that the current module sees, the one of
+    /// the module `preferred` is meant.
+    fn type_written_for_tool(&mut self, ty: &str, preferred: Option<&str>) -> String {
+        let mut out = String::new();
+        let mut rest = ty;
+        while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let word = &rest[start..];
+            let end = word.find(|c| !is_part(c)).unwrap_or(word.len());
+            let word = &word[..end];
+            let is_visible = |ty: &str| {
+                self.visible_struct_info(ty).is_some() || self.visible_enum_info(ty).is_some()
+            };
+            let mut found = self.type_candidates(word, is_visible);
+            let meant = preferred.and_then(|module| {
+                let own = self.separated_types.get(word)?.get(module)?;
+                found.iter().position(|ty| ty == own)
+            });
+            if found.len() > 1 && meant.is_none() {
+                let span = crate::span::Span::new(0, 0);
+                let diagnostic = self.ambiguous_type(word, &found, span);
+                self.diagnostics.push(diagnostic);
+            }
+            out.push_str(&rest[..start]);
+            out.push_str(&found.swap_remove(meant.unwrap_or(0)));
+            rest = &rest[start + end..];
+        }
+        out.push_str(rest);
+        out
     }
 
     /// The loop a `break`/`continue` leaves: the innermost one, or the
@@ -15776,6 +15870,8 @@ impl<'a> Checker<'a> {
             Some(_) => return None,
             None => name.as_str(),
         };
+        // A struct with the name of the variant can have a name of its own.
+        let variant = &*crate::type_names::written(variant);
         let payload_struct = crate::ast::struct_variant_payload_name(&enum_name, variant);
         let payload = enum_info.variants.get(variant)?.as_ref()?;
         let payload_ty = self.types.get(payload)?;
@@ -15785,7 +15881,7 @@ impl<'a> Checker<'a> {
         Some(ir::Pattern {
             node: pattern.node,
             kind: ir::PatternKind::Variant {
-                name: name.clone(),
+                name: format!("{enum_name}::{variant}"),
                 args: vec![ir::Pattern {
                     node: payload_node,
                     kind: ir::PatternKind::Struct {
@@ -15888,9 +15984,11 @@ impl<'a> Checker<'a> {
 
     fn has_own_struct(&self, name: &str) -> bool {
         let module = self.current_module_name();
-        self.visible_struct_info(name).is_some_and(|info| {
-            info.module == module && info.shape != crate::ast::StructShape::Named
-        })
+        let found = self.struct_candidates(name);
+        (found
+            .iter()
+            .filter_map(|name| self.visible_struct_info(name)))
+        .any(|info| info.module == module && info.shape != crate::ast::StructShape::Named)
     }
 
     /// Whether an enum of any module, visible or not, has a variant `variant`
@@ -16597,7 +16695,7 @@ fn instantiation_kind_tag(kind: &ir::GenericInstantiationKind) -> &'static str {
 
 fn contains_null_token(input: &str) -> bool {
     input
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|segment| segment.eq_ignore_ascii_case("null"))
 }
 
@@ -18626,8 +18724,9 @@ impl Checker<'_> {
             {
                 return;
             }
-            if self.visible_struct_info(name).is_some() {
-                self.check_total_struct_init(name, expr.span);
+            let strukt = &self.struct_candidates(name)[0];
+            if self.visible_struct_info(strukt).is_some() {
+                self.check_total_struct_init(strukt, expr.span);
                 return;
             }
         }

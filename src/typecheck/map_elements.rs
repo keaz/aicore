@@ -135,11 +135,8 @@ impl Checker<'_> {
         if base == "Fn" || parse_dyn_trait_name(ty).is_some() {
             return None;
         }
-        let module = (self.core_struct(ty).map(|info| &info.module))
-            .or_else(|| self.core_enum(ty).map(|info| &info.module));
-        let is_of_program = module.is_some_and(|module| !is_std_module_name(module));
         if matches!(base, "Ref" | "RefMut")
-            || (!is_of_program && crate::ownership::HANDLE_TYPES.contains(&base))
+            || crate::ownership::HANDLE_TYPES.contains(&base)
             || self.drop_targets.contains(&impl_type_key(ty))
         {
             return Some(ty.to_string());

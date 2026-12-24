@@ -23,6 +23,7 @@ examples/core/did_you_mean_invalid.aic E1208,E1218,E1228 # shows did-you-mean su
 examples/core/discard_bindings_invalid.aic E1031,E1041 # shows `let mut _` and `_` used as a value
 examples/core/drop_single_owner_invalid.aic E1277 # shows uses of a value with a `drop` method after it moved
 examples/core/drop_target_invalid.aic E1375 # shows types that cannot have a `drop` method
+examples/core/equal_type_names/src/main_invalid.aic E2104 # shows a type name that two imports declare
 examples/core/explicit_drop_invalid.aic E1374 # shows calls of a `drop` method that only the owner may run
 examples/core/extern_effects_pure_caller_invalid.aic E2001,E2009 # shows a pure function calling an extern that declares io
 examples/core/handle_ownership_invalid.aic E1277,E1327 # shows uses of a handle after it moved

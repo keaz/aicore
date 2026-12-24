@@ -1,0 +1,39 @@
+module post.parcel;
+
+// The same names as in `shop.order`, with other contents.
+
+pub struct Item {
+    pub grams: Int,
+}
+
+pub enum State {
+    Packed(Item),
+    Open,
+}
+
+const LIMIT: Int = 500;
+
+impl Item {
+    pub fn is_large(self) -> Bool {
+        self.grams > LIMIT
+    }
+}
+
+pub fn pack(count: Int, grams: Int) -> State {
+    if count == 0 {
+        Open
+    } else {
+        Packed(Item {grams: count * grams})
+    }
+}
+
+pub fn grams(state: State) -> Int {
+    match state {
+        Packed(item) => if item.is_large() {
+            item.grams + 1
+        } else {
+            item.grams
+        },
+        Open => 0,
+    }
+}

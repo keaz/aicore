@@ -17,6 +17,7 @@ use crate::parser;
 use crate::resolver::{self, FunctionInfo, Resolution};
 use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind, SymbolLocation, SymbolRecord};
+use crate::type_names::{self, shown_string};
 use crate::typecheck::{self, PreflightCallable};
 
 const SCHEMA_VERSION: &str = "1.0";
@@ -195,7 +196,18 @@ impl FastContext {
         let mut diagnostics = load.diagnostics;
 
         let program = load.program.unwrap_or_else(empty_ast_program);
-        let mut ir = ir_builder::build(&program);
+        let separated = type_names::separate(
+            &program,
+            &type_names::Modules {
+                of_items: &load.item_modules,
+                imports: &load.module_imports,
+                packages: &load.module_packages,
+                files: &load.module_files,
+                entry_file: &file_label,
+            },
+        );
+        diagnostics.extend(separated.diagnostics);
+        let mut ir = ir_builder::build(separated.program.as_ref().unwrap_or(&program));
         let mut item_modules = load.item_modules;
         ir_builder::add_modules_of_default_functions(&program, &mut item_modules);
         diagnostics.extend(normalize_effect_declarations_with_context(
@@ -223,7 +235,7 @@ impl FastContext {
         let type_strings = ir
             .types
             .iter()
-            .map(|ty| (ty.id, ty.repr.clone()))
+            .map(|ty| (ty.id, shown_string(ty.repr.clone())))
             .collect::<BTreeMap<_, _>>();
         let symbol_records = symbol_query::list_symbols(&project_root).unwrap_or_default();
         Ok(Self {
@@ -294,6 +306,7 @@ impl FastContext {
         }
 
         for ((module, name), info) in &self.resolution.module_function_infos {
+            let name = &type_names::shown_in(name, Some(module)).into_owned();
             out.entry((
                 SymbolKind::Function.as_str().to_string(),
                 name.clone(),
@@ -487,7 +500,7 @@ pub fn validate_type(
         &parsed.rendered,
     );
     if let Some(normalized_type) = preflight.normalized_type {
-        canonical = Some(normalized_type);
+        canonical = Some(shown_string(normalized_type));
     }
     diagnostics.extend(preflight.diagnostics);
     for name in &named_types {
@@ -743,6 +756,8 @@ fn resolved_callable_from_preflight(
     context: &FastContext,
     callable: PreflightCallable,
 ) -> ResolvedCallable {
+    let generic_bindings = callable.generic_bindings.into_iter();
+    let generic_bindings = generic_bindings.map(|(name, ty)| (name, shown_string(ty)));
     let symbol = context.find_symbol_record(callable.module.as_deref(), &callable.name);
     let location = symbol
         .map(|symbol| symbol.location.clone())
@@ -751,7 +766,7 @@ fn resolved_callable_from_preflight(
         qualified_name: qualified_symbol_name(callable.module.as_deref(), &callable.name),
         name: callable.name,
         module: callable.module,
-        signature: callable.signature,
+        signature: shown_string(callable.signature),
         location,
         arity: callable.parameters.len(),
         is_async: callable.is_async,
@@ -761,7 +776,7 @@ fn resolved_callable_from_preflight(
         effects: callable.effects,
         capabilities: callable.capabilities,
         generics: callable.generics,
-        generic_bindings: callable.generic_bindings,
+        generic_bindings: generic_bindings.collect(),
         requires: symbol.and_then(|symbol| symbol.requires.clone()),
         ensures: symbol.and_then(|symbol| symbol.ensures.clone()),
     }

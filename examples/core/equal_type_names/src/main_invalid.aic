@@ -1,0 +1,11 @@
+module equal_names.main_invalid;
+
+import post.parcel;
+import shop.order;
+
+// Two imports declare `Item`, so the name alone does not say which one is meant:
+// E2104 at the annotation.
+fn main() -> Int {
+    let item: Item = shop.order.item("cup", 3);
+    item.count
+}

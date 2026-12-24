@@ -35,6 +35,7 @@ Core language-specific deep dive:
 - Package loading and imports: `src/package_loader.rs`
 - Project root search for every path argument: `src/project_root.rs`
 - Manifest/lock/checksum/cache: `src/package_workflow.rs`
+- One name for each type: `src/type_names.rs` (see [Equal Type Names](#equal-type-names))
 - Effects normalization + validation: `src/effects.rs`, `src/typecheck.rs`
 - Type/effect checking + generic instantiation recording: `src/typecheck.rs`
 - Contract static verification + runtime lowering: `src/contracts.rs`
@@ -1856,6 +1857,17 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Code generation needed no change: `is_module_qualified_callee` in `src/codegen/generator_core.rs` matches full paths against `program.imports`, and `gen_call` follows the checker's `symbol`, so same-named functions (`a.util.same()`, `b.util.same()`, also `std.vec` next to a user `app.vec`) reach their own module. Effects and capabilities follow the call's own module.
 - Not changed: module-qualified function values (`let f = a.util.one;`, also `util.one` with a single import) are still `E1208`; `--warn-unused` reports imports of package projects as unused even when a qualified call uses them (`examples/core/visibility_modifiers_demo` shows it too).
 - Tests: `src/resolver.rs` (`imports_sharing_a_last_segment_are_not_a_diagnostic`, `shared_last_segment_is_tracked_per_module`); `tests/unit_tests.rs` (`unit_imports_sharing_a_last_segment_resolve_by_full_path`, `unit_shared_import_alias_reports_e2104_where_used`, `unit_shared_import_alias_is_reported_in_the_module_that_uses_it`); `tests/check_build_parity_tests.rs` (`imports_sharing_a_last_segment_build_through_full_paths`); `tests/execution_tests.rs` (`exec_imports_sharing_a_last_segment_call_each_module_by_full_path`). Example: `examples/core/shared_import_tails/` (runs and prints 42; `src/main_invalid.aic` fails with `E2104`).
+
+### Equal Type Names
+
+- The IR, the checker, the ownership passes and the code generator find a type by its short name. Two modules can declare the same name, and a program can declare a name that the compiler knows (`Task`, `FileHandle`, `Box`). Before `src/type_names.rs`, one of them stood for the other in some passes: a struct with a `drop` method could lose it, and a value could be read with the layout of another type.
+- `type_names::separate` runs in `src/driver.rs` between the web annotations and the IR builder. It gives each type, trait and constant of the program that shares its name with another module, and each type with a name that the compiler knows, a name of its own, and replaces the name everywhere it is written. Types of `std` keep their names. It returns `None` when nothing has to change, so such a program has the same IR as before. `FrontendOutput::ast` always keeps the names of the source.
+- The new name is the old one, then the module between letters that the lexer does not accept (`U+01C0`, `U+01C1` for a dot, `U+01C2`). These are letters, so text that is split into words keeps the name in one piece: use `char::is_alphanumeric` and not the ASCII functions where a type is split. The module part is empty when no other loaded type has the name. In LLVM, `mangle` writes `$` for each of the letters.
+- Nobody should see these letters. `Diagnostic` replaces them in messages, labels, helps and fixes. A tool that prints names from the IR has to call `shown` (`a.util.Id`), `shown_in` (the types of one module without it) or `written` (`Id`) itself. `tests/type_name_tests.rs` searches the output of the tools.
+- A name of a tuple struct or a unit struct can also be one of a variant (`Meters(5)`, `Origin`). The pass leaves it, and `Checker::struct_meant_by` finds the type.
+- When the compiler starts to know another type of `std` by its name, add the name to `KNOWN_TYPES`, or to `HANDLE_TYPES` or `COUNTED_TYPES` in `src/ownership.rs`. A test compares the lists with the source of the compiler.
+- `Name::default()`, which the IR builder adds for a struct whose fields all have a default, comes after all items of the program. `ir_builder::add_modules_of_default_functions` adds the modules of these functions, because the module of an item is found by its index.
+- Tests: `tests/type_name_tests.rs`. Example: `examples/core/equal_type_names/` (`src/main_invalid.aic` fails with `E2104`).
 
 ### Relative Entry Paths and the Project Root (REL-T10, #521)
 

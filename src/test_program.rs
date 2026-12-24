@@ -196,7 +196,7 @@ fn mark_functions(
         let file = file.map_or(source, Path::new);
         for function in declared_functions(std::slice::from_ref(item)) {
             marks.insert(function.symbol, functions.len());
-            functions.push(ids.next(file, &function.name));
+            functions.push(ids.next(file, &crate::type_names::written(&function.name)));
         }
     }
 

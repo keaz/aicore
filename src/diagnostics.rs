@@ -2,6 +2,7 @@ use crate::span::Span;
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostic_reasoning::DiagnosticReasoning;
+use crate::type_names::{shown_string, written};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -163,7 +164,7 @@ impl Diagnostic {
         let mut diagnostic = Self {
             code: code.to_string(),
             severity: Severity::Error,
-            message: message.into(),
+            message: shown_string(message.into()),
             spans: vec![DiagnosticSpan {
                 file: file.to_string(),
                 start: span.start,
@@ -184,7 +185,7 @@ impl Diagnostic {
         let mut diagnostic = Self {
             code: code.to_string(),
             severity: Severity::Warning,
-            message: message.into(),
+            message: shown_string(message.into()),
             spans: vec![DiagnosticSpan {
                 file: file.to_string(),
                 start: span.start,
@@ -202,19 +203,21 @@ impl Diagnostic {
 
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         if let Some(first) = self.spans.first_mut() {
-            first.label = Some(label.into());
+            first.label = Some(shown_string(label.into()));
         }
         self.refresh_reasoning();
         self
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
-        self.help.push(help.into());
+        self.help.push(shown_string(help.into()));
         self.refresh_reasoning();
         self
     }
 
-    pub fn with_fix(mut self, fix: SuggestedFix) -> Self {
+    pub fn with_fix(mut self, mut fix: SuggestedFix) -> Self {
+        fix.message = shown_string(fix.message);
+        fix.replacement = (fix.replacement).map(|text| written(&text).into_owned());
         self.suggested_fixes.push(fix);
         self.refresh_reasoning();
         self
