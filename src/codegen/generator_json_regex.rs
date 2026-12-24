@@ -1222,9 +1222,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        // The encoders return text that belongs to temporaries of this call.
         let encoded = self.json_encode_value(&input, span, fctx)?;
-        let text = self.emit_retain(&encoded.value, fctx);
+        let text = self.own_value(encoded.value, fctx);
         self.wrap_json_result(&call_sig.ret, text, &encoded.err_code, span, fctx)
     }
 
@@ -1290,22 +1289,22 @@ impl<'a> Generator<'a> {
             return None;
         }
         let decoded = self.json_decode_value(&target_ty, &input, span, fctx)?;
-        let value = self.own_decoded_value(&decoded, fctx);
+        let value = self.own_decoded_value(decoded.value, &decoded.err_code, fctx);
         self.wrap_json_result(&call_sig.ret, value, &decoded.err_code, span, fctx)
     }
 
-    /// The owned form of a decoded value, whose parts belong to temporaries.
+    /// The owned form of a decoded value.
     /// The value of a `Drop` type is only handed out when decoding succeeded:
     /// `drop` never runs for a value the program did not receive. So the
     /// decoders build values with drop flags of zero.
-    fn own_decoded_value(&mut self, decoded: &ValueWithErr, fctx: &mut FnCtx) -> Value {
-        let value = self.emit_retain(&decoded.value, fctx);
+    fn own_decoded_value(&mut self, value: Value, err_code: &str, fctx: &mut FnCtx) -> Value {
+        let value = self.own_value(value, fctx);
         let Some(arm) = self.arm_drop_flags_fn(&value.ty) else {
             return value;
         };
         let llvm_ty = llvm_type(&value.ty);
         let slot = self.alloc_entry_slot(&value.ty, fctx);
-        let is_ok = self.is_no_error(&decoded.err_code, fctx);
+        let is_ok = self.is_no_error(err_code, fctx);
         let arm_label = self.new_label("json_decoded");
         let cont_label = self.new_label("json_decoded_cont");
         let loaded = self.new_temp();
@@ -1509,6 +1508,7 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The first error of the steps counts. Next to an error the text can be anything.
     pub(super) fn json_encode_struct(
         &mut self,
         value: &Value,
@@ -1563,29 +1563,8 @@ impl<'a> Generator<'a> {
             let err_after_field =
                 self.combine_error_codes(&object.err_code, &encoded_field.err_code, fctx);
             let err_after_set = self.combine_error_codes(&err_after_field, &updated.err_code, fctx);
-            let ok = self.new_temp();
-            fctx.lines
-                .push(format!("  {} = icmp eq i64 {}, 0", ok, err_after_set));
-            let next_repr = self.select_value_repr(
-                &ok,
-                &object.value.ty,
-                &updated
-                    .value
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&object.value.ty)),
-                &object
-                    .value
-                    .repr
-                    .clone()
-                    .unwrap_or_else(|| default_value(&object.value.ty)),
-                fctx,
-            );
             object = ValueWithErr {
-                value: Value {
-                    ty: object.value.ty.clone(),
-                    repr: Some(next_repr),
-                },
+                value: updated.value,
                 err_code: err_after_set,
             };
         }
@@ -1642,31 +1621,8 @@ impl<'a> Generator<'a> {
             tag_range_err, tag_in_range
         ));
         let err_after_tag = self.combine_error_codes(&err_after_tag_set, &tag_range_err, fctx);
-        let tagged_ok = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = icmp eq i64 {}, 0",
-            tagged_ok, err_after_tag
-        ));
-        let tagged_repr = self.select_value_repr(
-            &tagged_ok,
-            &object.value.ty,
-            &tagged_object
-                .value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&object.value.ty)),
-            &object
-                .value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&object.value.ty)),
-            fctx,
-        );
         object = ValueWithErr {
-            value: Value {
-                ty: object.value.ty.clone(),
-                repr: Some(tagged_repr),
-            },
+            value: tagged_object.value,
             err_code: err_after_tag,
         };
 
@@ -1711,29 +1667,8 @@ impl<'a> Generator<'a> {
             self.json_object_set_runtime(&object.value, &value_key, &payload.value, span, fctx)?;
         let err_after_payload = self.combine_error_codes(&object.err_code, &payload.err_code, fctx);
         let final_err = self.combine_error_codes(&err_after_payload, &valued_object.err_code, fctx);
-        let final_ok = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = icmp eq i64 {}, 0", final_ok, final_err));
-        let final_repr = self.select_value_repr(
-            &final_ok,
-            &object.value.ty,
-            &valued_object
-                .value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&object.value.ty)),
-            &object
-                .value
-                .repr
-                .clone()
-                .unwrap_or_else(|| default_value(&object.value.ty)),
-            fctx,
-        );
         Some(ValueWithErr {
-            value: Value {
-                ty: object.value.ty,
-                repr: Some(final_repr),
-            },
+            value: valued_object.value,
             err_code: final_err,
         })
     }
@@ -1872,14 +1807,16 @@ impl<'a> Generator<'a> {
             .into_iter()
             .enumerate()
             .map(|(index, value)| {
-                value.unwrap_or_else(|| Value {
+                let value = value.unwrap_or_else(|| Value {
                     ty: layout.fields[index].ty.clone(),
                     repr: Some(default_value(&layout.fields[index].ty)),
-                })
+                });
+                self.own_value(value, fctx)
             })
             .collect::<Vec<_>>();
+        let value = self.build_struct_value(layout, &values, span, fctx)?;
         Some(ValueWithErr {
-            value: self.build_struct_value(layout, &values, span, fctx)?,
+            value: self.temp_value(value, fctx),
             err_code,
         })
     }
@@ -2017,7 +1954,10 @@ impl<'a> Generator<'a> {
                 let (payload, err_code) = if let Some(payload_ty) = &variant.payload {
                     let decoded =
                         generator.json_decode_value(payload_ty, &payload_json.value, span, fctx)?;
-                    (Some(decoded.value), decoded.err_code)
+                    (
+                        Some(generator.own_value(decoded.value, fctx)),
+                        decoded.err_code,
+                    )
                 } else {
                     let kind = generator.json_kind_tag_i32(&payload_json.value, span, fctx)?;
                     let null_index = generator.json_kind_variant_index(

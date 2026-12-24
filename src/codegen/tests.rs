@@ -382,6 +382,33 @@ fn main() -> Int { measure(f"text {1}") }
 }
 
 #[test]
+fn json_values_leave_their_temporaries_without_a_share() {
+    let src = r#"
+import std.json;
+import std.string;
+
+enum Contact { Nobody, Mail(String) }
+struct Address { street: String, city: Option[String] }
+struct Person { name: String, home: Address, contact: Contact }
+
+fn to_json(person: Person) -> Result[JsonValue, JsonError] {
+    json.encode(person)
+}
+
+fn from_json(value: JsonValue) -> Result[Person, JsonError] {
+    let marker: Option[Person] = None();
+    json.decode_with(value, marker)
+}
+"#;
+    let llvm = llvm_of(src);
+    for name in ["@aic_to_json(", "@aic_from_json("] {
+        let block = find_define_block(&llvm, name);
+        assert!(block.contains("@aic_rt_json_"), "{name}:\n{block}");
+        assert!(!block.contains("retain"), "{name} shares:\n{block}");
+    }
+}
+
+#[test]
 fn a_for_loop_that_only_reads_does_not_count() {
     let src = r#"
 import std.string;

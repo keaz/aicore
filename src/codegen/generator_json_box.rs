@@ -89,7 +89,7 @@ impl<'a> Generator<'a> {
         Some(())
     }
 
-    /// The path when no condition holds.
+    /// The path when no condition holds. `body` makes a new value.
     pub(super) fn json_last_path(
         &mut self,
         paths: &JsonPaths,
@@ -98,9 +98,12 @@ impl<'a> Generator<'a> {
     ) -> Option<()> {
         self.open_region(fctx);
         let result = body(self, fctx);
-        let value = self.close_region(result.as_ref().map(|r| r.value.clone()), fctx);
-        let err_code = result?.err_code;
-        self.store_in_slot(&value?, &paths.value, fctx);
+        let (value, err_code) = match result {
+            Some(result) => (Some(self.temp_value(result.value, fctx)), result.err_code),
+            None => (None, String::new()),
+        };
+        let value = self.close_region(value, fctx)?;
+        self.store_in_slot(&value, &paths.value, fctx);
         fctx.lines.extend([
             format!("  store i64 {err_code}, i64* {}", paths.err_code),
             format!("  br label %{}", paths.cont_label),
