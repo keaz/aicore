@@ -692,27 +692,6 @@ pub fn resolve_with_package_context(
                     );
                 }
 
-                let mut type_bindings = BTreeMap::new();
-                if let Some(first_arg) = impl_def.trait_args.first() {
-                    type_bindings.insert(
-                        "Self".to_string(),
-                        type_repr_by_id
-                            .get(first_arg)
-                            .cloned()
-                            .unwrap_or_else(|| "<?>".to_string()),
-                    );
-                }
-                for (idx, generic_name) in trait_info.generics.iter().enumerate() {
-                    let Some(arg_id) = impl_def.trait_args.get(idx) else {
-                        continue;
-                    };
-                    let repr = type_repr_by_id
-                        .get(arg_id)
-                        .cloned()
-                        .unwrap_or_else(|| "<?>".to_string());
-                    type_bindings.insert(generic_name.clone(), repr);
-                }
-
                 let mut impl_methods = BTreeMap::new();
                 for method in &impl_def.methods {
                     let method_key = method_name_key(&method.name).to_string();
@@ -762,7 +741,7 @@ pub fn resolve_with_package_context(
                     if method.default_method == ir::DefaultMethod::Inherited {
                         continue;
                     }
-                    let Some(expected) = trait_info.methods.get(method_name) else {
+                    if !trait_info.methods.contains_key(method_name) {
                         diagnostics.push(
                             Diagnostic::error(
                                 "E1109",
@@ -774,28 +753,6 @@ pub fn resolve_with_package_context(
                                 method.span,
                             )
                             .with_help("remove this method or add it to the trait declaration"),
-                        );
-                        continue;
-                    };
-                    if let Some(reason) = trait_method_signature_mismatch(
-                        expected,
-                        method,
-                        &type_repr_by_id,
-                        &type_bindings,
-                    ) {
-                        diagnostics.push(
-                            Diagnostic::error(
-                                "E1108",
-                                format!(
-                                    "method '{}.{}' does not match trait signature: {}",
-                                    impl_def.trait_name, method_name, reason
-                                ),
-                                item_file,
-                                method.span,
-                            )
-                            .with_help(
-                                "match the trait method's parameters, return type, and modifiers",
-                            ),
                         );
                     }
                 }
@@ -908,178 +865,6 @@ fn alias_maps_for_imports(
     (import_aliases, ambiguous_import_aliases)
 }
 
-fn trait_method_signature_mismatch(
-    expected: &FunctionInfo,
-    found: &ir::Function,
-    type_repr_by_id: &BTreeMap<ir::TypeId, String>,
-    type_bindings: &BTreeMap<String, String>,
-) -> Option<String> {
-    if expected.is_async != found.is_async {
-        return Some("async modifier does not match".to_string());
-    }
-    if expected.is_unsafe != found.is_unsafe {
-        return Some("unsafe modifier does not match".to_string());
-    }
-    let found_mutable_receiver = found.params.first().is_some_and(|p| p.mutable_receiver);
-    if expected.mutable_receiver != found_mutable_receiver {
-        return Some(if expected.mutable_receiver {
-            "the trait declares a `&mut self` receiver".to_string()
-        } else {
-            "the trait does not declare a `&mut self` receiver".to_string()
-        });
-    }
-
-    if expected.generics.len() != found.generics.len() {
-        return Some(format!(
-            "expected {} generic parameter(s), found {}",
-            expected.generics.len(),
-            found.generics.len()
-        ));
-    }
-    for (idx, expected_generic) in expected.generics.iter().enumerate() {
-        let expected_bounds = expected
-            .generic_bounds
-            .get(expected_generic)
-            .cloned()
-            .unwrap_or_default();
-        let found_bounds = found
-            .generics
-            .get(idx)
-            .map(|g| g.bounds.clone())
-            .unwrap_or_default();
-        if expected_bounds != found_bounds {
-            return Some(format!(
-                "generic parameter {} bounds differ: expected '{}', found '{}'",
-                idx + 1,
-                expected_bounds.join(" + "),
-                found_bounds.join(" + ")
-            ));
-        }
-    }
-
-    let expected_params = expected
-        .param_types
-        .iter()
-        .map(|ty| {
-            let raw = type_repr_by_id
-                .get(ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            substitute_type_vars(&raw, type_bindings)
-        })
-        .collect::<Vec<_>>();
-    let found_params = found
-        .params
-        .iter()
-        .map(|param| {
-            type_repr_by_id
-                .get(&param.ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string())
-        })
-        .collect::<Vec<_>>();
-    if expected_params.len() != found_params.len() {
-        return Some(format!(
-            "expected {} parameter(s), found {}",
-            expected_params.len(),
-            found_params.len()
-        ));
-    }
-    for (idx, (expected_ty, found_ty)) in
-        expected_params.iter().zip(found_params.iter()).enumerate()
-    {
-        if expected_ty != found_ty {
-            return Some(format!(
-                "parameter {} type mismatch: expected '{}', found '{}'",
-                idx + 1,
-                expected_ty,
-                found_ty
-            ));
-        }
-    }
-
-    let expected_ret = type_repr_by_id
-        .get(&expected.ret_type)
-        .map(|raw| substitute_type_vars(raw, type_bindings))
-        .unwrap_or_else(|| "<?>".to_string());
-    let found_ret = type_repr_by_id
-        .get(&found.ret_type)
-        .cloned()
-        .unwrap_or_else(|| "<?>".to_string());
-    if expected_ret != found_ret {
-        return Some(format!(
-            "return type mismatch: expected '{}', found '{}'",
-            expected_ret, found_ret
-        ));
-    }
-
-    let found_effects = found.effects.iter().cloned().collect::<BTreeSet<_>>();
-    if expected.effects != found_effects {
-        return Some(format!(
-            "effects mismatch: expected '{{ {} }}', found '{{ {} }}'",
-            expected
-                .effects
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", "),
-            found_effects.into_iter().collect::<Vec<_>>().join(", ")
-        ));
-    }
-
-    None
-}
-
-fn substitute_type_vars(ty: &str, bindings: &BTreeMap<String, String>) -> String {
-    if let Some(bound) = bindings.get(ty) {
-        return bound.clone();
-    }
-
-    let Some(args) = extract_generic_args(ty) else {
-        return ty.to_string();
-    };
-
-    let substituted = args
-        .iter()
-        .map(|arg| substitute_type_vars(arg, bindings))
-        .collect::<Vec<_>>();
-    format!("{}[{}]", base_type_name(ty), substituted.join(", "))
-}
-
-fn extract_generic_args(ty: &str) -> Option<Vec<String>> {
-    let start = ty.find('[')?;
-    if !ty.ends_with(']') || start + 1 > ty.len() - 1 {
-        return None;
-    }
-    let inner = &ty[start + 1..ty.len() - 1];
-    if inner.is_empty() {
-        return Some(Vec::new());
-    }
-    Some(split_top_level(inner))
-}
-
-fn split_top_level(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (idx, ch) in input.char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                out.push(input[start..idx].trim().to_string());
-                start = idx + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    let tail = input[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail.to_string());
-    }
-    out
-}
-
 fn module_for_item(
     program: &ir::Program,
     item_modules: Option<&[Option<Vec<String>>]>,
@@ -1114,7 +899,7 @@ fn base_type_name(ty: &str) -> &str {
     ty.split('[').next().unwrap_or(ty)
 }
 
-fn method_name_key(name: &str) -> &str {
+pub(crate) fn method_name_key(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 

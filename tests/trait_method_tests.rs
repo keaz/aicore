@@ -217,3 +217,101 @@ fn main() -> Int { 0 }
         assert_errors(&source, &[expected]);
     }
 }
+
+#[test]
+fn the_types_of_a_signature_count_and_not_their_names() {
+    assert_lines(
+        r##"
+import std.io;
+
+type Num = Int;
+type Two[A] = (A, A);
+
+trait Show[T] {
+    fn show(self: T) -> Num;
+    fn times(self: T, by: Two[Num]) -> Two[T];
+}
+trait Pick[T] {
+    fn choose[U: Show + Mark](self: T, a: U, b: Two[U]) -> U;
+}
+trait Mark[T];
+
+impl Show[Int] {
+    fn show(self: Int) -> Int { self }
+    fn times(self: Num, by: (Int, Int)) -> (Int, Int) { (self * by.0, self * by.1) }
+}
+impl Show[Two[Num]] {
+    fn show(self: (Int, Int)) -> Num { self.0 + self.1 }
+    fn times(self: Two[Int], by: Two[Int]) -> Two[Two[Int]] { (self, by) }
+}
+impl Mark[Num];
+impl Pick[Bool] {
+    fn choose[W: Mark + Show](self: Bool, a: W, b: (W, W)) -> W { if self { a } else { b.1 } }
+}
+
+fn shown[T: Show](t: T) -> Int { t.show() + 1 }
+fn chosen[P: Pick](p: P) -> Int { p.choose(1, (2, 3)) + 10 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(shown(4));
+    println_int(4.times((2, 3)).1);
+    println_int(shown((5, 6)));
+    println_int(chosen(true));
+    println_int(chosen(false));
+    0
+}
+"##,
+        &["5", "12", "12", "11", "13"],
+    );
+}
+
+#[test]
+fn another_signature_than_that_of_the_trait_is_an_error() {
+    assert_errors(
+        r##"
+type Num = Int;
+type Two[A] = (A, A);
+struct Plain {}
+trait Show[T] { fn show(self: T) -> Num; }
+trait Mark[T];
+trait Pick[T] { fn choose[U: Show + Mark](self: T, a: U, b: Option[U]) -> Two[U]; }
+impl Show[Plain] { fn show(self: Plain) -> String { "" } }
+impl Show[Int] { fn show(self: Int, more: Int) -> Int { more } }
+impl Pick[Plain] { fn choose[W: Show](self: Plain, a: W, b: Option[W]) -> (W, W) { (a, a) } }
+impl Pick[Int] {
+    fn choose[W: Mark + Show](self: Int, a: W, b: Option[Plain]) -> Two[W] { (a, a) }
+}
+impl Pick[Bool] {
+    fn choose(self: Bool, a: Int, b: Option[Int]) -> Two[Int] { (a, a) }
+}
+fn main() -> Int { 0 }
+"##,
+        &[
+            (
+                "E1108",
+                "fn show(self: Plain)",
+                "expected 'Num', found 'String'",
+            ),
+            (
+                "E1108",
+                "fn show(self: Int, more",
+                "expected 1 parameter(s), found 2",
+            ),
+            (
+                "E1108",
+                "fn choose[W: Show]",
+                "expected 'Mark + Show', found 'Show'",
+            ),
+            (
+                "E1108",
+                "fn choose[W: Mark + Show]",
+                "expected 'Option[W]', found 'Option[Plain]'",
+            ),
+            (
+                "E1108",
+                "fn choose(self: Bool",
+                "expected 1 generic parameter(s), found 0",
+            ),
+        ],
+    );
+}

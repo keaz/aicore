@@ -1,0 +1,163 @@
+//! Whether the methods of an `impl` have the signatures that the trait declares.
+//!
+//! The types count, not their names: `Num` of `type Num = Int` is `Int`, and a type
+//! parameter of a method goes by its place in the list.
+
+use super::*;
+use crate::resolver::method_name_key;
+
+/// The words of the trait that mean something else in an `impl`, with that.
+struct InImpl {
+    names: BTreeSet<String>,
+    types: BTreeMap<String, String>,
+}
+
+impl InImpl {
+    fn read(&self, ty: &str) -> String {
+        substitute_type_vars(ty, &self.types, &self.names)
+    }
+}
+
+impl Checker<'_> {
+    /// Reports each written method of `def` with another signature than the trait
+    /// declares (`E1108`).
+    pub(super) fn check_impl_signatures(&mut self, def: &ir::ImplDef) {
+        let Some(info) = self.resolution.traits.get(&def.trait_name).cloned() else {
+            return;
+        };
+        let args: Vec<_> = def
+            .trait_args
+            .iter()
+            .map(|ty| self.type_text(*ty))
+            .collect();
+        // Another number of them is `E1104`.
+        if args.len() != info.generics.len().max(1) {
+            return;
+        }
+        let own = args.first().map(|ty| ("Self".to_string(), ty.clone()));
+        let of_trait = info.generics.iter().cloned().zip(args.iter().cloned());
+        let of_trait: BTreeMap<_, _> = own.into_iter().chain(of_trait).collect();
+        for method in &def.methods {
+            let name = method_name_key(&method.name);
+            let declared = (info.methods.get(name))
+                .filter(|_| method.default_method != ir::DefaultMethod::Inherited);
+            let Some(declared) = declared else {
+                continue;
+            };
+            let Some(reason) = self.signature_difference(declared, method, &of_trait) else {
+                continue;
+            };
+            let message = format!(
+                "method '{}.{name}' does not match trait signature: {reason}",
+                def.trait_name
+            );
+            let error = Diagnostic::error("E1108", message, self.file, method.span)
+                .with_help("match the trait method's parameters, return type, and modifiers");
+            self.diagnostics.push(error);
+        }
+    }
+
+    fn type_text(&self, ty: ir::TypeId) -> String {
+        let ty = self.types.get(&ty).cloned();
+        ty.unwrap_or_else(|| "<?>".to_string())
+    }
+
+    /// What is different in the method `found` of an `impl`. `of_trait` has the type
+    /// arguments that the `impl` gives the trait.
+    fn signature_difference(
+        &self,
+        declared: &FunctionInfo,
+        found: &ir::Function,
+        of_trait: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if declared.is_async != found.is_async {
+            return Some("async modifier does not match".to_string());
+        }
+        if declared.is_unsafe != found.is_unsafe {
+            return Some("unsafe modifier does not match".to_string());
+        }
+        let is_mutable = found.params.first().is_some_and(|it| it.mutable_receiver);
+        if declared.mutable_receiver != is_mutable {
+            let form = if is_mutable {
+                "does not declare"
+            } else {
+                "declares"
+            };
+            return Some(format!("the trait {form} a `&mut self` receiver"));
+        }
+        if declared.generics.len() != found.generics.len() {
+            return Some(format!(
+                "expected {} generic parameter(s), found {}",
+                declared.generics.len(),
+                found.generics.len()
+            ));
+        }
+        for (index, (name, generic)) in declared.generics.iter().zip(&found.generics).enumerate() {
+            let expected = declared.generic_bounds.get(name);
+            let expected: BTreeSet<_> = expected.into_iter().flatten().collect();
+            if expected != generic.bounds.iter().collect() {
+                let expected: Vec<_> = expected.into_iter().cloned().collect();
+                return Some(format!(
+                    "generic parameter {} bounds differ: expected '{}', found '{}'",
+                    index + 1,
+                    expected.join(" + "),
+                    generic.bounds.join(" + ")
+                ));
+            }
+        }
+        let own = declared.generics.iter().cloned();
+        let own = own.zip(found.generics.iter().map(|it| it.name.clone()));
+        let types: BTreeMap<_, _> = of_trait.clone().into_iter().chain(own).collect();
+        let names = types.keys().cloned().collect();
+        let in_impl = InImpl { names, types };
+        if declared.param_types.len() != found.params.len() {
+            return Some(format!(
+                "expected {} parameter(s), found {}",
+                declared.param_types.len(),
+                found.params.len()
+            ));
+        }
+        for (index, (expected, param)) in declared.param_types.iter().zip(&found.params).enumerate()
+        {
+            if let Some((expected, found)) = self.different_types(*expected, param.ty, &in_impl) {
+                return Some(format!(
+                    "parameter {} type mismatch: expected '{expected}', found '{found}'",
+                    index + 1
+                ));
+            }
+        }
+        if let Some((expected, found)) =
+            self.different_types(declared.ret_type, found.ret_type, &in_impl)
+        {
+            return Some(format!(
+                "return type mismatch: expected '{expected}', found '{found}'"
+            ));
+        }
+        let effects: BTreeSet<_> = found.effects.iter().cloned().collect();
+        if declared.effects != effects {
+            let list = |effects: &BTreeSet<String>| {
+                let effects: Vec<_> = effects.iter().cloned().collect();
+                effects.join(", ")
+            };
+            return Some(format!(
+                "effects mismatch: expected '{{ {} }}', found '{{ {} }}'",
+                list(&declared.effects),
+                list(&effects)
+            ));
+        }
+        None
+    }
+
+    /// The types as the code writes them, when `found` is another type than
+    /// `declared` in a trait.
+    fn different_types(
+        &self,
+        declared: ir::TypeId,
+        found: ir::TypeId,
+        in_impl: &InImpl,
+    ) -> Option<(String, String)> {
+        let (declared, found) = (self.type_text(declared), self.type_text(found));
+        let expected = self.normalize_type(&in_impl.read(&self.normalize_type(&declared)));
+        (expected != self.normalize_type(&found)).then(|| (in_impl.read(&declared), found))
+    }
+}

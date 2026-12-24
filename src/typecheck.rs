@@ -20,6 +20,7 @@ mod branch_types;
 mod core_traits;
 mod generic_parts;
 mod hidden_items;
+mod impl_signatures;
 mod map_elements;
 mod module_values;
 mod mutability;
@@ -1609,6 +1610,7 @@ impl<'a> Checker<'a> {
                             self.check_core_impl_target(impl_def);
                             self.check_impl_supertraits(impl_def);
                         }
+                        self.check_impl_signatures(impl_def);
                     }
                     for method in &impl_def.methods {
                         self.enter_type_params(&method.generics);
@@ -23300,7 +23302,8 @@ fn main() -> Int {
         let (program, d1) = parse(src, "test.aic");
         assert!(d1.is_empty(), "{d1:#?}");
         let ir = build(&program.expect("program"));
-        let (_, diagnostics) = resolve(&ir, "test.aic");
+        let (resolution, _) = resolve(&ir, "test.aic");
+        let diagnostics = check(&ir, &resolution, "test.aic").diagnostics;
         assert!(
             diagnostics.iter().any(|d| d.code == "E1108"
                 && d.message
