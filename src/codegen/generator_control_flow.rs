@@ -3971,15 +3971,12 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) {
         let (line, column) = self.span_line_col(span);
-        let mut call = format!(
+        let outer = self.note_place(span.start, fctx);
+        fctx.lines.push(format!(
             "  call void @aic_rt_panic(i8* {}, i64 {}, i64 {}, i64 {}, i64 {})",
             ptr, len, cap, line, column
-        );
-        if let (Some(scope), Some(debug)) = (fctx.debug_scope, self.debug.as_mut()) {
-            let location = debug.new_location(line, column, scope);
-            call.push_str(&format!(", !dbg !{location}"));
-        }
-        fctx.lines.push(call);
+        ));
+        fctx.set_place(outer);
     }
 
     pub(super) fn flush_deferred_fn_defs(&mut self) {

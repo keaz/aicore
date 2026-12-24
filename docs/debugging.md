@@ -61,6 +61,30 @@ Notes:
 - `frame select 1` typically moves from runtime shim into generated program frames.
 - `source list` uses DWARF locations emitted by `--debug-info`.
 
+Breakpoints also work with the lines of a source file. Give only the name of the
+file, or its path:
+
+```text
+(lldb) breakpoint set --file main.aic --line 12
+(lldb) run
+(lldb) next
+(lldb) step
+(lldb) finish
+```
+
+What the debug information contains:
+- Each function, method, closure and `async` function has the lines of the file it is
+  written in: a file of the program, of another package, or of `std`.
+- A frame of an `async` function is the function that continues it (`__aic_async_poll_<n>`).
+  Between it and the function that waits for it are frames of the runtime.
+- The code that releases the values of a block has the line of the `}` of the block, so
+  the caller of a `drop` method is there. After a panic it is the end of the function.
+- The names and values of local variables and the types of `.aic` code are not in it:
+  `frame variable` finds no variables in a frame of a `.aic` function. Print the value
+  in the program instead.
+- With `--release` or `-O1` to `-O3`, LLVM can join or remove lines, and calls in tail
+  position have no frame.
+
 ## 3. GDB workflow
 
 ```bash
@@ -80,10 +104,13 @@ Inside GDB:
 Notes:
 - `bt` shows mixed runtime and generated frames.
 - `list` should resolve to `.aic` source locations when debug info is present.
+- `break main.aic:12` stops at a line of a source file.
 
 ## 4. Fast sanity checks
 
-- Confirm build used `--debug-info` (without it, symbol/line mapping is reduced).
+- Confirm build used `--debug-info` (without it, the program has no lines of `.aic` files).
+- On macOS, `dwarfdump --uuid <program> <program>.dSYM` shows the same UUID twice. A
+  debugger ignores a `.dSYM` with another UUID.
 - Keep the source tree at the same paths used during build so debugger source lookup works.
 - Use a deterministic output path (`-o target/debug/<name>`) so repeated sessions reuse symbols.
 

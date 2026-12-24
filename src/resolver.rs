@@ -36,6 +36,9 @@ pub struct Resolution {
     /// only to modules of the same package. Empty when the program was not
     /// loaded as a package (a single parsed program is one package).
     pub module_packages: BTreeMap<String, String>,
+    /// The file of each module, for debug information. The spans of a function
+    /// are offsets in the file of its module.
+    pub module_files: BTreeMap<String, String>,
 }
 
 impl Resolution {
@@ -838,6 +841,7 @@ pub fn resolve_with_package_context(
             module_import_aliases,
             module_ambiguous_import_aliases,
             module_packages: module_packages.cloned().unwrap_or_default(),
+            module_files: module_files.cloned().unwrap_or_default(),
         },
         diagnostics,
     )

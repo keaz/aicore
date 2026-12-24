@@ -1,3 +1,4 @@
+use super::debug_info::{attachment, DebugInfo};
 use super::generator_memory::GlueKind;
 use super::generator_place::Receiver;
 use super::*;
@@ -46,14 +47,19 @@ impl<'a> Generator<'a> {
                     .collect::<BTreeMap<_, _>>()
             })
             .unwrap_or_default();
-        let source_map = fs::read_to_string(file)
+        // `file` can be the folder of a package.
+        let entry_file = resolution.and_then(|resolution| {
+            let module = resolution.entry_module.as_deref().unwrap_or("<root>");
+            resolution.module_files.get(module).map(String::as_str)
+        });
+        let entry_file = entry_file.unwrap_or(file);
+        let source_map = fs::read_to_string(entry_file)
             .ok()
             .map(|source| SourceMap::from_source(&source));
-        let debug = if options.debug_info {
-            Some(DebugState::new(file))
-        } else {
-            None
-        };
+        let debug = options.debug_info.then(|| {
+            let files = resolution.map(|resolution| resolution.module_files.clone());
+            DebugInfo::new(entry_file, files.unwrap_or_default())
+        });
         Self {
             program,
             resolution,
@@ -121,6 +127,9 @@ impl<'a> Generator<'a> {
 
     pub(super) fn finish(mut self) -> String {
         super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
+        if let Some(debug) = &mut self.debug {
+            debug.attach(&mut self.out);
+        }
         let mut text = String::new();
         text.push_str("; AICore LLVM IR (deterministic)\n");
         if self.debug.is_some() {
@@ -692,10 +701,7 @@ impl<'a> Generator<'a> {
             if !self.out.is_empty() || !self.globals.is_empty() {
                 text.push('\n');
             }
-            for line in &debug.metadata {
-                text.push_str(line);
-                text.push('\n');
-            }
+            debug.push_metadata(&mut text);
         }
         text
     }
@@ -1295,13 +1301,8 @@ impl<'a> Generator<'a> {
         let _module_guard = self.type_module_guard_for_symbol(func.symbol);
         let previous_bindings = self.active_type_bindings.clone();
         self.active_type_bindings = bindings;
-        let (line, _) = self.span_line_col(func.span);
-        let debug_scope = self
-            .debug
-            .as_mut()
-            .map(|debug| debug.new_subprogram(&func.name, llvm_name, line));
         if func.is_async {
-            self.gen_async_function_with_signature(func, sig, llvm_name, debug_scope);
+            self.gen_async_function_with_signature(func, sig, llvm_name);
             self.active_type_bindings = previous_bindings;
             return;
         }
@@ -1330,22 +1331,12 @@ impl<'a> Generator<'a> {
             }
         }
 
-        if let Some(scope) = debug_scope {
-            self.out.push(format!(
-                "define {} @{}({}) !dbg !{} {{",
-                llvm_ret,
-                llvm_name,
-                param_defs.join(", "),
-                scope
-            ));
-        } else {
-            self.out.push(format!(
-                "define {} @{}({}) {{",
-                llvm_ret,
-                llvm_name,
-                param_defs.join(", ")
-            ));
-        }
+        let debug_scope = self.debug_scope(&func.name, llvm_name, func.span);
+        self.out.push(format!(
+            "define {llvm_ret} @{llvm_name}({}){} {{",
+            param_defs.join(", "),
+            attachment(debug_scope)
+        ));
 
         let mut fctx = FnCtx {
             lines: Vec::new(),
@@ -1356,6 +1347,7 @@ impl<'a> Generator<'a> {
             ret_ty: async_inner_ret.clone().unwrap_or_else(|| sig.ret.clone()),
             async_inner_ret: async_inner_ret.clone(),
             debug_scope,
+            debug_place: None,
             loop_stack: Vec::new(),
             current_fn_llvm_name: llvm_name.to_string(),
             current_fn_sig: sig.clone(),
@@ -1510,7 +1502,6 @@ impl<'a> Generator<'a> {
         func: &ir::Function,
         sig: &FnSig,
         llvm_name: &str,
-        debug_scope: Option<usize>,
     ) {
         let LType::Async(_) = &sig.ret else {
             self.diagnostics.push(Diagnostic::error(
@@ -1538,7 +1529,6 @@ impl<'a> Generator<'a> {
         self.emit_async_constructor_wrapper(
             sig,
             llvm_name,
-            debug_scope,
             &frame_plan,
             &poll_name,
             &drop_name,
@@ -1552,7 +1542,6 @@ impl<'a> Generator<'a> {
         &mut self,
         sig: &FnSig,
         llvm_name: &str,
-        debug_scope: Option<usize>,
         frame_plan: &AsyncFramePlan,
         poll_name: &str,
         drop_name: &str,
@@ -1566,22 +1555,10 @@ impl<'a> Generator<'a> {
         for (idx, ty) in sig.params.iter().enumerate() {
             param_defs.push(format!("{} %arg{}", llvm_slot_type(ty), idx));
         }
-        if let Some(scope) = debug_scope {
-            self.out.push(format!(
-                "define {} @{}({}) !dbg !{} {{",
-                llvm_ret,
-                llvm_name,
-                param_defs.join(", "),
-                scope
-            ));
-        } else {
-            self.out.push(format!(
-                "define {} @{}({}) {{",
-                llvm_ret,
-                llvm_name,
-                param_defs.join(", ")
-            ));
-        }
+        self.out.push(format!(
+            "define {llvm_ret} @{llvm_name}({}) {{",
+            param_defs.join(", ")
+        ));
         self.out.push("entry:".to_string());
         let frame_size_ptr = self.new_temp();
         self.out.push(format!(
@@ -1660,6 +1637,7 @@ impl<'a> Generator<'a> {
         let completed_label = self.new_label("async_completed");
         let invalid_label = self.new_label("async_invalid");
         let dispatch_placeholder = format!("  ; __aic_async_dispatch_{poll_name}");
+        let debug_scope = self.debug_scope(&func.name, poll_name, func.span);
         let mut fctx = FnCtx {
             lines: vec![entry_label.clone() + ":"],
             vars: vec![BTreeMap::new()],
@@ -1668,7 +1646,8 @@ impl<'a> Generator<'a> {
             current_label: start_label.clone(),
             ret_ty: (**inner_ret).clone(),
             async_inner_ret: None,
-            debug_scope: None,
+            debug_scope,
+            debug_place: None,
             loop_stack: Vec::new(),
             current_fn_llvm_name: poll_name.to_string(),
             current_fn_sig: FnSig {
@@ -1851,8 +1830,8 @@ impl<'a> Generator<'a> {
 
         let mut lines = Vec::new();
         lines.push(format!(
-            "define i64 @{}(i8* %frame_raw, i8* %out_raw) {{",
-            poll_name
+            "define i64 @{poll_name}(i8* %frame_raw, i8* %out_raw){} {{",
+            attachment(debug_scope)
         ));
         lines.extend(fctx.lines);
         lines.push("}".to_string());
@@ -1909,6 +1888,7 @@ impl<'a> Generator<'a> {
             ret_ty: LType::Unit,
             async_inner_ret: None,
             debug_scope: None,
+            debug_place: None,
             loop_stack: Vec::new(),
             current_fn_llvm_name: drop_name.to_string(),
             current_fn_sig: FnSig {
@@ -1997,6 +1977,7 @@ impl<'a> Generator<'a> {
             ret_ty: LType::Unit,
             async_inner_ret: None,
             debug_scope: None,
+            debug_place: None,
             loop_stack: Vec::new(),
             current_fn_llvm_name: drop_name.to_string(),
             current_fn_sig: FnSig {
@@ -2619,6 +2600,23 @@ impl<'a> Generator<'a> {
         );
     }
 
+    /// The entry of a function in the debug information.
+    fn debug_scope(&mut self, name: &str, symbol: &str, span: crate::span::Span) -> Option<usize> {
+        let module = self.current_type_module().map(str::to_string);
+        let debug = self.debug.as_mut()?;
+        debug.scope(module.as_deref(), name, symbol, span.start)
+    }
+
+    /// The code from here on is for the byte `offset` of the file. Returns the
+    /// place before, for `FnCtx::set_place` when this code ends.
+    pub(super) fn note_place(&self, offset: usize, fctx: &mut FnCtx) -> Option<debug_info::Place> {
+        let outer = fctx.debug_place;
+        if let (Some(scope), Some(debug)) = (fctx.debug_scope, &self.debug) {
+            fctx.set_place(debug.place(scope, offset));
+        }
+        outer
+    }
+
     pub(super) fn gen_block(&mut self, block: &ir::Block, fctx: &mut FnCtx) -> Option<Value> {
         self.gen_block_with_expected_tail(block, None, fctx)
     }
@@ -2644,6 +2642,7 @@ impl<'a> Generator<'a> {
             }
             // Temporaries of the statement live until its end.
             self.open_statement(fctx);
+            self.note_place(stmt.span().start, fctx);
             let binding = self.gen_stmt(stmt, fctx);
             if let Some(slot) = binding.as_ref().and_then(|binding| binding.slot.as_ref()) {
                 self.note_owned_binding(&slot.ty, &slot.ptr, fctx);
@@ -2686,6 +2685,8 @@ impl<'a> Generator<'a> {
             None
         };
 
+        // A debugger shows the end of the block for what it releases.
+        self.note_place(block.span.end.saturating_sub(1), fctx);
         // The block's result outlives its temporaries and locals. A value with
         // an owner outside of the block stays there.
         let mut is_owned = false;
@@ -3078,6 +3079,7 @@ impl<'a> Generator<'a> {
                 ret_ty: LType::Unit,
                 async_inner_ret: None,
                 debug_scope: None,
+                debug_place: None,
                 loop_stack: Vec::new(),
                 current_fn_llvm_name: drop_name.clone(),
                 current_fn_sig: FnSig {
@@ -4607,6 +4609,11 @@ impl<'a> Generator<'a> {
                 | ir::ExprKind::Block { .. }
                 | ir::ExprKind::UnsafeBlock { .. }
         );
+        let outer = match expr.span.start < expr.span.end {
+            true => self.note_place(expr.span.start, fctx),
+            // An expression that the compiler added.
+            false => fctx.debug_place,
+        };
         let is_call = matches!(expr.kind, ir::ExprKind::Call { .. });
         if is_call {
             let type_args = self.type_args_of_call(expr.node);
@@ -4616,6 +4623,7 @@ impl<'a> Generator<'a> {
         if is_call {
             self.call_type_args.pop();
         }
+        fctx.set_place(outer);
         fctx.tail_return_mode = is_tail;
         fctx.mem.operand_hazard = inherited_hazard;
         // An expression that leaves has no value, so nothing around it goes on.
@@ -8762,6 +8770,7 @@ impl<'a> Generator<'a> {
         );
 
         let mut fctx = FnCtx::of_helper(closure_name, param_tys.to_vec(), ret_ty.clone());
+        fctx.debug_scope = self.debug_scope("closure", closure_name, body.span);
 
         if captures.is_empty() {
             fctx.lines
@@ -8871,10 +8880,10 @@ impl<'a> Generator<'a> {
 
         let mut lines = Vec::new();
         lines.push(format!(
-            "define {} @{}({}) {{",
+            "define {} @{closure_name}({}){} {{",
             llvm_type(ret_ty),
-            closure_name,
-            param_defs.join(", ")
+            param_defs.join(", "),
+            attachment(fctx.debug_scope)
         ));
         generator_memory::hoist_allocas(&mut fctx.lines);
         lines.extend(fctx.lines);

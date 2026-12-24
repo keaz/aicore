@@ -297,7 +297,8 @@ Runtime panic output includes location when available, for example:
 - `AICore panic at 4:11: <message>`
 
 The location is a line and column of the entry file, so it is only passed for
-panics inside functions of the entry file. A panic inside a function of another
+panics inside functions of the entry file. For a package that is named by its
+folder, that is the file of `main` in `aic.toml`. A panic inside a function of another
 module (std, or another file of the package) passes `0, 0` and prints
 `AICore panic: <message>`; `std.testing` assertions report this way.
 
@@ -313,9 +314,14 @@ cargo run --quiet --bin aic -- build examples/e5/panic_line_map.aic --debug-info
 
 When enabled, emitted IR includes:
 
-- `!DICompileUnit`
-- `!DISubprogram`
-- `!DILocation` on panic callsites
+- `!DICompileUnit` for the program
+- `!DIFile` for each source file with code in the program, also those of `std`
+- `!DISubprogram` for each function, method, closure and `async` function. The one of
+  an `async` function belongs to its poll function.
+- `!DILocation` on each instruction of these functions
+
+Functions that the compiler writes itself (releases, copies, thunks) have no
+`!DISubprogram`. There is no information about local variables and types.
 
 Default (without `--debug-info`) remains unchanged and omits debug metadata.
 

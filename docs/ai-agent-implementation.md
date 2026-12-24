@@ -156,7 +156,12 @@ In `src/codegen/`:
 - string runtime intrinsics surface deterministic panic payloads for invalid input/alloc/overflow:
   - `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`
   - valid empty-string results are preserved and are no longer used as failure sentinels
-- `aic build --debug-info` emits debug metadata and source-mapped panic locations
+- `aic build --debug-info` emits debug metadata and source-mapped panic locations (`src/codegen/debug_info.rs`)
+  - The generator writes comment lines with places (`Generator::note_place`, `FnCtx::set_place`): for each expression, statement and end of a block. `DebugInfo::attach` runs in `finish()`, removes them, and puts `!dbg` on each instruction. New code that pushes instructions to `fctx.lines` needs nothing for it.
+  - LLVM drops the debug information of the whole module, with only a warning that `aic build` does not show, when a call in a function with a `!DISubprogram` has no `!dbg`. A pass that adds calls after `finish()` has to give them one, as `unwind::push_cleanup` does.
+  - The file of a function comes from `Resolution::module_files`. The spans of a function are offsets in the file of its module.
+  - On macOS the build gives the program a UUID of its content after the link. `set_uuid_of_debug_symbols` writes the same one into the `.dSYM`.
+  - Tests: `tests/debug_info_tests.rs` reads the line table of a finished program.
 - `aic build --opt-level <LEVEL>` accepts `0..3` (`O0..O3`)
 - `aic build --release` defaults optimization to `O2` unless overridden with `--opt-level`/`-O`
 - Wave 5C net endpoint/port ABI guarantee:

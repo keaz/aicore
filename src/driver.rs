@@ -259,6 +259,7 @@ fn run_frontend_passes(path: &Path, options: FrontendOptions) -> anyhow::Result<
                 module_import_aliases: Default::default(),
                 module_ambiguous_import_aliases: Default::default(),
                 module_packages: Default::default(),
+                module_files: Default::default(),
             },
             typecheck: TypecheckOutput::default(),
             diagnostics,

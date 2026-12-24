@@ -26,6 +26,7 @@ pub(crate) mod overflow_facts;
 use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod async_keep;
+mod debug_info;
 mod generator_arith;
 mod generator_borrow;
 mod generator_box;
@@ -2255,99 +2256,6 @@ impl SourceMap {
     }
 }
 
-#[derive(Debug, Clone)]
-struct DebugState {
-    metadata: Vec<String>,
-    file_id: usize,
-    compile_unit_id: usize,
-    subroutine_type_id: usize,
-    next_id: usize,
-}
-
-impl DebugState {
-    fn new(file: &str) -> Self {
-        let path = Path::new(file);
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(file);
-        let directory = path
-            .parent()
-            .and_then(|dir| dir.to_str())
-            .filter(|dir| !dir.is_empty())
-            .unwrap_or(".");
-
-        let file_name = escape_llvm_string(file_name);
-        let directory = escape_llvm_string(directory);
-
-        let compile_unit_id = 0usize;
-        let file_id = 1usize;
-        let empty_type_list_id = 2usize;
-        let dwarf_flag_id = 3usize;
-        let debug_version_flag_id = 4usize;
-        let ident_id = 5usize;
-        let subroutine_type_id = 6usize;
-
-        let metadata = vec![
-            format!("!llvm.dbg.cu = !{{!{compile_unit_id}}}"),
-            format!("!llvm.module.flags = !{{!{dwarf_flag_id}, !{debug_version_flag_id}}}"),
-            format!("!llvm.ident = !{{!{ident_id}}}"),
-            format!(
-                "!{compile_unit_id} = distinct !DICompileUnit(language: DW_LANG_C, file: !{file_id}, producer: \"aicore\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)"
-            ),
-            format!("!{file_id} = !DIFile(filename: \"{file_name}\", directory: \"{directory}\")"),
-            format!("!{empty_type_list_id} = !{{}}"),
-            format!("!{dwarf_flag_id} = !{{i32 2, !\"Dwarf Version\", i32 5}}"),
-            format!("!{debug_version_flag_id} = !{{i32 2, !\"Debug Info Version\", i32 3}}"),
-            format!("!{ident_id} = !{{!\"aicore\"}}"),
-            format!("!{subroutine_type_id} = !DISubroutineType(types: !{empty_type_list_id})"),
-        ];
-
-        Self {
-            metadata,
-            file_id,
-            compile_unit_id,
-            subroutine_type_id,
-            next_id: 7,
-        }
-    }
-
-    fn next_metadata_id(&mut self) -> usize {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
-    fn push_node(&mut self, node_text: String) -> usize {
-        let id = self.next_metadata_id();
-        self.metadata.push(format!("!{id} = {node_text}"));
-        id
-    }
-
-    fn new_subprogram(&mut self, source_name: &str, linkage_name: &str, line: u64) -> usize {
-        let line = line.max(1);
-        let source_name = escape_llvm_string(&crate::type_names::written(source_name));
-        let linkage_name = escape_llvm_string(linkage_name);
-        self.push_node(format!(
-            "distinct !DISubprogram(name: \"{source_name}\", linkageName: \"{linkage_name}\", scope: !{}, file: !{}, line: {}, type: !{}, scopeLine: {}, spFlags: DISPFlagDefinition, unit: !{})",
-            self.file_id,
-            self.file_id,
-            line,
-            self.subroutine_type_id,
-            line,
-            self.compile_unit_id
-        ))
-    }
-
-    fn new_location(&mut self, line: u64, column: u64, scope: usize) -> usize {
-        let line = line.max(1);
-        let column = column.max(1);
-        self.push_node(format!(
-            "!DILocation(line: {line}, column: {column}, scope: !{scope})"
-        ))
-    }
-}
-
 pub struct CodegenOutput {
     pub llvm_ir: String,
 }
@@ -3758,20 +3666,43 @@ fn target_is_windows(target_triple: Option<&str>) -> bool {
 
 fn normalize_macos_uuid_and_codesign(path: &Path) -> anyhow::Result<()> {
     remove_macos_signature(path)?;
-    normalize_macos_uuid(path)?;
+    let uuid = normalize_macos_uuid(path)?;
+    set_uuid_of_debug_symbols(path, uuid)?;
     codesign_macos_binary(path)?;
     Ok(())
 }
 
-fn normalize_macos_uuid(path: &Path) -> anyhow::Result<()> {
+const MACOS_UUID_BYTES: usize = 16;
+
+/// Debuggers only use a `.dSYM` with the UUID of the program next to it.
+fn set_uuid_of_debug_symbols(program: &Path, uuid: [u8; MACOS_UUID_BYTES]) -> anyhow::Result<()> {
+    let Some(name) = program.file_name() else {
+        return Ok(());
+    };
+    let mut folder = name.to_os_string();
+    folder.push(".dSYM");
+    let symbols = program
+        .with_file_name(folder)
+        .join("Contents/Resources/DWARF")
+        .join(name);
+    if !symbols.is_file() {
+        return Ok(());
+    }
+    let (mut bytes, uuid_range) = read_macos_uuid(&symbols)?;
+    bytes[uuid_range].copy_from_slice(&uuid);
+    fs::write(&symbols, bytes)
+        .with_context(|| format!("failed to write debug symbols {}", symbols.display()))
+}
+
+/// The bytes of a Mach-O file, and the range of its UUID in them.
+fn read_macos_uuid(path: &Path) -> anyhow::Result<(Vec<u8>, std::ops::Range<usize>)> {
     const LC_UUID: u32 = 0x1b;
     const MH_MAGIC_64: u32 = 0xfeed_facf;
     const MACH_HEADER_64_SIZE: usize = 32;
     const NCMDS_OFFSET: usize = 16;
     const LOAD_COMMAND_SIZE: usize = 8;
-    const UUID_BYTES: usize = 16;
 
-    let mut bytes = fs::read(path)
+    let bytes = fs::read(path)
         .with_context(|| format!("failed to read macOS artifact {}", path.display()))?;
     if bytes.len() < MACH_HEADER_64_SIZE {
         anyhow::bail!(
@@ -3821,14 +3752,14 @@ fn normalize_macos_uuid(path: &Path) -> anyhow::Result<()> {
         }
 
         if cmd == LC_UUID {
-            if cmdsize < LOAD_COMMAND_SIZE + UUID_BYTES {
+            if cmdsize < LOAD_COMMAND_SIZE + MACOS_UUID_BYTES {
                 anyhow::bail!(
                     "LC_UUID command is truncated at offset {command_offset} in {}",
                     path.display()
                 );
             }
             let uuid_start = command_offset + LOAD_COMMAND_SIZE;
-            let uuid_end = uuid_start + UUID_BYTES;
+            let uuid_end = uuid_start + MACOS_UUID_BYTES;
             uuid_range = Some(uuid_start..uuid_end);
             break;
         }
@@ -3840,12 +3771,17 @@ fn normalize_macos_uuid(path: &Path) -> anyhow::Result<()> {
         "missing LC_UUID load command in macOS artifact {}",
         path.display()
     ))?;
+    Ok((bytes, uuid_range))
+}
 
+/// Gives a program a UUID that only depends on its content, and returns it.
+fn normalize_macos_uuid(path: &Path) -> anyhow::Result<[u8; MACOS_UUID_BYTES]> {
+    let (mut bytes, uuid_range) = read_macos_uuid(path)?;
     let mut normalized = bytes.clone();
     normalized[uuid_range.clone()].fill(0);
     let digest = Sha256::digest(&normalized);
-    let mut deterministic_uuid = [0u8; UUID_BYTES];
-    deterministic_uuid.copy_from_slice(&digest[..UUID_BYTES]);
+    let mut deterministic_uuid = [0u8; MACOS_UUID_BYTES];
+    deterministic_uuid.copy_from_slice(&digest[..MACOS_UUID_BYTES]);
     deterministic_uuid[6] = (deterministic_uuid[6] & 0x0f) | 0x40;
     deterministic_uuid[8] = (deterministic_uuid[8] & 0x3f) | 0x80;
     bytes[uuid_range].copy_from_slice(&deterministic_uuid);
@@ -3855,7 +3791,7 @@ fn normalize_macos_uuid(path: &Path) -> anyhow::Result<()> {
             path.display()
         )
     })?;
-    Ok(())
+    Ok(deterministic_uuid)
 }
 
 fn remove_macos_signature(path: &Path) -> anyhow::Result<()> {
@@ -4281,7 +4217,7 @@ struct Generator<'a> {
     resolution: Option<&'a crate::resolver::Resolution>,
     file: &'a str,
     source_map: Option<SourceMap>,
-    debug: Option<DebugState>,
+    debug: Option<debug_info::DebugInfo>,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,
     globals: Vec<String>,
@@ -4387,7 +4323,10 @@ struct FnCtx {
     current_label: String,
     ret_ty: LType,
     async_inner_ret: Option<LType>,
+    /// The function in the debug information, and the place in its file that the
+    /// code is for.
     debug_scope: Option<usize>,
+    debug_place: Option<debug_info::Place>,
     loop_stack: Vec<LoopFrame>,
     current_fn_llvm_name: String,
     current_fn_sig: FnSig,
@@ -4404,6 +4343,14 @@ struct FnCtx {
 }
 
 impl FnCtx {
+    /// The code from here on is for this place in the file.
+    fn set_place(&mut self, place: Option<debug_info::Place>) {
+        if let Some(place) = place.filter(|place| self.debug_place != Some(*place)) {
+            self.debug_place = Some(place);
+            self.lines.push(debug_info::DebugInfo::mark(place));
+        }
+    }
+
     /// The context of a function that the compiler writes itself, before its
     /// first line of code.
     fn of_helper(name: &str, params: Vec<LType>, ret: LType) -> Self {
@@ -4416,6 +4363,7 @@ impl FnCtx {
             ret_ty: ret.clone(),
             async_inner_ret: None,
             debug_scope: None,
+            debug_place: None,
             loop_stack: Vec::new(),
             current_fn_llvm_name: name.to_string(),
             current_fn_sig: FnSig {

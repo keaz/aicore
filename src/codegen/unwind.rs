@@ -695,14 +695,25 @@ fn with_cleanup<'l>(lines: &[&'l str], unwinding: &Unwinding<'l>) -> Option<Vec<
         1 + usize::from(has_label),
         "  %unwind.panic = alloca { i8*, i32 }".to_string(),
     );
-    push_cleanup(&lists, &pads, &mut out);
+    // The end of the function, in a build with debug information. Its calls need
+    // a place there, see `debug_info`.
+    let place = out.iter().rev().find_map(|line| {
+        let (_, place) = line.split_once(", !dbg !")?;
+        Some(format!(", !dbg !{place}"))
+    });
+    push_cleanup(&lists, &pads, &place.unwrap_or_default(), &mut out);
     out.push("}".to_string());
     Some(out)
 }
 
 /// The landing pads for the lists `pads`, and the blocks that release each
-/// place in them.
-fn push_cleanup(lists: &OwnedLists<'_>, pads: &BTreeSet<Owned>, out: &mut Vec<String>) {
+/// place in them. `debug` follows each call.
+fn push_cleanup(
+    lists: &OwnedLists<'_>,
+    pads: &BTreeSet<Owned>,
+    debug: &str,
+    out: &mut Vec<String>,
+) {
     let mut nodes = BTreeSet::new();
     for &pad in pads {
         out.extend([
@@ -731,9 +742,11 @@ fn push_cleanup(lists: &OwnedLists<'_>, pads: &BTreeSet<Owned>, out: &mut Vec<St
         if is_slot {
             let ty = operands;
             out.push(format!("  %unwind.held{node} = load {ty}, {ty}* {place}"));
-            out.push(format!("  call void @{release}({ty} %unwind.held{node})"));
+            out.push(format!(
+                "  call void @{release}({ty} %unwind.held{node}){debug}"
+            ));
         } else {
-            out.push(format!("  call void @{release}({operands})"));
+            out.push(format!("  call void @{release}({operands}){debug}"));
         }
         out.push(format!("  br label %unwind.release{parent}"));
     }
@@ -839,11 +852,11 @@ unwind.pad2:
   store { i8*, i32 } %unwind.value2, { i8*, i32 }* %unwind.panic
   br label %unwind.release2
 unwind.release1:
-  call void @free(i8* %a)
+  call void @free(i8* %a), !dbg !7
   br label %unwind.release0
 unwind.release2:
   %unwind.held2 = load { i8*, i64 }, { i8*, i64 }* %slot
-  call void @end({ i8*, i64 } %unwind.held2)
+  call void @end({ i8*, i64 } %unwind.held2), !dbg !7
   br label %unwind.release1
 unwind.release0:
   %unwind.rest = load { i8*, i32 }, { i8*, i32 }* %unwind.panic
