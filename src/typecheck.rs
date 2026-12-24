@@ -6255,7 +6255,7 @@ impl<'a> Checker<'a> {
         let expected_norm = self.normalize_type(expected_ty);
         if !contains_unresolved_type(&local_ty)
             || contains_unresolved_type(&expected_norm)
-            || contains_symbolic_generic_type(&expected_norm)
+            || self.contains_type_variable(&expected_norm)
             || !self.types_compatible(&expected_norm, &local_ty)
         {
             return None;
@@ -9023,7 +9023,7 @@ impl<'a> Checker<'a> {
                                 let expected_norm = self.normalize_type(expected);
                                 if contains_unresolved_type(&local_ty)
                                     && !contains_unresolved_type(&expected_norm)
-                                    && !contains_symbolic_generic_type(&expected_norm)
+                                    && !self.contains_type_variable(&expected_norm)
                                     && self.types_compatible(&expected_norm, &local_ty)
                                 {
                                     let refined =
@@ -9834,7 +9834,7 @@ impl<'a> Checker<'a> {
                         .enumerate()
                     {
                         if contains_unresolved_type(expected_param)
-                            || contains_symbolic_generic_type(expected_param)
+                            || self.contains_type_variable(expected_param)
                         {
                             continue;
                         }
@@ -9853,7 +9853,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if !contains_unresolved_type(expected_ret)
-                        && !contains_symbolic_generic_type(expected_ret)
+                        && !self.contains_type_variable(expected_ret)
                         && !self.types_compatible(expected_ret, &declared_ret)
                     {
                         self.diagnostics.push(Diagnostic::error(
@@ -15990,15 +15990,28 @@ impl<'a> Checker<'a> {
     /// A type with no holes whose type variables, if any, are generic
     /// parameters of the function being checked (fixed inside its body).
     fn is_fixed_type(&self, ty: &str) -> bool {
-        fn symbolic_names_fixed(ty: &str, fixed: &BTreeSet<String>) -> bool {
-            if is_symbolic_generic_name(ty) {
-                return fixed.contains(ty);
-            }
-            extract_generic_args(ty)
-                .map(|args| args.iter().all(|arg| symbolic_names_fixed(arg, fixed)))
-                .unwrap_or(true)
+        let is_fixed = |name: &str| self.current_function_generics.contains(name);
+        !contains_unresolved_type(ty) && self.type_variables(ty).into_iter().all(|v| is_fixed(&v))
+    }
+
+    /// The names in `ty` that stand for a type. A struct can have a short name
+    /// in capitals as well (`P`, `URL`), so a name that a declaration has is one
+    /// only where the function being checked has a parameter of that name.
+    fn type_variables(&self, ty: &str) -> Vec<String> {
+        if is_symbolic_generic_name(ty) {
+            let is_declared =
+                self.resolution.structs.contains_key(ty) || self.resolution.enums.contains_key(ty);
+            let is_variable = self.current_function_generics.contains(ty) || !is_declared;
+            return Vec::from_iter(is_variable.then(|| ty.to_string()));
         }
-        !contains_unresolved_type(ty) && symbolic_names_fixed(ty, &self.current_function_generics)
+        let args = extract_generic_args(ty).unwrap_or_default();
+        args.iter()
+            .flat_map(|arg| self.type_variables(arg))
+            .collect()
+    }
+
+    fn contains_type_variable(&self, ty: &str) -> bool {
+        !self.type_variables(ty).is_empty()
     }
 
     fn is_placeholder(&self, callee: Option<ir::SymbolId>, param: &str) -> bool {
@@ -16686,7 +16699,7 @@ impl<'a> Checker<'a> {
         let Some(bound_ty) = generic_bindings.get(generic_name) else {
             return;
         };
-        if contains_unresolved_type(bound_ty) || contains_symbolic_generic_type(bound_ty) {
+        if contains_unresolved_type(bound_ty) || self.contains_type_variable(bound_ty) {
             return;
         }
         if sig
@@ -16738,7 +16751,7 @@ impl<'a> Checker<'a> {
         visiting: &mut BTreeSet<String>,
     ) -> Option<String> {
         let normalized = self.normalize_type(ty);
-        if contains_unresolved_type(&normalized) || contains_symbolic_generic_type(&normalized) {
+        if contains_unresolved_type(&normalized) || self.contains_type_variable(&normalized) {
             return None;
         }
 
@@ -17777,15 +17790,6 @@ fn is_symbolic_generic_name(ty: &str) -> bool {
         return false;
     }
     ty.chars().all(|ch| ch.is_ascii_uppercase())
-}
-
-fn contains_symbolic_generic_type(ty: &str) -> bool {
-    if is_symbolic_generic_name(ty) {
-        return true;
-    }
-    extract_generic_args(ty)
-        .map(|args| args.iter().any(|arg| contains_symbolic_generic_type(arg)))
-        .unwrap_or(false)
 }
 
 /// Binds the generic parameters in `expected` from the matching parts of

@@ -976,3 +976,34 @@ fn a_cast_names_the_type_of_its_module() {
         ["E1305 `as` converts between numeric types only, found 'Bool' as 'kinds.Count'"]
     );
 }
+
+/// A name of up to four capitals looked like a type parameter: the bounds of a
+/// struct with such a name were not checked, and a closure got no type from it.
+#[test]
+fn a_type_with_a_short_name_in_capitals_is_no_type_parameter() {
+    for name in ["P", "URL", "Point"] {
+        let codes = |main: &str| {
+            let source = format!(
+                "import std.concurrent;\n\
+                 struct {name} {{ run: Fn(Int) -> Int }}\n\
+                 fn need[T: Send](x: T) -> Int {{ 1 }}\n\
+                 fn read(f: Fn({name}) -> Int) -> Int {{ f({name} {{ run: |n: Int| n }}) }}\n\
+                 fn same[P](x: P) -> P {{ let f: Fn(P) -> P = |y| y; f(x) }}\n\
+                 fn main() -> Int {{ {main} }}\n"
+            );
+            let errors = errors(&[("main.aic", &source)]);
+            errors
+                .iter()
+                .map(|error| error[..5].to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            codes("read(|p| { let run = p.run; run(1) })"),
+            [""; 0],
+            "{name}"
+        );
+        assert_eq!(codes("same(4)"), [""; 0], "{name}");
+        let need = codes(&format!("need({name} {{ run: |n: Int| n }})"));
+        assert_eq!(need, ["E1258"], "{name}");
+    }
+}
