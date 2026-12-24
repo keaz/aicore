@@ -1224,7 +1224,10 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let waited = read_waits(l);
     println_str(joined(waited.0));
     println_str(if monotonic_ms() - start < 15000 { "in time" } else { "late" });
-    println_str(writes(waited.1));
+    let client = waited.1;
+    println_str(writes(client));
+    // The reason stays the same for the next write.
+    println_str(writes(client));
 
     // More streams than the old table had places, all open at the same time.
     let mut streams: Vec[TlsStream] = vec.new_vec();
@@ -1245,7 +1248,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     assert_program(
         dir.path(),
         &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
-        "closed; in time; closed; 150",
+        "closed; in time; closed; closed; 150",
     );
 }
 

@@ -3963,6 +3963,7 @@ typedef struct {
     aic_rt_socket_t fd;
     pthread_mutex_t mutex;
     int writing; /* a thread sends a message; guarded by `mutex` */
+    int64_t write_error; /* what ended the writes, or 0; guarded by `mutex` */
 } AicTlsSlot;
 
 /* A send or a receive on a thread of its own. `mutex` guards every field after
@@ -4078,6 +4079,7 @@ static int64_t aic_rt_tls_adopt(
     slot->ctx = ctx;
     slot->fd = fd;
     slot->writing = 0;
+    slot->write_error = 0;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_tls_handle != NULL) {
         *out_tls_handle = handle;
@@ -4232,6 +4234,8 @@ static int aic_rt_tls_io(
         return -1;
     }
     AIC_RT_TLS_NO_SIGPIPE();
+    /* SSL_get_error also reads the errors that other streams left in this thread. */
+    ERR_clear_error();
     errno = 0;
     int rc = is_write ? SSL_write(slot->ssl, buffer, len) : SSL_read(slot->ssl, buffer, len);
     if (rc <= 0) {
@@ -4246,6 +4250,13 @@ static int aic_rt_tls_io(
             *out_error = system_error == 0
                 ? 6
                 : aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
+        }
+        if (is_write && *out_error != 0) {
+            /* OpenSSL gives the reason only once. */
+            if (slot->write_error == 0) {
+                slot->write_error = *out_error;
+            }
+            *out_error = slot->write_error;
         }
     }
     pthread_mutex_unlock(&slot->mutex);
