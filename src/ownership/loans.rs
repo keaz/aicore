@@ -235,24 +235,45 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// What a closure lends when it captures the variable `root`.
+    /// What a closure lends when it captures the reference `root`. A closure
+    /// that only reads through a `RefMut` lends as with a `Ref`.
+    pub(super) fn capture_reference(&mut self, root: RootId, changes: bool, span: Span) -> Loans {
+        if !self.use_loans(root, span) {
+            return Loans::new();
+        }
+        self.analysis.captures_references.set(true);
+        let ty = self.roots[root].ty.clone();
+        let place = Place::root(root);
+        if changes {
+            return self.eval_reference(&place, &ty, span).borrows;
+        }
+        let target = place.child(REFERENCE_FIELD);
+        self.use_place(&target, span);
+        self.access(&target, Access::Borrow, span);
+        self.loans_on(&target, false, span)
+    }
+
+    /// What a closure lends when it captures the variable `root`, which is no
+    /// reference.
     pub(super) fn capture_loans(&mut self, root: RootId, span: Span) -> Loans {
         if !self.use_loans(root, span) {
             return Loans::new();
         }
-        let ty = self.roots[root].ty.clone();
-        let place = Place::root(root);
-        if self.analysis.is_reference(&ty) {
-            self.analysis.captures_references.set(true);
-            return self.eval_reference(&place, &ty, span).borrows;
-        }
-        self.access(&place, Access::Read, span);
+        self.access(&Place::root(root), Access::Read, span);
         self.state.loans.get(&root).cloned().unwrap_or_default()
     }
 
     /// Something happens to `place`: the references that do not go together with
     /// that are broken. A reference on the way to the place is not.
     pub(super) fn access(&mut self, place: &Place, how: Access, span: Span) {
+        if self.closures > 0 && how.is_exclusive() {
+            let is_outside = |place: &Place| {
+                place.is_behind_reference() && self.roots[place.root].kind == RootKind::Captured
+            };
+            let changed = self.reached(place).0.into_iter().filter(is_outside);
+            let changed: Vec<RootId> = changed.map(|place| place.root).collect();
+            self.changes_behind.extend(changed);
+        }
         if self.state.unreachable || self.state.loans.is_empty() {
             return;
         }

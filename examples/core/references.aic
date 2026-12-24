@@ -101,6 +101,12 @@ fn main() -> Int effects { io } capabilities { io } {
     award(5);
     award(6);
 
+    // A closure that only reads leaves the place open for other reads.
+    let missing = |goal: Int| -> Int {
+        goal - *bonus
+    };
+    println_str(f"{missing(100)} to go from {*bonus}");
+
     let items = &player.items;
     println_str(f"{total} {longest(items)}");
     print_int(total + longest(items) + player.at.y);

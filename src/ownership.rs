@@ -1680,6 +1680,8 @@ struct Walker<'w, 'a> {
     /// fill again, as in `*m = map.insert(*m, k, v)`, with the number of loops
     /// around the statement. Only they can give their value away.
     refilled: Vec<(Place, usize)>,
+    /// Captured references through which their closure changes the place.
+    changes_behind: BTreeSet<RootId>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -1725,6 +1727,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             changed: Vec::new(),
             passed_on: BTreeMap::new(),
             refilled: Vec::new(),
+            changes_behind: BTreeSet::new(),
         }
     }
 
@@ -3261,6 +3264,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         body: &ir::Block,
     ) -> Loans {
         let mut captured = Vec::new();
+        let mut references = Vec::new();
         let mut loans = Loans::new();
         for name in free_variables(params, body) {
             let Some(root) = self.lookup(&name) else {
@@ -3268,7 +3272,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             };
             let ty = self.roots[root].ty.clone();
             let place = Place::root(root);
-            join_loans(&mut loans, self.capture_loans(root, expr.span));
+            if self.analysis.is_reference(&ty) {
+                references.push((root, captured.len()));
+            } else {
+                join_loans(&mut loans, self.capture_loans(root, expr.span));
+            }
             if self.holds(&ty).any() {
                 self.use_place(&place, expr.span);
                 // The code generator reads which variables move in, by name.
@@ -3294,9 +3302,10 @@ impl<'w, 'a> Walker<'w, 'a> {
         let refilled = std::mem::take(&mut self.refilled);
         self.closures += 1;
         self.open_scope();
-        for (name, ty) in captured {
-            self.bind((2, expr.node.0), &name, ty, RootKind::Captured);
-        }
+        let inside: Vec<RootId> = captured
+            .into_iter()
+            .map(|(name, ty)| self.bind((2, expr.node.0), &name, ty, RootKind::Captured))
+            .collect();
         for param in params {
             let ty = param
                 .ty
@@ -3317,6 +3326,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.scope_roots = scope_roots;
         self.scopes = scopes;
         self.state = outer;
+        // The body shows whether the closure changes what is behind a `RefMut`.
+        for (root, index) in references {
+            let changes = self.changes_behind.contains(&inside[index]);
+            join_loans(&mut loans, self.capture_reference(root, changes, expr.span));
+        }
         loans
     }
 

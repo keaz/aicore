@@ -1139,7 +1139,7 @@ class Lender(Generator):
         if self.chance(0.3):
             forms = [
                 self.lend, self.lend, self.lend_element, self.call_with_reference,
-                self.change_element, self.give_and_lend, self.use_up,
+                self.change_element, self.give_and_lend, self.use_up, self.read_through,
             ]
             return self.random.choice(forms)(env, depth)
         return super().statement(env, depth)
@@ -1190,6 +1190,26 @@ class Lender(Generator):
             return [value, self.note(Node("S", call))]
         look = self.note(Node("S", f"over({name}, &{name}.tags[0])"))
         return [value, Node("stmt", f"if {name}.tags.len > 0 {{", Node("block", look), "} else { () };")]
+
+    def read_through(self, env: Env, _depth: int) -> list[Node]:
+        """A closure that only reads what is behind a `RefMut`. Other code reads
+        the place between its calls."""
+        # A closure has all of `h`, so no part of it may be lent.
+        if "(*h.one)" not in env or "(*h.two)" not in env:
+            env = {name: var for name, var in env.items() if not name.startswith("(*h.")}
+        names = [name for name in self.variables(env, "SVOUEWT") if name in self.changeable]
+        if not names:
+            return []
+        name = self.random.choice(names)
+        shown = f"{SHOW[env[name].type]}({name})"
+        seen = {other: Var(var.type) for other, var in env.items() if var.type not in UNIQUE}
+        closure, z = self.name("f"), self.name("z")
+        body = self.string({**seen, z: Var("S")}, 1)
+        return [
+            Node("code", f"let {closure} = |{z}: String| -> String {{ both({shown}, ", body, ") };"),
+            self.note(Node("S", f"both({closure}({self.literal()}), {shown})")),
+            self.note(Node("S", f"{closure}(", self.string(seen, 1), ")")),
+        ]
 
     def use_up(self, env: Env, _depth: int) -> list[Node]:
         """Changes a value with one owner behind a `RefMut`, see `USE_UP`. The

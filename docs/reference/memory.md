@@ -403,6 +403,7 @@ A borrow ends at the last use of the reference, not at the end of its scope:
 - A change in a `Box` concerns every reference into the box, also one to another part: after `let n = &(*b).name;`, the change `(*b).size = 1;` ends the borrow of `n`. The box can get a cell of its own for the change. Several `RefMut`s to different parts of one box can be used together, because the first one has given the box its own cell.
 - The compiler does not know the numbers in `v[i]` and `v[j]`, so all elements of a vector count as one place. `swap(&mut v[0], &mut v[1])` is `E1263`: read the values first, `let old = v[0]; v[0] = v[1]; v[1] = old;`. As in a box, a change of one element concerns every reference into the vector.
 - The use of a closure is a use of the references that it captured. Use a copy of a `RefMut` for the last time before the first one is used again.
+- A closure that captured a `RefMut` and only reads through it counts as a `Ref`. So other code can read the place between two calls of the closure, but not change it. The closure has the whole reference, also when it uses only `r.name`. When some path in the closure changes the place, or passes the `RefMut` on, all of the closure counts as a `RefMut`.
 - In a call, an argument may not stay in a place that the same call changes: `append_all(&mut v, v)` is `E1333`. A number is copied, and a computed value is a new one, so `append(&mut v, vec.vec_len(v))` is fine.
 
 A reference is a parameter or a local name and nothing else. `E1332` reports each way in which it could get away from its place:

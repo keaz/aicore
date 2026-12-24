@@ -203,6 +203,86 @@ fn a_borrow_ends_at_the_last_use_of_its_reference() {
     ]);
 }
 
+/// Whether a closure changes the place behind a `RefMut` depends on its body.
+#[test]
+fn a_closure_lends_what_its_body_needs() {
+    const READ: &str = "E1264 cannot use 'r.x' while a mutable borrow is active";
+    // The body of a closure without parameters, and whether it changes `*r`.
+    let bodies = [
+        ("a read", "r.x", false),
+        ("a read of the whole value", "sum(&*r)", false),
+        ("a method that reads", "r.total()", false),
+        ("a `Ref` from it", "{ let q = &r.y; *q }", false),
+        (
+            "a read in a closure",
+            "{ let g = || r.x; g() + r.y }",
+            false,
+        ),
+        (
+            "a copy that changes",
+            "{ let mut q = *r; q.x = 5; q.x }",
+            false,
+        ),
+        ("an assignment", "{ r.x = 5; 1 }", true),
+        ("a compound assignment", "{ r.y += 5; 1 }", true),
+        ("a new value", "{ *r = P { x: 3, y: 4 }; 1 }", true),
+        ("one path", "if c { r.x } else { r.x = 5; 1 }", true),
+        (
+            "after a `return`",
+            "{ if c { return 1; }; r.x = 5; 1 }",
+            true,
+        ),
+        ("a call", "{ set(&mut r.y, 5); 1 }", true),
+        ("the reference itself", "{ reset(r); 1 }", true),
+        ("another name", "{ let q = r; q.x = 5; 1 }", true),
+        ("another reference", "{ let q = &mut r.x; *q = 5; 1 }", true),
+        (
+            "a method that changes",
+            "{ let one = P { x: 1, y: 1 }; r.plus(&one); 1 }",
+            true,
+        ),
+        (
+            "a closure two deep",
+            "{ let g = || { let h = || { r.x = 5; 1 }; h() }; g() }",
+            true,
+        ),
+    ];
+    let mut cases = Vec::new();
+    for (name, body, changes) in bodies {
+        let start = format!("impl P {{ fn total(self) -> Int {{ self.x + self.y }} }}\nfn sum(p: Ref[P]) -> Int {{ p.x + p.y }}\nfn reset(p: RefMut[P]) -> () {{ p.x = 0; }}\nfn f(c: Bool) -> Int {{ let mut p = P {{ x: 1, y: 2 }}; let r = &mut p; let g = || -> Int {{ {body} }};");
+        // A read of the place between two calls.
+        let read = format!("{start} g() + r.x + g() }}");
+        cases.push((name, read, if changes { READ } else { "" }));
+        // A change of it always ends the borrow.
+        let change = format!("{start} r.y = 3; g() }}");
+        cases.push((
+            name,
+            change,
+            "E1265 cannot assign to 'r.y' while it is actively borrowed",
+        ));
+        let last = format!("{start} let n = g(); r.y = n; r.x }}");
+        cases.push((name, last, ""));
+    }
+    let others = [
+        ("two closures", "let g = || r.x; let h = || r.y; g() + h() + g()", ""),
+        ("one of two changes", "let g = || r.x; let h = || { r.x = 5; 1 }; h() + g()", "E1263 "),
+        ("the lender", "let g = || r.x; let n = p.x; n + g()", ""),
+        ("the lender while a closure changes", "let g = || { r.x = 5; 1 }; let n = p.x; n + g()", "E1264 "),
+        ("an argument next to the closure", "both(r, || r.x)", "E1264 cannot take immutable borrow of 'p'"),
+        ("an argument that reads", "call(|n: Int| -> Int { r.x + n }) + r.x + p.x", ""),
+        ("a value that moves", "let o = open(); let mut a = open(); let q = &mut a; let g = || q.value; let b = keep(a); g()", "E1278 "),
+    ];
+    for (name, body, expected) in others {
+        let source = format!("fn both(a: RefMut[P], f: Fn() -> Int) -> Int {{ a.x = 9; f() }}\nfn f() -> Int {{ let mut p = P {{ x: 1, y: 2 }}; let r = &mut p; {body} }}");
+        cases.push((name, source, expected));
+    }
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(name, source, expected)| (*name, &source[..], *expected))
+        .collect();
+    check_all(&cases);
+}
+
 #[test]
 fn no_reference_gets_away_from_its_place() {
     check_all(&[
@@ -1020,6 +1100,68 @@ async fn main() -> Int effects { io } capabilities { io } {
             "2 24",
             "42 4 1",
             "5 6 text1",
+        ],
+    );
+}
+
+/// The last use of the lender hands its storage over while such a closure
+/// still reads it.
+#[test]
+fn a_closure_that_only_reads_sees_the_value_of_its_place() {
+    assert_output(
+        r#"
+fn counted() -> Int {
+    let mut list = [1, 2];
+    let r = &mut list;
+    let count = || r.len;
+    let moved = list;
+    count() + moved[1]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut u = user(1);
+    let r = &mut u;
+    let name = || r.name;
+    let tags = || { let inner = || r.tags.len; inner() + r.pos.x };
+    say(f"{name()} {r.pos.y} {tags()}");
+    r.name = "new";
+    r.tags = vec.push(r.tags, text(4));
+    let again = || f"{r.name} {r.tags.len}";
+    say(f"{again()} {r.name}");
+
+    let mut words = [text(1), text(2)];
+    let w = &mut words;
+    let first = || w[0];
+    let mut other = words;
+    other = vec.push(other, text(3));
+    other[0] = "x";
+    say(f"{first()} {other[0]} {other.len} {counted()}");
+
+    let mut m: Map[String, Int] = map.new_map();
+    let q = &mut m;
+    for i in 0..3 {
+        let size = || map.size(*q);
+        let n = size() + map.size(*q);
+        *q = map.insert(*q, text(n), i);
+    };
+    say(f"{map.size(m)}");
+
+    let mut d = D { id: 5 };
+    let e = &mut d;
+    let id = || e.id;
+    say(f"{id() + e.id}");
+    *e = D { id: 6 };
+    0
+}
+"#,
+        &[
+            "text1 1 3",
+            "new 3 new",
+            "text1 x 3 4",
+            "3",
+            "10",
+            "drop 5",
+            "drop 6",
         ],
     );
 }
