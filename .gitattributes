@@ -1,0 +1,3 @@
+# The same line endings on every system. The compiler contains some of these files,
+# such as the C runtime, and tests compare text of several lines with them.
+* text=auto eol=lf
