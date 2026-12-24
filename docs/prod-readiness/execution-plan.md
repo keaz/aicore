@@ -582,12 +582,18 @@ Notes:
 
 Notes:
 
-- **5.1** `safe_div(10, 0)` against `requires b != 0` passes `aic check` today and fails only at run time. Put z3 behind a cargo feature and keep results deterministic.
+- **5.1** `safe_div(10, 0)` against `requires b != 0` passes `aic check` today and fails only at run time. z3 runs as a program of its own, and only with `aic check --solver`, so there is no cargo feature. A proof of the solver never removes a run-time check.
 - **5.2** Unblocks `total` functions from 2.3.
 - **5.6** Using a function that has effects as a value reports `E1283` today.
 - **5.9** Until this lands, `capabilities { }` must repeat `effects { }` (`E2009`).
 
 5.1, 5.6, 5.7 and the 5.9 ADR can start any time after Wave 0.
+
+After the memory steps, Waves 4 and 5 run in three lanes (decided on 2026-12-24):
+
+- Lane 1: [#477], [#479], [#480], [#478], [#495].
+- Lane 2: [#489], [#496], [#490], [#491], [#494].
+- Lane 3: [#485], [#482], [#493], [#492], [#497] (design document first, then a decision).
 
 ## Diagnostic code blocks
 

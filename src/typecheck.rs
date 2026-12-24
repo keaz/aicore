@@ -18214,7 +18214,7 @@ impl Checker<'_> {
                 )),
             );
         }
-        if crate::contracts::ensures_checked_at_runtime(func) {
+        if crate::contracts::ensures_checked_at_runtime(func, &self.types) {
             let span = func
                 .ensures
                 .as_ref()
@@ -18855,7 +18855,10 @@ fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, Total
             func.symbol,
             TotalFnFacts {
                 is_total: func.is_total && !func.is_extern && !func.is_intrinsic && !func.is_async,
-                runtime_requires: crate::contracts::requires_checked_at_runtime(func),
+                runtime_requires: crate::contracts::requires_checked_at_runtime(
+                    func,
+                    &program.types,
+                ),
             },
         );
     };

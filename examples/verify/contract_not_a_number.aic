@@ -1,0 +1,18 @@
+module examples.verify.contract_not_a_number;
+
+import std.io;
+
+// NaN is the only `Float` that is different from itself, so `x == x` refuses
+// it. The compiler cannot prove such a clause and keeps the check at run time:
+// the program prints 2.5 and then panics with
+// contract_violation{kind:requires,owner:half}.
+fn half(x: Float64) -> Float64 requires x == x {
+    x / 2.0
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let zero = 0.0;
+    print_float(half(5.0));
+    print_float(half(zero / zero));
+    0
+}

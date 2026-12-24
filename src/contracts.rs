@@ -1,67 +1,14 @@
 use std::collections::BTreeMap;
 
-use crate::ast::{BinOp, UnaryOp};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::ir;
 
-type RangeEnv = BTreeMap<String, IntRange>;
+mod intervals;
+
+pub(crate) use intervals::TypeNames;
+use intervals::{prove_ensures, prove_invariant, prove_requires, ProofState};
+
 const ROOT_MODULE: &str = "<root>";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProofState {
-    True,
-    False,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct IntRange {
-    lower: Option<i64>,
-    upper: Option<i64>,
-}
-
-impl IntRange {
-    fn unbounded() -> Self {
-        Self {
-            lower: None,
-            upper: None,
-        }
-    }
-
-    fn singleton(value: i64) -> Self {
-        Self {
-            lower: Some(value),
-            upper: Some(value),
-        }
-    }
-
-    fn add(self, other: Self) -> Self {
-        Self {
-            lower: checked_add_bound(self.lower, other.lower),
-            upper: checked_add_bound(self.upper, other.upper),
-        }
-    }
-
-    fn sub(self, other: Self) -> Self {
-        Self {
-            lower: checked_sub_bound(self.lower, other.upper),
-            upper: checked_sub_bound(self.upper, other.lower),
-        }
-    }
-
-    fn neg(self) -> Self {
-        Self {
-            lower: self.upper.and_then(|v| v.checked_neg()),
-            upper: self.lower.and_then(|v| v.checked_neg()),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct TailPath {
-    env: RangeEnv,
-    result_expr: Option<ir::Expr>,
-}
 
 #[derive(Debug, Clone)]
 struct InvariantSpec {
@@ -89,17 +36,16 @@ pub fn verify_static_with_context(
         let item_file = file_for_module(module_files, &module_name, file);
         match item {
             ir::Item::Function(func) => {
-                verify_function_contracts(func, item_file, &mut diagnostics);
+                verify_function_contracts(func, &program.types, item_file, &mut diagnostics);
             }
             ir::Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
-                    verify_function_contracts(method, item_file, &mut diagnostics);
+                    verify_function_contracts(method, &program.types, item_file, &mut diagnostics);
                 }
             }
             ir::Item::Struct(strukt) => {
                 if let Some(inv) = &strukt.invariant {
-                    let field_env = unconstrained_field_env(strukt);
-                    match prove_expression(inv, &field_env, None) {
+                    match prove_invariant(&strukt.fields, inv, &program.types) {
                         ProofState::False => diagnostics.push(
                             Diagnostic::error(
                                 "E4004",
@@ -139,14 +85,14 @@ pub fn verify_static_with_context(
 /// Impl methods are named `Type::method`, which becomes the contract owner.
 fn verify_function_contracts(
     func: &ir::Function,
+    types: &dyn TypeNames,
     item_file: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // Each written clause is proved and reported on its own, so a false or
     // discharged clause points at that clause (#504).
-    let param_env = unconstrained_param_env(func);
     for req in func.requires_clauses() {
-        match prove_expression(req, &param_env, None) {
+        match prove_requires(func, req, types) {
             ProofState::False => diagnostics.push(
                 Diagnostic::error(
                     "E4001",
@@ -176,7 +122,7 @@ fn verify_function_contracts(
     }
 
     for ens in func.ensures_clauses() {
-        match prove_ensures(func, ens, &param_env) {
+        match prove_ensures(func, ens, types) {
             ProofState::False => diagnostics.push(
                 Diagnostic::error(
                     "E4002",
@@ -209,27 +155,25 @@ fn verify_function_contracts(
 /// Whether `func`'s `requires` clause stays a runtime check at entry: it
 /// exists and the static range prover cannot discharge it. A call to such a
 /// function can panic with `contract_violation{kind:requires,...}`.
-pub fn requires_checked_at_runtime(func: &ir::Function) -> bool {
+pub(crate) fn requires_checked_at_runtime(func: &ir::Function, types: &dyn TypeNames) -> bool {
     if func.is_extern || func.is_intrinsic {
         return false;
     }
-    let param_env = unconstrained_param_env(func);
     func.requires
         .as_ref()
-        .is_some_and(|req| prove_expression(req, &param_env, None) != ProofState::True)
+        .is_some_and(|req| prove_requires(func, req, types) != ProofState::True)
 }
 
 /// Whether `func`'s `ensures` clause stays a runtime check on return: it
 /// exists and the static range prover cannot discharge it, so the function
 /// can panic with `contract_violation{kind:ensures,...}`.
-pub fn ensures_checked_at_runtime(func: &ir::Function) -> bool {
+pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNames) -> bool {
     if func.is_extern || func.is_intrinsic {
         return false;
     }
-    let param_env = unconstrained_param_env(func);
     func.ensures
         .as_ref()
-        .is_some_and(|ens| prove_ensures(func, ens, &param_env) != ProofState::True)
+        .is_some_and(|ens| prove_ensures(func, ens, types) != ProofState::True)
 }
 
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
@@ -257,11 +201,23 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     for item in &mut lowered.items {
         match item {
             ir::Item::Function(func) => {
-                lower_function_contracts(func, &helper_names, &field_orders, &mut alloc);
+                lower_function_contracts(
+                    func,
+                    &lowered.types,
+                    &helper_names,
+                    &field_orders,
+                    &mut alloc,
+                );
             }
             ir::Item::Impl(impl_def) => {
                 for method in &mut impl_def.methods {
-                    lower_function_contracts(method, &helper_names, &field_orders, &mut alloc);
+                    lower_function_contracts(
+                        method,
+                        &lowered.types,
+                        &helper_names,
+                        &field_orders,
+                        &mut alloc,
+                    );
                 }
             }
             ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
@@ -285,6 +241,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
 /// runtime asserts and routes struct literals through invariant constructors.
 fn lower_function_contracts(
     func: &mut ir::Function,
+    types: &dyn TypeNames,
     helper_names: &BTreeMap<String, String>,
     field_orders: &BTreeMap<String, Vec<String>>,
     alloc: &mut IdAlloc,
@@ -295,17 +252,16 @@ fn lower_function_contracts(
 
     // Only the clauses the prover cannot discharge are checked at run time,
     // in source order, so the first violated clause panics (#504).
-    let param_env = unconstrained_param_env(func);
     let residual_requires = func
         .requires_clauses()
         .into_iter()
-        .filter(|req| prove_expression(req, &param_env, None) != ProofState::True)
+        .filter(|req| prove_requires(func, req, types) != ProofState::True)
         .cloned()
         .collect::<Vec<_>>();
     let residual_ensures = func
         .ensures_clauses()
         .into_iter()
-        .filter(|ens| prove_ensures(func, ens, &param_env) != ProofState::True)
+        .filter(|ens| prove_ensures(func, ens, types) != ProofState::True)
         .cloned()
         .collect::<Vec<_>>();
 
@@ -379,475 +335,6 @@ fn contract_message(kind: &str, owner: &str) -> String {
     format!("contract_violation{{kind:{kind},owner:{owner}}}: {kind} failed in {owner}")
 }
 
-fn unconstrained_param_env(func: &ir::Function) -> RangeEnv {
-    func.params
-        .iter()
-        .map(|param| (param.name.clone(), IntRange::unbounded()))
-        .collect::<RangeEnv>()
-}
-
-fn unconstrained_field_env(strukt: &ir::StructDef) -> RangeEnv {
-    strukt
-        .fields
-        .iter()
-        .map(|field| (field.name.clone(), IntRange::unbounded()))
-        .collect::<RangeEnv>()
-}
-
-fn prove_ensures(func: &ir::Function, ensures: &ir::Expr, env: &RangeEnv) -> ProofState {
-    let direct = prove_expression(ensures, env, None);
-    if direct != ProofState::Unknown {
-        return direct;
-    }
-
-    let Some(paths) = collect_tail_paths(&func.body, env) else {
-        return ProofState::Unknown;
-    };
-    if paths.is_empty() {
-        return ProofState::Unknown;
-    }
-
-    let mut saw_unknown = false;
-    for path in paths {
-        match prove_expression(ensures, &path.env, path.result_expr.as_ref()) {
-            ProofState::False => return ProofState::False,
-            ProofState::True => {}
-            ProofState::Unknown => saw_unknown = true,
-        }
-    }
-
-    if saw_unknown {
-        ProofState::Unknown
-    } else {
-        ProofState::True
-    }
-}
-
-fn collect_tail_paths(block: &ir::Block, env: &RangeEnv) -> Option<Vec<TailPath>> {
-    if !block.stmts.is_empty() {
-        return None;
-    }
-
-    match &block.tail {
-        Some(tail) => collect_expr_paths(tail, env),
-        None => Some(vec![TailPath {
-            env: env.clone(),
-            result_expr: None,
-        }]),
-    }
-}
-
-fn collect_expr_paths(expr: &ir::Expr, env: &RangeEnv) -> Option<Vec<TailPath>> {
-    match &expr.kind {
-        ir::ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            let true_env = refine_env_for_condition(env, cond, true);
-            let false_env = refine_env_for_condition(env, cond, false);
-
-            let mut out = Vec::new();
-            if let Some(env) = true_env {
-                out.extend(collect_tail_paths(then_block, &env)?);
-            }
-            if let Some(env) = false_env {
-                out.extend(collect_tail_paths(else_block, &env)?);
-            }
-            Some(out)
-        }
-        // `return e` in tail position exits with `e`; a bare `return` yields
-        // unit like a missing tail.
-        ir::ExprKind::Return { expr: value } => Some(vec![TailPath {
-            env: env.clone(),
-            result_expr: value.as_deref().cloned(),
-        }]),
-        _ => Some(vec![TailPath {
-            env: env.clone(),
-            result_expr: Some(expr.clone()),
-        }]),
-    }
-}
-
-fn refine_env_for_condition(env: &RangeEnv, cond: &ir::Expr, truth: bool) -> Option<RangeEnv> {
-    let ir::ExprKind::Binary { op, lhs, rhs } = &cond.kind else {
-        return Some(env.clone());
-    };
-    let cmp = if truth { *op } else { invert_cmp(*op)? };
-    let Some((name, cmp, value)) = extract_var_const_cmp(lhs, rhs, cmp) else {
-        return Some(env.clone());
-    };
-
-    let mut next = env.clone();
-    let mut range = next.get(&name).copied().unwrap_or_else(IntRange::unbounded);
-
-    match cmp {
-        BinOp::Lt => {
-            range.upper = min_bound(range.upper, value.checked_sub(1));
-        }
-        BinOp::Le => {
-            range.upper = min_bound(range.upper, Some(value));
-        }
-        BinOp::Gt => {
-            range.lower = max_bound(range.lower, value.checked_add(1));
-        }
-        BinOp::Ge => {
-            range.lower = max_bound(range.lower, Some(value));
-        }
-        BinOp::Eq => {
-            range.lower = Some(value);
-            range.upper = Some(value);
-        }
-        BinOp::Ne => {}
-        _ => return Some(env.clone()),
-    }
-
-    if bounds_conflict(range.lower, range.upper) {
-        return None;
-    }
-    next.insert(name, range);
-    Some(next)
-}
-
-fn invert_cmp(op: BinOp) -> Option<BinOp> {
-    match op {
-        BinOp::Lt => Some(BinOp::Ge),
-        BinOp::Le => Some(BinOp::Gt),
-        BinOp::Gt => Some(BinOp::Le),
-        BinOp::Ge => Some(BinOp::Lt),
-        BinOp::Eq => Some(BinOp::Ne),
-        BinOp::Ne => Some(BinOp::Eq),
-        _ => None,
-    }
-}
-
-fn extract_var_const_cmp(
-    lhs: &ir::Expr,
-    rhs: &ir::Expr,
-    op: BinOp,
-) -> Option<(String, BinOp, i64)> {
-    match (&lhs.kind, &rhs.kind) {
-        (ir::ExprKind::Var(name), ir::ExprKind::Int(..)) => {
-            Some((name.clone(), op, int_literal_i64(rhs)?))
-        }
-        (ir::ExprKind::Int(..), ir::ExprKind::Var(name)) => {
-            Some((name.clone(), flip_cmp(op)?, int_literal_i64(lhs)?))
-        }
-        _ => None,
-    }
-}
-
-/// The value of an integer literal or a negated integer literal (`-5`,
-/// `-9223372036854775808`) when it fits `i64`, the range the verifier
-/// reasons in. Wider literals (`18446744073709551615` for a `UInt64`) are not
-/// constants here, so a clause that uses one keeps its run-time check.
-fn int_literal_i64(expr: &ir::Expr) -> Option<i64> {
-    match &expr.kind {
-        ir::ExprKind::Int(value, ..) => i64::try_from(*value).ok(),
-        ir::ExprKind::Unary {
-            op: UnaryOp::Neg,
-            expr: inner,
-        } => match &inner.kind {
-            ir::ExprKind::Int(value, ..) => 0i64.checked_sub_unsigned(u64::try_from(*value).ok()?),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn flip_cmp(op: BinOp) -> Option<BinOp> {
-    match op {
-        BinOp::Lt => Some(BinOp::Gt),
-        BinOp::Le => Some(BinOp::Ge),
-        BinOp::Gt => Some(BinOp::Lt),
-        BinOp::Ge => Some(BinOp::Le),
-        BinOp::Eq => Some(BinOp::Eq),
-        BinOp::Ne => Some(BinOp::Ne),
-        _ => None,
-    }
-}
-
-fn prove_expression(expr: &ir::Expr, env: &RangeEnv, result_expr: Option<&ir::Expr>) -> ProofState {
-    eval_logic(expr, env, result_expr)
-}
-
-fn eval_logic(expr: &ir::Expr, env: &RangeEnv, result_expr: Option<&ir::Expr>) -> ProofState {
-    match &expr.kind {
-        ir::ExprKind::Bool(value) => {
-            if *value {
-                ProofState::True
-            } else {
-                ProofState::False
-            }
-        }
-        ir::ExprKind::Unary {
-            op: UnaryOp::Not,
-            expr,
-        } => match eval_logic(expr, env, result_expr) {
-            ProofState::True => ProofState::False,
-            ProofState::False => ProofState::True,
-            ProofState::Unknown => ProofState::Unknown,
-        },
-        ir::ExprKind::Binary {
-            op: BinOp::And,
-            lhs,
-            rhs,
-        } => match (
-            eval_logic(lhs, env, result_expr),
-            eval_logic(rhs, env, result_expr),
-        ) {
-            (ProofState::False, _) | (_, ProofState::False) => ProofState::False,
-            (ProofState::True, ProofState::True) => ProofState::True,
-            _ => ProofState::Unknown,
-        },
-        ir::ExprKind::Binary {
-            op: BinOp::Or,
-            lhs,
-            rhs,
-        } => match (
-            eval_logic(lhs, env, result_expr),
-            eval_logic(rhs, env, result_expr),
-        ) {
-            (ProofState::True, _) | (_, ProofState::True) => ProofState::True,
-            (ProofState::False, ProofState::False) => ProofState::False,
-            _ => ProofState::Unknown,
-        },
-        ir::ExprKind::Binary { op, lhs, rhs } => eval_comparison(*op, lhs, rhs, env, result_expr),
-        _ => match eval_const(expr) {
-            Some(Value::Bool(value)) => {
-                if value {
-                    ProofState::True
-                } else {
-                    ProofState::False
-                }
-            }
-            _ => ProofState::Unknown,
-        },
-    }
-}
-
-fn eval_comparison(
-    op: BinOp,
-    lhs: &ir::Expr,
-    rhs: &ir::Expr,
-    env: &RangeEnv,
-    result_expr: Option<&ir::Expr>,
-) -> ProofState {
-    if same_int_expr(lhs, rhs) {
-        return match op {
-            BinOp::Eq | BinOp::Le | BinOp::Ge => ProofState::True,
-            BinOp::Ne | BinOp::Lt | BinOp::Gt => ProofState::False,
-            _ => ProofState::Unknown,
-        };
-    }
-
-    let Some(left) = eval_int_range(lhs, env, result_expr) else {
-        return ProofState::Unknown;
-    };
-    let Some(right) = eval_int_range(rhs, env, result_expr) else {
-        return ProofState::Unknown;
-    };
-
-    match op {
-        BinOp::Lt => {
-            if let (Some(lu), Some(rl)) = (left.upper, right.lower) {
-                if lu < rl {
-                    return ProofState::True;
-                }
-            }
-            if let (Some(ll), Some(ru)) = (left.lower, right.upper) {
-                if ll >= ru {
-                    return ProofState::False;
-                }
-            }
-            ProofState::Unknown
-        }
-        BinOp::Le => {
-            if let (Some(lu), Some(rl)) = (left.upper, right.lower) {
-                if lu <= rl {
-                    return ProofState::True;
-                }
-            }
-            if let (Some(ll), Some(ru)) = (left.lower, right.upper) {
-                if ll > ru {
-                    return ProofState::False;
-                }
-            }
-            ProofState::Unknown
-        }
-        BinOp::Gt => {
-            if let (Some(ll), Some(ru)) = (left.lower, right.upper) {
-                if ll > ru {
-                    return ProofState::True;
-                }
-            }
-            if let (Some(lu), Some(rl)) = (left.upper, right.lower) {
-                if lu <= rl {
-                    return ProofState::False;
-                }
-            }
-            ProofState::Unknown
-        }
-        BinOp::Ge => {
-            if let (Some(ll), Some(ru)) = (left.lower, right.upper) {
-                if ll >= ru {
-                    return ProofState::True;
-                }
-            }
-            if let (Some(lu), Some(rl)) = (left.upper, right.lower) {
-                if lu < rl {
-                    return ProofState::False;
-                }
-            }
-            ProofState::Unknown
-        }
-        BinOp::Eq => {
-            if left.lower == left.upper
-                && left.lower.is_some()
-                && left.lower == right.lower
-                && right.lower == right.upper
-            {
-                return ProofState::True;
-            }
-            if ranges_disjoint(left, right) {
-                return ProofState::False;
-            }
-            ProofState::Unknown
-        }
-        BinOp::Ne => match eval_comparison(BinOp::Eq, lhs, rhs, env, result_expr) {
-            ProofState::True => ProofState::False,
-            ProofState::False => ProofState::True,
-            ProofState::Unknown => ProofState::Unknown,
-        },
-        _ => ProofState::Unknown,
-    }
-}
-
-fn eval_int_range(
-    expr: &ir::Expr,
-    env: &RangeEnv,
-    result_expr: Option<&ir::Expr>,
-) -> Option<IntRange> {
-    if let Some(value) = int_literal_i64(expr) {
-        return Some(IntRange::singleton(value));
-    }
-    match &expr.kind {
-        ir::ExprKind::Int(..) => None,
-        ir::ExprKind::Var(name) if name == "result" => {
-            let value = result_expr?;
-            eval_int_range(value, env, None)
-        }
-        ir::ExprKind::Var(name) => Some(env.get(name).copied().unwrap_or_else(IntRange::unbounded)),
-        ir::ExprKind::Unary {
-            op: UnaryOp::Neg,
-            expr,
-        } => Some(eval_int_range(expr, env, result_expr)?.neg()),
-        ir::ExprKind::Binary {
-            op: BinOp::Add,
-            lhs,
-            rhs,
-        } => {
-            Some(eval_int_range(lhs, env, result_expr)?.add(eval_int_range(rhs, env, result_expr)?))
-        }
-        ir::ExprKind::Binary {
-            op: BinOp::Sub,
-            lhs,
-            rhs,
-        } => {
-            Some(eval_int_range(lhs, env, result_expr)?.sub(eval_int_range(rhs, env, result_expr)?))
-        }
-        _ => match eval_const(expr) {
-            Some(Value::Int(value)) => Some(IntRange::singleton(value)),
-            _ => None,
-        },
-    }
-}
-
-fn same_int_expr(lhs: &ir::Expr, rhs: &ir::Expr) -> bool {
-    match (&lhs.kind, &rhs.kind) {
-        (ir::ExprKind::Int(a, ..), ir::ExprKind::Int(b, ..)) => a == b,
-        (ir::ExprKind::Var(a), ir::ExprKind::Var(b)) => a == b,
-        (
-            ir::ExprKind::Unary {
-                op: UnaryOp::Neg,
-                expr: a,
-            },
-            ir::ExprKind::Unary {
-                op: UnaryOp::Neg,
-                expr: b,
-            },
-        ) => same_int_expr(a, b),
-        (
-            ir::ExprKind::Binary {
-                op: op_a,
-                lhs: lhs_a,
-                rhs: rhs_a,
-            },
-            ir::ExprKind::Binary {
-                op: op_b,
-                lhs: lhs_b,
-                rhs: rhs_b,
-            },
-        ) if op_a == op_b && matches!(op_a, BinOp::Add | BinOp::Sub) => {
-            same_int_expr(lhs_a, lhs_b) && same_int_expr(rhs_a, rhs_b)
-        }
-        _ => false,
-    }
-}
-
-fn ranges_disjoint(lhs: IntRange, rhs: IntRange) -> bool {
-    if let (Some(lu), Some(rl)) = (lhs.upper, rhs.lower) {
-        if lu < rl {
-            return true;
-        }
-    }
-    if let (Some(ru), Some(ll)) = (rhs.upper, lhs.lower) {
-        if ru < ll {
-            return true;
-        }
-    }
-    false
-}
-
-fn checked_add_bound(lhs: Option<i64>, rhs: Option<i64>) -> Option<i64> {
-    match (lhs, rhs) {
-        (Some(lhs), Some(rhs)) => lhs.checked_add(rhs),
-        _ => None,
-    }
-}
-
-fn checked_sub_bound(lhs: Option<i64>, rhs: Option<i64>) -> Option<i64> {
-    match (lhs, rhs) {
-        (Some(lhs), Some(rhs)) => lhs.checked_sub(rhs),
-        _ => None,
-    }
-}
-
-fn bounds_conflict(lower: Option<i64>, upper: Option<i64>) -> bool {
-    match (lower, upper) {
-        (Some(lower), Some(upper)) => lower > upper,
-        _ => false,
-    }
-}
-
-fn min_bound(lhs: Option<i64>, rhs: Option<i64>) -> Option<i64> {
-    match (lhs, rhs) {
-        (Some(lhs), Some(rhs)) => Some(lhs.min(rhs)),
-        (Some(lhs), None) => Some(lhs),
-        (None, Some(rhs)) => Some(rhs),
-        (None, None) => None,
-    }
-}
-
-fn max_bound(lhs: Option<i64>, rhs: Option<i64>) -> Option<i64> {
-    match (lhs, rhs) {
-        (Some(lhs), Some(rhs)) => Some(lhs.max(rhs)),
-        (Some(lhs), None) => Some(lhs),
-        (None, Some(rhs)) => Some(rhs),
-        (None, None) => None,
-    }
-}
-
 fn collect_invariant_specs(program: &ir::Program) -> BTreeMap<String, InvariantSpec> {
     let mut specs = BTreeMap::new();
     for item in &program.items {
@@ -916,13 +403,8 @@ fn build_invariant_helpers(
             })
             .collect::<Vec<_>>();
 
-        let field_env = spec
-            .fields
-            .iter()
-            .map(|field| (field.name.clone(), IntRange::unbounded()))
-            .collect::<RangeEnv>();
         let invariant_discharged =
-            prove_expression(&spec.invariant, &field_env, None) == ProofState::True;
+            prove_invariant(&spec.fields, &spec.invariant, &program.types) == ProofState::True;
 
         let mut stmts = Vec::new();
         if !invariant_discharged {
@@ -1381,55 +863,6 @@ fn lower_exit_with_ensures(
     stmts.extend(assert_stmts);
     stmts.push(return_stmt);
     stmts
-}
-
-#[derive(Debug, Clone)]
-enum Value {
-    Int(i64),
-    Bool(bool),
-}
-
-fn eval_const(expr: &ir::Expr) -> Option<Value> {
-    if let Some(value) = int_literal_i64(expr) {
-        return Some(Value::Int(value));
-    }
-    match &expr.kind {
-        ir::ExprKind::Int(..) => None,
-        ir::ExprKind::Bool(v) => Some(Value::Bool(*v)),
-        ir::ExprKind::Unary { op, expr } => {
-            let v = eval_const(expr)?;
-            match (op, v) {
-                (UnaryOp::Neg, Value::Int(i)) => i.checked_neg().map(Value::Int),
-                (UnaryOp::Not, Value::Bool(b)) => Some(Value::Bool(!b)),
-                _ => None,
-            }
-        }
-        ir::ExprKind::Binary { op, lhs, rhs } => {
-            let l = eval_const(lhs)?;
-            let r = eval_const(rhs)?;
-            match (op, l, r) {
-                // An operation that overflows or divides by zero traps at
-                // run time, so it has no constant value.
-                (BinOp::Add, Value::Int(a), Value::Int(b)) => a.checked_add(b).map(Value::Int),
-                (BinOp::Sub, Value::Int(a), Value::Int(b)) => a.checked_sub(b).map(Value::Int),
-                (BinOp::Mul, Value::Int(a), Value::Int(b)) => a.checked_mul(b).map(Value::Int),
-                (BinOp::Div, Value::Int(a), Value::Int(b)) => a.checked_div(b).map(Value::Int),
-                (BinOp::Mod, Value::Int(a), Value::Int(b)) => a.checked_rem(b).map(Value::Int),
-                (BinOp::Eq, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a == b)),
-                (BinOp::Eq, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a == b)),
-                (BinOp::Ne, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a != b)),
-                (BinOp::Ne, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a != b)),
-                (BinOp::Lt, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a < b)),
-                (BinOp::Le, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a <= b)),
-                (BinOp::Gt, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a > b)),
-                (BinOp::Ge, Value::Int(a), Value::Int(b)) => Some(Value::Bool(a >= b)),
-                (BinOp::And, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a && b)),
-                (BinOp::Or, Value::Bool(a), Value::Bool(b)) => Some(Value::Bool(a || b)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 struct IdAlloc {

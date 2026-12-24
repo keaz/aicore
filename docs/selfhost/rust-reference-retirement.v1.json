@@ -98,6 +98,7 @@
         "src/ast.rs",
         "src/const_eval.rs",
         "src/contracts.rs",
+        "src/contracts/intervals.rs",
         "src/core_traits.rs",
         "src/diagnostic_codes.rs",
         "src/diagnostic_reasoning.rs",

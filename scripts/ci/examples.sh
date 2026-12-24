@@ -314,6 +314,7 @@ check_pass=(
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/method_contract_violation.aic"
+  "examples/verify/contract_not_a_number.aic"
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
@@ -666,6 +667,7 @@ run_fail=(
   "examples/e4/contracts_all_returns.aic:ensures failed"
   "examples/e5/panic_line_map.aic:AICore panic at"
   "examples/verify/method_contract_violation.aic:contract_violation{kind:requires,owner:Account::withdraw}"
+  "examples/verify/contract_not_a_number.aic:contract_violation{kind:requires,owner:half}"
   "examples/core/repeated_contract_clause_violation.aic:AICore panic at 8:70: contract_violation{kind:requires,owner:percent}"
   "examples/core/integer_division_by_zero.aic:division_by_zero{op:div,type:Int}"
   "examples/core/integer_overflow_trap.aic:integer_overflow{op:add,type:UInt8}: UInt8 addition overflows"

@@ -695,7 +695,7 @@ fn eval_binary(
     }
 }
 
-fn literal_suffix_kind(kind: ir::IntLiteralKind) -> IntKind {
+pub(crate) fn literal_suffix_kind(kind: ir::IntLiteralKind) -> IntKind {
     let signed = matches!(kind.signedness, ir::IntLiteralSignedness::Signed);
     let bits = match kind.width {
         ir::IntLiteralWidth::W8 => 8,

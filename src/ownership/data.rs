@@ -921,7 +921,8 @@ impl<'l> Lowering<'l> {
     /// The `ensures` clause, when the program checks it after the body.
     fn checked_ensures(&self) -> Option<&'l ir::Expr> {
         let ensures = self.info.func.ensures.as_ref()?;
-        crate::contracts::ensures_checked_at_runtime(self.info.func).then_some(ensures)
+        crate::contracts::ensures_checked_at_runtime(self.info.func, &self.data.analysis.types)
+            .then_some(ensures)
     }
 
     /// Runs the body of a function or closure and hands its result out.
