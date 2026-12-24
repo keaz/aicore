@@ -676,3 +676,30 @@ fn the_formatter_and_the_documentation_show_supertraits() {
     }
     assert!(aic(&["check"], &entry).status.success());
 }
+
+#[test]
+fn an_impl_satisfies_the_bounds_of_the_trait() {
+    assert_errors(
+        r##"
+trait Show[T] { fn show(self: T) -> Int; }
+trait Pair[T, U: Show] { fn pair(self: T, other: U) -> Int; }
+trait Own[T: Show] { fn own(self: T) -> Int; }
+struct A { n: Int }
+struct B { n: Int }
+impl Show[A] { fn show(self: A) -> Int { 1 } }
+impl Pair[A, A] { fn pair(self: A, other: A) -> Int { 1 } }
+impl Pair[A, B] { fn pair(self: A, other: B) -> Int { 2 } }
+impl Own[A] { fn own(self: A) -> Int { 1 } }
+impl Own[B] { fn own(self: B) -> Int { 1 } }
+fn main() -> Int { 0 }
+"##,
+        &[
+            (
+                "E1258",
+                "impl Pair[A, B]",
+                "type 'B' does not satisfy trait bound 'U: Show'",
+            ),
+            ("E1349", "impl Own[B]", "'B' does not implement 'Show'"),
+        ],
+    );
+}
