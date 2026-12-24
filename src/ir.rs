@@ -436,6 +436,13 @@ pub fn vector_around(place: &Expr) -> Option<&Expr> {
     vectors.map(|(vec, _)| vec).last()
 }
 
+/// Whether `callee` in a call that the checker resolved to `symbol` is the name
+/// of that function. A local with the same name has no part in the call. A call of
+/// a function value has no symbol.
+pub fn names_function(callee: &Expr, symbol: Option<SymbolId>) -> bool {
+    symbol.is_some() && matches!(callee.kind, ExprKind::Var(_))
+}
+
 /// Renders an assignment place for diagnostics: `p.a.0`, `v[index].x`.
 pub fn render_place(target: &str, path: &[PlaceProjection]) -> String {
     let mut out = target.to_string();

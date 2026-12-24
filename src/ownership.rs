@@ -4197,7 +4197,8 @@ fn visit_expr(expr: &ir::Expr, visit: &mut dyn FnMut(&ir::Expr)) {
 }
 
 /// The names a closure body uses that neither its parameters nor its own
-/// bindings define, in name order. Names of functions are among them.
+/// bindings define, in name order. Names of functions are among them, but not
+/// that of a function that is only called: a local can have the same name.
 fn free_variables(params: &[ir::ClosureParam], body: &ir::Block) -> BTreeSet<String> {
     let bound = params.iter().map(|param| param.name.clone()).collect();
     let mut free = FreeVariables {
@@ -4295,8 +4296,15 @@ impl FreeVariables {
                     });
                 }
             }
-            ir::ExprKind::Call { callee, args, .. } => {
-                self.expr(callee);
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol,
+                ..
+            } => {
+                if !ir::names_function(callee, *symbol) {
+                    self.expr(callee);
+                }
                 args.iter().for_each(|arg| self.expr(arg));
             }
             ir::ExprKind::TemplateLiteral { args, .. } => {

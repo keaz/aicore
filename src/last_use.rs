@@ -795,8 +795,14 @@ impl Lowering<'_> {
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 self.operands(&args.iter().collect::<Vec<_>>(), false, steps);
             }
-            ir::ExprKind::Call { callee, args, .. } => {
-                return self.call(expr.node, callee, args, steps);
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol,
+                ..
+            } => {
+                let is_function = ir::names_function(callee, *symbol);
+                return self.call(expr.node, callee, is_function, args, steps);
             }
             ir::ExprKind::StructInit { fields, .. } => {
                 let values: Vec<_> = fields.iter().map(|(_, value, _)| value).collect();
@@ -968,6 +974,7 @@ impl Lowering<'_> {
         &mut self,
         node: ir::NodeId,
         callee: &ir::Expr,
+        is_function: bool,
         args: &[ir::Expr],
         steps: &mut Vec<Step>,
     ) -> Value {
@@ -977,7 +984,7 @@ impl Lowering<'_> {
         let mut updates_first = false;
         match &callee.kind {
             ir::ExprKind::Var(name) => {
-                if self.lookup(name).is_some() {
+                if !is_function && self.lookup(name).is_some() {
                     operands.push(callee);
                 } else {
                     updates_first = self.mutable_methods.contains(last_segment(name));

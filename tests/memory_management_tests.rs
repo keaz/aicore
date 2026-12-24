@@ -5183,3 +5183,57 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// A call of the function `total` in a closure once counted as a use of the
+/// local `total`, so the closure took it.
+#[test]
+fn a_closure_leaves_a_local_with_the_name_of_a_called_function() {
+    assert_clean_output(
+        &format!(
+            r#"{NOISY}
+fn total(n: Int) -> Int {{ n + 1 }}
+fn lent(total: Ref[Noisy]) -> Int {{
+    let f = |n: Int| -> Int {{ total(n) }};
+    f(3) + len(total.name)
+}}
+
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    {{
+        let total = make("guard");
+        let f = |n: Int| -> Int {{ total(n) }};
+        let g = |n: Int| -> Int {{ let inner = |m: Int| -> Int {{ total(m) }}; inner(n) + total(n) }};
+        println_int(f(1) + g(1));
+        println_str(total.name);
+        println_int(lent(&total));
+        let kept = total;
+        println_int(f(2));
+        println_str(kept.name);
+    }};
+    {{
+        // The closure uses both.
+        let total = make("both");
+        let f = |n: Int| -> Int {{ total(n) + len(total.name) }};
+        println_int(f(1));
+    }};
+    {{
+        let total = f"text{{total(6)}}";
+        let f = |n: Int| -> Int {{ total(n) }};
+        println_str(f"{{total}} {{f(1)}}");
+    }};
+    0
+}}
+"#
+        ),
+        &[
+            "6",
+            "guard",
+            "9",
+            "3",
+            "guard",
+            "drop guard",
+            "6",
+            "drop both",
+            "text7 2",
+        ],
+    );
+}

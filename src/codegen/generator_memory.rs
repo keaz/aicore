@@ -3327,10 +3327,7 @@ impl<'a> Generator<'a> {
         let is_viewed = callee
             .and_then(|callee| self.program.ownership.functions.get(&callee))
             .is_some_and(|summary| summary.viewed.contains(&index));
-        if is_viewed
-            && innermost_temp(fctx, &value).is_some()
-            && self.type_is_unique(&value.ty)
-        {
+        if is_viewed && innermost_temp(fctx, &value).is_some() && self.type_is_unique(&value.ty) {
             self.emit_retain(&value, fctx)
         } else {
             self.own_operand(value, fctx)

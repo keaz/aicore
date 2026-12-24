@@ -4671,8 +4671,15 @@ fn collect_closure_captures_expr(
                 captures.insert(name.clone());
             }
         }
-        ir::ExprKind::Call { callee, args, .. } => {
-            if let Some(path) = extract_callee_path(callee) {
+        ir::ExprKind::Call {
+            callee,
+            args,
+            symbol,
+            ..
+        } => {
+            if ir::names_function(callee, *symbol) {
+                // A local with the same name stays outside.
+            } else if let Some(path) = extract_callee_path(callee) {
                 // A callee name from outside the closure that is not a
                 // function is a captured `Fn` value (`|x| f(x)`). The root of
                 // a longer path is a captured local (`s.f(x)`) or a module
