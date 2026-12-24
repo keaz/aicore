@@ -96,7 +96,7 @@ reason.
 `make examples-asan-check` and `make examples-tsan-check`
 (`scripts/ci/sanitizer-gate.py`) run the examples with AddressSanitizer, and
 those that use threads with ThreadSanitizer. `make memory-fuzz` runs random
-programs that move, share, borrow and change values. See
+programs that move, share, borrow and change values, some of them with panics. See
 [Memory gates](verification-quality/memory-gates.md) for what each gate finds
 and how to work with a failure.
 

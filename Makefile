@@ -364,12 +364,20 @@ examples-tsan-check:
 
 memory-fuzz:
 	python3 scripts/ci/memory-fuzz.py
+	python3 scripts/ci/memory-fuzz.py --panics calls --count 50
+	python3 scripts/ci/memory-fuzz.py --panics drops --count 50
 
 # The front end takes most of the time, so this uses a release build.
 memory-fuzz-nightly:
 	$(CARGO) build --locked --release --bin aic
 	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 \
 		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$(MEMORY_FUZZ_COUNT)" \
+		--output target/e8/memory-fuzz
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --panics calls \
+		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
+		--output target/e8/memory-fuzz
+	python3 scripts/ci/memory-fuzz.py --aic target/release/aic --batch 100 --panics drops \
+		--first-seed "$(MEMORY_FUZZ_FIRST_SEED)" --count "$$(( $(MEMORY_FUZZ_COUNT) / 10 ))" \
 		--output target/e8/memory-fuzz
 
 memory-soak:

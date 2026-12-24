@@ -9,7 +9,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-leak-check` | every example, three builds | leaks, open handles, double releases; output that differs between the builds | a wrong read that does not change the output |
 | `make examples-asan-check` | every example, `--asan` | each read and write of a released block, also when the output is right; accesses outside of a block | leaks; a wrong value in memory that is still valid |
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
-| `make memory-fuzz` | 200 random programs with fixed seeds, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
+| `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
 | `make memory-speed` (macOS) | seven programs with many calls, loops, closures and vectors, `--release` | more than 20% more instructions or cycles than the baseline | other programs; a loss that takes less than 20% |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
@@ -49,6 +49,8 @@ reduced program (output):
 2. Save the reduced program and run it with `aic run FILE --check-leaks`, once with and once without `--count-every-copy`.
 3. If it is right with `--count-every-copy` and wrong without, the mistake is in the analysis or in the code that uses it: `src/ownership/data.rs`, `src/last_use.rs` or `src/codegen/generator_borrow.rs`. If it is wrong in both builds, look into `src/codegen/generator_memory.rs` and the runtime.
 4. Add the reduced program as a test to `tests/memory_management_tests.rs`.
+
+**Programs that panic.** With `--panics calls`, a helper function that most expressions use panics for one of 13 texts. With `--panics drops`, a `drop` method panics once in each case. Each case runs in a task, where the panic ends. The case then has to release everything exactly once, in the same order in all builds. A mistake here is often in the lines that say what a function owns, see "Panics and Unwinding" in [AI agent implementation](../ai-agent-implementation.md).
 
 Clang itself stops at a few very large functions with `--asan` ("error in backend: Incomplete scavenging after 2nd pass", about 3 of 100 programs with 100 cases). The gate builds such a program again with `-O1` and says how many there were.
 

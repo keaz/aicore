@@ -18,6 +18,7 @@ smaller without a parser.
 from __future__ import annotations
 
 import random
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -141,6 +142,34 @@ fn renew(d: RefMut[Noisy], new: Noisy) -> () effects { io } capabilities { io } 
 
 fn show(r: Result[String, String]) -> () effects { io } capabilities { io } { match r { Ok(s) => println_str(both("ok", s)), Err(s) => println_str(both("err", s)) } }
 '''
+
+# Where a program can panic, with the text of the prelude for it. `both` is in most
+# expressions, so a panic in a call can come everywhere. A second panic, in a `drop`
+# method that the first one runs, ends the program. So `drop` does not use `both`
+# then, or panics only once in each case.
+BOTH = "fn both(a: String, b: String) -> String { "
+SAY_DROP = 'println_str(f"drop {self.name} {sv(self.tags)}"); '
+PANICS = {
+    "calls": {
+        BOTH: BOTH + "let _ = [0][(sl(a) * 7 + sl(b) * 3) % 13 / 12]; ",
+        SAY_DROP: 'println_str(f"drop {self.name} {self.tags.len}"); ',
+    },
+    "drops": {
+        SAY_DROP: SAY_DROP
+        + 'if sl(self.name) % 3 == 0 { match env.get("AIC_FUZZ_PANIC") '
+        '{ Ok(_) => { let _ = env.remove("AIC_FUZZ_PANIC"); let _ = [0][1]; }, Err(_) => () } }; ',
+    },
+}
+
+# Runs a case in a task of its own, which is where a panic ends.
+GUARDED = '''fn guarded(work: Fn() -> ()) -> () effects { io } capabilities { io } {
+let _ = env.set("AIC_FUZZ_PANIC", "1");
+match try_spawn(work) { Ok(task) => match join_value(task) { Ok(_) => (), Err(Panic) => println_str("panic"), Err(_) => println_str("no result") }, Err(_) => println_str("no task") }
+}
+'''
+
+EFFECTS = "effects { io } capabilities { io }"
+PANIC_EFFECTS = "effects { io, env, concurrency } capabilities { io, env, concurrency }"
 
 TYPES = {
     "S": "String",
@@ -1251,6 +1280,15 @@ def program(cases: list[Case], prelude: str = PRELUDE) -> str:
     calls = "".join(f'println_str("{MARKER}{case.seed}"); run{case.seed}();\n' for case in cases)
     main = f"fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{calls}0\n}}\n"
     return "\n".join([prelude, *(case.text() for case in cases), main])
+
+
+def with_panics(source: str, place: str) -> str:
+    """A program of `program`, where a case can panic at a `place` of `PANICS`."""
+    for text, other in PANICS[place].items():
+        source = source.replace(text, other)
+    source = source.replace("import std.io;", "import std.io;\nimport std.env;\nimport std.concurrent;")
+    source = re.sub(r"^(println_str\(.*\); )(run\d+)\(\);$", r"\1guarded(|| -> () { \2(); });", source, flags=re.MULTILINE)
+    return (source + GUARDED).replace(EFFECTS, PANIC_EFFECTS)
 
 
 def reductions(node: Node) -> Iterator[Node]:

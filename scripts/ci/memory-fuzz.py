@@ -16,6 +16,7 @@ seed. For a failure the gate prints the seed, the command that repeats it, and
 a reduced program that still fails.
 
     memory-fuzz.py                               the cases of `make ci`
+    memory-fuzz.py --panics calls                the same cases, which can panic
     memory-fuzz.py --first-seed 7 --count 1      one case
     memory-fuzz.py --count 100000 --batch 100    the nightly run
 """
@@ -33,7 +34,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import example_programs as examples
-from memory_programs import MARKER, PRELUDE, Case, indented, make_case, program, reductions
+from memory_programs import (
+    MARKER,
+    PANICS,
+    PRELUDE,
+    Case,
+    indented,
+    make_case,
+    program,
+    reductions,
+    with_panics,
+)
 
 TIMEOUT_SECONDS = 120
 
@@ -92,10 +103,15 @@ class Run:
 class Runner:
     """Runs programs with one compiler."""
 
-    def __init__(self, aic: str, runs: list[tuple[str, ...]]):
+    def __init__(self, aic: str, runs: list[tuple[str, ...]], panics: str | None):
         self.aic = aic
         self.runs = runs
+        self.panics = panics
         self.retried: set[str] = set()
+
+    def source(self, cases: list[Case], prelude: str = PRELUDE) -> str:
+        source = program(cases, prelude)
+        return with_panics(source, self.panics) if self.panics else source
 
     def run(self, source: str, flags: tuple[str, ...]) -> Run:
         with tempfile.TemporaryDirectory(prefix="aic-memory-fuzz.") as name:
@@ -138,7 +154,7 @@ class Runner:
 
     def problems(self, cases: list[Case], prelude: str, kind: str) -> Iterator[Problem]:
         """With a `kind`, leaves out the runs that cannot show such a problem."""
-        source = program(cases, prelude)
+        source = self.source(cases, prelude)
         reference = None
         if kind in ("", "reference", "output"):
             reference = self.run(source, REFERENCE)
@@ -261,17 +277,19 @@ def explain(runner: Runner, cases: list[Case], problem: Problem, options, number
         f"FAILED {problem.kind}: {problem.detail}",
         f"seed {seeds[0]}; repeat it with:",
         f"    python3 scripts/ci/memory-fuzz.py --first-seed {seeds[0]} --count {count}"
-        + (f" --batch {count}" if count > 1 else ""),
+        + (f" --batch {count}" if count > 1 else "")
+        + (f" --panics {runner.panics}" if runner.panics else ""),
     ]
     prelude = PRELUDE
     if case and number < options.reduce:
         case, prelude = reduce(runner, case, problem, options.jobs, options.reduce_seconds)
         lines.append(f"reduced program ({problem.kind}):")
-        lines.append(indented(program([case], prelude)))
+        lines.append(indented(runner.source([case], prelude)))
     if options.output:
         options.output.mkdir(parents=True, exist_ok=True)
-        file = options.output / f"seed-{seeds[0]}.aic"
-        file.write_text(indented(program([case] if case else cases, prelude)), encoding="utf-8")
+        name = f"seed-{seeds[0]}-{runner.panics}" if runner.panics else f"seed-{seeds[0]}"
+        file = options.output / f"{name}.aic"
+        file.write_text(indented(runner.source([case] if case else cases, prelude)), encoding="utf-8")
         lines.append(f"saved as {file}")
     return "\n".join(lines)
 
@@ -281,6 +299,7 @@ def main() -> int:
     parser.add_argument("--first-seed", type=int, default=FIRST_SEED)
     parser.add_argument("--count", type=int, default=COUNT, help="number of cases")
     parser.add_argument("--batch", type=int, default=25, help="cases in one program")
+    parser.add_argument("--panics", choices=PANICS, help="let the cases panic there")
     parser.add_argument("--minutes", type=float, help="start no new program after this time")
     parser.add_argument("--no-asan", action="store_true", help="leave the third run out")
     parser.add_argument("--reduce", type=int, default=2, help="number of failures to reduce")
@@ -289,7 +308,8 @@ def main() -> int:
     examples.add_common_options(parser)
     options = parser.parse_args()
 
-    runner = Runner(examples.compiler(options), [CHECKED] if options.no_asan else [CHECKED, ADDRESS])
+    runs = [CHECKED] if options.no_asan else [CHECKED, ADDRESS]
+    runner = Runner(examples.compiler(options), runs, options.panics)
     started = time.monotonic()
     end = started + options.minutes * 60 if options.minutes else float("inf")
     last = options.first_seed + options.count
@@ -308,8 +328,9 @@ def main() -> int:
         if problem:
             failures.append((cases, problem))
     seconds = time.monotonic() - started
+    panics = f" with panics in {options.panics}" if options.panics else ""
     print(
-        f"memory-fuzz: {done} cases from seed {options.first_seed} in {seconds:.0f} s: "
+        f"memory-fuzz: {done} cases{panics} from seed {options.first_seed} in {seconds:.0f} s: "
         f"{len(failures)} of {-(-done // options.batch)} programs failed"
     )
     if runner.retried:
