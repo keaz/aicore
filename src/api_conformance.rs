@@ -244,11 +244,8 @@ impl FastContext {
     fn package_modules(&self) -> Vec<String> {
         let entry = self.resolution.entry_module.clone();
         let entry = entry.unwrap_or_else(|| "<root>".to_string());
-        let packages = &self.resolution.module_packages;
         let is_of_package = |module: &String| {
-            *module != entry
-                && !module.starts_with("std.")
-                && packages.get(module) == packages.get(&entry)
+            *module != entry && self.resolution.is_module_of_entry_package(module)
         };
         let modules = self.item_modules.iter().flatten();
         let modules = modules.map(|module| module.join("."));

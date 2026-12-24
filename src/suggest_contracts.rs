@@ -4,9 +4,10 @@ use serde::Serialize;
 
 use crate::ast::{
     decode_internal_const, decode_internal_type_alias, BinOp, Block, Expr, ExprKind, Function,
-    Item, Program, Stmt, UnaryOp,
+    Item, Stmt, UnaryOp,
 };
 use crate::driver::FrontendOutput;
+use crate::ir;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SuggestContractsResponse {
@@ -16,6 +17,8 @@ pub struct SuggestContractsResponse {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FunctionContractSuggestion {
     pub function: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub suggested_requires: Vec<ContractClauseSuggestion>,
     pub suggested_ensures: Vec<ContractClauseSuggestion>,
 }
@@ -46,6 +49,7 @@ struct ClauseEvidence {
 
 struct FunctionEntry<'a> {
     name: String,
+    module: Option<String>,
     function: &'a Function,
 }
 
@@ -60,28 +64,28 @@ struct ReturnEvidence {
     reason: String,
 }
 
+/// The functions of the package that get a suggestion.
 pub fn analyze(front: &FrontendOutput) -> SuggestContractsResponse {
-    let mut functions = collect_functions(&front.ast);
-    functions.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut functions = collect_functions(front);
+    functions.sort_by(|left, right| (&left.name, &left.module).cmp(&(&right.name, &right.module)));
 
-    let mut suggestions = Vec::with_capacity(functions.len());
-    for entry in functions {
-        suggestions.push(analyze_function(entry));
+    let suggestions = functions.into_iter().map(analyze_function);
+    let suggestions = suggestions.filter(|suggestion| {
+        !suggestion.suggested_requires.is_empty() || !suggestion.suggested_ensures.is_empty()
+    });
+    SuggestContractsResponse {
+        suggestions: suggestions.collect(),
     }
-
-    SuggestContractsResponse { suggestions }
 }
 
 pub fn format_text(response: &SuggestContractsResponse) -> String {
     let mut lines = Vec::new();
-    let mut rendered = 0usize;
 
     for suggestion in &response.suggestions {
-        if suggestion.suggested_requires.is_empty() && suggestion.suggested_ensures.is_empty() {
-            continue;
-        }
-        rendered += 1;
-        lines.push(format!("function {}", suggestion.function));
+        let module = suggestion.module.iter();
+        let module = module.map(|module| format!(" (module {module})"));
+        let module = module.collect::<String>();
+        lines.push(format!("function {}{module}", suggestion.function));
         lines.push("  requires:".to_string());
         append_clause_lines(&mut lines, &suggestion.suggested_requires);
         lines.push("  ensures:".to_string());
@@ -89,7 +93,7 @@ pub fn format_text(response: &SuggestContractsResponse) -> String {
         lines.push(String::new());
     }
 
-    if rendered == 0 {
+    if response.suggestions.is_empty() {
         "suggest-contracts: no contract suggestions".to_string()
     } else {
         while matches!(lines.last(), Some(last) if last.is_empty()) {
@@ -113,10 +117,10 @@ fn append_clause_lines(lines: &mut Vec<String>, clauses: &[ContractClauseSuggest
     }
 }
 
-fn collect_functions(program: &Program) -> Vec<FunctionEntry<'_>> {
+fn collect_functions(front: &FrontendOutput) -> Vec<FunctionEntry<'_>> {
     let mut functions = Vec::new();
-    for item in &program.items {
-        match item {
+    for (index, module) in front.package_items() {
+        match &front.ast.items[index] {
             Item::Function(function) => {
                 if decode_internal_type_alias(&function.name).is_some()
                     || decode_internal_const(&function.name).is_some()
@@ -125,6 +129,7 @@ fn collect_functions(program: &Program) -> Vec<FunctionEntry<'_>> {
                 }
                 functions.push(FunctionEntry {
                     name: function.name.clone(),
+                    module,
                     function,
                 });
             }
@@ -132,14 +137,20 @@ fn collect_functions(program: &Program) -> Vec<FunctionEntry<'_>> {
                 for method in &trait_def.methods {
                     functions.push(FunctionEntry {
                         name: format!("{}::{}", trait_def.name, method.name),
+                        module: module.clone(),
                         function: method,
                     });
                 }
             }
             Item::Impl(impl_def) => {
-                for method in &impl_def.methods {
+                // The IR has the name with the type: `Money::eq`.
+                let ir::Item::Impl(lowered) = &front.ir.items[index] else {
+                    continue;
+                };
+                for (method, lowered) in impl_def.methods.iter().zip(&lowered.methods) {
                     functions.push(FunctionEntry {
-                        name: format!("{}::{}", impl_def.trait_name, method.name),
+                        name: lowered.name.clone(),
+                        module: module.clone(),
                         function: method,
                     });
                 }
@@ -169,6 +180,7 @@ fn analyze_function(entry: FunctionEntry<'_>) -> FunctionContractSuggestion {
 
     FunctionContractSuggestion {
         function: entry.name,
+        module: entry.module,
         suggested_requires: requires.into_suggestions(existing_requires.as_deref()),
         suggested_ensures: ensures.into_suggestions(existing_ensures.as_deref()),
     }

@@ -96,7 +96,7 @@ Reasoning metadata notes:
 | `aic ir [input] --emit json|text` | Inspecting canonical frontend IR | IR JSON/text |
 | `aic impact <function> [input]` | Blast-radius estimation for refactors | JSON impact report |
 | `aic suggest-effects <input>` | Inferring missing effects/capabilities | JSON suggestions |
-| `aic suggest-contracts <input> [--json]` | Contract proposal generation | Text/JSON suggestions |
+| `aic suggest-contracts <input> [--json]` | Contract proposal generation | Text/JSON suggestions, only for functions of the package that get one |
 | `aic validate-call <target> --arg <type> ... [--project <path>] [--offline]` | Fast-path callable existence and argument compatibility check | JSON validation report |
 | `aic validate-type <type_expr> [--project <path>] [--offline]` | Fast-path type-expression parsing and symbol visibility check | JSON validation report |
 | `aic suggest --partial <text> [--project <path>] [--limit <n>]` | Ranked symbol suggestion for partial/hallucinated names | JSON candidate report |

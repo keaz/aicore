@@ -38,6 +38,17 @@ pub struct Resolution {
     pub module_packages: BTreeMap<String, String>,
 }
 
+impl Resolution {
+    /// Whether `module` belongs to the package of the entry file. `std` and
+    /// the packages that it depends on do not.
+    pub fn is_module_of_entry_package(&self, module: &str) -> bool {
+        let package = |module: &str| self.module_packages.get(module);
+        let entry = self.entry_module.as_deref().unwrap_or("<root>");
+        module == entry
+            || !module.starts_with("std.") && module != "std" && package(module) == package(entry)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FunctionInfo {
     pub symbol: ir::SymbolId,

@@ -14,6 +14,8 @@ pub struct SuggestEffectsResponse {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FunctionEffectSuggestion {
     pub function: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub current_effects: Vec<String>,
     pub required_effects: Vec<String>,
     pub missing_effects: Vec<String>,
@@ -25,8 +27,10 @@ pub struct FunctionEffectSuggestion {
 }
 
 pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
-    let mut functions = collect_user_functions(&front.ir);
-    functions.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut functions = collect_user_functions(front);
+    functions.sort_by(|(left, left_module), (right, right_module)| {
+        (&left.name, left_module).cmp(&(&right.name, right_module))
+    });
     let mut module_by_symbol = BTreeMap::new();
     for ((module, _), info) in &front.resolution.module_function_infos {
         module_by_symbol
@@ -35,7 +39,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
     }
 
     let mut suggestions = Vec::new();
-    for function in functions {
+    for (function, module) in functions {
         let function_key = module_by_symbol
             .get(&function.symbol)
             .map(|module| qualified_function_key(module, &function.name))
@@ -117,6 +121,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
 
         suggestions.push(FunctionEffectSuggestion {
             function: function.name.clone(),
+            module,
             current_effects,
             required_effects,
             missing_effects: missing,
@@ -164,12 +169,11 @@ fn display_function_name(name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-fn collect_user_functions(program: &ir::Program) -> Vec<&ir::Function> {
-    program
-        .items
-        .iter()
-        .filter_map(|item| {
-            let ir::Item::Function(func) = item else {
+fn collect_user_functions(front: &FrontendOutput) -> Vec<(&ir::Function, Option<String>)> {
+    front
+        .package_items()
+        .filter_map(|(index, module)| {
+            let ir::Item::Function(func) = &front.ir.items[index] else {
                 return None;
             };
             if decode_internal_type_alias(&func.name).is_some()
@@ -177,7 +181,7 @@ fn collect_user_functions(program: &ir::Program) -> Vec<&ir::Function> {
             {
                 return None;
             }
-            Some(func)
+            Some((func, module))
         })
         .collect::<Vec<_>>()
 }

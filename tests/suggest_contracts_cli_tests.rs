@@ -118,3 +118,90 @@ fn suggest_contracts_text_mode_is_human_readable() {
     assert!(stdout.contains("ensures:"));
     assert!(stdout.contains("confidence="));
 }
+
+/// A package with a `std` import, a dependency and two functions named `area`.
+fn write_package() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let files = [
+        (
+            "aic.toml",
+            "[package]\nname = \"shop\"\nmain = \"src/main.aic\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
+        ),
+        (
+            "src/main.aic",
+            "module shop.main;
+import std.io;
+import shop.shapes;
+import lib.numbers;
+fn area(x: Int) -> Int { x }
+fn log(x: Int) -> () { print_int(x) }
+fn unclear(x: Int) -> Int { let y = if number(1) { x } else { 2 }; y }
+fn main() -> Int effects { io } { log(size(1)); 0 }
+",
+        ),
+        (
+            "src/shapes.aic",
+            "module shop.shapes;
+import std.traits;
+struct Sq { s: Int }
+impl Eq[Sq] { fn eq(self: Sq, other: Sq) -> Bool { self.s == other.s } }
+fn area(s: Int) -> Int { s }
+pub fn size(s: Int) -> Int { s }
+",
+        ),
+        (
+            "lib/aic.toml",
+            "[package]\nname = \"lib\"\nmain = \"src/numbers.aic\"\n",
+        ),
+        (
+            "lib/src/numbers.aic",
+            "module lib.numbers;\npub fn number(x: Int) -> Bool { true }\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write file");
+    }
+    dir
+}
+
+fn suggested_functions(args: &[&str]) -> Vec<(String, String)> {
+    let output = run_aic(args);
+    let payload: Value = serde_json::from_slice(&output.stdout).expect("parse json payload");
+    let text = |value: &Value| value.as_str().expect("text").to_string();
+    let suggestions = payload["suggestions"].as_array().expect("suggestions");
+    let names = suggestions.iter();
+    names
+        .map(|entry| (text(&entry["module"]), text(&entry["function"])))
+        .collect()
+}
+
+#[test]
+fn suggestions_are_for_functions_of_the_package_only() {
+    let package = write_package();
+    let input = package.path().to_string_lossy().to_string();
+    let expected = |names: &[(&str, &str)]| {
+        let names = names.iter();
+        names
+            .map(|(module, name)| (module.to_string(), name.to_string()))
+            .collect::<Vec<_>>()
+    };
+
+    // `unclear` has no suggestion, and `number` belongs to another package.
+    assert_eq!(
+        suggested_functions(&["suggest-contracts", &input, "--json"]),
+        expected(&[
+            ("shop.shapes", "Sq::eq"),
+            ("shop.main", "area"),
+            ("shop.shapes", "area"),
+            ("shop.main", "log"),
+            ("shop.main", "main"),
+            ("shop.shapes", "size"),
+        ])
+    );
+    assert_eq!(
+        suggested_functions(&["suggest-effects", &input]),
+        expected(&[("shop.main", "log"), ("shop.main", "main")])
+    );
+}

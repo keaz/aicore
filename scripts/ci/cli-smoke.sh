@@ -75,6 +75,8 @@ expect_json 'report["direct_callers"] == ["agent_commands.main.points", "agent_c
   impact adult "$AGENT_PROJECT"
 expect_json 'report["ok"] and report["modules"] == ["agent_commands.main", "agent_commands.users"]' \
   validate-type 'Option[User]' --project "$AGENT_PROJECT"
+expect_json '[entry["function"] for entry in report["suggestions"]] == ["adult", "child", "main", "older", "points"]' \
+  suggest-contracts "$AGENT_PROJECT" --json
 
 [[ -f "$OBJ_ARTIFACT" ]]
 [[ -f "$LIB_ARTIFACT" ]]

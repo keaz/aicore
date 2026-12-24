@@ -45,6 +45,21 @@ pub struct FrontendOutput {
 }
 
 impl FrontendOutput {
+    /// The items of the package of the entry file with their modules, and not
+    /// those of `std` and of other packages. An index finds the item in `ast`
+    /// and in `ir`. The module is empty in a file without a `module` line.
+    pub fn package_items(&self) -> impl Iterator<Item = (usize, Option<String>)> + '_ {
+        let modules = self.item_modules.iter().enumerate();
+        modules.filter_map(|(index, module)| {
+            let module = module.as_ref().map(|module| module.join("."));
+            let is_own = |module: &String| self.resolution.is_module_of_entry_package(module);
+            module
+                .as_ref()
+                .is_none_or(is_own)
+                .then_some((index, module))
+        })
+    }
+
     /// What each function does with its parameters, or `None` when the program
     /// has errors.
     pub fn parameter_modes(&self) -> Option<BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>> {

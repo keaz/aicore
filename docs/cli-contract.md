@@ -349,9 +349,11 @@ Usage:
 aic suggest-effects <input>
 ```
 
-Per-suggestion fields (deterministic ordering by function name):
+Per-suggestion fields (deterministic ordering by function name, only functions of the package and not
+of `std` or a dependency):
 
 - `function`
+- `module` (missing in a file without a `module` line)
 - `current_effects`
 - `required_effects`
 - `missing_effects`
@@ -377,8 +379,10 @@ aic suggest-contracts <input> --json
 
 JSON payload:
 
-- `suggestions[]` (deterministic ordering by function name)
-- `function`
+- `suggestions[]` (deterministic ordering by function name, only functions of the package with at least
+  one suggestion)
+- `function` (`Type::method` for a method)
+- `module` (missing in a file without a `module` line)
 - `suggested_requires[]`
   - `expr`
   - `confidence`
