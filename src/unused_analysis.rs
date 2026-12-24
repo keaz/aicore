@@ -584,7 +584,8 @@ impl<'a> Analyzer<'a> {
                     ));
                 }
                 ast::Item::Trait(trait_def) => {
-                    for method in &trait_def.methods {
+                    // Without a body there is nothing that could use a parameter.
+                    for method in trait_def.methods.iter().filter(|it| it.is_default) {
                         self.diagnostics.extend(collect_unused_variable_warnings(
                             method,
                             self.file,
@@ -1110,6 +1111,21 @@ mod tests {
             "resolve diagnostics={resolve_diags:#?}"
         );
         analyze_unused_warnings(&program, &resolution, item_modules.as_slice(), file, source)
+    }
+
+    #[test]
+    fn a_trait_method_uses_its_parameters_only_in_a_default_body() {
+        let source = "module demo.main;\n\
+                      trait Shape[T] {\n\
+                      fn scaled(self: T, by: Int) -> Int;\n\
+                      fn twice(self: T, unused: Int) -> Int { let gone = 1; self.scaled(2) }\n\
+                      }\n\
+                      fn main() -> Int { 0 }\n";
+        let messages: Vec<_> = analyze(source).into_iter().map(|it| it.message).collect();
+        assert_eq!(
+            messages,
+            ["unused variable 'gone'", "unused variable 'unused'"]
+        );
     }
 
     #[test]
