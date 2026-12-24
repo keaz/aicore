@@ -156,7 +156,7 @@ error[E1277]: use of moved value 'scores'
       = value moved here, into 'archive'
   --> examples/core/moved_by_call_invalid.aic:14:12
       = 'archive' passes 'scores' to 'finish' here, and the last function of these calls, 'close_map', takes it over
-  --> std/map.aic:202:29
+  --> std/map.aic:210:29
       = 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over
 ```
 
@@ -419,7 +419,7 @@ Memory:
 
 - A change through a `RefMut` keeps the [value semantics](#value-semantics-of-collections): what shares storage with the place does not see it. The storage is copied before the first change when it has a second owner, and later changes work in place. The contents of a box get their own cell when `&mut *b` is taken, and a vector its own elements when `&mut v[i]` is taken.
 - The index in `&v[i]` is checked when the reference is made. An element that does not exist stops the program with `index_out_of_bounds{op:index}`.
-- What a reference names belongs to its owner. Nothing is moved out from behind a reference (`E1327` for a value with one owner), and the end of a reference releases nothing. `*r = value` releases the old value, and runs its `drop`.
+- What a reference names belongs to its owner. Nothing is moved out from behind a reference, and the end of a reference releases nothing. For a value with one owner, `*r` is therefore only a name for the value in its place, also as the result of a function such as `fn current(r: Ref[Job]) -> Job { *r }`. The caller can read it. To keep it is `E1327`, and to use it after the owner gave the value up is `E1277`. `*r = value` releases the old value, and runs its `drop`.
 
 Examples: [`references.aic`](../../examples/core/references.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
 
@@ -725,7 +725,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 
 It prints `close 2`, `close 1` and `the task failed`. `read` only borrowed the second door, so its owner closes it, once.
 
-- **Where it ends.** A panic in a task ends this task. `join_value` returns `Err(Panic)`, a scope gets the same error, and the other tasks go on. A panic in `main` ends the program with exit code 1, after the `drop` methods.
+- **Where it ends.** A panic in a task ends this task. `join_value` returns `Err(Panic)`, and so does `scope_join_all` for a scope with such a task. The other tasks go on. `try_scoped` returns the result of its closure, also when a task of the scope ended with a panic, so call `scope_join_all` in the closure to see it. A panic in `main` ends the program with exit code 1, after the `drop` methods.
 - **What it releases:** locals, temporaries, arguments that were ready for a call, the captured values of closures, the frames of `async` functions, and guards of locks.
 - **A change through a `RefMut`** or in a `&mut self` method that came before the panic stays. The owner of the place releases the new value.
 - **A panic in a `drop` method** does not keep the other values of the function, or the other parts of the same value, from their end.
@@ -779,6 +779,7 @@ An allocation never fails silently. When there is no memory for a value, the pro
 AICore runtime: out of memory: cannot allocate 40000000000000000 bytes
 ```
 
+- The program itself has this exit code. `aic run` returns 1 for every program that fails.
 - This is not a panic. No `drop` method runs and no handle is closed, because that could need memory too. Nothing in the program can catch it. Text that the program printed before is not lost.
 - A size that no memory can have ends the program in the same way, such as `vec.reserve(v, 9223372036854775807)`.
 - Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply or an HTTP body that is too long.
@@ -815,7 +816,7 @@ Each nested call needs room on the stack of its thread. A recursion that is too 
 AICore runtime: stack overflow: the program has too many nested calls
 ```
 
-As above, no `drop` method runs and nothing in the program can catch it.
+As above, no `drop` method runs, nothing in the program can catch it, and `aic run` returns 1.
 
 | Thread | Stack |
 |---|---|

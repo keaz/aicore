@@ -62,6 +62,8 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `2`: command-line usage error (argument parsing/conflicting flags)
 - `3`: internal/tooling failure (unexpected IO/process/runtime error)
 
+`aic run` returns `1` for every program that does not end with exit code 0, whatever its own exit code or signal was. To see the exit code of the program, build it with `aic build` and start it yourself.
+
 ## Stable commands
 
 - `aic init`
