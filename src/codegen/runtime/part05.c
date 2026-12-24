@@ -3160,6 +3160,46 @@ static int aic_rt_http_server_parse_transfer_encoding(
     return 1;
 }
 
+/* Whether `token`, in lower case, is an item of a list with commas. The case of the
+ * list does not matter. */
+static int aic_rt_http_server_list_has(const char* list, size_t len, const char* token) {
+    size_t start = 0;
+    while (start < len) {
+        size_t end = start;
+        while (end < len && list[end] != ',') {
+            end++;
+        }
+        size_t next = end + 1;
+        while (start < end && (list[start] == ' ' || list[start] == '\t')) {
+            start++;
+        }
+        while (end > start && (list[end - 1] == ' ' || list[end - 1] == '\t')) {
+            end--;
+        }
+        if (aic_rt_ascii_eq_lit_ci(list + start, end - start, token)) {
+            return 1;
+        }
+        start = next;
+    }
+    return 0;
+}
+
+/* The length of the empty lines before a request. They do not count as a part of
+ * it: some clients send one after a body (RFC 9112, 2.2). */
+static size_t aic_rt_http_server_empty_lines(const char* bytes, size_t len) {
+    size_t skipped = 0;
+    while (skipped < len && (bytes[skipped] == '\r' || bytes[skipped] == '\n')) {
+        skipped++;
+    }
+    return skipped;
+}
+
+/* What a request says about its answer: the connection stays open afterwards, the
+ * answer has to say so (HTTP/1.0), the answer has no body (HEAD). */
+#define AIC_RT_HTTP_ANSWER_STAYS_OPEN 1
+#define AIC_RT_HTTP_ANSWER_SAYS_OPEN 2
+#define AIC_RT_HTTP_ANSWER_NO_BODY 4
+
 /*
  * Returns:
  *   0 => complete and valid chunked body
@@ -3393,6 +3433,8 @@ static int64_t aic_rt_http_server_headers_to_map(
     int64_t* out_content_length,
     int* out_has_content_length,
     int* out_has_chunked_transfer,
+    int* out_says_close,
+    int* out_says_keep_alive,
     int64_t header_count_limit
 ) {
     if (out_handle != NULL) {
@@ -3532,6 +3574,10 @@ static int64_t aic_rt_http_server_headers_to_map(
             if (out_has_chunked_transfer != NULL) {
                 *out_has_chunked_transfer = 1;
             }
+        } else if (aic_rt_ascii_eq_lit_ci(lower_name, raw_name_len, "connection")) {
+            *out_says_close |= aic_rt_http_server_list_has(value_ptr, value_len, "close");
+            *out_says_keep_alive |=
+                aic_rt_http_server_list_has(value_ptr, value_len, "keep-alive");
         }
 
         free(lower_name);
@@ -3559,6 +3605,70 @@ int64_t aic_rt_http_server_accept(int64_t listener, int64_t timeout_ms, int64_t*
     }
     int64_t rc = aic_rt_net_tcp_accept(listener, timeout_ms, out_handle);
     return aic_rt_http_server_map_net_error(rc);
+}
+
+/* Notes what a request says about its answer, and gives the bytes after it back. */
+static int64_t aic_rt_http_server_end_read(
+    int64_t conn,
+    int answer,
+    const char* rest,
+    size_t rest_len
+) {
+    AIC_RT_USE_SOCKET(slot, conn);
+    if (slot == NULL) {
+        return 8;
+    }
+    atomic_store(&slot->http_answer, answer);
+    return aic_rt_net_keep(conn, rest, rest_len);
+}
+
+static int aic_rt_http_server_answer_of(int64_t conn) {
+    AIC_RT_USE_SOCKET(slot, conn);
+    return slot == NULL ? 0 : atomic_load(&slot->http_answer);
+}
+
+/* What the last request says about the connection: 0 the answer is the last one, 1
+ * the connection stays open, 2 it stays open and the answer has to say so. */
+int64_t aic_rt_http_server_persistence(int64_t conn, int64_t* out_mode) {
+    int answer = aic_rt_http_server_answer_of(conn);
+    if ((answer & AIC_RT_HTTP_ANSWER_STAYS_OPEN) == 0) {
+        *out_mode = 0;
+    } else {
+        *out_mode = (answer & AIC_RT_HTTP_ANSWER_SAYS_OPEN) == 0 ? 1 : 2;
+    }
+    return 0;
+}
+
+/* Waits for the first byte of the next request, which stays for the read of the
+ * request. `*out_ready` is 0 when the connection ended or no request began in time.
+ * The time between two requests is not idle time inside of a request, so the limit
+ * AIC_RT_LIMIT_HTTP_READ_IDLE_MS does not count here. */
+int64_t aic_rt_http_server_wait_request(int64_t conn, int64_t timeout_ms, int64_t* out_ready) {
+    *out_ready = 0;
+    if (timeout_ms < 0) {
+        return 8;
+    }
+    aic_rt_http_limits_ensure();
+    int64_t deadline_ms =
+        aic_rt_net_deadline(timeout_ms > 0 ? timeout_ms : aic_rt_http_read_total_ms_limit);
+    for (;;) {
+        char* chunk = NULL;
+        int64_t chunk_len = 0;
+        int64_t rc = aic_rt_net_tcp_recv(
+            conn, 8192, aic_rt_net_time_left(deadline_ms), &chunk, &chunk_len
+        );
+        if (rc != 0) {
+            return rc == 4 || rc == 8 ? 0 : aic_rt_http_server_map_net_error(rc);
+        }
+        size_t skipped = aic_rt_http_server_empty_lines(chunk, (size_t)chunk_len);
+        size_t rest = (size_t)chunk_len - skipped;
+        rc = aic_rt_net_keep(conn, chunk + skipped, rest);
+        free(chunk);
+        if (rest > 0) {
+            *out_ready = rc == 0;
+            return 0;
+        }
+    }
 }
 
 static int64_t aic_rt_http_server_read_request_parts(
@@ -3631,6 +3741,8 @@ static int64_t aic_rt_http_server_read_request_parts(
     int64_t content_length = 0;
     int has_content_length = 0;
     int has_chunked_transfer = 0;
+    int says_close = 0;
+    int says_keep_alive = 0;
     int headers_parsed = 0;
 
     while (1) {
@@ -3663,6 +3775,8 @@ static int64_t aic_rt_http_server_read_request_parts(
                     &content_length,
                     &has_content_length,
                     &has_chunked_transfer,
+                    &says_close,
+                    &says_keep_alive,
                     header_count_limit
                 );
                 if (headers_rc != 0) {
@@ -3799,8 +3913,9 @@ static int64_t aic_rt_http_server_read_request_parts(
             free(payload);
             return 7;
         }
-        memcpy(payload + payload_n, chunk, chunk_n);
-        payload_n += chunk_n;
+        size_t skipped = payload_n == 0 ? aic_rt_http_server_empty_lines(chunk, chunk_n) : 0;
+        memcpy(payload + payload_n, chunk + skipped, chunk_n - skipped);
+        payload_n += chunk_n - skipped;
         payload[payload_n] = '\0';
         free(chunk);
 
@@ -3874,6 +3989,13 @@ static int64_t aic_rt_http_server_read_request_parts(
         free(payload);
         return 3;
     }
+    /* HTTP/1.1 stays open and HTTP/1.0 ends, when the request does not say it. */
+    int is_old = memcmp(version_ptr, "HTTP/1.0", 8) == 0;
+    int answer = 0;
+    if (!says_close && (!is_old || says_keep_alive)) {
+        answer |= AIC_RT_HTTP_ANSWER_STAYS_OPEN;
+        answer |= is_old ? AIC_RT_HTTP_ANSWER_SAYS_OPEN : 0;
+    }
 
     int64_t method_tag = 0;
     if (aic_rt_http_parse_method(method_ptr, (int64_t)method_len, (int64_t)method_len, &method_tag) != 0) {
@@ -3883,6 +4005,10 @@ static int64_t aic_rt_http_server_read_request_parts(
     if (aic_rt_http_validate_target(target_ptr, (int64_t)target_len, (int64_t)target_len) != 0) {
         free(payload);
         return 4;
+    }
+
+    if (method_len == 4 && memcmp(method_ptr, "HEAD", 4) == 0) {
+        answer |= AIC_RT_HTTP_ANSWER_NO_BODY;
     }
 
     char* method_owned = aic_rt_copy_bytes(method_ptr, method_len);
@@ -3960,6 +4086,7 @@ static int64_t aic_rt_http_server_read_request_parts(
     size_t body_start = header_marker + delimiter_len;
     size_t available_body = body_start <= payload_n ? (payload_n - body_start) : 0;
     size_t body_len = 0;
+    size_t request_end = body_start;
     char* body_owned = NULL;
     if (has_chunked_transfer) {
         size_t wire_len = 0;
@@ -4016,8 +4143,8 @@ static int64_t aic_rt_http_server_read_request_parts(
         }
         body_len = decoded_len;
         body_owned[body_len] = '\0';
+        request_end += wire_len;
     } else {
-        body_len = available_body;
         if (has_content_length) {
             body_len = (size_t)content_length;
             if (available_body < body_len) {
@@ -4034,8 +4161,19 @@ static int64_t aic_rt_http_server_read_request_parts(
             return 7;
         }
         body_owned = aic_rt_copy_bytes(payload + body_start, body_len);
+        request_end += body_len;
     }
+    /* What follows belongs to the next read, for example the next request. */
+    int64_t keep_rc = aic_rt_http_server_end_read(
+        conn, answer, payload + request_end, payload_n - request_end
+    );
     free(payload);
+    if (keep_rc != 0) {
+        free(body_owned);
+        free(path_owned);
+        free(method_owned);
+        return 6;
+    }
 
     if (out_method_ptr != NULL) {
         *out_method_ptr = method_owned;
@@ -4191,6 +4329,11 @@ static int64_t aic_rt_http_server_write_response_with(
     if (body_len < 0 || (body_len > 0 && body_ptr == NULL)) {
         return 1;
     }
+    /* These answers end with their headers: a client takes a body for the start of
+     * the next answer (RFC 9110, 6.4.1). The answer to HEAD still has the length. */
+    int has_length = status >= 200 && status != 204 && status != 304;
+    int has_body =
+        has_length && (aic_rt_http_server_answer_of(conn) & AIC_RT_HTTP_ANSWER_NO_BODY) == 0;
 
     AIC_RT_USE_MAP(headers_slot, headers_handle);
     if (headers_slot == NULL || headers_slot->type != &aic_rt_map_strings) {
@@ -4252,9 +4395,9 @@ static int64_t aic_rt_http_server_write_response_with(
     size_t total = 0;
     total += 9 + (size_t)status_len + 1 + (size_t)reason_len + 2;
     total += headers_bytes;
-    total += 16 + (size_t)content_len_len + 2;
+    total += has_length ? 16 + (size_t)content_len_len + 2 : 0;
     total += 2;
-    total += (size_t)body_len;
+    total += has_body ? (size_t)body_len : 0;
     if (total > (size_t)INT64_MAX) {
         free(order);
         free(reason);
@@ -4295,16 +4438,18 @@ static int64_t aic_rt_http_server_write_response_with(
         wire[pos++] = '\n';
     }
 
-    memcpy(wire + pos, "content-length: ", 16);
-    pos += 16;
-    memcpy(wire + pos, content_len_buf, (size_t)content_len_len);
-    pos += (size_t)content_len_len;
-    wire[pos++] = '\r';
-    wire[pos++] = '\n';
+    if (has_length) {
+        memcpy(wire + pos, "content-length: ", 16);
+        pos += 16;
+        memcpy(wire + pos, content_len_buf, (size_t)content_len_len);
+        pos += (size_t)content_len_len;
+        wire[pos++] = '\r';
+        wire[pos++] = '\n';
+    }
     wire[pos++] = '\r';
     wire[pos++] = '\n';
 
-    if (body_len > 0) {
+    if (has_body && body_len > 0) {
         memcpy(wire + pos, body_ptr, (size_t)body_len);
         pos += (size_t)body_len;
     }

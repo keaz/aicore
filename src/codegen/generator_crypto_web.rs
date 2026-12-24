@@ -702,6 +702,8 @@ impl<'a> Generator<'a> {
             "aic_http_server_async_read_request_intrinsic" => "async_read_request",
             "write_response" | "aic_http_server_write_response_intrinsic" => "write_response",
             "aic_http_server_async_write_response_intrinsic" => "async_write_response",
+            "aic_http_server_wait_request_intrinsic" => "wait_request",
+            "aic_http_server_persistence_intrinsic" => "persistence",
             "text_response" | "aic_http_server_text_response_intrinsic" => "text_response",
             "json_response" | "aic_http_server_json_response_intrinsic" => "json_response",
             "header" | "aic_http_server_header_intrinsic" => "header",
@@ -715,7 +717,15 @@ impl<'a> Generator<'a> {
             "accept"
                 if self.sig_matches_shape(name, &["Int", "Int"], "Result[Int, ServerError]") =>
             {
-                Some(self.gen_http_server_accept_call(name, args, span, fctx))
+                Some(self.gen_http_server_int_call(name, canonical, args, span, fctx))
+            }
+            "wait_request"
+                if self.sig_matches_shape(name, &["Int", "Int"], "Result[Int, ServerError]") =>
+            {
+                Some(self.gen_http_server_int_call(name, canonical, args, span, fctx))
+            }
+            "persistence" if self.sig_matches_shape(name, &["Int"], "Result[Int, ServerError]") => {
+                Some(self.gen_http_server_int_call(name, canonical, args, span, fctx))
             }
             "read_request"
                 if self.sig_matches_shape(
@@ -855,49 +865,43 @@ impl<'a> Generator<'a> {
         self.wrap_http_server_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_http_server_accept_call(
+    /// A call of `aic_rt_http_server_<canonical>`, which takes `Int` values and gives an `Int`.
+    pub(super) fn gen_http_server_int_call(
         &mut self,
         name: &str,
+        canonical: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "accept expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let listener = self.gen_expr(&args[0], fctx)?;
-        let timeout = self.gen_expr(&args[1], fctx)?;
-        if listener.ty != LType::Int || timeout.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "accept expects (Int, Int)",
-                self.file,
-                span,
-            ));
-            return None;
+        let mut operands = String::new();
+        for arg in args {
+            let value = self.gen_expr(arg, fctx)?;
+            if value.ty != LType::Int {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5011",
+                    format!("{canonical} expects Int arguments"),
+                    self.file,
+                    arg.span,
+                ));
+                return None;
+            }
+            let repr = value.repr.unwrap_or_else(|| "0".to_string());
+            operands.push_str(&format!("i64 {repr}, "));
         }
         let out_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", out_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_http_server_accept(i64 {}, i64 {}, i64* {})",
-            err,
-            listener.repr.clone().unwrap_or_else(|| "0".to_string()),
-            timeout.repr.clone().unwrap_or_else(|| "0".to_string()),
-            out_slot
+            "  {} = call i64 @aic_rt_http_server_{}({}i64* {})",
+            err, canonical, operands, out_slot
         ));
-        let conn = self.new_temp();
+        let result = self.new_temp();
         fctx.lines
-            .push(format!("  {} = load i64, i64* {}", conn, out_slot));
+            .push(format!("  {} = load i64, i64* {}", result, out_slot));
         let ok_payload = Value {
             ty: LType::Int,
-            repr: Some(conn),
+            repr: Some(result),
         };
         let Some(result_ty) = self.fn_sig(name).map(|sig| sig.ret.clone()) else {
             self.diagnostics.push(Diagnostic::error(

@@ -6991,6 +6991,18 @@ fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         source.contains(
+            "intrinsic fn aic_http_server_wait_request_intrinsic(conn: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net };"
+        ),
+        "std/http_server.aic wait_request runtime binding must be declared as an intrinsic"
+    );
+    assert!(
+        source.contains(
+            "intrinsic fn aic_http_server_persistence_intrinsic(conn: Int) -> Result[Int, ServerError] effects { net };"
+        ),
+        "std/http_server.aic persistence runtime binding must be declared as an intrinsic"
+    );
+    assert!(
+        source.contains(
             "intrinsic fn aic_http_server_async_read_request_intrinsic(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net };"
         ),
         "std/http_server.aic async_read_request runtime binding must be declared as an intrinsic"

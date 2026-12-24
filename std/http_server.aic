@@ -149,6 +149,14 @@ intrinsic fn aic_http_server_accept_intrinsic(listener: Int, timeout_ms: Int) ->
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_http_server_read_request_intrinsic(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net };
 
+/// Waits for the first byte of the next request, which stays for the read. The
+/// result is 0 when the connection ended or no request began in time, else 1.
+intrinsic fn aic_http_server_wait_request_intrinsic(conn: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net };
+
+/// What the last request says about the connection: 0 its answer is the last one, 1
+/// the connection stays open, 2 it stays open and the answer has to say so.
+intrinsic fn aic_http_server_persistence_intrinsic(conn: Int) -> Result[Int, ServerError] effects { net };
+
 /// `aic_http_server_async_read_request_intrinsic` in `std.http_server`.
 ///
 /// ## Example
@@ -271,34 +279,44 @@ fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerErr
     }
 }
 
-/// `read_request` in `std.http_server`.
+/// Reads one request of at most `max_bytes` in at most `timeout_ms`.
+///
+/// Bytes that come after the request stay for the next read of the connection,
+/// whether that is `read_request`, `net.tcp_recv` or an async read. A request has a
+/// body only with `content-length` or `transfer-encoding: chunked`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.http_server` and call `read_request` with module-specific arguments.
+/// let request = http_server.read_request(connection, 65536, 5000)?;
 /// ```
 ///
 /// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `net`.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `ConnectionClosed` or `Timeout` when the request does not come or ends too early,
+/// `BodyTooLarge` when it is longer than `max_bytes`, and `InvalidRequest`,
+/// `InvalidMethod`, `InvalidHeader` or `InvalidTarget` when it is not right.
 fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net } {
     aic_http_server_read_request_intrinsic(conn.handle, max_bytes, timeout_ms)
 }
 
-/// `write_response` in `std.http_server`.
+/// Sends an answer and returns the number of its bytes.
+///
+/// The body stays away in the answer to a `HEAD` request, which still has the length
+/// of the body, and for status 1xx, 204 and 304.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.http_server` and call `write_response` with module-specific arguments.
+/// http_server.write_response(connection, http_server.text_response(200, "ready"))?;
 /// ```
 ///
 /// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `net`.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidHeader` for a header that HTTP does not allow, `InvalidRequest` for a
+/// status that is not from 100 to 599, else the `ServerError` of the write.
 fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net } {
     aic_http_server_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))
 }
@@ -636,24 +654,27 @@ fn async_serve(
     }
 }
 
-/// Answers the requests of one connection until the client closes it, and returns
-/// how many it answered.
+/// Answers the requests of one connection, one after the other, and returns how many
+/// it answered. The caller keeps the connection, and it closes with its owner.
 ///
-/// `max_bytes` and `timeout_ms` are the limits of each `read_request`. The caller
-/// keeps the connection, and it closes with its owner.
+/// The call ends with `Ok` when
+///
+/// - the client closes the connection between two requests,
+/// - no request begins for `timeout_ms`,
+/// - an answer was the last one: the request or the answer has `connection: close`,
+///   the handler panicked, or the request is HTTP/1.0 without
+///   `connection: keep-alive`. The answer then has `connection: close`.
+///
+/// `max_bytes` is the limit for each request. `timeout_ms` is the limit for the wait
+/// between two requests, and from the first byte on again for the rest of the
+/// request. Inside of a request the client also may not stop for longer than the
+/// limit of the runtime, `AIC_RT_LIMIT_HTTP_READ_IDLE_MS` (1000 by default).
 ///
 /// A panic in `handler` ends only this request, not the program. It releases what
 /// the handler owns, and the client gets status 500 with an empty body. A lock
 /// whose guard it ends is marked, see `concurrent.clear_panic`. The handler can use
 /// `panic.catch` itself for another answer. On Windows and WebAssembly a panic
 /// ends the program.
-///
-/// The call also ends with `Ok` after an answer with the header
-/// `connection: close`. The answer to a request with this header gets it, and so
-/// does the answer after a panic.
-///
-/// The client has to wait for each answer before it sends the next request.
-/// `read_request` loses a request that comes together with the one before it.
 ///
 /// ## Example
 /// ```aic
@@ -666,8 +687,9 @@ fn async_serve(
 /// `net`. The effects of `handler` count where it is written.
 ///
 /// ## Errors
-/// The `ServerError` of the first read or write that fails. The client got no
-/// answer to that request.
+/// The `ServerError` of the first request that cannot be read or answered:
+/// `ConnectionClosed` or `Timeout` when it ends or stops after its first byte. The
+/// client got no answer to that request.
 fn serve_requests(
     conn: TcpStream,
     max_bytes: Int,
@@ -676,28 +698,20 @@ fn serve_requests(
 ) -> Result[Int, ServerError] effects { net } {
     let handle = conn.handle;
     let mut answered = 0;
-    loop {
+    while aic_http_server_wait_request_intrinsic(handle, timeout_ms)? == 1 {
         let answer = http_server_answer(
             || aic_http_server_read_request_intrinsic(handle, max_bytes, timeout_ms),
             handler,
-        );
-        match answer {
-            Ok(response) => {
-                let is_last = http_server_closes(response.headers);
-                write_response(conn, response)?;
-                answered = answered + 1;
-                if is_last {
-                    return Ok(answered);
-                };
-            },
-            Err(ConnectionClosed) => {
-                return Ok(answered);
-            },
-            Err(error) => {
-                return Err(error);
-            },
+        )?;
+        let mode = aic_http_server_persistence_intrinsic(handle)?;
+        let is_last = http_server_set_connection(answer.headers, mode);
+        write_response(conn, answer)?;
+        answered = answered + 1;
+        if is_last {
+            break;
         };
-    }
+    };
+    Ok(answered)
 }
 
 /// `response` in `std.http_server`.
@@ -1030,7 +1044,10 @@ fn async_serve_connection(
         handler,
     );
     let served = match answer {
-        Ok(response) => async_write_response(conn, response),
+        Ok(response) => {
+            http_server_set_connection(response.headers, 0);
+            async_write_response(conn, response)
+        },
         Err(err) => Err(err),
     };
     let closed = close(conn);
@@ -1057,14 +1074,7 @@ fn http_server_answer(
 ) -> Result[ResponseView, ServerError] {
     let answer = panic.catch(|| -> Result[ResponseView, ServerError] {
         match read() {
-            Ok(request) => {
-                let is_last = http_server_closes(request.headers);
-                let response = handler(request);
-                if is_last {
-                    map.insert(response.headers, "connection", "close");
-                };
-                Ok(response)
-            },
+            Ok(request) => Ok(handler(request)),
             Err(err) => Err(err),
         }
     });
@@ -1074,10 +1084,29 @@ fn http_server_answer(
     }
 }
 
-/// `http_server_closes` tells if the headers have `connection: close`.
-fn http_server_closes(headers: Map[String, String]) -> Bool {
-    match map.get(headers, "connection") {
-        Some(value) => string.contains(string.to_lower(value), "close"),
-        None => false,
-    }
+/// `http_server_set_connection` completes the header `connection` of an answer, and
+/// tells if the answer is the last one of its connection. `mode` is the result of
+/// `aic_http_server_persistence_intrinsic`.
+fn http_server_set_connection(headers: Map[String, String], mode: Int) -> Bool {
+    let names = vec.filter_vec(
+        map.keys(headers),
+        |name: String| -> Bool { string.to_lower(name) == "connection" },
+    );
+    let mut is_last = mode == 0;
+    let mut index = 0;
+    while index < names.len {
+        let parts = string.split(map.get(headers, names[index]).unwrap_or(""), ",");
+        is_last = is_last
+            || vec.any(parts, |part: String| -> Bool { string.to_lower(string.trim(part)) == "close" });
+        index = index + 1;
+    };
+    if is_last || mode == 2 {
+        index = 0;
+        while index < names.len {
+            map.remove(headers, names[index]);
+            index = index + 1;
+        };
+        map.insert(headers, "connection", if is_last { "close" } else { "keep-alive" });
+    };
+    is_last
 }

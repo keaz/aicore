@@ -284,6 +284,7 @@ The issue stays as it is, with these decisions and additions:
 3. *`std.http_server`:* done locally (not pushed) on the same branch.
    - `serve_requests(conn, max_bytes, timeout_ms, handler)` answers the requests of one connection, with one boundary for each. The program keeps its loop for new connections, its tasks and its way to stop, so `std` decides none of them.
    - After a panic the client gets status 500 with an empty body and `connection: close`. `async_serve` does the same.
+   - `serve_requests` follows the rules of HTTP for a connection: requests that come together, `connection: close` and `keep-alive`, HTTP/1.0, idle clients.
    - The soak test sends requests whose handler panics while it holds two locks.
 4. *Targets without unwinding* (Windows, `wasm32`): open. A panic ends the program there, as before.
 

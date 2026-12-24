@@ -615,6 +615,8 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_http_validate_target(i8*, i64, i64)\n\n");
         text.push_str("declare i64 @aic_rt_http_server_listen(i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_http_server_accept(i64, i64, i64*)\n");
+        text.push_str("declare i64 @aic_rt_http_server_wait_request(i64, i64, i64*)\n");
+        text.push_str("declare i64 @aic_rt_http_server_persistence(i64, i64*)\n");
         text.push_str(
             "declare i64 @aic_rt_http_server_read_request(i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i8**, i64*)\n",
         );

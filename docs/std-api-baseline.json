@@ -3994,12 +3994,22 @@
     {
       "module": "std.http_server",
       "kind": "fn",
+      "signature": "aic_http_server_persistence_intrinsic(conn: Int) -> Result[Int, ServerError] effects { net }"
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
       "signature": "aic_http_server_read_request_intrinsic(conn: Int, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }"
     },
     {
       "module": "std.http_server",
       "kind": "fn",
       "signature": "aic_http_server_text_response_intrinsic(status: Int, body: String) -> Response"
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "aic_http_server_wait_request_intrinsic(conn: Int, timeout_ms: Int) -> Result[Int, ServerError] effects { net }"
     },
     {
       "module": "std.http_server",
@@ -4106,14 +4116,6 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_closes(headers: Map[String, String]) -> Bool",
-      "modes": {
-        "headers": "borrows"
-      }
-    },
-    {
-      "module": "std.http_server",
-      "kind": "fn",
       "signature": "http_server_copy_fields(fields: Map[String, String]) -> Map[String, String]",
       "modes": {
         "fields": "borrows"
@@ -4180,6 +4182,14 @@
       "signature": "http_server_send_bytes(conn: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ServerError] effects { net }",
       "modes": {
         "conn": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "http_server_set_connection(headers: Map[String, String], mode: Int) -> Bool",
+      "modes": {
+        "headers": "borrows"
       }
     },
     {

@@ -245,7 +245,7 @@ fn ready() -> Int effects { net, fs, env } capabilities { net, fs, env } {
 }
 ```
 
-`serve_requests` answers all requests of one connection. A handler that panics gives its client status 500, and the server goes on. Give each connection to a task when clients keep their connections open.
+`serve_requests` answers all requests of one connection. A handler that panics gives its client status 500, and the server goes on. A client that keeps its connection open without a request holds the loop below for up to `timeout_ms` (5 seconds here). Give each connection to a task when clients do that.
 
 ```aic
 import std.http_server;

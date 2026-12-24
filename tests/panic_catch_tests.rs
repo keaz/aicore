@@ -25,6 +25,7 @@ import std.net;
 import std.panic;
 import std.string;
 import std.time;
+import std.tls;
 import std.vec;
 
 trait Drop[T] { fn drop(self: T) -> () effects { concurrency, io }; }
@@ -464,6 +465,191 @@ fn said(result: Result[Int, ServerError]) -> String {
         0,
     );
     assert_eq!(stderr.matches("AICore panic").count(), 2, "{stderr}");
+}
+
+/// When the connection of `serve_requests` goes on and when it ends. Each client
+/// prints what it gets, with `|` for a line end.
+#[test]
+fn serve_requests_follows_the_rules_of_a_connection() {
+    let items = r#"
+fn answer(request: Request) -> ResponseView {
+    let headers: Map[String, String] = map.new_map();
+    if request.path == "/last" {
+        return http_server.response(200, map.insert(headers, "Connection", "x, Close"), "last");
+    };
+    let status: UInt16 = if request.path == "/none" { 204 } else { 200 };
+    http_server.response(status, headers, f"{request.method} {request.path} {request.body}")
+}
+fn said(result: Result[Int, ServerError]) -> String {
+    match result {
+        Ok(n) => f"answered {n}",
+        Err(ConnectionClosed) => "closed",
+        Err(Timeout) => "timeout",
+        Err(_) => "other error",
+    }
+}
+// Sends the parts one after the other. A client that `stops` sends no more, and the
+// others wait for the server.
+fn client(address: String, stops: Bool, parts: Vec[String]) -> () effects { io, net, time } capabilities { io, net, time } {
+    let Ok(connection) = tcp_connect(address, 5000) else { return (); };
+    for part in parts {
+        if part == "wait" { sleep_ms(1300); } else { let _ = tcp_send(connection, bytes.from_string(part)); };
+    };
+    if stops { let _ = tcp_shutdown_write(connection); };
+    let mut text = "";
+    loop {
+        let Ok(data) = tcp_recv(connection, 4096, 8000) else { break; };
+        text = f"{text}{bytes.to_string_lossy(data)}";
+    };
+    println_str(string.replace(text, "\r\n", "|"));
+}
+fn get(path: String) -> String { f"GET {path} HTTP/1.1\r\nhost: test\r\n\r\n" }
+"#;
+    let stderr = assert_output_with(
+        items,
+        r#"
+        let Ok(listener) = listen("127.0.0.1:0") else { return 1; };
+        let Ok(address) = tcp_local_addr(listener) else { return 1; };
+        let Ok(server) = try_spawn(|| -> String {
+            let mut log: Vec[String] = [];
+            while log.len < 11 {
+                let Ok(connection) = accept(listener, 8000) else { break; };
+                log = vec.push(log, said(serve_requests(connection, 65536, 2500, answer)));
+            };
+            string.join(log, ", ")
+        }) else { return 1; };
+
+        let (a, b) = (get("/a"), get("/b"));
+        // Requests that come together, with and without a body, and empty lines.
+        client(address, true, [f"{a}{b}"]);
+        client(address, true, [
+            "POST /c HTTP/1.1\r\ncontent-length: 2\r\n\r\nhi\r\nPOST /d HTTP/1.1\r\n",
+            f"transfer-encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n\r\n{a}",
+        ]);
+        // HTTP/1.0 ends after the answer, except when the request says it.
+        let old = "GET /a HTTP/1.0\r\n";
+        client(address, false, [f"{old}\r\n"]);
+        client(address, false, [f"{old}Connection: Keep-Alive\r\n\r\n{old}\r\n"]);
+        // The header is a list, and its name and values have no case.
+        client(address, false, [get("/last")]);
+        client(address, false, [
+            "GET /a HTTP/1.1\r\nconnection: closed\r\n\r\nGET /b HTTP/1.1\r\nCONNECTION: x , CLOSE\r\n\r\n",
+        ]);
+        // Nothing follows the headers of these answers.
+        let none = get("/none");
+        client(address, true, [f"HEAD /h HTTP/1.1\r\n\r\n{none}{a}"]);
+        // The client ends or waits between two requests, or inside of one.
+        client(address, true, []);
+        client(address, true, [a, "GET /b HTTP/1.1\r\nho"]);
+        client(address, false, [a, "wait", b]);
+        client(address, false, [f"{a}G"]);
+
+        match join_value(server) {
+            Ok(log) => println_str(log),
+            Err(_) => println_str("the server ended"),
+        };
+        "#,
+        &[
+            "HTTP/1.1 200 OK|content-length: 7||GET /a HTTP/1.1 200 OK|content-length: 7||GET /b ",
+            "HTTP/1.1 200 OK|content-length: 10||POST /c hiHTTP/1.1 200 OK|content-length: 11||POST /d abc\
+             HTTP/1.1 200 OK|content-length: 7||GET /a ",
+            "HTTP/1.1 200 OK|connection: close|content-length: 7||GET /a ",
+            "HTTP/1.1 200 OK|connection: keep-alive|content-length: 7||GET /a \
+             HTTP/1.1 200 OK|connection: close|content-length: 7||GET /a ",
+            "HTTP/1.1 200 OK|connection: close|content-length: 4||last",
+            "HTTP/1.1 200 OK|content-length: 7||GET /a \
+             HTTP/1.1 200 OK|connection: close|content-length: 7||GET /b ",
+            "HTTP/1.1 200 OK|content-length: 8||HTTP/1.1 204 No Content||\
+             HTTP/1.1 200 OK|content-length: 7||GET /a ",
+            "",
+            "HTTP/1.1 200 OK|content-length: 7||GET /a ",
+            "HTTP/1.1 200 OK|content-length: 7||GET /a HTTP/1.1 200 OK|content-length: 7||GET /b ",
+            "HTTP/1.1 200 OK|content-length: 7||GET /a ",
+            "answered 2, answered 3, answered 1, answered 2, answered 1, answered 2, answered 3, \
+             answered 0, closed, answered 2, timeout",
+        ],
+        0,
+    );
+    assert_eq!(stderr, "");
+}
+
+/// The bytes that come together with a request belong to the next read of the
+/// connection, whatever reads it, and never to another connection.
+#[test]
+fn bytes_after_a_request_reach_the_next_read() {
+    let items = r#"
+fn text(result: Result[Bytes, NetError]) -> String {
+    match result { Ok(data) => bytes.to_string_lossy(data), Err(Timeout) => "timeout", Err(_) => "error" }
+}
+fn path(result: Result[Request, ServerError]) -> String {
+    match result { Ok(request) => f"{request.path}[{request.body}]", Err(_) => "no request" }
+}
+"#;
+    assert_output_with(
+        items,
+        r#"
+        let Ok(listener) = listen("127.0.0.1:0") else { return 1; };
+        let Ok(address) = tcp_local_addr(listener) else { return 1; };
+        let connect = |data: String| -> TcpStream {
+            let Ok(client) = tcp_connect(address, 5000) else { return tcp_stream(0); };
+            let _ = tcp_send(client, bytes.from_string(data));
+            let _ = tcp_shutdown_write(client);
+            let _ = tcp_recv(client, 1, 0);
+            client
+        };
+        let one = "GET /one HTTP/1.1\r\n\r\n";
+        let two = "GET /two HTTP/1.1\r\ncontent-length: 1\r\n\r\n2";
+
+        let _a = connect(f"{one}abcdefg");
+        let Ok(first) = accept(listener, 5000) else { return 2; };
+        println_str(path(read_request(first, 4096, 2000)));
+        println_str(text(tcp_recv(first, 2, 2000)));
+        println_str(text(async_tcp_recv(first, 3, 2000)));
+        println_str(text(tcp_stream_recv(first, 100, 2000)));
+        println_str(text(tcp_recv(first, 100, 2000)));
+
+        let _b = connect(f"{one}{two}{one}rest");
+        let Ok(second) = accept(listener, 5000) else { return 2; };
+        println_str(path(async_read_request(second, 4096, 2000)));
+        println_str(path(read_request(second, 4096, 2000)));
+        println_str(path(async_read_request(second, 4096, 2000)));
+        // The rest is not the answer of a TLS server.
+        match tls_connect(second, "localhost", default_tls_config()) {
+            Ok(_) => println_str("wrong"),
+            Err(ProtocolError) => println_str("protocol error"),
+            Err(_) => println_str("other error"),
+        };
+
+        // Bytes that nobody reads end with their connection.
+        for n in 0..3 {
+            let _c = connect(f"{one}lost {n}");
+            let Ok(third) = accept(listener, 5000) else { return 2; };
+            println_str(path(read_request(third, 4096, 2000)));
+            let _ = tcp_close(third);
+            let _d = connect("own");
+            let Ok(fourth) = accept(listener, 5000) else { return 2; };
+            println_str(text(tcp_recv(fourth, 100, 2000)));
+        };
+        "#,
+        &[
+            "/one[]",
+            "ab",
+            "cde",
+            "fg",
+            "error",
+            "/one[]",
+            "/two[2]",
+            "/one[]",
+            "protocol error",
+            "/one[]",
+            "own",
+            "/one[]",
+            "own",
+            "/one[]",
+            "own",
+        ],
+        0,
+    );
 }
 
 /// The acceptance of #474: the loop holds each kind of value when it panics.

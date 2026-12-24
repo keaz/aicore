@@ -1731,6 +1731,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_http_server_wait_request_intrinsic",
+        runtime_symbol: "aic_rt_http_server_wait_request",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int", "Int"],
+            ret: "Result[Int, ServerError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_http_server_persistence_intrinsic",
+        runtime_symbol: "aic_rt_http_server_persistence",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int"],
+            ret: "Result[Int, ServerError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_http_server_read_request_intrinsic",
         runtime_symbol: "aic_rt_http_server_read_request",
         signatures: &[IntrinsicSignatureShape {
