@@ -81,6 +81,14 @@ impl LastUses {
             .filter(|func| func.params.first().is_some_and(|p| p.mutable_receiver))
             .map(|func| last_segment(&func.name).to_string())
             .collect();
+        let invariant_fields = program.items.iter().filter_map(|item| match item {
+            ir::Item::Struct(def) if def.invariant.is_some() => Some(&def.fields),
+            _ => None,
+        });
+        let invariant_fields = invariant_fields
+            .flatten()
+            .map(|field| field.name.as_str())
+            .collect();
         let references = program.types.iter().filter_map(|def| {
             let kind = ReferenceKind::of_type(&def.repr)?;
             Some((def.id, kind))
@@ -91,6 +99,7 @@ impl LastUses {
             analyze_function(
                 func,
                 &mutable_methods,
+                &invariant_fields,
                 &reference_types,
                 &program.ownership.borrows,
                 &mut marks,
@@ -455,12 +464,14 @@ impl Marks {
 fn analyze_function(
     func: &ir::Function,
     mutable_methods: &BTreeSet<String>,
+    invariant_fields: &BTreeSet<&str>,
     reference_types: &BTreeMap<ir::TypeId, ReferenceKind>,
     borrows: &Borrows,
     marks: &mut Marks,
 ) {
     let mut lowering = Lowering {
         mutable_methods,
+        invariant_fields,
         reference_types,
         borrows,
         found: std::mem::take(&mut marks.borrows),
@@ -498,6 +509,8 @@ fn analyze_function(
 /// Turns the body of a function into steps.
 struct Lowering<'a> {
     mutable_methods: &'a BTreeSet<String>,
+    /// The names of the fields of all structs with an invariant.
+    invariant_fields: &'a BTreeSet<&'a str>,
     reference_types: &'a BTreeMap<ir::TypeId, ReferenceKind>,
     borrows: &'a Borrows,
     /// The entries of `borrows` that hold for this program.
@@ -1009,6 +1022,14 @@ impl Lowering<'_> {
         }
         operands.extend(args);
         let values = self.operands(&operands, updates_first, steps);
+        if let (true, Some(receiver)) = (updates_first, operands.first()) {
+            // The structs around the receiver check their invariants then.
+            let checked = ir::fields_around(receiver)
+                .filter(|(_, field)| self.invariant_fields.contains(field))
+                .last();
+            let whole = checked.and_then(|(around, _)| self.place(around));
+            steps.extend(whole.map(|(whole, _)| Step::Use(whole, None)));
+        }
         if let Some(read) = self.borrows.elements.get(&node) {
             self.found.elements.insert(node, *read);
             let vec = values.into_iter().next();

@@ -419,6 +419,18 @@ impl Place {
         }
     }
 
+    /// The place that an assignment to a local writes.
+    fn assigned(root: RootId, path: &[ir::PlaceProjection]) -> Self {
+        let steps = path.iter().map(|projection| match projection {
+            ir::PlaceProjection::Field { name, .. } => name.clone(),
+            ir::PlaceProjection::Index { .. } => ELEMENT_STEP.to_string(),
+        });
+        Place {
+            root,
+            path: steps.collect(),
+        }
+    }
+
     fn child(&self, step: impl Into<String>) -> Self {
         let mut path = self.path.clone();
         path.push(step.into());
@@ -720,7 +732,8 @@ struct FnInfo<'a> {
 struct StructFacts {
     generics: Vec<String>,
     fields: Vec<(String, String)>,
-    has_invariant: bool,
+    /// The names that the invariant reads, among them its fields.
+    invariant_reads: Option<BTreeSet<String>>,
 }
 
 struct EnumFacts {
@@ -860,7 +873,7 @@ impl<'a> Analysis<'a> {
                     let facts = StructFacts {
                         fields: fields.collect(),
                         generics,
-                        has_invariant: def.invariant.is_some(),
+                        invariant_reads: def.invariant.as_ref().map(names_in),
                     };
                     let structs = analysis.structs.entry(def.name.clone());
                     structs.or_default().push(facts);
@@ -2533,7 +2546,12 @@ impl<'w, 'a> Walker<'w, 'a> {
                 op,
                 expr,
                 span,
-            } => self.eval_assign(target, path, op.is_some(), expr, *span),
+            } => {
+                self.eval_assign(target, path, op.is_some(), expr, *span);
+                if let Some(root) = self.lookup(target) {
+                    self.read_by_invariants(&Place::assigned(root, path), *span);
+                }
+            }
             ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
                 self.eval(expr, Want::Nothing);
             }
@@ -2626,16 +2644,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Some(root) = self.lookup(target) else {
             return;
         };
-        let assigned = Place {
-            root,
-            path: path
-                .iter()
-                .map(|projection| match projection {
-                    ir::PlaceProjection::Field { name, .. } => name.clone(),
-                    ir::PlaceProjection::Index { .. } => ELEMENT_STEP.to_string(),
-                })
-                .collect(),
-        };
+        let assigned = Place::assigned(root, path);
         // From here on a change of an element is one of its vector.
         let vector = assigned.vector_around();
         let into_element = vector.is_some();
@@ -2713,6 +2722,35 @@ impl<'w, 'a> Walker<'w, 'a> {
                     .entry(root)
                     .or_default()
                     .extend(taken.carried);
+            }
+        }
+    }
+
+    /// After a change of `place`, the structs around it check their
+    /// invariants. What these read must still be there.
+    fn read_by_invariants(&mut self, place: &Place, span: Span) {
+        for depth in 0..place.path.len() {
+            let whole = Place {
+                root: place.root,
+                path: place.path[..depth].to_vec(),
+            };
+            let Some(ty) = self.place_type(&whole) else {
+                return;
+            };
+            let ty = self.analysis.expand(&ty);
+            let defs = self.analysis.structs.get(last_segment(base_of(&ty)));
+            let read: Vec<Vec<String>> = defs
+                .into_iter()
+                .flatten()
+                .filter_map(|def| Some((def, def.invariant_reads.as_ref()?)))
+                .flat_map(|(def, names)| {
+                    let fields = def.fields.iter().map(|(field, _)| field);
+                    fields.filter(|field| names.contains(*field))
+                })
+                .map(|field| vec![field.clone()])
+                .collect();
+            if !read.is_empty() {
+                self.use_parts(&whole, &read, span);
             }
         }
     }
@@ -3702,6 +3740,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.lose_names(&place, expr.span);
                 self.replaced.push((place, expr.span));
             }
+            if let Some(receiver) = self.place_of(operands[0]) {
+                self.read_by_invariants(&receiver, expr.span);
+            }
         }
         self.refuse_overlap(&held, operands);
         self.use_held(held, expr.span);
@@ -4196,6 +4237,13 @@ fn visit_expr(expr: &ir::Expr, visit: &mut dyn FnMut(&ir::Expr)) {
     }
 }
 
+/// The names that `expr` uses and does not define.
+fn names_in(expr: &ir::Expr) -> BTreeSet<String> {
+    let mut free = FreeVariables::default();
+    free.expr(expr);
+    free.found
+}
+
 /// The names a closure body uses that neither its parameters nor its own
 /// bindings define, in name order. Names of functions are among them, but not
 /// that of a function that is only called: a local can have the same name.
@@ -4209,6 +4257,7 @@ fn free_variables(params: &[ir::ClosureParam], body: &ir::Block) -> BTreeSet<Str
     free.found
 }
 
+#[derive(Default)]
 struct FreeVariables {
     scopes: Vec<BTreeSet<String>>,
     found: BTreeSet<String>,

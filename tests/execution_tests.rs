@@ -21672,6 +21672,39 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_mutable_self_calls_recheck_the_invariants_around_the_receiver() {
+    let src = r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Part { n: Int }
+impl Part {
+    fn set(&mut self, n: Int) -> Int { let old = self.n; self.n = n; old }
+}
+struct Whole { name: String, part: Part } invariant self.part.n > 0 && string.len(self.name) == 5
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut w = Whole { name: f"name{1}", part: Part { n: 1 } };
+    // The last use of `w.name` before the call: the invariant reads it.
+    let names = [w.name];
+    print_int(w.part.set(7));
+    print_int(w.part.n);
+    println_str(names[0]);
+    print_int(w.part.set(0 - 5));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "1\n7\nname1\n", "stderr={stderr}");
+    assert!(
+        stderr.contains("contract_violation{kind:invariant,owner:Whole}"),
+        "a method that breaks the invariant around its receiver must panic: {stderr}"
+    );
+}
+
+#[test]
 fn exec_vec_index_assignment_out_of_bounds_panics() {
     let src = r#"
 import std.io;

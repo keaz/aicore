@@ -581,6 +581,52 @@ fn a_guard_cannot_change_a_matched_value_with_one_owner() {
     check_all(&cases);
 }
 
+/// A change of a part checks the invariants around it, which read what they
+/// name.
+#[test]
+fn an_invariant_that_is_checked_again_reads_its_fields() {
+    let program = |body: &str| {
+        format!(
+            "struct Part {{ n: Int }}\nimpl Part {{ fn put(&mut self, n: Int) -> () {{ self.n = n; }} }}\nstruct Whole {{ read: Map[String, Int], other: Map[String, Int], part: Part, l: Int }} invariant map.size(self.read) >= 0\nstruct Outer {{ whole: Whole }}\nfn whole() -> Whole {{ Whole {{ read: open(), other: open(), part: Part {{ n: 1 }}, l: 1 }} }}\nfn main() -> Int {{ let mut w = whole(); {body} }}"
+        )
+    };
+    const GONE: &str = "E1277 use of moved value 'w': 'w.read' was moved out of it";
+    check_all(&[
+        (
+            "assignment",
+            &program("let m = w.read; w.l = 2; size_of(m)"),
+            &[GONE],
+        ),
+        (
+            "`&mut self` method",
+            &program("let m = w.read; w.part.put(2); size_of(m)"),
+            &[GONE],
+        ),
+        (
+            "method in the form with the type",
+            &program("let m = w.read; Part::put(w.part, 2); size_of(m)"),
+            &[GONE],
+        ),
+        (
+            "a struct in a struct",
+            &program(
+                "let mut o = Outer { whole: w }; let m = o.whole.read; o.whole.part.put(2); size_of(m)",
+            ),
+            &["E1277 use of moved value 'o.whole': 'o.whole.read' was moved out of it"],
+        ),
+        (
+            "the field that it reads gets a new value first",
+            &program("let m = w.read; w.read = open(); w.part.put(2); w.l = 2; size_of(m)"),
+            &[],
+        ),
+        (
+            "a field that it does not read",
+            &program("let m = w.other; w.part.put(2); w.l = 2; size_of(m)"),
+            &[],
+        ),
+    ]);
+}
+
 #[test]
 fn a_name_in_a_match_is_lost_when_its_owner_changes() {
     const LOST: &str = "E1277 use of moved value 'm': its owner '";

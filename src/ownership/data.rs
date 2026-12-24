@@ -1699,7 +1699,8 @@ impl<'l> Lowering<'l> {
             };
             let ty = self.data.analysis.expand(&self.place_type(&whole)?);
             let defs = self.data.analysis.structs.get(short_name(&ty))?;
-            defs.iter().any(|def| def.has_invariant).then_some(whole)
+            let has_invariant = defs.iter().any(|def| def.invariant_reads.is_some());
+            has_invariant.then_some(whole)
         })
     }
 
@@ -2383,6 +2384,13 @@ impl<'l> Lowering<'l> {
             })
             .collect();
         let values = self.eval_operands(operands, expr.span, out);
+        if callee_info.changes_receiver {
+            let receiver = exprs.first().and_then(|receiver| self.place_of(receiver));
+            if let Some(whole) = receiver.and_then(|place| self.with_invariant(&place)) {
+                // Its invariant is checked after the call.
+                self.read(&whole, expr.span, out);
+            }
+        }
         if *need == Need::Keep(Keeper::Result) && self.closure_depth == 0 {
             if let (Some(_), [target]) = (symbol, targets.as_slice()) {
                 self.take_in_tail_call(*target, &callee_info, &exprs, &values);

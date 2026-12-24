@@ -58,7 +58,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - an index is any expression, also a block, `if` or `match`: `v[{ let last = v.len() - 1; last }] = x;`
   - order: index expressions left to right, then the right-hand side, then the store
   - a write to a `Vec` element or into a `Box` copies the shared storage first, so other values that share it are unchanged (value semantics); an index outside `0..len` panics with `index_out_of_bounds{op:assign,type:Vec}`
-  - after the store, every struct on the path that declares an `invariant` is checked again; a violation panics with `contract_violation{kind:invariant,owner:<Struct>}`
+  - after the store, every struct on the path that declares an `invariant` is checked again; a violation panics with `contract_violation{kind:invariant,owner:<Struct>}`. The fields that the invariant reads must not be moved out of the struct (`E1277`)
 - Compound assignment (`place op= expr` for `+ - * / % & | ^ << >> >>>`) works on every place above, including `Vec` elements (`v[i] += 1`, `items[i].qty -= n`):
   - it stores `place op expr`, typed like the binary expression (`E1230` and related codes for unsupported operand types); the result must have the place's type (`E1269`)
   - order: index expressions left to right, then the right-hand side, then the place is read, combined and stored; an index is evaluated once
@@ -68,6 +68,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 - Methods with a `&mut self` receiver update the caller's value:
   - `value.method(...)` and `Type::method(value, ...)` pass the receiver's storage, so assignments to `self` or its fields inside the method are visible to the caller
   - the receiver must be a `let mut` binding, a `RefMut`, `self` in another `&mut self` method, or a part of one of these, also an element of a `Vec` as in `team[0].bump()` (`E1266`), and no reference to it may be used later (`E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
+  - after the call, every struct around the receiver that declares an `invariant` is checked again, as after an assignment: `order.item.set_qty(0)` checks `order`
   - a closure cannot call a `&mut self` method on a captured variable (`E1289`)
   - a `&mut self` method cannot be used as a first-class function value (`let f = C::bump;` is `E1303`); methods with a `self` receiver can (`C::get` has type `Fn(C) -> Int`)
   - `&mut self` is not allowed on `async` methods (`E1299`) or on trait methods used through `dyn Trait` (`E1370`), and an impl must use the same receiver form as its trait (`E1108`)

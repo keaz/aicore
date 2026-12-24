@@ -8738,6 +8738,9 @@ impl<'a> Checker<'a> {
 
                     if !contract_mode {
                         self.check_total_callee(expr, &sig, &rendered_path);
+                        if let (true, Some(receiver)) = (sig.mutable_receiver, args.first()) {
+                            self.check_total_receiver(receiver, expr.span);
+                        }
                     }
                     if !sig.effects.is_empty() {
                         if contract_mode {
@@ -18507,6 +18510,29 @@ impl Checker<'_> {
         );
     }
 
+    /// A `&mut self` call checks the invariants of the structs around its
+    /// receiver again.
+    fn check_total_receiver(&mut self, receiver: &ir::Expr, span: crate::span::Span) {
+        if !self.total_active() {
+            return;
+        }
+        let mut around = ir::fields_around(receiver).map(|(base, _)| self.type_with_fields(base));
+        let checked = around.find(|ty| self.invariant_structs.contains(base_type_name(ty)));
+        if let Some(ty) = checked {
+            self.report_total_recheck(&ty, span);
+        }
+    }
+
+    fn report_total_recheck(&mut self, ty: &str, span: crate::span::Span) {
+        self.report_total_trap(
+            span,
+            format!(
+                "changing a part of '{ty}' checks its `invariant` at run time and panics when it does not hold"
+            ),
+            "change the value in a function that is not `total`, or remove the invariant",
+        );
+    }
+
     /// The value range of an integer operand in a total function: literals,
     /// the declared type of locals, and `requires` facts of parameters.
     fn total_operand_range(
@@ -18703,6 +18729,27 @@ impl Checker<'_> {
                 "an element assignment panics when the index does not exist".to_string(),
                 "update the collection through a function that returns an `Option` or `Result`, or remove `total`",
             );
+        }
+        let mut ty = locals.get(target).cloned().unwrap_or_default();
+        for projection in path {
+            let around = self.normalize_type(&ty);
+            let around = self.reference_target(&around).unwrap_or(around);
+            ty = match projection {
+                ir::PlaceProjection::Field { name, .. } if is_dereference(name) && ty != around => {
+                    around
+                }
+                ir::PlaceProjection::Field { name, span: field } => {
+                    if self.invariant_structs.contains(base_type_name(&around)) {
+                        self.report_total_recheck(&around, span);
+                        break;
+                    }
+                    self.field_projection_type(&around, name, *field)
+                }
+                ir::PlaceProjection::Index { .. } => {
+                    let elements = extract_generic_args(&around);
+                    elements.into_iter().flatten().next().unwrap_or_default()
+                }
+            };
         }
         let Some(op) = op else {
             return;
@@ -22905,6 +22952,24 @@ mod total_function_tests {
     #[test]
     fn total_functions_reject_panicking_and_unknown_callees() {
         // A callee with `panic`: only E2012, not a missing-effect error.
+        // A change of a part checks the invariants around it again.
+        let part = "struct Part { n: Int }\n\
+             impl Part { total fn put(&mut self, n: Int) -> () { self.n = n; } }\n\
+             struct Whole { part: Part, l: Int } invariant part.n > 0\n";
+        for body in [
+            "let mut w = v; w.l = 1;",
+            "let mut w = v; w.part.n = 1;",
+            "let mut w = v; w.part.put(1);",
+            "let mut w = v; Part::put(w.part, 1);",
+        ] {
+            assert_codes(
+                &format!("{part}total fn f(v: Whole) -> () {{ {body} }}"),
+                &["E2015"],
+            );
+        }
+        assert_clean(&format!(
+            "{part}total fn f(v: Whole) -> Int {{ let mut p = v.part; p.put(1); p.n = 2; p.n }}"
+        ));
         assert_codes(
             "fn fail(x: Int) -> Int effects { panic } { x }\n\
              total fn f(x: Int) -> Int { fail(x) }",

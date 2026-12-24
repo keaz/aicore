@@ -251,6 +251,40 @@ fn two(a: Ref[Lease], l: Lease, b: Ref[Lease]) -> Int { a.id + l.id + b.id }
     );
 }
 
+/// A method does not know the structs around its receiver, so the call checks
+/// their invariants. The result of the method is ready then.
+#[test]
+fn a_method_that_breaks_an_invariant_around_its_receiver_panics() {
+    let items = r#"
+struct Part { n: Int }
+impl Part { fn put(&mut self, l: Lease, n: Int) -> Lease { self.n = n; lease(l.id + 1) } }
+struct Whole { name: String, part: Part, boxed: Box[Part], parts: Vec[Part], own: Lease }
+    invariant self.part.n > 0 && (*self.boxed).n > 0 && self.parts[0].n > 0 && string.len(self.name) == 2
+impl Whole { fn low(&mut self) -> Int { self.part.put(lease(3), 0).id } }
+struct Outer { whole: Whole } invariant self.whole.part.n < 10
+struct Beside[T] { part: Part, other: T } invariant self.part.n > 0
+fn whole() -> Whole {
+    Whole { name: f"n{1}", part: Part { n: 1 }, boxed: box.new_box(Part { n: 1 }), parts: [Part { n: 1 }], own: lease(1) }
+}
+"#;
+    assert_cases_with(
+        items,
+        &[
+            ("let mut w = whole(); w.part.put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut w = whole(); Part::put(w.part, lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut w = whole(); (*w.boxed).put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut w = whole(); w.parts[0].put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut all = [whole()]; all[0].part.put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut w = whole(); let r = &mut w; r.part.put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut w = whole(); w.low()", "drop 4; drop 3; drop 1; panic"),
+            ("let mut o = Outer { whole: whole() }; o.whole.part.put(lease(3), 10).id", "drop 4; drop 3; drop 1; panic"),
+            ("let mut b = Beside { part: Part { n: 1 }, other: lease(1) }; b.part.put(lease(3), 0).id", "drop 4; drop 3; drop 1; panic"),
+            // All of them hold.
+            ("let mut o = Outer { whole: whole() }; o.whole.part.put(lease(3), 9).id + fail(1)", "drop 4; drop 3; drop 1; panic"),
+        ],
+    );
+}
+
 /// The register of a reference is the slot that it refers to. The end of the
 /// reference is not the end of the value there.
 #[test]

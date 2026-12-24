@@ -390,7 +390,7 @@ What can be lent:
 
 - A local name, a parameter, a constant, and a field, a tuple element, the contents of a box or an element of a `Vec` in one of them: `&x`, `&p.x`, `&t.0`, `&*b`, `&*r`, `&v[i]`, `&mut team.users[i].name`. Anything else is `E1268`: give the value a name first. An entry of a `Map` and a slice `v[a..b]` have no place of their own.
 - `&mut` needs a `let mut` binding, `self` in a `&mut self` method, or a `RefMut` (`E1267`).
-- `&mut` of a part of a struct with an `invariant` is `E1335`: an assignment checks the invariant, and one through the reference could not. Lend the whole struct.
+- `&mut` of a part of a struct with an `invariant` is `E1335`: an assignment and a `&mut self` call check the invariant, and a change through the reference could not. Lend the whole struct.
 - `&x.handle` for a file, socket, channel or another handle type of `std` is `E1336`. The number also tells whether `x` owns the resource. Read it first (`let id = x.handle;`), or lend `x`.
 
 A borrow ends at the last use of the reference, not at the end of its scope:

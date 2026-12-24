@@ -45,7 +45,8 @@ fn main() -> Int {
 - Trait method signatures in `trait` blocks cannot declare contracts (`E1089`); put them on the impl methods.
 - Repeated clauses mean "and". `requires x > 0 requires x < 10` checks both conditions, like `requires x > 0 && x < 10`, and the same holds for `ensures`, on free functions and on methods. Every clause is type-checked on its own (`E1200`/`E1201` point at the clause that is not `Bool`) and verified on its own (`E4001`/`E4002`/`E4003`/`E4005` point at that clause). At run time each clause that the verifier cannot discharge is checked in source order, so a call panics at the first clause that is false, and the panic location is that clause.
 - `aic fmt` keeps repeated clauses as written: all `requires` clauses in order, then all `ensures` clauses. Tools that report a contract as one value (`aic symbols`, `aic query`, `aic context`, `aic doc`, `aic diff`, `aic ast`) report the conjunction of all clauses, for example `(x > 0) && (x < 10)`. In `aic ast` the contract's `span` covers every clause, from the first one to the last.
-- Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment changes a field of the struct (see [Statements](./statements.md)).
+- Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
+  - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
 - Type rules:
   - `requires` must have type `Bool` (`E1200`)
   - `ensures` must have type `Bool` (`E1201`)

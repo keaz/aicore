@@ -420,6 +420,17 @@ pub fn place_steps(place: &Expr) -> impl Iterator<Item = &Expr> {
     })
 }
 
+/// Each value around `place` with its field on the way there, from the inside
+/// out. A change of the place is a change of that field.
+pub fn fields_around(place: &Expr) -> impl Iterator<Item = (&Expr, &str)> {
+    place_steps(place).filter_map(|step| match &step.kind {
+        ExprKind::FieldAccess { base, field } if !crate::ast::is_dereference(field) => {
+            Some((base.as_ref(), field.as_str()))
+        }
+        _ => None,
+    })
+}
+
 /// The indexes in a place, from left to right. The program evaluates them
 /// before it borrows the place.
 pub fn place_indexes(place: &Expr) -> Vec<&Expr> {

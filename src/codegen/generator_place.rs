@@ -213,14 +213,33 @@ impl<'a> Generator<'a> {
         {
             return Some(None);
         }
-        Some(self.gen_named_function_call_with_receiver(
-            &name,
-            symbol,
-            values,
-            Some(receiver),
-            span,
-            fctx,
-        ))
+        Some(self.call_on_place(&name, symbol, values, (base, receiver), span, fctx))
+    }
+
+    /// Calls a `&mut self` method on the receiver in `place`. The method can
+    /// break the invariants of the structs around the receiver, which it does
+    /// not know, so they are checked after it.
+    fn call_on_place(
+        &mut self,
+        name: &str,
+        symbol: Option<ir::SymbolId>,
+        values: Vec<Value>,
+        (place, receiver): (&ir::Expr, Receiver<'_>),
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let receiver = Some(receiver);
+        // A scope owns the result, so a panic in a check releases it.
+        let result =
+            self.gen_named_function_call_with_receiver(name, symbol, values, receiver, span, fctx)?;
+        for (around, _) in ir::fields_around(place) {
+            let ty = self.place_type_without_codegen(around, fctx);
+            if ty.is_some_and(|ty| self.invariant_helper(&ty).is_some()) {
+                let (ptr, ty) = self.place_address(around, false, fctx)?;
+                self.recheck_struct_invariant(&ptr, &ty, span, fctx)?;
+            }
+        }
+        Some(result)
     }
 
     /// The receiver `expr` of a `&mut self` method and the value there, when
@@ -340,10 +359,10 @@ impl<'a> Generator<'a> {
         }
         let (receiver_arg, rest) = args.split_first()?;
         let mut values = Vec::with_capacity(args.len());
-        let storage = match self.receiver_place(receiver_arg, fctx) {
+        let receiver = match self.receiver_place(receiver_arg, fctx) {
             Some(Some((receiver, value))) => {
                 values.push(value);
-                Some(receiver)
+                Some((receiver_arg, receiver))
             }
             Some(None) => return Some(None),
             None => {
@@ -360,7 +379,10 @@ impl<'a> Generator<'a> {
         {
             return Some(None);
         }
-        Some(self.gen_named_function_call_with_receiver(name, symbol, values, storage, span, fctx))
+        Some(match receiver {
+            Some(receiver) => self.call_on_place(name, symbol, values, receiver, span, fctx),
+            None => self.gen_named_function_call_with_values(name, symbol, values, span, fctx),
+        })
     }
 
     /// The place `expr` and its type. The value stays there. `None` for an
@@ -923,6 +945,16 @@ impl<'a> Generator<'a> {
         fctx.current_label = ok_label;
     }
 
+    /// The function that checks the invariant of the struct `ty`, if it
+    /// declares one that can fail.
+    fn invariant_helper(&self, ty: &LType) -> Option<String> {
+        let LType::Struct(layout) = ty else {
+            return None;
+        };
+        let helper = format!("{INVARIANT_HELPER_PREFIX}{}", base_type_name(&layout.repr));
+        self.has_callable_name(&helper).then_some(helper)
+    }
+
     /// Runs the invariant helper on the changed struct at `ptr` when its type
     /// declares an invariant.
     fn recheck_struct_invariant(
@@ -932,13 +964,9 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<()> {
-        let LType::Struct(layout) = ty else {
+        let (LType::Struct(layout), Some(helper)) = (ty, self.invariant_helper(ty)) else {
             return Some(());
         };
-        let helper = format!("{INVARIANT_HELPER_PREFIX}{}", base_type_name(&layout.repr));
-        if !self.has_callable_name(&helper) {
-            return Some(());
-        }
         let llvm_ty = llvm_type(ty);
         let current = self.new_temp();
         fctx.lines

@@ -194,7 +194,7 @@ impl Checker<'_> {
     }
 
     /// The type whose field `base.field` is: `base` can be a reference to it.
-    fn type_with_fields(&self, base: &ir::Expr) -> String {
+    pub(super) fn type_with_fields(&self, base: &ir::Expr) -> String {
         let ty = self.expr_types.get(&base.node);
         let ty = ty.map(|ty| self.normalize_type(ty)).unwrap_or_default();
         self.reference_target(&ty).unwrap_or(ty)
@@ -312,15 +312,10 @@ impl Checker<'_> {
         span: crate::span::Span,
     ) {
         let mut found = None;
-        for inner in ir::place_steps(borrowed) {
-            let ir::ExprKind::FieldAccess { base, field } = &inner.kind else {
-                continue;
-            };
+        for (base, _) in ir::fields_around(borrowed) {
             let ty = self.type_with_fields(base);
             let info = self.resolution.structs.get(base_type_name(&ty));
-            if !crate::ast::is_dereference(field)
-                && info.is_some_and(|info| info.invariant.is_some())
-            {
+            if info.is_some_and(|info| info.invariant.is_some()) {
                 found = self.borrowed_path(base).map(|(_, around)| (around, ty));
             }
         }
