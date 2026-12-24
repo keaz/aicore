@@ -105,11 +105,11 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Install clang (Linux)
+      - name: Install clang and valgrind (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang
+          sudo apt-get install -y clang valgrind
           sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Build
@@ -135,7 +135,16 @@ jobs:
         if: always()
         run: make memory-soak-nightly
 
-      # Without a baseline for the processor this only prints the numbers.
+      # Without a baseline for the machine this only prints the numbers. They are
+      # in the artifact too, to copy them into `benchmarks/memory/speed.json`.
       - name: Speed of the memory programs
         if: always()
         run: make memory-speed
+
+      - name: Upload memory speed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-speed-${{ matrix.os }}
+          path: target/e8/memory-speed.json
+          if-no-files-found: ignore

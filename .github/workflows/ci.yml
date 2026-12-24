@@ -110,26 +110,6 @@ jobs:
       - name: Example runs
         run: make examples-run
 
-      - name: Example leak check
-        run: make examples-leak-check
-
-      # The sanitizers reserve fixed address ranges. With more random bits the
-      # system can put a library there, and the program stops before `main`.
-      - name: Limit address randomization for the sanitizers
-        run: sudo sysctl vm.mmap_rnd_bits=28
-
-      - name: Example AddressSanitizer check
-        run: make examples-asan-check
-
-      - name: Example ThreadSanitizer check
-        run: make examples-tsan-check
-
-      - name: Memory fuzz
-        run: make memory-fuzz
-
-      - name: Memory soak
-        run: make memory-soak
-
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 
@@ -192,6 +172,74 @@ jobs:
           path: |
             target/e8/rest-runtime-soak-report.json
             target/e8/rest-runtime-soak-report-linux.json
+          if-no-files-found: ignore
+
+  # A job of its own, so that a failing test of `tests-linux-full` does not hide
+  # what the gates find. Each gate runs also when another one fails.
+  memory-linux:
+    name: Linux Memory Gates
+    runs-on: ubuntu-latest
+    needs: quality
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install clang and valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang valgrind
+
+      # The sanitizers reserve fixed address ranges. With more random bits the
+      # system can put a library there, and the program stops before `main`.
+      - name: Limit address randomization for the sanitizers
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Build
+        id: build
+        run: make build
+
+      - name: Example leak check
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make examples-leak-check
+
+      - name: Example AddressSanitizer check
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make examples-asan-check
+
+      - name: Example ThreadSanitizer check
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make examples-tsan-check
+
+      - name: Memory fuzz
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make memory-fuzz
+
+      - name: Memory soak
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make memory-soak
+
+      - name: Memory speed
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make memory-speed
+
+      - name: Agent task checks
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make agent-tasks-check
+
+      # The numbers of this machine, to copy into `benchmarks/memory/speed.json`.
+      - name: Upload memory speed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-speed-linux
+          path: target/e8/memory-speed.json
           if-no-files-found: ignore
 
   execution-matrix:
@@ -484,6 +532,7 @@ jobs:
     needs:
       - quality
       - tests-linux-full
+      - memory-linux
       - execution-matrix
       - selfhost-bootstrap
       - cross-platform-build
@@ -494,6 +543,7 @@ jobs:
           set -euo pipefail
           echo "quality=${{ needs.quality.result }}"
           echo "tests-linux-full=${{ needs.tests-linux-full.result }}"
+          echo "memory-linux=${{ needs.memory-linux.result }}"
           echo "execution-matrix=${{ needs.execution-matrix.result }}"
           echo "selfhost-bootstrap=${{ needs.selfhost-bootstrap.result }}"
           echo "cross-platform-build=${{ needs.cross-platform-build.result }}"
@@ -501,6 +551,7 @@ jobs:
 
           [[ "${{ needs.quality.result }}" == "success" ]]
           [[ "${{ needs.tests-linux-full.result }}" == "success" ]]
+          [[ "${{ needs.memory-linux.result }}" == "success" ]]
           [[ "${{ needs.execution-matrix.result }}" == "success" ]]
           [[ "${{ needs.selfhost-bootstrap.result }}" == "success" ]]
           [[ "${{ needs.cross-platform-build.result }}" == "success" ]]

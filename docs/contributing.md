@@ -233,7 +233,7 @@ Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, fo
 ## Continuous Integration Policy
 
 - `.github/workflows/ci.yml` must be green on `main` for Linux, macOS and Windows. Treat a red `main` as a release blocker and fix it before merging unrelated work.
-- Every job in `ci.yml` (Quality, Linux Full Validation, Execution Matrix, Cross Platform Build, Windows Runtime Smoke, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
+- Every job in `ci.yml` (Quality, Linux Full Validation, Linux Memory Gates, Execution Matrix, Cross Platform Build, Windows Runtime Smoke, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
 - Run CI on a branch before merging with `gh workflow run ci.yml --ref <branch>`, or open a pull request against `main`.
 - Scheduled workflows (`nightly-fuzz.yml`, `security.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
 

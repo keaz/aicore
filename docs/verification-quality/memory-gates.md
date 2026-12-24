@@ -11,12 +11,27 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
 | `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
-| `make memory-speed` (macOS) | seven programs with many calls, loops, closures and vectors, `--release` | more than 20% more instructions or cycles than the baseline | other programs; a loss that takes less than 20% |
+| `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; anything on a machine without a baseline |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first six are part of `make ci`. `.github/workflows/nightly-fuzz.yml` runs all of them on Linux and macOS.
+The first six are part of `make ci`.
+
+## Where the gates run
+
+| Gate | Linux, each push (`ci.yml`, `memory-linux`) | Linux, each night (`nightly-fuzz.yml`) | macOS |
+|---|---|---|---|
+| the three example gates | yes | yes | `make ci` on a developer machine, and each night |
+| `make memory-fuzz` | 300 programs | 50,000 programs, two parts | 300 in `make ci`, 50,000 each night |
+| `make test-tsan` | no | yes | each night |
+| soak test | 100,000 requests | 1,000,000 requests | 100,000 in `make ci`, 1,000,000 each night |
+| `make memory-speed` | instructions, judged with a baseline | instructions, judged with a baseline | instructions and cycles, judged on a processor with a baseline |
+| `make agent-tasks-check` | yes | no | `make ci` |
+
+- `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
+- GitHub starts the nightly workflow only for the files on `main`. `gh workflow run nightly-fuzz.yml` starts it at once. Each run has new random programs, because the first seed depends on the number of the run.
+- To read the result: `gh run list --workflow nightly-fuzz.yml`, and `gh run view ID --log-failed` for a red one.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
@@ -126,7 +141,11 @@ The steps gave their limits in seconds on one day. The compiler of that day (`3b
 
 Two real losses were tried as well. With the compiler of 3.7, four programs fail, for example `pass_string` with 48% more instructions and 31% more cycles. With a runtime that reads each count with an atomic addition, `change_element` has 1.4% more instructions and 26% more cycles, and fails too.
 
-**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor, and on Linux, the gate says that it did not judge anything. Linux needs `perf` to count, which is not installed by default, and most virtual machines do not count at all.
+**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor the gate says that it did not judge anything.
+
+**Linux.** Linux needs `perf` to count, and most virtual machines do not count at all, also those of GitHub. So the gate uses Cachegrind (`apt-get install valgrind`), which runs each program once and counts its instructions. The number hardly depends on the machine, so all Linux machines with one kind of processor share a baseline: `Linux x86_64` or `Linux aarch64`. It depends on clang and the C library. Cachegrind counts no cycles, so on Linux the gate does not find a step that only takes longer, such as an atomic one. Without `valgrind` the gate says so and judges nothing.
+
+**A baseline for Linux** needs one run there, and none is recorded yet. The job `memory-linux` uploads its numbers as `memory-speed-linux`. Copy the entry `Linux x86_64` from `memory-speed.json` into `baselines` in `benchmarks/memory/speed.json` and add `"targets": {}` to it. The targets of the steps are in cycles, so they belong to macOS only.
 
 ## Test with AI agents
 
