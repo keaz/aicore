@@ -485,6 +485,7 @@ fn build_invariant_helpers(
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            default_method: ir::DefaultMethod::None,
             generics: spec.generics.clone(),
             params,
             ret_type,

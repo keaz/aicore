@@ -4,7 +4,6 @@ import std.io;
 // Supported replacements for trait members that are not available yet:
 // - associated type `type Output;` -> extra trait generic parameter `Output`
 // - associated constant `const SIDES: Int;` -> signature `fn sides(self: T) -> Int;`
-// - default method body -> signature in the trait, body in every impl block
 trait Shape[T, Output] {
     fn area(self: T) -> Output;
     fn sides(self: T) -> Int;

@@ -1,10 +1,9 @@
 module examples.core.trait_unsupported_members_invalid;
 
-// Trait blocks hold method signatures only. Each member below is rejected
-// with a stable parser diagnostic and parsing continues with the next member:
+// A trait block holds methods only. Each other member below is rejected with a
+// stable parser diagnostic and parsing continues with the next member:
 // - `type Output;`            -> E1084 (associated type)
 // - `const SIDES: Int;`       -> E1085 (associated constant)
-// - default method body `{}`  -> E1098 (signature kept, body rejected)
 // See examples/core/trait_members_workaround.aic for the supported form.
 trait Shape[T] {
     type Output;

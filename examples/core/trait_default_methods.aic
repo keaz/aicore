@@ -1,0 +1,165 @@
+module examples.core.trait_default_methods;
+
+import std.io;
+import std.vec;
+
+// A trait method can have a body. An `impl` takes that body when it leaves the
+// method out, and it can write its own instead. The compiler checks the body once,
+// with the trait: it can use `self` only through the methods of the trait.
+trait Shape[T] {
+    fn area(self: T) -> Int;
+    fn name(self: T) -> String {
+        "shape"
+    }
+    // A default body calls other methods, with a default body or without one.
+    fn describe(self: T) -> String {
+        f"{self.name()} of {self.area()}"
+    }
+    // `T` is the type of the `impl`.
+    fn larger(self: T, other: T) -> T {
+        if self.area() >= other.area() {
+            self
+        } else {
+            other
+        }
+    }
+}
+
+struct Square {
+    side: Int,
+}
+
+struct Circle {
+    radius: Int,
+}
+
+// Only the method that has no default body.
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
+}
+
+// With its own `name`, which `describe` calls.
+impl Shape[Circle] {
+    fn area(self: Circle) -> Int {
+        3 * self.radius * self.radius
+    }
+    fn name(self: Circle) -> String {
+        "circle"
+    }
+}
+
+fn describe_larger[S: Shape](a: S, b: S) -> String {
+    a.larger(b).describe()
+}
+
+// `&mut self` changes the value of the caller.
+trait Counter[T] {
+    fn add(&mut self, n: Int) -> ();
+    fn count(&self) -> Int;
+    fn add_all(&mut self, numbers: Vec[Int]) -> Int {
+        for n in numbers {
+            self.add(n);
+        };
+        self.count()
+    }
+}
+
+struct Total {
+    sum: Int,
+}
+
+impl Counter[Total] {
+    fn add(&mut self, n: Int) -> () {
+        self.sum = self.sum + n;
+    }
+    fn count(&self) -> Int {
+        self.sum
+    }
+}
+
+// A `dyn` value has the default bodies too.
+trait Plugin {
+    fn id(self: Self) -> Int;
+    fn label(self: Self) -> String {
+        f"plugin {self.id()}"
+    }
+}
+
+struct Search {
+    version: Int,
+}
+
+struct Export {
+}
+
+impl Plugin[Search] {
+    fn id(self: Search) -> Int {
+        self.version * 100
+    }
+}
+
+impl Plugin[Export] {
+    fn id(self: Export) -> Int {
+        7
+    }
+    fn label(self: Export) -> String {
+        "export"
+    }
+}
+
+// The body comes from the trait, but each value has its own type and one owner:
+// `drop` runs once for it, also when a default body takes the value.
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+trait Resource[T] {
+    fn key(&self) -> Int;
+    fn keep_if(self: T, wanted: Bool) -> Option[T] {
+        if wanted {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+struct Lease {
+    key: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"end of lease {self.key}");
+    }
+}
+
+impl Resource[Lease] {
+    fn key(&self) -> Int {
+        self.key
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(Square {side: 4}.describe());
+    println_str(Circle {radius: 2}.describe());
+    println_str(describe_larger(Square {side: 2}, Square {side: 3}));
+
+    let mut total = Total {sum: 10};
+    println_str(f"{total.add_all([1, 2, 3])} {total.count()}");
+
+    let plugins: Vec[dyn Plugin] = [Search {version: 2}, Export {}];
+    for plugin in plugins {
+        println_str(plugin.label());
+    };
+
+    let gone = Lease {key: 1}.keep_if(false);
+    let kept = Lease {key: 2}.keep_if(true);
+    match kept {
+        Some(lease) => println_str(f"kept lease {lease.key()}"),
+        None => println_str("no lease"),
+    };
+    0
+}

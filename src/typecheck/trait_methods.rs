@@ -5,10 +5,14 @@
 //! for `Vec[String]`, so a program can have several functions with one such name.
 //! The checker chooses one and records its symbol; the passes after it do not
 //! search by name.
+//!
+//! A method that an `impl` inherits from the default body in the trait is a method
+//! like the others here (`ir_builder::default_methods`).
 
 use super::*;
 use crate::core_traits;
-use crate::type_names::written;
+use crate::type_names::{without_generated, written};
+use crate::type_params;
 
 /// The module of the traits that a `for` loop uses.
 const ITERATOR_MODULE: &str = "std.iterator";
@@ -16,9 +20,12 @@ const ITERATOR_MODULE: &str = "std.iterator";
 /// A method of an `impl` block.
 #[derive(Debug)]
 pub(super) struct ImplMethod {
-    /// The module of the `impl`. A module has one method with a name at most
-    /// (`E1100`).
+    /// The module of the `impl`. A module has one written method with a name at
+    /// most (`E1100`).
     module: String,
+    /// The name of the function. An inherited method has another one than
+    /// `Type::method` when its module has a written method with that name.
+    function: String,
     /// `None` for an inherent method.
     trait_name: Option<String>,
 }
@@ -26,8 +33,9 @@ pub(super) struct ImplMethod {
 /// The method that a call or a function value names.
 #[derive(Debug)]
 pub(super) struct MethodChoice {
-    /// The module of its `impl`. Without a choice, what offers the method.
-    pub(super) module: Result<String, Vec<Offer>>,
+    /// The module of its `impl` and the name of the function. Without a choice,
+    /// what offers the method.
+    pub(super) function: Result<(String, String), Vec<Offer>>,
     /// The current module sees no trait with the method, or no `impl` is for the
     /// type of the receiver. What else has the name goes first, such as a
     /// function of `std.vec`.
@@ -47,9 +55,9 @@ pub(super) enum Offer {
 }
 
 impl MethodChoice {
-    fn of(module: &str) -> Self {
+    fn of(method: &ImplMethod) -> Self {
         Self {
-            module: Ok(module.to_string()),
+            function: Ok((method.module.clone(), method.function.clone())),
             is_last: false,
         }
     }
@@ -60,6 +68,60 @@ impl MethodChoice {
             ..self
         }
     }
+}
+
+/// The methods of the `impl` blocks that implement one method of a trait.
+#[derive(Debug, Clone, Default)]
+pub struct MethodImpls {
+    /// The type parameters of the trait after the first one, which is the type
+    /// that has the method. Only a default body names them.
+    pub other_params: Vec<String>,
+    impls: BTreeMap<Vec<String>, ir::SymbolId>,
+    /// Those of an `impl` for a type with type parameters, such as `Pair[A]`.
+    generic: Vec<GenericImpl>,
+}
+
+#[derive(Debug, Clone)]
+struct GenericImpl {
+    types: Vec<String>,
+    params: BTreeSet<String>,
+    method: ir::SymbolId,
+}
+
+impl MethodImpls {
+    /// The method for the type arguments `types` of the trait, as [`impl_type_key`]
+    /// writes them.
+    pub fn find(&self, types: &[String]) -> Option<ir::SymbolId> {
+        let is_for = |it: &&GenericImpl| {
+            let mut found = BTreeMap::new();
+            let pairs = it.types.iter().zip(types);
+            it.types.len() == types.len() && { pairs }
+                .all(|(pattern, ty)| matches_type(pattern, ty, &it.params, &mut found))
+        };
+        let generic = || self.generic.iter().find(is_for).map(|it| it.method);
+        self.impls.get(types).copied().or_else(generic)
+    }
+}
+
+/// Whether `ty` is `pattern` with a type for each name in `params`.
+fn matches_type(
+    pattern: &str,
+    ty: &str,
+    params: &BTreeSet<String>,
+    found: &mut BTreeMap<String, String>,
+) -> bool {
+    if params.contains(pattern) {
+        let known = found.entry(pattern.to_string());
+        return known.or_insert_with(|| ty.to_string()) == ty;
+    }
+    let (Some(patterns), Some(args)) = (extract_generic_args(pattern), extract_generic_args(ty))
+    else {
+        return pattern == ty;
+    };
+    base_type_name(pattern) == base_type_name(ty)
+        && patterns.len() == args.len()
+        && (patterns.iter().zip(&args))
+            .all(|(pattern, ty)| matches_type(pattern, ty, params, found))
 }
 
 impl Checker<'_> {
@@ -73,10 +135,11 @@ impl Checker<'_> {
             let module = self.module_name_for_item(index);
             for method in &def.methods {
                 methods
-                    .entry(method.name.clone())
+                    .entry(without_generated(&method.name))
                     .or_default()
                     .push(ImplMethod {
                         module: module.clone(),
+                        function: method.name.clone(),
                         trait_name: (!def.is_inherent).then(|| def.trait_name.clone()),
                     });
             }
@@ -86,30 +149,44 @@ impl Checker<'_> {
 
     /// See `ir::Program::trait_method_impls`.
     pub(super) fn collect_trait_method_impls(&self) -> ir::TraitMethodImpls {
-        let traits = self.resolution.traits.values();
-        let methods = traits.flat_map(|info| info.methods.values());
-        let mut impls: ir::TraitMethodImpls = methods
-            .map(|method| (method.symbol, BTreeMap::new()))
-            .collect();
+        let mut impls = ir::TraitMethodImpls::new();
+        for info in self.resolution.traits.values() {
+            let other_params: Vec<_> = info.generics.iter().skip(1).cloned().collect();
+            for method in info.methods.values() {
+                let found = MethodImpls {
+                    other_params: other_params.clone(),
+                    ..MethodImpls::default()
+                };
+                impls.insert(method.symbol, found);
+            }
+        }
         for item in &self.program.items {
             let ir::Item::Impl(def) = item else {
                 continue;
             };
-            let Some((_, info)) = self.lookup_trait_info(&def.trait_name) else {
+            let info = self.lookup_trait_info(&def.trait_name).map(|(_, it)| it);
+            let Some(info) = info.filter(|_| !def.is_inherent) else {
                 continue;
             };
-            // Only a trait with one type parameter can be a bound.
-            let (false, [target]) = (def.is_inherent, &def.trait_args[..]) else {
-                continue;
-            };
-            let Some(target) = self.types.get(target) else {
-                continue;
-            };
-            let key = impl_type_key(&self.normalize_type(target));
+            let types = def.trait_args.iter().filter_map(|ty| self.types.get(ty));
+            let types: Vec<_> = types
+                .map(|ty| impl_type_key(&self.normalize_type(ty)))
+                .collect();
             for method in &def.methods {
                 let declared = info.methods.get(method_name_key(&method.name));
-                if let Some(found) = declared.and_then(|it| impls.get_mut(&it.symbol)) {
-                    found.insert(key.clone(), method.symbol);
+                let Some(found) = declared.and_then(|it| impls.get_mut(&it.symbol)) else {
+                    continue;
+                };
+                let mut params = generic_names(&method.generics);
+                params.retain(|param| types.iter().any(|ty| type_params::names(ty, param)));
+                if params.is_empty() {
+                    found.impls.insert(types.clone(), method.symbol);
+                } else {
+                    found.generic.push(GenericImpl {
+                        types: types.clone(),
+                        params,
+                        method: method.symbol,
+                    });
                 }
             }
         }
@@ -132,16 +209,14 @@ impl Checker<'_> {
         if receiver.is_some_and(|ty| self.type_params_in_scope.contains(ty)) {
             return None;
         }
-        let takes = |method: &&ImplMethod| {
-            receiver.is_none_or(|ty| self.method_takes(&method.module, name, ty))
-        };
+        let takes = |method: &&ImplMethod| receiver.is_none_or(|ty| self.method_takes(method, ty));
         let found: Vec<_> = all.iter().filter(takes).collect();
         if found.is_empty() {
             // The call reports the type of the receiver.
             let seen = all.iter().find(|method| self.sees_method(method));
             return seen
                 .or(all.first())
-                .map(|method| MethodChoice::of(&method.module).last());
+                .map(|method| MethodChoice::of(method).last());
         }
         let inherent = found.iter().filter(|method| method.trait_name.is_none());
         let inherent: Vec<_> = inherent.copied().collect();
@@ -183,6 +258,11 @@ impl Checker<'_> {
             self.module_is_imported_in_current_scope(module)
                 && info.is_none_or(|info| self.function_is_accessible_from_current(module, info))
         };
+        // No inherent method is generated.
+        let choice = |module: &String| {
+            let method = methods.iter().find(|method| method.module == *module);
+            method.map(|method| MethodChoice::of(method))
+        };
         let modules: Vec<_> = methods.iter().map(|method| method.module.clone()).collect();
         let seen: Vec<_> = modules.iter().filter(|it| is_seen(it)).cloned().collect();
         let modules = match seen.is_empty() {
@@ -190,23 +270,21 @@ impl Checker<'_> {
             false => seen,
         };
         let modules = self.prefer_local_callable_modules(modules);
-        match modules.as_slice() {
-            [module] => MethodChoice::of(module),
-            _ => MethodChoice {
-                module: Err(modules.into_iter().map(Offer::Inherent).collect()),
-                is_last: false,
-            },
-        }
+        let only = modules.first().filter(|_| modules.len() == 1);
+        only.and_then(choice).unwrap_or_else(|| MethodChoice {
+            function: Err(modules.into_iter().map(Offer::Inherent).collect()),
+            is_last: false,
+        })
     }
 
     fn only_offer(&self, methods: &[&ImplMethod], other: Option<Offer>) -> MethodChoice {
         if let ([method], None) = (methods, &other) {
-            return MethodChoice::of(&method.module);
+            return MethodChoice::of(method);
         }
         let mut offers: Vec<_> = methods.iter().map(|method| self.offer_of(method)).collect();
         offers.extend(other);
         MethodChoice {
-            module: Err(offers),
+            function: Err(offers),
             is_last: false,
         }
     }
@@ -246,9 +324,9 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether the method in `module` has a first parameter for `receiver`.
-    fn method_takes(&self, module: &str, name: &str, receiver: &str) -> bool {
-        let key = (module.to_string(), name.to_string());
+    /// Whether the method has a first parameter for `receiver`.
+    fn method_takes(&self, method: &ImplMethod, receiver: &str) -> bool {
+        let key = (method.module.clone(), method.function.clone());
         let Some(sig) = self.module_functions.get(&key) else {
             return true;
         };
@@ -372,14 +450,13 @@ impl Checker<'_> {
         contract_mode: bool,
         expected_ty: Option<&str>,
     ) -> String {
-        let module = match choice.module {
-            Ok(module) => module,
+        let key = match choice.function {
+            Ok(key) => key,
             Err(offers) => {
                 self.report_ambiguous_method(&name, &offers, call_expr.span);
                 return "<?>".to_string();
             }
         };
-        let key = (module, name);
         if (self.module_functions.get(&key)).is_some_and(|sig| sig.mutable_receiver) {
             self.mutable_receiver_calls.insert(
                 call_expr.node,
@@ -390,7 +467,8 @@ impl Checker<'_> {
             );
         }
         let (module, name) = key;
-        self.chosen_methods.insert(call_expr.node, module);
+        self.chosen_methods
+            .insert(call_expr.node, (module, name.clone()));
         let mut call_args = Vec::with_capacity(args.len() + 1);
         call_args.push(base.clone());
         call_args.extend(args.iter().cloned());
@@ -423,20 +501,69 @@ impl Checker<'_> {
         )
     }
 
-    /// The module of the method that the call `node` of `name` runs. The inner
-    /// value is an error when several could be meant, which is reported.
-    pub(super) fn module_of_called_method(
+    /// The module and the name of the method that the call `node` of `name` runs.
+    /// The inner value is an error when several could be meant, which is reported.
+    pub(super) fn called_impl_method(
         &mut self,
         node: ir::NodeId,
         name: &str,
         span: crate::span::Span,
-    ) -> Option<Result<String, ()>> {
-        if let Some(module) = self.chosen_methods.remove(&node) {
-            return Some(Ok(module));
+    ) -> Option<Result<(String, String), ()>> {
+        if let Some(function) = self.chosen_methods.remove(&node) {
+            return Some(Ok(function));
         }
         let choice = self.choose_method(name, None, false)?;
-        Some(choice.module.map_err(|offers| {
+        Some(choice.function.map_err(|offers| {
             self.report_ambiguous_method(name, &offers, span);
         }))
+    }
+
+    /// Prepares the check of `func`: a method that an `impl` inherits calls the
+    /// function with the default body, whose module the `impl` need not import.
+    /// Returns the trait of such a method.
+    pub(super) fn enter_inherited_method(&mut self, func: &ir::Function) -> Option<String> {
+        if func.default_method != ir::DefaultMethod::Inherited {
+            return None;
+        }
+        let mut call = func.body.tail.as_deref()?;
+        if let ir::ExprKind::Await { expr } = &call.kind {
+            call = expr;
+        }
+        let ir::ExprKind::Call { callee, .. } = &call.kind else {
+            return None;
+        };
+        if let ir::ExprKind::Var(name) = &callee.kind {
+            let modules = self.resolution.function_modules.get(name);
+            if let Some(module) = modules.and_then(|modules| modules.first()) {
+                let function = (module.clone(), name.clone());
+                self.chosen_methods.insert(call.node, function);
+            }
+        }
+        self.impl_method_traits.get(&func.symbol).cloned()
+    }
+
+    /// Reports `E1342` for a default body of `drop` in the trait `Drop`.
+    pub(super) fn refuse_default_drop(&mut self, def: &ir::TraitDef, method: &ir::Function) {
+        let is_default = method.default_method.is_of_trait();
+        if !is_default || !is_drop_of_trait(&def.name, &method.name) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1342",
+                "`drop` of the trait `Drop` cannot have a default body",
+                self.file,
+                method.body.span,
+            )
+            .with_help(
+                "`drop` ends a value of one type, so each `impl Drop[Type]` writes what that type needs; put work that types share into a function and call it from each `drop`",
+            )
+            .with_fix(SuggestedFix {
+                message: "end the method with `;`".to_string(),
+                replacement: Some(";".to_string()),
+                start: Some(method.body.span.start),
+                end: Some(method.body.span.end),
+            }),
+        );
     }
 }

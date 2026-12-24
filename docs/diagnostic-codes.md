@@ -63,7 +63,6 @@ Recent core-language additions:
 - `E1095`: malformed source attribute argument list or argument value.
 - `E1096`: framework source attribute target, duplicate, or route/filter/validation shape error.
 - `E1097`: framework source attribute argument or generated validation rule error.
-- `E1098`: default method body in a trait block is not supported yet; the signature is kept.
 - `E1099`: parser stopped making progress and hit its token-proportional step budget. This is a compiler bug; parsing ends with this diagnostic instead of hanging.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1071` is unreachable in the Rust parser; the self-host parser uses it for a missing `:` after a parameter name).
 - `E1075`-`E1077`: type alias missing its name, `=`, or `;`. `E1078`-`E1081`: const missing its name, `:` type, `=`, or `;`.
@@ -76,7 +75,7 @@ Recent core-language additions:
 - `E1092`: positional call argument after a named argument.
 - `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
 - `E1106`: inherent `impl` for an undeclared type.
-- `E1107`: duplicate method in a trait, or a trait impl that is missing trait methods.
+- `E1107`: duplicate method in a trait, or a trait impl that is missing a trait method without a default body.
 - `E1108`: trait impl method whose signature or receiver differs from the trait, or a method defined twice in one impl.
 - `E1109`: trait impl method that the trait does not declare.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1074`: a closure with `-> T` needs a block body).
@@ -93,6 +92,7 @@ Recent core-language additions:
 - `E1289`: a closure assigns to, mutably borrows, or calls a `&mut self` method on a variable captured from an enclosing scope. Closures capture by value, so the change would be lost. A change through a captured `RefMut` is allowed.
 - `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
 - `E1341`: the closure in a call of `panic.catch` assigns to, mutably borrows, or calls a `&mut self` method on a captured variable. It takes the place of `E1289` there, so a line never gets both.
+- `E1342`: the method `drop` of a trait `Drop` has a default body. `drop` ends a value of one type, so each `impl Drop[Type]` writes it. Other trait methods can have a [default body](reference/generics.md#default-method-bodies).
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
@@ -331,6 +331,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1338` | `*` on a value that is neither a `Box` nor a reference. | Remove the `*`. |
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
+| `E1342` | `drop` of a trait `Drop` has a default body. | End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

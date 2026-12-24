@@ -96,10 +96,9 @@ pub struct Program {
     pub trait_method_impls: TraitMethodImpls,
 }
 
-/// The methods that implement each method of a trait, by the type as
-/// `typecheck::impl_type_key` writes it. A call through a bound names the method
-/// of the trait.
-pub type TraitMethodImpls = BTreeMap<SymbolId, BTreeMap<String, SymbolId>>;
+/// The methods that implement each method of a trait. A call through a bound, or
+/// one on `self` in a default body, names the method of the trait.
+pub type TraitMethodImpls = BTreeMap<SymbolId, crate::typecheck::MethodImpls>;
 
 pub fn migrate_json_to_current(input: &str) -> anyhow::Result<Program> {
     let mut value: Value = serde_json::from_str(input)?;
@@ -201,6 +200,37 @@ pub struct GenericParam {
     pub bounds: Vec<String>,
 }
 
+/// What a function has to do with a default body of a trait method. See
+/// `ir_builder::default_methods`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultMethod {
+    #[default]
+    None,
+    /// The method of a trait, with its default body, in the IR of one file.
+    WithBody,
+    /// The method of a trait in the IR of a loaded program. The default body is in
+    /// a function of its own.
+    Declared,
+    /// The function with the default body. It is generic over the type parameters
+    /// of the trait, and the last bound of the first one is the trait.
+    Body,
+    /// The method of an `impl` that leaves it out. It calls the function with the
+    /// default body.
+    Inherited,
+}
+
+impl DefaultMethod {
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    /// Whether the function is a method of a trait that an `impl` can leave out.
+    pub fn is_of_trait(self) -> bool {
+        matches!(self, Self::WithBody | Self::Declared)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Function {
     pub symbol: SymbolId,
@@ -225,6 +255,8 @@ pub struct Function {
     /// input, without panicking or running forever (VERIFY-T2).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_total: bool,
+    #[serde(default, skip_serializing_if = "DefaultMethod::is_none")]
+    pub default_method: DefaultMethod,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeId,
@@ -937,22 +969,32 @@ pub fn visit_blocks_mut(program: &mut Program, f: &mut dyn FnMut(&mut Block)) {
             Item::Struct(_) | Item::Enum(_) => {}
         }
     }
-    visit_exprs_mut(program, &mut |expr| match &mut expr.kind {
+    visit_exprs_mut(program, &mut |expr| {
+        blocks_of_mut(expr).into_iter().for_each(&mut *f)
+    });
+}
+
+/// The blocks that are parts of `expr` itself, not of an expression in it.
+pub fn blocks_of_mut(expr: &mut Expr) -> Vec<&mut Block> {
+    match &mut expr.kind {
         ExprKind::Closure { body, .. }
         | ExprKind::Loop { body, .. }
         | ExprKind::While { body, .. }
         | ExprKind::UnsafeBlock { block: body }
-        | ExprKind::Block { block: body } => f(body),
+        | ExprKind::Block { block: body } => vec![body],
         ExprKind::If {
             then_block,
             else_block,
             ..
-        } => {
-            f(then_block);
-            f(else_block);
-        }
-        _ => {}
-    });
+        } => vec![then_block, else_block],
+        _ => Vec::new(),
+    }
+}
+
+/// Calls `f` on the expressions of `block` and on all in them, parents before
+/// children.
+pub fn visit_block_mut(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    walk_block_mut(block, f);
 }
 
 fn walk_block_mut(block_ref: &mut Block, f: &mut dyn FnMut(&mut Expr)) {

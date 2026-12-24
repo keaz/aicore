@@ -148,8 +148,8 @@ fn functions_of_file(path: &Path) -> anyhow::Result<Vec<(FunctionId, usize)>> {
     };
     let mut ids = FunctionIds::default();
     let mut functions = Vec::new();
-    for function in declared_functions(&ir_builder::build(&program).items) {
-        let id = ids.next(path, &function.name);
+    for (name, function) in declared_functions(&ir_builder::build(&program).items) {
+        let id = ids.next(path, &name);
         let is_test = |attr: &Attribute| matches!(attr.name.as_str(), "test" | "property");
         if !function.attrs.iter().any(is_test) {
             let before = &source[..function.span.start.min(source.len())];

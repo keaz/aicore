@@ -1,0 +1,38 @@
+module examples.core.trait_default_methods_invalid;
+
+import std.io;
+
+// `drop` has no default body: it ends a value of one type, so each `impl` writes
+// what that type needs (E1342).
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io } {
+        println_str("end");
+    }
+}
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+    fn twice(self: T) -> Int {
+        self.area() * 2
+    }
+    // The compiler checks a default body with the trait. Here `T` is every type
+    // with an `impl`, and not each of them has a field `side` (E1229).
+    fn half(self: T) -> Int {
+        self.side / 2
+    }
+}
+
+struct Square {
+    side: Int,
+}
+
+// `twice` has a default body, but `area` has none (E1107).
+impl Shape[Square] {
+    fn half(self: Square) -> Int {
+        self.side / 2
+    }
+}
+
+fn main() -> Int {
+    0
+}

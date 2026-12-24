@@ -118,6 +118,10 @@ pub struct Function {
     /// input, without panicking or running forever (VERIFY-T2).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_total: bool,
+    /// A method of a trait with a body. An `impl` that leaves the method out
+    /// uses that body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeExpr,

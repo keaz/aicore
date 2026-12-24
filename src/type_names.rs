@@ -32,6 +32,9 @@ const OPEN: char = '\u{01C0}';
 const SEPARATOR: char = '\u{01C1}';
 const CLOSE: char = '\u{01C2}';
 
+/// What a generated name has in place of a module. No module path is like this.
+const GENERATED: &str = "\u{01C1}\u{01C1}";
+
 const ROOT_MODULE: &str = "<root>";
 
 /// Types that the syntax of the language names. A program cannot declare a type
@@ -196,7 +199,9 @@ fn decoded(text: &str, render: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
     while let Some((before, after)) = rest.split_once(OPEN) {
         let name = before.trim_end_matches(is_part).len();
         let module = after.trim_start_matches(|c| is_part(c) || c == SEPARATOR);
-        let is_name = name < before.len() && module.starts_with(CLOSE);
+        // A name from `separate` can have the mark of a generated one after it.
+        let is_generated = after.starts_with(GENERATED);
+        let is_name = module.starts_with(CLOSE) && (is_generated || name < before.len());
         if !is_name {
             out.push_str(before);
             out.push(OPEN);
@@ -204,10 +209,11 @@ fn decoded(text: &str, render: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
             continue;
         }
         out.push_str(&before[..name]);
-        out.push_str(&render(
-            &after[..after.len() - module.len()],
-            &before[name..],
-        ));
+        let found = &after[..after.len() - module.len()];
+        match is_generated {
+            true => out.push_str(&before[name..]),
+            false => out.push_str(&render(found, &before[name..])),
+        }
         rest = &module[CLOSE.len_utf8()..];
     }
     out.push_str(rest);
@@ -218,6 +224,32 @@ fn decoded(text: &str, render: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
 /// other name has a `$` there.
 pub fn is_marker(c: char) -> bool {
     matches!(c, OPEN | SEPARATOR | CLOSE)
+}
+
+/// A name that the source cannot have, for something that the compiler makes and
+/// that a reader knows as `name`. Two numbers give two names.
+pub fn generated_name(name: &str, number: u32) -> String {
+    format!("{name}{OPEN}{GENERATED}{number}{CLOSE}")
+}
+
+/// Whether a part of `name` is from [`generated_name`].
+pub fn is_generated(name: &str) -> bool {
+    generated_mark(name).is_some()
+}
+
+/// `name` with the names that [`generated_name`] got.
+pub fn without_generated(name: &str) -> String {
+    let mut name = name.to_string();
+    while let Some(mark) = generated_mark(&name) {
+        name.replace_range(mark, "");
+    }
+    name
+}
+
+fn generated_mark(name: &str) -> Option<std::ops::Range<usize>> {
+    let start = name.find(&format!("{OPEN}{GENERATED}"))?;
+    let end = name[start..].find(CLOSE)?;
+    Some(start..start + end + CLOSE.len_utf8())
 }
 
 /// The module is empty when no other type of the program has the name.

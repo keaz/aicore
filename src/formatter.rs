@@ -1591,11 +1591,21 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
         let mut prev = None;
         for method in &t.methods {
-            self.attributes(&method.attrs, method.span.start, method.span.end, 4, prev);
+            let has_body = method.default_method == ir::DefaultMethod::WithBody;
+            let anchor = match has_body {
+                true => signature_anchor(method),
+                false => method.span.end,
+            };
+            self.attributes(&method.attrs, method.span.start, anchor, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
             self.signature(method, Self::method_name(method));
-            self.out.push(';');
+            if has_body {
+                self.out.push(' ');
+                self.block(&method.body, 4);
+            } else {
+                self.out.push(';');
+            }
             self.trailing(method.span.end);
             self.out.push('\n');
             prev = Some(method.span.end);
@@ -4065,6 +4075,32 @@ fn f(x: Int, y: Int) -> Int {
 }
 "#;
         assert_eq!(fmt(src), expected);
+    }
+
+    #[test]
+    fn default_bodies_of_a_trait_keep_their_comments() {
+        let src = r#"trait Shape[T] {
+    // the only one that a type has to write
+    fn area(self: T) -> Int; // area
+    // both sides
+    #[no_share]
+    pub fn twice(self: T) -> Int { // open
+        // first
+        let a = self.area(); // a
+
+        a * 2 // tail
+        // last
+    } // twice
+    async fn wait(&self) -> () effects { io } capabilities { io } {
+    }
+    // end of the trait
+}
+"#;
+        assert_eq!(fmt(src), src);
+        let short = "trait Shape[T] { fn one(self: T) -> Int {1} fn two(self: T) -> Int; }";
+        let expected = "trait Shape[T] {\n    fn one(self: T) -> Int {\n        1\n    }\n    \
+                        fn two(self: T) -> Int;\n}\n";
+        assert_eq!(fmt(short), expected);
     }
 
     #[test]

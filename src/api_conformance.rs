@@ -207,8 +207,12 @@ impl FastContext {
             },
         );
         diagnostics.extend(separated.diagnostics);
-        let mut ir = ir_builder::build(separated.program.as_ref().unwrap_or(&program));
         let mut item_modules = load.item_modules;
+        let mut ir = ir_builder::build_loaded(
+            separated.program.as_ref().unwrap_or(&program),
+            &item_modules,
+            &load.module_imports,
+        );
         ir_builder::add_modules_of_default_functions(&program, &mut item_modules);
         diagnostics.extend(normalize_effect_declarations_with_context(
             &mut ir,
@@ -306,6 +310,10 @@ impl FastContext {
         }
 
         for ((module, name), info) in &self.resolution.module_function_infos {
+            // The function with a default body: the trait method is in the list.
+            if type_names::is_generated(name) {
+                continue;
+            }
             let name = &type_names::shown_in(name, Some(module)).into_owned();
             out.entry((
                 SymbolKind::Function.as_str().to_string(),

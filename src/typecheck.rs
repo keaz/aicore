@@ -20,6 +20,7 @@ mod mutability;
 mod references;
 mod trait_methods;
 pub(crate) use core_traits::impl_type_key;
+pub use trait_methods::MethodImpls;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
 /// compatible with every type, so a diverging branch never constrains the
@@ -565,6 +566,8 @@ struct Checker<'a> {
     /// Generic parameters of the function being checked: inside its body
     /// they are fixed types, so a closure may take them from context.
     current_function_generics: BTreeSet<String>,
+    /// The trait whose default body the checked method inherits.
+    inherited_from: Option<String>,
     current_function_ret_type: Option<String>,
     unsafe_depth: usize,
     // Set while checking a const initializer or field default; their
@@ -649,9 +652,9 @@ struct Checker<'a> {
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     /// The methods of all `impl` blocks, by name.
     impl_methods: BTreeMap<String, Vec<trait_methods::ImplMethod>>,
-    /// The module of the method that a method call runs, until the call is
-    /// checked as a call of a function.
-    chosen_methods: BTreeMap<ir::NodeId, String>,
+    /// The module and the name of the method that a method call runs, until the
+    /// call is checked as a call of a function.
+    chosen_methods: BTreeMap<ir::NodeId, (String, String)>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
     call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
@@ -1398,6 +1401,7 @@ impl<'a> Checker<'a> {
             current_function_is_async: false,
             current_function_is_unsafe: false,
             current_function_generics: BTreeSet::new(),
+            inherited_from: None,
             current_function_ret_type: None,
             unsafe_depth: 0,
             in_compile_time_expr: false,
@@ -1947,7 +1951,10 @@ impl<'a> Checker<'a> {
     /// Trait method signatures are never type-checked as functions, so their
     /// parameter and return types are validated here.
     fn check_trait_signatures(&mut self, trait_def: &ir::TraitDef) {
+        self.check_generic_param_bounds(&trait_def.generics, trait_def.span);
         for method in &trait_def.methods {
+            self.check_generic_param_bounds(&method.generics, method.span);
+            self.refuse_default_drop(trait_def, method);
             let mut scope = generic_names(&trait_def.generics);
             scope.extend(generic_names(&method.generics));
             scope.insert("Self".to_string());
@@ -1955,13 +1962,14 @@ impl<'a> Checker<'a> {
             // `Self` and the trait's own parameter stand for the implementing
             // type, which satisfies the trait itself.
             let mut bounds = BTreeMap::new();
-            bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
-            if let [own] = trait_def.generics.as_slice() {
-                bounds.insert(own.name.clone(), vec![trait_def.name.clone()]);
-            }
-            for generic in &method.generics {
+            for generic in trait_def.generics.iter().chain(&method.generics) {
                 bounds.insert(generic.name.clone(), generic.bounds.clone());
             }
+            if let Some(own) = trait_def.generics.first() {
+                let own = bounds.entry(own.name.clone()).or_default();
+                own.push(trait_def.name.clone());
+            }
+            bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
             self.type_param_bounds_in_scope = bounds;
             for param in &method.params {
                 let ty = self
@@ -3611,8 +3619,13 @@ impl<'a> Checker<'a> {
     }
 
     fn check_function(&mut self, func: &ir::Function) {
+        // The signature of a generated function is the one in the trait, which
+        // `check_trait_signatures` checks. The limits of `async` are for a body.
+        let has_own_signature = func.default_method.is_none();
+        let has_own_body = func.default_method != ir::DefaultMethod::Inherited;
+        self.inherited_from = self.enter_inherited_method(func);
         if let Some(receiver) = func.params.first().filter(|p| p.mutable_receiver) {
-            if func.is_async {
+            if func.is_async && has_own_body {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1299",
@@ -3676,8 +3689,10 @@ impl<'a> Checker<'a> {
                 .get(&param.ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            self.check_written_type(&param_ty, param.span);
-            if func.is_async {
+            if has_own_signature {
+                self.check_written_type(&param_ty, param.span);
+            }
+            if func.is_async && has_own_body {
                 self.refuse_async_reference(&func.name, &param.name, &param_ty, param.span);
             }
             if contains_unresolved_type(&param_ty) {
@@ -3719,8 +3734,10 @@ impl<'a> Checker<'a> {
                 .or_insert_with(|| ret_type.clone());
         }
         self.current_function_ret_type = Some(ret_type.clone());
-        self.check_written_type(&ret_type, func.span);
-        self.refuse_reference_result(&func.name, &ret_type, func.span);
+        if has_own_signature {
+            self.check_written_type(&ret_type, func.span);
+            self.refuse_reference_result(&func.name, &ret_type, func.span);
+        }
 
         if func.is_extern {
             self.check_extern_function_signature(func, &ret_type, &locals);
@@ -3754,7 +3771,9 @@ impl<'a> Checker<'a> {
             return;
         }
 
-        self.check_generic_param_bounds(&func.generics, func.span);
+        if has_own_signature {
+            self.check_generic_param_bounds(&func.generics, func.span);
+        }
 
         // Each written clause must be `Bool` on its own (#504); the folded
         // `&&` that joins repeated clauses is not checked as one operator.
@@ -7610,9 +7629,13 @@ impl<'a> Checker<'a> {
                     })
                     .unwrap_or_default();
                 // A method goes by its trait, as in a call.
-                let method_module = self.module_of_called_method(expr.node, name, expr.span);
-                let Ok(method_module) = method_module.transpose() else {
+                let method = self.called_impl_method(expr.node, name, expr.span);
+                let Ok(method) = method.transpose() else {
                     return "<?>".to_string();
+                };
+                let (method_module, name) = match method {
+                    Some((module, name)) => (Some(module), &{ name }),
+                    None => (None, name),
                 };
                 let value_candidates = match &method_module {
                     Some(chosen) => vec![chosen.clone()],
@@ -8175,13 +8198,17 @@ impl<'a> Checker<'a> {
                 }
 
                 let mut resolved_module: Option<String> = None;
-                // The module of a method (`P::show(p)`, `p.show()`).
-                let method_module = match qualified {
+                // The function of a method (`P::show(p)`, `p.show()`).
+                let method = match qualified {
                     true => None,
-                    false => self.module_of_called_method(expr.node, &name, callee.span),
+                    false => self.called_impl_method(expr.node, &name, callee.span),
                 };
-                let Ok(method_module) = method_module.transpose() else {
+                let Ok(method) = method.transpose() else {
                     return "<?>".to_string();
+                };
+                let (method_module, name) = match method {
+                    Some((module, name)) => (Some(module), name),
+                    None => (None, name),
                 };
                 let resolved_name = if qualified {
                     let qualifier = &call_path[..call_path.len() - 1];
@@ -8859,6 +8886,10 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                         for bound_trait in bounds {
+                            // The type gets the trait by this `impl`.
+                            if self.inherited_from.as_ref() == Some(bound_trait) {
+                                continue;
+                            }
                             let marker_failure =
                                 self.marker_trait_failure_reason(bound_trait, bound_ty);
                             let implemented =
@@ -12704,8 +12735,17 @@ impl<'a> Checker<'a> {
             }
             let mut bindings = BTreeMap::new();
             bindings.insert("Self".to_string(), receiver_ty.to_string());
-            if trait_info.generics.len() == 1 {
-                bindings.insert(trait_info.generics[0].clone(), receiver_ty.to_string());
+            if let Some((own, others)) = trait_info.generics.split_first() {
+                bindings.insert(own.clone(), receiver_ty.to_string());
+                // Such a bound is an error (`E1259`), but not in a default body,
+                // which has the other type parameters of its trait.
+                if self
+                    .current_function
+                    .as_deref()
+                    .is_some_and(crate::type_names::is_generated)
+                {
+                    bindings.extend(others.iter().map(|it| (it.clone(), it.clone())));
+                }
             }
             found.push(TraitBoundMethod {
                 trait_name: bound_trait.clone(),
@@ -15904,8 +15944,11 @@ impl<'a> Checker<'a> {
                 .get(id)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            self.check_written_type(&ty, call.span);
-            self.refuse_reference_argument(&ty, call.span);
+            // The types in an inherited method are those of its `impl`.
+            if self.inherited_from.is_none() {
+                self.check_written_type(&ty, call.span);
+                self.refuse_reference_argument(&ty, call.span);
+            }
             bindings.insert(generic.clone(), self.normalize_type(&ty));
         }
         bindings

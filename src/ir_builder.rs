@@ -4,6 +4,8 @@ use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
 use crate::ir;
 
+mod default_methods;
+
 /// Name prefix of the hidden `Int` bindings that hold place-assignment
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
 pub const PLACE_INDEX_BINDING_PREFIX: &str = "$place_index";
@@ -14,8 +16,14 @@ fn has_default_function(def: &ast::StructDef) -> bool {
     def.fields.iter().all(|field| field.default_value.is_some())
 }
 
-/// Adds the modules of the functions that the builder puts after the items of
-/// the program, so that `item_modules` has the module of every item of the IR.
+fn has_default_methods(item: &ast::Item) -> bool {
+    matches!(item, ast::Item::Trait(def) if def.methods.iter().any(|it| it.is_default))
+}
+
+/// Adds the modules of the functions that [`build_loaded`] puts after the items of
+/// the program, so that `item_modules` has the module of every item of the IR:
+/// first the `default` functions of the structs, then the default bodies of trait
+/// methods.
 pub fn add_modules_of_default_functions(
     program: &ast::Program,
     item_modules: &mut Vec<Option<Vec<String>>>,
@@ -26,12 +34,20 @@ pub fn add_modules_of_default_functions(
             item_modules.push(item_modules[index].clone());
         }
     }
+    for (index, item) in program.items.iter().enumerate() {
+        let ast::Item::Trait(def) = item else {
+            continue;
+        };
+        for _ in def.methods.iter().filter(|method| method.is_default) {
+            item_modules.push(item_modules[index].clone());
+        }
+    }
 }
 
 /// The IR of one file, with every type as it is written. The formatter and the
 /// source tools use it.
 pub fn build(program: &ast::Program) -> ir::Program {
-    build_with_aliases(program, None)
+    build_items(program, None, None)
 }
 
 /// The IR of a loaded program, for the checker and the code generator. An alias
@@ -43,10 +59,18 @@ pub fn build_loaded(
     module_imports: &BTreeMap<String, BTreeSet<String>>,
 ) -> ir::Program {
     let aliases = AliasScope::new(program, item_modules, module_imports);
-    build_with_aliases(program, aliases)
+    let mut modules = item_modules.to_vec();
+    add_modules_of_default_functions(program, &mut modules);
+    build_items(program, aliases, Some(&modules))
 }
 
-fn build_with_aliases(program: &ast::Program, aliases: Option<AliasScope>) -> ir::Program {
+/// `modules` has the modules of all items of the IR. Without them a default body
+/// stays in its trait.
+fn build_items(
+    program: &ast::Program,
+    aliases: Option<AliasScope>,
+    modules: Option<&[Option<Vec<String>>]>,
+) -> ir::Program {
     let mut builder = Builder {
         aliases,
         next_symbol: 1,
@@ -74,6 +98,9 @@ fn build_with_aliases(program: &ast::Program, aliases: Option<AliasScope>) -> ir
     items.extend(default_functions);
     if let Some(aliases) = &builder.aliases {
         aliases.hide_expanded(&mut items);
+    }
+    if let Some(modules) = modules {
+        builder.separate_default_bodies(program, &mut items, modules);
     }
 
     ir::Program {
@@ -146,6 +173,7 @@ impl Builder {
             is_intrinsic: func.is_intrinsic,
             intrinsic_abi: func.intrinsic_abi.clone(),
             is_total: func.is_total,
+            default_method: ir::DefaultMethod::None,
             generics: func
                 .generics
                 .iter()
@@ -259,6 +287,7 @@ impl Builder {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            default_method: ir::DefaultMethod::None,
             generics: def
                 .generics
                 .iter()
@@ -447,6 +476,10 @@ impl Builder {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: method.is_total,
+            default_method: match method.is_default {
+                true => ir::DefaultMethod::WithBody,
+                false => ir::DefaultMethod::None,
+            },
             generics: method
                 .generics
                 .iter()
@@ -505,6 +538,7 @@ impl Builder {
             is_intrinsic: method.is_intrinsic,
             intrinsic_abi: method.intrinsic_abi.clone(),
             is_total: method.is_total,
+            default_method: ir::DefaultMethod::None,
             generics: method
                 .generics
                 .iter()
@@ -528,7 +562,10 @@ impl Builder {
 
     fn lower_type(&mut self, ty: &ast::TypeExpr) -> ir::TypeId {
         let expanded = self.aliases.as_mut().and_then(|scope| scope.expand(ty));
-        let repr = type_repr(expanded.as_ref().unwrap_or(ty));
+        self.type_id(type_repr(expanded.as_ref().unwrap_or(ty)))
+    }
+
+    fn type_id(&mut self, repr: String) -> ir::TypeId {
         if let Some(id) = self.type_map.get(&repr) {
             return *id;
         }

@@ -5795,7 +5795,7 @@ fn check_reports_unsupported_trait_members_without_hanging() {
         .iter()
         .filter_map(|diag| diag["code"].as_str())
         .collect();
-    assert_eq!(codes, vec!["E1084", "E1085", "E1098"], "diags={diags:#}");
+    assert_eq!(codes, vec!["E1084", "E1085"], "diags={diags:#}");
 }
 
 #[test]

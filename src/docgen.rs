@@ -114,6 +114,11 @@ pub fn generate_docs(
     let mut modules = BTreeMap::<String, Vec<DocItem>>::new();
 
     for (idx, item) in front.ir.items.iter().enumerate() {
+        // The trait shows which of its methods have a default body.
+        if matches!(item, ir::Item::Function(func) if func.default_method == ir::DefaultMethod::Body)
+        {
+            continue;
+        }
         let module = front
             .item_modules
             .get(idx)
@@ -862,7 +867,13 @@ fn render_trait_signature(
     let methods = trait_def
         .methods
         .iter()
-        .map(|method| format!("{};", render_function_signature(method, types)))
+        .map(|method| {
+            let end = match method.default_method.is_of_trait() {
+                true => " { .. }",
+                false => ";",
+            };
+            format!("{}{end}", render_function_signature(method, types))
+        })
         .collect::<Vec<_>>()
         .join(" ");
     format!("trait {}{} {{ {} }}", trait_def.name, generics, methods)
@@ -872,6 +883,7 @@ fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, St
     let methods = impl_def
         .methods
         .iter()
+        .filter(|method| method.default_method.is_none())
         .map(|method| format!("{};", render_function_signature(method, types)))
         .collect::<Vec<_>>()
         .join(" ");

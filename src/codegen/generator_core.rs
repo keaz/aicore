@@ -6445,7 +6445,9 @@ impl<'a> Generator<'a> {
 
     /// The method that runs for a call of `symbol` on a value of type `ty`, with
     /// its name. The checker chose `symbol`. A method of a trait, which a call
-    /// through a bound names, stands for that of the `impl` for `ty`.
+    /// through a bound names, stands for that of the `impl` for `ty`. For a trait
+    /// with several type parameters the call is in a default body, which has the
+    /// others too.
     pub(super) fn called_method(
         &self,
         symbol: Option<ir::SymbolId>,
@@ -6453,7 +6455,14 @@ impl<'a> Generator<'a> {
     ) -> Option<(String, ir::SymbolId)> {
         let symbol = symbol?;
         let method = match self.program.trait_method_impls.get(&symbol) {
-            Some(impls) => *impls.get(&crate::typecheck::impl_type_key(&render_type(ty)))?,
+            Some(impls) => {
+                let mut types = vec![crate::typecheck::impl_type_key(&render_type(ty))];
+                for param in &impls.other_params {
+                    let ty = self.active_type_bindings.as_ref()?.get(param)?;
+                    types.push(crate::typecheck::impl_type_key(ty));
+                }
+                impls.find(&types)?
+            }
             None => symbol,
         };
         let name = self.fn_names_by_symbol.get(&method)?;

@@ -135,7 +135,8 @@ fn collect_functions(front: &FrontendOutput) -> Vec<FunctionEntry<'_>> {
                 });
             }
             Item::Trait(trait_def) => {
-                for method in &trait_def.methods {
+                // A method with a default body has no contract either (`E1089`).
+                for method in trait_def.methods.iter().filter(|it| !it.is_default) {
                     functions.push(FunctionEntry {
                         name: format!("{}::{}", trait_def.name, method.name),
                         module: module.clone(),

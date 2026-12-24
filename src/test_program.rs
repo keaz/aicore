@@ -1,6 +1,7 @@
 //! The programs that `aic test` compiles and runs, and for `aic coverage` the
 //! functions that they call.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,18 +143,37 @@ impl TestProgram {
 
 /// The functions with a body that `items` declare, with their names as in
 /// `FunctionId`.
-pub fn declared_functions(items: &[ir::Item]) -> impl Iterator<Item = &ir::Function> {
-    let functions = items.iter().flat_map(|item| match item {
-        ir::Item::Function(function) => std::slice::from_ref(function),
-        ir::Item::Impl(def) => def.methods.as_slice(),
-        ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => &[],
+///
+/// A default body of a trait method is one of them, with the name `Trait::method`.
+/// In a loaded program it is a function already.
+pub fn declared_functions(
+    items: &[ir::Item],
+) -> impl Iterator<Item = (Cow<'_, str>, &ir::Function)> {
+    let functions = items.iter().flat_map(|item| {
+        let (functions, owner) = match item {
+            ir::Item::Function(function) => (std::slice::from_ref(function), None),
+            ir::Item::Impl(def) => (def.methods.as_slice(), None),
+            ir::Item::Trait(def) => (def.methods.as_slice(), Some(&def.name)),
+            ir::Item::Struct(_) | ir::Item::Enum(_) => (&[][..], None),
+        };
+        functions.iter().map(move |function| (owner, function))
     });
-    functions.filter(|function| {
-        !function.is_extern
-            && !function.is_intrinsic
-            && decode_internal_type_alias(&function.name).is_none()
-            && decode_internal_const(&function.name).is_none()
-    })
+    functions
+        .filter(|(owner, function)| {
+            !function.is_extern
+                && !function.is_intrinsic
+                && decode_internal_type_alias(&function.name).is_none()
+                && decode_internal_const(&function.name).is_none()
+                && function.default_method != ir::DefaultMethod::Inherited
+                && (owner.is_none() || function.default_method == ir::DefaultMethod::WithBody)
+        })
+        .map(|(owner, function)| {
+            let name = match owner {
+                Some(owner) => Cow::Owned(format!("{owner}::{}", function.name)),
+                None => crate::type_names::written(&function.name),
+            };
+            (name, function)
+        })
 }
 
 /// Gives the functions of one program their ids.
@@ -194,9 +214,9 @@ fn mark_functions(
         };
         let file = file.filter(|file| !same_file(file, &front.file));
         let file = file.map_or(source, Path::new);
-        for function in declared_functions(std::slice::from_ref(item)) {
+        for (name, function) in declared_functions(std::slice::from_ref(item)) {
             marks.insert(function.symbol, functions.len());
-            functions.push(ids.next(file, &crate::type_names::written(&function.name)));
+            functions.push(ids.next(file, &name));
         }
     }
 
@@ -267,6 +287,7 @@ fn mark_declaration(program: &mut ir::Program) -> ir::Function {
         is_intrinsic: false,
         intrinsic_abi: None,
         is_total: false,
+        default_method: ir::DefaultMethod::None,
         generics: Vec::new(),
         params: vec![ir::Param {
             symbol: ir::SymbolId(symbol + 1),

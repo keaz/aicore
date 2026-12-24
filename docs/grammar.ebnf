@@ -176,11 +176,11 @@ variant_payload    = "(" type_list ")"
                    | "{" ( variant_field ( "," variant_field )* ","? )? "}" ;
 variant_field      = ident ":" type ;
 
-(* Associated types and constants (E1084, E1085), default method bodies
-   (E1098) and `total` (E1371) are errors in a trait. *)
+(* Associated types and constants (E1084, E1085), contracts (E1089) and `total`
+   (E1371) are errors in a trait. A method with a block has a default body. *)
 trait_decl         = "trait" ident generics? ( ";" | "{" trait_member* "}" ) ;
 trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method_signature
-                     effects_clause? capabilities_clause? ";" ;
+                     effects_clause? capabilities_clause? ( ";" | block ) ;
 
 (* `impl Trait[Type]` implements a trait; `impl Type` adds methods.
    `impl Trait for Type` is an error with a fix (E1324). *)

@@ -66,6 +66,8 @@ pub struct FunctionInfo {
     pub param_types: Vec<ir::TypeId>,
     /// The first parameter is a `&mut self` receiver.
     pub mutable_receiver: bool,
+    /// A trait method with a default body.
+    pub has_default: bool,
     pub ret_type: ir::TypeId,
     pub effects: BTreeSet<String>,
     pub capabilities: BTreeSet<String>,
@@ -130,6 +132,7 @@ fn function_info_for(f: &ir::Function) -> FunctionInfo {
         param_names: f.params.iter().map(|p| p.name.clone()).collect(),
         param_types: f.params.iter().map(|p| p.ty).collect(),
         mutable_receiver: f.params.first().is_some_and(|p| p.mutable_receiver),
+        has_default: f.default_method.is_of_trait(),
         ret_type: f.ret_type,
         effects: f.effects.iter().cloned().collect(),
         capabilities: f.capabilities.iter().cloned().collect(),
@@ -691,7 +694,7 @@ pub fn resolve_with_package_context(
                                     "duplicate method '{}.{}' in trait impl",
                                     impl_def.trait_name, method_key
                                 ),
-                                file,
+                                item_file,
                                 method.span,
                             )
                             .with_help("keep one implementation per method in each trait impl"),
@@ -701,9 +704,9 @@ pub fn resolve_with_package_context(
 
                 let mut missing = trait_info
                     .methods
-                    .keys()
-                    .filter(|name| !impl_methods.contains_key(*name))
-                    .cloned()
+                    .iter()
+                    .filter(|(name, info)| !info.has_default && !impl_methods.contains_key(*name))
+                    .map(|(name, _)| name.clone())
                     .collect::<Vec<_>>();
                 missing.sort();
                 if !missing.is_empty() {
@@ -715,14 +718,17 @@ pub fn resolve_with_package_context(
                                 impl_def.trait_name,
                                 missing.join(", ")
                             ),
-                            file,
+                            item_file,
                             impl_def.span,
                         )
-                        .with_help("implement every method declared in the trait"),
+                        .with_help("implement every method that has no default body in the trait"),
                     );
                 }
 
                 for (method_name, method) in &impl_methods {
+                    if method.default_method == ir::DefaultMethod::Inherited {
+                        continue;
+                    }
                     let Some(expected) = trait_info.methods.get(method_name) else {
                         diagnostics.push(
                             Diagnostic::error(

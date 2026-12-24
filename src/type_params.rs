@@ -91,15 +91,22 @@ fn code_names(func: &ir::Function, param: &str, types: &Types) -> bool {
     found
 }
 
+/// Whether the signature, the contract or the body of `func` names its type
+/// parameter `param`.
+pub(crate) fn is_named(func: &ir::Function, param: &str, types: &Types) -> bool {
+    signature_names(func, param, types) || code_names(func, param, types)
+}
+
 /// Whether the type or the path `text` has the name `param` in it.
-fn names(text: &str, param: &str) -> bool {
+pub(crate) fn names(text: &str, param: &str) -> bool {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .any(|word| word == param)
 }
 
 /// The type parameters of the trait method `method` of `trait_name` that its
-/// signature does not name, and for which an implementation in `program` is not
-/// a placeholder. A call through a bound does not say what they are.
+/// signature does not name, and for which an implementation in `program` or the
+/// default body is not a placeholder. A call through a bound does not say what they
+/// are.
 pub(crate) fn hidden_in_trait_method(
     program: &ir::Program,
     trait_name: &str,
@@ -111,13 +118,28 @@ pub(crate) fn hidden_in_trait_method(
         return Vec::new();
     }
     let mut hidden = vec![false; generics.len()];
+    let is_method = |func: &ir::Function| func.name.rsplit("::").next() == Some(method);
+    let is_trait = |name: &str| short_name(name) == short_name(trait_name);
     for item in &program.items {
-        let ir::Item::Impl(def) = item else { continue };
-        if short_name(&def.trait_name) != short_name(trait_name) {
-            continue;
-        }
+        let def = match item {
+            ir::Item::Impl(def) if is_trait(&def.trait_name) => def,
+            ir::Item::Function(func)
+                if func.default_method == ir::DefaultMethod::Body && is_method(func) =>
+            {
+                let bound = func.generics.first().and_then(|it| it.bounds.last());
+                if bound.is_some_and(|bound| is_trait(bound)) {
+                    // It has those type parameters of the method that it names.
+                    for (hidden, generic) in hidden.iter_mut().zip(generics) {
+                        *hidden |= func.generics.iter().any(|it| it.name == *generic)
+                            && !signature_names(func, generic, types);
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
         for func in &def.methods {
-            if func.name.rsplit("::").next() != Some(method) {
+            if !is_method(func) || func.default_method == ir::DefaultMethod::Inherited {
                 continue;
             }
             for (hidden, generic) in hidden.iter_mut().zip(&func.generics) {

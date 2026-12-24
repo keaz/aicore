@@ -834,7 +834,10 @@ impl<'a> Parser<'a> {
     }
 
     fn validate_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
-        self.validate_no_share(attrs, target);
+        // `parse_trait` checks this when it knows whether the method has a body.
+        if target != AttributeTarget::TraitMethod {
+            self.validate_no_share(attrs, target);
+        }
         self.validate_test_attributes(attrs, target);
         for (index, attr) in attrs.iter().enumerate() {
             if !WEB_ATTRIBUTES.contains(&attr.name.as_str()) {
@@ -1274,6 +1277,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_default: false,
             generics,
             params,
             ret_type,
@@ -1411,6 +1415,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_default: false,
             generics,
             params,
             ret_type,
@@ -1513,6 +1518,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: true,
             intrinsic_abi: Some("runtime".to_string()),
             is_total: false,
+            is_default: false,
             generics,
             params,
             ret_type,
@@ -1916,7 +1922,9 @@ impl<'a> Parser<'a> {
                         self.file,
                         self.current_span(),
                     )
-                    .with_help("define signatures like `fn name(...) -> Ret;` inside trait blocks"),
+                    .with_help(
+                        "define methods like `fn name(...) -> Ret;`, or with a default body, inside trait blocks",
+                    ),
                 );
                 self.recover_member(member_index);
                 continue;
@@ -1928,6 +1936,12 @@ impl<'a> Parser<'a> {
                 method_start,
                 method_visibility,
             ) {
+                let target = if method.is_default {
+                    AttributeTarget::Method
+                } else {
+                    AttributeTarget::TraitMethod
+                };
+                self.validate_no_share(&method.attrs, target);
                 methods.push(method);
             } else {
                 self.recover_member(member_index);
@@ -2112,6 +2126,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_default: false,
             generics,
             params: Vec::new(),
             ret_type: target_ty,
@@ -2164,6 +2179,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_default: false,
             generics: Vec::new(),
             params: Vec::new(),
             ret_type: const_ty,
@@ -2388,60 +2404,27 @@ impl<'a> Parser<'a> {
                 )
                 .with_help("move contracts to concrete impl methods"),
             );
-            while !self
-                .at_kind(|k| matches!(k, TokenKind::Semi | TokenKind::RBrace | TokenKind::Eof))
-            {
+            while self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures)) {
                 self.bump();
+                self.parse_expr_before_block()?;
             }
         }
-        if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
-            let body_start = self.current_span();
-            self.skip_balanced_braces();
-            let body_span = Span::new(body_start.start, self.previous_span().end);
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1098",
-                    format!("default method bodies are not supported in traits yet (`{name}`)"),
-                    self.file,
-                    body_span,
-                )
-                .with_help(
-                    "end the trait signature with `;` and implement the body in each `impl Trait[Type] { ... }` block",
-                ),
-            );
-            return Some(Function {
-                name,
-                visibility,
-                attrs,
-                is_async,
-                is_unsafe,
-                is_extern: false,
-                extern_abi: None,
-                is_intrinsic: false,
-                intrinsic_abi: None,
-                is_total: false,
-                generics,
-                params,
-                ret_type,
-                effects,
-                capabilities,
-                requires: None,
-                ensures: None,
-                requires_clause_count: 0,
-                ensures_clause_count: 0,
-                body: Block {
-                    stmts: Vec::new(),
-                    tail: None,
-                    span: body_span,
-                },
-                span: Span::new(start, body_span.end),
-            });
-        }
-        let semi = self.expect(
-            |k| matches!(k, TokenKind::Semi),
-            "E1089",
-            "expected ';' after trait method signature",
-        )?;
+        let is_default = self.at_kind(|k| matches!(k, TokenKind::LBrace));
+        let body = if is_default {
+            self.parse_block()?
+        } else {
+            let semi = self.expect(
+                |k| matches!(k, TokenKind::Semi),
+                "E1089",
+                "expected ';' or a default body after trait method signature",
+            )?;
+            Block {
+                stmts: Vec::new(),
+                tail: None,
+                span: Span::new(semi.start, semi.end),
+            }
+        };
+        let span = Span::new(start, body.span.end);
         Some(Function {
             name,
             visibility,
@@ -2453,6 +2436,7 @@ impl<'a> Parser<'a> {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_default,
             generics,
             params,
             ret_type,
@@ -2462,12 +2446,8 @@ impl<'a> Parser<'a> {
             ensures: None,
             requires_clause_count: 0,
             ensures_clause_count: 0,
-            body: Block {
-                stmts: Vec::new(),
-                tail: None,
-                span: Span::new(semi.start, semi.end),
-            },
-            span: Span::new(start, semi.end),
+            body,
+            span,
         })
     }
 
@@ -6414,24 +6394,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Consumes a `{ ... }` block including nested blocks. The current token must
-    /// be `{`. Stops at EOF when the block is unterminated.
-    fn skip_balanced_braces(&mut self) {
-        let mut depth = 0usize;
-        while !self.at_kind(|k| matches!(k, TokenKind::Eof)) {
-            if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
-                depth += 1;
-            } else if self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    self.bump();
-                    return;
-                }
-            }
-            self.bump();
-        }
-    }
-
     fn at_member_start(&self) -> bool {
         self.at_kind(|k| {
             matches!(
@@ -9471,7 +9433,7 @@ fn main() -> Int {
     }
 
     #[test]
-    fn trait_associated_type_and_default_body_do_not_hang() {
+    fn trait_associated_type_does_not_hide_a_default_body() {
         let src = r#"
 trait Shape[T] {
     type Output;
@@ -9483,7 +9445,7 @@ struct Sq { s: Int }
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1084", "E1098"]);
+        assert_eq!(codes, vec!["E1084"]);
         let program = program.expect("program");
         assert_eq!(
             item_names(&program),
@@ -9492,10 +9454,9 @@ fn main() -> Int { 0 }
         let Item::Trait(shape) = &program.items[0] else {
             panic!("expected trait");
         };
-        // The signature of a method with a default body is kept so later
-        // phases still see the trait's full interface.
         assert_eq!(shape.methods.len(), 1);
         assert_eq!(shape.methods[0].name, "area");
+        assert!(shape.methods[0].is_default);
     }
 
     #[test]
@@ -9541,27 +9502,60 @@ fn main() -> Int { 0 }
     }
 
     #[test]
-    fn trait_default_bodies_with_nested_blocks_report_e1098() {
+    fn trait_default_bodies_with_nested_blocks_are_kept() {
         let src = r#"
 trait Count[T] {
     fn count(self: T) -> Int {
         if true { 1 } else { match 2 { _ => { 3 } } }
     }
     async fn later(self: T) -> Int { 0 }
+    fn nothing(self: T) -> () {}
     fn plain(self: T) -> Int;
 }
 
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1098", "E1098"]);
+        assert!(codes.is_empty(), "codes={codes:?}");
         let program = program.expect("program");
         let Item::Trait(count) = &program.items[0] else {
             panic!("expected trait");
         };
-        let names: Vec<_> = count.methods.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, vec!["count", "later", "plain"]);
+        let methods: Vec<_> = count
+            .methods
+            .iter()
+            .map(|m| (m.name.as_str(), m.is_default, m.body.tail.is_some()))
+            .collect();
+        assert_eq!(
+            methods,
+            vec![
+                ("count", true, true),
+                ("later", true, true),
+                ("nothing", true, false),
+                ("plain", false, false),
+            ]
+        );
         assert_eq!(item_names(&program), vec!["trait Count", "fn main"]);
+    }
+
+    #[test]
+    fn contracts_before_a_default_body_are_reported_once() {
+        let src = r#"
+trait Half[T] {
+    fn half(self: T, n: Int) -> Int requires n > 0 ensures result < n { n / 2 }
+    fn plain(self: T) -> Int;
+}
+
+fn main() -> Int { 0 }
+"#;
+        let (program, codes) = parse_terminating(src);
+        assert_eq!(codes, vec!["E1089"]);
+        let program = program.expect("program");
+        let Item::Trait(half) = &program.items[0] else {
+            panic!("expected trait");
+        };
+        assert_eq!(half.methods.len(), 2);
+        assert!(half.methods[0].is_default);
     }
 
     #[test]
