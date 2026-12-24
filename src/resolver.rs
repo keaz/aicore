@@ -592,7 +592,20 @@ pub fn resolve_with_package_context(
                             matches!(item, ir::Item::Struct(def) if def.name == target_name)
                                 || matches!(item, ir::Item::Enum(def) if def.name == target_name)
                         });
-                    if !known_target {
+                    let is_param = impl_def.generics.iter().any(|it| it.name == target_name);
+                    if is_param {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E1106",
+                                format!("methods for all types need a trait: '{target_name}' is a type parameter of the `impl`"),
+                                item_file,
+                                impl_def.span,
+                            )
+                            .with_help(format!(
+                                "declare a trait with the methods and write `impl[{target_name}] Trait[{target_name}] {{ .. }}`"
+                            )),
+                        );
+                    } else if !known_target {
                         diagnostics.push(Diagnostic::error(
                             "E1106",
                             format!("unknown type '{}' in inherent impl", target_name),
@@ -646,12 +659,26 @@ pub fn resolve_with_package_context(
                 });
 
                 let Some(trait_info) = trait_info else {
-                    diagnostics.push(Diagnostic::error(
+                    let name = &impl_def.trait_name;
+                    let is_type = structs.contains_key(name) || enums.contains_key(name);
+                    // `impl Stakc[T] { .. }` can be for a type too, but not
+                    // `impl Stakc[T];`.
+                    let mut error = Diagnostic::error(
                         "E1103",
-                        format!("unknown trait '{}' in impl", impl_def.trait_name),
+                        if impl_def.methods.is_empty() {
+                            format!("unknown trait '{name}' in impl")
+                        } else {
+                            format!("'{name}' is neither a trait nor a type")
+                        },
                         item_file,
                         impl_def.span,
-                    ));
+                    );
+                    if is_type {
+                        error = error.with_help(format!(
+                            "'{name}' is a type; write the methods of a type in a block: `impl {name} {{ .. }}`"
+                        ));
+                    }
+                    diagnostics.push(error);
                     continue;
                 };
                 let trait_arity = trait_info.generics.len();
@@ -682,11 +709,12 @@ pub fn resolve_with_package_context(
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                if !trait_impls
-                    .entry(impl_def.trait_name.clone())
-                    .or_default()
-                    .insert(key.clone())
-                {
+                // The checker compares the heads with type parameters (`E1351`).
+                let is_new = !impl_def.generics.is_empty()
+                    || (trait_impls.entry(impl_def.trait_name.clone()))
+                        .or_default()
+                        .insert(key.clone());
+                if !is_new {
                     diagnostics.push(
                         Diagnostic::error(
                             "E1105",

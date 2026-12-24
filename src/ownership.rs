@@ -758,8 +758,8 @@ struct Analysis<'a> {
     structs: BTreeMap<String, Vec<StructFacts>>,
     enums: BTreeMap<String, Vec<EnumFacts>>,
     /// The types with a `Drop` impl, by name, with the type arguments of each
-    /// impl: an impl is for one instance of a generic type.
-    drop_types: BTreeMap<String, Vec<Vec<String>>>,
+    /// impl and its type parameters.
+    drop_types: BTreeMap<String, Vec<(Vec<String>, BTreeSet<String>)>>,
     functions: BTreeMap<ir::SymbolId, FnInfo<'a>>,
     by_name: BTreeMap<String, Vec<ir::SymbolId>>,
     /// The implementations a call of a trait method can reach.
@@ -890,7 +890,7 @@ impl<'a> Analysis<'a> {
                     let is_drop = !def.is_inherent
                         && last_segment(&def.trait_name) == "Drop"
                         && !checked.diagnostics.iter().any(|found| {
-                            found.code == "E1375"
+                            matches!(found.code.as_str(), "E1353" | "E1375")
                                 && (found.spans.first()).is_some_and(|at| {
                                     (at.start, at.end) == (def.span.start, def.span.end)
                                 })
@@ -905,7 +905,10 @@ impl<'a> Analysis<'a> {
                             .drop_types
                             .entry(last_segment(base_of(&target)).to_string())
                             .or_default()
-                            .push(type_args(&target));
+                            .push((
+                                type_args(&target),
+                                generic_names(&def.generics).into_iter().collect(),
+                            ));
                     }
                     for method in &def.methods {
                         analysis.add_function(item_origin(index), method, is_drop);
@@ -1335,19 +1338,42 @@ impl<'a> Analysis<'a> {
         }
         self.drop_types.get(name).is_some_and(|impls| {
             let args = type_args(&ty);
-            impls
-                .iter()
-                .any(|target| self.args_match(target, &args, generics))
+            impls.iter().any(|(target, params)| {
+                self.args_match(target, params, &mut BTreeMap::new(), &args, generics)
+            })
         })
     }
 
-    fn args_match(&self, target: &[String], args: &[String], generics: &BTreeSet<String>) -> bool {
+    /// Whether the type arguments `args` are `target` with a type for each name in
+    /// `params`. `found` has the types that are known already.
+    fn args_match(
+        &self,
+        target: &[String],
+        params: &BTreeSet<String>,
+        found: &mut BTreeMap<String, String>,
+        args: &[String],
+        generics: &BTreeSet<String>,
+    ) -> bool {
         target.len() == args.len()
             && target.iter().zip(args).all(|(target, arg)| {
-                let (target, arg) = (self.expand(target), self.expand(arg));
-                generics.contains(base_of(&arg))
-                    || (short_name(&target) == short_name(&arg)
-                        && self.args_match(&type_args(&target), &type_args(&arg), generics))
+                let arg = self.expand(arg);
+                if generics.contains(base_of(&arg)) {
+                    return true;
+                }
+                if params.contains(target) {
+                    let known = found.entry(target.clone()).or_insert_with(|| arg.clone());
+                    let is_open = |it: &String| crate::type_params::names(known, it);
+                    return *known == arg || generics.iter().any(is_open);
+                }
+                let target = self.expand(target);
+                short_name(&target) == short_name(&arg)
+                    && self.args_match(
+                        &type_args(&target),
+                        params,
+                        found,
+                        &type_args(&arg),
+                        generics,
+                    )
             })
     }
 
@@ -1551,11 +1577,11 @@ impl<'a> Analysis<'a> {
     /// a method of a core trait must not take a value with one owner over.
     fn check_core_impls(&self) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
-        for ((core, _), method) in &self.checked.core_impls {
-            let Some(info) = self.functions.get(&method.symbol) else {
+        for (core, method) in self.checked.core_impls.methods() {
+            let Some(info) = self.functions.get(&method) else {
                 continue;
             };
-            let summary = &self.summaries[&method.symbol];
+            let summary = &self.summaries[&method];
             let taken = info.func.params.iter().enumerate().find(|(index, param)| {
                 let holds = self.holds(&self.type_of_id(param.ty), &BTreeSet::new());
                 summary.takes_or_returns(*index) && holds == Holds::Yes
@@ -1567,7 +1593,7 @@ impl<'a> Analysis<'a> {
                 "E1357",
                 format!(
                     "'{}' takes '{}' over, but a method of `{}` only borrows its operands",
-                    method.method,
+                    info.func.name,
                     param.name,
                     core.name()
                 ),
@@ -1581,7 +1607,7 @@ impl<'a> Analysis<'a> {
             ));
             let kept = [false, true]
                 .iter()
-                .find_map(|returned| self.kept_param(&[method.symbol], index, *returned));
+                .find_map(|returned| self.kept_param(&[method], index, *returned));
             if let Some(kept) = kept {
                 let last = self.last_kept_param(kept);
                 let (file, span, label) = self.note_of_kept_param(kept, last);

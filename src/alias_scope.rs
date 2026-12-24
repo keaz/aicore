@@ -91,6 +91,7 @@ impl AliasScope {
                     None,
                     (def.methods.iter())
                         .flat_map(|method| names(&method.generics))
+                        .chain(names(&def.generics))
                         .collect::<BTreeSet<_>>(),
                 ),
             };

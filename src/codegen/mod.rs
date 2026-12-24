@@ -2152,10 +2152,21 @@ struct DynTraitMethodInfo {
 struct DynTraitInfo {
     methods: Vec<DynTraitMethodInfo>,
     method_index: BTreeMap<String, usize>,
-    /// The types with an `impl` of the trait.
-    implementors: BTreeSet<String>,
+    /// The type of each `impl` of the trait, with the type parameters of the `impl`.
+    implementors: Vec<(String, Vec<ir::GenericParam>)>,
     /// The supertraits whose tables follow the methods.
     supertraits: Vec<String>,
+}
+
+impl DynTraitInfo {
+    /// Whether an `impl` of the trait is for `ty`, as `render_type` writes it. The
+    /// checker compared the bounds.
+    fn has_impl_for(&self, ty: &str) -> bool {
+        let ty = crate::typecheck::impl_type_key(ty);
+        (self.implementors.iter()).any(|(target, generics)| {
+            crate::typecheck::types_of_impl(target, generics, &ty).is_some()
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4070,36 +4081,64 @@ fn collect_internal_aliases_and_consts(
 
     (aliases, consts)
 }
-fn collect_drop_impl_methods(
-    program: &ir::Program,
-    type_map: &BTreeMap<ir::TypeId, String>,
-) -> (BTreeMap<String, ir::SymbolId>, BTreeSet<ir::SymbolId>) {
-    let mut drop_impls = BTreeMap::new();
-    let mut symbols = BTreeSet::new();
-    for item in &program.items {
-        let ir::Item::Impl(impl_def) = item else {
-            continue;
-        };
-        if impl_def.is_inherent || impl_def.trait_name != "Drop" {
-            continue;
+/// The `drop` methods of the program.
+#[derive(Default)]
+struct DropMethods {
+    /// Those of an `impl` for one type, by the type.
+    of_types: BTreeMap<String, ir::SymbolId>,
+    /// Those of an `impl` with type parameters, with its type and its parameters.
+    generic: Vec<(String, Vec<ir::GenericParam>, ir::SymbolId)>,
+}
+
+impl DropMethods {
+    fn collect(program: &ir::Program, type_map: &BTreeMap<ir::TypeId, String>) -> Self {
+        let mut found = Self::default();
+        for item in &program.items {
+            let ir::Item::Impl(def) = item else {
+                continue;
+            };
+            if def.is_inherent || def.trait_name != "Drop" {
+                continue;
+            }
+            let target = def.trait_args.first().and_then(|ty| type_map.get(ty));
+            let mut methods = def.methods.iter();
+            let method = methods.find(|method| method_base_name(&method.name) == "drop");
+            let (Some(target), Some(method)) = (target.cloned(), method) else {
+                continue;
+            };
+            if def.generics.is_empty() {
+                found.of_types.entry(target).or_insert(method.symbol);
+            } else {
+                let generics = def.generics.clone();
+                found.generic.push((target, generics, method.symbol));
+            }
         }
-        let Some(target_ty) = impl_def.trait_args.first() else {
-            continue;
-        };
-        let Some(target_repr) = type_map.get(target_ty).cloned() else {
-            continue;
-        };
-        let Some(drop_method) = impl_def
-            .methods
-            .iter()
-            .find(|method| method_base_name(&method.name) == "drop")
-        else {
-            continue;
-        };
-        symbols.insert(drop_method.symbol);
-        drop_impls.entry(target_repr).or_insert(drop_method.symbol);
+        found
     }
-    (drop_impls, symbols)
+
+    fn has(&self, method: ir::SymbolId) -> bool {
+        let mut generic = self.generic.iter();
+        self.of_types.values().any(|it| *it == method) || generic.any(|(.., it)| *it == method)
+    }
+
+    /// The method for a value of the type `ty`, with its type arguments.
+    fn find(&self, ty: &LType) -> Option<ir::CallTypeArgs> {
+        if self.of_types.is_empty() && self.generic.is_empty() {
+            return None;
+        }
+        let ty = render_type(ty);
+        if let Some(method) = self.of_types.get(&ty) {
+            return Some(ir::CallTypeArgs::of(*method, Vec::new()));
+        }
+        if self.generic.is_empty() {
+            return None;
+        }
+        let ty = crate::typecheck::impl_type_key(&ty);
+        self.generic.iter().find_map(|(target, generics, method)| {
+            let types = crate::typecheck::types_of_impl(target, generics, &ty)?;
+            Some(ir::CallTypeArgs::of(*method, types))
+        })
+    }
 }
 
 fn collect_direct_calls_in_block(block: &ir::Block, out: &mut BTreeSet<ir::SymbolId>) {
@@ -4253,15 +4292,13 @@ struct Generator<'a> {
     enum_templates: BTreeMap<String, EnumTemplate>,
     enum_templates_by_module: BTreeMap<(String, String), EnumTemplate>,
     variant_ctors: BTreeMap<String, Vec<VariantCtor>>,
-    /// The `drop` method of each type that has one.
-    drop_impl_methods: BTreeMap<String, ir::SymbolId>,
+    /// The `drop` methods. They take `self` by address, so that the release that runs
+    /// one can release what it leaves.
+    drop_methods: DropMethods,
     /// Whether `==` on a type compares a type that contains itself.
     recursive_core_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.
     uses_dyn: bool,
-    /// Symbols of the `drop` methods. They take `self` by address, so that the
-    /// release that runs one can release what it leaves.
-    drop_impl_symbols: BTreeSet<ir::SymbolId>,
     generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
     generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
     /// For each call that is lowered now, the innermost last: the type

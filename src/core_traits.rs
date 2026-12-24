@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use crate::ir;
+use crate::typecheck::MethodImpls;
 
 pub const MODULE: &str = "std.traits";
 
@@ -94,14 +95,33 @@ impl CoreTrait {
     }
 }
 
-/// The methods of the program that implement a core trait, by the type.
-pub type CoreImpls = BTreeMap<(CoreTrait, String), CoreImpl>;
+/// The methods of the program that implement a core trait.
+#[derive(Debug, Clone, Default)]
+pub struct CoreImpls(BTreeMap<CoreTrait, MethodImpls>);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CoreImpl {
-    /// `Point::eq`
-    pub method: String,
-    pub symbol: ir::SymbolId,
+impl CoreImpls {
+    pub fn insert(&mut self, core: CoreTrait, methods: MethodImpls) {
+        self.0.insert(core, methods);
+    }
+
+    /// Whether the trait with the name is the one of `std.traits`. A program can have
+    /// a trait `Eq` of its own.
+    pub fn declares(&self, core: CoreTrait) -> bool {
+        self.0.contains_key(&core)
+    }
+
+    /// The method for values of the type `ty`, as `render_type` writes it. Its type
+    /// arguments are the ones of the `impl`.
+    pub fn find(&self, core: CoreTrait, ty: &str) -> Option<ir::CallTypeArgs> {
+        let key = crate::typecheck::impl_type_key(ty);
+        let (method, types) = self.0.get(&core)?.find_with_types(&[key])?;
+        Some(ir::CallTypeArgs::of(method, types))
+    }
+
+    pub fn methods(&self) -> impl Iterator<Item = (CoreTrait, ir::SymbolId)> + '_ {
+        let methods = self.0.iter();
+        methods.flat_map(|(core, found)| found.symbols().map(move |method| (*core, method)))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -116,6 +116,11 @@ pub fn prelude_types() -> impl Iterator<Item = &'static str> {
     PRELUDE_TYPES.iter().copied()
 }
 
+/// Whether every module can name the type `name` without an import.
+pub(crate) fn is_prelude_type(name: &str) -> bool {
+    PRELUDE_TYPES.contains(&name) || LANGUAGE_TYPES.contains(&name)
+}
+
 /// The types of `std` and of the language that the compiler finds by their name,
 /// and that a program can declare too.
 pub fn known_types() -> impl Iterator<Item = &'static str> {
@@ -723,6 +728,27 @@ impl<'a> Names<'a> {
         }
     }
 
+    /// Whether the head `name` of an `impl` in the current module names a type and
+    /// not a trait. The nearer declaration decides, and a trait goes before a type
+    /// that is equally near.
+    pub(crate) fn is_type_head(&self, name: &str) -> bool {
+        if let Some((path, name)) = name.rsplit_once('.') {
+            return self.find_in(path, name, Group::Traits).is_empty()
+                && !self.find_in(path, name, Group::Types).is_empty();
+        }
+        let distance = |group| match self.seen(name, group, false) {
+            Seen::Own(_) => 0,
+            Seen::Imported(_) => 1,
+            Seen::Elsewhere(_) => 2,
+            Seen::Nothing => 3,
+        };
+        let to_type = match is_prelude_type(name) {
+            true => distance(Group::Types).min(1),
+            false => distance(Group::Types),
+        };
+        to_type < distance(Group::Traits)
+    }
+
     /// What hides the declarations with the name `name`.
     fn hidden_by(&self, name: &str, group: Group) -> Option<&'static str> {
         let (names, what) = match group {
@@ -908,27 +934,28 @@ impl<'a> Names<'a> {
                 });
                 self.declared(&mut def.name, Group::Traits);
             }
-            ast::Item::Impl(def) => {
+            ast::Item::Impl(def) => self.with_generics(&mut def.generics, |names| {
                 let group = match def.is_inherent {
                     true => Group::Types,
                     false => Group::Traits,
                 };
-                if let Some(new) = self.renamed(&def.trait_name, group, def.span) {
+                if let Some(new) = names.renamed(&def.trait_name, group, def.span) {
                     def.trait_name = new;
                 }
                 match (&mut def.target, def.is_inherent) {
                     // The name above and the target are one written name.
                     (Some(target), true) => {
-                        if let ast::TypeKind::Named { name, .. } = &mut target.kind {
+                        if let ast::TypeKind::Named { name, args } = &mut target.kind {
                             name.clone_from(&def.trait_name);
+                            args.iter_mut().for_each(|arg| names.ty(arg));
                         }
                     }
-                    (Some(target), false) => self.ty(target),
+                    (Some(target), false) => names.ty(target),
                     (None, _) => {}
                 }
-                def.trait_args.iter_mut().for_each(|arg| self.ty(arg));
-                def.methods.iter_mut().for_each(|it| self.function(it));
-            }
+                def.trait_args.iter_mut().for_each(|arg| names.ty(arg));
+                def.methods.iter_mut().for_each(|it| names.function(it));
+            }),
         }
     }
 

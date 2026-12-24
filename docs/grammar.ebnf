@@ -187,9 +187,13 @@ supertrait         = module_path type_args? ;
 trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method_signature
                      effects_clause? capabilities_clause? ( ";" | block ) ;
 
-(* `impl Trait[Type]` implements a trait; `impl Type` adds methods.
+(* `impl Trait[Type]` implements a trait; `impl Type` adds methods. Both have one
+   form: the name of `type_path` is a trait or a type. `impl` right before a `[`
+   starts the type parameters of the block.
    `impl Trait for Type` is an error with a fix (E1324). *)
-impl_decl          = "impl" type_path type_args? ( ";" | "{" impl_member* "}" ) ;
+impl_decl          = "impl" impl_head ( ";" | "{" impl_member* "}" ) ;
+impl_head          = generics? type_path type_args?
+                   | "[" generic_list "]" type_path type_args? where_clause ;
 impl_member        = attribute* visibility? ( "total" "unsafe"? | "async"? "unsafe"? )
                      method_decl ;
 

@@ -142,7 +142,7 @@ pub(crate) fn hidden_in_trait_method(
             if !is_method(func) || func.default_method == ir::DefaultMethod::Inherited {
                 continue;
             }
-            for (hidden, generic) in hidden.iter_mut().zip(&func.generics) {
+            for (hidden, generic) in hidden.iter_mut().zip(ir::own_generics(&def.generics, func)) {
                 *hidden |= !signature_names(func, &generic.name, types)
                     && !is_placeholder(func, &generic.name, types);
             }

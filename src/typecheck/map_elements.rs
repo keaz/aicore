@@ -144,7 +144,7 @@ impl Checker<'_> {
         }
         if matches!(base, "Ref" | "RefMut")
             || crate::ownership::HANDLE_TYPES.contains(&base)
-            || self.drop_targets.contains(&impl_type_key(ty))
+            || self.has_drop_target(&impl_type_key(ty))
         {
             return Some(ty.to_string());
         }
@@ -161,9 +161,10 @@ impl Checker<'_> {
             .find_map(|part| self.single_owner_part(part, params, visited))
     }
 
-    /// The types with a `drop` method. An `impl Drop` that is refused with
-    /// `E1375` gives its type none (see `check_drop_target`).
-    pub(super) fn collect_drop_targets(&self) -> BTreeSet<String> {
+    /// The types with a `drop` method, each with the type parameters of its `impl`. An
+    /// `impl Drop` that is refused with `E1375` gives its type none (see
+    /// `check_drop_target`).
+    pub(super) fn collect_drop_targets(&self) -> Vec<(String, Vec<ir::GenericParam>)> {
         let items = &self.program.items;
         let declared = items.iter().enumerate().filter_map(|(index, item)| {
             let name = match item {
@@ -178,20 +179,27 @@ impl Checker<'_> {
         let targets = items.iter().filter_map(|item| match item {
             ir::Item::Impl(def) if !def.is_inherent => {
                 let is_drop = Self::unqualified_name(&def.trait_name) == "Drop";
-                self.types.get(def.trait_args.first().filter(|_| is_drop)?)
+                let target = self
+                    .types
+                    .get(def.trait_args.first().filter(|_| is_drop)?)?;
+                Some((self.normalize_type(target), def.generics.clone()))
             }
             _ => None,
         });
         targets
-            .map(|target| self.normalize_type(target))
-            .filter(|target| {
+            .filter(|(target, _)| {
                 let name = base_type_name(target);
                 (declared.contains(Self::unqualified_name(name))
                     || crate::ownership::handle_can_have_drop(name))
                     && !contains_reference_type(target)
             })
-            .map(|target| impl_type_key(&target))
             .collect()
+    }
+
+    /// Whether a type, as [`impl_type_key`] writes it, has a `drop` method.
+    fn has_drop_target(&self, ty: &str) -> bool {
+        let mut targets = self.drop_targets.iter();
+        targets.any(|(target, generics)| types_of_impl(target, generics, ty).is_some())
     }
 
     /// Checks the types that calls bind to the type parameters that become keys
@@ -217,7 +225,7 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
-                self.type_params_in_scope = site.caller_type_params.clone();
+                self.enter_scope_of(site);
                 let mut found = ElementParams::new();
                 for (element, param) in params {
                     let mut reached = BTreeSet::new();
@@ -244,7 +252,7 @@ impl Checker<'_> {
             }
         }
         for site in &sites {
-            self.type_params_in_scope = site.caller_type_params.clone();
+            self.enter_scope_of(site);
             for (element, param) in required.get(&site.callee).into_iter().flatten() {
                 if let Some(bound) = site.bindings.get(param) {
                     self.check_map_binding(site, *element, param, bound);
@@ -252,6 +260,7 @@ impl Checker<'_> {
             }
         }
         self.type_params_in_scope = scope;
+        self.type_param_bounds_in_scope = BTreeMap::new();
         self.generic_call_sites = sites;
     }
 

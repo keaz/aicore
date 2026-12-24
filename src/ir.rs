@@ -440,6 +440,10 @@ pub struct TraitDef {
 pub struct ImplDef {
     pub symbol: SymbolId,
     pub trait_name: String,
+    /// The type parameters of the `impl` itself. Each method has them too, before
+    /// its own, so a method is a generic function like others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generics: Vec<GenericParam>,
     #[serde(default)]
     pub visibility: Visibility,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -453,6 +457,19 @@ pub struct ImplDef {
     #[serde(default)]
     pub is_inherent: bool,
     pub span: Span,
+}
+
+/// The type parameters that `method` declares itself, without those of its `impl`,
+/// which has the type parameters `of_impl`.
+pub fn own_generics<'a>(of_impl: &[GenericParam], method: &'a Function) -> &'a [GenericParam] {
+    let generics = &method.generics;
+    let names = generics.iter().zip(of_impl);
+    let has_them = generics.len() >= of_impl.len() && { names }.all(|(a, b)| a.name == b.name);
+    match has_them {
+        true => &generics[of_impl.len()..],
+        // The program as it is written, for the formatter.
+        false => generics,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

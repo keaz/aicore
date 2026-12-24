@@ -624,14 +624,14 @@ fn generic_types_can_implement_a_trait_with_supertraits() {
     assert_lines(
         r##"
 import std.io;
-trait Sized[T] { fn size[A](self: T) -> Int; }
+trait Sized[T] { fn size(self: T) -> Int; }
 trait Stored[T]: Sized {
-    fn count[A](self: T) -> Int;
+    fn count(self: T) -> Int;
     fn bytes(self: T) -> Int { self.size() * self.count() }
 }
 struct Pair[A] { first: A, second: A }
-impl Sized[Pair[A]] { fn size[A](self: Pair[A]) -> Int { 2 } }
-impl Stored[Pair[A]] { fn count[A](self: Pair[A]) -> Int { 8 } }
+impl[A] Sized[Pair[A]] { fn size(self: Pair[A]) -> Int { 2 } }
+impl[A] Stored[Pair[A]] { fn count(self: Pair[A]) -> Int { 8 } }
 fn main() -> Int effects { io } capabilities { io } {
     println_int(Pair { first: "a", second: "b" }.bytes());
     0

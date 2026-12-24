@@ -34,7 +34,7 @@ impl<'a> Generator<'a> {
             enum_templates_by_module,
             variant_ctors,
         ) = collect_type_templates(program, &type_map, resolution);
-        let (drop_impl_methods, drop_impl_symbols) = collect_drop_impl_methods(program, &type_map);
+        let drop_methods = DropMethods::collect(program, &type_map);
         let recursive_call_targets = collect_recursive_call_targets(program);
         let (mutable_receiver_fns, mutable_receiver_symbols) =
             super::generator_place::collect_mutable_receiver_fns(program);
@@ -88,10 +88,9 @@ impl<'a> Generator<'a> {
             enum_templates,
             enum_templates_by_module,
             variant_ctors,
-            drop_impl_methods,
+            drop_methods,
             recursive_core_types: BTreeMap::new(),
             uses_dyn: program.types.iter().any(|ty| ty.repr.contains("dyn ")),
-            drop_impl_symbols,
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),
             call_type_args: Vec::new(),
@@ -1324,7 +1323,7 @@ impl<'a> Generator<'a> {
         let llvm_ret = llvm_type(&sig.ret);
         // A `drop` method leaves what it does not take to the caller.
         let by_ref_receiver = func.params.first().is_some_and(|p| p.mutable_receiver)
-            || self.drop_impl_symbols.contains(&func.symbol);
+            || self.drop_methods.has(func.symbol);
         let mut param_defs = Vec::new();
         for (idx, ty) in sig.params.iter().enumerate() {
             if idx == 0 && by_ref_receiver {
@@ -4316,13 +4315,13 @@ impl<'a> Generator<'a> {
     /// Whether `ty` has a `drop` method. Layouts ask this while the functions
     /// still get their names in the generated code.
     pub(super) fn has_drop_impl(&self, ty: &LType) -> bool {
-        self.drop_impl_methods.contains_key(&render_type(ty))
+        self.drop_methods.find(ty).is_some()
     }
 
     /// The function in the generated code that is the `drop` method of `ty`.
-    pub(super) fn drop_impl_method_for_type(&self, ty: &LType) -> Option<String> {
-        let method = self.drop_impl_methods.get(&render_type(ty))?;
-        self.fn_llvm_names.get(method).cloned()
+    pub(super) fn drop_impl_method_for_type(&mut self, ty: &LType) -> Option<String> {
+        let method = self.drop_methods.find(ty)?;
+        self.method_llvm_name(&method, crate::span::Span::new(0, 0))
     }
 
     pub(super) fn try_emit_musttail_return(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> bool {
@@ -6522,8 +6521,7 @@ impl<'a> Generator<'a> {
                 *ty = own.next()?;
             }
         }
-        (method == symbol && !chosen.of_method.is_empty())
-            .then(|| ir::CallTypeArgs::of(method, types))
+        (method == symbol && !types.is_empty()).then(|| ir::CallTypeArgs::of(method, types))
     }
 
     /// Adds the arguments that follow the receiver in a call of the method
@@ -6635,7 +6633,7 @@ impl<'a> Generator<'a> {
             (LType::DynTrait(expected_trait), concrete) => {
                 let concrete_repr = render_type(concrete);
                 self.ensure_dyn_trait_info(expected_trait, span)
-                    .map(|info| info.implementors.contains(&concrete_repr))
+                    .map(|info| info.has_impl_for(&concrete_repr))
                     .unwrap_or(false)
             }
             (LType::Async(expected_inner), LType::Async(found_inner)) => {
@@ -7009,7 +7007,7 @@ impl<'a> Generator<'a> {
             }
         }
 
-        let mut implementors = BTreeSet::new();
+        let mut implementors = Vec::new();
         for item in &self.program.items {
             let ir::Item::Impl(impl_def) = item else {
                 continue;
@@ -7038,7 +7036,7 @@ impl<'a> Generator<'a> {
             let Some(target_repr) = self.normalize_type_repr(&target_raw, span) else {
                 continue;
             };
-            implementors.insert(target_repr);
+            implementors.push((target_repr, impl_def.generics.clone()));
         }
 
         let supertraits = self.program.dyn_supertraits.get(&resolved_trait_name);
@@ -7184,7 +7182,7 @@ impl<'a> Generator<'a> {
             return Some((global, dyn_info));
         }
 
-        if !dyn_info.implementors.contains(&concrete_repr) {
+        if !dyn_info.has_impl_for(&concrete_repr) {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E5014",
@@ -7950,6 +7948,14 @@ impl<'a> Generator<'a> {
                 && !func.generics.is_empty()
                 && symbol.is_none_or(|symbol| func.symbol == symbol)
         });
+        // The call has no instance because it needs endlessly many of them.
+        let is_reported = |it: &Diagnostic| {
+            let mut spans = it.spans.iter().map(|at| (at.start, at.end));
+            it.code == "E5037" && spans.any(|at| at == (span.start, span.end))
+        };
+        if is_generic && self.diagnostics.iter().any(is_reported) {
+            return;
+        }
         let error = if is_generic {
             let message = format!("internal error: no type arguments for the call of '{name}'");
             Diagnostic::error("E5012", message, self.file, span).with_help(

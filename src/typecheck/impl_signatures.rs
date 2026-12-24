@@ -44,7 +44,7 @@ impl Checker<'_> {
             let Some(declared) = declared else {
                 continue;
             };
-            let Some(reason) = self.signature_difference(declared, method, &of_trait) else {
+            let Some(reason) = self.signature_difference(def, declared, method, &of_trait) else {
                 continue;
             };
             let message = format!(
@@ -66,6 +66,7 @@ impl Checker<'_> {
     /// arguments that the `impl` gives the trait.
     fn signature_difference(
         &self,
+        def: &ir::ImplDef,
         declared: &FunctionInfo,
         found: &ir::Function,
         of_trait: &BTreeMap<String, String>,
@@ -85,14 +86,15 @@ impl Checker<'_> {
             };
             return Some(format!("the trait {form} a `&mut self` receiver"));
         }
-        if declared.generics.len() != found.generics.len() {
+        let generics = ir::own_generics(&def.generics, found);
+        if declared.generics.len() != generics.len() {
             return Some(format!(
                 "expected {} generic parameter(s), found {}",
                 declared.generics.len(),
-                found.generics.len()
+                generics.len()
             ));
         }
-        for (index, (name, generic)) in declared.generics.iter().zip(&found.generics).enumerate() {
+        for (index, (name, generic)) in declared.generics.iter().zip(generics).enumerate() {
             let expected = declared.generic_bounds.get(name);
             let expected: BTreeSet<_> = expected.into_iter().flatten().collect();
             if expected != generic.bounds.iter().collect() {
@@ -106,7 +108,7 @@ impl Checker<'_> {
             }
         }
         let own = declared.generics.iter().cloned();
-        let own = own.zip(found.generics.iter().map(|it| it.name.clone()));
+        let own = own.zip(generics.iter().map(|it| it.name.clone()));
         let types: BTreeMap<_, _> = of_trait.clone().into_iter().chain(own).collect();
         let names = types.keys().cloned().collect();
         let in_impl = InImpl { names, types };

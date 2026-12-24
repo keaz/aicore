@@ -340,9 +340,17 @@ pub fn supertrait_clause<T>(
     }
 }
 
+/// An `impl` block. The name of its head decides what it is: `impl Show[Stack[Int]]`
+/// implements a trait, and `impl Stack[Int]` has methods of the type itself. The
+/// parser knows only the names of its file, so [`crate::impl_heads`] decides again
+/// for a loaded program.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImplDef {
+    /// The trait, or the type of an inherent `impl`.
     pub trait_name: String,
+    /// `[T: Show]` of `impl[T: Show] Show[Stack[T]]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generics: Vec<GenericParam>,
     #[serde(default)]
     pub visibility: Visibility,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -355,6 +363,12 @@ pub struct ImplDef {
     pub methods: Vec<Function>,
     #[serde(default)]
     pub is_inherent: bool,
+    /// The type or trait after `impl[..]`, for the tools that show positions.
+    #[serde(skip)]
+    pub head: Span,
+    /// `false` for `impl Show[Stack[Int]];`, which only a trait can have.
+    #[serde(skip)]
+    pub has_block: bool,
     pub span: Span,
 }
 

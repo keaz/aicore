@@ -2,7 +2,7 @@
 //! that tells the runtime about the keys and values of a `Map[K, V]`.
 
 use super::*;
-use crate::core_traits::{built_in, BuiltIn, CoreTrait};
+use crate::core_traits::CoreTrait;
 
 /// `AicRtMapType` in the C runtime.
 const MAP_TYPE: &str =
@@ -185,7 +185,7 @@ impl<'a> Generator<'a> {
             };
             // The runtime compares the keys of the other kinds itself.
             let eq = kind == KEY_OTHER;
-            let cmp = eq && self.has_order(&types.key);
+            let cmp = eq && self.has_core_trait(CoreTrait::Ord, &types.key);
             let [eq, cmp] = [(CoreTrait::Eq, eq), (CoreTrait::Ord, cmp)].map(|(core, is_used)| {
                 if is_used {
                     self.map_key_function(core, &types.key, &format!("{name}.{}", core.method()))
@@ -234,29 +234,6 @@ impl<'a> Generator<'a> {
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
         format!("@{name}")
-    }
-
-    /// Whether the type has `Ord`. The checker has the same rules
-    /// (`Checker::core_gap`).
-    fn has_order(&mut self, ty: &LType) -> bool {
-        if self.core_impl(CoreTrait::Ord, ty).is_some() {
-            return true;
-        }
-        let repr = render_type(ty);
-        let args = extract_generic_args(&repr).unwrap_or_default();
-        let base = if args.is_empty() {
-            &repr
-        } else {
-            base_type_name(&repr)
-        };
-        match built_in(CoreTrait::Ord, base.rsplit('.').next().unwrap_or(base)) {
-            Some(BuiltIn::Yes) => true,
-            Some(BuiltIn::ByParts) => args.iter().all(|arg| {
-                let part = self.parse_type_repr(arg, crate::span::Span::new(0, 0));
-                part.is_some_and(|part| self.has_order(&part))
-            }),
-            _ => false,
-        }
     }
 
     fn check_map_arity(

@@ -23,7 +23,7 @@
 use super::generator_map::MapPart;
 use super::generator_memory::GlueKind;
 use super::*;
-use crate::core_traits::CoreTrait;
+use crate::core_traits::{built_in, BuiltIn, CoreTrait};
 
 /// The start value of every hash.
 const HASH_SEED: u64 = 0x243F_6A88_85A3_08D3;
@@ -107,6 +107,10 @@ pub(super) fn bool_value(repr: String) -> Value {
         ty: LType::Bool,
         repr: Some(repr),
     }
+}
+
+fn without_module(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
 }
 
 impl<'a> Generator<'a> {
@@ -287,9 +291,9 @@ impl<'a> Generator<'a> {
         ret: &str,
         lines: &mut Vec<String>,
     ) -> Option<String> {
-        let method = self.core_impl(core, ty)?.clone();
-        let name = self.callee_llvm_name(&method.method, Some(method.symbol));
-        let modes = self.modes_of_symbol(method.symbol).to_vec();
+        let method = self.core_impl(core, ty)?;
+        let name = self.method_llvm_name(&method, crate::span::Span::new(0, 0))?;
+        let modes = self.modes_of_symbol(method.callee).to_vec();
         let llvm_ty = llvm_slot_type(ty);
         let mut args = Vec::new();
         for (index, operand) in operands.iter().enumerate() {
@@ -308,16 +312,123 @@ impl<'a> Generator<'a> {
         Some(result)
     }
 
-    pub(super) fn core_impl(
-        &self,
-        core: CoreTrait,
-        ty: &LType,
-    ) -> Option<&crate::core_traits::CoreImpl> {
-        if !matches!(ty, LType::Struct(_) | LType::Enum(_)) {
-            return None;
+    pub(super) fn core_impl(&self, core: CoreTrait, ty: &LType) -> Option<ir::CallTypeArgs> {
+        let is_declared = matches!(ty, LType::Struct(_) | LType::Enum(_));
+        let ty = is_declared.then(|| render_type(ty))?;
+        self.program.core_impls.find(core, &ty)
+    }
+
+    /// The type of the result of a method that [`core_impl`](Self::core_impl) found.
+    fn core_impl_ret(&mut self, method: &ir::CallTypeArgs) -> Option<LType> {
+        if method.types.is_empty() {
+            let sig = self.fn_sigs_by_symbol.get(&method.callee);
+            return sig.map(|sig| sig.ret.clone());
         }
-        let key = crate::typecheck::impl_type_key(&render_type(ty));
-        self.program.core_impls.get(&(core, key))
+        let instance = self.instance_with_type_args(method, crate::span::Span::new(0, 0))?;
+        Some(instance.ret)
+    }
+
+    /// Whether values of `ty` have the trait. The checker has the same rules
+    /// (`Checker::core_gap`). It decides for each use of a trait in the program; this
+    /// is for what the generated code can do without the trait.
+    pub(super) fn has_core_trait(&mut self, core: CoreTrait, ty: &LType) -> bool {
+        self.has_trait(core.name(), Some(core), ty, &mut Vec::new())
+    }
+
+    /// `core` is the trait of `std.traits` with the name, unless the program declares
+    /// a trait with it. `open` has the questions that this one is a part of.
+    fn has_trait(
+        &mut self,
+        name: &str,
+        core: Option<CoreTrait>,
+        ty: &LType,
+        open: &mut Vec<(String, String)>,
+    ) -> bool {
+        // Those two change nothing in the generated code.
+        if matches!(name, "Send" | "Sync") {
+            return true;
+        }
+        let repr = render_type(ty);
+        let goal = (name.to_string(), repr.clone());
+        if open.contains(&goal) {
+            return core.is_some();
+        }
+        open.push(goal);
+        let is_declared = core.is_none_or(|core| self.program.core_impls.declares(core));
+        let written = match is_declared {
+            true => self.written_impl_holds(name, &repr, open),
+            false => None,
+        };
+        let holds = written.unwrap_or_else(|| {
+            let Some(core) = core else {
+                return false;
+            };
+            let args = extract_generic_args(&repr).unwrap_or_default();
+            let base = match args.is_empty() {
+                true => &repr,
+                false => base_type_name(&repr),
+            };
+            let parts = match built_in(core, without_module(base)) {
+                Some(BuiltIn::Yes) => return true,
+                Some(BuiltIn::ByParts) => {
+                    let span = crate::span::Span::new(0, 0);
+                    let parts = args.iter().map(|arg| self.parse_type_repr(arg, span));
+                    parts.collect::<Option<Vec<_>>>()
+                }
+                None if core == CoreTrait::Eq => Some(self.parts_of(ty)),
+                _ => None,
+            };
+            let has = |part: &LType| self.has_trait(name, Some(core), part, open);
+            parts.is_some_and(|parts| parts.iter().all(has))
+        });
+        open.pop();
+        holds
+    }
+
+    /// Whether the bounds of an `impl` of the trait for the type hold. `None` when no
+    /// `impl` is for the type.
+    fn written_impl_holds(
+        &mut self,
+        name: &str,
+        ty: &str,
+        open: &mut Vec<(String, String)>,
+    ) -> Option<bool> {
+        let key = crate::typecheck::impl_type_key(ty);
+        let mut found = None;
+        for item in &self.program.items {
+            let ir::Item::Impl(def) = item else {
+                continue;
+            };
+            let is_of_trait = without_module(&def.trait_name) == name;
+            let [target] = def.trait_args[..] else {
+                continue;
+            };
+            if def.is_inherent || !is_of_trait {
+                continue;
+            }
+            let Some(types) = self
+                .type_map
+                .get(&target)
+                .and_then(|target| crate::typecheck::types_of_impl(target, &def.generics, &key))
+            else {
+                continue;
+            };
+            let bounds = def.generics.iter().zip(types);
+            let mut bounds =
+                bounds.flat_map(|(param, ty)| param.bounds.iter().map(move |it| (it, ty.clone())));
+            let holds = bounds.all(|(bound, ty)| {
+                let ty = self.parse_type_repr(&ty, def.span);
+                let name = without_module(bound);
+                let core = CoreTrait::from_name(name)
+                    .filter(|core| self.program.core_impls.declares(*core));
+                ty.is_some_and(|ty| self.has_trait(name, core, &ty, open))
+            });
+            if holds {
+                return Some(true);
+            }
+            found = Some(false);
+        }
+        found
     }
 
     /// The name of the function of `core` for `ty`.
@@ -756,8 +867,8 @@ impl<'a> Generator<'a> {
 
     fn push_cmp_body(&mut self, ty: &LType, lines: &mut Vec<String>) {
         if let Some(method) = self.core_impl(CoreTrait::Ord, ty) {
-            let ret = self.fn_sigs_by_symbol.get(&method.symbol);
-            let ret = ret.map(|sig| llvm_type(&sig.ret)).unwrap_or_default();
+            let ret = self.core_impl_ret(&method).map(|ret| llvm_type(&ret));
+            let ret = ret.unwrap_or_default();
             let result = self.push_core_method(CoreTrait::Ord, ty, &["%v", "%w"], &ret, lines);
             let ordering = result.unwrap_or_default();
             let [tag, wide, order] = std::array::from_fn(|_| self.new_temp());

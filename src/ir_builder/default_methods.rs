@@ -21,7 +21,7 @@
 //! The later passes treat both like all other functions. [`ir::DefaultMethod`]
 //! marks them, for the checks and the tools that only want what is written.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::method_names::TakenNames;
 use super::{Builder, Module};
@@ -131,7 +131,13 @@ impl Builder {
                 if !def.methods.iter().any(is_written) {
                     let target = self.type_text(def.trait_args[0]);
                     let owner = target.split('[').next().unwrap_or(&target);
-                    let name = taken.take(module, owner, &method.declared.name);
+                    let name = taken.take_method(
+                        module,
+                        &def.trait_name,
+                        &def.generics,
+                        owner,
+                        &method.declared.name,
+                    );
                     let inherited = self.inherited_method(def, head, defaults, method, name);
                     def.methods.push(inherited);
                 }
@@ -208,7 +214,7 @@ impl Builder {
             .collect();
         let mut names = BTreeMap::from([(SELF_TYPE.to_string(), args[0].clone())]);
         names.extend(defaults.generics.iter().cloned().zip(args.iter().cloned()));
-        let generics = generics_of_inherited(def, &args, method, &mut names);
+        let generics = generics_of_inherited(def, method, &mut names);
 
         let declared = &method.declared;
         let symbol = self.push_symbol(&name, ir::SymbolKind::Function, head);
@@ -323,69 +329,34 @@ impl Builder {
         self.type_id(with_names(&text, names))
     }
 
-    fn type_text(&self, ty: ir::TypeId) -> String {
+    pub(super) fn type_text(&self, ty: ir::TypeId) -> String {
         let index = self.types.partition_point(|it| it.id < ty);
         self.types[index].repr.clone()
     }
 }
 
 /// The type parameters of the method that `def` inherits, with the names that its
-/// signature uses in `names`.
-///
-/// An `impl` for a type such as `Pair[A]` has its type parameters on its methods,
-/// so a trait method can have parameters that only stand for them. Those of the
-/// `impl` take their places, and the method has the number of type parameters that
-/// a written one has.
+/// signature uses in `names`: those of the `impl`, and then as many as the trait
+/// declares for the method.
 fn generics_of_inherited(
     def: &ir::ImplDef,
-    args: &[String],
     method: &DefaultBody,
     names: &mut BTreeMap<String, String>,
 ) -> Vec<ir::GenericParam> {
-    let mut of_impl: Vec<ir::GenericParam> = Vec::new();
-    let written = def.methods.iter().filter(|it| it.default_method.is_none());
-    for generic in written.flat_map(|it| &it.generics) {
-        if !args.iter().any(|ty| type_params::names(ty, &generic.name)) {
-            continue;
-        }
-        match of_impl.iter_mut().find(|it| it.name == generic.name) {
-            // The body can call each written method, so it needs what they need.
-            Some(known) => {
-                let new = generic
-                    .bounds
-                    .iter()
-                    .filter(|it| !known.bounds.contains(it));
-                let new: Vec<_> = new.cloned().collect();
-                known.bounds.extend(new);
-            }
-            None => of_impl.push(generic.clone()),
-        }
-    }
-    let taken: BTreeSet<String> = of_impl.iter().map(|it| it.name.clone()).collect();
-    let mut of_impl = of_impl.into_iter();
-    let mut generics = Vec::new();
+    let mut generics = def.generics.clone();
     for generic in &method.declared.generics {
-        let is_used = method.own_generics.contains(&generic.name);
-        if let Some(of_impl) = (!is_used).then(|| of_impl.next()).flatten() {
-            generics.push(of_impl);
-            continue;
-        }
-        let is_free = !taken.contains(&generic.name)
-            && !args.iter().any(|ty| type_params::names(ty, &generic.name));
+        let is_free = def.generics.iter().all(|it| it.name != generic.name);
         let name = match is_free {
             true => generic.name.clone(),
             false => generated_name(&generic.name, 1),
         };
-        if is_used {
+        let mut bounds = Vec::new();
+        if method.own_generics.contains(&generic.name) {
             names.insert(generic.name.clone(), name.clone());
+            bounds.clone_from(&generic.bounds);
         }
-        let bounds = match is_used {
-            true => generic.bounds.clone(),
-            false => Vec::new(),
-        };
         generics.push(ir::GenericParam { name, bounds });
     }
-    generics.splice(0..0, of_impl);
     generics
 }
 

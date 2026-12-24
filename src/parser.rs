@@ -541,6 +541,7 @@ impl<'a> Parser<'a> {
             }
         }
 
+        crate::impl_heads::decide_in_file(&mut items);
         let end = self.current_span().end;
         Some(Program {
             module,
@@ -2054,10 +2055,13 @@ impl<'a> Parser<'a> {
     fn parse_impl(&mut self, attrs: Vec<Attribute>, visibility: Visibility) -> Option<ImplDef> {
         let start = self.current_span().start;
         self.bump(); // impl
+        let mut generics = self.parse_generics();
         let mut head_ty = self.parse_type()?;
         if self.at_kind(|k| matches!(k, TokenKind::KwFor)) {
             head_ty = self.recover_impl_trait_for(head_ty)?;
         }
+        let head = head_ty.span;
+        self.parse_where_clause(&mut generics);
         if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
             self.bump();
             let mut methods = Vec::new();
@@ -2109,6 +2113,15 @@ impl<'a> Parser<'a> {
                     true,
                     method_visibility,
                 ) {
+                    for param in &method.generics {
+                        let is_repeated = generics.iter().any(|it| it.name == param.name);
+                        self.refuse_repeated_name(
+                            is_repeated,
+                            "type parameter",
+                            &param.name,
+                            param.span,
+                        );
+                    }
                     methods.push(with_total(method, total));
                 } else {
                     self.recover_member(member_index);
@@ -2134,23 +2147,29 @@ impl<'a> Parser<'a> {
             if !head_args.is_empty() {
                 return Some(ImplDef {
                     trait_name: head_name,
+                    generics,
                     visibility,
                     attrs,
                     trait_args: head_args,
                     target: None,
                     methods,
                     is_inherent: false,
+                    head,
+                    has_block: true,
                     span: Span::new(start, close.end),
                 });
             }
             return Some(ImplDef {
                 trait_name: head_name,
+                generics,
                 visibility,
                 attrs,
                 trait_args: Vec::new(),
                 target: Some(head_ty),
                 methods,
                 is_inherent: true,
+                head,
+                has_block: true,
                 span: Span::new(start, close.end),
             });
         }
@@ -2177,12 +2196,15 @@ impl<'a> Parser<'a> {
             .end;
         Some(ImplDef {
             trait_name,
+            generics,
             visibility,
             attrs,
             trait_args,
             target: None,
             methods: Vec::new(),
             is_inherent: false,
+            head,
+            has_block: false,
             span: Span::new(start, end),
         })
     }

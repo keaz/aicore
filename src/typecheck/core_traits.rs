@@ -2,7 +2,7 @@
 //! have them, and what the operators, the interpolation and the methods need.
 
 use super::*;
-use crate::core_traits::{built_in, BuiltIn, CoreImpl, CoreImpls, CoreTrait, MODULE};
+use crate::core_traits::{built_in, BuiltIn, CoreImpls, CoreTrait, MODULE};
 
 /// The intrinsics of `std.vec` that compare values of their type parameter `T`.
 const EQ_INTRINSICS: [&str; 2] = ["aic_vec_contains_intrinsic", "aic_vec_index_of_intrinsic"];
@@ -45,24 +45,17 @@ impl Checker<'_> {
         (info.module == MODULE).then(|| CoreTrait::from_name(name))?
     }
 
-    pub(super) fn collect_core_impls(&self) -> CoreImpls {
-        let mut impls = CoreImpls::new();
-        for item in &self.program.items {
-            let ir::Item::Impl(def) = item else {
+    /// See `ir::Program::core_impls`. `methods` has the implementations of all traits.
+    pub(super) fn collect_core_impls(&self, methods: &ir::TraitMethodImpls) -> CoreImpls {
+        let mut impls = CoreImpls::default();
+        for core in CoreTrait::ALL {
+            if self.core_trait_of(core.name()) != Some(core) {
                 continue;
-            };
-            let core = self.core_trait_of(&def.trait_name);
-            let (Some(core), false, [target]) = (core, def.is_inherent, &def.trait_args[..]) else {
-                continue;
-            };
-            let suffix = format!("::{}", core.method());
-            let method = def.methods.iter().find(|it| it.name.ends_with(&suffix));
-            if let (Some(method), Some(target)) = (method, self.types.get(target)) {
-                let key = impl_type_key(&self.normalize_type(target));
-                impls.entry((core, key)).or_insert_with(|| CoreImpl {
-                    method: method.name.clone(),
-                    symbol: method.symbol,
-                });
+            }
+            let info = self.resolution.traits.get(core.name());
+            let method = info.and_then(|info| info.methods.get(core.method()));
+            if let Some(found) = method.and_then(|method| methods.get(&method.symbol)) {
+                impls.insert(core, found.clone());
             }
         }
         impls
@@ -136,11 +129,12 @@ impl Checker<'_> {
             needs.params.insert(ty.to_string());
             return None;
         }
-        if let Some(found) = self.core_impls.get(&(core, impl_type_key(ty))) {
-            needs.methods.insert(found.method.clone());
-            return None;
-        }
         let name = core.name();
+        match self.written_core_gap(core, ty, needs, visited) {
+            Some(Ok(())) => return None,
+            Some(Err(reason)) => return Some(format!("'{ty}' has no `{name}`: {reason}")),
+            None => {}
+        }
         let base = Self::unqualified_name(base_type_name(ty));
         let args = extract_generic_args(ty).unwrap_or_default();
         let structure = self.core_struct(ty);
@@ -204,6 +198,44 @@ impl Checker<'_> {
             let reason = self.core_gap(core, &part_ty, needs, visited)?;
             Some(format!("{part}: {reason}"))
         })
+    }
+
+    /// Whether an `impl` of the program gives `ty` the trait. `None` without one for
+    /// the type, and an error when a bound of the `impl` does not hold.
+    fn written_core_gap(
+        &self,
+        core: CoreTrait,
+        ty: &str,
+        needs: &mut CoreNeeds,
+        visited: &BTreeSet<String>,
+    ) -> Option<Result<(), String>> {
+        let mut failure = None;
+        for (item, types) in self.impls_for(core.name(), ty) {
+            let ir::Item::Impl(def) = &self.program.items[item] else {
+                continue;
+            };
+            let mut own = CoreNeeds::default();
+            let mut visited = visited.clone();
+            let bounds = (def.generics.iter().zip(&types))
+                .flat_map(|(param, ty)| param.bounds.iter().map(move |bound| (bound, ty)));
+            let gap = { bounds }.find_map(|(bound, ty)| {
+                if self.core_trait_of(bound) == Some(core) {
+                    return self.core_gap(core, ty, &mut own, &mut visited);
+                }
+                let is_missing = !self.type_satisfies_trait_bound(bound, ty);
+                is_missing.then(|| format!("'{ty}' does not implement '{bound}'"))
+            });
+            if let Some(gap) = gap {
+                failure.get_or_insert(gap);
+                continue;
+            }
+            let method = (def.methods.iter()).find(|it| method_name_key(&it.name) == core.method());
+            needs.methods.extend(method.map(|it| it.name.clone()));
+            needs.methods.extend(own.methods);
+            needs.params.extend(own.params);
+            return Some(Ok(()));
+        }
+        failure.map(Err)
     }
 
     /// The types of the fields or payloads of a struct or enum.
@@ -513,7 +545,7 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
-                self.type_params_in_scope = site.caller_type_params.clone();
+                self.enter_scope_of(site);
                 for (core, param) in params {
                     let mut needs = CoreNeeds::default();
                     if let Some(bound) = site.bindings.get(param) {
@@ -533,7 +565,7 @@ impl Checker<'_> {
             }
         }
         for site in &sites {
-            self.type_params_in_scope = site.caller_type_params.clone();
+            self.enter_scope_of(site);
             for (core, param) in required.get(&site.callee).into_iter().flatten() {
                 if let Some(bound) = site.bindings.get(param) {
                     self.check_core_binding(site, *core, param, bound);
@@ -541,8 +573,15 @@ impl Checker<'_> {
             }
         }
         self.type_params_in_scope = scope;
+        self.type_param_bounds_in_scope = BTreeMap::new();
         self.generic_call_sites = sites;
         self.core_params = required;
+    }
+
+    /// The type parameters of the function with the call `site` come into scope.
+    pub(super) fn enter_scope_of(&mut self, site: &GenericCallSite) {
+        self.type_params_in_scope = site.caller_type_params.clone();
+        self.type_param_bounds_in_scope = site.caller_bounds.clone();
     }
 
     fn check_core_binding(
@@ -607,7 +646,7 @@ impl Checker<'_> {
 
     /// `E1356`: an `impl` of a core trait is for a struct or enum of the program.
     /// The built-in rules stand for all other types.
-    pub(super) fn check_core_impl_target(&mut self, def: &ir::ImplDef) {
+    pub(super) fn check_core_impl_target(&mut self, item: usize, def: &ir::ImplDef) {
         let Some(core) = self.core_trait_of(&def.trait_name) else {
             return;
         };
@@ -628,10 +667,9 @@ impl Checker<'_> {
         };
         let name = core.name();
         // Without the `impl` in question.
-        let key = (core, impl_type_key(&target));
-        let own = self.core_impls.remove(&key);
+        self.impl_table.set_hidden(item, true);
         let built_in = self.core_trait_failure(core, &target).is_none();
-        self.core_impls.extend(own.map(|own| (key, own)));
+        self.impl_table.set_hidden(item, false);
         let help = if built_in {
             format!("'{target}' has `{name}` already")
         } else {

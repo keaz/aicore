@@ -206,7 +206,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn collect[T, S](self: IterType) -> Vec[Item];
+    fn collect(self: IterType) -> Vec[Item];
 
     /// `map` in `std.iterator`.
     ///
@@ -220,7 +220,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn map[T, S, U](self: IterType, mapper: Fn(Item) -> U) -> LazyIter[U, MapState[Item, U, State]];
+    fn map[U](self: IterType, mapper: Fn(Item) -> U) -> LazyIter[U, MapState[Item, U, State]];
 
     /// `filter` in `std.iterator`.
     ///
@@ -234,7 +234,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn filter[T, S](self: IterType, predicate: Fn(Item) -> Bool) -> LazyIter[Item, FilterState[Item, State]];
+    fn filter(self: IterType, predicate: Fn(Item) -> Bool) -> LazyIter[Item, FilterState[Item, State]];
 
     /// `take` in `std.iterator`.
     ///
@@ -248,7 +248,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn take[T, S](self: IterType, count: Int) -> LazyIter[Item, TakeState[Item, State]];
+    fn take(self: IterType, count: Int) -> LazyIter[Item, TakeState[Item, State]];
 
     /// `skip` in `std.iterator`.
     ///
@@ -262,7 +262,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn skip[T, S](self: IterType, count: Int) -> LazyIter[Item, SkipState[Item, State]];
+    fn skip(self: IterType, count: Int) -> LazyIter[Item, SkipState[Item, State]];
 
     /// `enumerate` in `std.iterator`.
     ///
@@ -276,7 +276,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn enumerate[T, S](self: IterType) -> LazyIter[EnumeratedValue[Item], EnumerateState[Item, State]];
+    fn enumerate(self: IterType) -> LazyIter[EnumeratedValue[Item], EnumerateState[Item, State]];
 
     /// `zip` in `std.iterator`.
     ///
@@ -290,7 +290,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn zip[T, S, U, RS](self: IterType, other: LazyIter[U, RS]) -> LazyIter[ZipPair[Item, U], ZipState[Item, U, State, RS]];
+    fn zip[U, RS](self: IterType, other: LazyIter[U, RS]) -> LazyIter[ZipPair[Item, U], ZipState[Item, U, State, RS]];
 
     /// `chain` in `std.iterator`.
     ///
@@ -304,7 +304,7 @@ trait LazyIterOps[IterType, Item, State] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn chain[T, S, RS](self: IterType, other: LazyIter[Item, RS]) -> LazyIter[Item, ChainState[Item, State, RS]];
+    fn chain[RS](self: IterType, other: LazyIter[Item, RS]) -> LazyIter[Item, ChainState[Item, State, RS]];
 }
 
 /// `from_state` in `std.iterator`.
@@ -726,7 +726,7 @@ fn chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, Chai
     }
 }
 
-impl Iterator[Vec[T], T] {
+impl[T] Iterator[Vec[T], T] {
     /// `next` in `std.iterator`.
     ///
     /// ## Example
@@ -739,12 +739,12 @@ impl Iterator[Vec[T], T] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[T, U](self: Vec[T]) -> IterStep[T, Vec[T]] {
+    fn next[A, B](self: Vec[T]) -> IterStep[T, Vec[T]] {
         vec_next(self)
     }
 }
 
-impl Iterator[Map[K, V], MapEntry[K, V]] {
+impl[K, V] Iterator[Map[K, V], MapEntry[K, V]] {
     /// `next` in `std.iterator`.
     ///
     /// ## Example
@@ -757,12 +757,12 @@ impl Iterator[Map[K, V], MapEntry[K, V]] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[K, V](self: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
+    fn next[A, B](self: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
         map_next(self)
     }
 }
 
-impl Iterator[Set[T], T] {
+impl[T] Iterator[Set[T], T] {
     /// `next` in `std.iterator`.
     ///
     /// ## Example
@@ -775,12 +775,12 @@ impl Iterator[Set[T], T] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[T, U](self: Set[T]) -> IterStep[T, Set[T]] {
+    fn next[A, B](self: Set[T]) -> IterStep[T, Set[T]] {
         set_next(self)
     }
 }
 
-impl Iterator[Deque[T], T] {
+impl[T] Iterator[Deque[T], T] {
     /// `next` in `std.iterator`.
     ///
     /// ## Example
@@ -793,12 +793,12 @@ impl Iterator[Deque[T], T] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[T, U](self: Deque[T]) -> IterStep[T, Deque[T]] {
+    fn next[A, B](self: Deque[T]) -> IterStep[T, Deque[T]] {
         deque_next(self)
     }
 }
 
-impl Iterator[LazyIter[T, S], T] {
+impl[T, S] Iterator[LazyIter[T, S], T] {
     /// `next` in `std.iterator`.
     ///
     /// ## Example
@@ -811,7 +811,7 @@ impl Iterator[LazyIter[T, S], T] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[T, S](self: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
+    fn next[A, B](self: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
         // Like `lazy_next(self)`, which would get a copy of the whole iterator:
         // a closure is not handed over at its last use. The state is, so a
         // `for` loop over a `Vec` takes the items out of it without counting.
@@ -827,7 +827,7 @@ impl Iterator[LazyIter[T, S], T] {
     }
 }
 
-impl Iterable[Vec[T], T, Vec[T]] {
+impl[T] Iterable[Vec[T], T, Vec[T]] {
     /// `iter` in `std.iterator`.
     ///
     /// ## Example
@@ -840,7 +840,7 @@ impl Iterable[Vec[T], T, Vec[T]] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn iter[T, U](self: Vec[T]) -> LazyIter[T, Vec[T]] {
+    fn iter[A, B](self: Vec[T]) -> LazyIter[T, Vec[T]] {
         LazyIter {
             state: self,
             next_fn: |values: Vec[T]| -> IterStep[T, Vec[T]] {
@@ -850,7 +850,7 @@ impl Iterable[Vec[T], T, Vec[T]] {
     }
 }
 
-impl Iterable[Map[K, V], MapEntry[K, V], Map[K, V]] {
+impl[K, V] Iterable[Map[K, V], MapEntry[K, V], Map[K, V]] {
     /// `iter` in `std.iterator`.
     ///
     /// ## Example
@@ -863,7 +863,7 @@ impl Iterable[Map[K, V], MapEntry[K, V], Map[K, V]] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn iter[K, V](self: Map[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
+    fn iter[A, B](self: Map[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
         LazyIter {
             state: self,
             next_fn: |values: Map[K, V]| -> IterStep[MapEntry[K, V], Map[K, V]] {
@@ -873,7 +873,7 @@ impl Iterable[Map[K, V], MapEntry[K, V], Map[K, V]] {
     }
 }
 
-impl Iterable[Set[T], T, Set[T]] {
+impl[T] Iterable[Set[T], T, Set[T]] {
     /// `iter` in `std.iterator`.
     ///
     /// ## Example
@@ -886,7 +886,7 @@ impl Iterable[Set[T], T, Set[T]] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn iter[T, U](self: Set[T]) -> LazyIter[T, Set[T]] {
+    fn iter[A, B](self: Set[T]) -> LazyIter[T, Set[T]] {
         LazyIter {
             state: self,
             next_fn: |values: Set[T]| -> IterStep[T, Set[T]] {
@@ -896,7 +896,7 @@ impl Iterable[Set[T], T, Set[T]] {
     }
 }
 
-impl Iterable[Deque[T], T, Deque[T]] {
+impl[T] Iterable[Deque[T], T, Deque[T]] {
     /// `iter` in `std.iterator`.
     ///
     /// ## Example
@@ -909,7 +909,7 @@ impl Iterable[Deque[T], T, Deque[T]] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn iter[T, U](self: Deque[T]) -> LazyIter[T, Deque[T]] {
+    fn iter[A, B](self: Deque[T]) -> LazyIter[T, Deque[T]] {
         LazyIter {
             state: self,
             next_fn: |values: Deque[T]| -> IterStep[T, Deque[T]] {
@@ -919,7 +919,7 @@ impl Iterable[Deque[T], T, Deque[T]] {
     }
 }
 
-impl LazyIterOps[LazyIter[T, S], T, S] {
+impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
     /// `collect` in `std.iterator`.
     ///
     /// ## Example
@@ -932,7 +932,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn collect[T, S](self: LazyIter[T, S]) -> Vec[T] {
+    fn collect(self: LazyIter[T, S]) -> Vec[T] {
         let mut out: Vec[T] = vec.new_vec();
         let mut current = self;
         let mut done = false;
@@ -964,7 +964,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn map[T, S, U](self: LazyIter[T, S], mapper: Fn(T) -> U) -> LazyIter[U, MapState[T, U, S]] {
+    fn map[U](self: LazyIter[T, S], mapper: Fn(T) -> U) -> LazyIter[U, MapState[T, U, S]] {
         LazyIter {
             state: MapState {
                 base: self,
@@ -988,7 +988,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn filter[T, S](self: LazyIter[T, S], predicate: Fn(T) -> Bool) -> LazyIter[T, FilterState[T, S]] {
+    fn filter(self: LazyIter[T, S], predicate: Fn(T) -> Bool) -> LazyIter[T, FilterState[T, S]] {
         LazyIter {
             state: FilterState {
                 base: self,
@@ -1012,7 +1012,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn take[T, S](self: LazyIter[T, S], count: Int) -> LazyIter[T, TakeState[T, S]] {
+    fn take(self: LazyIter[T, S], count: Int) -> LazyIter[T, TakeState[T, S]] {
         let normalized = if count < 0 { 0 } else { count };
         LazyIter {
             state: TakeState {
@@ -1037,7 +1037,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn skip[T, S](self: LazyIter[T, S], count: Int) -> LazyIter[T, SkipState[T, S]] {
+    fn skip(self: LazyIter[T, S], count: Int) -> LazyIter[T, SkipState[T, S]] {
         let normalized = if count < 0 { 0 } else { count };
         LazyIter {
             state: SkipState {
@@ -1062,7 +1062,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn enumerate[T, S](self: LazyIter[T, S]) -> LazyIter[EnumeratedValue[T], EnumerateState[T, S]] {
+    fn enumerate(self: LazyIter[T, S]) -> LazyIter[EnumeratedValue[T], EnumerateState[T, S]] {
         LazyIter {
             state: EnumerateState {
                 base: self,
@@ -1086,7 +1086,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn zip[T, S, U, RS](self: LazyIter[T, S], other: LazyIter[U, RS]) -> LazyIter[ZipPair[T, U], ZipState[T, U, S, RS]] {
+    fn zip[U, RS](self: LazyIter[T, S], other: LazyIter[U, RS]) -> LazyIter[ZipPair[T, U], ZipState[T, U, S, RS]] {
         LazyIter {
             state: ZipState {
                 left: self,
@@ -1110,7 +1110,7 @@ impl LazyIterOps[LazyIter[T, S], T, S] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn chain[T, S, RS](self: LazyIter[T, S], other: LazyIter[T, RS]) -> LazyIter[T, ChainState[T, S, RS]] {
+    fn chain[RS](self: LazyIter[T, S], other: LazyIter[T, RS]) -> LazyIter[T, ChainState[T, S, RS]] {
         LazyIter {
             state: ChainState {
                 left: self,

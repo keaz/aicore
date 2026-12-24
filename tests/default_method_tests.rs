@@ -295,12 +295,12 @@ impl Convert[Meters, String] { fn convert(self: Meters) -> String { f"{self.n}m"
 impl Convert[Int, Int] { fn convert(self: Int) -> Int { self + 1 } }
 
 trait Size[T] {
-    fn size[V](self: T) -> Int;
+    fn size(self: T) -> Int;
     fn pick[U](self: T, small: U, large: U) -> U { if self.size() < 10 { small } else { large } }
     fn copy(self: T) -> T { let own: Self = self; own }
 }
 struct Wrapper[V] { value: V, size: Int }
-impl Size[Wrapper[V]] { fn size[V](self: Wrapper[V]) -> Int { self.size } }
+impl[V] Size[Wrapper[V]] { fn size(self: Wrapper[V]) -> Int { self.size } }
 
 fn main() -> Int effects { io } capabilities { io } {
     let m = Meters { n: 5 };

@@ -74,14 +74,14 @@ Recent core-language additions:
 - `E1089`: trait method signature with `requires`/`ensures`, or without its terminating `;`.
 - `E1092`: positional call argument after a named argument.
 - `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
-- `E1106`: inherent `impl` for an undeclared type.
+- `E1106`: inherent `impl` for an undeclared type, for a type of the language, or for a type parameter (`impl[T] T { .. }`).
 - `E1107`: duplicate method in a trait, or a trait impl that is missing a trait method without a default body.
 - `E1108`: trait impl method whose signature or receiver differs from the trait, or a method defined twice in one impl.
 - `E1109`: trait impl method that the trait does not declare.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1074`: a closure with `-> T` needs a block body).
-- `E1103`: unknown trait referenced in `impl`.
+- `E1103`: an `impl` names something that is neither a trait nor a type, or an `impl` without a block names no trait.
 - `E1104`: trait impl arity mismatch.
-- `E1105`: conflicting duplicate trait impl.
+- `E1105`: conflicting duplicate trait impl. For blocks with type parameters see `E1351`.
 - `E1208`, `E1218`: an unknown variable or call target. Both carry a "did you mean" help line and a machine-applicable fix when a visible name is close (`countr` for `count`) or a std alias exists (`println` -> `println_str`, `Vec::new` -> `vec.new_vec`, plus `import std.io;` when the module is missing). See `aic diag apply-fixes` in `docs/cli-contract.md`.
 - `E1228`: unknown type name in a signature, field, payload, alias, annotation, impl header, or trait method signature; also an unknown struct field or out-of-range tuple index, an unknown method for the receiver type, an unknown `dyn` trait in a method call, or a `for` source without `iter()`/`next()` (also a `Range` value whose elements are not integers or chars, such as `Range[Float64]`). For unknown type names the help line suggests the closest known type (`I32` -> `Int32`, `Strng` -> `String`, `bool` -> `Bool`). Unknown fields and methods get a "did you mean" help line and a machine-applicable fix (`p.agee` -> `p.age`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`).
 - `E1250`: a generic type with the wrong number of type arguments (`Option[Int, Int]`, `Fn` without a return type), or type arguments on a type that takes none: a primitive (`Int[Bool]`, `Float64[Bool]`, `String[Int]`), a struct or enum declared without generic parameters, or a generic parameter (`T[Int]`). It is reported wherever a type is written, including `as` targets and explicit call type arguments. The message has the form `generic arity mismatch for 'Int': expected 0, found 1`.
@@ -95,6 +95,9 @@ Recent core-language additions:
 - `E1342`: the method `drop` of a trait `Drop` has a default body. `drop` ends a value of one type, so each `impl Drop[Type]` writes it. Other trait methods can have a [default body](reference/generics.md#default-method-bodies).
 - `E1349`: an `impl` of a trait for a type that does not implement a [supertrait](reference/generics.md#supertraits) of the trait. The error is at the `impl`, and the help names the `impl` that is missing. For a core trait, `Send` or `Sync` it says why the type does not have the trait.
 - `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
+- `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too. See [Overlaps](reference/generics.md#overlaps).
+- `E1352`: the header of an `impl` names a type parameter that the block does not declare (`impl Shape[Stack[T]]`; the machine-applicable fix adds `[T]` after `impl`), or it declares one that the header does not name (`impl[T, U] Stack[T]`).
+- `E1353`: an `impl` for all types of a trait that the compiler itself uses, `Drop` or one of `std.traits` (`impl[T: Shape] Eq[T]`), or an `impl` of `Drop` with a bound that the declaration of the struct does not have.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
@@ -344,6 +347,9 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1342` | `drop` of a trait `Drop` has a default body. | End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
 | `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
+| `E1351` | Two `impl` blocks fit one type. | Remove one, give one a bound that the type does not have, or put the special case into a struct of its own. |
+| `E1352` | Type parameter of an `impl` that is not declared, or that the header does not name. | Write `impl[T] Shape[Stack[T]]`; `aic diag apply-fixes` adds the `[T]`. Remove a parameter that the header does not need, or give it to the method. |
+| `E1353` | `Drop` or a trait of `std.traits` for all types. | Write the `impl` for a struct or enum. For `Drop` with a bound, add the bound to the struct: `struct Lease[T: Show]`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

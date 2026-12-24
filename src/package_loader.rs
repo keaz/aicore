@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 
 use crate::ast;
 use crate::diagnostics::Diagnostic;
+use crate::impl_heads;
 use crate::machine_paths;
 use crate::package_workflow::{resolve_dependency_context, PackageOptions};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 use crate::toolchain;
+use crate::type_names;
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -194,8 +196,18 @@ impl<'a> Loader<'a> {
             .filter_map(|path| self.module_path_by_file.get(path).cloned())
             .collect::<Vec<_>>();
 
-        let (program, item_modules, module_imports, module_files, module_packages) =
+        let (mut program, item_modules, module_imports, module_files, module_packages) =
             self.merge_program();
+        if let Some(program) = &mut program {
+            let modules = type_names::Modules {
+                of_items: &item_modules,
+                imports: &module_imports,
+                packages: &module_packages,
+                files: &module_files,
+                entry_file: "",
+            };
+            impl_heads::decide(program, &modules);
+        }
         let parsed_module_count = self.parse_cache.len();
 
         PackageLoadResult {

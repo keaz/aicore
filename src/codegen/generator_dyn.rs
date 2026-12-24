@@ -54,10 +54,19 @@ impl Generator<'_> {
             Some((symbol, types)) => ir::CallTypeArgs::of(symbol, types),
             None => ir::CallTypeArgs::of(self.built_in_method(&method.name)?, vec![concrete]),
         };
-        if chosen.types.is_empty() {
-            return self.fn_llvm_names.get(&chosen.callee).cloned();
+        self.method_llvm_name(&chosen, span)
+    }
+
+    /// The LLVM name of the method with these type arguments of its own.
+    pub(super) fn method_llvm_name(
+        &mut self,
+        method: &ir::CallTypeArgs,
+        span: crate::span::Span,
+    ) -> Option<String> {
+        if method.types.is_empty() {
+            return self.fn_llvm_names.get(&method.callee).cloned();
         }
-        let instance = self.instance_with_type_args(&chosen, span)?;
+        let instance = self.instance_with_type_args(method, span)?;
         Some(mangle(&instance.mangled))
     }
 

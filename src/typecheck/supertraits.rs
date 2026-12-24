@@ -7,7 +7,6 @@
 //! A trait has its type arguments here, [`TraitRef`], because a supertrait can have
 //! more of them than the type itself: `trait Meters[T]: Convert[T, Int]`.
 
-use super::trait_methods::matches_type;
 use super::*;
 use crate::type_names::{self, written};
 
@@ -142,8 +141,12 @@ impl Checker<'_> {
         // `self.functions` (bare names) does not hold.
         let current = self.current_function.as_ref();
         let current_sig = current.and_then(|current| self.fn_sig_for_key(current));
-        let bounds =
-            current_sig.and_then(|sig| sig.generic_bounds.get(base_type_name(receiver_ty)));
+        let param = base_type_name(receiver_ty);
+        // A method of an `impl` with an unknown name (`E1103`) has no signature.
+        let bounds = match current_sig {
+            Some(sig) => sig.generic_bounds.get(param),
+            None => self.type_param_bounds_in_scope.get(param),
+        };
         // Several type parameters are an error in a bound (`E1259`), but a default
         // body has all those of its trait.
         let is_default_body = (current.map(String::as_str)).is_some_and(type_names::is_generated);
@@ -538,43 +541,14 @@ impl Checker<'_> {
     /// one for a type with type parameters, by the bounds of a type parameter in
     /// scope, or by the rules of a trait of `std`.
     fn is_implemented(&self, wanted: &TraitRef) -> bool {
-        let ty = &wanted.args[0];
-        if wanted.args.len() == 1 && self.type_satisfies_trait_bound(&wanted.name, ty) {
+        if self.has_trait(&wanted.name, &wanted.args) {
             return true;
         }
-        if self.type_params_in_scope.contains(ty) {
-            let bounds = self.type_param_bounds_in_scope.get(ty);
-            let bounds = bounds.into_iter().flatten();
-            return { bounds }
-                .filter_map(|bound| self.bound_ref(bound, ty))
-                .any(|bound| self.supertraits_of(&bound).contains(wanted));
-        }
-        let wanted_args: Vec<_> = (wanted.args.iter())
-            .map(|ty| Self::canonical_trait_impl_type(&self.normalize_type(ty)))
-            .collect();
-        self.program.items.iter().any(|item| {
-            let ir::Item::Impl(def) = item else {
-                return false;
-            };
-            if def.is_inherent || def.trait_name != wanted.name {
-                return false;
-            }
-            let args = def.trait_args.iter().filter_map(|ty| self.types.get(ty));
-            let args: Vec<_> = args
-                .map(|ty| Self::canonical_trait_impl_type(&self.normalize_type(ty)))
-                .collect();
-            let generics = || def.methods.iter().flat_map(|method| &method.generics);
-            let params = generics().map(|it| it.name.clone()).collect();
-            let mut found = BTreeMap::new();
-            args.len() == wanted_args.len()
-                && (args.iter().zip(&wanted_args))
-                    .all(|(pattern, ty)| matches_type(pattern, ty, &params, &mut found))
-                && generics().all(|generic| {
-                    let Some(ty) = found.get(&generic.name) else {
-                        return true;
-                    };
-                    (generic.bounds.iter()).all(|bound| self.type_satisfies_trait_bound(bound, ty))
-                })
-        })
+        let ty = &wanted.args[0];
+        let bounds = self.type_param_bounds_in_scope.get(ty);
+        let bounds = bounds.filter(|_| self.type_params_in_scope.contains(ty));
+        (bounds.into_iter().flatten())
+            .filter_map(|bound| self.bound_ref(bound, ty))
+            .any(|bound| self.supertraits_of(&bound).contains(wanted))
     }
 }

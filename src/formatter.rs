@@ -1404,6 +1404,10 @@ impl<'a> Printer<'a> {
     /// `[total ][async ][unsafe ]fn name[generics](params) -> ret` plus
     /// effects, capabilities and contracts.
     fn signature(&mut self, f: &ir::Function, name: &str) {
+        self.signature_with(f, name, &f.generics);
+    }
+
+    fn signature_with(&mut self, f: &ir::Function, name: &str, generics: &[ir::GenericParam]) {
         if f.is_total {
             self.out.push_str("total ");
         }
@@ -1415,7 +1419,7 @@ impl<'a> Printer<'a> {
         }
         self.out.push_str("fn ");
         self.out.push_str(name);
-        self.out.push_str(&format_generic_params(&f.generics));
+        self.out.push_str(&format_generic_params(generics));
         self.out.push('(');
         self.out.push_str(&self.params(&f.params));
         self.out.push_str(") -> ");
@@ -1648,7 +1652,9 @@ impl<'a> Printer<'a> {
             .filter(|open| *open < i.span.end);
         self.attributes(&i.attrs, i.span.start, open.unwrap_or(i.span.end), 0, None);
         self.out.push_str(visibility_prefix(i.visibility));
-        self.out.push_str("impl ");
+        self.out.push_str("impl");
+        self.out.push_str(&format_generic_params(&i.generics));
+        self.out.push(' ');
         if i.is_inherent {
             if let Some(target) = i.target.as_ref() {
                 self.out.push_str(&self.display_type(target));
@@ -1689,7 +1695,8 @@ impl<'a> Printer<'a> {
             );
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
-            self.signature(method, Self::method_name(method));
+            let own = ir::own_generics(&i.generics, method);
+            self.signature_with(method, Self::method_name(method), own);
             self.out.push(' ');
             self.block(&method.body, 4);
             self.trailing(method.body.span.end);
