@@ -741,6 +741,8 @@ struct Analysis<'a> {
     tracked: Vec<ir::SymbolId>,
     /// Whether a closure captured a reference.
     captures_references: Cell<bool>,
+    /// Whether the name of a type alias can stand for a reference.
+    alias_hides_reference: bool,
     /// The functions whose summaries were read, see `solve_summaries`.
     summaries_read: RefCell<BTreeSet<ir::SymbolId>>,
     /// The moves in each function without an error, from the last time that
@@ -821,6 +823,8 @@ impl<'a> Analysis<'a> {
             kept_at: BTreeMap::new(),
             tracked: Vec::new(),
             captures_references: Cell::new(false),
+            alias_hides_reference: (checked.type_aliases.values())
+                .any(|(_, target)| target.contains("Ref")),
             summaries_read: RefCell::default(),
             moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),

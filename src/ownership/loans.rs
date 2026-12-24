@@ -107,7 +107,8 @@ pub(super) fn is_reference(expanded: &str) -> bool {
 
 impl Analysis<'_> {
     pub(super) fn is_reference(&self, ty: &str) -> bool {
-        is_reference(&self.expand(ty))
+        // Nearly every type of a program ends here.
+        (self.alias_hides_reference || ty.contains("Ref")) && is_reference(&self.expand(ty))
     }
 
     /// Whether the function has a reference in it.

@@ -17405,9 +17405,10 @@ fn method_name_key(name: &str) -> &str {
 
 /// Whether the type is a `Ref` or `RefMut`, or has one as a type argument.
 fn contains_reference_type(ty: &str) -> bool {
-    matches!(base_type_name(ty), "Ref" | "RefMut")
-        || extract_generic_args(ty)
-            .is_some_and(|args| args.iter().any(|arg| contains_reference_type(arg)))
+    let is_inside = |args: Vec<String>| args.iter().any(|arg| contains_reference_type(arg));
+    // Nearly every type of a program ends here.
+    ty.contains("Ref")
+        && (references::is_reference_type(ty) || extract_generic_args(ty).is_some_and(is_inside))
 }
 
 /// `Lease` of `Lease::drop`.

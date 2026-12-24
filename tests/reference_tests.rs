@@ -341,6 +341,16 @@ fn a_reference_only_lends_the_value() {
             "",
         ),
         (
+            "a field whose type is an alias",
+            "type Link = Ref[Int];\ntype Far = Link;\nstruct Keeps { r: Far }\nfn main() -> Int { 0 }",
+            "E1332 a reference cannot be stored in field 'r'",
+        ),
+        (
+            "borrows whose types are aliases",
+            "type Link = Ref[Int];\ntype Way[T] = RefMut[T];\nfn main() -> Int { let mut x = 1; let a: Way[Int] = &mut x; let b: Link = &x; *a = 2; *b }",
+            "E1264 cannot take immutable borrow of 'x' while a mutable borrow is active",
+        ),
+        (
             "a handle that is kept",
             "fn take(o: RefMut[Opened]) -> Vec[Opened] { keep(*o) }",
             "E1327 cannot move '*o': it is behind a reference, and its owner keeps it",

@@ -23,7 +23,8 @@ pub(super) struct ReferenceArgument {
 
 /// Whether `ty` is a `Ref` or a `RefMut`.
 pub(super) fn is_reference_type(ty: &str) -> bool {
-    matches!(base_type_name(ty), "Ref" | "RefMut")
+    // Nearly every type of a program ends here.
+    ty.starts_with("Ref") && matches!(base_type_name(ty), "Ref" | "RefMut")
 }
 
 /// `ty` with the values in the place of the references. With `keep_outer`, a
@@ -52,6 +53,9 @@ fn value_type(ty: &str, keep_outer: bool) -> String {
 /// The innermost type in `ty` that keeps a reference it cannot keep. A
 /// reference that is `ty` itself is fine.
 fn type_around_reference(ty: &str) -> Option<String> {
+    if !ty.contains("Ref") {
+        return None;
+    }
     if parse_dyn_trait_name(ty).is_some() {
         return None;
     }
@@ -197,20 +201,20 @@ impl Checker<'_> {
         &mut self,
         ty: &str,
         span: crate::span::Span,
-        what: &str,
+        what: impl FnOnce() -> String,
         instead: impl FnOnce(&str) -> String,
     ) {
         let ty = self.normalize_type(ty);
         if is_reference_type(&ty) {
             let help = instead(&value_type(&ty, false));
             let fix = self.reference_type_fix(span);
-            self.report_reference(what, help, span, fix);
+            self.report_reference(&what(), help, span, fix);
         }
     }
 
     pub(super) fn refuse_reference_field(&mut self, name: &str, ty: &str, span: crate::span::Span) {
-        let what = format!("a reference cannot be stored in field '{name}'");
-        self.refuse_reference(ty, span, &what, |value| {
+        let what = || format!("a reference cannot be stored in field '{name}'");
+        self.refuse_reference(ty, span, what, |value| {
             format!("store the value: '{name}: {value}'")
         });
     }
@@ -221,8 +225,8 @@ impl Checker<'_> {
         ty: &str,
         span: crate::span::Span,
     ) {
-        let what = format!("a reference cannot be stored in variant '{variant}'");
-        self.refuse_reference(ty, span, &what, |value| {
+        let what = || format!("a reference cannot be stored in variant '{variant}'");
+        self.refuse_reference(ty, span, what, |value| {
             format!("store the value: '{variant}({value})'")
         });
     }
@@ -233,9 +237,12 @@ impl Checker<'_> {
         ty: &str,
         span: crate::span::Span,
     ) {
-        let what = format!("a reference cannot be returned from '{function}'");
+        if self.reference_target(ty).is_none() {
+            return;
+        }
+        let what = || format!("a reference cannot be returned from '{function}'");
         let span = self.result_type_span(span).unwrap_or(span);
-        self.refuse_reference(ty, span, &what, |value| {
+        self.refuse_reference(ty, span, what, |value| {
             format!("return the value: '-> {value}'")
         });
     }
@@ -246,8 +253,8 @@ impl Checker<'_> {
         ty: &str,
         span: crate::span::Span,
     ) {
-        let what = format!("constant '{name}' cannot be a reference");
-        self.refuse_reference(ty, span, &what, |value| {
+        let what = || format!("constant '{name}' cannot be a reference");
+        self.refuse_reference(ty, span, what, |value| {
             format!("use the value: '{name}: {value}'")
         });
     }
@@ -259,18 +266,20 @@ impl Checker<'_> {
         ty: &str,
         span: crate::span::Span,
     ) {
-        let what = format!(
-            "parameter '{name}' of async function '{function}' cannot be a reference: the call returns before the function has run"
-        );
-        self.refuse_reference(ty, span, &what, |value| {
+        let what = || {
+            format!(
+                "parameter '{name}' of async function '{function}' cannot be a reference: the call returns before the function has run"
+            )
+        };
+        self.refuse_reference(ty, span, what, |value| {
             format!("take the value: '{name}: {value}'")
         });
     }
 
     pub(super) fn refuse_reference_argument(&mut self, ty: &str, span: crate::span::Span) {
         let shown = self.normalize_type(ty);
-        let what = format!("a reference cannot be a type argument: '{shown}'");
-        self.refuse_reference(ty, span, &what, |value| {
+        let what = || format!("a reference cannot be a type argument: '{shown}'");
+        self.refuse_reference(ty, span, what, |value| {
             format!("use the type of the value: '{value}'")
         });
     }
@@ -295,6 +304,17 @@ impl Checker<'_> {
     /// made.
     pub(super) fn check_reference_use(&mut self, expr: &ir::Expr, ty: &str) {
         let argument = self.reference_argument.take();
+        let has_operands = matches!(
+            expr.kind,
+            ir::ExprKind::Call { .. } | ir::ExprKind::StructInit { .. }
+        );
+        if !has_operands && !matches!(expr.kind, ir::ExprKind::Closure { .. }) {
+            return;
+        }
+        let around = type_around_reference(&self.normalize_type(ty));
+        if around.is_none() && argument.is_none() {
+            return;
+        }
         let operands: Vec<&ir::Expr> = match &expr.kind {
             ir::ExprKind::Call { callee, args, .. } => {
                 let receiver = match &callee.kind {
@@ -306,14 +326,8 @@ impl Checker<'_> {
             ir::ExprKind::StructInit { fields, .. } => {
                 fields.iter().map(|(_, value, _)| value).collect()
             }
-            ir::ExprKind::Closure { .. } => Vec::new(),
-            _ => return,
+            _ => Vec::new(),
         };
-        let ty = self.normalize_type(ty);
-        let around = type_around_reference(&ty);
-        if around.is_none() && argument.is_none() {
-            return;
-        }
         let known = |operand: &&ir::Expr| {
             let ty = self.expr_types.get(&operand.node);
             ty.is_some_and(|ty| type_around_reference(&self.normalize_type(ty)).is_some())
