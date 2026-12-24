@@ -24,6 +24,11 @@ fn is_odd(n: Int) -> Bool {
     }
 }
 
+// The right side of a final `&&` or `||` is in tail position.
+fn has_factor(n: Int, from: Int) -> Bool {
+    from * from <= n && (n % from == 0 || has_factor(n, from + 1))
+}
+
 fn bool_to_int(v: Bool) -> Int {
     if v { 1 } else { 0 }
 }
@@ -32,7 +37,9 @@ fn main() -> Int effects { io } capabilities { io  } {
     let fib_ok = if fib_tail(1000000, 0, 1) == 918091266 { 1 } else { 0 };
     let even_ok = bool_to_int(is_even(1000000));
     let odd_ok = bool_to_int(is_odd(999999));
-    if fib_ok + even_ok + odd_ok == 3 {
+    // The square of the prime 1000003, so the search takes 1000002 steps.
+    let factor_ok = bool_to_int(has_factor(1000006000009, 2));
+    if fib_ok + even_ok + odd_ok + factor_ok == 4 {
         print_int(42);
     } else {
         print_int(0);

@@ -5341,3 +5341,60 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
         ],
     );
 }
+
+#[test]
+fn a_tail_call_after_and_or_or_releases_the_values_of_its_caller() {
+    let body = r#"
+enum Chain { End, Node(String, Box[Chain]) }
+
+fn holds(chain: Chain, wanted: String) -> Bool {
+    match chain {
+        End => false,
+        Node(value, rest) => value == wanted || holds(*rest, wanted),
+    }
+}
+
+fn grows(texts: Vec[String], n: Int) -> Bool {
+    let text = f"text {n}";
+    n == 0 && texts.len() == 3 || n > 0 && grows(vec.push(texts, text), n - 1)
+}
+
+fn uses(item: Noisy, n: Int) -> Bool effects { io } capabilities { io } {
+    let own = make(f"own {n}");
+    println_str(f"{item.name} {n}");
+    own.name.len() > 0 && (n == 0 || uses(item, n - 1))
+}
+
+fn hands_on(item: Noisy, n: Int) -> Bool effects { io } capabilities { io } {
+    n == 0 || hands_on(make(f"{item.name}{n}"), n - 1)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut chain = End();
+    for i in 0..1000 { chain = Node(f"value {i}", box.new_box(chain)); }
+    println_bool(holds(chain, "value 0"));
+    println_bool(holds(chain, "other"));
+    println_bool(grows([], 3));
+    println_bool(uses(make("item"), 1));
+    println_bool(hands_on(make("a"), 2));
+    0
+}
+"#;
+    // The same as for these functions with `if` in place of the operators.
+    let expected = [
+        "true",
+        "false",
+        "true",
+        "item 1",
+        "item 0",
+        "drop own 0",
+        "drop own 1",
+        "true",
+        "drop item",
+        "drop a21",
+        "drop a2",
+        "drop a",
+        "true",
+    ];
+    assert_clean_output(&format!("import std.box;\n{NOISY}{body}"), &expected);
+}

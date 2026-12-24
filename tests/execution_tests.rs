@@ -15497,17 +15497,78 @@ fn in_scrutinee(n: Int, acc: Int) -> Int {
     }
 }
 
+fn in_left_side(n: Int, acc: Bool) -> Bool {
+    (n == 0 && acc || n > 0 && in_left_side(n - 1, acc)) && n != 3
+}
+
+fn in_not(n: Int, acc: Bool) -> Bool {
+    !(n == 0 && acc || n > 0 && in_not(n - 1, acc))
+}
+
 fn main() -> Int effects { io } capabilities { io  } {
     print_int(in_match(10, 0));
     print_int(in_argument(10, 0));
     print_int(if in_condition(2, true) { 1 } else { 0 });
     print_int(in_scrutinee(3, 0));
+    println_bool(in_left_side(2, true));
+    println_bool(in_left_side(5, true));
+    println_bool(in_not(3, true));
+    println_bool(in_not(4, true));
     0
 }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "11\n31\n0\n6\n");
+    assert_eq!(stdout, "11\n31\n0\n6\ntrue\nfalse\ntrue\nfalse\n");
+}
+
+#[test]
+fn exec_tail_call_after_and_or_or_handles_one_million_steps() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+fn all_below(list: Ref[Vec[Int]], at: Int, limit: Int) -> Bool {
+    at >= (*list).len() || (*list)[at] < limit && all_below(list, at + 1, limit)
+}
+
+fn is_even(n: Int) -> Bool { n == 0 || is_odd(n - 1) }
+fn is_odd(n: Int) -> Bool { n != 0 && is_even(n - 1) }
+
+fn in_block(n: Int) -> Bool {
+    n == 0 || { let half = n / 2; half >= 0 && if n % 2 == 0 { in_block(n - 1) } else { in_block(n - 1) } }
+}
+
+// All forms after `return` too.
+fn returned(n: Int) -> Bool { return n == 0 || returned(n - 1); }
+fn from_if(n: Int, sum: Int) -> Int {
+    return if n == 0 { sum } else { from_if(n - 1, sum + 1) };
+}
+fn from_match(n: Int, sum: Int) -> Int {
+    return match n { 0 => sum, _ => from_match(n - 1, sum + 2) };
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let count = 1000000;
+    let mut list: Vec[Int] = [];
+    for i in 0..count { list = vec.push(list, i); }
+    println_bool(all_below(&list, 0, count));
+    println_bool(all_below(&list, 0, count - 1));
+    println_bool(is_even(count));
+    println_bool(is_odd(count));
+    println_bool(in_block(count));
+    println_bool(returned(count));
+    println_int(from_if(count, 0));
+    println_int(from_match(count, 0));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "true\nfalse\ntrue\nfalse\ntrue\ntrue\n1000000\n2000000\n"
+    );
 }
 
 #[test]

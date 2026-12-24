@@ -857,7 +857,7 @@ These limits belong to the model. No later version is planned to remove them.
 ## Tail Calls
 
 - Tail-position recursive returns are optimized automatically when caller/callee signatures match. The locals of the caller are cleaned up before the call. A function that owns a resource handle and passes a value that may use it keeps its frame until the call returns.
-- Supported forms include self recursion and mutual recursion.
+- Supported forms include self recursion and mutual recursion. The right side of a final `&&` or `||` is in tail position too: `at == list.len() || list[at] > 0 && all_positive(list, at + 1)`.
 - Non-tail recursion semantics are unchanged.
 - Detailed guidance and runnable example:
   - [`docs/runtime-performance/tail-call-optimization.md`](../runtime-performance/tail-call-optimization.md)

@@ -1804,6 +1804,9 @@ impl<'a> Generator<'a> {
         rhs: &ir::Expr,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
+        // The right operand decides the whole value when it runs, so a call there
+        // can be a tail call.
+        let is_tail = std::mem::take(&mut fctx.tail_return_mode);
         let left = self.gen_expr(lhs, fctx)?;
         if fctx.terminated {
             return Some(bool_value("false".to_string()));
@@ -1830,7 +1833,12 @@ impl<'a> Generator<'a> {
         let saved_drop_scopes = fctx.drop_scopes.clone();
         fctx.current_label = right_label;
         self.open_region(fctx);
-        let right = self.gen_expr(rhs, fctx);
+        fctx.tail_return_mode = is_tail;
+        let right = match self.try_emit_musttail_tail_expr_return(rhs, fctx) {
+            true => None,
+            false => self.gen_expr(rhs, fctx),
+        };
+        fctx.tail_return_mode = false;
         let right = self.close_region(right, fctx);
         if !fctx.terminated {
             let right = self.logical_operand(right?, rhs)?;

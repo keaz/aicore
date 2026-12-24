@@ -4608,6 +4608,10 @@ impl<'a> Generator<'a> {
                 | ir::ExprKind::Match { .. }
                 | ir::ExprKind::Block { .. }
                 | ir::ExprKind::UnsafeBlock { .. }
+                | ir::ExprKind::Binary {
+                    op: BinOp::And | BinOp::Or,
+                    ..
+                }
         );
         let outer = match expr.span.start < expr.span.end {
             true => self.note_place(expr.span.start, fctx),
@@ -5128,7 +5132,11 @@ impl<'a> Generator<'a> {
             if self.try_emit_musttail_return(expr, fctx) {
                 return;
             }
-            if let Some(value) = self.gen_expr_with_expected(expr, Some(&ret_hint), fctx) {
+            // The paths of the value can end in a tail call too.
+            let is_tail = std::mem::replace(&mut fctx.tail_return_mode, true);
+            let value = self.gen_expr_with_expected(expr, Some(&ret_hint), fctx);
+            fctx.tail_return_mode = is_tail;
+            if let Some(value) = value {
                 if fctx.terminated {
                     return;
                 }

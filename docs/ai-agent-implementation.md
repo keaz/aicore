@@ -1333,10 +1333,9 @@ The right operand runs only when the left one does not decide the result ([Expre
 - **Checker.** The borrow check and the protocol check (`E2006`) use a copy of their state for the right operand. A right operand of type `!` is allowed.
 - **Constants.** `eval_expr` in `src/const_eval.rs` ignores a division by zero, an overflow or a shift out of range in a right operand that does not run. Everything else in it is still an error.
 - **Facts from `requires`.** The checks that a `requires` clause makes unnecessary are left out in the body only. The clause itself is generated without them, because its left side runs before its right side holds.
+- **Tail calls.** When the function returns the value of the whole expression, a call in the right operand is a tail call: `ok(v[i]) && all(v, i + 1)`. `gen_logical` hands `FnCtx::tail_return_mode` on to the right operand only, and `src/ownership/data.rs` evaluates it with the need of the result, so that the parameters of such a function get the same modes as with `if`. `gen_return` sets the mode too, so `return a || f(x)` and `return if ...` are equal to the same tail expression.
 
-A call in the right operand is no tail call: `ok(v[i]) && all(v, i + 1)` uses stack for each level in a debug build.
-
-Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, `exec_the_right_side_of_a_logical_operator_can_leave_or_wait` and `exec_a_requires_clause_does_not_use_its_right_side_early` in `tests/execution_tests.rs`, `the_right_side_of_a_logical_operator_is_a_path_of_its_own` in `tests/memory_management_tests.rs`. Example: `examples/core/short_circuit.aic`.
+Verification: `exec_logical_operators_run_the_right_side_only_when_it_decides`, `exec_the_right_side_of_a_logical_operator_can_leave_or_wait`, `exec_a_requires_clause_does_not_use_its_right_side_early` and `exec_tail_call_after_and_or_or_handles_one_million_steps` in `tests/execution_tests.rs`, `the_right_side_of_a_logical_operator_is_a_path_of_its_own` and `a_tail_call_after_and_or_or_releases_the_values_of_its_caller` in `tests/memory_management_tests.rs`. Example: `examples/core/short_circuit.aic`.
 
 ## `Box` and Recursive Types (MEM-T5)
 

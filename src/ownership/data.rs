@@ -1820,8 +1820,13 @@ impl<'l> Lowering<'l> {
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(op, crate::ast::BinOp::And | crate::ast::BinOp::Or) {
                     self.eval(lhs, &Need::Borrow, out);
+                    // A call in the right operand can be a tail call.
+                    let need = match need {
+                        Need::Keep(Keeper::Result) => need,
+                        _ => &Need::Borrow,
+                    };
                     let mut steps = Vec::new();
-                    self.eval(rhs, &Need::Borrow, &mut steps);
+                    self.eval(rhs, need, &mut steps);
                     out.push(Step::Choice(vec![steps, Vec::new()]));
                 } else {
                     let operands = [lhs, rhs].map(|operand| (&**operand, Operand::Borrow));
