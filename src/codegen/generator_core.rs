@@ -4775,7 +4775,7 @@ impl<'a> Generator<'a> {
                         expr.span,
                     ));
                     None
-                } else if let Some(sig) = self.fn_sig(name).cloned() {
+                } else if let Some(sig) = self.sig_of_function_value(expr.node, name) {
                     let symbol = self.program.value_symbols.get(&expr.node).copied();
                     self.gen_function_value(name, symbol, &sig, expr.span, fctx)
                 } else {
@@ -8297,6 +8297,14 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The signature of the function that `name` names at `node`. The path in
+    /// `a.util.add` is no name of a function, but the checker found the function.
+    fn sig_of_function_value(&self, node: ir::NodeId, name: &str) -> Option<FnSig> {
+        let symbol = self.program.value_symbols.get(&node);
+        let by_symbol = symbol.and_then(|symbol| self.fn_sigs_by_symbol.get(symbol));
+        by_symbol.or_else(|| self.fn_sig(name)).cloned()
+    }
+
     pub(super) fn gen_function_value(
         &mut self,
         name: &str,
@@ -8947,9 +8955,11 @@ impl<'a> Generator<'a> {
             .collect::<BTreeSet<_>>()];
         let mut captures = BTreeSet::new();
         collect_closure_captures_block(body, &mut scopes, &mut captures, &known_functions);
-        // Names used only as callees are marked: they may be functions.
+        // Names used only as callees are marked: they may be functions. A name with
+        // a dot is the path of a function (`a.util.add`).
         captures
             .into_iter()
+            .filter(|name| !name.contains('.'))
             .filter_map(|name| match name.strip_prefix(CALLEE_CAPTURE_MARK) {
                 Some(callee) => Some((callee.to_string(), true)),
                 None => Some((name, false)),

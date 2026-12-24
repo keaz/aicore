@@ -17243,6 +17243,51 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_functions_are_values_by_the_path_of_their_module() {
+    // `let f = a.util.add;` was `E1208` for `a`. A local with the name of the
+    // function, a closure and a contract must not change what the path names.
+    let src = r#"import std.io;
+import std.math;
+import a.util;
+import b.util;
+
+struct Holder { f: Fn(Int, Int) -> Int }
+fn apply(f: Fn(Int, Int) -> Int) -> Int { f(3, 4) }
+fn pick(first: Bool) -> Fn(Int, Int) -> Int { if first { a.util.add } else { b.util.add } }
+fn checked(x: Int) -> Int requires apply(a.util.add) == 7 { x }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let add = f"text {1}";
+    let f = a.util.add;
+    let g = b.util.add;
+    let holder = Holder { f: b.util.add };
+    let held = holder.f;
+    let chosen = pick(false);
+    println_str(f"{f(3, 4)} {g(3, 4)} {held(2, 2)} {chosen(5, 5)} {add}");
+    println_str(f"{apply(a.util.add)} {apply(b.util.add)} {checked(1)}");
+    let inner = |k: Int| { let h = b.util.add; h(k, 2) + a.util.add(k, 1) };
+    let absolute = math.abs;
+    let make = a.util.Pair::make;
+    println_str(f"{inner(4)} {absolute(-4)} {make(6).left}");
+    0
+}
+"#;
+    let modules = [
+        (
+            "a/util.aic",
+            "module a.util;\npub struct Pair { pub left: Int }\nimpl Pair { pub fn make(n: Int) -> Pair { Pair { left: n } } }\npub fn add(x: Int, y: Int) -> Int { x + y }\n",
+        ),
+        (
+            "b/util.aic",
+            "module b.util;\npub fn add(x: Int, y: Int) -> Int { x * y }\n",
+        ),
+    ];
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &modules);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "7 12 4 25 text 1\n7 12 1\n13 4 6\n");
+}
+
+#[test]
 fn exec_same_named_methods_on_different_types_reach_their_own_type() {
     let src = r#"import std.io;
 

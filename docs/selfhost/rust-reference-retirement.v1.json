@@ -136,6 +136,7 @@
         "src/typecheck/core_traits.rs",
         "src/typecheck/generic_parts.rs",
         "src/typecheck/map_elements.rs",
+        "src/typecheck/module_values.rs",
         "src/typecheck/mutability.rs",
         "src/typecheck/number_literals.rs",
         "src/typecheck/references.rs",

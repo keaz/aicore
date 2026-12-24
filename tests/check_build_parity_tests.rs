@@ -1532,6 +1532,45 @@ fn imports_sharing_a_last_segment_build_through_full_paths() {
 }
 
 #[test]
+fn a_path_that_names_no_function_value_is_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let module = "module a.util;\n\npub fn one() -> Int { 1 }\nfn hidden() -> Int { 1 }\npub fn same[T](x: T) -> T { x }\n";
+    fs::create_dir_all(dir.path().join("a")).expect("mkdir");
+    fs::write(dir.path().join("a/util.aic"), module).expect("write module");
+    let path = dir.path().join("main.aic");
+    let cases = [
+        ("a.util.on", "E1208", "unknown symbol 'a.util.on'"),
+        ("a.util", "E1208", "'a.util' is a module, not a value"),
+        (
+            "a.other.one",
+            "E2102",
+            "module qualifier 'a.other' is not imported",
+        ),
+        (
+            "a.util.hidden",
+            "E2102",
+            "symbol 'a.util.hidden' is private",
+        ),
+        ("a.util.same", "E1282", "generic function 'same'"),
+        (
+            "a.util.one.name",
+            "E1229",
+            "field access requires struct type",
+        ),
+        ("other.one", "E1208", "unknown symbol 'other'"),
+    ];
+    for (value, code, message) in cases {
+        let source =
+            format!("import a.util;\n\nfn main() -> Int {{\n    let f = {value};\n    0\n}}\n");
+        fs::write(&path, source).expect("write main");
+        let front = run_frontend(&path).expect("frontend");
+        assert_eq!(error_codes(&front), vec![code.to_string()], "{value}");
+        let first = &front.diagnostics[0].message;
+        assert!(first.starts_with(message), "{value}: {first}");
+    }
+}
+
+#[test]
 fn char_and_fixed_width_integer_ranges_check_and_build_alike() {
     // #518: `for c in 'a'..'c'` was E1230 (`Char + Int` in the counter
     // step), and a `Range[Char]` or `Range[UInt8]` value was E1214 plus

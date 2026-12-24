@@ -9,7 +9,9 @@ import text.util;
 // fine; each call names its module by the full path. The short alias
 // `util` would be ambiguous (E2104, see `main_invalid.aic`).
 fn main() -> Int effects { io } capabilities { io } {
-    let doubled = geometry.util.scale(5);
+    // A function is also a value by its path.
+    let scale = geometry.util.scale;
+    let doubled = scale(5);
     let bumped = text.util.scale(5);
     let total = report.summary(4, 5);
     print_int(doubled + bumped + total);

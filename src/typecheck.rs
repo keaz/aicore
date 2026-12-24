@@ -18,6 +18,7 @@ mod branch_types;
 mod core_traits;
 mod generic_parts;
 mod map_elements;
+mod module_values;
 mod mutability;
 mod number_literals;
 mod references;
@@ -655,6 +656,8 @@ struct Checker<'a> {
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// The module in the path of each function that is used as a value.
+    modules_of_values: BTreeMap<ir::NodeId, String>,
     /// The methods of all `impl` blocks, by name.
     impl_methods: BTreeMap<String, Vec<trait_methods::ImplMethod>>,
     /// The module and the name of the method that a method call runs, until the
@@ -1464,6 +1467,7 @@ impl<'a> Checker<'a> {
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
             value_symbols: BTreeMap::new(),
+            modules_of_values: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
             chosen_methods: BTreeMap::new(),
             list_calls: BTreeSet::new(),
@@ -7627,8 +7631,11 @@ impl<'a> Checker<'a> {
                     }
                     return local_ty;
                 }
+                let module_in_path = self.modules_of_values.get(&expr.node).cloned();
                 if let Some(ty) = self.const_types.get(name) {
-                    return ty.clone();
+                    if module_in_path.is_none() {
+                        return ty.clone();
+                    }
                 }
                 if self.is_user_written_intrinsic_use(name, expr.span) {
                     self.diagnostics.push(
@@ -7670,7 +7677,7 @@ impl<'a> Checker<'a> {
                     Some((module, name)) => (Some(module), &{ name }),
                     None => (None, name),
                 };
-                let value_candidates = match &method_module {
+                let value_candidates = match method_module.as_ref().or(module_in_path.as_ref()) {
                     Some(chosen) => vec![chosen.clone()],
                     None => self.prefer_local_callable_modules(value_candidates),
                 };
@@ -11046,6 +11053,17 @@ impl<'a> Checker<'a> {
                         return target;
                     }
                     return self.field_projection_type(&base_ty, field, expr.span);
+                }
+                if let Some(ty) = self.type_of_module_member(
+                    expr,
+                    base,
+                    field,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                ) {
+                    return ty;
                 }
                 let base_ty =
                     self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
