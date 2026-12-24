@@ -9041,7 +9041,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
             },
         };
     };
-    let zero_handle = buffered_channel(1).0.handle;
+    let zero_handle = buffered_channel::[Int](1).0.handle;
     let bad_capacity: Result[(Sender[Int], Receiver[Int]), ConcurrencyError] = try_buffered_channel(0);
     let bad_capacity_code = match bad_capacity {
         Ok(_) => 0,
