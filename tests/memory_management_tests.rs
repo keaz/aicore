@@ -5115,3 +5115,71 @@ fn main() -> Int effects { io } capabilities { io } {
         ],
     );
 }
+
+/// A struct without fields once had no size, and a `Vec` of such values was
+/// always empty.
+#[test]
+fn values_without_fields_fill_a_vector() {
+    assert_clean_output(
+        r#"
+import std.box;
+import std.io;
+import std.map;
+import std.option;
+import std.vec;
+
+struct Nothing { }
+struct Origin;
+struct Pair { a: Nothing, b: Origin }
+enum Kind { Off, On(Nothing) }
+
+fn count[T](v: Vec[T]) -> Int { let mut n = 0; for x in v { n = n + 1; }; n }
+fn found[T](o: Option[T]) -> Int { match o { Some(_) => 1, None => 0 } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let v = [Nothing { }, Nothing { }];
+    println_str(f"literal {v.len} {count(v)} {count([Origin, Origin, Origin])}");
+
+    let mut w: Vec[Nothing] = vec.new_vec();
+    w = vec.push(w, Nothing { });
+    w = vec.push(w, v[1]);
+    let kept = w;
+    w = vec.push(w, Nothing { });
+    w[1] = Nothing { };
+    let r = &mut w[2];
+    *r = Nothing { };
+    println_str(f"push {w.len} {kept.len} {found(vec.get(w, 2))} {found(vec.get(w, 3))}");
+    println_str(f"more {vec.reverse(w).len} {vec.append(w, v).len} {vec.vec_of(Origin).len}");
+    let (taken, rest) = vec.take_at(w, 0);
+    println_str(f"take {rest.len} {found(taken)}");
+
+    let pairs = [Pair { a: Nothing { }, b: Origin }];
+    println_str(f"pairs {pairs.len} {count(vec.push(pairs, pairs[0]))}");
+    let tuples = [(Nothing { }, Origin), (Nothing { }, Origin)];
+    let kinds = [On(Nothing { }), Off];
+    println_str(f"tuples {tuples.len} kinds {kinds.len}");
+    let mut nested = [[Nothing { }], [Nothing { }, Nothing { }]];
+    nested[0] = vec.push(nested[0], Nothing { });
+    println_str(f"nested {nested[0].len} {nested[1].len}");
+
+    let boxed = [box.new_box(Origin), box.new_box(Origin)];
+    let mut m: Map[String, Nothing] = map.new_map();
+    m = map.insert(m, "a", Nothing { });
+    m = map.insert(m, "b", Nothing { });
+    let b = found(map.get(m, "b"));
+    println_str(f"boxes {boxed.len} map {map.size(m)} {b}");
+    0
+}
+"#,
+        &[
+            "literal 2 2 3",
+            "push 3 2 1 0",
+            "more 3 5 1",
+            "take 2 1",
+            "pairs 1 2",
+            "tuples 2 kinds 2",
+            "nested 2 2",
+            "boxes 2 map 2 1",
+        ],
+    );
+}

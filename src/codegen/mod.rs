@@ -5345,10 +5345,11 @@ fn llvm_type(ty: &LType) -> String {
                 fields.push(generator_memory::DROP_FLAG_TYPE.to_string());
             }
             if fields.is_empty() {
-                "{}".to_string()
-            } else {
-                format!("{{ {} }}", fields.join(", "))
+                // Every value has a size. The runtime does nothing with a `Vec`
+                // whose elements have none, so it would always be empty.
+                fields.push(llvm_slot_type(&LType::Unit));
             }
+            format!("{{ {} }}", fields.join(", "))
         }
         LType::Enum(layout) => {
             let mut parts = Vec::new();
@@ -5445,10 +5446,13 @@ fn default_value(ty: &LType) -> String {
                 fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
             }
             if fields.is_empty() {
-                "{}".to_string()
-            } else {
-                format!("{{ {} }}", fields.join(", "))
+                fields.push(format!(
+                    "{} {}",
+                    llvm_slot_type(&LType::Unit),
+                    slot_default_value(&LType::Unit)
+                ));
             }
+            format!("{{ {} }}", fields.join(", "))
         }
         LType::Enum(layout) => {
             let mut fields = vec!["i32 0".to_string()];
