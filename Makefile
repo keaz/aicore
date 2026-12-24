@@ -129,6 +129,7 @@ test-exec:
 	$(CARGO) test --locked --test core_traits_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test panic_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test out_of_memory_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test reference_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
@@ -179,7 +180,7 @@ test-tsan: export AIC_TSAN := 1
 test-tsan: export TSAN_OPTIONS := halt_on_error=1:abort_on_error=0:exitcode=66
 test-tsan:
 	$(CARGO) test --locked --test execution_tests -- $(THREAD_TESTS)$(if $(EXEC_TEST_THREADS), --test-threads="$(EXEC_TEST_THREADS)",)
-	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test handle_cleanup_tests --test memory_management_tests --test generic_map_tests --test panic_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 test-e9:
 	$(CARGO) test --locked --test e9_release_ops_tests

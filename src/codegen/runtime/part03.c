@@ -3815,14 +3815,26 @@ static AicConcMessages aic_rt_conc_channel_empty(AicConcChannelSlot* slot) {
     return messages;
 }
 
+static void aic_rt_conc_message_ids_free(int64_t** values) {
+    free(*values);
+}
+
+/* A panic in a `drop` method ends this. The caller runs it again on its way out. */
+static void aic_rt_conc_messages_left_drop(AicConcMessages* left) {
+    while (left->len > 0) {
+        int64_t payload_id = left->values[left->head];
+        left->head = (left->head + 1) % left->cap;
+        left->len -= 1;
+        (void)aic_rt_conc_payload_drop(payload_id, NULL);
+    }
+}
+
 /* This can run `drop` methods, which can use channels, so the caller holds no
  * lock and has left the slot. */
 static void aic_rt_conc_messages_drop(AicConcMessages messages) {
-    for (int64_t i = 0; i < messages.len; ++i) {
-        int64_t payload_id = messages.values[(messages.head + i) % messages.cap];
-        (void)aic_rt_conc_payload_drop(payload_id, NULL);
-    }
-    free(messages.values);
+    int64_t* values AIC_RT_ON_EXIT(aic_rt_conc_message_ids_free) = messages.values;
+    AicConcMessages left AIC_RT_ON_EXIT(aic_rt_conc_messages_left_drop) = messages;
+    aic_rt_conc_messages_left_drop(&left);
 }
 
 /* Unlocks and leaves the slot, and ends the channel once it is closed and nobody
@@ -3896,7 +3908,8 @@ static void aic_rt_conc_tl_leave(AicConcThreadLocalSlot** slot) {
 
 /* Releases the values of the thread that ends. A `drop` method can use a
  * thread-local again, so this takes a few rounds, as many as POSIX gives to the
- * destructors of a thread. */
+ * destructors of a thread. A panic in a `drop` method ends only that method: the
+ * thread has nothing left that could go on with it. */
 static void aic_rt_conc_tl_thread_ends(void* raw) {
     AicConcThreadLocals* locals = (AicConcThreadLocals*)raw;
     if (locals == NULL || pthread_setspecific(aic_rt_conc_tl_key, locals) != 0) {
@@ -3910,7 +3923,7 @@ static void aic_rt_conc_tl_thread_ends(void* raw) {
             if (value.handle != 0) {
                 locals->values[i] = (AicConcThreadLocalValue){0, NULL};
                 found = 1;
-                aic_rt_box_release(value.block);
+                (void)aic_rt_catch(aic_rt_box_release, value.block);
             }
         }
     }
@@ -4173,10 +4186,12 @@ static void aic_rt_conc_task_set_over(AicConcTaskSlot* slot, int64_t error) {
     }
 }
 
-/* This can run a `drop` method, so the task is not locked. */
+/* Nobody takes the result of the task. This can run a `drop` method, so the task is
+ * not locked. A panic there counts as a panic of the task. */
 static void aic_rt_conc_task_release_result(AicConcTaskSlot* slot) {
-    if (slot->mode == 1) {
-        aic_rt_box_release((void*)(intptr_t)slot->result);
+    if (slot->mode == 1 &&
+        aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)slot->result)) {
+        slot->panic = 1;
     }
     slot->result = 0;
 }
@@ -4195,7 +4210,7 @@ static void aic_rt_conc_task_finish(AicConcTaskSlot* slot, int64_t result, int p
     slot->finished = 1;
     pthread_cond_broadcast(&slot->cond);
     pthread_mutex_unlock(&slot->mutex);
-    aic_rt_box_release(unused);
+    (void)aic_rt_catch(aic_rt_box_release, unused);
 }
 
 /* The last step of the thread. When nobody can ask for the result, the thread
@@ -4217,19 +4232,36 @@ static void aic_rt_conc_task_exit(AicConcTaskSlot* slot) {
     aic_rt_conc_task_set_over(slot, aic_rt_conc_task_error(slot));
 }
 
+/* A call of the closure of a task. */
+typedef struct {
+    AicConcEntryFn entry_fn;
+    void* entry_env;
+    int64_t result; /* 0 until the call returns */
+} AicConcEntry;
+
+static void aic_rt_conc_entry_run(void* raw) {
+    AicConcEntry* entry = (AicConcEntry*)raw;
+    entry->result = entry->entry_fn(entry->entry_env);
+}
+
+/* A panic ends the task and not the program. */
 static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
     if (slot->mode == 1) {
-        void* entry_env = slot->entry_env;
-        int64_t result = 0;
+        AicConcEntry entry = {slot->entry_fn, slot->entry_env, 0};
+        int has_panic = 0;
         slot->entry_env = NULL;
         if (aic_rt_conc_task_is_cancelled(slot)) {
             atomic_store(&slot->cancelled, 1);
         } else {
-            result = slot->entry_fn(entry_env);
+            has_panic = aic_rt_catch(aic_rt_conc_entry_run, &entry);
         }
         /* What the closure captured is gone when a join returns. */
-        aic_rt_box_release(entry_env);
-        aic_rt_conc_task_finish(slot, result, 0);
+        has_panic |= aic_rt_catch(aic_rt_box_release, entry.entry_env);
+        if (has_panic) {
+            (void)aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)entry.result);
+            entry.result = 0;
+        }
+        aic_rt_conc_task_finish(slot, entry.result, has_panic);
         return;
     }
     int64_t remaining = slot->delay_ms;
@@ -4503,29 +4535,27 @@ typedef enum {
     AIC_CONC_RESULT_DISCARD
 } AicConcResultUse;
 
-static int64_t aic_rt_conc_deliver_result(
-    int mode,
-    int64_t result,
+static void aic_rt_conc_deliver_result(
+    AicConcTaskSlot* slot,
     AicConcResultUse use,
     int64_t* out_value
 ) {
-    void* box = mode == 1 ? (void*)(intptr_t)result : NULL;
     if (use == AIC_CONC_RESULT_DISCARD || out_value == NULL) {
-        aic_rt_box_release(box);
-        return 0;
+        aic_rt_conc_task_release_result(slot);
+        return;
     }
     if (use == AIC_CONC_RESULT_INT) {
-        *out_value = box == NULL ? result : *(const int64_t*)box;
-        aic_rt_box_release(box);
-        return 0;
+        *out_value =
+            slot->mode == 1 ? *(const int64_t*)(intptr_t)slot->result : slot->result;
+        aic_rt_conc_task_release_result(slot);
+        return;
     }
-    if (mode != 1) {
+    if (slot->mode != 1) {
         int64_t* boxed = (int64_t*)aic_rt_box_alloc((int64_t)sizeof(int64_t), NULL);
-        *boxed = result;
-        box = boxed;
+        *boxed = slot->result;
+        slot->result = (int64_t)(intptr_t)boxed;
     }
-    *out_value = (int64_t)(intptr_t)box;
-    return 0;
+    *out_value = slot->result;
 }
 
 static int64_t aic_rt_conc_join_internal(
@@ -4572,7 +4602,8 @@ static int64_t aic_rt_conc_join_internal(
     (void)pthread_join(slot->thread, NULL);
     int64_t status = aic_rt_conc_task_error(slot);
     if (status == 0) {
-        status = aic_rt_conc_deliver_result(slot->mode, slot->result, use, out_value);
+        aic_rt_conc_deliver_result(slot, use, out_value);
+        status = aic_rt_conc_task_error(slot);
     }
     aic_rt_conc_task_set_over(slot, 0);
     return status;

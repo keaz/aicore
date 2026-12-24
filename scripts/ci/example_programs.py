@@ -28,18 +28,20 @@ TIMEOUT_SECONDS = 60
 # Examples that do not pass `aic check`, on purpose.
 CHECK_FAILURES = ROOT / "scripts/ci/example-check-failures.txt"
 
-STOPS = "stops with a panic, on purpose"
+# Programs that panic in `main`, on purpose. They clean up like all others.
+PANICKING = {
+    "examples/contracts_abs_fail.aic",
+    "examples/core/integer_division_by_zero.aic",
+    "examples/core/integer_overflow_trap.aic",
+    "examples/core/repeated_contract_clause_violation.aic",
+    "examples/e4/contracts_all_returns.aic",
+    "examples/e4/non_empty_string_ctor.aic",
+    "examples/e5/panic_line_map.aic",
+    "examples/verify/method_contract_violation.aic",
+}
 
 # Other programs that do not run to their end.
 NOT_FINISHING = {
-    "examples/contracts_abs_fail.aic": STOPS,
-    "examples/core/integer_division_by_zero.aic": STOPS,
-    "examples/core/integer_overflow_trap.aic": STOPS,
-    "examples/core/repeated_contract_clause_violation.aic": STOPS,
-    "examples/e4/contracts_all_returns.aic": STOPS,
-    "examples/e4/non_empty_string_ctor.aic": STOPS,
-    "examples/e5/panic_line_map.aic": STOPS,
-    "examples/verify/method_contract_violation.aic": STOPS,
     "examples/pkg/ffi_zlib.aic": "needs zlib on the linker command line",
 }
 

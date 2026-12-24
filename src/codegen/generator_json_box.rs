@@ -283,6 +283,7 @@ impl<'a> Generator<'a> {
             format!("  %none = insertvalue {result_ty} zeroinitializer, i64 %refused, 1"),
             format!("  ret {result_ty} %none"),
             "open:".to_string(),
+            unwind::own_call("%refused", "aic_rt_json_leave", ""),
         ]);
         fctx.current_label = "open".to_string();
         let result = body(self, &mut fctx)?;
@@ -291,6 +292,7 @@ impl<'a> Generator<'a> {
         hoist_allocas(&mut fctx.lines);
         lines.extend(fctx.lines);
         lines.extend([
+            unwind::disown("%refused"),
             "  call void @aic_rt_json_leave()".to_string(),
             format!(
                 "  %with_value = insertvalue {result_ty} undef, {llvm_ty} {}, 0",

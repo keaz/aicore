@@ -1400,6 +1400,20 @@ User-facing rules: "Running out of memory" and "Running out of stack" in `docs/r
 
 Verification: `tests/out_of_memory_tests.rs`. It lets each allocation of two programs and seven examples fail in turn. Example: `examples/core/try_reserve.aic`.
 
+## Panics and Unwinding (MEM-T6, #474)
+
+User-facing rules: "Panics" in `docs/reference/memory.md`. Done: the unwinding, and the boundaries of tasks and of `main`. Open: a boundary for the program, marked mutexes, requests of `std.http_server`, and targets without unwinding.
+
+- **How a panic travels (`src/codegen/runtime/part01.c`, "Panics").** `aic_rt_panic` writes the message. `aic_rt_unwind` then unwinds the stack of the thread to the closest `AicRtBoundary` with `_Unwind_ForcedUnwind`, and `aic_rt_catch(body, env)` returns 1 there. Without a boundary, for example when C calls a library artifact, the process ends at once. A second panic for a boundary that has one already ends the process too.
+- **Boundaries.** `aic_rt_run_program` around `main` (`run_main_in_runtime` renames the `main` of the module), and the entry of each task in `part03.c`. The result of the task is `Panic` then.
+- **What a function owns.** The generator writes comment lines into the text of a function: `note_owned_binding` for a slot of a scope, `note_owned_slot` for another stack slot, `note_owned_value` for a register, `note_disowned` when the function hands the value over or releases it. Functions without an `FnCtx` use `push_owned_value`, `push_owned_release` and `push_borrowing_call`. When you add code that holds a value in a register and then calls something that can panic, add these lines, or a panic leaks the value. Owning a value twice releases it twice. A slot that is zero owns nothing, so a move out of a slot needs no line. For a value that `note_owned_value` got, use `note_disowned_value`: it skips references, whose register is the name of the slot that they refer to. `note_disowned` with that name would leave the referenced value without an owner.
+- **The pass (`src/codegen/unwind.rs`).** `add_cleanup` runs over the finished module, after all other passes on text. It follows the lines through the blocks, and a call that can panic becomes an `invoke` when the function owns something there. The landing pads share their blocks, so the size of the code depends on the number of owned places. A `musttail call` owns nothing and stays. `without_cleanup` only takes the comment lines out, for Windows and WebAssembly.
+- **`async`.** A poll function owns nothing: its values are in the frame, and the owner of the future drops the frame. Store -1 as the state when an operation is over (`note_nothing_pending`), so that the drop of the frame does not end it again.
+- **Functions of the runtime.** They are compiled with `-fexceptions`. One that runs code of the program (`drop`, `eq`, `cmp`, `clone`, a closure) can end in the middle. Put its data in order before the call, or give the rest of the work to a variable with `AIC_RT_ON_EXIT`. Then add the function to `RUNS_CODE` or `RUNS_OPERANDS` in `unwind.rs`, and one that calls `aic_rt_panic` to `PANICS`. All others get `nounwind`, so a missing name is undefined behaviour. The test `the_table_of_runtime_functions_is_complete` compares the lists with the C source.
+- **Not a panic.** `aic_rt_stop` (no memory, no stack) and `exit` unwind nothing.
+
+Verification: `tests/panic_cleanup_tests.rs`, the tests in `src/codegen/unwind.rs`, and `scripts/ci/memory-fuzz.py --panics calls` and `--panics drops`, which are part of `make memory-fuzz`. Example: `examples/core/drop_on_panic.aic`.
+
 ## Type Aliases in the IR (TRAIT-T5, #481)
 
 - **Why.** The passes after the IR builder find a type by its name, without its module. An alias `A` of the program therefore changed the meaning of a type parameter `A` in `std` (`E1212` in `std/concurrent.aic`) and of a struct with that name in another module.

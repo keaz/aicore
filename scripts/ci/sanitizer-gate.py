@@ -73,6 +73,7 @@ def main() -> int:
 
     aic = examples.compiler(options)
     may_stop = examples.read_check_failures() | set(examples.NOT_FINISHING)
+    may_stop |= examples.PANICKING
     programs = options.programs
     if not programs:
         failing = examples.read_check_failures()

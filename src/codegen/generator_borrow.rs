@@ -371,8 +371,12 @@ impl<'a> Generator<'a> {
             value.repr = Some(repr);
         }
         let temp = &mut fctx.drop_scopes[scope].temps[position];
-        temp.slot = Some(slot.clone());
+        let place = temp.slot.replace(slot.clone());
+        let place = place.unwrap_or(std::mem::take(&mut temp.repr));
         temp.repr = value.repr.clone().unwrap_or_default();
+        let temp = temp.clone();
+        self.note_disowned(&place, fctx);
+        self.note_owned_temp(&temp, fctx);
         let root = Local {
             ty: value.ty.clone(),
             ptr: slot,
@@ -403,7 +407,8 @@ impl<'a> Generator<'a> {
             }
         }
         if !fctx.terminated {
-            self.emit_scope_drops_at(scope, fctx);
+            let in_flight = value.as_ref().filter(|_| *is_owned);
+            self.emit_drops_around(in_flight, scope, fctx);
         }
         fctx.drop_scopes.pop();
         value
@@ -434,6 +439,12 @@ impl<'a> Generator<'a> {
         branches
     }
 
+    /// Whether the value of each path belongs to nobody until the paths meet.
+    /// Otherwise it stays with its owner, or is in `BranchValue::owned`.
+    pub(super) fn branches_own(&mut self, branches: &BranchValue, ty: &LType) -> bool {
+        !self.borrows_value(branches.borrows, ty) || !self.type_is_counted_data(ty)
+    }
+
     /// The value of one path, at the end of the scope of that path.
     pub(super) fn branch_value(
         &mut self,
@@ -446,8 +457,7 @@ impl<'a> Generator<'a> {
             add_owners(&mut branches.owners, owners.cloned().unwrap_or_default());
             return value;
         }
-        if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
-        {
+        if self.branches_own(branches, &value.ty) {
             return self.own_value(value, fctx);
         }
         let scope = fctx.drop_scopes.len().saturating_sub(1);
@@ -480,16 +490,19 @@ impl<'a> Generator<'a> {
             fctx.mem.borrowed.insert(repr.clone(), branches.owners);
             return value;
         }
-        if !self.borrows_value(branches.borrows, &value.ty) || !self.type_is_counted_data(&value.ty)
-        {
-            self.remove_marker(&branches, None, fctx);
+        if self.branches_own(&branches, &value.ty) {
+            self.remove_marker(&branches, Vec::new(), fctx);
             return self.temp_value(value, fctx);
         }
         let mut owners = branches.owners.clone();
-        let start = branches.owned.as_ref().map(|(slot, ty)| {
+        let mut start = Vec::new();
+        if let Some((slot, ty)) = &branches.owned {
             let llvm_ty = llvm_type(ty);
-            format!("  store {llvm_ty} zeroinitializer, {llvm_ty}* {slot}")
-        });
+            start.push(format!(
+                "  store {llvm_ty} zeroinitializer, {llvm_ty}* {slot}"
+            ));
+            start.extend(self.owned_binding_event(ty, slot, fctx));
+        }
         self.remove_marker(&branches, start, fctx);
         if let Some((slot, ty)) = branches.owned {
             let root = Local {
@@ -518,7 +531,7 @@ impl<'a> Generator<'a> {
     pub(super) fn remove_marker(
         &mut self,
         branches: &BranchValue,
-        start: Option<String>,
+        start: Vec<String>,
         fctx: &mut FnCtx,
     ) {
         if branches.marker.is_empty() {
@@ -526,12 +539,7 @@ impl<'a> Generator<'a> {
         }
         let marker = fctx.lines.iter().rposition(|line| *line == branches.marker);
         if let Some(index) = marker {
-            match start {
-                Some(start) => fctx.lines[index] = start,
-                None => {
-                    fctx.lines.remove(index);
-                }
-            }
+            fctx.lines.splice(index..=index, start);
         }
     }
 

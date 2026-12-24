@@ -21,6 +21,7 @@
 //! program recurses itself.
 
 use super::generator_map::MapPart;
+use super::generator_memory::GlueKind;
 use super::*;
 use crate::core_traits::CoreTrait;
 
@@ -435,9 +436,11 @@ impl<'a> Generator<'a> {
                 "  %slot = alloca [2 x i64]".to_string(),
                 "  %saved = getelementptr [2 x i64], [2 x i64]* %slot, i64 0, i64 0".to_string(),
                 "  call void @aic_rt_eq_suspend(i64* %saved)".to_string(),
+                unwind::own_call("%saved", "aic_rt_eq_resume", "i64* %saved"),
             ];
             let same = self.push_eq(ty, "%v", "%w", &mut body);
             body.extend([
+                unwind::disown("%saved"),
                 "  call void @aic_rt_eq_resume(i64* %saved)".to_string(),
                 format!("  ret i1 {same}"),
                 "}".to_string(),
@@ -1010,6 +1013,12 @@ impl<'a> Generator<'a> {
             format!("  %slot = alloca {TEXT_TYPE}"),
             format!("  store {TEXT_TYPE} zeroinitializer, {TEXT_TYPE}* %slot"),
             format!("  %text = bitcast {TEXT_TYPE}* %slot to i8*"),
+            // At each moment it is a `String` as well.
+            unwind::own_slot(
+                &self.memory_glue(GlueKind::Release, &LType::String),
+                TEXT_TYPE,
+                "%slot",
+            ),
         ];
         self.push_debug(ty, "%v", &mut lines);
         self.push_text_call("finish", "", &mut lines);
@@ -1114,8 +1123,9 @@ impl<'a> Generator<'a> {
         if let Some(text) = self.push_core_method(CoreTrait::Debug, ty, &["%v"], &string, lines) {
             let ptr = self.push_part(&LType::String, &text, 0, lines);
             let len = self.push_part(&LType::String, &text, 1, lines);
+            self.push_owned_value(&LType::String, &text, lines);
             self.push_text_call("add", &format!("i8* {ptr}, i64 {len}"), lines);
-            self.push_param_release(&LType::String, &text, lines);
+            self.push_owned_release(&LType::String, &text, lines);
         } else if let Some(contents) = self.box_contents(ty) {
             let value = self.push_contents(&contents, "%v", lines);
             self.push_debug(&contents, &value, lines);
@@ -1201,6 +1211,7 @@ impl<'a> Generator<'a> {
         let LType::Struct(entry) = &items.ty else {
             return;
         };
+        self.push_owned_value(&entries_ty, &entries, lines);
         self.push_debug_list(&items, ["{", "}"], lines, |this, item, lines| {
             let key = this.push_part(&items.ty, item, 0, lines);
             this.push_debug(&entry.fields[0].ty, &key, lines);
@@ -1210,7 +1221,7 @@ impl<'a> Generator<'a> {
                 this.push_debug(&entry.fields[1].ty, &value, lines);
             }
         });
-        self.push_param_release(&entries_ty, &entries, lines);
+        self.push_owned_release(&entries_ty, &entries, lines);
     }
 
     // Clone
@@ -1250,20 +1261,6 @@ impl<'a> Generator<'a> {
             lines.push(format!("  ret {llvm_ty} {copy}"));
             return;
         }
-        let clone_part = |this: &mut Self,
-                          part_ty: &LType,
-                          index: usize,
-                          current: &str,
-                          lines: &mut Vec<String>| {
-            let part = this.push_part(ty, "%v", index, lines);
-            let copy = this.push_clone(part_ty, &part, lines);
-            let next = this.new_temp();
-            lines.push(format!(
-                "  {next} = insertvalue {llvm_ty} {current}, {} {copy}, {index}",
-                llvm_slot_type(part_ty)
-            ));
-            next
-        };
         let mut current = "%v".to_string();
         if let Some(contents) = self.box_contents(ty) {
             let value = self.push_contents(&contents, "%v", lines);
@@ -1277,23 +1274,47 @@ impl<'a> Generator<'a> {
                 current = self.push_vec_clone_with(&layout.repr, &llvm_ty, &ops, lines);
             }
         } else if let LType::Struct(layout) = ty {
+            let mut copies = Vec::new();
             for (index, part_ty) in field_parts(layout) {
-                current = clone_part(self, &part_ty, index, &current, lines);
+                let part = self.push_part(ty, "%v", index, lines);
+                let copy = self.push_clone(&part_ty, &part, lines);
+                // The `clone` method of the next part can panic.
+                self.push_owned_value(&part_ty, &copy, lines);
+                copies.push((index, part_ty, copy));
+            }
+            for (index, part_ty, copy) in copies {
+                if copy.starts_with('%') {
+                    lines.push(unwind::disown(&copy));
+                }
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} {current}, {} {copy}, {index}",
+                    llvm_slot_type(&part_ty)
+                ));
+                current = next;
             }
         } else if let LType::Enum(layout) = ty {
             let payloads = payload_parts(layout);
             self.push_tag_switch(&llvm_ty, &payloads, lines);
             for (index, payload_ty) in &payloads {
                 lines.push(format!("variant_{index}:"));
-                let copy = clone_part(self, payload_ty, index + 1, "%v", lines);
-                lines.push(format!("  ret {llvm_ty} {copy}"));
+                let part = self.push_part(ty, "%v", index + 1, lines);
+                let copy = self.push_clone(payload_ty, &part, lines);
+                let next = self.new_temp();
+                lines.push(format!(
+                    "  {next} = insertvalue {llvm_ty} %v, {} {copy}, {}",
+                    llvm_slot_type(payload_ty),
+                    index + 1
+                ));
+                lines.push(format!("  ret {llvm_ty} {next}"));
             }
             lines.push("done:".to_string());
         }
         lines.push(format!("  ret {llvm_ty} {current}"));
     }
 
-    /// The operations for `aic_rt_vec_clone`, which only clones items.
+    /// The operations for `aic_rt_vec_clone`, which clones items, and releases
+    /// them again when the `clone` of a later one panics.
     fn clone_ops_operand(&mut self, ty: &LType) -> String {
         let name = format!("aic_clone_ops_{}", self.core_fn(CoreTrait::Clone, ty));
         let ops_ty = generator_memory::ELEM_OPS_TYPE;
@@ -1319,8 +1340,9 @@ impl<'a> Generator<'a> {
                 "}".to_string(),
             ]);
             self.deferred_fn_defs.push(lines);
+            let release = self.elem_release_op(ty);
             self.globals.push(format!(
-                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* null, void (i8*, i8*)* @{name}.clone, void (i8*, i64)* null, void (i8*)* null, i64 0 }}"
+                "@{name} = private constant {ops_ty} {{ void (i8*)* null, void (i8*)* {release}, void (i8*, i8*)* @{name}.clone, void (i8*, i64)* null, void (i8*)* null, i64 0 }}"
             ));
         }
         format!("bitcast ({ops_ty}* @{name} to i8*)")
@@ -1439,6 +1461,7 @@ impl<'a> Generator<'a> {
         let Some(items) = self.push_items(&entries_ty, &entries, lines) else {
             return;
         };
+        self.push_owned_value(&entries_ty, &entries, lines);
         let descriptor = self.map_type_operand(&types);
         let handle = self.push_part(ty, "%w", 0, lines);
         let handle = self.push_handle_id(&handle, lines);
@@ -1473,15 +1496,16 @@ impl<'a> Generator<'a> {
             format!("  %other = load {value_llvm}, {value_llvm}* %value_slot"),
         ]);
         // `%other` goes away below, so no comparison may wait.
+        self.push_owned_value(&types.value, "%other", lines);
         let same = self.push_whole_eq(&types.value, &value, "%other", lines);
-        self.push_param_release(&types.value, "%other", lines);
+        self.push_owned_release(&types.value, "%other", lines);
         lines.push(format!("  br i1 {same}, label %same, label %different"));
         lines.push("same:".to_string());
         self.push_loop_end(lines);
-        self.push_param_release(&entries_ty, &entries, lines);
+        self.push_owned_release(&entries_ty, &entries, lines);
         lines.push("  ret i1 true".to_string());
         lines.push("different:".to_string());
-        self.push_param_release(&entries_ty, &entries, lines);
+        self.push_owned_release(&entries_ty, &entries, lines);
         lines.push("  ret i1 false".to_string());
     }
 

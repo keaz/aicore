@@ -63,6 +63,9 @@ impl<'a> Generator<'a> {
             llvm_type(expected_ty),
             slot
         ));
+        if self.branches_own(branches, expected_ty) {
+            self.note_owned_slot(expected_ty, slot, fctx);
+        }
         true
     }
 
@@ -1409,6 +1412,7 @@ impl<'a> Generator<'a> {
         fctx.current_label = exit_label;
 
         if let (Some(slot), Some(result_ty)) = (frame.result_slot, frame.result_ty) {
+            self.note_disowned(&slot, fctx);
             let reg = self.new_temp();
             fctx.lines.push(format!(
                 "  {} = load {}, {}* {}",
@@ -1487,6 +1491,7 @@ impl<'a> Generator<'a> {
         }
 
         if let (Some(slot), Some(result_ty)) = (frame.result_slot, frame.result_ty) {
+            self.note_disowned(&slot, fctx);
             let reg = self.new_temp();
             fctx.lines.push(format!(
                 "  {} = load {}, {}* {}",
@@ -1572,6 +1577,7 @@ impl<'a> Generator<'a> {
                     llvm_type(&expected_ty),
                     slot
                 ));
+                self.note_owned_slot(&expected_ty, &slot, fctx);
             }
         } else if let (Some(slot), Some(expected_ty)) = (
             fctx.loop_stack[loop_index].result_slot.clone(),
@@ -1673,7 +1679,9 @@ impl<'a> Generator<'a> {
         let then_value = self.gen_block_with_expected_tail(then_block, expected_ty, fctx);
         fctx.tail_return_mode = false;
         let then_value = then_value.map(|value| self.branch_value(value, &mut branches, fctx));
-        self.close_region(None, fctx);
+        let in_flight = then_value.as_ref();
+        let in_flight = in_flight.filter(|value| self.branches_own(&branches, &value.ty));
+        self.close_region_around(in_flight, fctx);
         let then_terminated = fctx.terminated;
         if !then_terminated {
             if let Some(value) = then_value {
@@ -1719,7 +1727,9 @@ impl<'a> Generator<'a> {
         let else_value = self.gen_block_with_expected_tail(else_block, expected_ty, fctx);
         fctx.tail_return_mode = false;
         let else_value = else_value.map(|value| self.branch_value(value, &mut branches, fctx));
-        self.close_region(None, fctx);
+        let in_flight = else_value.as_ref();
+        let in_flight = in_flight.filter(|value| self.branches_own(&branches, &value.ty));
+        self.close_region_around(in_flight, fctx);
         let else_terminated = fctx.terminated;
         if !else_terminated {
             if let Some(value) = else_value {
@@ -2102,6 +2112,7 @@ impl<'a> Generator<'a> {
                 repr: None,
             });
         };
+        self.note_disowned(&slot, fctx);
         let loaded = self.new_temp();
         let llvm_ty = llvm_type(&ty);
         fctx.lines

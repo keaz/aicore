@@ -2577,7 +2577,7 @@ const DROPS_AT_EACH_STOP: &str = r#"#!/bin/sh
 for file in "$@"; do
   case "$file" in
     *.ll)
-      sed 's/= call i64 @aic_rt_async_drive(/= call i64 @drop_at_each_stop(/' "$file" > "$file.new"
+      sed '/^  /s/ i64 @aic_rt_async_drive(/ i64 @drop_at_each_stop(/' "$file" > "$file.new"
       grep -q '^declare i64 @aic_rt_async_poll_once' "$file" ||
         echo 'declare i64 @aic_rt_async_poll_once(i8*, i8*, i8*)' >> "$file.new"
       cat >> "$file.new" <<'LL'

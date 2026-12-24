@@ -244,7 +244,8 @@ Type-focused status:
   - Current: flow-sensitive borrow checks for fields, loops, closures and arguments (`E1263`-`E1269`, `E1332`-`E1336`), and flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`). References cannot be stored or returned, so a signature needs no lifetimes.
 - `#157` deterministic drop ordering
   - Current: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
-  - Target: cleanup on panic ([#474](https://github.com/keaz/aicore/issues/474)).
+  - A panic cleans up in the same way, from the function that panics to the start of the task or of `main`.
+  - Target: a function that catches a panic ([#474](https://github.com/keaz/aicore/issues/474)).
 - `#138` generic constraints and `where`
   - Current: inline bounds (including `+`) only.
   - Target: equivalent constraint model across inline and `where` forms.

@@ -5826,8 +5826,39 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
         aic_rt_print_backtrace();
     }
     fflush(stderr);
+    aic_rt_unwind();
     aic_rt_leak_report_disable();
     exit(1);
+}
+
+typedef struct {
+    int32_t (*run)(int32_t argc, char** argv);
+    int32_t argc;
+    char** argv;
+    int32_t status;
+} AicRtProgram;
+
+static void aic_rt_program_run(void* raw) {
+    AicRtProgram* program = (AicRtProgram*)raw;
+    program->status = program->run(program->argc, program->argv);
+}
+
+/* Runs the program. A panic that nothing catches in the main thread runs the
+ * `drop` methods of the values there, and then the program ends with status 1. */
+int32_t aic_rt_run_program(
+    int32_t (*run)(int32_t argc, char** argv),
+    int32_t argc,
+    char** argv
+) {
+    AicRtProgram program = {run, argc, argv, 0};
+    if (aic_rt_catch(aic_rt_program_run, &program)) {
+        /* The tasks that still run keep their memory. */
+        if (atomic_load(&aic_rt_conc_thread_count) > 0) {
+            aic_rt_leak_report_disable();
+        }
+        return 1;
+    }
+    return program.status;
 }
 
 #ifdef AIC_RT_CHECK_LEAKS

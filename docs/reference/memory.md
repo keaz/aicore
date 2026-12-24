@@ -76,7 +76,7 @@ let task = try_spawn(|| -> Int { serve(TcpListener { handle: id }) })?;
 
 Every later call through a second name fails with the error for an invalid handle (`InvalidInput` for sockets, `UnknownProcess` for processes), also when another resource has the place in the table by then. A second name can never reach a resource that was opened later.
 
-A panic stops the process at once: no `Drop` method runs and no handle is closed (drop on panic is MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
+**A panic releases everything on its way.** `drop` methods run, handles close and memory goes back, see [Panics](#panics).
 
 [`examples/core/constant_memory.aic`](../../examples/core/constant_memory.aic) builds strings, vectors, structs and closures 200,000 times and never uses more than a few kilobytes of heap.
 
@@ -512,6 +512,8 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
+- A panic runs the `drop` methods too, see [Panics](#panics).
+
 ## Calling `drop`
 
 Only the owner of a value runs its `drop` method. A call in the program would run it a second time, so it is `E1374` in every form: `x.drop()`, `Lease::drop(x)`, on a field, an element or `self`, on a `dyn` value, on a type parameter with a `Drop` bound, and `Lease::drop` as a function value. A method named `drop` that belongs to another trait or to an inherent `impl` is an ordinary method.
@@ -608,7 +610,7 @@ fn main() -> Int effects { io } capabilities { io } {
   - **open handles**: resources of the types listed in [What is freed, and when](#what-is-freed-and-when) that nothing closed. A map without entries holds no block, so only this report shows it. Channels and locks in a [cycle](#what-is-freed-and-when) are in this report too. A task that nobody joined gets up to 5 seconds to end; one that still runs then is reported as `Task`, with everything that it uses. The async operations of `std.net` and `std.tls` are not in the report
   - **memory errors**: a block that is released twice, used after it was freed, or written after it was freed. A correct compiler and runtime cause none, so report one as a bug, unless your own C code caused it
 - Normal mode (`aic run` without `--check-leaks`) keeps tracking disabled.
-- On clean runs, exit behavior is unchanged. A program that stops with a panic or an explicit exit is not checked for leaks.
+- On clean runs, exit behavior is unchanged. A program that calls `exit` is not checked for leaks. One that panics is checked, except when `main` panics while tasks still run.
 - `make examples-leak-check` (part of `make ci`) runs every example this way.
 - On detected leaks, runtime exits non-zero and emits a structured stderr record:
 
@@ -679,6 +681,58 @@ fn demo() -> Int {
     vec.vec_cap(v)
 }
 ```
+
+## Panics
+
+A panic is an error that the code does not expect: an index outside of a vector, an integer overflow, a failed contract, `panic(msg)`. It writes its message and place to standard error. Then it leaves one function after the other, and each of them releases what it owns, the newest value first:
+
+```aic
+import std.concurrent;
+import std.io;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Door { id: Int }
+impl Drop[Door] {
+    fn drop(self: Door) -> () effects { io } { println_str(f"close {self.id}"); }
+}
+
+fn read(door: Door, index: Int) -> Int {
+    let values = [1];
+    door.id * values[index]
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let result = match try_spawn(|| -> Int {
+        let first = Door { id: 1 };
+        let second = Door { id: 2 };
+        first.id + read(second, 7)
+    }) {
+        Ok(task) => join_value(task),
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(_) => 1,
+        Err(Panic) => { println_str("the task failed"); 0 },
+        Err(_) => 1,
+    }
+}
+```
+
+It prints `close 2`, `close 1` and `the task failed`. `read` only borrowed the second door, so its owner closes it, once.
+
+- **Where it ends.** A panic in a task ends this task. `join_value` returns `Err(Panic)`, a scope gets the same error, and the other tasks go on. A panic in `main` ends the program with exit code 1, after the `drop` methods.
+- **What it releases:** locals, temporaries, arguments that were ready for a call, the captured values of closures, the frames of `async` functions, and guards of locks.
+- **A change through a `RefMut`** or in a `&mut self` method that came before the panic stays. The owner of the place releases the new value.
+- **A panic in a `drop` method** does not keep the other values of the function, or the other parts of the same value, from their end.
+- **Two panics at the same time** end the program with exit code 1: a `drop` method that panics while another panic runs it. The message is ``a `drop` method panicked during another panic``. Do nothing in a `drop` method that can panic.
+- **What a run without a panic pays.** The cleanup is in blocks of its own, which only a panic enters. The program file gets larger by them.
+- **Not a panic:** [no memory](#running-out-of-memory), [no stack](#running-out-of-stack) and `exit`. No `drop` method runs then.
+- **Where it does not work.** On Windows and WebAssembly (`wasm32`), and in a function of an `obj` or `lib` artifact that C code calls, a panic writes its message and ends the program at once. No `drop` method runs.
+
+A mutex that a panic unlocks shows its value as it was at that moment, so it can be half changed. A mark for it and a function that catches a panic without a task are the next parts of MEM-T6 ([#474](https://github.com/keaz/aicore/issues/474)).
+
+Runnable example: [`examples/core/drop_on_panic.aic`](../../examples/core/drop_on_panic.aic).
 
 ## Running out of memory
 

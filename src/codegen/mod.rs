@@ -50,6 +50,7 @@ mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_traits;
+mod unwind;
 
 #[cfg(test)]
 mod tests;
@@ -2557,7 +2558,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_path = work_dir.join("runtime.c");
     let module_obj_path = work_dir.join("module.o");
     let runtime_obj_path = work_dir.join("runtime.o");
-    let runtime_flags = runtime_compile_flags(runtime);
+    let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
+    let runtime_flags = runtime_compile_flags(runtime, can_unwind);
     let tls_flags = runtime_tls_compile_flags();
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
@@ -2577,7 +2579,15 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             &llvm_to_compile,
             target_is_windows(options.target_triple.as_deref()),
         );
+    } else if can_unwind {
+        llvm_to_compile = unwind::run_main_in_runtime(&llvm_to_compile);
     }
+    // Last, because the other passes look for `call`.
+    llvm_to_compile = if can_unwind {
+        unwind::add_cleanup(&llvm_to_compile)
+    } else {
+        unwind::without_cleanup(&llvm_to_compile)
+    };
 
     fs::write(&ll_path, llvm_to_compile)?;
     if !wasm_target {
@@ -2783,8 +2793,15 @@ fn env_flag_enabled(name: &str) -> bool {
     )
 }
 
-fn runtime_compile_flags(runtime: RuntimeInstrumentationOptions) -> Vec<&'static str> {
+fn runtime_compile_flags(
+    runtime: RuntimeInstrumentationOptions,
+    can_unwind: bool,
+) -> Vec<&'static str> {
     let mut flags = Vec::new();
+    if can_unwind {
+        // A panic runs the `cleanup` attributes on its way.
+        flags.push("-fexceptions");
+    }
     if runtime.check_leaks {
         flags.push("-DAIC_RT_CHECK_LEAKS=1");
     }

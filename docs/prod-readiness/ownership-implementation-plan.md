@@ -56,7 +56,7 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
 | Closed with 3.15: tasks, scopes, channels, locks, sockets, processes and routers were never closed automatically | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
 | Closed with 3.15: fixed limits for tasks, channels, locks, sockets, processes, routers and files, for example 128 tasks | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
-| A panic runs no `drop` and closes nothing, and one bad request ends a server | [#474] | 3.5 |
+| A panic runs no `drop` and closes nothing (done), and one bad request ends a server | [#474] | 3.5 |
 | A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |
 | No recursive data types | Seen: `struct Node { kids: Vec[Node] }` is `E1294` | 3.3 |
 | Values that cross to another thread are copied in full | ADR 0001 | 4.9 |
@@ -268,6 +268,21 @@ The issue stays as it is, with these decisions and additions:
 **Added acceptance.** A panic in a callee releases a value that the caller owns and the callee borrowed exactly once. The leak gate passes for a program that catches 10,000 panics.
 
 **Codes.** `E1340` and `E1341`.
+
+**Status.** In progress in four parts.
+
+1. *Unwinding, `drop` on panic, `main` and tasks:* done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`.
+   - *Which calls become `invoke`:* a call that a panic can leave, in a function that owns something at that point. The code generator writes down where each function starts and stops to own a value, and `src/codegen/unwind.rs` follows this through the blocks.
+   - *What a landing pad releases:* all that the function owns at the call, the newest value first. Two calls with the same list share the code.
+   - *Where a panic ends:* in a task, whose `join_value` then returns `Panic`, or in `main`, which ends the program with exit code 1. `drop` methods run in both cases.
+   - *A panic in `drop`* does not keep the other values from their end. During another panic it ends the process.
+2. *A boundary for the program:* open. A function that catches a panic, marked mutexes, and the leak test with 10,000 panics. Decided on 2026-12-24:
+   - `std.panic` gets `fn catch[T](body: Fn() -> T) -> Result[T, PanicInfo]` with the effects of `body`, and `struct PanicInfo { message: String, line: Int, column: Int }`.
+   - `E1340`: `body` captures a `RefMut`, or a value that holds one. The caller would see through it a value that the panic left half changed. Without it, nobody outside can see such a value: `body` owns all else that it captures, and the panic releases it.
+   - `E1341`: `body` assigns to a captured variable, or changes it through `&mut self`. It replaces `E1289` there, so one line never gets both.
+   - `lock` of a marked mutex returns `Err(Panic)`, and `clear_panic` removes the mark.
+3. *`std.http_server`:* open. `serve_requests(server, handler)` with one boundary for each request, status 500 with an empty body, and a handler that panics in the soak test.
+4. *Targets without unwinding* (Windows, `wasm32`): open. A panic ends the program there, as before.
 
 ### 3.10 MEM-T11: Show parameter modes and check `#[no_share]`
 

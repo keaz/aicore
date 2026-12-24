@@ -2124,12 +2124,6 @@ static AIC_RT_INLINE void aic_rt_map_copy(void* out, const void* in, int64_t siz
     }
 }
 
-static void aic_rt_map_elem_release(const AicRtElemOps* ops, void* elem) {
-    if (ops != NULL) {
-        ops->release(elem);
-    }
-}
-
 /* Several threads can read the value in the slot from now on. */
 static void aic_rt_map_elem_expose(const AicRtElemOps* ops, void* elem) {
     if (ops != NULL && ops->hand_over != NULL) {
@@ -2355,20 +2349,39 @@ static AicMapSlot aic_rt_map_take_all(AicMapSlot* slot) {
     return taken;
 }
 
-static void aic_rt_map_release_all(AicMapSlot* taken) {
+/* Entries that no map has any more, from entry `next` on. */
+typedef struct {
+    const AicMapSlot* taken;
+    size_t next;
+} AicMapEntriesLeft;
+
+/* A panic in a `drop` method ends this. The caller runs it again on its way out. */
+static void aic_rt_map_entries_left_release(AicMapEntriesLeft* left) {
+    const AicMapSlot* taken = left->taken;
+    const AicRtMapType* type = taken->type;
+    while (left->next < taken->used) {
+        size_t i = left->next;
+        left->next += 1;
+        if (taken->hashes[i] != 0) {
+            AIC_RT_OWN_ELEM(value, type->value_ops, aic_rt_map_value_at(taken, i));
+            AIC_RT_OWN_ELEM(key, type->key_ops, aic_rt_map_key_at(taken, i));
+        }
+    }
+}
+
+static void aic_rt_map_entries_free(unsigned char** entries) {
+    free(*entries);
+}
+
+static void aic_rt_map_release_all(const AicMapSlot* taken) {
     if (taken->entries == NULL) {
         return;
     }
-    const AicRtMapType* type = taken->type;
-    if (type->key_ops != NULL || type->value_ops != NULL) {
-        for (size_t i = 0; i < taken->used; ++i) {
-            if (taken->hashes[i] != 0) {
-                aic_rt_map_elem_release(type->key_ops, aic_rt_map_key_at(taken, i));
-                aic_rt_map_elem_release(type->value_ops, aic_rt_map_value_at(taken, i));
-            }
-        }
+    unsigned char* entries AIC_RT_ON_EXIT(aic_rt_map_entries_free) = taken->entries;
+    if (taken->type->key_ops != NULL || taken->type->value_ops != NULL) {
+        AicMapEntriesLeft left AIC_RT_ON_EXIT(aic_rt_map_entries_left_release) = {taken, 0};
+        aic_rt_map_entries_left_release(&left);
     }
-    free(taken->entries);
 }
 
 int64_t aic_rt_map_close(int64_t handle) {
@@ -2461,14 +2474,6 @@ void aic_rt_map_expose(int64_t handle) {
     memset(&aic_rt_exposed_maps, 0, sizeof(aic_rt_exposed_maps));
 }
 
-static void aic_rt_map_swap(unsigned char* left, unsigned char* right, int64_t size) {
-    for (int64_t i = 0; i < size; ++i) {
-        unsigned char byte = left[i];
-        left[i] = right[i];
-        right[i] = byte;
-    }
-}
-
 /* Returns 1 when the map took the key and the value, and 0 when the caller has
  * to release both: a known key stays, and `value` then holds the old value. */
 static int aic_rt_map_put(
@@ -2490,7 +2495,7 @@ static int aic_rt_map_put(
             *(int64_t*)(void*)place = *(int64_t*)value;
             *(int64_t*)value = old;
         } else {
-            aic_rt_map_swap(place, (unsigned char*)value, type->value_size);
+            aic_rt_swap(place, (unsigned char*)value, (size_t)type->value_size);
         }
         aic_rt_vec_elem_hold(type->value_ops, place);
         return 0;
@@ -2527,9 +2532,11 @@ void aic_rt_map_insert(
         aic_rt_map_elem_expose(type->key_ops, key);
         aic_rt_map_elem_expose(type->value_ops, value);
     }
-    if (!aic_rt_map_put(type, handle, aic_rt_map_hash_mark(hash), key, value)) {
-        aic_rt_map_elem_release(type->key_ops, key);
-        aic_rt_map_elem_release(type->value_ops, value);
+    AIC_RT_OWN_ELEM(owned_value, type->value_ops, value);
+    AIC_RT_OWN_ELEM(owned_key, type->key_ops, key);
+    if (aic_rt_map_put(type, handle, aic_rt_map_hash_mark(hash), key, value)) {
+        owned_key.ops = NULL;
+        owned_value.ops = NULL;
     }
 }
 
@@ -2614,8 +2621,8 @@ void aic_rt_map_remove(
     void* scratch
 ) {
     if (aic_rt_map_take(type, handle, aic_rt_map_hash_mark(hash), key, scratch)) {
-        aic_rt_map_elem_release(type->key_ops, scratch);
-        aic_rt_map_elem_release(type->value_ops, (unsigned char*)scratch + type->value_offset);
+        AIC_RT_OWN_ELEM(value, type->value_ops, (unsigned char*)scratch + type->value_offset);
+        AIC_RT_OWN_ELEM(removed_key, type->key_ops, scratch);
     }
 }
 
@@ -2647,6 +2654,10 @@ static void aic_rt_map_merge(
     }
 }
 
+static void aic_rt_map_order_free(uint32_t** order) {
+    free(*order);
+}
+
 /* The numbers of the entries in the order of the map: ascending keys, or the
  * order in which the keys came when their type has no order. NULL for an empty
  * map. The caller frees the array. */
@@ -2657,6 +2668,8 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
     }
     int has_order = slot->type->key_kind != AIC_RT_MAP_KEY_OTHER || slot->type->cmp != NULL;
     uint32_t* order = (uint32_t*)malloc((has_order ? 2 : 1) * len * sizeof(uint32_t));
+    /* A comparison can panic. */
+    uint32_t* unfinished AIC_RT_ON_EXIT(aic_rt_map_order_free) = order;
     size_t count = 0;
     int is_sorted = 1;
     for (size_t i = 0; i < slot->used; ++i) {
@@ -2671,6 +2684,7 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
         order[count++] = (uint32_t)i;
     }
     if (is_sorted) {
+        unfinished = NULL;
         return order;
     }
     uint32_t* from = order;
@@ -2688,6 +2702,7 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
     if (from != order) {
         memcpy(order, from, len * sizeof(uint32_t));
     }
+    unfinished = NULL;
     return order;
 }
 

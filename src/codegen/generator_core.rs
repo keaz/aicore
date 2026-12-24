@@ -1,5 +1,18 @@
+use super::generator_memory::GlueKind;
 use super::generator_place::Receiver;
 use super::*;
+
+/// The parameter of the function that drops the frame of a future.
+const ASYNC_FRAME: &str = "%frame_raw";
+
+/// The function has to free its frame from here on, also after a panic.
+fn own_async_frame() -> String {
+    unwind::own_call(
+        ASYNC_FRAME,
+        "aic_rt_heap_free",
+        &format!("i8* {ASYNC_FRAME}"),
+    )
+}
 
 impl<'a> Generator<'a> {
     pub(super) fn new(
@@ -700,6 +713,7 @@ impl<'a> Generator<'a> {
         }
 
         self.gen_entry_wrapper();
+        self.flush_deferred_fn_defs();
     }
 
     pub(super) fn generate_function_item(&mut self, func: &ir::Function) {
@@ -1864,7 +1878,9 @@ impl<'a> Generator<'a> {
                 "  %frame = bitcast i8* %frame_raw to {}*",
                 frame_plan.frame_llvm
             ),
+            own_async_frame(),
         ];
+        let frame_slots = self.push_owned_frame_slots(sig, frame_plan, poll, &mut lines);
         let state_ptr = self.new_temp();
         lines.push(format!(
             "  {} = getelementptr inbounds {}, {}* %frame, i32 0, i32 {}",
@@ -2120,51 +2136,61 @@ impl<'a> Generator<'a> {
             local_ranges: BTreeMap::new(),
             mem: Default::default(),
         };
-        // Whatever the frame still owns: a slot is zero once its value was
-        // released or moved away.
-        let mut slots = Vec::new();
-        for (ty, index) in sig.params.iter().zip(&frame_plan.param_indices) {
-            slots.push((ty.clone(), *index));
-        }
-        for (symbol, index) in &frame_plan.local_indices {
-            let ty = frame_plan
-                .local_types
-                .get(symbol)
-                .cloned()
-                .unwrap_or(LType::Unit);
-            slots.push((ty, *index));
-        }
-        let frame_llvm = &frame_plan.frame_llvm;
-        for (index, ty) in poll.spill_types.iter().enumerate().rev() {
-            if !self.type_has_shared(ty) || poll.borrowed_spills.contains(&index) {
-                continue;
-            }
-            let ptr = self.new_temp();
-            cleanup_fctx.lines.push(format!(
-                "  {ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {}, i32 {index}",
-                frame_plan.spill_index
-            ));
-            let slot = DropSlot {
-                ty: ty.clone(),
-                ptr,
-            };
-            self.emit_local_release(&slot, &mut cleanup_fctx);
-        }
-        for (ty, index) in slots.into_iter().rev() {
-            if !self.type_has_shared(&ty) {
-                continue;
-            }
-            let ptr = self.new_temp();
-            cleanup_fctx.lines.push(format!(
-                "  {ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {index}"
-            ));
-            self.emit_local_release(&DropSlot { ty, ptr }, &mut cleanup_fctx);
+        for slot in &frame_slots {
+            self.emit_local_release(slot, &mut cleanup_fctx);
         }
         lines.extend(cleanup_fctx.lines);
+        lines.push(unwind::disown(ASYNC_FRAME));
         lines.push("  call void @aic_rt_heap_free(i8* %frame_raw)".to_string());
         lines.push("  ret void".to_string());
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
+    }
+
+    /// The slots of the frame `%frame`, in the order in which its drop function
+    /// releases them. A slot is zero once its value was released or moved away.
+    /// The function owns them from the start: one `drop` method that panics does
+    /// not keep the others from running.
+    fn push_owned_frame_slots(
+        &mut self,
+        sig: &FnSig,
+        frame_plan: &AsyncFramePlan,
+        poll: &AsyncPollCtx,
+        lines: &mut Vec<String>,
+    ) -> Vec<DropSlot> {
+        let mut fields: Vec<(LType, String)> = Vec::new();
+        for (ty, index) in sig.params.iter().zip(&frame_plan.param_indices) {
+            fields.push((ty.clone(), index.to_string()));
+        }
+        for (symbol, index) in &frame_plan.local_indices {
+            if let Some(ty) = frame_plan.local_types.get(symbol) {
+                fields.push((ty.clone(), index.to_string()));
+            }
+        }
+        for (index, ty) in poll.spill_types.iter().enumerate() {
+            if !poll.borrowed_spills.contains(&index) {
+                fields.push((
+                    ty.clone(),
+                    format!("{}, i32 {index}", frame_plan.spill_index),
+                ));
+            }
+        }
+        let frame_llvm = &frame_plan.frame_llvm;
+        let mut slots = Vec::new();
+        for (ty, field) in fields {
+            if !self.type_has_shared(&ty) {
+                continue;
+            }
+            let ptr = self.new_temp();
+            lines.push(format!(
+                "  {ptr} = getelementptr inbounds {frame_llvm}, {frame_llvm}* %frame, i32 0, i32 {field}"
+            ));
+            let release = self.memory_glue(GlueKind::Release, &ty);
+            lines.push(unwind::own_slot(&release, &llvm_type(&ty), &ptr));
+            slots.push(DropSlot { ty, ptr });
+        }
+        slots.reverse();
+        slots
     }
 
     pub(super) fn gen_entry_wrapper(&mut self) {
@@ -2223,6 +2249,9 @@ impl<'a> Generator<'a> {
                     async_reg,
                     llvm_type(&main_sig.ret)
                 ));
+                let mut events = Vec::new();
+                self.push_owned_value(&main_sig.ret, &async_reg, &mut events);
+                self.out.extend(events);
                 let frame = self.new_temp();
                 let poll = self.new_temp();
                 let drop_fn = self.new_temp();
@@ -2262,6 +2291,7 @@ impl<'a> Generator<'a> {
                             drive_rc, frame, poll, out_raw
                         ));
                         let _ = drive_rc;
+                        self.out.push(unwind::disown(&async_reg));
                         self.out.push(format!(
                             "  call void @aic_rt_async_drop(i8* {}, i8* {})",
                             frame, drop_fn
@@ -2313,6 +2343,7 @@ impl<'a> Generator<'a> {
                             drive_rc, frame, poll, out_raw
                         ));
                         let _ = drive_rc;
+                        self.out.push(unwind::disown(&async_reg));
                         self.out.push(format!(
                             "  call void @aic_rt_async_drop(i8* {}, i8* {})",
                             frame, drop_fn
@@ -2331,6 +2362,7 @@ impl<'a> Generator<'a> {
                             drive_rc, frame, poll
                         ));
                         let _ = drive_rc;
+                        self.out.push(unwind::disown(&async_reg));
                         self.out.push(format!(
                             "  call void @aic_rt_async_drop(i8* {}, i8* {})",
                             frame, drop_fn
@@ -2734,6 +2766,9 @@ impl<'a> Generator<'a> {
             // Temporaries of the statement live until its end.
             self.open_statement(fctx);
             let binding = self.gen_stmt(stmt, fctx);
+            if let Some(slot) = binding.as_ref().and_then(|binding| binding.slot.as_ref()) {
+                self.note_owned_binding(&slot.ty, &slot.ptr, fctx);
+            }
             self.close_region(None, fctx);
             if let Some(binding) = binding {
                 if crate::parser::is_destructured_temporary(&binding.name) {
@@ -3183,7 +3218,9 @@ impl<'a> Generator<'a> {
                 ptr: "%payload_slot".to_string(),
             };
             self.emit_local_release(&slot, &mut helper_ctx);
+            drop_lines.push(own_async_frame());
             drop_lines.extend(helper_ctx.lines);
+            drop_lines.push(unwind::disown(ASYNC_FRAME));
             drop_lines.push("  br label %free_frame".to_string());
             drop_lines.push("free_frame:".to_string());
         }
@@ -3733,6 +3770,7 @@ impl<'a> Generator<'a> {
         }
         if let LType::Async(output_ty) = awaited.ty.clone() {
             let repr = awaited.repr.unwrap_or_else(|| default_value(&awaited.ty));
+            self.note_owned_value(&awaited.ty, &repr, fctx);
             self.extern_decls
                 .insert("declare i64 @aic_rt_async_drive(i8*, i8*, i8*)".to_string());
             self.extern_decls
@@ -3758,6 +3796,7 @@ impl<'a> Generator<'a> {
                 llvm_type(&awaited.ty),
                 repr
             ));
+            let mut result_slot = None;
             let out_arg = if matches!(&*output_ty, LType::Unit) {
                 "null".to_string()
             } else {
@@ -3776,6 +3815,7 @@ impl<'a> Generator<'a> {
                     llvm_type(&output_ty),
                     out_slot
                 ));
+                result_slot = Some(out_slot);
                 out_raw
             };
             let drive_rc = self.new_temp();
@@ -3784,10 +3824,8 @@ impl<'a> Generator<'a> {
                 drive_rc, frame, poll, out_arg
             ));
             let _ = drive_rc;
-            fctx.lines.push(format!(
-                "  call void @aic_rt_async_drop(i8* {}, i8* {})",
-                frame, drop_fn
-            ));
+            self.note_disowned(&repr, fctx);
+            self.drop_finished_future(&frame, &drop_fn, &output_ty, result_slot, fctx);
             if matches!(&*output_ty, LType::Unit) {
                 return Some(Value {
                     ty: LType::Unit,
@@ -3841,6 +3879,32 @@ impl<'a> Generator<'a> {
             span,
         ));
         None
+    }
+
+    /// Ends a future whose result is in `result_slot`.
+    fn drop_finished_future(
+        &mut self,
+        frame: &str,
+        drop_fn: &str,
+        output_ty: &LType,
+        result_slot: Option<String>,
+        fctx: &mut FnCtx,
+    ) {
+        if let Some(slot) = &result_slot {
+            self.note_owned_slot(output_ty, slot, fctx);
+        }
+        fctx.lines.push(format!(
+            "  call void @aic_rt_async_drop(i8* {frame}, i8* {drop_fn})"
+        ));
+        if let Some(slot) = &result_slot {
+            self.note_disowned(slot, fctx);
+        }
+    }
+
+    /// The operation that the function waited for is over. A panic in the code
+    /// after it must not end the operation again when it drops the frame.
+    fn note_nothing_pending(state_ptr: &str, fctx: &mut FnCtx) {
+        fctx.lines.push(format!("  store i32 -1, i32* {state_ptr}"));
     }
 
     fn gen_async_poll_await(
@@ -3912,6 +3976,7 @@ impl<'a> Generator<'a> {
                 loaded_future
             ));
 
+            let mut result_slot = None;
             let out_arg = if matches!(&*output_ty, LType::Unit) {
                 "null".to_string()
             } else {
@@ -3930,6 +3995,7 @@ impl<'a> Generator<'a> {
                     llvm_type(&output_ty),
                     out_slot
                 ));
+                result_slot = Some(out_slot);
                 out_raw
             };
             let poll_rc = self.new_temp();
@@ -3961,10 +4027,8 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", error_label));
             fctx.lines.push(format!("  ret i64 {}", poll_rc));
             fctx.lines.push(format!("{}:", ready_label));
-            fctx.lines.push(format!(
-                "  call void @aic_rt_async_drop(i8* {}, i8* {})",
-                frame, drop_fn
-            ));
+            Self::note_nothing_pending(&state_ptr, fctx);
+            self.drop_finished_future(&frame, &drop_fn, &output_ty, result_slot, fctx);
             fctx.lines.push(format!(
                 "  store {} {}, {}* {}",
                 llvm_type(&awaited.ty),
@@ -4160,6 +4224,7 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", pending_label));
             fctx.lines.push("  ret i64 1".to_string());
             fctx.lines.push(format!("{}:", ready_label));
+            Self::note_nothing_pending(&state_ptr, fctx);
             let out_ptr = self.new_temp();
             fctx.lines
                 .push(format!("  {} = load i8*, i8** {}", out_ptr, out_ptr_slot));
@@ -4215,6 +4280,7 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", pending_label));
             fctx.lines.push("  ret i64 1".to_string());
             fctx.lines.push(format!("{}:", ready_label));
+            Self::note_nothing_pending(&state_ptr, fctx);
             let out_int = self.new_temp();
             fctx.lines
                 .push(format!("  {} = load i64, i64* {}", out_int, out_int_slot));
@@ -4247,6 +4313,7 @@ impl<'a> Generator<'a> {
             fctx.lines.push(format!("{}:", pending_label));
             fctx.lines.push("  ret i64 1".to_string());
             fctx.lines.push(format!("{}:", ready_label));
+            Self::note_nothing_pending(&state_ptr, fctx);
             let joined_value = self.new_temp();
             fctx.lines.push(format!(
                 "  {} = load i64, i64* {}",
@@ -4450,6 +4517,7 @@ impl<'a> Generator<'a> {
             (0..args.len()).partition(|index| handovers.contains(index));
         let mut call_args = vec![String::new(); args.len()];
         let mut values = Vec::with_capacity(args.len());
+        let mut owned = Vec::new();
         for index in evaluated.into_iter().chain(handed_over) {
             let (arg, expected_ty) = (&args[index], &callee_sig.params[index]);
             let hazard = fctx.mem.operand_hazard;
@@ -4487,11 +4555,19 @@ impl<'a> Generator<'a> {
                 self.own_value(value, fctx)
             };
             call_args[index] = slot_operand(&value, expected_ty);
+            if let Some(repr) = value.repr.as_ref().filter(|_| !borrowed.contains(&index)) {
+                // The other arguments and the end of the locals can panic.
+                self.note_owned_value(&value.ty, repr, fctx);
+                owned.push(value.clone());
+            }
             values.push(value);
         }
 
         self.finish_borrows(&values, fctx);
         self.emit_scope_drops_to_depth(0, fctx);
+        for value in &owned {
+            self.note_disowned_value(value, fctx);
+        }
         if callee_sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  musttail call void @{}({})",
@@ -5107,7 +5183,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) {
-        self.emit_scope_drops_to_depth(0, fctx);
+        self.emit_drops_around(Some(&value), 0, fctx);
         if fctx.async_poll_ctx.is_some() {
             self.emit_async_poll_return(value, span, fctx);
         } else if let Some(async_inner) = fctx.async_inner_ret.clone() {
@@ -7004,35 +7080,49 @@ impl<'a> Generator<'a> {
                 .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx + 1)),
         );
 
-        let result = if method.ret == LType::Unit {
-            lines.push(format!(
-                "  call void @{}({})",
-                impl_llvm_name,
-                call_args.join(", ")
-            ));
-            "void".to_string()
-        } else {
-            let out = self.new_temp();
-            lines.push(format!(
-                "  {} = call {} @{}({})",
-                out,
-                ret_llvm,
-                impl_llvm_name,
-                call_args.join(", ")
-            ));
-            format!("{ret_llvm} {out}")
-        };
-        for (idx, ty) in method.params.iter().enumerate() {
-            // Another implementation takes the argument, so the caller handed
-            // it over.
-            let index = idx + 1;
-            if method.modes[index] == ParamMode::Take && modes.get(index) == Some(&ParamMode::Use) {
-                self.push_param_release(ty, &format!("%arg{index}"), &mut lines);
-            }
-        }
-        lines.push(format!("  ret {result}"));
+        // Another implementation takes these arguments, so the caller handed them
+        // over.
+        let params = method.params.iter().enumerate();
+        let borrowed: Vec<_> = params
+            .map(|(idx, ty)| (idx + 1, ty))
+            .filter(|(index, _)| {
+                method.modes[*index] == ParamMode::Take
+                    && modes.get(*index) == Some(&ParamMode::Use)
+            })
+            .map(|(index, ty)| (ty.clone(), format!("%arg{index}")))
+            .collect();
+        self.push_wrapped_call(
+            impl_llvm_name,
+            &call_args.join(", "),
+            &method.ret,
+            &borrowed,
+            &mut lines,
+        );
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
+    }
+
+    /// The end of a wrapper around `target`, which only borrows the parameters
+    /// `borrowed` of the wrapper.
+    fn push_wrapped_call(
+        &mut self,
+        target: &str,
+        operands: &str,
+        ret_ty: &LType,
+        borrowed: &[(LType, String)],
+        lines: &mut Vec<String>,
+    ) {
+        let ret_llvm = llvm_type(ret_ty);
+        if *ret_ty == LType::Unit {
+            let call = format!("  call void @{target}({operands})");
+            self.push_borrowing_call(call, None, borrowed, lines);
+            lines.push("  ret void".to_string());
+        } else {
+            let out = self.new_temp();
+            let call = format!("  {out} = call {ret_llvm} @{target}({operands})");
+            self.push_borrowing_call(call, Some((ret_ty, &out)), borrowed, lines);
+            lines.push(format!("  ret {ret_llvm} {out}"));
+        }
     }
 
     fn ensure_dyn_vtable_for_concrete(
@@ -8335,28 +8425,14 @@ impl<'a> Generator<'a> {
         lines.push("entry:".to_string());
         lines.push("  ; adapter ignores closure env for plain functions".to_string());
         lines.push("  %env.ignore = ptrtoint i8* %env to i64".to_string());
-        let result = if sig.ret == LType::Unit {
-            lines.push(format!("  call void @{}({})", target, call_args));
-            "void".to_string()
-        } else {
-            let tmp = self.new_temp();
-            lines.push(format!(
-                "  {} = call {} @{}({})",
-                tmp,
-                llvm_type(&sig.ret),
-                target,
-                call_args
-            ));
-            format!("{} {}", llvm_type(&sig.ret), tmp)
-        };
         // A call of a function value hands all arguments over.
         let modes = self.modes_of(target).to_vec();
-        for (index, ty) in sig.params.iter().enumerate() {
-            if modes.get(index) == Some(&ParamMode::Use) {
-                self.push_param_release(ty, &format!("%arg{index}"), &mut lines);
-            }
-        }
-        lines.push(format!("  ret {result}"));
+        let params = sig.params.iter().enumerate();
+        let borrowed: Vec<_> = params
+            .filter(|(index, _)| modes.get(*index) == Some(&ParamMode::Use))
+            .map(|(index, ty)| (ty.clone(), format!("%arg{index}")))
+            .collect();
+        self.push_wrapped_call(target, &call_args, &sig.ret, &borrowed, &mut lines);
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
         self.fn_value_adapters.insert(key, adapter.clone());
@@ -8462,7 +8538,14 @@ impl<'a> Generator<'a> {
             }
             let value = self.own_value(value, fctx);
             rendered.push(slot_operand(&value, expected));
+            if let Some(repr) = &value.repr {
+                // The other arguments can panic.
+                self.note_owned_value(&value.ty, repr, fctx);
+            }
             values.push(value);
+        }
+        for value in &values {
+            self.note_disowned_value(value, fctx);
         }
         self.finish_borrows(&values, fctx);
 

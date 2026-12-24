@@ -83,9 +83,11 @@ another example uses.
 `make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
 has a `main` function with `aic run --check-leaks`. It fails when a program
 leaks, releases a block twice or uses a freed block. A new example must close
-the resource handles it opens. An example that stops with a panic on purpose
-needs an entry in `NOT_FINISHING` (`scripts/ci/example_programs.py`), with the reason. `LEAK_ALLOWLIST` is only for
-leaks that a tracked issue covers.
+the resource handles it opens. An example that panics in `main` on purpose is
+checked too, and needs an entry in `PANICKING` (`scripts/ci/example_programs.py`)
+for the sanitizer gates. An example that cannot run to its end for another
+reason needs an entry in `NOT_FINISHING`, with the reason. `LEAK_ALLOWLIST` is
+only for leaks that a tracked issue covers.
 The gate also runs each program without `--check-leaks`, and in a build that
 counts every copy, and compares the output. A program that prints something
 else in every run, such as the time, needs an entry in `NOT_COMPARED`, with the

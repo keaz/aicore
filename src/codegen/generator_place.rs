@@ -15,7 +15,7 @@
 //! struct whose type declares an invariant is checked again through the
 //! struct's invariant helper, which panics with the contract metadata.
 
-use super::generator_memory::{handle_index, ValuePlace, BOX_STEP};
+use super::generator_memory::{handle_index, GlueKind, ValuePlace, BOX_STEP};
 use super::generator_reference::{behind_reference, referenced_local};
 use super::*;
 
@@ -173,30 +173,45 @@ impl<'a> Generator<'a> {
     }
 
     /// Computes the address of a receiver in a box. Nothing may copy the box
-    /// between this and the call.
+    /// between this and the call. `hold_receiver` comes after the call.
     pub(super) fn finish_receiver(&mut self, receiver: &Receiver, fctx: &mut FnCtx) {
-        let Some(place) = receiver.place else {
-            return;
-        };
-        if let Some((address, ty)) = self.place_address(place, fctx) {
+        let address = receiver
+            .place
+            .and_then(|place| self.place_address(place, fctx));
+        if let Some((address, ty)) = address {
             let llvm_ty = llvm_slot_type(&ty);
             fctx.lines.push(format!(
                 "  {} = bitcast {llvm_ty}* {address} to {llvm_ty}*",
                 receiver.ptr
             ));
         }
+        if self.receiver_needs_hold(receiver) {
+            // The method can panic after its change. A `drop` method can still
+            // see the receiver then.
+            let hold = self.memory_glue(GlueKind::Hold, &receiver.ty);
+            let llvm_ty = llvm_type(&receiver.ty);
+            fctx.lines
+                .push(unwind::own_slot(&hold, &llvm_ty, &receiver.ptr));
+        }
+    }
+
+    /// Whether a method can put a `Vec` into the receiver that a heap block then
+    /// refers to, see `emit_hold`.
+    fn receiver_needs_hold(&mut self, receiver: &Receiver) -> bool {
+        receiver.in_heap && self.type_has_self_holder(&receiver.ty)
     }
 
     /// The call can have put a new `Vec` into a receiver in a heap block, see
     /// `emit_hold`.
     pub(super) fn hold_receiver(&mut self, receiver: &Option<Receiver>, fctx: &mut FnCtx) {
-        let Some(receiver) = receiver.as_ref().filter(|found| found.in_heap) else {
+        let Some(receiver) = receiver else {
             return;
         };
-        if self.type_has_self_holder(&receiver.ty) {
+        if self.receiver_needs_hold(receiver) {
             let value = self.new_temp();
             let llvm_ty = llvm_type(&receiver.ty);
             let ptr = &receiver.ptr;
+            self.note_disowned(ptr, fctx);
             fctx.lines
                 .push(format!("  {value} = load {llvm_ty}, {llvm_ty}* {ptr}"));
             let value = Value {
@@ -420,6 +435,10 @@ impl<'a> Generator<'a> {
             self.emit_hold(&value, fctx);
         }
         let ptr = self.local_ptr(&local, fctx);
+        if let Some(repr) = &value.repr {
+            // An index can be out of bounds.
+            self.note_owned_value(&value.ty, repr, fctx);
+        }
         self.assign_at(&ptr, &local.ty, path, &value, span, fctx);
         fctx.mem.empty_slots.remove(&local.ptr);
     }
@@ -596,6 +615,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<()> {
         let Some((first, rest)) = path.split_first() else {
+            self.note_disowned_value(value, fctx);
             self.emit_replace(ptr, value, ty, fctx);
             return Some(());
         };

@@ -163,7 +163,8 @@ pulls in the whole runtime (TLS, sockets and their libraries). So that a C
 program can link either artifact on its own, the compiler gives the module a
 weak fallback `aic_rt_panic` whenever the module can panic. The fallback prints
 the same `AICore panic at <line>:<column>: <message>` line to standard error
-with `write` (`_write` on Windows) and calls `exit(1)`:
+with `write` (`_write` on Windows) and calls `exit(1)`. It runs no `drop`
+method, because C code has no place where a panic ends:
 
 ```c
 long aic_add(long x, long y);   /* fn add(x: Int, y: Int) -> Int { x + y } */

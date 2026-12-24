@@ -10,6 +10,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdatomic.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -39,6 +40,7 @@
 #include <regex.h>
 #include <sched.h>
 #include <unistd.h>
+#include <unwind.h>
 #include <signal.h>
 #include <poll.h>
 #include <sys/select.h>
@@ -702,6 +704,10 @@ static const char aic_rt_stack_overflow_message[] =
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
 #define AIC_RT_HAS_SANITIZER 1
 #endif
+#if __has_feature(address_sanitizer)
+#include <sanitizer/asan_interface.h>
+#define AIC_RT_HAS_ADDRESS_SANITIZER 1
+#endif
 #endif
 
 #if (defined(__APPLE__) || defined(__linux__)) && \
@@ -815,6 +821,94 @@ static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), voi
 #endif
     (void)pthread_attr_destroy(&attributes);
     return error;
+#endif
+}
+
+/*
+ * Panics.
+ *
+ * A panic ends at the closest boundary on the stack. On the way there it unwinds
+ * the stack, and each function releases what it owns: a function of the program
+ * in the landing pads that src/codegen/unwind.rs writes, and a function here with
+ * AIC_RT_ON_EXIT. So a function that runs code of the program can end in the
+ * middle. It has to bring its data into order before such a call, or needs an
+ * AIC_RT_ON_EXIT for the rest of its work. The same holds for a lock.
+ *
+ * The program ends when nothing can catch the panic: no boundary is on the stack,
+ * or a second panic leaves a `drop` method that runs because of the first one.
+ * Windows has other tables for the unwinding, so each panic ends the program
+ * there.
+ */
+typedef struct AicRtBoundary {
+    jmp_buf target;
+    uintptr_t frame; /* the frame of aic_rt_catch on the stack */
+    struct AicRtBoundary* outer;
+    int is_unwinding;
+#ifndef _WIN32
+    struct _Unwind_Exception exception;
+#endif
+} AicRtBoundary;
+
+static _Thread_local AicRtBoundary* aic_rt_boundary;
+
+/* Runs `body(env)`. Returns 1 when it ended with a panic, else 0. */
+static AIC_RT_NOINLINE int aic_rt_catch(void (*body)(void*), void* env) {
+    AicRtBoundary boundary;
+    memset(&boundary, 0, sizeof(boundary));
+    boundary.frame = (uintptr_t)__builtin_frame_address(0);
+    boundary.outer = aic_rt_boundary;
+#ifndef _WIN32
+    if (_setjmp(boundary.target) != 0) {
+        aic_rt_boundary = boundary.outer;
+        return 1;
+    }
+#endif
+    aic_rt_boundary = &boundary;
+    body(env);
+    aic_rt_boundary = boundary.outer;
+    return 0;
+}
+
+#ifndef _WIN32
+/* The unwinder asks before it leaves a frame. */
+static _Unwind_Reason_Code aic_rt_unwind_stop(
+    int version,
+    _Unwind_Action actions,
+    _Unwind_Exception_Class exception_class,
+    struct _Unwind_Exception* exception,
+    struct _Unwind_Context* context,
+    void* raw_boundary
+) {
+    (void)version;
+    (void)exception_class;
+    (void)exception;
+    AicRtBoundary* boundary = (AicRtBoundary*)raw_boundary;
+    if ((actions & _UA_END_OF_STACK) != 0 || _Unwind_GetCFA(context) > boundary->frame) {
+        _longjmp(boundary->target, 1);
+    }
+    return _URC_NO_REASON;
+}
+#endif
+
+/* Unwinds the stack to the boundary. Returns when there is none, or when it has a
+ * panic already. */
+static void aic_rt_unwind(void) {
+#ifndef _WIN32
+    AicRtBoundary* boundary = aic_rt_boundary;
+    if (boundary == NULL) {
+        return;
+    }
+    if (boundary->is_unwinding) {
+        fprintf(stderr, "AICore panic: a `drop` method panicked during another panic\n");
+        fflush(stderr);
+        return;
+    }
+    boundary->is_unwinding = 1;
+#ifdef AIC_RT_HAS_ADDRESS_SANITIZER
+    /* The frames that go away do not say so. */
+    __asan_handle_no_return();
+#endif
+    (void)_Unwind_ForcedUnwind(&boundary->exception, aic_rt_unwind_stop, boundary);
 #endif
 }
 
@@ -2068,19 +2162,43 @@ static int aic_rt_block_count_down(AicRtBlock* block, int64_t count) {
     return __atomic_sub_fetch(&block->count, 1, __ATOMIC_ACQ_REL) == AIC_RT_COUNT_SHARED;
 }
 
+/* Elements whose release is not done yet. */
+typedef struct {
+    const AicRtElemOps* ops;
+    size_t elem_size;
+    unsigned char* next;
+    int64_t count;
+} AicRtElemsLeft;
+
+/* A panic in a `drop` method ends this. The caller runs it again on its way out,
+ * so the elements after that one are released too. */
+static void aic_rt_elems_left_release(AicRtElemsLeft* left) {
+    while (left->count > 0) {
+        unsigned char* slot = left->next;
+        left->next += left->elem_size;
+        left->count -= 1;
+        left->ops->release(slot);
+    }
+}
+
+static void aic_rt_block_contents_free(void** ptr) {
+    free(*ptr);
+}
+
 static void aic_rt_block_release_contents(const AicRtReleaseWork* work) {
+    void* ptr AIC_RT_ON_EXIT(aic_rt_block_contents_free) = work->ptr;
     if (work->fn != NULL) {
-        ((void (*)(void*))work->fn)(work->ptr);
+        ((void (*)(void*))work->fn)(ptr);
     }
     if (work->elem_ops != NULL && work->elem_ops->release != NULL) {
-        unsigned char* slot = (unsigned char*)work->ptr;
-        int64_t committed = aic_rt_vec_committed(aic_rt_block_of(work->ptr));
-        for (int64_t i = 0; i < committed; ++i) {
-            work->elem_ops->release(slot);
-            slot += work->elem_size;
-        }
+        AicRtElemsLeft left AIC_RT_ON_EXIT(aic_rt_elems_left_release) = {
+            work->elem_ops,
+            work->elem_size,
+            (unsigned char*)ptr,
+            aic_rt_vec_committed(aic_rt_block_of(ptr))
+        };
+        aic_rt_elems_left_release(&left);
     }
-    free(work->ptr);
 }
 
 static void aic_rt_release_handle_now(int64_t handle, AicRtReleaseFn close_fn);
@@ -2157,6 +2275,14 @@ static void aic_rt_release_drain(void) {
     }
 }
 
+/* After a panic in a `drop` method, the rest of the work is still in the list. */
+static void aic_rt_release_end(const int* has_panic) {
+    if (*has_panic && aic_rt_releases.depth == 1) {
+        aic_rt_release_drain();
+    }
+    aic_rt_releases.depth -= 1;
+}
+
 /* Does the work, now or after the work that has to come before. */
 static void aic_rt_release_perform(const AicRtReleaseWork* work, int ordered) {
     int waits = aic_rt_releases.depth >= AIC_RT_RELEASE_DEPTH ||
@@ -2165,12 +2291,13 @@ static void aic_rt_release_perform(const AicRtReleaseWork* work, int ordered) {
         aic_rt_release_defer(work);
         return;
     }
+    int has_panic AIC_RT_ON_EXIT(aic_rt_release_end) = 1;
     aic_rt_releases.depth += 1;
     aic_rt_release_run(work);
     if (aic_rt_releases.depth == 1) {
         aic_rt_release_drain();
     }
-    aic_rt_releases.depth -= 1;
+    has_panic = 0;
 }
 
 /* A `drop` method starts. What its body releases goes away before the body
@@ -2321,19 +2448,10 @@ static int aic_rt_eq_defer(AicRtEqFn run, const void* left, const void* right, i
     return 1;
 }
 
-/* Whether the values at `left` and `right` are equal, as far as this is known
- * now. The result of the outermost call is final. */
-int64_t aic_rt_eq_step(AicRtEqFn run, const void* left, const void* right, int64_t size) {
-    if (aic_rt_equals.depth >= AIC_RT_RELEASE_DEPTH && aic_rt_eq_defer(run, left, right, size)) {
-        return 1;
-    }
-    aic_rt_equals.depth += 1;
-    int64_t is_equal = run(left, right);
+/* A step ends, perhaps with a panic in an `impl Eq`. */
+static void aic_rt_eq_end(const int64_t* is_equal) {
+    (void)is_equal;
     if (aic_rt_equals.depth == 1) {
-        while (is_equal && aic_rt_equals.len > aic_rt_equals.base) {
-            AicRtEqWork next = aic_rt_equals.items[--aic_rt_equals.len];
-            is_equal = next.run(next.left, next.right);
-        }
         aic_rt_equals.len = aic_rt_equals.base;
         if (aic_rt_equals.base == 0 && aic_rt_equals.items != NULL) {
             aic_rt_sys_free(aic_rt_equals.items);
@@ -2342,6 +2460,23 @@ int64_t aic_rt_eq_step(AicRtEqFn run, const void* left, const void* right, int64
         }
     }
     aic_rt_equals.depth -= 1;
+}
+
+/* Whether the values at `left` and `right` are equal, as far as this is known
+ * now. The result of the outermost call is final. */
+int64_t aic_rt_eq_step(AicRtEqFn run, const void* left, const void* right, int64_t size) {
+    if (aic_rt_equals.depth >= AIC_RT_RELEASE_DEPTH && aic_rt_eq_defer(run, left, right, size)) {
+        return 1;
+    }
+    aic_rt_equals.depth += 1;
+    int64_t is_equal AIC_RT_ON_EXIT(aic_rt_eq_end) = 1;
+    is_equal = run(left, right);
+    if (aic_rt_equals.depth == 1) {
+        while (is_equal && aic_rt_equals.len > aic_rt_equals.base) {
+            AicRtEqWork next = aic_rt_equals.items[--aic_rt_equals.len];
+            is_equal = next.run(next.left, next.right);
+        }
+    }
     return is_equal;
 }
 
@@ -2463,6 +2598,11 @@ void aic_rt_handle_release(int64_t handle, AicRtCloseFn close_fn) {
  * owner goes, which has to run `drop` and then close the resource. */
 int64_t aic_rt_handle_owner_ends(int64_t handle, AicRtCloseFn close_fn) {
     return !aic_rt_shared_owner_drop(handle, (AicRtOwnedFn)close_fn);
+}
+
+/* Closes the resource after a panic in the `drop` method of its last owner. */
+void aic_rt_handle_end(int64_t handle, AicRtCloseFn close_fn) {
+    (void)close_fn(handle);
 }
 
 /* A second owner for the resource. */
@@ -3913,7 +4053,8 @@ static int aic_rt_vec_load(
     return 1;
 }
 
-static void aic_rt_vec_store(
+/* Writes a value back. */
+static AIC_RT_INLINE void aic_rt_vec_store(
     const AicVecParts* value,
     unsigned char** io_ptr,
     int64_t* io_len,
@@ -3924,9 +4065,67 @@ static void aic_rt_vec_store(
     *io_cap = aic_rt_vec_pack_cap(value->cap, value->offset);
 }
 
+typedef struct {
+    const AicVecParts* value;
+    unsigned char** io_ptr;
+    int64_t* io_len;
+    int64_t* io_cap;
+} AicVecChange;
+
+static AIC_RT_INLINE void aic_rt_vec_change_end(const AicVecChange* change) {
+    aic_rt_vec_store(change->value, change->io_ptr, change->io_len, change->io_cap);
+}
+
+/* The function changes `value`, which came from the io slots. They get it back at
+ * the end of the function, also after a panic in a `drop` method. So `value` has
+ * to be in order before each release. */
+#define AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap) \
+    const AicVecChange change AIC_RT_ON_EXIT(aic_rt_vec_change_end) = { \
+        &(value), io_ptr, io_len, io_cap \
+    }
+
 static void aic_rt_vec_elem_release(const AicRtElemOps* ops, unsigned char* slot) {
     if (ops != NULL && ops->release != NULL) {
         ops->release(slot);
+    }
+}
+
+/* Releases `count` elements that no value can read any more. */
+static void aic_rt_vec_elems_release(
+    const AicRtElemOps* ops,
+    unsigned char* first,
+    int64_t count,
+    size_t elem_size
+) {
+    if (ops != NULL && ops->release != NULL) {
+        AicRtElemsLeft left AIC_RT_ON_EXIT(aic_rt_elems_left_release) = {
+            ops, elem_size, first, count
+        };
+        aic_rt_elems_left_release(&left);
+    }
+}
+
+/* An element that a function owns until it puts it into a container. The end of the
+ * function releases it, also after a panic, unless `ops` is NULL then. */
+typedef struct {
+    const AicRtElemOps* ops;
+    unsigned char* slot;
+} AicRtOwnedElem;
+
+static AIC_RT_INLINE void aic_rt_owned_elem_release(AicRtOwnedElem* elem) {
+    aic_rt_vec_elem_release(elem->ops, elem->slot);
+}
+
+#define AIC_RT_OWN_ELEM(name, ops, slot) \
+    AicRtOwnedElem name AIC_RT_ON_EXIT(aic_rt_owned_elem_release) = { \
+        ops, (unsigned char*)(uintptr_t)(slot) \
+    }
+
+static void aic_rt_swap(unsigned char* left, unsigned char* right, size_t size) {
+    for (size_t i = 0; i < size; ++i) {
+        unsigned char byte = left[i];
+        left[i] = right[i];
+        right[i] = byte;
     }
 }
 
@@ -3957,8 +4156,13 @@ static void aic_rt_vec_trim_tail(const AicVecParts* value, const AicRtElemOps* o
     int64_t end = (int64_t)(value->offset + value->len);
     int64_t committed = aic_rt_vec_committed(block);
     block->meta.committed = end;
-    for (int64_t i = end; i < committed; ++i) {
-        aic_rt_vec_elem_release(ops, value->base + (size_t)i * value->elem);
+    if (committed > end) {
+        aic_rt_vec_elems_release(
+            ops,
+            value->base + (size_t)end * value->elem,
+            committed - end,
+            value->elem
+        );
     }
 }
 
@@ -3971,6 +4175,17 @@ static void aic_rt_vec_drop_buffer(
         int ordered = ops != NULL && ops->ordered != 0;
         aic_rt_block_drop_reference(base, NULL, ops, elem_size, ordered);
     }
+}
+
+/* A reference to a Vec buffer that ends with the function, unless `base` is NULL then. */
+typedef struct {
+    unsigned char* base;
+    size_t elem;
+    const AicRtElemOps* ops;
+} AicRtOwnedBuffer;
+
+static void aic_rt_owned_buffer_release(const AicRtOwnedBuffer* buffer) {
+    aic_rt_vec_drop_buffer(buffer->base, buffer->elem, buffer->ops);
 }
 
 static size_t aic_rt_vec_grown_capacity(size_t current, size_t need) {
@@ -4029,27 +4244,32 @@ static unsigned char* aic_rt_vec_copy_buffer(
 
 /* Gives the value the new buffer `out` with `cap` slots. The elements move there
  * when the caller holds the only reference to the old buffer, and are copied
- * when not. */
+ * when not. The release of the old buffer can run `drop` methods, so it comes
+ * last. */
 static void aic_rt_vec_move_into(
     AicVecParts* value,
     unsigned char* out,
     size_t cap,
     const AicRtElemOps* ops
 ) {
-    int unique = value->base != NULL && aic_rt_is_unique(value->base);
-    if (unique) {
-        aic_rt_vec_trim_tail(value, ops);
-    }
+    unsigned char* before = value->base;
+    int unique = before != NULL && aic_rt_is_unique(before);
     aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
-        /* The elements moved; only skipped ones are left in the old buffer. */
-        aic_rt_block_of(value->base)->meta.committed = (int64_t)value->offset;
+        AicRtBlock* block = aic_rt_block_of(before);
+        if (aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
+            /* The elements moved; only skipped ones are left in the old buffer. */
+            block->meta.committed = (int64_t)value->offset;
+        } else {
+            /* There are more behind them. A zeroed slot holds nothing. */
+            memset(value->ptr, 0, value->len * value->elem);
+        }
     }
-    aic_rt_vec_drop_buffer(value->base, value->elem, ops);
     value->ptr = out;
     value->base = out;
     value->cap = cap;
     value->offset = 0;
+    aic_rt_vec_drop_buffer(before, value->elem, ops);
 }
 
 static AIC_RT_NOINLINE void aic_rt_vec_move_to(AicVecParts* value, size_t cap, const AicRtElemOps* ops) {
@@ -4090,24 +4310,17 @@ static int aic_rt_vec_start_removal(AicVecParts* value, const AicRtElemOps* ops)
     return 1;
 }
 
-/* Stores a value that an element was removed from. When it uses less than a
- * quarter of a large buffer that no other value reads, its elements move to a
- * buffer with room for twice as many. They move again after as many pushes, or
- * after half of them went, so a removal costs O(1) on average. */
-static void aic_rt_vec_store_removed(
-    AicVecParts* value,
-    const AicRtElemOps* ops,
-    unsigned char** io_ptr,
-    int64_t* io_len,
-    int64_t* io_cap
-) {
+/* The end of a removal. When the value uses less than a quarter of a large buffer
+ * that no other value reads, its elements move to a buffer with room for twice as
+ * many. They move again after as many pushes, or after half of them went, so a
+ * removal costs O(1) on average. */
+static void aic_rt_vec_end_removal(AicVecParts* value, const AicRtElemOps* ops) {
     size_t slots = value->offset + value->cap;
     size_t cap = value->len < 2 ? 4 : value->len * 2;
     if (value->len < slots / 4 && cap <= slots / 2 &&
         slots * value->elem >= AIC_RT_VEC_LARGE_BYTES && aic_rt_is_unique(value->base)) {
         aic_rt_vec_move_to(value, cap, ops);
     }
-    aic_rt_vec_store(value, io_ptr, io_len, io_cap);
 }
 
 /* Returns a buffer whose slots [len, need) after the value's elements the
@@ -4168,6 +4381,12 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
         return;
     }
     aic_rt_vec_extend(value, need, ops, 1);
+    if (base != NULL && value->base != base) {
+        /* Another thread can have dropped its reference in the meantime. Then this
+         * is the last one, and a `drop` method can panic before the caller has
+         * written the slots. A zeroed slot holds nothing. */
+        memset(value->ptr + value->len * value->elem, 0, (need - value->len) * value->elem);
+    }
     aic_rt_vec_drop_buffer(base, value->elem, ops);
 }
 
@@ -4200,6 +4419,18 @@ void aic_rt_vec_release(
     );
 }
 
+/* Releases the Vec that a call had to change when a panic left it. */
+void aic_rt_vec_slots_release(
+    unsigned char** ptr,
+    const int64_t* cap,
+    int64_t elem_size,
+    const AicRtElemOps* ops
+) {
+    if (*ptr != NULL) {
+        aic_rt_vec_release(*ptr, *cap, elem_size, ops);
+    }
+}
+
 /* Marks an array another runtime function returned as a Vec buffer with `len`
  * initialized elements, which the buffer owns from now on. */
 void aic_rt_vec_adopt(unsigned char* ptr, int64_t len) {
@@ -4226,9 +4457,14 @@ void aic_rt_vec_clone(
     size_t count = (size_t)len;
     size_t elem_n = (size_t)elem_size;
     unsigned char* out = aic_rt_vec_copy_buffer(ptr, count, count, elem_n, NULL);
+    AicRtBlock* block = aic_rt_block_of(out);
+    block->meta.committed = 0;
+    AicRtOwnedBuffer unfinished AIC_RT_ON_EXIT(aic_rt_owned_buffer_release) = {out, elem_n, ops};
     for (size_t i = 0; i < count; ++i) {
         ops->share(out + i * elem_n, (unsigned char*)(uintptr_t)ptr + i * elem_n);
+        block->meta.committed += 1;
     }
+    unfinished.base = NULL;
     *out_ptr = out;
     *out_len = len;
     *out_cap = len;
@@ -4398,12 +4634,14 @@ void aic_rt_vec_push_counted(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+    AIC_RT_OWN_ELEM(added, ops, value_ptr);
     aic_rt_vec_elem_hold(ops, value_ptr);
     size_t need = value.len + 1;
     aic_rt_vec_extend_owned(&value, need, ops);
     memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    added.ops = NULL;
 }
 
 /* `push` for generated code that does not count references: it borrows the Vec
@@ -4438,12 +4676,13 @@ void aic_rt_vec_pop(
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || value.len == 0) {
         return;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     int unique = aic_rt_vec_start_removal(&value, ops);
     value.len -= 1;
     if (unique) {
         aic_rt_vec_trim_tail(&value, ops);
     }
-    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
+    aic_rt_vec_end_removal(&value, ops);
 }
 
 /* The address of element `index` for a write in place: the value in the io
@@ -4464,9 +4703,9 @@ unsigned char* aic_rt_vec_element_mut(
     }
     /* The Vec itself can be a part of an element of another one. */
     int64_t held = aic_rt_block_of(value.base)->meta.committed & AIC_RT_VEC_HELD;
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_block_of(value.base)->meta.committed |= held;
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return value.ptr + (size_t)index * value.elem;
 }
 
@@ -4483,16 +4722,20 @@ int64_t aic_rt_vec_set(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return 0;
     }
+    /* The new element, and then the old one. */
+    AIC_RT_OWN_ELEM(unused, ops, value_ptr);
     if (index < 0 || (size_t)index >= value.len) {
-        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
         return 0;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_vec_elem_hold(ops, value_ptr);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
-    aic_rt_vec_elem_release(ops, slot);
-    memcpy(slot, value_ptr, value.elem);
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    if (ops == NULL) {
+        memcpy(slot, value_ptr, value.elem);
+    } else {
+        aic_rt_swap(slot, unused.slot, value.elem);
+    }
     return 1;
 }
 
@@ -4509,10 +4752,11 @@ void aic_rt_vec_insert(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return;
     }
+    AIC_RT_OWN_ELEM(added, ops, value_ptr);
     if (index < 0 || (size_t)index > value.len) {
-        aic_rt_vec_elem_release(ops, (unsigned char*)(uintptr_t)value_ptr);
         return;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_elem_hold(ops, value_ptr);
     size_t idx = (size_t)index;
     size_t need = value.len + 1;
@@ -4520,7 +4764,7 @@ void aic_rt_vec_insert(
         aic_rt_vec_extend_owned(&value, need, ops);
         memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
         value.len = need;
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+        added.ops = NULL;
         return;
     }
     size_t min_cap = need <= value.cap ? value.cap : aic_rt_vec_grown_capacity(value.cap, need);
@@ -4530,7 +4774,65 @@ void aic_rt_vec_insert(
     memcpy(slot, value_ptr, value.elem);
     value.len = need;
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + need);
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
+    added.ops = NULL;
+}
+
+/* An element that leaves a buffer which nobody else reads. */
+typedef struct {
+    AicVecParts* value;
+    size_t index;
+} AicVecGap;
+
+/* A slot in front of the elements stays, and a zeroed one holds nothing. */
+static void aic_rt_vec_first_gap_close(const AicVecGap* gap) {
+    size_t elem = gap->value->elem;
+    memset(gap->value->ptr - elem, 0, elem);
+}
+
+static void aic_rt_vec_skip_first(AicVecParts* value) {
+    value->ptr += value->elem;
+    value->offset += 1;
+    value->len -= 1;
+    value->cap -= 1;
+}
+
+static void aic_rt_vec_gap_close(const AicVecGap* gap) {
+    AicVecParts* value = gap->value;
+    unsigned char* slot = value->ptr + gap->index * value->elem;
+    value->len -= 1;
+    memmove(slot, slot + value->elem, (value->len - gap->index) * value->elem);
+    aic_rt_block_of(value->base)->meta.committed = (int64_t)(value->offset + value->len);
+}
+
+/* Removes and releases element `idx`. */
+static void aic_rt_vec_remove(AicVecParts* value, size_t idx, const AicRtElemOps* ops) {
+    int unique = aic_rt_vec_start_removal(value, ops);
+    if (idx + 1 == value->len) {
+        /* Dropping the last element only shortens the value. */
+        value->len = idx;
+        if (unique) {
+            aic_rt_vec_trim_tail(value, ops);
+        }
+    } else if (idx == 0) {
+        if (value->offset >= AIC_RT_VEC_MAX_OFFSET) {
+            /* The skip count is full: start over in a fresh buffer. */
+            aic_rt_vec_take(value, value->cap + 1, ops);
+            unique = 1;
+        }
+        /* Dropping the first element is a view of the same buffer starting
+         * one element later. No value can read the skipped slot when the
+         * reference is the only one, so its element is released now; a zeroed
+         * slot holds nothing. Vec iteration relies on this being O(1). */
+        aic_rt_vec_skip_first(value);
+        if (unique) {
+            const AicVecGap gap AIC_RT_ON_EXIT(aic_rt_vec_first_gap_close) = {value, 0};
+            aic_rt_vec_elem_release(ops, value->ptr - value->elem);
+        }
+    } else {
+        aic_rt_vec_take(value, value->cap, ops);
+        const AicVecGap gap AIC_RT_ON_EXIT(aic_rt_vec_gap_close) = {value, idx};
+        aic_rt_vec_elem_release(ops, value->ptr + idx * value->elem);
+    }
 }
 
 void aic_rt_vec_remove_at(
@@ -4546,46 +4848,9 @@ void aic_rt_vec_remove_at(
         (size_t)index >= value.len) {
         return;
     }
-    size_t idx = (size_t)index;
-    size_t remaining = value.len - 1;
-    int unique = aic_rt_vec_start_removal(&value, ops);
-    if (idx == remaining) {
-        /* Dropping the last element only shortens the value. */
-        value.len = remaining;
-        if (unique) {
-            aic_rt_vec_trim_tail(&value, ops);
-        }
-        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-        return;
-    }
-    if (idx == 0) {
-        if (value.offset >= AIC_RT_VEC_MAX_OFFSET) {
-            /* The skip count is full: start over in a fresh buffer. */
-            aic_rt_vec_take(&value, value.cap + 1, ops);
-            unique = 1;
-        }
-        /* Dropping the first element is a view of the same buffer starting
-         * one element later. No value can read the skipped slot when the
-         * reference is the only one, so its element is released now; a zeroed
-         * slot holds nothing. Vec iteration relies on this being O(1). */
-        if (unique) {
-            aic_rt_vec_elem_release(ops, value.ptr);
-            memset(value.ptr, 0, value.elem);
-        }
-        value.ptr += value.elem;
-        value.offset += 1;
-        value.len = remaining;
-        value.cap -= 1;
-        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-        return;
-    }
-    aic_rt_vec_take(&value, value.cap, ops);
-    unsigned char* slot = value.ptr + (idx * value.elem);
-    aic_rt_vec_elem_release(ops, slot);
-    memmove(slot, slot + value.elem, (remaining - idx) * value.elem);
-    value.len = remaining;
-    aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + remaining);
-    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+    aic_rt_vec_remove(&value, (size_t)index, ops);
+    aic_rt_vec_end_removal(&value, ops);
 }
 
 /* Takes element `index` out of the Vec. The element moves to `out_value`, or a
@@ -4608,6 +4873,9 @@ int64_t aic_rt_vec_take_at(
     if (index < 0 || (size_t)index >= value.len) {
         return 0;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+    /* The caller only gets the element when this function returns. */
+    AIC_RT_OWN_ELEM(taken, ops, out_value);
     int unique = aic_rt_vec_start_removal(&value, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     memcpy(out_value, slot, value.elem);
@@ -4618,16 +4886,12 @@ int64_t aic_rt_vec_take_at(
         aic_rt_vec_elems_retain(ops, out_value, 1, value.elem);
     }
     if (index == 0 && value.offset < AIC_RT_VEC_MAX_OFFSET) {
-        /* See aic_rt_vec_remove_at. */
-        value.ptr += value.elem;
-        value.offset += 1;
-        value.len -= 1;
-        value.cap -= 1;
-        aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
-        return 1;
+        aic_rt_vec_skip_first(&value);
+    } else {
+        aic_rt_vec_remove(&value, (size_t)index, ops);
     }
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
-    aic_rt_vec_remove_at(io_ptr, io_len, io_cap, index, elem_size, ops);
+    aic_rt_vec_end_removal(&value, ops);
+    taken.ops = NULL;
     return 1;
 }
 
@@ -4650,13 +4914,16 @@ int64_t aic_rt_vec_swap_remove(
         return aic_rt_vec_take_at(io_ptr, io_len, io_cap, index, elem_size, out_value, ops);
     }
     memset(out_value, 0, value.elem);
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+    AIC_RT_OWN_ELEM(taken, ops, out_value);
     aic_rt_vec_take(&value, value.cap, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     value.len -= 1;
     memcpy(out_value, slot, value.elem);
     memcpy(slot, value.ptr + (value.len * value.elem), value.elem);
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + value.len);
-    aic_rt_vec_store_removed(&value, ops, io_ptr, io_len, io_cap);
+    aic_rt_vec_end_removal(&value, ops);
+    taken.ops = NULL;
     return 1;
 }
 
@@ -4674,8 +4941,8 @@ void aic_rt_vec_reserve(
     }
     size_t need = value.len + (size_t)additional;
     if (need > value.cap) {
+        AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
         aic_rt_vec_take(&value, aic_rt_vec_grown_capacity(value.cap, need), ops);
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     }
 }
 
@@ -4713,8 +4980,8 @@ int64_t aic_rt_vec_try_reserve(
     if (out == NULL) {
         return 2;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_move_into(&value, out, cap, ops);
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return 0;
 }
 
@@ -4731,12 +4998,12 @@ void aic_rt_vec_shrink_to_fit(
         return;
     }
     if (value.len == 0) {
-        aic_rt_vec_drop_buffer(value.base, value.elem, ops);
         aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
+        aic_rt_vec_drop_buffer(value.base, value.elem, ops);
         return;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_move_to(&value, value.len, ops);
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
 }
 
 void aic_rt_vec_reverse(
@@ -4750,17 +5017,11 @@ void aic_rt_vec_reverse(
     if (!aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value) || value.len <= 1) {
         return;
     }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
     for (size_t lo = 0, hi = value.len - 1; lo < hi; ++lo, --hi) {
-        unsigned char* left = value.ptr + (lo * value.elem);
-        unsigned char* right = value.ptr + (hi * value.elem);
-        for (size_t i = 0; i < value.elem; ++i) {
-            unsigned char byte = left[i];
-            left[i] = right[i];
-            right[i] = byte;
-        }
+        aic_rt_swap(value.ptr + lo * value.elem, value.ptr + hi * value.elem, value.elem);
     }
-    aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
 }
 
 void aic_rt_vec_slice(
@@ -4826,7 +5087,11 @@ void aic_rt_vec_append(
         other_len_n = 0;
     }
     unsigned char* other_base = aic_rt_vec_base(other_ptr, other_cap, value.elem);
+    const AicRtOwnedBuffer other AIC_RT_ON_EXIT(aic_rt_owned_buffer_release) = {
+        other_base, value.elem, ops
+    };
     if (other_len_n > 0) {
+        AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
         size_t need = value.len + other_len_n;
         /* `other` stays readable: its reference keeps the buffer from being
          * unique when `value` shares it, an in-place append only writes slots
@@ -4841,9 +5106,7 @@ void aic_rt_vec_append(
             aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
         }
         value.len = need;
-        aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     }
-    aic_rt_vec_drop_buffer(other_base, value.elem, ops);
 }
 
 void aic_rt_vec_clear(
@@ -4854,10 +5117,11 @@ void aic_rt_vec_clear(
     const AicRtElemOps* ops
 ) {
     AicVecParts value;
-    if (aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
+    int has_value = aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value);
+    aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
+    if (has_value) {
         aic_rt_vec_drop_buffer(value.base, value.elem, ops);
     }
-    aic_rt_vec_set_empty(io_ptr, io_len, io_cap);
 }
 
 static int aic_rt_env_truthy(const char* name) {

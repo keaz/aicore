@@ -147,6 +147,7 @@ def main() -> int:
         SHOWS_COUNTS,
         examples.SKIPPED,
         examples.NOT_FINISHING,
+        examples.PANICKING,
     )
     not_checked = examples.read_check_failures() | set(examples.NOT_FINISHING)
     started = time.monotonic()

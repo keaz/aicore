@@ -69,11 +69,12 @@ void aic_rt_conc_guard_end(
     AicSlotTable* table = is_rwlock ? &aic_rt_conc_rwlocks : &aic_rt_conc_mutexes;
     int is_empty = flag == AIC_RT_GUARD_EMPTY;
     if (is_empty || (flag != AIC_RT_DROP_FLAG_SET && !aic_rt_drop_flag_ends(flag))) {
-        if (ops != NULL && ops->release != NULL) {
-            ops->release(value);
-        }
         if (is_empty) {
             (void)aic_rt_conc_lock_close(table, handle);
+        }
+        /* This can run a `drop` method, so it comes last. */
+        if (ops != NULL && ops->release != NULL) {
+            ops->release(value);
         }
         return;
     }

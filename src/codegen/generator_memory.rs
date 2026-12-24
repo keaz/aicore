@@ -329,6 +329,18 @@ fn leaf_category(ty: &LType) -> Option<ValueCategory> {
     }
 }
 
+/// The field with the counted block of a type that is a reference to a single
+/// one.
+fn block_index(ty: &LType) -> Option<usize> {
+    match ty {
+        LType::String => Some(0),
+        LType::Fn(_) => Some(FN_VALUE_ENV_INDEX),
+        LType::DynTrait(_) => Some(DYN_VALUE_DATA_INDEX),
+        LType::Struct(_) if is_box_type(ty) => Some(0),
+        _ => None,
+    }
+}
+
 /// Whether `ty` is the std `Vec[T]`.
 pub(super) fn is_vec_type(ty: &LType) -> bool {
     let LType::Struct(layout) = ty else {
@@ -667,13 +679,7 @@ impl<'a> Generator<'a> {
         repr: &str,
         lines: &mut Vec<String>,
     ) -> Option<String> {
-        let index = match ty {
-            LType::String => 0,
-            LType::Fn(_) => FN_VALUE_ENV_INDEX,
-            LType::DynTrait(_) => DYN_VALUE_DATA_INDEX,
-            LType::Struct(_) if is_box_type(ty) => 0,
-            _ => return None,
-        };
+        let index = block_index(ty)?;
         let field = self.new_temp();
         lines.push(format!(
             "  {field} = extractvalue {} {repr}, {index}",
@@ -710,10 +716,11 @@ impl<'a> Generator<'a> {
                 "declare void @aic_rt_box_release(i8*)",
                 "call void @aic_rt_box_release(i8* %ptr)",
             ),
+            // What is in the block has no `drop` method, so nothing can panic.
             (_, BlockContents::Unordered) => (
                 "aic_mem_release_box",
                 "declare void @aic_rt_box_release(i8*)",
-                "call void @aic_rt_box_release(i8* %ptr)",
+                "call void @aic_rt_box_release(i8* %ptr) nounwind",
             ),
             (_, BlockContents::Bytes) => (
                 "aic_mem_release",
@@ -924,6 +931,7 @@ impl<'a> Generator<'a> {
             self.push_owner_drop(ty, &llvm_ty, flag_index, &mut lines);
         }
         match ty {
+            _ if block_index(ty).is_some() => self.push_release(ty, "%v", &mut lines),
             LType::Async(_) => {
                 self.declare_runtime("declare void @aic_rt_async_drop(i8*, i8*)");
                 let frame = self.new_temp();
@@ -970,13 +978,23 @@ impl<'a> Generator<'a> {
                 self.push_if_owned(&handle, body, &mut lines);
             }
             LType::Struct(layout) => {
+                let mut parts = Vec::new();
                 for (index, field) in layout.fields.iter().enumerate() {
-                    if !self.type_has_shared(&field.ty) {
-                        continue;
+                    if self.type_has_shared(&field.ty) {
+                        let part = self.new_temp();
+                        lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
+                        parts.push((&field.ty, part));
                     }
-                    let part = self.new_temp();
-                    lines.push(format!("  {part} = extractvalue {llvm_ty} %v, {index}"));
-                    self.push_release(&field.ty, &part, &mut lines);
+                }
+                // A panic in the `drop` of one part does not keep the others.
+                for (part_ty, part) in parts.iter().skip(1).rev() {
+                    self.push_owned_value(part_ty, part, &mut lines);
+                }
+                for (index, (part_ty, part)) in parts.iter().enumerate() {
+                    if index > 0 {
+                        lines.push(unwind::disown(part));
+                    }
+                    self.push_release(part_ty, part, &mut lines);
                 }
             }
             LType::Enum(layout) => {
@@ -1097,6 +1115,7 @@ impl<'a> Generator<'a> {
         lines: &mut Vec<String>,
     ) {
         self.declare_runtime("declare i64 @aic_rt_handle_owner_ends(i64, i64 (i64)*)");
+        self.declare_runtime("declare void @aic_rt_handle_end(i64, i64 (i64)*)");
         let is_last = self.new_temp();
         let last = self.new_temp();
         let last_label = self.new_label("handle_last");
@@ -1114,7 +1133,13 @@ impl<'a> Generator<'a> {
         lines.push(format!(
             "  {value} = insertvalue {llvm_ty} %v, i64 {alias}, {index}"
         ));
-        self.push_drop_call(method, llvm_ty, &value, lines);
+        lines.push(unwind::own_call(
+            handle,
+            "aic_rt_handle_end",
+            &format!("i64 {handle}, i64 (i64)* @{close_fn}"),
+        ));
+        self.push_drop_call(method, llvm_ty, &value, None, lines);
+        lines.push(unwind::disown(handle));
         lines.push(format!("  call i64 @{close_fn}(i64 {handle})"));
         lines.push(format!("  br label %{kept_label}"));
         lines.push(format!("{kept_label}:"));
@@ -1240,7 +1265,7 @@ impl<'a> Generator<'a> {
         ]);
         if let Some(method) = self.drop_impl_method_for_type(ty) {
             let owned = self.push_drop_flag(llvm_ty, "%v", 0, flag_index, lines);
-            let rest = self.push_drop_call(&method, llvm_ty, &owned, lines);
+            let rest = self.push_drop_call(&method, llvm_ty, &owned, Some(&glue), lines);
             // This ends at `fields`.
             lines.push(format!("  call void @{glue}({llvm_ty} {rest})"));
         }
@@ -1251,12 +1276,14 @@ impl<'a> Generator<'a> {
     /// Runs the `drop` method `method` for `value`. The method gets the address
     /// of the value and can take parts of it. The result is what is left, for
     /// the caller to release: a chain of values whose types have a `drop` method
-    /// is then no chain of calls.
+    /// is then no chain of calls. After a panic in the method, `release` gets
+    /// what is left.
     fn push_drop_call(
         &mut self,
         method: &str,
         llvm_ty: &str,
         value: &str,
+        release: Option<&str>,
         lines: &mut Vec<String>,
     ) -> String {
         self.declare_runtime("declare void @aic_rt_release_suspend(i64*)");
@@ -1270,7 +1297,19 @@ impl<'a> Generator<'a> {
                 "  {state_ptr} = getelementptr inbounds [3 x i64], [3 x i64]* {state}, i64 0, i64 0"
             ),
             format!("  call void @aic_rt_release_suspend(i64* {state_ptr})"),
+        ]);
+        let resume = unwind::own_call(
+            &state_ptr,
+            "aic_rt_release_resume",
+            &format!("i64* {state_ptr}"),
+        );
+        let owned = release.map(|release| unwind::own_slot(release, llvm_ty, &slot));
+        lines.extend(owned);
+        lines.extend([
+            resume,
             format!("  call void @{}({llvm_ty}* {slot})", mangle(method)),
+            unwind::disown(&state_ptr),
+            unwind::disown(&slot),
             format!("  call void @aic_rt_release_resume(i64* {state_ptr})"),
             format!("  {rest} = load {llvm_ty}, {llvm_ty}* {slot}"),
         ]);
@@ -1460,6 +1499,15 @@ impl<'a> Generator<'a> {
             name
         };
         format!("bitcast ({ELEM_OPS_TYPE}* @{name} to i8*)")
+    }
+
+    /// The routine that releases an element of type `ty` in its slot.
+    pub(super) fn elem_release_op(&mut self, ty: &LType) -> String {
+        self.elem_ops_operand(ty);
+        match self.memory_ops_globals.get(&format!("elem {ty:?}")) {
+            Some(name) => format!("@{name}.release"),
+            None => "null".to_string(),
+        }
     }
 
     /// Whether the program can see when a value of `ty` is released, as 0 or 1:
@@ -2123,19 +2171,125 @@ impl<'a> Generator<'a> {
                 },
             );
         }
+        let temp = TempSlot {
+            ty: value.ty.clone(),
+            repr: repr.clone(),
+            slot,
+        };
+        self.note_owned_temp(&temp, fctx);
         fctx.drop_scopes
             .last_mut()
             .expect("a function has a drop scope")
             .temps
-            .push(TempSlot {
-                ty: value.ty.clone(),
-                repr: repr.clone(),
-                slot,
-            });
+            .push(temp);
         Value {
             ty: value.ty,
             repr: Some(repr),
         }
+    }
+
+    /// The function owns `temp` from here on, also when a panic leaves it (see
+    /// `unwind`).
+    pub(super) fn note_owned_temp(&mut self, temp: &TempSlot, fctx: &mut FnCtx) {
+        match &temp.slot {
+            Some(slot) => self.note_owned_binding(&temp.ty, slot, fctx),
+            None => self.note_owned_value(&temp.ty, &temp.repr, fctx),
+        }
+    }
+
+    /// The function owns what is in the slot `ptr`, which `alloc_binding_slot` or
+    /// `let_slot` made, from here on.
+    pub(super) fn note_owned_binding(&mut self, ty: &LType, ptr: &str, fctx: &mut FnCtx) {
+        let event = self.owned_binding_event(ty, ptr, fctx);
+        fctx.lines.extend(event);
+    }
+
+    /// The line for `note_owned_binding`.
+    pub(super) fn owned_binding_event(
+        &mut self,
+        ty: &LType,
+        ptr: &str,
+        fctx: &FnCtx,
+    ) -> Option<String> {
+        // The slots of an `async` function are in its frame, which belongs to the
+        // owner of the future.
+        if fctx.async_poll_ctx.is_some() {
+            return None;
+        }
+        self.owned_slot_event(ty, ptr)
+    }
+
+    /// The function owns what is in the stack slot `ptr` from here on.
+    pub(super) fn note_owned_slot(&mut self, ty: &LType, ptr: &str, fctx: &mut FnCtx) {
+        let event = self.owned_slot_event(ty, ptr);
+        fctx.lines.extend(event);
+    }
+
+    fn owned_slot_event(&mut self, ty: &LType, ptr: &str) -> Option<String> {
+        if !self.type_has_shared(ty) {
+            return None;
+        }
+        let release = self.memory_glue(GlueKind::Release, ty);
+        Some(unwind::own_slot(&release, &llvm_type(ty), ptr))
+    }
+
+    /// The function owns the value in the register `repr` from here on.
+    pub(super) fn note_owned_value(&mut self, ty: &LType, repr: &str, fctx: &mut FnCtx) {
+        if !fctx.terminated {
+            self.push_owned_value(ty, repr, &mut fctx.lines);
+        }
+    }
+
+    /// Like `note_owned_value`, for a function that the program does not have.
+    pub(super) fn push_owned_value(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+        // A constant has nothing to release.
+        if repr.starts_with('%') && self.type_has_shared(ty) {
+            let release = self.memory_glue(GlueKind::Release, ty);
+            lines.push(unwind::own_value(&release, &llvm_type(ty), repr));
+        }
+    }
+
+    /// The function does not own the slot or register `place` any more.
+    pub(super) fn note_disowned(&self, place: &str, fctx: &mut FnCtx) {
+        if place.starts_with('%') {
+            fctx.lines.push(unwind::disown(place));
+        }
+    }
+
+    /// The end of `note_owned_value`. A reference has the name of the slot that it
+    /// refers to, which still belongs to somebody.
+    pub(super) fn note_disowned_value(&mut self, value: &Value, fctx: &mut FnCtx) {
+        if let Some(repr) = value
+            .repr
+            .as_ref()
+            .filter(|_| self.type_has_shared(&value.ty))
+        {
+            self.note_disowned(repr, fctx);
+        }
+    }
+
+    fn note_disowned_temp(&self, temp: &TempSlot, fctx: &mut FnCtx) {
+        self.note_disowned(temp.slot.as_ref().unwrap_or(&temp.repr), fctx);
+    }
+
+    /// Runs `lower`, which can call code of the program, while the function owns
+    /// `values`. No scope has them.
+    pub(super) fn while_owned<R>(
+        &mut self,
+        values: &[Value],
+        fctx: &mut FnCtx,
+        lower: impl FnOnce(&mut Self, &mut FnCtx) -> R,
+    ) -> R {
+        for value in values {
+            if let Some(repr) = &value.repr {
+                self.note_owned_value(&value.ty, repr, fctx);
+            }
+        }
+        let result = lower(self, fctx);
+        for value in values {
+            self.note_disowned_value(value, fctx);
+        }
+        result
     }
 
     /// The value for whoever keeps it: the temporary itself when the innermost
@@ -2171,6 +2325,7 @@ impl<'a> Generator<'a> {
                 .expect("a function has a drop scope")
                 .temps
                 .remove(position);
+            self.note_disowned_temp(&temp, fctx);
             let place = fctx.mem.places.remove(&repr);
             return match &temp.slot {
                 Some(slot) if place.is_some() => self.take_slot(slot, &value.ty, fctx),
@@ -2562,6 +2717,7 @@ impl<'a> Generator<'a> {
                 .expect("a function has a drop scope")
                 .temps
                 .remove(position);
+            self.note_disowned_temp(&temp, fctx);
             if let Some(slot) = &temp.slot {
                 self.clear_slot(slot, &temp.ty, fctx);
             }
@@ -2825,20 +2981,45 @@ impl<'a> Generator<'a> {
     /// `temp_value`.
     pub(super) fn close_region(&mut self, value: Option<Value>, fctx: &mut FnCtx) -> Option<Value> {
         let value = value.map(|value| self.own_value(value, fctx));
+        self.close_region_around(value.as_ref(), fctx);
+        value
+    }
+
+    /// Ends the scope of `open_region` or `open_statement`. The function owns
+    /// `value`, which belongs to no scope.
+    pub(super) fn close_region_around(&mut self, value: Option<&Value>, fctx: &mut FnCtx) {
         if !fctx.terminated {
             let index = fctx.drop_scopes.len().saturating_sub(1);
-            self.emit_scope_drops_at(index, fctx);
+            self.emit_drops_around(value, index, fctx);
         }
         if let Some(before) = fctx.drop_scopes.pop().and_then(|scope| scope.empty_before) {
             // On the other path the slots were not emptied, or filled again.
             fctx.mem.empty_slots.retain(|slot| before.contains(slot));
         }
-        value
+    }
+
+    /// Releases what the scopes from the innermost one to `index` own. The
+    /// function owns `value` meanwhile, which none of them has.
+    pub(super) fn emit_drops_around(
+        &mut self,
+        value: Option<&Value>,
+        index: usize,
+        fctx: &mut FnCtx,
+    ) {
+        let is_empty = |scope: &DropScope| {
+            scope.temps.is_empty() && scope.locals.is_empty() && scope.bindings.is_empty()
+        };
+        let value = value.filter(|_| !fctx.drop_scopes[index..].iter().all(is_empty));
+        let values: Vec<Value> = value.cloned().into_iter().collect();
+        self.while_owned(&values, fctx, |generator, fctx| {
+            generator.emit_scope_drops_to_depth(index, fctx);
+        });
     }
 
     /// Releases the temporaries of a scope, newest first.
     pub(super) fn emit_temp_releases(&mut self, temps: &[TempSlot], fctx: &mut FnCtx) {
         for temp in temps.iter().rev() {
+            self.note_disowned_temp(temp, fctx);
             let repr = match &temp.slot {
                 Some(slot) => {
                     let llvm_ty = llvm_type(&temp.ty);
@@ -2862,7 +3043,11 @@ impl<'a> Generator<'a> {
 
     /// Releases the value of a local at the end of its scope.
     pub(super) fn emit_local_release(&mut self, slot: &DropSlot, fctx: &mut FnCtx) {
-        if !self.type_has_shared(&slot.ty) || fctx.mem.empty_slots.contains(&slot.ptr) {
+        if !self.type_has_shared(&slot.ty) {
+            return;
+        }
+        self.note_disowned(&slot.ptr, fctx);
+        if fctx.mem.empty_slots.contains(&slot.ptr) {
             return;
         }
         let llvm_ty = llvm_type(&slot.ty);
@@ -2987,6 +3172,40 @@ impl<'a> Generator<'a> {
     pub(super) fn push_param_release(&mut self, ty: &LType, name: &str, lines: &mut Vec<String>) {
         if self.type_has_shared(ty) {
             self.push_release(ty, name, lines);
+        }
+    }
+
+    /// The same for a value that `push_owned_value` was told about.
+    pub(super) fn push_owned_release(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+        lines.push(unwind::disown(repr));
+        self.push_param_release(ty, repr, lines);
+    }
+
+    /// Calls a function that borrows `params`, which the caller of this wrapper
+    /// handed over, and releases them after `call`. `result` is the owned value
+    /// that `call` leaves in a register.
+    pub(super) fn push_borrowing_call(
+        &mut self,
+        call: String,
+        result: Option<(&LType, &str)>,
+        params: &[(LType, String)],
+        lines: &mut Vec<String>,
+    ) {
+        for (ty, name) in params.iter().rev() {
+            self.push_owned_value(ty, name, lines);
+        }
+        lines.push(call);
+        if params.is_empty() {
+            return;
+        }
+        if let Some((ty, repr)) = result {
+            self.push_owned_value(ty, repr, lines);
+        }
+        for (ty, name) in params {
+            self.push_owned_release(ty, name, lines);
+        }
+        if let Some((_, repr)) = result {
+            lines.push(unwind::disown(repr));
         }
     }
 
@@ -3155,6 +3374,7 @@ impl<'a> Generator<'a> {
             slot_operand(&value, &value.ty),
             llvm_slot_type(&value.ty)
         ));
+        self.note_owned_binding(&value.ty, &slot, fctx);
         slot
     }
 
@@ -3168,6 +3388,7 @@ impl<'a> Generator<'a> {
         };
         let llvm_ty = llvm_type(&ty);
         let loaded = self.new_temp();
+        self.note_disowned(&slot, fctx);
         fctx.lines
             .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {slot}"));
         if fctx.async_poll_ctx.is_some() {
@@ -3216,6 +3437,7 @@ impl<'a> Generator<'a> {
     /// Declares a local that the innermost scope releases.
     pub(super) fn bind_owned_slot(&mut self, name: &str, ty: LType, ptr: String, fctx: &mut FnCtx) {
         if self.type_has_shared(&ty) {
+            self.note_owned_binding(&ty, &ptr, fctx);
             fctx.drop_scopes
                 .last_mut()
                 .expect("a function has a drop scope")

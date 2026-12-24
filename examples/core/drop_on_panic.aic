@@ -1,0 +1,72 @@
+module examples.core.drop_on_panic;
+
+// A panic releases what each function on its way out owns: `drop` methods run,
+// the newest value first, and memory and handles go back (MEM-T6). It ends the
+// task that it comes from, and `join_value` returns `Panic` for that task. The
+// rest of the program goes on.
+//
+// Prints:
+//   open 1, open 2        the first job, which has no panic
+//   close 2, close 1
+//   job 0 gave 3
+//   open 1, open 2        the second job: `read` panics
+//   close 2               `read` only borrowed it, so `work` closes it, once
+//   close 1
+//   job 1 failed
+//   42
+// Standard error has the message of the panic, with its line.
+import std.concurrent;
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+struct Door {
+    id: Int,
+}
+
+impl Drop[Door] {
+    fn drop(self: Door) -> () effects { io } {
+        println_str(f"close {self.id}");
+    }
+}
+
+fn open(id: Int) -> Door effects { io } capabilities { io } {
+    println_str(f"open {id}");
+    Door {id: id}
+}
+
+// An index outside of the vector is a panic.
+fn read(door: Door, index: Int) -> Int {
+    let values = [1];
+    door.id * values[index]
+}
+
+fn work(index: Int) -> Int effects { io } capabilities { io } {
+    let first = open(1);
+    let second = open(2);
+    first.id + read(second, index)
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let mut failed = 0;
+    for index in 0..2 {
+        let Ok(task) = try_spawn(|| -> Int {
+            work(index)
+        }) else {
+            return 1;
+        };
+        match join_value(task) {
+            Ok(value) => println_str(f"job {index} gave {value}"),
+            Err(Panic) => {
+                println_str(f"job {index} failed");
+                failed = failed + 1;
+            },
+            Err(_) => return 1,
+        };
+    };
+    print_int(41 + failed);
+    0
+}

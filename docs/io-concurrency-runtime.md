@@ -286,7 +286,7 @@ shows this.
   `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
   is not joined or dropped yet.
 - `tl_get` of a thread-local that does not exist, for example `ThreadLocal { handle: 0 }`,
-  ends the program with a panic, because it has no error to return.
+  panics, because it has no error to return.
 
 ## Objects and Threads
 
@@ -520,6 +520,7 @@ Sunset policy:
   - `join_task` on a cancelled task returns `Err(Cancelled)`.
   - Structured helpers (`spawn_group`, `select_first`, `timeout_task`) use runtime cancellation scopes/tokens for child-task propagation and enforce join-on-exit cleanup.
 - Panic propagation:
+  - A panic in a task writes its message, releases everything that the task owns ([Panics](reference/memory.md#panics)) and ends the task. Joining it returns `Err(Panic)`, and the other tasks go on.
   - Negative task input (`value < 0`) is treated as runtime task panic.
   - `join_task` returns `Err(Panic)` for that task.
 - Channel shutdown:
