@@ -50,6 +50,15 @@ impl Resolution {
         module == entry
             || !module.starts_with("std.") && module != "std" && package(module) == package(entry)
     }
+
+    /// The `main` of the entry module, which starts the program. The one of an
+    /// imported module is a function like the others.
+    pub fn entry_main(&self) -> Option<ir::SymbolId> {
+        let module = self.entry_module.as_deref().unwrap_or("<root>");
+        let main = (module.to_string(), "main".to_string());
+        let info = self.module_function_infos.get(&main);
+        info.map(|info| info.symbol)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -648,3 +648,36 @@ fn main() -> Int effects { io } capabilities { io } {
         &["true true", "false false false"],
     );
 }
+
+#[test]
+fn the_main_of_the_entry_file_starts_the_program() {
+    // The first `main` started it, and that is the one of an import.
+    let imported = r#"
+import std.io;
+pub fn main() -> Bool effects { io } capabilities { io } {
+    println_str("imported");
+    true
+}
+"#;
+    let calls_it = r#"
+import a.tool;
+import std.io;
+fn main() -> Int effects { io } capabilities { io } {
+    println_str("entry");
+    if a.tool.main() { 0 } else { 1 }
+}
+"#;
+    assert_lines(
+        &[("a.tool", imported), ("main", calls_it)],
+        &["entry", "imported"],
+    );
+    let does_not = r#"
+import a.tool;
+import std.io;
+async fn main() -> Int effects { io } capabilities { io } {
+    println_str("entry");
+    0
+}
+"#;
+    assert_lines(&[("a.tool", imported), ("main", does_not)], &["entry"]);
+}

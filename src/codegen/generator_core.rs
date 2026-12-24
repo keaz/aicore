@@ -981,7 +981,12 @@ impl<'a> Generator<'a> {
             .or_default()
             .push(func);
         let count = name_counts.entry(func.name.clone()).or_insert(0);
-        let llvm_name = if *count == 0 {
+        let entry_main = self
+            .resolution
+            .and_then(|resolution| resolution.entry_main());
+        let entry_main = entry_main.filter(|_| func.name == "main");
+        let has_plain_name = entry_main.map_or(*count == 0, |entry| entry == func.symbol);
+        let llvm_name = if has_plain_name {
             mangle(&func.name)
         } else {
             format!("{}__s{}", mangle(&func.name), func.symbol.0)
@@ -2054,7 +2059,15 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn gen_entry_wrapper(&mut self) {
-        let Some(main_sig) = self.fn_sig("main").cloned() else {
+        // An imported module can have a `main` too, and does not start the program.
+        let main_sig = match self.resolution {
+            Some(resolution) => {
+                let main = resolution.entry_main();
+                main.and_then(|main| self.fn_sigs_by_symbol.get(&main))
+            }
+            None => self.fn_sig("main"),
+        };
+        let Some(main_sig) = main_sig.cloned() else {
             return;
         };
         self.out
@@ -9072,8 +9085,8 @@ impl<'a> Generator<'a> {
     }
 
     /// LLVM name of the function a call to `name` reaches. Of several
-    /// functions with one name, all but the first have a symbol-suffixed
-    /// LLVM name, so only a symbol finds them.
+    /// functions with one name, all but the first (or the `main` of the entry
+    /// module) have a symbol-suffixed LLVM name, so only a symbol finds them.
     pub(super) fn callee_llvm_name(&self, name: &str, symbol: Option<ir::SymbolId>) -> String {
         symbol
             .and_then(|symbol| self.fn_llvm_names.get(&symbol).cloned())
