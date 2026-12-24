@@ -1,6 +1,6 @@
 //! `E6008`: a statement throws away the result of a call that does nothing else.
 //!
-//! A value of `Vec`, `Map` or `String` does not change: `vec.push(v, x)` returns
+//! A value of `Vec`, `Deque` or `String` does not change: `vec.push(v, x)` returns
 //! the new vector. `v.push(x);` as a statement therefore has no effect at all.
 //!
 //! The declaration of a function says that its calls do nothing else: it has no
