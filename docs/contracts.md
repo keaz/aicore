@@ -22,7 +22,7 @@ Pipeline:
 Diagnostics:
 
 - `E4001`: statically false `requires`.
-- `E4002`: statically false `ensures`.
+- `E4002`: statically false `ensures`, or a call that returns a value which breaks it.
 - `E4003`: residual obligation kept for runtime check (note severity).
 - `E4004`: statically false struct invariant.
 - `E4005`: obligation discharged statically (note severity).

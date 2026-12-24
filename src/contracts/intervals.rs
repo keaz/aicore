@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use crate::ast::{BinOp, UnaryOp};
 use crate::const_eval::{self, IntKind};
 use crate::ir;
+use crate::span::Span;
 
 /// With more paths than this through a body, the prover gives up.
 const MAX_PATHS: usize = 64;
@@ -23,6 +24,20 @@ pub(super) enum ProofState {
     True,
     /// The clause is never true.
     False,
+    Unknown,
+}
+
+/// What is known about an `ensures` clause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EnsuresProof {
+    /// The clause is true for each value that a call returns, and cannot panic
+    /// itself.
+    True,
+    /// The clause is false for each value, also for one that no call returns.
+    AlwaysFalse,
+    /// Some call returns the value at this place, and the clause is false for
+    /// it.
+    BrokenAt(Span),
     Unknown,
 }
 
@@ -69,25 +84,34 @@ pub(super) fn prove_invariant(
         .verdict()
 }
 
-/// Proves an `ensures` clause for each path through the body.
+/// Proves an `ensures` clause for each path through the body. The body only
+/// runs after each `requires` clause was true.
 pub(super) fn prove_ensures(
     func: &ir::Function,
     clause: &ir::Expr,
     types: &dyn TypeNames,
-) -> ProofState {
+) -> EnsuresProof {
     let env = Env::of_params(func, types);
     let returned = Value::of_type(func.ret_type, types);
     let direct = Evaluation::of_clause(clause, &env, Some(returned))
         .logic(clause)
         .verdict();
-    if direct != ProofState::Unknown {
-        return direct;
+    match direct {
+        ProofState::True => return EnsuresProof::True,
+        ProofState::False => return EnsuresProof::AlwaysFalse,
+        ProofState::Unknown => {}
     }
 
+    let starts = match &func.requires {
+        Some(requires) => env.split(requires, true),
+        None => vec![env],
+    };
     let mut paths = Vec::new();
-    collect_block_paths(&func.body, env, &mut paths);
+    for start in starts {
+        collect_block_paths(&func.body, start, &mut paths);
+    }
     if paths.is_empty() || paths.len() > MAX_PATHS {
-        return ProofState::Unknown;
+        return EnsuresProof::Unknown;
     }
     let mut all_true = true;
     for path in &paths {
@@ -105,14 +129,14 @@ pub(super) fn prove_ensures(
             .verdict();
         match verdict {
             ProofState::True => {}
-            ProofState::False if path.is_taken() => return ProofState::False,
+            ProofState::False if path.is_taken() => return EnsuresProof::BrokenAt(path.span),
             ProofState::False | ProofState::Unknown => all_true = false,
         }
     }
     if all_true {
-        ProofState::True
+        EnsuresProof::True
     } else {
-        ProofState::Unknown
+        EnsuresProof::Unknown
     }
 }
 
@@ -275,6 +299,11 @@ impl Outcomes {
         }
     }
 
+    /// Whether nothing but `value` can happen.
+    fn is_only(self, value: bool) -> bool {
+        self.yes == value && self.no != value && !self.panics
+    }
+
     fn verdict(self) -> ProofState {
         if !self.yes {
             ProofState::False
@@ -339,15 +368,14 @@ impl Value {
 /// The parameters of a function at one place of its body. Nothing can write
 /// to a parameter, so a fact about one stays true.
 #[derive(Debug, Clone)]
-struct Env {
+struct Env<'f> {
     values: BTreeMap<String, Value>,
-    /// The conditions on the way to this place.
-    conditions: usize,
-    /// How many of them the values do not show.
-    unknown_conditions: usize,
+    /// The conditions on the way to this place that the values do not show, and
+    /// whether each one was true.
+    unknown_conditions: Vec<(&'f ir::Expr, bool)>,
 }
 
-impl Env {
+impl<'f> Env<'f> {
     fn new<'n>(
         names: impl Iterator<Item = (&'n String, ir::TypeId)>,
         types: &dyn TypeNames,
@@ -356,8 +384,7 @@ impl Env {
             values: names
                 .map(|(name, ty)| (name.clone(), Value::of_type(ty, types)))
                 .collect(),
-            conditions: 0,
-            unknown_conditions: 0,
+            unknown_conditions: Vec::new(),
         }
     }
 
@@ -368,7 +395,7 @@ impl Env {
 
     /// The places where `cond` is `truth`: none when it cannot be, and several
     /// for `a || b`.
-    fn split(self, cond: &ir::Expr, truth: bool) -> Vec<Env> {
+    fn split(self, cond: &'f ir::Expr, truth: bool) -> Vec<Self> {
         let outcomes = Evaluation::of_body(&self).logic(cond);
         if !(if truth { outcomes.yes } else { outcomes.no }) {
             return Vec::new();
@@ -396,11 +423,16 @@ impl Env {
                 }
                 if envs.len() > MAX_PLACES {
                     // `(a || b) && (c || d) && ...` doubles with each part.
-                    unsplit.conditions += 2;
-                    unsplit.unknown_conditions += 1;
+                    unsplit.unknown_conditions.push((cond, truth));
                     return vec![unsplit];
                 }
                 envs
+            }
+            _ if Evaluation::of_clause(cond, &self, None)
+                .logic(cond)
+                .is_only(truth) =>
+            {
+                vec![self]
             }
             _ => self.narrow(cond, truth).into_iter().collect(),
         }
@@ -408,14 +440,14 @@ impl Env {
 
     /// This place after a condition without `&&`, `||` and `!`. A comparison
     /// of a name with an integer literal narrows the name.
-    fn narrow(mut self, cond: &ir::Expr, truth: bool) -> Option<Env> {
-        self.conditions += 1;
+    fn narrow(mut self, cond: &'f ir::Expr, truth: bool) -> Option<Self> {
         let narrowed = name_and_range(cond, truth).and_then(|(name, range)| {
             let value = self.values.get(name)?.with_range(Some(range));
-            Some((name.to_string(), value))
+            let is_narrowed = matches!(value, Value::Int { .. });
+            is_narrowed.then(|| (name.to_string(), value))
         });
         let Some((name, value)) = narrowed else {
-            self.unknown_conditions += 1;
+            self.unknown_conditions.push((cond, truth));
             return Some(self);
         };
         if value.is_impossible() {
@@ -423,6 +455,44 @@ impl Env {
         }
         self.values.insert(name, value);
         Some(self)
+    }
+
+    /// Whether some arguments lead to this place. Each parameter can have each
+    /// of its values here, so its values show whether one simple condition can
+    /// hold. Two of them can exclude each other (`a > b && b > a`), and nothing
+    /// is known about a call or a product.
+    fn is_reached(&self) -> bool {
+        match self.unknown_conditions.as_slice() {
+            [] => true,
+            [(cond, truth)] => {
+                let outcomes = Evaluation::of_body(self).logic(cond);
+                self.is_simple(cond) && (if *truth { outcomes.yes } else { outcomes.no })
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `cond` is a `Bool` parameter, or compares a parameter with a
+    /// different one or with an integer.
+    fn is_simple(&self, cond: &ir::Expr) -> bool {
+        let ir::ExprKind::Binary { lhs, rhs, .. } = &cond.kind else {
+            return self.param(cond).is_some();
+        };
+        match (self.param(lhs), self.param(rhs)) {
+            (Some(left), Some(right)) => left != right,
+            (Some(_), None) => int_literal(rhs).is_some(),
+            (None, Some(_)) => int_literal(lhs).is_some(),
+            (None, None) => false,
+        }
+    }
+
+    /// The name of the parameter `expr`, when it can have each value of its type.
+    fn param<'e>(&self, expr: &'e ir::Expr) -> Option<&'e str> {
+        let ir::ExprKind::Var(name) = &expr.kind else {
+            return None;
+        };
+        let value = self.values.get(name)?;
+        matches!(value, Value::Int { .. } | Value::Plain).then_some(name)
     }
 }
 
@@ -490,8 +560,10 @@ fn int_literal(expr: &ir::Expr) -> Option<i128> {
 
 /// One way through a body to a result.
 struct Path<'f> {
-    env: Env,
+    env: Env<'f>,
     result: Outcome<'f>,
+    /// The place of the result.
+    span: Span,
 }
 
 enum Outcome<'f> {
@@ -505,33 +577,93 @@ enum Outcome<'f> {
 impl Path<'_> {
     /// Whether some call takes this path and returns.
     fn is_taken(&self) -> bool {
-        // One unknown condition alone can be true and false. Together with
-        // others it can be impossible (`a > b && b > a`).
-        let conditions_can_hold = self.env.unknown_conditions == 0 || self.env.conditions == 1;
-        conditions_can_hold
+        self.env.is_reached()
             && match self.result {
-                Outcome::Value(result) => stays(result, false),
+                Outcome::Value(result) => self.gives_value(result),
                 Outcome::Unit => true,
                 Outcome::Any => false,
             }
     }
+
+    /// Whether `result` has a value for some arguments that lead here.
+    fn gives_value(&self, result: &ir::Expr) -> bool {
+        let evaluation = Evaluation::of_clause(result, &self.env, None);
+        match evaluation.int(result) {
+            Some(number) if !number.panics => true,
+            // With one operation and without other conditions, the arguments
+            // give each value of the range.
+            Some(number) => {
+                self.env.unknown_conditions.is_empty()
+                    && is_one_operation(result)
+                    && !number.range.meet(evaluation.limits).is_empty()
+            }
+            None => has_value(result),
+        }
+    }
 }
 
-fn collect_block_paths<'f>(block: &'f ir::Block, env: Env, paths: &mut Vec<Path<'f>>) {
+/// Whether `expr` is one sum, difference or negation of literals and different
+/// names.
+fn is_one_operation(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => matches!(expr.kind, ir::ExprKind::Var(_)),
+        ir::ExprKind::Binary {
+            op: BinOp::Add | BinOp::Sub,
+            lhs,
+            rhs,
+        } => match (&lhs.kind, &rhs.kind) {
+            (ir::ExprKind::Var(left), ir::ExprKind::Var(right)) => left != right,
+            (ir::ExprKind::Var(_), _) => int_literal(rhs).is_some(),
+            (_, ir::ExprKind::Var(_)) => int_literal(lhs).is_some(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether `expr` always has a value: it has no call and no operator.
+fn has_value(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
+        | ir::ExprKind::Bool(_)
+        | ir::ExprKind::Char(_)
+        | ir::ExprKind::String(_)
+        | ir::ExprKind::Unit
+        | ir::ExprKind::Var(_) => true,
+        ir::ExprKind::Borrow { expr, .. } => has_value(expr),
+        ir::ExprKind::FieldAccess { base, .. } => has_value(base),
+        ir::ExprKind::Call { callee, args, .. } => {
+            let makes_value = matches!(
+                &callee.kind,
+                ir::ExprKind::Var(name) if matches!(name.as_str(), "Ok" | "Err" | "Some" | "None")
+            );
+            makes_value && args.iter().all(has_value)
+        }
+        _ => false,
+    }
+}
+
+fn collect_block_paths<'f>(block: &'f ir::Block, env: Env<'f>, paths: &mut Vec<Path<'f>>) {
     match &block.tail {
         _ if !block.stmts.is_empty() => paths.push(Path {
             env,
             result: Outcome::Any,
+            span: block.span,
         }),
         Some(tail) => collect_expr_paths(tail, env, paths),
         None => paths.push(Path {
             env,
             result: Outcome::Unit,
+            span: block.span,
         }),
     }
 }
 
-fn collect_expr_paths<'f>(expr: &'f ir::Expr, env: Env, paths: &mut Vec<Path<'f>>) {
+fn collect_expr_paths<'f>(expr: &'f ir::Expr, env: Env<'f>, paths: &mut Vec<Path<'f>>) {
     if paths.len() > MAX_PATHS {
         return;
     }
@@ -541,10 +673,11 @@ fn collect_expr_paths<'f>(expr: &'f ir::Expr, env: Env, paths: &mut Vec<Path<'f>
             then_block,
             else_block,
         } => {
-            if !stays(cond, true) {
+            if !stays(cond) {
                 paths.push(Path {
                     env: env.clone(),
                     result: Outcome::Any,
+                    span: cond.span,
                 });
             }
             for (block, truth) in [(then_block, true), (else_block, false)] {
@@ -558,13 +691,14 @@ fn collect_expr_paths<'f>(expr: &'f ir::Expr, env: Env, paths: &mut Vec<Path<'f>
         _ => paths.push(Path {
             env,
             result: Outcome::Value(expr),
+            span: expr.span,
         }),
     }
 }
 
-/// Whether the function goes on after `expr`: it has no `return` and no `?`.
-/// A call can panic or run forever, so `calls` says if one is allowed.
-fn stays(expr: &ir::Expr, calls: bool) -> bool {
+/// Whether the function goes on after `expr`, when it does not panic or run
+/// forever: it has no `return` and no `?`.
+fn stays(expr: &ir::Expr) -> bool {
     match &expr.kind {
         ir::ExprKind::Int(..)
         | ir::ExprKind::Float(..)
@@ -573,18 +707,10 @@ fn stays(expr: &ir::Expr, calls: bool) -> bool {
         | ir::ExprKind::String(_)
         | ir::ExprKind::Unit
         | ir::ExprKind::Var(_) => true,
-        ir::ExprKind::Unary { expr, .. } | ir::ExprKind::Borrow { expr, .. } => stays(expr, calls),
-        ir::ExprKind::FieldAccess { base, .. } => stays(base, calls),
-        ir::ExprKind::Binary { lhs, rhs, .. } => stays(lhs, calls) && stays(rhs, calls),
-        ir::ExprKind::Call { callee, args, .. } => {
-            let makes_value = matches!(
-                &callee.kind,
-                ir::ExprKind::Var(name) if matches!(name.as_str(), "Ok" | "Err" | "Some" | "None")
-            );
-            (calls || makes_value)
-                && stays(callee, calls)
-                && args.iter().all(|arg| stays(arg, calls))
-        }
+        ir::ExprKind::Unary { expr, .. } | ir::ExprKind::Borrow { expr, .. } => stays(expr),
+        ir::ExprKind::FieldAccess { base, .. } => stays(base),
+        ir::ExprKind::Binary { lhs, rhs, .. } => stays(lhs) && stays(rhs),
+        ir::ExprKind::Call { callee, args, .. } => stays(callee) && args.iter().all(stays),
         _ => false,
     }
 }
@@ -599,7 +725,7 @@ struct Number {
 
 /// The evaluation of expressions at one place.
 struct Evaluation<'e> {
-    env: &'e Env,
+    env: &'e Env<'e>,
     /// What `result` means in an `ensures` clause.
     result: Option<Value>,
     /// Arithmetic with a result outside of these limits can panic.
@@ -845,6 +971,52 @@ mod tests {
                 "fn f(x: Int) -> Int ensures result > 0 { if x < 1 { return 1 } else { return x } }",
             ],
         );
+    }
+
+    #[test]
+    fn only_a_path_that_some_call_takes_breaks_a_clause() {
+        let function = |condition: &str, result: &str| {
+            format!("fn f(x: Int, y: Int, on: Bool) -> Int ensures result > 0 {{ if {condition} {{ {result} }} else {{ 1 }} }}")
+        };
+        for condition in ["x > y", "x != 5", "on", "!on", "true", "x == x"] {
+            assert_eq!(verdict(&function(condition, "-1")), "E4002", "{condition}");
+        }
+        // The first three are never true, and the prover does not see it.
+        for condition in [
+            "g(x)",
+            "x * x < 0",
+            "x > y && y > x",
+            "x + 1 > y",
+            "on && x > y",
+        ] {
+            assert_eq!(verdict(&function(condition, "-1")), "E4003", "{condition}");
+        }
+        // Here the condition is true, but no call returns `x - y`.
+        assert_eq!(
+            verdict("fn f(x: UInt8, y: UInt8) -> UInt8 ensures result > 9 { if x < y { if x < 9 { x - y } else { 10 } } else { 10 } }"),
+            "E4003"
+        );
+        assert_eq!(verdict(&function("x < 5", "x - 9")), "E4002");
+        assert_eq!(verdict(&function("x < 5", "x / 9 - 9")), "E4003");
+    }
+
+    #[test]
+    fn a_body_runs_only_when_its_requirements_hold() {
+        let verdict_of_ensures = |requires: &str| {
+            let source = format!("fn f(x: Int, y: Int) -> Int requires {requires} ensures result > 0 {{ if x > y {{ x }} else {{ y }} }}");
+            let (program, diagnostics) = parse(&source, "test.aic");
+            assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
+            let program = build(&program.expect("program"));
+            let verdicts = verify_static(&program, "test.aic");
+            let ensures = verdicts.last().expect("a verdict");
+            assert!(ensures.message.contains("ensures"), "{ensures:#?}");
+            ensures.code.clone()
+        };
+        assert_eq!(verdict_of_ensures("x > 0 && y > 0"), "E4005");
+        assert_eq!(verdict_of_ensures("x > 0 requires y > 0"), "E4005");
+        assert_eq!(verdict_of_ensures("x > 0"), "E4003");
+        assert_eq!(verdict_of_ensures("x < 0 && y < 0"), "E4002");
+        assert_eq!(verdict_of_ensures("x < 0 && y < 0 && g(x)"), "E4003");
     }
 
     #[test]

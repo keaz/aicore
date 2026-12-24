@@ -55,10 +55,12 @@ fn main() -> Int {
 - Contracts run in pure mode; effectful calls in contract expressions are rejected (`E2002`), and so is `return` (`E1279`).
 - Static contract verifier (`verify_static`) classifies obligations into:
   - statically false: compile-time error (`E4001`, `E4002`, `E4004`), for example `requires 1 > 2`, or `requires x < 0` for a `UInt8`
+    - `E4002` is also the error for an `ensures` clause that is false for a value which some call returns. It shows the place of that value.
   - statically true: compile-time discharge note (`E4005`), for example `requires true`
   - unknown: residual runtime obligation note (`E4003`)
 - A clause counts as true only when it is true for each value of its names and cannot panic itself. `requires x + 1 > x` stays a run-time check, because `x + 1` overflows for the largest `Int`.
-- The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). It splits an `if` at the end of the body into its paths and follows `+`, `-` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
+- The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
+- A path with a value that breaks an `ensures` clause is an error only when it is certain that some call takes the path. The verifier is certain about comparisons of parameters with integers, and about one condition that is a `Bool` parameter or compares two parameters. After `if is_odd(x)` or `if x * x < 0` it is not, and the clause stays a run-time check.
 - A value of type `Float`, or one that can contain a `Float`, can be different from itself (NaN), and so can a type with its own `Eq`. So `requires x == x` stays a run-time check for them.
 - Runtime lowering (`lower_runtime_asserts`) performs:
   - `requires`: inserted as entry assertions, one per clause that is not discharged
@@ -71,7 +73,7 @@ fn main() -> Int {
 ## Diagnostic mapping
 
 - `E4001`: statically false `requires`
-- `E4002`: statically false `ensures`
+- `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual runtime obligation (note)
 - `E4004`: statically false struct invariant
 - `E4005`: statically discharged obligation (note)

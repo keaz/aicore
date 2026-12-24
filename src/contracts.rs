@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
 use crate::ir;
 
 mod intervals;
 
 pub(crate) use intervals::TypeNames;
-use intervals::{prove_ensures, prove_invariant, prove_requires, ProofState};
+use intervals::{prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState};
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -123,7 +123,7 @@ fn verify_function_contracts(
 
     for ens in func.ensures_clauses() {
         match prove_ensures(func, ens, types) {
-            ProofState::False => diagnostics.push(
+            EnsuresProof::AlwaysFalse => diagnostics.push(
                 Diagnostic::error(
                     "E4002",
                     format!("ensures contract for '{}' is always false", func.name),
@@ -132,7 +132,30 @@ fn verify_function_contracts(
                 )
                 .with_help("fix the postcondition expression"),
             ),
-            ProofState::True => diagnostics.push(discharge_note(
+            EnsuresProof::BrokenAt(result) => {
+                let mut diagnostic = Diagnostic::error(
+                    "E4002",
+                    format!(
+                        "'{}' can return a value that breaks its ensures contract",
+                        func.name
+                    ),
+                    item_file,
+                    ens.span,
+                )
+                .with_help(
+                    "return another value on this path, exclude the arguments that lead to it \
+                     with `requires`, or change the clause",
+                );
+                diagnostic.spans.push(DiagnosticSpan {
+                    file: item_file.to_string(),
+                    start: result.start,
+                    end: result.end,
+                    label: Some("this result breaks the clause".to_string()),
+                    ..DiagnosticSpan::default()
+                });
+                diagnostics.push(diagnostic);
+            }
+            EnsuresProof::True => diagnostics.push(discharge_note(
                 item_file,
                 ens.span,
                 format!(
@@ -140,7 +163,7 @@ fn verify_function_contracts(
                     func.name
                 ),
             )),
-            ProofState::Unknown => diagnostics.push(residual_note(
+            EnsuresProof::Unknown => diagnostics.push(residual_note(
                 item_file,
                 ens.span,
                 format!(
@@ -173,7 +196,7 @@ pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNa
     }
     func.ensures
         .as_ref()
-        .is_some_and(|ens| prove_ensures(func, ens, types) != ProofState::True)
+        .is_some_and(|ens| prove_ensures(func, ens, types) != EnsuresProof::True)
 }
 
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
@@ -261,7 +284,7 @@ fn lower_function_contracts(
     let residual_ensures = func
         .ensures_clauses()
         .into_iter()
-        .filter(|ens| prove_ensures(func, ens, types) != ProofState::True)
+        .filter(|ens| prove_ensures(func, ens, types) != EnsuresProof::True)
         .cloned()
         .collect::<Vec<_>>();
 
@@ -1897,7 +1920,7 @@ fn make(x: Int) -> NonEmpty {
     fn repeated_clauses_lower_to_one_assert_per_residual_clause() {
         let src = r#"
 fn f(x: Int) -> Int requires x > 0 requires true requires x < 10 ensures result > 0 ensures true ensures result < 10 {
-    x
+    x * x
 }
 struct Counter { value: Int }
 impl Counter {

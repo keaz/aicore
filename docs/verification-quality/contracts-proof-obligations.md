@@ -11,7 +11,7 @@ This runbook documents the static verifier model in the Rust compiler (`src/cont
 Diagnostics:
 
 - `E4001`: statically false `requires`
-- `E4002`: statically false `ensures`
+- `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual obligation kept for runtime assertion
 - `E4004`: statically false `invariant`
 - `E4005`: obligation discharged at compile time

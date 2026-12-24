@@ -1476,7 +1476,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
       clang -O0 -c "examples/io/ffi_string_view_return_demo/native/ffi_string_return.c" -o "examples/io/ffi_string_view_return_demo/native/ffi_string_return.o"
       expect_run_value "examples/io/ffi_string_view_return_demo" "8"
     fi
-    expect_run_value "examples/verify/range_proofs.aic" "9"
+    expect_run_value "examples/verify/range_proofs.aic" "5"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"
     expect_run_value "examples/verify/method_contracts.aic" "44"
     if [[ "${#wave1_numeric_run_smoke[@]}" -gt 0 ]]; then

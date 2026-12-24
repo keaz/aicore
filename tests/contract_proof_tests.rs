@@ -15,6 +15,8 @@ use tempfile::tempdir;
 
 const FUNCTIONS: usize = 250;
 
+const ALWAYS_FALSE: &str = "E4002 always";
+
 /// What a clause did in some run, one bit each.
 const TRUE: u32 = 1;
 const FALSE: u32 = 2;
@@ -53,15 +55,26 @@ impl Type {
     }
 }
 
+/// Functions for conditions that the verifier does not look into.
+const HELPERS: &str = r#"
+fn never_Int(n: Int) -> Bool { n > 4 && n < 2 }
+fn never_Int8(n: Int8) -> Bool { n > 4i8 && n < 2i8 }
+fn never_UInt8(n: UInt8) -> Bool { n > 4u8 && n < 2u8 }
+fn never_Bool(n: Bool) -> Bool { n && !n }
+fn never_Float(n: Float) -> Bool { n > 4.0 && n < 2.0 }
+"#;
+
+/// The values hold each literal of `Source::literal`, so a comparison with one is
+/// true and false in some run.
 const PRELUDE: &str = r#"
 import std.concurrent;
 import std.io;
 import std.vec;
 
 fn values_Int() -> Vec[Int] {
-    [-9223372036854775808, -8, -3, -1, 0, 1, 2, 3, 4, 5, 6, 8, 9223372036854775807]
+    [-9223372036854775808, -8, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 9223372036854775807]
 }
-fn values_Int8() -> Vec[Int8] { [-128i8, -8i8, -3i8, -1i8, 0i8, 1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 127i8] }
+fn values_Int8() -> Vec[Int8] { [-128i8, -8i8, -5i8, -4i8, -3i8, -2i8, -1i8, 0i8, 1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 127i8] }
 fn values_UInt8() -> Vec[UInt8] { [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 8u8, 254u8, 255u8] }
 fn values_Bool() -> Vec[Bool] { [true, false] }
 fn values_Float() -> Vec[Float] { let zero = 0.0; [zero / zero, -1.5, 0.0, 2.0] }
@@ -80,14 +93,17 @@ fn seen(clause: Option[Bool]) -> Int {
 }
 "#;
 
-/// A function with two parameters `a` and `b`, a `requires` and an `ensures`
-/// clause.
+/// Three functions with the parameters `a` and `b`: one with a `requires` clause,
+/// one that returns a wrong result when the condition `reached` is true, and one
+/// with a random body and an `ensures` clause, which can use what it `assumes`.
 struct Case {
     params: [Type; 2],
     ret: Type,
-    body: String,
     requires: String,
+    reached: String,
+    assumes: Option<String>,
     ensures: String,
+    body: String,
 }
 
 impl Case {
@@ -96,16 +112,15 @@ impl Case {
         let params = [types[random.below(3)], types[random.below(5)]];
         let ret = params[random.below(2)];
         let mut names = vec![("a", params[0]), ("b", params[1])];
-        let body = Source {
+        let mut source = Source {
             random,
             names: &names,
-        }
-        .body(ret, 3);
-        let requires = Source {
-            random,
-            names: &names,
-        }
-        .condition(2);
+        };
+        let depth = 1 + source.random.below(3);
+        let body = source.body(ret, depth);
+        let requires = source.condition(2);
+        let reached = source.condition(1);
+        let assumes = (source.random.below(3) == 0).then(|| source.condition(1));
         names.push(("result", ret));
         let ensures = Source {
             random,
@@ -115,9 +130,11 @@ impl Case {
         Self {
             params,
             ret,
-            body,
             requires,
+            reached,
+            assumes,
             ensures,
+            body,
         }
     }
 
@@ -176,6 +193,11 @@ impl Source<'_> {
 
     fn comparison(&mut self) -> String {
         let (name, ty) = self.names[self.random.below(self.names.len())];
+        match self.random.below(12) {
+            0 => return format!("never_{}({name})", ty.name()),
+            1 if ty.is_integer() => return format!("({name} * {name}) < 0{}", ty.suffix()),
+            _ => {}
+        }
         if ty == Type::Bool && self.random.below(2) == 0 {
             return name.to_string();
         }
@@ -259,17 +281,21 @@ impl Random {
     }
 }
 
-/// The code of the verdict about each clause, by the name of the function.
+/// The verdict about each clause, by the name of the function: the code, or
+/// `ALWAYS_FALSE` for an `ensures` that no result can fulfill.
 fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
-    let mut source = String::new();
+    let mut source = HELPERS.to_string();
     for (index, case) in cases.iter().enumerate() {
         let (signature, ret) = (case.signature(), case.ret.name());
         let Case {
-            body,
             requires,
+            reached,
             ensures,
+            body,
             ..
         } = case;
+        let assumes = case.assumes.as_ref();
+        let assumes = assumes.map_or(String::new(), |clause| format!("requires {clause}"));
         writeln!(
             source,
             "fn requires{index}({signature}) -> Int requires {requires} {{ 0 }}"
@@ -277,7 +303,12 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
         .unwrap();
         writeln!(
             source,
-            "fn ensures{index}({signature}) -> {ret} ensures {ensures} {{ {body} }}"
+            "fn reached{index}({signature}) -> Int ensures result > 0 {{ if {reached} {{ -1 }} else {{ 1 }} }}"
+        )
+        .unwrap();
+        writeln!(
+            source,
+            "fn ensures{index}({signature}) -> {ret} {assumes} ensures {ensures} {{ {body} }}"
         )
         .unwrap();
     }
@@ -300,44 +331,61 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
             .split('\'')
             .nth(1)
             .expect("function name");
-        verdicts.insert(name.to_string(), diagnostic.code.clone());
+        if name.starts_with("ensures") && diagnostic.message.starts_with("requires") {
+            continue;
+        }
+        let never = diagnostic.code == "E4002" && diagnostic.message.ends_with("always false");
+        let verdict = if never {
+            ALWAYS_FALSE
+        } else {
+            &diagnostic.code
+        };
+        verdicts.insert(name.to_string(), verdict.to_string());
     }
-    assert_eq!(verdicts.len(), 2 * cases.len());
+    assert_eq!(verdicts.len(), 3 * cases.len());
     verdicts
 }
 
 /// What each clause did in the runs, by the name of the function.
 fn outcomes(cases: &[Case]) -> BTreeMap<String, u32> {
-    let mut source = PRELUDE.to_string();
+    let mut source = [PRELUDE, HELPERS].concat();
     let effects = "effects { io, concurrency } capabilities { io, concurrency }";
     for (index, case) in cases.iter().enumerate() {
         let (signature, ret) = (case.signature(), case.ret.name());
         let [a, b] = case.params.map(Type::name);
         let Case {
-            body,
             requires,
+            reached,
             ensures,
+            body,
             ..
         } = case;
+        let assumes = case.assumes.as_deref().unwrap_or("true");
         write!(
             source,
             r#"
 fn body{index}({signature}) -> {ret} {{ {body} }}
 fn requires{index}({signature}) -> Bool {{ {requires} }}
+fn reached{index}({signature}) -> Bool {{ !({reached}) }}
+fn assumes{index}({signature}) -> Bool {{ {assumes} }}
 fn ensures{index}({signature}, result: {ret}) -> Bool {{ {ensures} }}
 fn run{index}() -> () {effects} {{
     let mut before = 0;
+    let mut path = 0;
     let mut after = 0;
     for a in values_{a}() {{
         for b in values_{b}() {{
             before = before | seen(attempt(|| -> Bool {{ requires{index}(a, b) }}));
+            path = path | seen(attempt(|| -> Bool {{ reached{index}(a, b) }}));
+            let runs = attempt(|| -> Bool {{ assumes{index}(a, b) }});
             match attempt(|| -> {ret} {{ body{index}(a, b) }}) {{
-                Some(value) => {{ after = after | seen(attempt(|| -> Bool {{ ensures{index}(a, b, value) }})); }},
-                None => (),
+                Some(value) if runs == Some(true) => {{ after = after | seen(attempt(|| -> Bool {{ ensures{index}(a, b, value) }})); }},
+                _ => (),
             }}
         }}
     }}
     println_str(f"requires{index} {{before}}");
+    println_str(f"reached{index} {{path}}");
     println_str(f"ensures{index} {{after}}");
 }}
 "#
@@ -382,13 +430,18 @@ fn verdicts_agree_with_real_runs() {
     for (name, code) in &verdicts {
         *counts.entry(code.as_str()).or_insert(0) += 1;
         let seen = outcomes[name];
+        // A condition that panics ends the call before it returns something.
+        let is_path = name.starts_with("reached");
+        let fails = if is_path { FALSE } else { FALSE | PANIC };
         let agrees = match code.as_str() {
             // Proved: true each time, and the clause cannot panic.
-            "E4005" => seen & (FALSE | PANIC) == 0,
+            "E4005" => seen & fails == 0,
             // `requires` is never true.
             "E4001" => seen & TRUE == 0,
             // `ensures` is false for some call.
-            "E4002" => seen & (FALSE | PANIC) != 0,
+            "E4002" => seen & fails != 0,
+            // `ensures` is false for each call that returns.
+            ALWAYS_FALSE => seen & TRUE == 0,
             _ => true,
         };
         if !agrees {
@@ -397,10 +450,12 @@ fn verdicts_agree_with_real_runs() {
                 .parse::<usize>()
                 .unwrap()];
             wrong.push(format!(
-                "{name} is {code}, outcomes {seen:03b}: fn({}) -> {} requires {} ensures {} {{ {} }}",
+                "{name} is {code}, outcomes {seen:03b}: fn({}) -> {} requires {} reached {} assumes {:?} ensures {} {{ {} }}",
                 case.signature(),
                 case.ret.name(),
                 case.requires,
+                case.reached,
+                case.assumes,
                 case.ensures,
                 case.body
             ));
