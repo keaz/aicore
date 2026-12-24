@@ -727,3 +727,193 @@ fn two_packages_cannot_have_a_module_of_the_same_name() {
         .collect();
     assert_eq!(codes, ["E2105"]);
 }
+
+const PATHS_UTIL: &str = r#"module <m>.util;
+import std.io;
+pub struct Id { pub n: Int, pub <f>: Int }
+pub struct Pair[T] { pub l: T, pub r: T }
+pub struct Meters(pub Int);
+pub struct Origin;
+pub enum Shape { Dot, Circle(Int), Jump { x: Int } }
+pub trait Show[T] { fn show(self: Self) -> Int; }
+pub trait Talk { fn talk(self: Self) -> Int; }
+const LIMIT: Int = <k>;
+type Num = <num>;
+struct Hidden { h: Int }
+impl Id { pub fn make(n: Int) -> Id { Id { n: n, <f>: <k> } }
+  pub fn total(self) -> Int { self.n + self.<f> }
+  pub fn pick[T](self, x: T) -> T { x } }
+pub fn show_id(x: Id) -> Int { x.n * 100 + x.<f> }
+"#;
+
+const PATHS_ONLY: &str = r#"module a.only;
+pub struct Lone { pub v: Int }
+pub struct One(pub Int);
+pub struct Zero;
+pub enum Dir { Up, Down(Int) }
+const ONLY: Int = 11;
+pub struct Hold { pub v: Int }
+impl Hold { pub fn make() -> Hold { Hold { v: 1 } } }
+"#;
+
+const PATHS_MAIN: &str = r#"module app.main;
+import std.io;
+import std.vec;
+import std.box;
+import std.string;
+import a.util;
+import b.util;
+import a.only;
+
+struct Both { x: a.util.Id, y: Option[b.util.Id] }
+enum Any { A(a.util.Id), B(b.util.Id) }
+struct Z { z: Int }
+impl a.util.Show[Z] { fn show(self: Z) -> Int { self.z } }
+impl a.util.Talk[Z] { fn talk(self: Z) -> Int { self.z } }
+trait Lone[T] { fn lone(self: Self) -> Int; }
+type Ids = Vec[a.util.Id];
+
+fn f(x: a.util.Id, g: Fn(b.util.Id) -> Int) -> b.util.Id { b.util.Id { n: x.n + g(b.util.Id::make(4)), b: 1 } }
+fn s[T: a.util.Show](x: T) -> Int { x.show() }
+fn w[T](x: T) -> Int where T: a.util.Show { x.show() }
+fn d(x: dyn a.util.Talk) -> Int { x.talk() }
+fn gen[Lone2](x: Lone2, l: a.only.Lone) -> Int { l.v }
+fn hide[Lone](x: Lone, l: only.Lone) -> Int { l.v }
+fn boxed(b: box.Box[a.util.Id], v: std.vec.Vec[Int]) -> Int { vec.vec_len(v) + (*b).n }
+fn sh(s: a.util.Shape) -> Int {
+    match s { a.util.Shape::Dot => 0, a.util.Shape::Circle(n) => n, a.util.Shape::Jump { x } => x * 2 }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let p: a.util.Id = a.util.Id { n: 1, a: 2 };
+    let q = f(p, |y: b.util.Id| -> Int { b.util.show_id(y) });
+    println_int(p.total() * 1000 + q.total());
+    let both = Both { x: p, y: Some(q) };
+    let Both { x, y } = both;
+    let a.util.Id { n, .. } = x;
+    println_int(n + match y { Some(b.util.Id { n: k, b: j }) => k + j, None => 0 });
+    println_int(a.util.LIMIT * 10 + b.util.LIMIT);
+    let m = a.util.Meters(7);
+    let o = b.util.Origin;
+    println_int(match m { a.util.Meters(k) => k } + match o { b.util.Origin => 1 });
+    println_int(sh(a.util.Shape::Circle(5)) + sh(a.util.Shape::Dot) + sh(a.util.Shape::Jump { x: 4 }));
+    println_int(s(Z { z: 1 }) + w(Z { z: 2 }) + d(Z { z: 3 }));
+    println_int(gen(1, a.only.Lone { v: 8 }) + hide(true, only.Lone { v: 9 }));
+    let num: a.util.Num = 6;
+    let txt: b.util.Num = "txt";
+    println_int(num); println_str(txt);
+    let v: Vec[a.util.Id] = [a.util.Id::make(2), p];
+    let ids: Ids = v;
+    println_int(boxed(box.new_box(p), [1, 2, 3]) + vec.vec_len(ids) + p.pick::[Int](4));
+    println_int(only.ONLY + a.only.ONLY);
+    let ONLY = 1;
+    println_int(a.only.ONLY + ONLY);
+    let u = a.only.One(3);
+    let z = a.only.Zero;
+    println_int(match u { a.only.One(k) => k } + match z { a.only.Zero => 5 });
+    println_int(match a.only.Dir::Down(6) { a.only.Dir::Up => 0, Down(k) => k });
+    println_int(only.Hold::make().v + vec.vec_len(vec.new_vec::[a.util.Id]()));
+    if p.n == a.util.LIMIT { println_int(1); } else { println_int(2); }
+    if let a.util.Id { n: 1, a: r } = p { println_int(r); }
+    println_int(a.util.Pair { l: 1, r: 2 }.r);
+    0
+}
+"#;
+
+fn with_paths(main: &str) -> Vec<(String, String)> {
+    let a = [("m", "a"), ("f", "a"), ("k", "3"), ("num", "Int")];
+    let b = [("m", "b"), ("f", "b"), ("k", "5"), ("num", "String")];
+    vec![
+        ("a/util.aic".to_string(), filled(PATHS_UTIL, &a)),
+        ("b/util.aic".to_string(), filled(PATHS_UTIL, &b)),
+        ("a/only.aic".to_string(), PATHS_ONLY.to_string()),
+        ("main.aic".to_string(), main.to_string()),
+    ]
+}
+
+/// A path names a type, a trait or a constant of one module in every place
+/// where a name can be written.
+#[test]
+fn a_path_names_the_declaration_of_one_module() {
+    let expected = [
+        "3407", "408", "35", "8", "13", "6", "17", "6", "txt", "10", "22", "12", "8", "6", "1",
+        "2", "2", "2",
+    ];
+    assert_eq!(printed(&as_files(&with_paths(PATHS_MAIN))), expected);
+    // The formatter keeps the paths.
+    let dir = project(&as_files(&with_paths(PATHS_MAIN)));
+    succeeded(aic(&["fmt", "src/main.aic"], dir.path()));
+    succeeded(aic(&["fmt", "src/main.aic", "--check"], dir.path()));
+    let formatted = fs::read_to_string(dir.path().join("src/main.aic")).expect("read source");
+    assert_eq!(printed(&as_files(&with_paths(&formatted))), expected);
+}
+
+#[test]
+fn a_path_that_names_nothing_is_an_error() {
+    let imports =
+        "module app.main;\nimport std.vec;\nimport a.util;\nimport b.util;\nimport a.only;\n";
+    let alias =
+        "E2104 ambiguous module alias 'util': imports 'a.util' and 'b.util' both end in 'util'";
+    let cases = [
+        (
+            "fn f(x: a.util.Nope) -> Int { 1 }",
+            "E1228 module 'a.util' has no type 'Nope'",
+        ),
+        (
+            "fn f(x: a.nope.Id) -> Int { 1 }",
+            "E2102 module qualifier 'a.nope' is not imported",
+        ),
+        ("fn f(x: util.Id) -> Int { 1 }", alias),
+        ("fn f(x: util.Nope) -> Int { 1 }", alias),
+        ("fn f() -> Int { util.LIMIT }", alias),
+        (
+            "fn f(x: a.util.Hidden) -> Int { 1 }",
+            "E1228 unknown type 'a.util.Hidden'",
+        ),
+        (
+            "fn f() -> Int { a.util.Nope { h: 1 }; 1 }",
+            "E1224 module 'a.util' has no type 'Nope'",
+        ),
+        (
+            "fn f() -> Int { a.nope.Id { h: 1 }; 1 }",
+            "E2102 module qualifier 'a.nope' is not imported",
+        ),
+        (
+            "fn f() -> Int { a.util.Nope::make(1); 1 }",
+            "E1218 unknown callable 'a.util.Nope::make'",
+        ),
+        (
+            "fn f() -> Int { a.util.Meters(1, 2); 1 }",
+            "E1213 tuple struct 'a.util.Meters' takes 1 field(s), got 2",
+        ),
+        (
+            "fn f() -> Int { match a.util.Meters(1) { b.util.Meters(n) => 1 } }",
+            "E1245 struct pattern 'b.util.Meters' does not match scrutinee type 'a.util.Meters'",
+        ),
+        (
+            "fn f() -> Int { let x: a.util.Id = b.util.Id::make(1); 1 }",
+            "E1204 let binding 'x' expected type 'a.util.Id', found 'b.util.Id'",
+        ),
+        (
+            "fn f[T: a.util.Nope](x: T) -> Int { 1 }",
+            "E1259 unknown trait bound 'a.util.Nope' on generic parameter 'T'",
+        ),
+        ("fn f(x: a.) -> Int { 1 }", "E1027 expected path segment"),
+        (
+            "fn f[Vec](x: vec.Vec[Int], y: Vec) -> Int { 1 }",
+            "E2104 type name 'Vec' is ambiguous: module 'std.vec' and a type parameter declare it",
+        ),
+    ];
+    thread::scope(|scope| {
+        for (item, expected) in cases {
+            scope.spawn(move || {
+                let main = format!("{imports}{item}\nfn main() -> Int {{ 0 }}\n");
+                let found = errors(&as_files(&with_paths(&main)));
+                assert!(
+                    found.iter().any(|error| error == expected),
+                    "{item}: {found:?}"
+                );
+            });
+        }
+    });
+}

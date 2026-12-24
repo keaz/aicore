@@ -8,6 +8,10 @@
 //! names of their own in the same way. A program without equal names stays as it
 //! is.
 //!
+//! A program can write the module in front of a name, as in `a.util.Id` or
+//! `util.Id`. The pass replaces the path by the name of its own, so no later pass
+//! has to know paths. A path that leads nowhere stays for the checker to report.
+//!
 //! The new name is the written one, followed by the module between two letters
 //! that no source name can have: `Idǀaǁutilǂ` for `Id` of the module `a.util`.
 //! They are letters, so text that is split into words keeps the name in one
@@ -250,6 +254,8 @@ struct Declaration {
     module: String,
     group: Group,
     is_function: bool,
+    /// A struct whose name is a value or a constructor: `Origin`, `Meters(5)`.
+    is_positional: bool,
     visibility: ast::Visibility,
     /// Its own name, when it has one.
     renamed: Option<String>,
@@ -264,7 +270,8 @@ enum Meaning {
     /// A name for several types that the module sees, and which they are.
     Ambiguous {
         first: String,
-        found: Vec<String>,
+        modules: Vec<String>,
+        other: Option<&'static str>,
     },
 }
 
@@ -289,22 +296,27 @@ pub struct Modules<'a> {
 pub fn separate(program: &ast::Program, modules: &Modules) -> Separated {
     let mut names = Names::collect(program, modules);
     names.choose(program);
-    let is_changed = (names.declarations.values().flatten()).any(|found| found.renamed.is_some());
-    if !is_changed {
-        return Separated {
-            program: None,
-            diagnostics: names.diagnostics,
-        };
+    let mut items = names.items(program);
+    if !names.wanted.is_empty() {
+        // A type that a path names gets a name of its own too, so that nothing
+        // else can stand for it.
+        let wanted = std::mem::take(&mut names.wanted);
+        names = Names::collect(program, modules);
+        names.wanted = wanted;
+        names.choose(program);
+        items = names.items(program);
     }
-    let mut program = program.clone();
-    for (index, item) in program.items.iter_mut().enumerate() {
-        names.current = names.module_of(index);
-        if !is_std(&names.current) {
-            names.item(item);
+    let is_changed = names.has_paths
+        || (names.declarations.values().flatten()).any(|found| found.renamed.is_some());
+    let program = is_changed.then(|| {
+        let mut program = program.clone();
+        for (index, item) in items {
+            program.items[index] = item;
         }
-    }
+        program
+    });
     Separated {
-        program: Some(program),
+        program,
         diagnostics: names.diagnostics,
     }
 }
@@ -325,6 +337,9 @@ struct Names<'a> {
     /// The type parameters and the variables in scope.
     generics: Vec<String>,
     locals: Vec<String>,
+    /// The declarations without a name of their own that a path names.
+    wanted: BTreeSet<(String, String, Group)>,
+    has_paths: bool,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -338,6 +353,8 @@ impl<'a> Names<'a> {
             current: String::new(),
             generics: Vec::new(),
             locals: Vec::new(),
+            wanted: BTreeSet::new(),
+            has_paths: false,
             diagnostics: Vec::new(),
         };
         for (index, item) in program.items.iter().enumerate() {
@@ -375,6 +392,8 @@ impl<'a> Names<'a> {
                 ast::Item::Impl(_) => continue,
             };
             let is_function = matches!(item, ast::Item::Function(func) if func.name == name);
+            let is_positional =
+                matches!(item, ast::Item::Struct(def) if def.shape != ast::StructShape::Named);
             if group == Group::Types && !is_std(&module) && LANGUAGE_TYPES.contains(&name) {
                 names.diagnostics.push(
                     Diagnostic::error(
@@ -397,11 +416,26 @@ impl<'a> Names<'a> {
                 module,
                 group,
                 is_function,
+                is_positional,
                 visibility,
                 renamed: None,
             });
         }
         names
+    }
+
+    /// The items of the program outside of `std`, with the new names.
+    fn items(&mut self, program: &ast::Program) -> Vec<(usize, ast::Item)> {
+        let mut items = Vec::new();
+        for (index, item) in program.items.iter().enumerate() {
+            self.current = self.module_of(index);
+            if !is_std(&self.current) {
+                let mut item = item.clone();
+                self.item(&mut item);
+                items.push((index, item));
+            }
+        }
+        items
     }
 
     fn module_of(&self, index: usize) -> String {
@@ -443,8 +477,9 @@ impl<'a> Names<'a> {
                 if is_std(module) || keeps_name {
                     continue;
                 }
-                let is_shared =
-                    (found.iter()).any(|other| other.group == group && other.module != *module);
+                let path = (module.clone(), name.clone(), group);
+                let is_shared = self.wanted.contains(&path)
+                    || (found.iter()).any(|other| other.group == group && other.module != *module);
                 let new = if is_shared {
                     separate_name(name, module)
                 } else if group == Group::Types && is_known(name) {
@@ -490,6 +525,7 @@ impl<'a> Names<'a> {
             }
         }
         self.payloads = payloads;
+        self.wanted.clear();
     }
 
     /// What `name` stands for in the current module. A type parameter hides
@@ -499,12 +535,9 @@ impl<'a> Names<'a> {
             return Meaning::AsWritten;
         };
         let of_kind = || found.iter().filter(|it| it.group == group);
-        let is_hidden = match group {
-            Group::Types => self.generics.iter().any(|generic| generic == name),
-            Group::Traits => false,
-            Group::Values => self.locals.iter().any(|local| local == name),
-        };
-        if is_hidden || of_kind().all(|declaration| declaration.renamed.is_none()) {
+        if self.hidden_by(name, group).is_some()
+            || of_kind().all(|declaration| declaration.renamed.is_none())
+        {
             return Meaning::AsWritten;
         }
         let as_meaning = |declaration: &Declaration| match &declaration.renamed {
@@ -520,7 +553,7 @@ impl<'a> Names<'a> {
         let imported: Vec<&Declaration> = others()
             .filter(|it| imports.is_some_and(|imports| imports.contains(&it.module)))
             .collect();
-        let mut places: Vec<String> = Vec::new();
+        let mut modules: Vec<String> = Vec::new();
         for declaration in &imported {
             // The types of `std` with one name are one type to the compiler.
             let is_listed = is_std(&declaration.module)
@@ -528,19 +561,18 @@ impl<'a> Names<'a> {
                     .take_while(|it| !std::ptr::eq(**it, *declaration))
                     .any(|it| is_std(&it.module));
             if !is_listed {
-                places.push(format!("module '{}'", declaration.module));
+                modules.push(declaration.module.clone());
             }
         }
         let is_prelude = group == Group::Types && PRELUDE_TYPES.contains(&name);
         let from_std = imported.iter().any(|it| is_std(&it.module));
-        if is_prelude && !from_std && !places.is_empty() {
-            places.push("the language".to_string());
-        }
-        if places.len() > 1 {
+        let other = (is_prelude && !from_std).then_some("the language");
+        if modules.len() + usize::from(other.is_some()) > 1 && !modules.is_empty() {
             let first = (imported.iter()).find_map(|it| it.renamed.clone());
             return Meaning::Ambiguous {
                 first: first.unwrap_or_else(|| name.to_string()),
-                found: places,
+                modules,
+                other,
             };
         }
         if let Some(declaration) = imported.first() {
@@ -553,6 +585,86 @@ impl<'a> Names<'a> {
             (Some(only), None) if !is_prelude => as_meaning(only),
             _ => Meaning::AsWritten,
         }
+    }
+
+    /// What hides the declarations with the name `name`.
+    fn hidden_by(&self, name: &str, group: Group) -> Option<&'static str> {
+        let (names, what) = match group {
+            Group::Types => (&self.generics, "a type parameter"),
+            Group::Traits => return None,
+            Group::Values => (&self.locals, "a variable"),
+        };
+        names.iter().any(|it| it == name).then_some(what)
+    }
+
+    /// The modules that `path` names in the current one, as for a call: the
+    /// import that ends with this word, or the module with this full path.
+    fn modules_named(&self, path: &str) -> Vec<String> {
+        let imports = self.modules.imports.get(&self.current);
+        let imports = || imports.into_iter().flatten();
+        let tails = imports().filter(|it| it.rsplit('.').next() == Some(path));
+        let tails: Vec<String> = tails.cloned().collect();
+        let is_full_path = path == self.current || imports().any(|import| import == path);
+        match tails.len() {
+            1 => tails,
+            _ if is_full_path => vec![path.to_string()],
+            _ => tails,
+        }
+    }
+
+    /// The name of its own for `name` of the module `path`, written at `span`.
+    fn of_module(&mut self, path: &str, name: &str, group: Group, span: Span) -> Option<String> {
+        let modules = self.modules_named(path);
+        let declared = self.declarations.get(name).into_iter().flatten();
+        let found: Vec<(String, Option<String>)> = declared
+            .filter(|it| it.group == group && !it.is_function && modules.contains(&it.module))
+            .map(|it| (it.module.clone(), it.renamed.clone()))
+            .collect();
+        let file = self.file_of(&self.current);
+        let (module, own) = found.first()?.clone();
+        if modules.len() > 1 {
+            let declaring: Vec<_> = found.iter().map(|(module, _)| module).collect();
+            let diagnostic = ambiguous_path(path, name, &modules, &declaring, file, span);
+            self.diagnostics.push(diagnostic);
+        }
+        self.has_paths = true;
+        if own.is_none() {
+            match self.hidden_by(name, group) {
+                // A type of `std` has no other name.
+                Some(what) if is_std(&module) => self.diagnostics.push(ambiguous_name(
+                    group.noun(),
+                    name,
+                    &[module],
+                    Some(what),
+                    file,
+                    span,
+                )),
+                _ if is_std(&module) => {}
+                _ => {
+                    self.wanted.insert((module, name.to_string(), group));
+                }
+            }
+        }
+        Some(own.unwrap_or_else(|| name.to_string()))
+    }
+
+    /// The constant, unit struct or tuple struct that `base.name` names when
+    /// `base` is the path of a module.
+    fn value_of_module(&mut self, base: &ast::Expr, name: &str, span: Span) -> Option<String> {
+        let path = dotted_path(base)?;
+        let first = path.split('.').next().unwrap_or_default();
+        if self.locals.iter().any(|local| local == first) {
+            return None;
+        }
+        let modules = self.modules_named(&path);
+        let found = self.declarations.get(name)?.iter();
+        let found: Vec<_> = found.filter(|it| modules.contains(&it.module)).collect();
+        if found.iter().any(|it| it.is_function) {
+            return None;
+        }
+        let value = (found.iter()).find(|it| it.group == Group::Values || it.is_positional)?;
+        let group = value.group;
+        self.of_module(&path, name, group, span)
     }
 
     fn is_accessible(&self, declaration: &Declaration) -> bool {
@@ -568,13 +680,21 @@ impl<'a> Names<'a> {
 
     /// The name of its own for `name`, written at `span`.
     fn renamed(&mut self, name: &str, group: Group, span: Span) -> Option<String> {
+        if let Some((path, name)) = name.rsplit_once('.') {
+            return self.of_module(path, name, group, span);
+        }
         match self.meaning(name, group) {
             Meaning::AsWritten => None,
             Meaning::Renamed(new) => Some(new),
-            Meaning::Ambiguous { first, found } => {
+            Meaning::Ambiguous {
+                first,
+                modules,
+                other,
+            } => {
                 let file = self.file_of(&self.current);
-                self.diagnostics
-                    .push(ambiguous_name(group.noun(), name, &found, file, span));
+                let noun = group.noun();
+                let diagnostic = ambiguous_name(noun, name, &modules, other, file, span);
+                self.diagnostics.push(diagnostic);
                 Some(first)
             }
         }
@@ -875,7 +995,10 @@ impl<'a> Names<'a> {
                     self.expr(value);
                 }
             }
-            FieldAccess { base, .. } => self.expr(base),
+            FieldAccess { base, field } => match self.value_of_module(base, field, span) {
+                Some(name) => expr.kind = Var(name),
+                None => self.expr(base),
+            },
         }
     }
 
@@ -897,7 +1020,11 @@ impl<'a> Names<'a> {
             Var(name) => self.locals.push(name.clone()),
             Or { patterns } => patterns.iter_mut().for_each(|it| self.pattern(it)),
             Variant { name, args } => {
-                self.path(name, span);
+                if name.contains("::") {
+                    self.path(name, span);
+                } else if name.contains('.') {
+                    self.struct_name(name, span);
+                }
                 args.iter_mut().for_each(|arg| self.pattern(arg));
             }
             Struct { name, fields, .. } => {
@@ -949,28 +1076,74 @@ fn is_built_in_enum(def: &ast::EnumDef) -> bool {
     variants == expected && def.generics.len() == parameters
 }
 
-/// `E2104` for a type or trait name that several of the modules a module sees
-/// declare. `places` are these modules.
+/// `a.util` for the expression that a module path is parsed as.
+fn dotted_path(expr: &ast::Expr) -> Option<String> {
+    match &expr.kind {
+        ast::ExprKind::Var(name) if !name.contains("::") => Some(name.clone()),
+        ast::ExprKind::FieldAccess { base, field } => {
+            Some(format!("{}.{field}", dotted_path(base)?))
+        }
+        _ => None,
+    }
+}
+
+/// `E2104` for a type, trait or constant name that several of the modules a
+/// module sees declare, or a module and `other`.
 pub fn ambiguous_name(
     kind: &str,
     name: &str,
-    places: &[String],
+    modules: &[String],
+    other: Option<&str>,
     file: &str,
     span: Span,
 ) -> Diagnostic {
+    let mut places: Vec<_> = (modules.iter())
+        .map(|it| format!("module '{it}'"))
+        .collect();
+    places.extend(other.map(str::to_string));
     let message = format!(
         "{kind} name '{name}' is ambiguous: {} declare it",
-        joined(places)
+        joined(&places, "and")
     );
-    Diagnostic::error("E2104", message, file, span).with_help(format!(
-        "rename one of the declarations, or import only one of the modules in the module that writes '{name}'"
-    ))
+    let help = match other.and_then(|other| other.strip_prefix("a ")) {
+        Some(other) => format!("give the {other} another name"),
+        None => {
+            let paths: Vec<_> = (modules.iter())
+                .map(|it| format!("`{it}.{name}`"))
+                .collect();
+            format!("write {}", joined(&paths, "or"))
+        }
+    };
+    Diagnostic::error("E2104", message, file, span).with_help(help)
+}
+
+/// `E2104` for `util.Id` when several imports end with `util`. `declaring` are
+/// the ones with an `Id`.
+fn ambiguous_path(
+    path: &str,
+    name: &str,
+    modules: &[String],
+    declaring: &[&String],
+    file: &str,
+    span: Span,
+) -> Diagnostic {
+    let quoted: Vec<_> = modules.iter().map(|it| format!("'{it}'")).collect();
+    let quantifier = if modules.len() == 2 { "both" } else { "all" };
+    let message = format!(
+        "ambiguous module alias '{path}': imports {} {quantifier} end in '{path}'",
+        joined(&quoted, "and")
+    );
+    let paths: Vec<_> = (declaring.iter())
+        .map(|it| format!("`{it}.{name}`"))
+        .collect();
+    let help = format!("write the full module path: {}", joined(&paths, "or"));
+    Diagnostic::error("E2104", message, file, span).with_help(help)
 }
 
 /// `a`, `b` and `c` as a list in a sentence.
-fn joined(parts: &[String]) -> String {
+fn joined(parts: &[String], word: &str) -> String {
     match parts.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) if !rest.is_empty() => format!("{} {word} {last}", rest.join(", ")),
         _ => parts.concat(),
     }
 }

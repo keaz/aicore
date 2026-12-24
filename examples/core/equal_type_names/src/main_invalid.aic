@@ -4,7 +4,7 @@ import post.parcel;
 import shop.order;
 
 // Two imports declare `Item`, so the name alone does not say which one is meant:
-// E2104 at the annotation.
+// E2104 at the annotation. `shop.order.Item` is right.
 fn main() -> Int {
     let item: Item = shop.order.item("cup", 3);
     item.count

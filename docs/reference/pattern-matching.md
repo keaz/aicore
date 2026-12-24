@@ -36,7 +36,7 @@ range_bound     = "-"? int | char ;
 tuple_pattern   = "(" pattern ("," pattern)+ ","? ")" ;
 variant_pattern = variant_path "(" pattern ("," pattern)* ","? ")"
                | variant_path ;
-variant_path    = ident ("::" ident)? ;   (* `Red`, `Color::Red`, `Option::Some` *)
+variant_path    = (ident ".")* ident ("::" ident)? ;   (* `Red`, `Color::Red`, `a.util.Color::Red` *)
 struct_pattern  = variant_path "{" (field_pattern ("," field_pattern)* ","?)? (".." ","?)? "}" ;
 field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *)
 ```

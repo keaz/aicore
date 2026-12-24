@@ -9,7 +9,8 @@ This page documents generic syntax and inference/coherence behavior. Impl cohere
 ```ebnf
 generics         = "[" generic_param ("," generic_param)* ","? "]" ;
 generic_param    = ident (":" trait_bounds)? ;
-trait_bounds     = ident ("+" ident)* ;
+trait_bounds     = trait_name ("+" trait_name)* ;
+trait_name       = (ident ".")* ident ;            (* `Show`, `a.util.Show` *)
 where_clause     = "where" where_item ("," where_item)* ;
 where_item       = ident ":" trait_bounds ;
 

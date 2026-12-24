@@ -65,7 +65,7 @@ primary_expr   = literal
                | unsafe_block
                | block_expr ;
 
-path           = ident ("::" ident)* ;               (* `x`, `Color::Red`, `C::get` *)
+path           = (ident ".")* ident ("::" ident)* ;  (* `x`, `Color::Red`, `a.util.Id::new` *)
 tuple_expr     = "(" expr "," (expr ("," expr)*)? ","? ")" ;   (* `(x,)` is a one-element tuple *)
 list_literal   = "[" (expr ("," expr)* ","?)? "]" ;
 if_expr        = "if" ("let" pattern "=")? expr block ("else" (block | if_expr))? ;

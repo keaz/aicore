@@ -14,7 +14,8 @@ tuple_type     = "(" type "," ")"                  (* one-element tuple *)
 hole_type      = "_" ;                             (* typed hole, see below *)
 named_type     = type_name type_args? ;
 dyn_type       = "dyn" type_name ;
-type_name      = ident ("::" ident)* ;
+type_name      = module_path? ident ("::" ident)* ;
+module_path    = (ident ".")+ ;                    (* `a.util.Id`, see Modules *)
 type_args      = "[" type ("," type)* ","? "]" ;
 
 fn_type        = "Fn" "(" type_list? ")" "->" type ;

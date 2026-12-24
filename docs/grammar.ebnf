@@ -137,7 +137,7 @@ param              = attribute* ident ":" type ;
 generics           = "[" generic_list? "]" ;
 generic_list       = generic_param ( "," generic_param )* ","? ;
 generic_param      = ident ( ":" bound_list )? ;
-bound_list         = ident ( "+" ident )* ;
+bound_list         = module_path ( "+" module_path )* ;
 where_clause       = "where" where_pred ( "," where_pred )* ;
 where_pred         = ident ":" bound_list ;
 effects_clause     = "effects" "{" name_list? "}" ;
@@ -197,9 +197,10 @@ const_decl         = "const" ident ":" type "=" expr ";" ;
 type               = paren_type | type_np ;
 type_np            = "_" | dyn_type | fn_type | type_path type_args? ;
 paren_type         = "(" ")" | "(" type ")" | "(" type "," type_list? ")" ;
-dyn_type           = "dyn" ident ( "::" ident )* ;
+dyn_type           = "dyn" type_path ;
 fn_type            = "Fn" "(" type_list? ")" "->" type ;
-type_path          = ident ( "::" ident )* ;
+(* `a.util.Id` is the `Id` of the module `a.util`. *)
+type_path          = module_path ( "::" ident )* ;
 type_args          = "[" type_list? "]" ;
 type_list          = type ( "," type )* ","? ;
 
@@ -239,7 +240,7 @@ let_else_lead      = tuple_pattern
                    | ident "@" pattern_atom
                    | path_pattern struct_pattern_body
                    | path_pattern "(" pattern_list? ")"
-                   | ident ( "::" ident )+ ;
+                   | module_path ( "::" ident )+ ;
 
 assign_stmt        = assign_place assign_op expr ";" ;
 assign_place       = "*" assign_place                       (* the value in a `Box` *)
@@ -282,11 +283,12 @@ primary_expr       = simple_primary | paren_expr | list_literal | block_like_exp
 simple_primary     = literal | path_expr | struct_literal ;
 (* `null` is reserved: the parser rejects it (E1051). *)
 literal            = int | float | string | template | char | "true" | "false" ;
-path_expr          = ident ( "::" ident )* ;
+(* `util.f` and `util.LIMIT` are a `postfix_expr`, like the field of a value. *)
+path_expr          = ident ( "::" ident )* | module_path ( "::" ident )+ ;
 paren_expr         = "(" ")" | "(" expr ")"
                    | "(" expr "," ( expr ( "," expr )* ","? )? ")" ;
 list_literal       = "[" ( expr_nb ( "," expr_nb )* ","? )? "]" ;
-struct_literal     = path_expr "{" ( field_init ( "," field_init )* ","? )? "}" ;
+struct_literal     = type_path "{" ( field_init ( "," field_init )* ","? )? "}" ;
 field_init         = ident ":" expr ;
 
 block_like_expr    = keyword_block | labeled_loop | block ;
@@ -384,7 +386,7 @@ range_rest         = ".." int_bound? | "..=" int_bound ;
 int_bound          = "-"? int ;
 tuple_pattern      = "(" ")" | "(" pattern ")" | "(" pattern "," pattern_list? ")" ;
 pattern_list       = pattern ( "," pattern )* ","? ;
-path_pattern       = ident ( "::" ident )* ;
+path_pattern       = module_path ( "::" ident )* ;
 struct_pattern_body = "{" ( field_pattern ( "," field_pattern )* ( "," ".." )? ","?
                           | ".." ","? )? "}" ;
 field_pattern      = ident ( ":" pattern )? ;

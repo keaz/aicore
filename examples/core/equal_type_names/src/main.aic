@@ -4,11 +4,12 @@ import post.parcel;
 import shop.order;
 import std.io;
 import std.string;
+import std.vec;
 
 // Both imports declare `Item`, `State` and `LIMIT`. They are different types and
-// values, and the compiler never takes one for the other. This module can use
-// them as long as it does not have to write one of the names: `let item: Item`
-// is E2104 here (see `main_invalid.aic`).
+// values, and the compiler never takes one for the other. The name alone is
+// E2104 here (see `main_invalid.aic`), so a type has its module in front. A
+// value whose type nobody writes needs no path.
 //
 // `std.concurrent` has a `Task`, and the compiler treats its values in a special
 // way. The `Task` of this module is a struct like any other.
@@ -17,13 +18,23 @@ struct Task {
     title: String,
 }
 
+fn weight(items: Vec[post.parcel.Item]) -> Int {
+    let mut sum = 0;
+    for item in items {
+        sum = sum + item.grams;
+    };
+    sum
+}
+
 fn main() -> Int effects { io } capabilities { io } {
-    let item = shop.order.item("cup", 3);
+    let item: shop.order.Item = shop.order.item("cup", 3);
     let paid = shop.order.cents(shop.order.pay(item, 250));
     let grams = post.parcel.grams(post.parcel.pack(item.count, 300));
     let task = Task {handle: 5, title: "send"};
     let copy = task;
     println_str(f"{task.title} {copy.handle + task.handle}");
+    let box = post.parcel.Item {grams: post.parcel.LIMIT};
+    println_int(weight([box, post.parcel.Item {grams: shop.order.LIMIT}]));
     println_str(f"{item.name}: {paid} cents, {grams} grams, large: {item.is_large()}");
     0
 }

@@ -2098,11 +2098,14 @@ impl<'a> Parser<'a> {
                 if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
                     self.bump();
                     loop {
-                        let Some((bound, _)) =
+                        let Some((mut bound, span)) =
                             self.expect_ident("E1059", "expected trait bound after ':'")
                         else {
                             break;
                         };
+                        if self.parse_module_path(&mut bound, span.end).is_none() {
+                            break;
+                        }
                         bounds.push(bound);
                         if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
                             self.bump();
@@ -2154,11 +2157,14 @@ impl<'a> Parser<'a> {
 
             let mut parsed_bounds = Vec::new();
             loop {
-                let Some((bound, _)) =
+                let Some((mut bound, span)) =
                     self.expect_ident("E1059", "expected trait bound in where clause")
                 else {
                     break;
                 };
+                if self.parse_module_path(&mut bound, span.end).is_none() {
+                    break;
+                }
                 parsed_bounds.push(bound);
                 if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
                     self.bump();
@@ -2505,6 +2511,44 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Adds `.util.Id` to `name` when that is the path of a module in front of the
+    /// name of a type or a trait. `end` is the end of the name, before and after.
+    fn parse_module_path(&mut self, name: &mut String, mut end: usize) -> Option<usize> {
+        while self.at_kind(|k| matches!(k, TokenKind::Dot)) {
+            self.bump();
+            let (segment, span) = self.expect_ident("E1027", "expected path segment")?;
+            name.push('.');
+            name.push_str(&segment);
+            end = span.end;
+        }
+        Some(end)
+    }
+
+    /// Whether the dots after the name before the current token are the path of a
+    /// module in front of `Type::name` or `Type { .. }`. Everything else with dots
+    /// can also be the field of a value, and `type_names` decides what it is.
+    fn at_module_path(&self, name: &str) -> bool {
+        let mut offset = 0;
+        let mut path = name.to_string();
+        while let (Some(TokenKind::Dot), Some(TokenKind::Ident(segment))) =
+            (self.kind_after(offset), self.kind_after(offset + 1))
+        {
+            path = format!("{path}.{segment}");
+            offset += 2;
+        }
+        offset > 0
+            && match self.kind_after(offset) {
+                Some(TokenKind::ColonColon) => {
+                    matches!(self.kind_after(offset + 1), Some(TokenKind::Ident(_)))
+                }
+                _ => self.at_struct_literal_body(&path, offset),
+            }
+    }
+
+    fn kind_after(&self, offset: usize) -> Option<&TokenKind> {
+        self.peek(offset).map(|token| &token.kind)
+    }
+
     fn parse_type(&mut self) -> Option<TypeExpr> {
         let start = self.current_span().start;
         if self.at_kind(|k| matches!(k, TokenKind::Underscore)) {
@@ -2569,7 +2613,7 @@ impl<'a> Parser<'a> {
             let (name, first_span) =
                 self.expect_ident("E1026", "expected trait name after 'dyn'")?;
             let mut full_name = name;
-            let mut end = first_span.end;
+            let mut end = self.parse_module_path(&mut full_name, first_span.end)?;
             while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
                 self.bump();
                 let (seg, seg_span) = self.expect_ident("E1027", "expected path segment")?;
@@ -2587,7 +2631,7 @@ impl<'a> Parser<'a> {
 
         let (name, first_span) = self.expect_ident("E1026", "expected type name")?;
         let mut full_name = name;
-        let mut end = first_span.end;
+        let mut end = self.parse_module_path(&mut full_name, first_span.end)?;
         while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
             self.bump();
             let (seg, seg_span) = self.expect_ident("E1027", "expected path segment")?;
@@ -2811,10 +2855,14 @@ impl<'a> Parser<'a> {
         };
 
         // `let (a, b) = ..`, `let P { x, y } = ..`, `let Some(x) = .. else ..`.
+        let mut after_name = 1;
+        while matches!(self.kind_after(after_name), Some(TokenKind::Dot)) {
+            after_name += 2;
+        }
         let starts_pattern = self.at_kind(|k| matches!(k, TokenKind::LParen))
             || (matches!(self.current().kind, TokenKind::Ident(_))
                 && matches!(
-                    self.peek(1).map(|token| &token.kind),
+                    self.kind_after(after_name),
                     Some(
                         TokenKind::LBrace
                             | TokenKind::LParen
@@ -4370,6 +4418,9 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let mut full_name = name;
                 let mut end = token.span.end;
+                if self.at_module_path(&full_name) {
+                    end = self.parse_module_path(&mut full_name, end)?;
+                }
                 // `f::[Int](x)` ends the path at `::[`.
                 while self.at_kind(|k| matches!(k, TokenKind::ColonColon))
                     && !matches!(
@@ -4393,7 +4444,7 @@ impl<'a> Parser<'a> {
                 {
                     self.report_macro_call(&full_name)?;
                 }
-                if self.at_struct_literal_body(&full_name) {
+                if self.at_struct_literal_body(&full_name, 0) {
                     self.bump();
                     let mut fields = Vec::new();
                     while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
@@ -6032,7 +6083,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 // `Enum::Variant` paths name a variant of that enum.
                 let mut name = name;
-                let mut name_end = token.span.end;
+                let mut name_end = self.parse_module_path(&mut name, token.span.end)?;
                 while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
                     self.bump();
                     let (segment, segment_span) =
@@ -6041,7 +6092,7 @@ impl<'a> Parser<'a> {
                     name.push_str(&segment);
                     name_end = segment_span.end;
                 }
-                let qualified = name.contains("::");
+                let qualified = name.contains("::") || name.contains('.');
                 let name_span = Span::new(token.span.start, name_end);
                 if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
                     let start = name_span.start;
@@ -6414,8 +6465,8 @@ impl<'a> Parser<'a> {
     /// Whether a `{` follows the path `name` and starts a struct literal
     /// (see `BraceContext`). A qualified path in a head (`match E::V { .. }`)
     /// needs parentheses to be one.
-    fn at_struct_literal_body(&self, name: &str) -> bool {
-        if !self.looks_like_struct_literal() {
+    fn at_struct_literal_body(&self, name: &str, offset: usize) -> bool {
+        if !self.looks_like_struct_literal(offset) {
             return false;
         }
         let qualified = name.contains("::");
@@ -6423,26 +6474,22 @@ impl<'a> Parser<'a> {
             BraceContext::Operand => true,
             BraceContext::Invariant => !qualified,
             BraceContext::BeforeBlock => {
-                let empty = matches!(
-                    self.peek(1).map(|token| &token.kind),
-                    Some(TokenKind::RBrace)
-                );
+                let empty = matches!(self.kind_after(offset + 1), Some(TokenKind::RBrace));
                 !qualified && !empty
             }
             BraceContext::BeforeBlockOnly => false,
         }
     }
 
-    fn looks_like_struct_literal(&self) -> bool {
-        // Current token is expected to be '{' after an identifier.
-        if !self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
+    fn looks_like_struct_literal(&self, offset: usize) -> bool {
+        // The token is expected to be '{' after an identifier.
+        if !matches!(self.kind_after(offset), Some(TokenKind::LBrace)) {
             return false;
         }
-        let next = self.peek(1).map(|t| &t.kind);
-        match next {
+        match self.kind_after(offset + 1) {
             Some(TokenKind::RBrace) => true,
             Some(TokenKind::Ident(_)) => {
-                matches!(self.peek(2).map(|t| &t.kind), Some(TokenKind::Colon))
+                matches!(self.kind_after(offset + 2), Some(TokenKind::Colon))
             }
             _ => false,
         }

@@ -1068,10 +1068,6 @@ impl GenToken {
     fn innermost<'g>(&self, grammar: &'g Grammar) -> &'g str {
         self.rule_at(grammar, 0)
     }
-
-    fn inside(&self, grammar: &Grammar, rule: &str) -> bool {
-        self.stack.iter().any(|&r| grammar.rules[r].name == rule)
-    }
 }
 
 struct Generator<'g> {
@@ -1262,13 +1258,18 @@ impl<'g> Generator<'g> {
 /// EBNF cannot state them; such programs are not valid AICore and are
 /// skipped.
 fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'static str> {
+    // The first names of a type path are a `module_path`.
+    let ends_type_path = |token: &GenToken| match token.innermost(grammar) {
+        "module_path" => token.rule_at(grammar, 1) == "type_path",
+        rule => rule == "type_path",
+    };
     for (i, token) in tokens.iter().enumerate() {
         // L1: a cast type that ends in a name, followed by `<`.
         if token.text == "<"
             && token.innermost(grammar) == "binary_op"
             && i > 0
             && tokens[i - 1].token_rule == Some("ident")
-            && tokens[i - 1].innermost(grammar) == "type_path"
+            && ends_type_path(&tokens[i - 1])
         {
             return Some("L1 `<` after a cast type");
         }

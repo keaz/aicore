@@ -1961,6 +1961,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The error for `a.util.Id` when that is no type: `type_names` replaces the
+    /// paths that lead to one.
+    fn unknown_in_module(
+        &self,
+        code: &'static str,
+        path: &str,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        let (module, name) = path.rsplit_once('.').unwrap_or(("", path));
+        let parts: Vec<_> = module.split('.').map(str::to_string).collect();
+        if let Some(module) = self.resolve_qualifier_module(&parts) {
+            let message = format!("module '{module}' has no type '{name}'");
+            return Diagnostic::error(code, message, self.file, span);
+        }
+        let modules = self.ambiguous_alias_modules(module);
+        if !modules.is_empty() {
+            return self.ambiguous_module_alias_diagnostic(module, &modules, None, span);
+        }
+        let message = format!("module qualifier '{module}' is not imported");
+        Diagnostic::error("E2102", message, self.file, span)
+            .with_help("add an explicit import for that module")
+    }
+
     /// Reports E1228 when `base` names no builtin, struct, enum, trait, type
     /// alias, or generic parameter in scope, with a "did you mean" hint.
     fn check_type_name_known(&mut self, base: &str, span: crate::span::Span) {
@@ -1978,6 +2001,11 @@ impl<'a> Checker<'a> {
         {
             return;
         }
+        if base.contains('.') {
+            let diagnostic = self.unknown_in_module("E1228", base, span);
+            self.diagnostics.push(diagnostic);
+            return;
+        }
         let unqualified = Self::unqualified_name(base);
         let known = self.type_aliases.contains_key(base)
             || self.type_aliases.contains_key(unqualified)
@@ -1992,14 +2020,20 @@ impl<'a> Checker<'a> {
         }
         let mut diag =
             Diagnostic::error("E1228", format!("unknown type '{}'", base), self.file, span);
-        match self.closest_type_name(unqualified) {
-            Some(suggested) if suggested == unqualified => {
-                let structs = self.resolution.module_struct_infos.keys();
-                let mut declared = structs.chain(self.resolution.module_enum_infos.keys());
-                let is_wanted = |name: &str| crate::type_names::written(name) == unqualified;
-                if let Some((module, _)) = declared.find(|(_, name)| is_wanted(name)) {
+        let written = &*crate::type_names::written(unqualified);
+        match self.closest_type_name(written) {
+            Some(suggested) if suggested == written => {
+                let declared = || {
+                    let structs = self.resolution.module_struct_infos.keys();
+                    structs.chain(self.resolution.module_enum_infos.keys())
+                };
+                let is_wanted = |name: &str| crate::type_names::written(name) == written;
+                let found = declared().find(|(_, name)| name == unqualified);
+                if let Some((module, _)) =
+                    found.or_else(|| declared().find(|(_, name)| is_wanted(name)))
+                {
                     diag = diag.with_help(format!(
-                        "'{unqualified}' is a type of module '{module}'; import the module and declare the type `pub` there"
+                        "'{written}' is a type of module '{module}'; import the module and declare the type `pub` there"
                     ));
                 }
             }
@@ -10397,7 +10431,10 @@ impl<'a> Checker<'a> {
                 }
 
                 let Some(info) = self.visible_struct_info(name).cloned() else {
-                    if !self.report_crate_hidden_type(name, expr.span) {
+                    if name.contains('.') && !name.contains("::") {
+                        let diagnostic = self.unknown_in_module("E1224", name, expr.span);
+                        self.diagnostics.push(diagnostic);
+                    } else if !self.report_crate_hidden_type(name, expr.span) {
                         self.diagnostics.push(Diagnostic::error(
                             "E1224",
                             format!("unknown struct '{}'", name),
@@ -15667,9 +15704,8 @@ impl<'a> Checker<'a> {
             let structure = self.visible_struct_info(ty).map(|info| &info.module);
             structure.or_else(|| self.visible_enum_info(ty).map(|info| &info.module))
         };
-        let places = found.iter().filter_map(module_of);
-        let places: Vec<_> = places.map(|module| format!("module '{module}'")).collect();
-        crate::type_names::ambiguous_name("type", name, &places, self.file, span)
+        let modules: Vec<_> = found.iter().filter_map(module_of).cloned().collect();
+        crate::type_names::ambiguous_name("type", name, &modules, None, self.file, span)
     }
 
     /// The structs and enums called `name` that the current module sees, by the
@@ -15708,6 +15744,21 @@ impl<'a> Checker<'a> {
         found
     }
 
+    /// The name that the checker knows `a.util.Id` by, when the current module can
+    /// write that path.
+    fn type_of_module(&self, path: &str) -> Option<String> {
+        let (path, name) = path.rsplit_once('.')?;
+        let parts: Vec<_> = path.split('.').map(str::to_string).collect();
+        let own_module = (path == self.current_module_name()).then(|| path.to_string());
+        let module = own_module.or_else(|| self.resolve_qualifier_module(&parts))?;
+        let separated = self.separated_types.get(name);
+        let own = separated.and_then(|modules| modules.get(&module));
+        let key = (module, own.map_or(name, String::as_str).to_string());
+        let is_type = self.resolution.module_struct_infos.contains_key(&key)
+            || self.resolution.module_enum_infos.contains_key(&key);
+        is_type.then_some(key.1)
+    }
+
     /// `ty`, which a person wrote for a tool, with the names that the checker
     /// knows the types by. Of two types that the current module sees, the one of
     /// the module `preferred` is meant.
@@ -15715,10 +15766,16 @@ impl<'a> Checker<'a> {
         let mut out = String::new();
         let mut rest = ty;
         while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
-            let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
             let word = &rest[start..];
             let end = word.find(|c| !is_part(c)).unwrap_or(word.len());
             let word = &word[..end];
+            if let Some(own) = self.type_of_module(word) {
+                out.push_str(&rest[..start]);
+                out.push_str(&own);
+                rest = &rest[start + end..];
+                continue;
+            }
             let is_visible = |ty: &str| {
                 self.visible_struct_info(ty).is_some() || self.visible_enum_info(ty).is_some()
             };

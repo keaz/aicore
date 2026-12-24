@@ -72,8 +72,10 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
 - Equal names of types, traits and constants: two modules of a program can each declare an `Id`, and they stay two types, also when one module imports both. A value of one is never accepted for the other; messages then show the module, as in `expected 'a.util.Id', found 'b.util.Id'`. A name that is written means, in this order:
   1. a type parameter in scope (for a constant: a parameter or a local variable)
   2. the declaration of the module itself
-  3. the declaration of a directly imported module. When two imports declare the name, its use is `E2104` and names both modules, for example `type name 'Id' is ambiguous: module 'a.util' and module 'b.util' declare it`. This also holds for an import of the program next to one of `std`, unlike for functions: the program's own `Box` does not silently stand for the one of `std.box`.
-  - Only a written name can be ambiguous. A module can import both modules and pass their values on, as in `a.util.show(a.util.make())`, and a pattern without the name of the enum (`Dot => ...`) uses the type of the matched value.
+  3. the declaration of a directly imported module. When two imports declare the name, its use is `E2104` and names both modules, for example ``type name 'Id' is ambiguous: module 'a.util' and module 'b.util' declare it``, with the help ``write `a.util.Id` or `b.util.Id` ``. This also holds for an import of the program next to one of `std`, unlike for functions: the program's own `Box` does not silently stand for the one of `std.box`.
+  - The module can stand in front of the name wherever a type, a trait or a constant is written, like in a call: `let id: a.util.Id = util.Id::new(1);`, `a.util.Id { n: 1 }`, `a.util.Meters(5)`, `a.util.Shape::Circle(r) => ...`, `fn f[T: a.util.Show](x: T)`, `impl a.util.Show[Local]`, `a.util.LIMIT`. The path is the full path of a direct import, of the module itself, or the last segment of an import. A path always means that declaration: a type parameter, a variable or a type of the module with the same name does not hide it.
+  - A path with a module that is not imported is `E2102`, and a name that the module does not declare is `E1228` (`E1224` in a struct literal, `E1259` for a trait). A variant needs its enum: `a.util.Shape::Dot`, not `a.util.Dot`.
+  - Only a name without a path can be ambiguous. A module can import both modules and pass their values on, as in `a.util.show(a.util.make())`, and a pattern without the name of the enum (`Dot => ...`) uses the type of the matched value.
   - The module tells the types apart, and a program has every module path once, also when it consists of several packages (`E2105`).
 - Imports that share a last segment: a module can import two modules whose paths end in the same segment (`import a.util; import b.util;`, or a user `app.vec` next to `std.vec`). The imports themselves are not an error, even when nothing from either module is used.
   - Call each module by its full path: `a.util.one() + b.util.two()`. This also holds when both modules declare a function of the same name; `a.util.same()` and `b.util.same()` reach their own module in `aic check` and `aic build`.
@@ -117,7 +119,7 @@ fn main() -> Int {
 }
 ```
 
-`examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `src/main_invalid.aic` writes one of the names in a module that imports both, which is `E2104`.
+`examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `src/main_invalid.aic` writes one of the names without its module, which is `E2104`.
 
 An import that no file provides is `E2100`:
 

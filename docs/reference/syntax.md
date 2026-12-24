@@ -122,7 +122,7 @@ highest
 
 - `module` is optional in the entry file. A module loaded through an import must declare `module ...;` (`E2101`).
 - `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
-- A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
+- A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). Types, traits and constants can have the same path in front (`a.util.Id`, `util.Id::new(1)`, `util.LIMIT`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
 - An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
 - `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits and impls. `pub` on a `type` alias or a `const` is an error (`E1091`).
 - Struct fields take the same modifiers. In a tuple struct, `pub (` can also start a public field with a tuple type: `struct Span(pub (Int, Int), pub(crate) Int);`. A word other than `crate` before a type, as in `pub(crat) Int`, is a misspelt `pub(crate)` (`E1090`).
