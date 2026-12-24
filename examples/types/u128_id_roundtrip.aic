@@ -1,5 +1,8 @@
 import std.io;
 
+// The largest value of the type marks an id that nobody has.
+const NO_ID: UInt128 = 340282366920938463463374607431768211455;
+
 fn roundtrip(id: UInt128) -> UInt128 {
     id
 }
@@ -8,7 +11,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let original: UInt128 = 18446744073709551616u128;
     let returned: UInt128 = roundtrip(original);
 
-    if returned == original {
+    if returned == original && returned != NO_ID {
         print_int(42);
     } else {
         print_int(0);

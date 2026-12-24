@@ -540,8 +540,8 @@ impl FloatLiteralSuffix {
     }
 }
 
-/// The value of an integer literal pattern or of a range-pattern bound: the
-/// literal's exact magnitude and whether a `-` was written before it. Every
+/// The value of an integer literal pattern, of a range-pattern bound or of an
+/// integer constant (`const_eval`): the exact magnitude and the sign. Every
 /// value of every integer type fits, from `Int128`'s minimum to `UInt128`'s
 /// maximum. `-0` is stored as `0`.
 ///

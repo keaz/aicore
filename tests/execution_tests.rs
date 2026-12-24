@@ -14073,6 +14073,49 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "1\n1\n1\n1\n1\n");
 }
 
+/// Values above `Int128`'s maximum were `E1317`, although the type holds them.
+#[test]
+fn exec_uint128_constants_are_exact() {
+    let src = r#"
+import std.io;
+
+const BIG: UInt128 = 340282366920938463463374607431768211455;
+const HALF: UInt128 = BIG / 2 + 1;
+const HIGH: UInt128 = 1 << 127;
+const NOT: UInt128 = ~0;
+const TOP: UInt128 = BIG >> 127;
+const PRODUCT: UInt128 = HALF / 2 * 3;
+const MASK: UInt128 = BIG ^ 0xFF;
+const IS_LESS: Bool = HALF < BIG;
+const LOW: Int128 = -170141183460469231731687303715884105728 + 1;
+struct Id { value: UInt128 = 340282366920938463463374607431768211454 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let big: UInt128 = 340282366920938463463374607431768211455;
+    let high = 1u128 << 127;
+    println_str(f"{BIG} {HALF} {TOP} {BIG % 10}");
+    println_str(f"{PRODUCT} {MASK} {LOW} {Id { }.value}");
+    println_str(f"{BIG == big} {HIGH == high} {HALF == high} {NOT == big} {IS_LESS}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let big = u128::MAX;
+    let lines = [
+        format!("{big} {} 1 5", big / 2 + 1),
+        format!(
+            "{} {} {} {}",
+            big / 4 * 3 + 3,
+            big ^ 0xFF,
+            i128::MIN + 1,
+            big - 1
+        ),
+        "true true true true true".to_string(),
+    ];
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), lines);
+}
+
 #[test]
 fn exec_float_mixed_width_arithmetic_reports_type_error() {
     let src = r#"

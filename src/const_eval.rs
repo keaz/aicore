@@ -2,16 +2,18 @@
 //!
 //! The type checker and the LLVM backend share this evaluator so that every
 //! initializer `aic check` accepts also evaluates in `aic build`. Integer
-//! values are exact (`i128`) and carry the integer kind they were typed with;
+//! values are exact and carry the integer kind they were typed with;
 //! a result that does not fit its kind is an overflow error instead of a
 //! silently wrapped value. A `Float32` value is rounded after each operation,
 //! as at run time.
 
 use std::ops::{Add, Div, Mul, Sub};
 
-use crate::ast::{BinOp, UnaryOp};
+use crate::ast::{BinOp, IntPatternValue as ExactInt, UnaryOp};
 use crate::ir::{self, FloatLiteralWidth};
 use crate::span::Span;
+
+mod exact_int;
 
 /// Width and signedness of a compile-time integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,22 +84,8 @@ impl IntKind {
         }
     }
 
-    pub fn contains(self, value: i128) -> bool {
-        value >= self.min() && value <= self.max()
-    }
-
-    /// Truncates `value` to the kind's width with two's-complement wrapping.
-    fn wrap(self, value: i128) -> i128 {
-        if self.bits == 128 {
-            return value;
-        }
-        let mask = (1_i128 << self.bits) - 1;
-        let low = value & mask;
-        if self.signed && low > self.max() {
-            low - (1_i128 << self.bits)
-        } else {
-            low
-        }
+    pub fn contains(self, value: ExactInt) -> bool {
+        value >= ExactInt::from(self.min()) && value <= ExactInt::from(self.max_unsigned())
     }
 
     pub fn type_name(self) -> String {
@@ -165,7 +153,7 @@ pub enum ConstValue {
     /// An integer; `kind` is `None` for an unsuffixed literal that has not met
     /// a typed operand yet.
     Int {
-        value: i128,
+        value: ExactInt,
         kind: Option<IntKind>,
     },
     /// A float; `width` is `None` for an unsuffixed literal, which is not
@@ -202,8 +190,8 @@ impl ConstValue {
 
     /// Bit pattern of an integer as a signed value of `bits` width, which is
     /// how LLVM spells constants of that width.
-    pub fn int_repr_for_width(value: i128, bits: u8) -> i128 {
-        IntKind { signed: true, bits }.wrap(value)
+    pub fn int_repr_for_width(value: ExactInt, bits: u8) -> ExactInt {
+        ExactInt::from_bits(value.bits(), IntKind { signed: true, bits })
     }
 }
 
@@ -216,7 +204,7 @@ pub enum ConstEvalErrorKind {
         kind: IntKind,
     },
     ShiftOutOfRange {
-        amount: i128,
+        amount: ExactInt,
         kind: IntKind,
     },
     UnsupportedUnary {
@@ -305,22 +293,9 @@ pub fn eval_expr(
 ) -> Result<Option<ConstValue>, ConstEvalError> {
     let value = match &expr.kind {
         ir::ExprKind::Int(value, meta) => {
-            // The literal holds its exact value; only `UInt128` values above
-            // `i128::MAX` do not fit the evaluator's `i128`.
-            let exact = i128::try_from(*value).ok();
             let kind = meta.as_deref().map(|meta| literal_suffix_kind(meta.kind));
-            let Some(exact) = exact else {
-                return Err(ConstEvalError {
-                    kind: ConstEvalErrorKind::Overflow {
-                        kind: kind.unwrap_or(IntKind {
-                            signed: true,
-                            bits: 128,
-                        }),
-                    },
-                    span: expr.span,
-                });
-            };
-            ConstValue::Int { value: exact, kind }
+            let value = ExactInt::from(*value);
+            ConstValue::Int { value, kind }
         }
         ir::ExprKind::Float(value, meta) => {
             let width = meta.as_deref().map(|meta| meta.kind.width);
@@ -416,15 +391,16 @@ fn eval_negated_literal(
     };
     let kind = meta.as_deref().map(|meta| literal_suffix_kind(meta.kind));
     let kind_for_check = kind.or(expected).unwrap_or(IntKind::INT);
-    match 0i128.checked_sub_unsigned(*magnitude) {
-        Some(value) if kind_for_check.contains(value) => Ok(ConstValue::Int { value, kind }),
-        _ => Err(ConstEvalError {
+    let value = -ExactInt::from(*magnitude);
+    if !kind_for_check.contains(value) {
+        return Err(ConstEvalError {
             kind: ConstEvalErrorKind::Overflow {
                 kind: kind_for_check,
             },
             span,
-        }),
+        });
     }
+    Ok(ConstValue::Int { value, kind })
 }
 
 /// Outcome of [`literal_binary_overflow`].
@@ -444,8 +420,7 @@ pub enum LiteralArith {
 /// integer literal arithmetic of `kind`, overflows `kind`. Every nested
 /// operation is checked against `kind`, as it is at run time, and a negated
 /// literal is a constant (`-128i8` is `Int8`'s minimum). The evaluation is
-/// exact on every width: unsigned kinds use `u128`, so `UInt128` values above
-/// `i128::MAX` are not mistaken for overflow.
+/// exact on every width.
 pub fn literal_binary_overflow(
     op: BinOp,
     lhs: &ir::Expr,
@@ -462,65 +437,36 @@ pub fn literal_binary_overflow(
     }
 }
 
-/// An exact integer of a known kind: `i128` holds every signed value and
-/// `u128` every unsigned one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Exact {
-    Signed(i128),
-    Unsigned(u128),
-}
-
 enum LiteralFail {
     Overflow,
     NotConstant,
 }
 
-fn literal_magnitude(expr: &ir::Expr) -> Option<u128> {
+fn literal_magnitude(expr: &ir::Expr) -> Option<ExactInt> {
     match &expr.kind {
-        ir::ExprKind::Int(value, _) => Some(*value),
+        ir::ExprKind::Int(value, _) => Some(ExactInt::from(*value)),
         _ => None,
     }
 }
 
-fn literal_value(expr: &ir::Expr, kind: IntKind) -> Result<Exact, LiteralFail> {
+fn literal_value(expr: &ir::Expr, kind: IntKind) -> Result<ExactInt, LiteralFail> {
+    let of_kind = |value: ExactInt, fail| match kind.contains(value) {
+        true => Ok(value),
+        false => Err(fail),
+    };
+    if let Some(value) = literal_magnitude(expr) {
+        return of_kind(value, LiteralFail::NotConstant);
+    }
     match &expr.kind {
-        ir::ExprKind::Int(..) => {
-            let magnitude = literal_magnitude(expr).ok_or(LiteralFail::NotConstant)?;
-            if kind.signed {
-                i128::try_from(magnitude)
-                    .ok()
-                    .filter(|value| kind.contains(*value))
-                    .map(Exact::Signed)
-                    .ok_or(LiteralFail::NotConstant)
-            } else if magnitude <= kind.max_unsigned() {
-                Ok(Exact::Unsigned(magnitude))
-            } else {
-                Err(LiteralFail::NotConstant)
-            }
-        }
         ir::ExprKind::Unary {
             op: UnaryOp::Neg,
             expr: inner,
-        } if kind.signed => {
-            if let Some(magnitude) = literal_magnitude(inner) {
-                // `-literal` is a constant, whose magnitude may be one past
-                // the kind's maximum.
-                let min_magnitude = kind.min().unsigned_abs();
-                return if magnitude <= min_magnitude {
-                    Ok(Exact::Signed(0i128.wrapping_sub_unsigned(magnitude)))
-                } else {
-                    Err(LiteralFail::NotConstant)
-                };
-            }
-            match literal_value(inner, kind)? {
-                Exact::Signed(value) => value
-                    .checked_neg()
-                    .filter(|negated| kind.contains(*negated))
-                    .map(Exact::Signed)
-                    .ok_or(LiteralFail::Overflow),
-                Exact::Unsigned(_) => Err(LiteralFail::NotConstant),
-            }
-        }
+        } if kind.signed => match literal_magnitude(inner) {
+            // `-literal` is a constant, whose magnitude may be one past the
+            // kind's maximum.
+            Some(magnitude) => of_kind(-magnitude, LiteralFail::NotConstant),
+            None => of_kind(-literal_value(inner, kind)?, LiteralFail::Overflow),
+        },
         ir::ExprKind::Binary { op, lhs, rhs } => {
             let lhs = literal_value(lhs, kind)?;
             let rhs = literal_value(rhs, kind)?;
@@ -530,38 +476,20 @@ fn literal_value(expr: &ir::Expr, kind: IntKind) -> Result<Exact, LiteralFail> {
     }
 }
 
-fn literal_apply(op: BinOp, lhs: Exact, rhs: Exact, kind: IntKind) -> Result<Exact, LiteralFail> {
-    match (lhs, rhs) {
-        (Exact::Signed(lhs), Exact::Signed(rhs)) => {
-            let result = match op {
-                BinOp::Add => lhs.checked_add(rhs),
-                BinOp::Sub => lhs.checked_sub(rhs),
-                BinOp::Mul => lhs.checked_mul(rhs),
-                BinOp::Div if rhs == 0 => return Err(LiteralFail::NotConstant),
-                BinOp::Div => lhs.checked_div(rhs),
-                _ => return Err(LiteralFail::NotConstant),
-            };
-            result
-                .filter(|value| kind.contains(*value))
-                .map(Exact::Signed)
-                .ok_or(LiteralFail::Overflow)
-        }
-        (Exact::Unsigned(lhs), Exact::Unsigned(rhs)) => {
-            let result = match op {
-                BinOp::Add => lhs.checked_add(rhs),
-                BinOp::Sub => lhs.checked_sub(rhs),
-                BinOp::Mul => lhs.checked_mul(rhs),
-                BinOp::Div if rhs == 0 => return Err(LiteralFail::NotConstant),
-                BinOp::Div => lhs.checked_div(rhs),
-                _ => return Err(LiteralFail::NotConstant),
-            };
-            result
-                .filter(|value| *value <= kind.max_unsigned())
-                .map(Exact::Unsigned)
-                .ok_or(LiteralFail::Overflow)
-        }
-        _ => Err(LiteralFail::NotConstant),
+fn literal_apply(
+    op: BinOp,
+    lhs: ExactInt,
+    rhs: ExactInt,
+    kind: IntKind,
+) -> Result<ExactInt, LiteralFail> {
+    match op {
+        BinOp::Add | BinOp::Sub | BinOp::Mul => {}
+        BinOp::Div if !rhs.is_zero() => {}
+        _ => return Err(LiteralFail::NotConstant),
     }
+    lhs.checked_op(op, rhs)
+        .filter(|value| kind.contains(*value))
+        .ok_or(LiteralFail::Overflow)
 }
 
 /// Gives an untyped number the kind of its slot, and checks that an integer
@@ -624,13 +552,8 @@ fn eval_unary(
         (UnaryOp::Not, ConstValue::Bool(v)) => Ok(ConstValue::Bool(!v)),
         (UnaryOp::BitNot, ConstValue::Int { value, kind }) => {
             let kind_for_op = kind.or(expected).unwrap_or(IntKind::INT);
-            let inverted = if kind_for_op.signed {
-                !value
-            } else {
-                kind_for_op.max() ^ value
-            };
             Ok(ConstValue::Int {
-                value: inverted,
+                value: ExactInt::from_bits(!value.bits(), kind_for_op),
                 kind: Some(kind_for_op),
             })
         }
@@ -734,25 +657,16 @@ fn eval_binary(
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (&lhs, &rhs) {
             (ConstValue::Int { value: a, kind: ka }, ConstValue::Int { value: b, kind: kb }) => {
                 let kind = ka.or(*kb).or(expected).unwrap_or(IntKind::INT);
-                let result = match op {
-                    BinOp::Add => a.checked_add(*b),
-                    BinOp::Sub => a.checked_sub(*b),
-                    BinOp::Mul => a.checked_mul(*b),
-                    BinOp::Div => {
-                        if *b == 0 {
-                            return Err(err(ConstEvalErrorKind::DivisionByZero));
-                        }
-                        a.checked_div(*b)
+                match op {
+                    BinOp::Div if b.is_zero() => {
+                        return Err(err(ConstEvalErrorKind::DivisionByZero));
                     }
-                    BinOp::Mod => {
-                        if *b == 0 {
-                            return Err(err(ConstEvalErrorKind::ModuloByZero));
-                        }
-                        a.checked_rem(*b)
+                    BinOp::Mod if b.is_zero() => {
+                        return Err(err(ConstEvalErrorKind::ModuloByZero));
                     }
-                    _ => unreachable!("arithmetic operator"),
-                };
-                match result {
+                    _ => {}
+                }
+                match a.checked_op(op, *b) {
                     Some(value) if kind.contains(value) => Ok(ConstValue::Int {
                         value,
                         kind: ka.or(*kb),
@@ -778,34 +692,30 @@ fn eval_binary(
             } else {
                 ka.or(*kb).or(expected).unwrap_or(IntKind::INT)
             };
-            if is_shift && (*b < 0 || *b >= kind.bits as i128) {
+            if is_shift && (b.is_negative() || b.magnitude() >= u128::from(kind.bits)) {
                 return Err(err(ConstEvalErrorKind::ShiftOutOfRange {
                     amount: *b,
                     kind,
                 }));
             }
-            let result = match op {
+            let (a, b) = (a.bits(), b.bits());
+            let bits = match op {
                 BinOp::BitAnd => a & b,
                 BinOp::BitOr => a | b,
                 BinOp::BitXor => a ^ b,
-                BinOp::Shl => kind.wrap(a.wrapping_shl(*b as u32)),
-                BinOp::Shr if kind.signed => a >> b,
+                BinOp::Shl => a << b,
+                BinOp::Shr if kind.signed => ((a as i128) >> b) as u128,
                 BinOp::Shr | BinOp::Ushr => {
                     let unsigned = IntKind {
                         signed: false,
                         bits: kind.bits,
                     };
-                    let bits = if kind.bits == 128 {
-                        (*a as u128) >> b
-                    } else {
-                        (unsigned.wrap(*a) as u128) >> b
-                    };
-                    kind.wrap(bits as i128)
+                    ExactInt::from_bits(a, unsigned).bits() >> b
                 }
                 _ => unreachable!("bitwise operator"),
             };
             Ok(ConstValue::Int {
-                value: kind.wrap(result),
+                value: ExactInt::from_bits(bits, kind),
                 kind: if is_shift { *ka } else { ka.or(*kb) },
             })
         }
@@ -932,7 +842,7 @@ mod tests {
 
     fn int_value(value: Result<ConstValue, ConstEvalErrorKind>) -> i128 {
         match value {
-            Ok(ConstValue::Int { value, .. }) => value,
+            Ok(ConstValue::Int { value, .. }) => value.to_string().parse().expect("an `i128`"),
             other => panic!("expected an integer, got {other:?}"),
         }
     }
@@ -977,9 +887,13 @@ mod tests {
         assert_eq!(IntKind::from_type_name("UInt"), Some(u64k));
         assert_eq!(IntKind::from_type_name("Int"), Some(IntKind::INT));
         assert_eq!(IntKind::from_type_name("String"), None);
-        assert_eq!(ConstValue::int_repr_for_width(u64::MAX as i128, 64), -1);
-        assert_eq!(ConstValue::int_repr_for_width(255, 8), -1);
-        assert_eq!(ConstValue::int_repr_for_width(127, 8), 127);
+        let repr = |value: u128, bits| {
+            ConstValue::int_repr_for_width(ExactInt::from(value), bits).to_string()
+        };
+        assert_eq!(repr(u128::from(u64::MAX), 64), "-1");
+        assert_eq!(repr(255, 8), "-1");
+        assert_eq!(repr(127, 8), "127");
+        assert_eq!(repr(u128::MAX, 128), "-1");
         let u128k = IntKind::from_type_name("UInt128").unwrap();
         assert_eq!(u128k.range_text(), format!("0..={}", u128::MAX));
         let i128k = IntKind::from_type_name("Int128").unwrap();
@@ -1019,6 +933,44 @@ mod tests {
     }
 
     #[test]
+    fn uint128_values_above_the_maximum_of_int128_are_exact() {
+        let u128k = IntKind::from_type_name("UInt128").unwrap();
+        let text = |e: Expr| match eval(&e, Some(u128k)) {
+            Ok(ConstValue::Int { value, .. }) => value.to_string(),
+            other => panic!("expected an integer, got {other:?}"),
+        };
+        let max = || int(u128::MAX);
+        let half = u128::MAX / 2 + 1;
+        assert_eq!(text(max()), u128::MAX.to_string());
+        for (op, lhs, rhs, value) in [
+            (BinOp::Add, half - 1, half, u128::MAX),
+            (BinOp::Sub, u128::MAX, 1, u128::MAX - 1),
+            (BinOp::Mul, half / 2, 3, half + half / 2),
+            (BinOp::Div, u128::MAX, 2, half - 1),
+            (BinOp::Mod, u128::MAX, 10, 5),
+            (BinOp::BitXor, u128::MAX, 1, u128::MAX - 1),
+            (BinOp::Shl, 1, 127, half),
+            (BinOp::Shr, u128::MAX, 127, 1),
+        ] {
+            assert_eq!(
+                text(bin(op, int(lhs), int(rhs))),
+                value.to_string(),
+                "{op:?}"
+            );
+        }
+        let overflow = Err(ConstEvalErrorKind::Overflow { kind: u128k });
+        for (op, lhs, rhs) in [
+            (BinOp::Add, u128::MAX, 1),
+            (BinOp::Sub, 0, 1),
+            (BinOp::Mul, half, 2),
+        ] {
+            assert_eq!(eval(&bin(op, int(lhs), int(rhs)), Some(u128k)), overflow);
+        }
+        let is_less = bin(BinOp::Lt, int(half - 1), max());
+        assert_eq!(eval(&is_less, None), Ok(ConstValue::Bool(true)));
+    }
+
+    #[test]
     fn shifts_follow_the_left_operand_width() {
         assert_eq!(
             int_value(eval(&bin(BinOp::Shl, int(1), int(7)), Some(I8))),
@@ -1027,7 +979,7 @@ mod tests {
         assert_eq!(
             eval(&bin(BinOp::Shl, int(1), int(8)), Some(I8)),
             Err(ConstEvalErrorKind::ShiftOutOfRange {
-                amount: 8,
+                amount: ExactInt::from(8_u128),
                 kind: I8
             })
         );
@@ -1164,7 +1116,7 @@ mod tests {
         let var = expr(ExprKind::Var("K".to_string()));
         let mut lookup = |name: &str| match name {
             "K" => ConstLookup::Value(ConstValue::Int {
-                value: 5,
+                value: ExactInt::from(5_u128),
                 kind: Some(I8),
             }),
             _ => ConstLookup::Unknown,

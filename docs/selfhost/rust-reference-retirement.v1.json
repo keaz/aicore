@@ -97,6 +97,7 @@
         "src/alias_scope.rs",
         "src/ast.rs",
         "src/const_eval.rs",
+        "src/const_eval/exact_int.rs",
         "src/contracts.rs",
         "src/contracts/intervals.rs",
         "src/core_traits.rs",

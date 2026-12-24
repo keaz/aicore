@@ -74,11 +74,9 @@ pattern), with the type's range: `let x = 9223372036854775808;` (an `Int`),
 `let y: UInt64 = 18446744073709551616;`, `9223372036854775808i64` (only
 `-9223372036854775808i64` fits). A value above `UInt128`'s maximum is `E0004`.
 `aic check`, `aic build`, `const` evaluation and `aic fmt` use the same
-exact value. Two limits remain: `const` evaluation holds values in `Int128`'s
-range, so a `UInt128` constant above `Int128`'s maximum is `E1317` (a `let`
-binding takes it); and the contract verifier reasons in `Int`, so a
-`requires` or `ensures` clause with a literal outside `Int`'s range stays a
-run-time check (`E4003` note).
+exact value, for every type. One limit remains: the contract verifier reasons
+in `Int`, so a `requires` or `ensures` clause with a literal outside `Int`'s
+range stays a run-time check (`E4003` note).
 
 ## Explicit overflow policies
 
