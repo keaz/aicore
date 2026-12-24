@@ -1,0 +1,41 @@
+module examples.core.enum_without_variants;
+
+import std.io;
+
+// An enum without variants has no values. As an error type it says that an
+// operation cannot fail.
+enum Never {
+}
+
+fn parse_port(text: String) -> Result[Int, String] {
+    if text == "http" {
+        Ok(80)
+    } else {
+        Err(f"unknown service {text}")
+    }
+}
+
+fn default_port() -> Result[Int, Never] {
+    Ok(8080)
+}
+
+fn sure[T](result: Result[T, Never]) -> T {
+    match result {
+        Ok(value) => value,
+        // No arms: there is no value to match.
+        Err(never) => match never {
+        },
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let port = match parse_port("ftp") {
+        Ok(found) => found,
+        Err(reason) => {
+            println_str(reason);
+            sure(default_port())
+        },
+    };
+    println_str(f"port {port}");
+    0
+}

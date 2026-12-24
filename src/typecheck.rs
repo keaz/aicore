@@ -1043,13 +1043,11 @@ impl match_usefulness::PatternTypes for Checker<'_> {
             return Some(vec![Ctor::Tuple(arity)]);
         }
         if let Some(enum_info) = self.find_enum(&ty) {
-            return Some(
-                enum_info
-                    .variants
-                    .keys()
-                    .map(|name| Ctor::Variant(name.clone()))
-                    .collect(),
-            );
+            // An enum without variants has nothing to list. `Err(_)` matches the
+            // `Err` of a `Result[Int, Never]` as it does for any other type.
+            let names = enum_info.variants.keys();
+            let all: Vec<_> = names.map(|name| Ctor::Variant(name.clone())).collect();
+            return (!all.is_empty()).then_some(all);
         }
         if self.find_struct(&ty).is_some() {
             return Some(vec![Ctor::Struct(base_type_name(&ty).to_string())]);
@@ -10274,14 +10272,12 @@ impl<'a> Checker<'a> {
                 );
 
                 // Arms that diverge (`return`, `break`, `panic(...)`) do not
-                // constrain the match type.
-                let all_arms_diverge =
-                    !arm_types.is_empty() && arm_types.iter().all(|ty| self.is_never_type(ty));
+                // constrain the match type. A `match` without arms cannot go on
+                // either: its value is of an enum without variants.
+                let all_arms_diverge = arm_types.iter().all(|ty| self.is_never_type(ty));
                 arm_types.retain(|ty| !self.is_never_type(ty));
                 if all_arms_diverge {
                     NEVER_TYPE.to_string()
-                } else if arm_types.is_empty() {
-                    "()".to_string()
                 } else if let Some(ty) = self.integer_type_of_paths(
                     &arm_types.iter().map(String::as_str).collect::<Vec<_>>(),
                     expected_ty,
@@ -14341,6 +14337,11 @@ impl<'a> Checker<'a> {
         ty: &str,
         covered: &[Vec<match_usefulness::Pat>],
     ) {
+        let has_no_values = |info: &EnumInfo| info.variants.is_empty();
+        let matched_enum = self.find_enum(&self.without_boxes(ty));
+        if arms.is_empty() && matched_enum.is_some_and(has_no_values) {
+            return;
+        }
         let column = vec![ty.to_string()];
         let missing =
             match_usefulness::missing_rows(covered, &column, self, match_usefulness::MAX_WITNESSES);
@@ -21057,6 +21058,30 @@ fn r(x: Result[Int, Bool]) -> Int {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn only_an_enum_without_variants_has_a_match_without_arms() {
+        let cases = [
+            ("e: Never", "match e { }", &[][..]),
+            ("e: Never", "match e { _ => 1 }", &[]),
+            ("e: Never", "match e { _ => 1, _ => 2 }", &["E1251"]),
+            ("e: Int", "match e { }", &["E1290"]),
+            ("e: Bool", "match e { }", &["E1246"]),
+            ("e: Option[Never]", "match e { }", &["E1247"]),
+            ("e: Option[Never]", "match e { None => 1 }", &["E1247"]),
+            (
+                "e: Result[Int, Never]",
+                "match e { Ok(n) => n }",
+                &["E1248"],
+            ),
+        ];
+        for (param, body, expected) in cases {
+            let source = format!(
+                "enum Never {{ }} fn f({param}) -> Int {{ {body} }} fn main() -> Int {{ 0 }}"
+            );
+            assert_eq!(error_codes(&source), expected, "{source}");
+        }
     }
 
     #[test]

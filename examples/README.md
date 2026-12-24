@@ -34,6 +34,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/moved_by_call_invalid.aic` - a value that is used after a call took it over, with the line in the called function that keeps it
 - `core/equal_method_names/` - two traits with a method `text` for one type, and how a bound says which one runs; `src/main_invalid.aic` shows the ambiguous call
 - `core/branch_integer_types.aic` - paths of `if`, `match` and `loop` with integers of different types, which meet in the widest one
+- `core/enum_without_variants.aic` - an enum without values as the error type of an operation that cannot fail, and `match` without arms
 - `core/number_literal_types.aic` - number literals that take the type of their context or of the value beside them; `core/number_literal_out_of_range_invalid.aic` shows one that does not fit
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits

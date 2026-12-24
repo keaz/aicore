@@ -17598,6 +17598,45 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_match_on_an_enum_without_variants() {
+    // `match e { }` was `E1249`, and `Err(e)` for a `Result[Int, Never]` was both
+    // required (`E1248`) and unreachable (`E1251`).
+    let src = r#"
+import std.box;
+import std.io;
+enum Never { }
+enum Nothing[T] { }
+fn never(n: Int) -> Never effects { panic } { panic(f"no value {n}") }
+fn text(e: Never) -> String { match e { } }
+fn sure[T](r: Result[T, Never]) -> T {
+    match r { Ok(v) => v, Err(e) => match e { } }
+}
+fn wild(r: Result[Int, Never], small: Bool) -> Int {
+    match (r, small) { (Ok(v), true) if v > 9 => 9, (Ok(v), _) => v, (Err(_), _) => 0 }
+}
+fn boxed(r: Result[Int, Box[Nothing[Int]]]) -> Int {
+    match r { Ok(v) => v, Err(e) => match e { } }
+}
+fn take(s: String) -> () { () }
+fn keeps(r: Result[Int, Never], s: String) -> String {
+    let n = match r { Ok(v) => v, Err(e) => { take(s); match e { } } };
+    f"{s} {n}"
+}
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let word = sure(Ok("a"));
+    println_str(f"{sure(Ok(4))} {word} {wild(Ok(12), true)} {boxed(Ok(3))}");
+    println_str(keeps(Ok(5), f"kept {1}"));
+    println_str(text(never(7)));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(stdout, "4 a 9 3\nkept 1 5\n", "stderr={stderr}");
+    assert_ne!(code, 0);
+    assert!(stderr.contains("no value 7"), "stderr={stderr}");
+}
+
+#[test]
 fn exec_contract_failure() {
     let src = r#"
 import std.io;
