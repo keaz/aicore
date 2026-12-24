@@ -83,9 +83,9 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 - **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
 - **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. The gate fails when the last value is more than 5% above the first one.
 - **Open objects.** The same requests go to a build with `--check-leaks`. The server ends after `POST /stop`, and the runtime reports every block and handle that is left.
-- **Not covered:** a handler that panics. This needs step 3.5. `KINDS` in the script is the place for such a request.
+- **Handlers that panic.** One of 16 requests is a division by zero in a function that holds both locks and a channel with a message. The client must get status 500 and the end of its connection. All later answers must be right, so the locks are free and have their old values. The script counts the messages of the panics too.
 
-**The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,520 KiB. So a server in production can be some hundred KiB larger than its live blocks.
+**The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,600 KiB. So a server in production can be some hundred KiB larger than its live blocks.
 
 **When it fails,** find out which request does it: leave only one kind in `KINDS`. `AIC_LEAK_TRACE=1` lists the blocks that are left. When only the normal build grows, compare `heap PID` (macOS) after few and after many requests.
 
@@ -95,6 +95,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 |---|---|
 | Each order adds one `Int` to a vector that is never emptied (4 bytes for each request on average) | +22% in the normal build |
 | The request that stops the server makes one lock that contains itself | `open_handle_detected` with one `Mutex` |
+| The server does not remove the mark of a lock after a panic | status 503 for the next order |
 | One of 40 requests adds one `Int` to such a vector (0.2 bytes for each request) | not found with 100,000 requests: +4.2% |
 
 ## Speed gate

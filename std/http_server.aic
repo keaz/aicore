@@ -10,6 +10,7 @@ import std.bytes;
 import std.map;
 import std.net;
 import std.option;
+import std.panic;
 import std.result;
 import std.string;
 import std.vec;
@@ -605,18 +606,23 @@ fn async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, 
     aic_http_server_async_write_response_intrinsic(conn.handle, http_server_response_to_raw(response))
 }
 
-/// `async_serve` in `std.http_server`.
+/// Accepts one connection, answers one request of it and closes it.
+///
+/// Returns the number of bytes of the answer. A panic in `handler` gives status
+/// 500, as in `serve_requests`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.http_server` and call `async_serve` with module-specific arguments.
+/// http_server.async_serve(listener, 65536, 1000, 5000, |request| -> ResponseView {
+///     http_server.text_response(200, request.path)
+/// })
 /// ```
 ///
 /// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `net` and `concurrency`. The effects of `handler` count where it is written.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The `ServerError` of the accept, the read or the write.
 fn async_serve(
     listener: TcpListener,
     max_bytes: Int,
@@ -627,6 +633,70 @@ fn async_serve(
     match net.async_accept(listener, accept_timeout_ms) {
         Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),
         Err(err) => Err(http_server_net_error_to_server_error(err)),
+    }
+}
+
+/// Answers the requests of one connection until the client closes it, and returns
+/// how many it answered.
+///
+/// `max_bytes` and `timeout_ms` are the limits of each `read_request`. The caller
+/// keeps the connection, and it closes with its owner.
+///
+/// A panic in `handler` ends only this request, not the program. It releases what
+/// the handler owns, and the client gets status 500 with an empty body. A lock
+/// whose guard it ends is marked, see `concurrent.clear_panic`. The handler can use
+/// `panic.catch` itself for another answer. On Windows and WebAssembly a panic
+/// ends the program.
+///
+/// The call also ends with `Ok` after an answer with the header
+/// `connection: close`. The answer to a request with this header gets it, and so
+/// does the answer after a panic.
+///
+/// The client has to wait for each answer before it sends the next request.
+/// `read_request` loses a request that comes together with the one before it.
+///
+/// ## Example
+/// ```aic
+/// http_server.serve_requests(connection, 65536, 5000, |request| -> ResponseView {
+///     http_server.text_response(200, request.path)
+/// })
+/// ```
+///
+/// ## Effects
+/// `net`. The effects of `handler` count where it is written.
+///
+/// ## Errors
+/// The `ServerError` of the first read or write that fails. The client got no
+/// answer to that request.
+fn serve_requests(
+    conn: TcpStream,
+    max_bytes: Int,
+    timeout_ms: Int,
+    handler: Fn(Request) -> ResponseView,
+) -> Result[Int, ServerError] effects { net } {
+    let handle = conn.handle;
+    let mut answered = 0;
+    loop {
+        let answer = http_server_answer(
+            || aic_http_server_read_request_intrinsic(handle, max_bytes, timeout_ms),
+            handler,
+        );
+        match answer {
+            Ok(response) => {
+                let is_last = http_server_closes(response.headers);
+                write_response(conn, response)?;
+                answered = answered + 1;
+                if is_last {
+                    return Ok(answered);
+                };
+            },
+            Err(ConnectionClosed) => {
+                return Ok(answered);
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        };
     }
 }
 
@@ -954,8 +1024,13 @@ fn async_serve_connection(
     timeout_ms: Int,
     handler: Fn(Request) -> ResponseView,
 ) -> Result[Int, ServerError] effects { net } {
-    let served = match async_read_request(conn, max_bytes, timeout_ms) {
-        Ok(request) => async_write_response(conn, handler(request)),
+    let handle = conn.handle;
+    let answer = http_server_answer(
+        || aic_http_server_async_read_request_intrinsic(handle, max_bytes, timeout_ms),
+        handler,
+    );
+    let served = match answer {
+        Ok(response) => async_write_response(conn, response),
         Err(err) => Err(err),
     };
     let closed = close(conn);
@@ -968,5 +1043,41 @@ fn async_serve_connection(
             Ok(_) => Err(err),
             Err(_) => Err(err),
         },
+    }
+}
+
+/// `http_server_answer` reads one request and returns the answer of `handler`, or
+/// status 500 when `handler` panics.
+///
+/// `read` runs inside of the boundary too, because the handler takes the request:
+/// a request from outside would belong to the closure, which cannot give it away.
+fn http_server_answer(
+    read: Fn() -> Result[Request, ServerError],
+    handler: Fn(Request) -> ResponseView,
+) -> Result[ResponseView, ServerError] {
+    let answer = panic.catch(|| -> Result[ResponseView, ServerError] {
+        match read() {
+            Ok(request) => {
+                let is_last = http_server_closes(request.headers);
+                let response = handler(request);
+                if is_last {
+                    map.insert(response.headers, "connection", "close");
+                };
+                Ok(response)
+            },
+            Err(err) => Err(err),
+        }
+    });
+    match answer {
+        Ok(result) => result,
+        Err(_) => Ok(response(500, map.insert(map.new_map(), "connection", "close"), "")),
+    }
+}
+
+/// `http_server_closes` tells if the headers have `connection: close`.
+fn http_server_closes(headers: Map[String, String]) -> Bool {
+    match map.get(headers, "connection") {
+        Some(value) => string.contains(string.to_lower(value), "close"),
+        None => false,
     }
 }

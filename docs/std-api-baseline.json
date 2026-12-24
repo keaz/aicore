@@ -4101,6 +4101,19 @@
     {
       "module": "std.http_server",
       "kind": "fn",
+      "signature": "http_server_answer(read: Fn[Result[Request, ServerError]], handler: Fn[Request, ResponseView]) -> Result[ResponseView, ServerError]"
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "http_server_closes(headers: Map[String, String]) -> Bool",
+      "modes": {
+        "headers": "borrows"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
       "signature": "http_server_copy_fields(fields: Map[String, String]) -> Map[String, String]",
       "modes": {
         "fields": "borrows"
@@ -4253,6 +4266,14 @@
       "signature": "response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView",
       "modes": {
         "headers": "takes_if_result_kept"
+      }
+    },
+    {
+      "module": "std.http_server",
+      "kind": "fn",
+      "signature": "serve_requests(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net }",
+      "modes": {
+        "conn": "borrows"
       }
     },
     {

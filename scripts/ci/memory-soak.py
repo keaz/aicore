@@ -8,8 +8,10 @@ memory must not grow.
 `benchmarks/memory/soak_server.aic` takes orders as JSON, keeps maps behind
 locks, starts tasks for its reports and sends their results through channels.
 The clients of this script check every answer. They also send requests that the
-server must refuse, and close connections in the middle of a request, because
-such paths are the first ones to forget a value.
+server must refuse, close connections in the middle of a request, and send
+requests whose handler panics, because such paths are the first ones to forget a
+value. After a panic the client gets a 500, and the locks that the handler held
+must be free again and have their old values.
 
 Two builds of the server get the same requests:
 
@@ -28,9 +30,6 @@ leak.
 processor or thread. Otherwise the server, which needs less than 3 MiB, grows by
 some pages of 16 KiB each time its threads meet on other processors, although it
 has the same number of live blocks after 200,000 and after 4,000,000 requests.
-
-Not covered: a handler that panics. It needs the panic boundary of step 3.5
-([#474]). `KINDS` is the place for such a request.
 """
 
 from __future__ import annotations
@@ -66,6 +65,7 @@ NO_ITEM = {"tag": 0, "value": None}
 
 ALLOCATOR = {"MallocSpaceEfficient": "1", "MALLOC_ARENA_MAX": "1"}
 
+PANIC = re.compile(r"^AICore panic", re.MULTILINE)
 LEAK = re.compile(r'^.*"(?:memory_leak|open_handle|memory_error)_detected".*$', re.MULTILINE)
 
 
@@ -133,7 +133,8 @@ class Client:
         # Orders and the sum of their prices, for each customer.
         self.accounts: dict[str, tuple[int, int]] = {}
         # What the log of the server must have for each route.
-        self.routes = {1: 0, 2: 0, 3: 0}
+        self.routes = {1: 0, 2: 0, 3: 0, 5: 0}
+        self.panics = 0
 
     def run(self, count: int) -> None:
         for _ in range(count):
@@ -203,6 +204,19 @@ class Client:
         result["values"] = parts * size
         self.expect("GET", f"/reports/{parts}?size={size}", "", 200, result, 3)
 
+    def average(self, number: int) -> None:
+        if number // len(KINDS) % 2 == 0:
+            customer = self.customer(number // len(KINDS))
+            orders, spent = self.accounts[customer]
+            self.expect("GET", f"/averages/{customer}", "", 200, spent // orders, 5)
+            return
+        self.panics += 1
+        self.expect("GET", "/averages/nobody", "", 500, "", 5)
+        assert self.connection is not None
+        if self.connection.socket.recv(1):
+            raise SoakError("the server sent more than the answer after a panic")
+        self.disconnect()
+
     def refused(self, number: int) -> None:
         match number // len(KINDS) % 5:
             case 0:
@@ -220,15 +234,14 @@ class Client:
                 self.expect("GET", f"/nothing/{number}", "", 404, "not found")
 
 
-# The requests of a client, in turns. Step 3.5 adds one whose handler panics: the
-# client gets a 500, and the lock that the handler held must be free again.
+# The requests of a client, in turns.
 KINDS = (
     Client.order,
     Client.show,
     Client.order,
     Client.report,
     Client.order,
-    Client.show,
+    Client.average,
     Client.order,
     Client.refused,
 )
@@ -246,20 +259,23 @@ def build(aic: str, scratch: Path, is_checked: bool) -> Path:
 
 def soak(program: Path, count: int) -> list[int]:
     """Sends `count` requests and returns the memory after each tenth."""
-    server = subprocess.Popen(
-        [str(program)],
-        env=dict(os.environ, **ALLOCATOR),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
+    # A file, because nobody reads a pipe while the server writes its panics.
+    log = program.with_suffix(".log")
+    with log.open("w") as stderr:
+        server = subprocess.Popen(
+            [str(program)],
+            env=dict(os.environ, **ALLOCATOR, AIC_BACKTRACE="0"),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            text=True,
+            start_new_session=True,
+        )
     try:
         assert server.stdout is not None
         host, _, port = server.stdout.readline().strip().rpartition(":")
         if not port:
-            raise SoakError(f"the server did not start: {server.communicate()[1]}")
+            raise SoakError("the server did not start")
         address = (host, int(port))
         clients = [Client(number, address) for number in range(CLIENTS)]
         sizes = []
@@ -274,12 +290,16 @@ def soak(program: Path, count: int) -> list[int]:
         if stop.send("POST", "/stop", "") != (200, '"stopping"'):
             raise SoakError("the server does not stop")
         stop.close()
-        output, errors = server.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+        output, _ = server.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+        errors = log.read_text(encoding="utf-8")
         if found := LEAK.search(errors):
             raise SoakError(found.group(0))
         if server.returncode != 0:
-            raise SoakError(f"the server ended with {server.returncode}: {errors}")
-        expected = {f"route {route}": sum(c.routes[route] for c in clients) for route in (1, 2, 3)}
+            raise SoakError(f"the server ended with {server.returncode}")
+        panics = sum(c.panics for c in clients)
+        if len(PANIC.findall(errors)) != panics:
+            raise SoakError(f"{len(PANIC.findall(errors))} panics, not {panics}")
+        expected = {f"route {route}": sum(c.routes[route] for c in clients) for route in (1, 2, 3, 5)}
         expected.update({"route 4": 1, "answered": sum(c.sent for c in clients) + 1})
         counts = {name: int(n) for name, n in (s.rsplit(" ", 1) for s in output.splitlines())}
         if counts != expected:
@@ -287,8 +307,8 @@ def soak(program: Path, count: int) -> list[int]:
         return sizes
     except (OSError, SoakError) as error:
         examples.stop_group(server.pid)
-        errors = server.communicate()[1]
-        raise SoakError(f"{error}\n{errors[-2000:]}") from error
+        server.communicate()
+        raise SoakError(f"{error}\n{log.read_text(encoding='utf-8')[-2000:]}") from error
     finally:
         examples.stop_group(server.pid)
 
@@ -323,7 +343,6 @@ def main() -> int:
             if growth > options.limit:
                 print(f"memory-soak: FAILED {build_name}: the memory grows", file=sys.stderr)
                 is_good = False
-    print("memory-soak: not covered: handlers that panic (3.5)")
     return 0 if is_good else 1
 
 

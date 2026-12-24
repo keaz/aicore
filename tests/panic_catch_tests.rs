@@ -15,10 +15,13 @@ use tempfile::tempdir;
 /// `fail` panics for every number from 1 on. A lease from 900 on panics in its
 /// `drop` method.
 const PRELUDE: &str = r#"
+import std.bytes;
 import std.concurrent;
 import std.fs;
+import std.http_server;
 import std.io;
 import std.map;
+import std.net;
 import std.panic;
 import std.string;
 import std.time;
@@ -73,7 +76,7 @@ fn run_program(source: &str) -> Output {
 fn assert_output_with(items: &str, body: &str, expected: &[&str], code: i32) -> String {
     let output = run_program(&format!(
         "{items}
-fn main() -> Int effects {{ concurrency, fs, io, panic, time }} capabilities {{ concurrency, fs, io, time }} {{
+fn main() -> Int effects {{ concurrency, fs, io, net, panic, time }} capabilities {{ concurrency, fs, io, net, time }} {{
 {body}
 0
 }}
@@ -342,6 +345,127 @@ fn cleared(result: Result[Bool, ConcurrencyError]) -> String {
     );
 }
 
+/// The acceptance of #474: the client of a handler that panics gets status 500, and
+/// the server goes on.
+#[test]
+fn a_panic_in_a_request_handler_gives_status_500() {
+    let items = r#"
+fn answer(m: Mutex[Int], request: Request) -> ResponseView effects { concurrency } capabilities { concurrency } {
+    let _held = lease(string.len(request.path));
+    let Ok(guard) = lock(m) else { return text_response(503, "locked"); };
+    let mut g = guard;
+    g.value = g.value + 1;
+    if string.starts_with(request.path, "/fail") { let _ = fail(g.value); };
+    if request.path == "/last" {
+        return http_server.response(200, map.insert(map.new_map(), "connection", "close"), "last");
+    };
+    text_response(200, f"{request.path}{request.body}")
+}
+// What the client gets: the status, `connection` and the body, or the end.
+fn ask(client: TcpStream, path: String, header: String, body: String) -> () effects { io, net } capabilities { io, net } {
+    let _ = tcp_send(client, bytes.from_string(f"POST {path} HTTP/1.1\r\n{header}\r\n\r\n{body}"));
+    match tcp_recv(client, 4096, 5000) {
+        Ok(data) => {
+            let text = bytes.to_string_lossy(data);
+            let lines = string.split(text, "\r\n");
+            let closes = if string.contains(text, "connection: close") { " closes" } else { "" };
+            println_str(f"{lines[0]}{closes} [{lines[lines.len - 1]}]");
+        },
+        Err(_) => println_str("the connection ended"),
+    }
+}
+fn said(result: Result[Int, ServerError]) -> String {
+    match result {
+        Ok(n) => f"answered {n}",
+        Err(InvalidRequest) => "not a request",
+        Err(BodyTooLarge) => "too large",
+        Err(_) => "other error",
+    }
+}
+"#;
+    let stderr = assert_output_with(
+        items,
+        r#"
+        let Ok(listener) = listen("127.0.0.1:0") else { return 1; };
+        let Ok(address) = tcp_local_addr(listener) else { return 1; };
+        let Ok(m) = try_new_mutex(0) else { return 1; };
+        let Ok(server) = try_spawn(|| -> Vec[String] {
+            let mut log: Vec[String] = [];
+            let handler = |request: Request| -> ResponseView { answer(m, request) };
+            loop {
+                let Ok(connection) = accept(listener, 5000) else { break; };
+                let result = serve_requests(connection, 200, 5000, handler);
+                log = vec.push(log, said(result));
+                if log.len == 6 { break; };
+            };
+            log = vec.push(log, match async_serve(listener, 200, 5000, 5000, handler) {
+                Ok(n) => f"wrote {n > 0}",
+                Err(_) => "wrong",
+            });
+            log
+        }) else { return 1; };
+        let connect = || tcp_connect(address, 5000);
+
+        // The panic ends the request and the connection, not the server.
+        let Ok(first) = connect() else { return 2; };
+        ask(first, "/a", "content-length: 2", "hi");
+        ask(first, "/fail", "host: test", "");
+        ask(first, "/b", "host: test", "");
+        let Ok(second) = connect() else { return 2; };
+        ask(second, "/b", "host: test", "");
+        println_str(match clear_panic(m) { Ok(true) => "cleared", _ => "wrong" });
+        ask(second, "/b", "host: test", "");
+        let _ = tcp_close(second);
+
+        // The client or the handler asks for the end.
+        let Ok(third) = connect() else { return 2; };
+        ask(third, "/c", "Connection: Close", "");
+        ask(third, "/c", "host: test", "");
+        let Ok(fourth) = connect() else { return 2; };
+        ask(fourth, "/last", "host: test", "");
+        ask(fourth, "/c", "host: test", "");
+
+        // A request that cannot be read reaches no handler.
+        let Ok(fifth) = connect() else { return 2; };
+        ask(fifth, "/no path", "host: test", "");
+        let Ok(sixth) = connect() else { return 2; };
+        ask(sixth, "/c", "content-length: 5000", "");
+
+        let Ok(last) = connect() else { return 2; };
+        ask(last, "/failing", "host: test", "");
+        match join_value(server) {
+            Ok(log) => println_str(string.join(log, ", ")),
+            Err(_) => println_str("the server ended"),
+        };
+        "#,
+        &[
+            "drop 2",
+            "HTTP/1.1 200 OK [/ahi]",
+            "drop 5",
+            "HTTP/1.1 500 Internal Server Error closes []",
+            "the connection ended",
+            "drop 2",
+            "HTTP/1.1 503 Service Unavailable [locked]",
+            "cleared",
+            "drop 2",
+            "HTTP/1.1 200 OK [/b]",
+            "drop 2",
+            "HTTP/1.1 200 OK closes [/c]",
+            "the connection ended",
+            "drop 5",
+            "HTTP/1.1 200 OK closes [last]",
+            "the connection ended",
+            "the connection ended",
+            "the connection ended",
+            "drop 8",
+            "HTTP/1.1 500 Internal Server Error closes []",
+            "answered 2, answered 2, answered 1, answered 1, not a request, too large, wrote true",
+        ],
+        0,
+    );
+    assert_eq!(stderr.matches("AICore panic").count(), 2, "{stderr}");
+}
+
 /// The acceptance of #474: the loop holds each kind of value when it panics.
 #[test]
 fn ten_thousand_caught_panics_release_everything() {
@@ -438,6 +562,13 @@ fn no_mutable_reference_reaches_the_body() {
         ),
         (
             "fn f() -> Int { let mut x = 1; let n = &mut x; let _ = panic.catch(|| { *n = 2; }); x }",
+            &[direct],
+        ),
+        // A handler for `std.http_server` runs in `panic.catch`, too.
+        (
+            "fn f(n: RefMut[Int], c: TcpStream) -> () effects { net } capabilities { net } {
+                let _ = serve_requests(c, 9, 9, |r: Request| -> ResponseView { *n = 1; text_response(200, r.path) });
+             }",
             &[direct],
         ),
         // Through a name, another closure, and both.

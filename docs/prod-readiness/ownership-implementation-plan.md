@@ -56,7 +56,7 @@ A review on 2026-12-23 looked for everything that keeps the memory management fr
 | Deep recursion ends the process without a message | Seen: 10,000,000 nested calls end with a signal and no output | 3.14 |
 | Closed with 3.15: tasks, scopes, channels, locks, sockets, processes and routers were never closed automatically | Read in `docs/reference/memory.md` and `std/concurrent.aic` | 3.15 |
 | Closed with 3.15: fixed limits for tasks, channels, locks, sockets, processes, routers and files, for example 128 tasks | Seen: of 300 mutexes, 172 were not created, and nothing reported it | 3.15, constructors in 4.9 |
-| A panic runs no `drop` and closes nothing (done), and one bad request ends a server | [#474] | 3.5 |
+| A panic runs no `drop` and closes nothing, and one bad request ends a server (done, except on Windows and WebAssembly) | [#474] | 3.5 |
 | A reference can be returned from the function that owns its target | Seen: `fn keep(x: Int) -> Ref[Int] { &x }` passes `check`, `build` and `run` | 3.4 |
 | No recursive data types | Seen: `struct Node { kids: Vec[Node] }` is `E1294` | 3.3 |
 | Values that cross to another thread are copied in full | ADR 0001 | 4.9 |
@@ -267,7 +267,7 @@ The issue stays as it is, with these decisions and additions:
 
 **Added acceptance.** A panic in a callee releases a value that the caller owns and the callee borrowed exactly once. The leak gate passes for a program that catches 10,000 panics.
 
-**Codes.** `E1340` and `E1341`. **Examples.** `examples/core/drop_on_panic.aic`, `catch_panic.aic`, `catch_many_panics.aic`, `catch_panic_invalid.aic`, `catch_panic_reference_invalid.aic`.
+**Codes.** `E1340` and `E1341`. **Examples.** `examples/core/drop_on_panic.aic`, `catch_panic.aic`, `catch_many_panics.aic`, `catch_panic_invalid.aic`, `catch_panic_reference_invalid.aic`, `examples/io/http_server_panic.aic`.
 
 **Status.** In progress in four parts.
 
@@ -281,7 +281,10 @@ The issue stays as it is, with these decisions and additions:
    - `E1340`: `body` captures a `RefMut`, or a value that holds one. The caller would see through it a value that the panic left half changed. Without it, nobody outside can see such a value: `body` owns all else that it captures, and the panic releases it.
    - `E1341`: `body` assigns to a captured variable, or changes it through `&mut self`. It replaces `E1289` there, so one line never gets both.
    - `lock` of a marked mutex returns `Err(Panic)`, and `clear_panic` removes the mark. A `RwLock` has the same rule, with `clear_rwlock_panic`.
-3. *`std.http_server`:* open. `serve_requests(server, handler)` with one boundary for each request, status 500 with an empty body, and a handler that panics in the soak test.
+3. *`std.http_server`:* done locally (not pushed) on the same branch.
+   - `serve_requests(conn, max_bytes, timeout_ms, handler)` answers the requests of one connection, with one boundary for each. The program keeps its loop for new connections, its tasks and its way to stop, so `std` decides none of them.
+   - After a panic the client gets status 500 with an empty body and `connection: close`. `async_serve` does the same.
+   - The soak test sends requests whose handler panics while it holds two locks.
 4. *Targets without unwinding* (Windows, `wasm32`): open. A panic ends the program there, as before.
 
 ### 3.10 MEM-T11: Show parameter modes and check `#[no_share]`
@@ -494,7 +497,7 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Status.** In progress, the parts that do not wait for 3.4 and 3.5.
 
-- *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,520 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). Open: a handler that panics now and then waits for 3.5, and nothing ran on Linux yet.
+- *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,600 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). One of 16 handlers panics (3.5). Open: nothing ran on Linux yet.
 - *Speed gate:* `make memory-speed`, part of `make ci`, compares the instructions and cycles of seven programs of 3.2, 3.8 and 3.9 with a baseline and fails for a loss of more than 20%. All programs are within the targets of their steps. See [Speed gate](../verification-quality/memory-gates.md#speed-gate). Open: it judges only on macOS and only on a processor with a baseline.
 - *Test with AI agents:* 21 tasks in [`benchmarks/agent-tasks/`](../../benchmarks/agent-tasks/README.md), each with a check that runs without a person, and `scripts/ci/agent-tasks.py`, which gives them to an agent and records the results. `make agent-tasks-check`, part of `make ci`, tests the tasks themselves. Open: no model has worked on them yet, and references (3.4) and a panic that ends one task only (3.5) have no task.
 - *Reference page:* `docs/reference/memory.md` describes the model of ADR 0002 and has the section [Limits that stay](../reference/memory.md#limits-that-stay). Open: the section on references comes with 3.4, and the sentence about panics changes with 3.5.

@@ -13,6 +13,9 @@ import std.vec;
 // ends with its last owner. After `POST /stop` the server ends, so that
 // `--check-leaks` can look for objects that are still open.
 //
+// One request makes its handler panic, see `average`. The client gets status 500,
+// and all other requests go on.
+//
 // A thread for each of `WORKERS` serves one connection at a time, for any number
 // of requests. It gets the connections through a channel from `main`.
 
@@ -28,6 +31,7 @@ const ROUTE_ORDER: Int = 1;
 const ROUTE_CUSTOMER: Int = 2;
 const ROUTE_REPORT: Int = 3;
 const ROUTE_STOP: Int = 4;
+const ROUTE_AVERAGE: Int = 5;
 
 struct Item {
     name: String,
@@ -84,11 +88,40 @@ fn add_to(table: Map[String, Int], key: String, number: Int) -> Map[String, Int]
     map.insert(table, key, before + number)
 }
 
+// A request that panics marks the locks that it holds. It has changed nothing
+// before, so their values are good and the marks can go.
+fn lock_spent(shop: Shop) -> Result[MutexGuard[Map[String, Int]], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    loop {
+        match lock(shop.spent) {
+            Err(Panic) => { clear_panic(shop.spent)?; },
+            result => { return result; },
+        };
+    }
+}
+
+fn change_orders(shop: Shop) -> Result[MutexGuard[Map[String, Int]], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    loop {
+        match write_lock(shop.orders) {
+            Err(Panic) => { clear_rwlock_panic(shop.orders)?; },
+            result => { return result; },
+        };
+    }
+}
+
+fn read_orders(shop: Shop) -> Result[Map[String, Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    loop {
+        match read_lock(shop.orders) {
+            Err(Panic) => { clear_rwlock_panic(shop.orders)?; },
+            result => { return result; },
+        };
+    }
+}
+
 // The guards give the locks back at the end of the function.
 fn count_order(shop: Shop, customer: String, total: Int) -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    let mut spent = lock(shop.spent)?;
+    let mut spent = lock_spent(shop)?;
     spent.value = add_to(spent.value, customer, total);
-    let mut orders = write_lock(shop.orders)?;
+    let mut orders = change_orders(shop)?;
     orders.value = add_to(orders.value, customer, 1);
     Ok(true)
 }
@@ -121,15 +154,30 @@ fn take_order(shop: Shop, request: Request) -> Result[JsonValue, Failure] effect
 
 fn show_customer(shop: Shop, params: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
     let Some(name) = map.get(params, "name") else { return Err(NotFound()); };
-    let Ok(orders) = read_lock(shop.orders) else { return Err(Unavailable()); };
+    let Ok(orders) = read_orders(shop) else { return Err(Unavailable()); };
     let Some(count) = map.get(orders, name) else { return Err(NotFound()); };
-    let Ok(spent) = lock(shop.spent) else { return Err(Unavailable()); };
+    let Ok(spent) = lock_spent(shop) else { return Err(Unavailable()); };
     let account = Account {
         customer: name,
         orders: count,
         spent: map.get(spent.value, name).unwrap_or(0),
     };
     json.encode(account).map_err(bad_json)
+}
+
+// What a customer spent for one order. For a customer without orders this is a
+// division by zero. The panic then leaves a function that holds both locks, and a
+// channel with a message that nobody received.
+fn average(shop: Shop, params: Map[String, String]) -> Result[JsonValue, Failure] effects { concurrency } capabilities { concurrency } {
+    let Some(name) = map.get(params, "name") else { return Err(NotFound()); };
+    let Ok(ends) = try_buffered_channel::[Part](1) else { return Err(Unavailable()); };
+    let (out, input) = ends;
+    let Ok(_) = send(out, Part { number: 1, label: f"average of {name}", values: [1, 2, 3] }) else { return Err(Unavailable()); };
+    let Ok(spent) = lock_spent(shop) else { return Err(Unavailable()); };
+    let Ok(orders) = change_orders(shop) else { return Err(Unavailable()); };
+    let result = map.get(spent.value, name).unwrap_or(0) / map.get(orders.value, name).unwrap_or(0);
+    let Ok(_) = recv(input) else { return Err(Unavailable()); };
+    Ok(json.encode_int(result))
 }
 
 fn work_on_part(number: Int, size: Int, out: Sender[Part]) -> Int effects { concurrency } capabilities { concurrency } {
@@ -192,6 +240,8 @@ fn answer(shop: Shop, routes: Router, request: Request) -> Result[JsonValue, Fai
         show_customer(shop, route.params)
     } else if route.route_id == ROUTE_REPORT {
         report(route.params, request.query)
+    } else if route.route_id == ROUTE_AVERAGE {
+        average(shop, route.params)
     } else {
         let Ok(_) = send(shop.stop, 1) else { return Err(Unavailable()); };
         Ok(json.encode_string("stopping"))
@@ -215,31 +265,21 @@ fn make_routes() -> Result[Router, RouterError] {
     add_route(routes, "POST", "/orders", ROUTE_ORDER)?;
     add_route(routes, "GET", "/customers/:name", ROUTE_CUSTOMER)?;
     add_route(routes, "GET", "/reports/:parts", ROUTE_REPORT)?;
+    add_route(routes, "GET", "/averages/:name", ROUTE_AVERAGE)?;
     add_route(routes, "POST", "/stop", ROUTE_STOP)?;
     Ok(routes)
 }
 
-// Serves the requests of one connection until the client closes it. Returns
-// how many it answered.
-fn serve(shop: Shop, routes: Router, connection: TcpStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
-    let mut answered = 0;
-    loop {
-        let Ok(request) = read_request(connection, MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS) else { break; };
-        let response = respond(answer(shop, routes, request));
-        match write_response(connection, response) {
-            Ok(_) => { answered = answered + 1; },
-            Err(_) => { break; },
-        };
-    };
-    answered
-}
-
 fn work(shop: Shop, connections: Receiver[TcpStream]) -> Int effects { net, concurrency } capabilities { net, concurrency } {
     let Ok(routes) = make_routes() else { return 0; };
+    let handler = |request: Request| -> ResponseView { respond(answer(shop, routes, request)) };
     let mut answered = 0;
     loop {
         match recv(connections) {
-            Ok(connection) => { answered = answered + serve(shop, routes, connection); },
+            Ok(connection) => match serve_requests(connection, MAX_REQUEST_BYTES, REQUEST_TIMEOUT_MS, handler) {
+                Ok(count) => { answered = answered + count; },
+                Err(_) => (),
+            },
             Err(_) => { break; },
         };
     };

@@ -257,6 +257,7 @@ fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net }
 fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }
 fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
 fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }
+fn serve_requests(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView) -> Result[Int, ServerError] effects { net }
 fn close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net }
 fn response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView
 fn text_response(status: UInt16, body: String) -> ResponseView
@@ -279,6 +280,7 @@ fn require(config: Map[String, String], key: String) -> Result[String, ConfigErr
 Notes:
 
 - `std.http_server` stays synchronous; it is the transport-side companion to `std.http`.
+- `serve_requests` answers the requests of one connection and returns how many. It ends with `Ok` when the client closes the connection, or after an answer with `connection: close`. A panic in `handler` gives status 500 with an empty body and ends the connection, not the program ([Going on after a panic](reference/memory.md#going-on-after-a-panic)). A read or write that fails is `Err`; that request got no answer, and the caller still has the connection. `read_request` loses a request that the client sends before it has the answer to the one before.
 - `std.router` provides deterministic route registration and matching for request dispatch. `add` takes the router over and returns it; when it fails, the router is gone. `add_route` leaves the router with its owner, so a program can go on after a refused route. The number of routers and routes has no fixed limit.
 - `std.config` composes `std.fs`, `std.json`, and `std.env` for startup config loading without pretending to be a network API.
 - `std.map` takes every key type with `Hash` and `Eq` and every value type that is data. See [Maps and Sets](reference/maps-and-sets.md).

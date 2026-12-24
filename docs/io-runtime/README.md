@@ -19,7 +19,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | `std.retry` | `time`, `rand` | retry/backoff policy and timeout wrappers | `RetryResult[T]` and timeout `Result[T, String]` |
 | `std.concurrent` | `concurrency` | tasks, structured group/select/timeout helpers, generic `Sender[T]/Receiver[T]` channels, legacy int channel compatibility, int mutex | `ConcurrencyError`, `ChannelError` |
 | `std.pool` | `concurrency` | generic resource pooling with health checks, idle/lifetime recycling, lifecycle stats | `PoolError` |
-| `std.http_server` | `net` | synchronous request/response server APIs, text/json response helpers | `ServerError` |
+| `std.http_server` | `net` | synchronous request/response server APIs, a request loop that goes on after a panic, text/json response helpers | `ServerError` |
 | `std.router` | none | deterministic route registration and matching | `RouterError` |
 | `std.config` | `fs`, `env` | file/env config composition for startup loading | `ConfigError` |
 

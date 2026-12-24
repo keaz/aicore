@@ -245,7 +245,25 @@ fn ready() -> Int effects { net, fs, env } capabilities { net, fs, env } {
 }
 ```
 
-Reference: `examples/io/http_router.aic` and `examples/io/config_loading.aic`.
+`serve_requests` answers all requests of one connection. A handler that panics gives its client status 500, and the server goes on. Give each connection to a task when clients keep their connections open.
+
+```aic
+import std.http_server;
+import std.net;
+
+fn serve(listener: TcpListener) -> Int effects { net } capabilities { net } {
+    let mut answered = 0;
+    loop {
+        let Ok(connection) = accept(listener, 60000) else { return answered; };
+        match serve_requests(connection, 65536, 5000, |request| -> ResponseView { text_response(200, request.path) }) {
+            Ok(count) => { answered = answered + count; },
+            Err(_) => (),
+        };
+    }
+}
+```
+
+Reference: `examples/io/http_server_panic.aic`, `examples/io/http_router.aic` and `examples/io/config_loading.aic`.
 
 ## 11. TLS Client Handshake + Typed Fallback
 

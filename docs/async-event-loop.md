@@ -141,7 +141,7 @@ Language-level bridge:
   - When the wait times out, the wrapper cancels the operation, because the caller has no handle for it. A result that came at the last moment still counts. After a send that timed out, the peer can have a part of the data. `tls_async_send` and `tls_async_recv` do the same.
 - `std.http_server.async_accept_*` delegates directly to `std.net` async accept handles and preserves `NetError`.
 - `std.http_server.async_read_request` and `std.http_server.async_write_response` use dedicated async runtime intrinsics over the async net layer rather than falling back to the synchronous HTTP server helpers.
-- `std.http_server.async_serve(...)` composes async accept + native async read + handler dispatch + native async write, then closes the accepted connection before returning.
+- `std.http_server.async_serve(...)` composes async accept + native async read + handler dispatch + native async write, then closes the accepted connection before returning. A panic in the handler gives the client status 500 with an empty body, and `async_serve` returns `Ok`.
 - Wrapper methods preserve submit failures exactly: submit `Err` is returned directly, with no remapping.
 - Wait handles are single-consumer. Re-waiting the same completed handle returns `NetError::NotFound`.
 - Timeout while waiting keeps the operation pending and releases the claim so a later wait can retry.
