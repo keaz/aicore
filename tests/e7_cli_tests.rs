@@ -4109,6 +4109,24 @@ fn check_report_shares_prints_every_second_owner() {
 }
 
 #[test]
+fn check_report_shares_shows_the_place_in_an_f_string() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let source = "import std.io;\nimport std.vec;\n\
+                  fn change(v: Vec[Int]) -> Vec[Int] { let mut w = v; w[0] = 5; w }\n\
+                  fn main() -> Int effects { io } capabilities { io } {\n\
+                  \x20   let v = [1, 2];\n\
+                  \x20   println_str(f\"a {change(v)[0]} b\");\n\
+                  \x20   v[0]\n}\n";
+    fs::write(&path, source).expect("write source");
+    let out = run_aic(&["check", &path.to_string_lossy(), "--report-shares"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let place = "main.aic:6:29: 'v' gets a second owner here";
+    assert!(stdout.contains(place), "{stdout}");
+    assert!(stdout.contains("shares: 1 place"), "{stdout}");
+}
+
+#[test]
 fn check_report_shares_keeps_diagnostics_and_exit_codes() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("main.aic");
