@@ -127,6 +127,14 @@ fn put[T](a: RefMut[T], b: T) -> () { *a = b; }
 
 fn see(u: Ref[User]) -> String { both(u.name, sv(u.tags)) }
 
+fn change(all: User) -> String { let mut u = all; u.name = keep("gone"); u.tags = vec.push(u.tags, "gone"); see(&u) }
+
+fn over(all: User, s: Ref[String]) -> String { let c = change(all); both(*s, c) }
+
+fn under(v: Ref[Vec[String]], all: User) -> String { let c = change(all); both(sv(*v), c) }
+
+fn late(all: User, f: Fn(Int) -> String) -> String { let c = change(all); both(f(1), c) }
+
 fn mark(d: RefMut[Noisy], s: String) -> () { d.name = both(d.name, s); d.tags = vec.push(d.tags, s); }
 
 fn renew(d: RefMut[Noisy], new: Noisy) -> () effects { io } capabilities { io } { *d = new; }
@@ -1040,7 +1048,7 @@ class Lender(Generator):
 
     def statement(self, env: Env, depth: int) -> list[Node]:
         if self.chance(0.3):
-            forms = [self.lend, self.lend, self.call_with_reference]
+            forms = [self.lend, self.lend, self.call_with_reference, self.give_and_lend]
             return self.random.choice(forms)(env, depth)
         return super().statement(env, depth)
 
@@ -1077,6 +1085,16 @@ class Lender(Generator):
         # A closure can have the reference.
         env |= {name: var for name, var in inner.items() if name not in known and var.type != "F"}
         return statements
+
+    def give_and_lend(self, env: Env, _depth: int) -> list[Node]:
+        """The last use of a new variable gives it away and lends a part of it."""
+        name = self.name("own")
+        call = self.random.choice([
+            f"over({name}, &{name}.name)", f"under(&{name}.tags, {name})",
+            f"late({name}, |x: Int| -> String {{ {name}.name }})",
+        ])
+        value = Node("code", f"let {name} = ", self.expr("U", env, 1), ";")
+        return [value, self.note(Node("S", call))]
 
     def call_with_reference(self, env: Env, _depth: int) -> list[Node]:
         """A call that changes a variable of this function."""
@@ -1136,11 +1154,11 @@ class Boxer(Lender):
         header = "-> Result[String, String] effects { io } capabilities { io } {\n"
         return Node(
             "function",
-            f"fn x{self.seed}(e: Shape, a: Ref[User], h: RefMut[Home]) {header}",
+            f"fn boxed{self.seed}(e: Shape, a: Ref[User], h: RefMut[Home]) {header}",
             'let mut log = "log";\nlet mut turns = 0;', block, "Ok(log)\n}\n\n",
             f"fn l{self.seed}(e: Shape, a: Ref[User], b: RefMut[User], c: RefMut[Vec[String]]) {header}",
             "let first = box.new_box(*a);\nlet mut h = Home { one: first, two: first };\n",
-            f"let result = x{self.seed}(e, a, &mut h);\n",
+            f"let result = boxed{self.seed}(e, a, &mut h);\n",
             "*b = *h.one; *c = (*h.two).tags;\nresult\n}\n",
         )
 

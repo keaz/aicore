@@ -1249,6 +1249,7 @@ User-facing rules: "Ownership of resource handles" in `docs/reference/memory.md`
 - `own_value` hands over a value at its last use by the same `take_place` that moves a handle. The slot is then empty, and `note_moved` skips its release where every path took the value.
 - `type_is_transferable` leaves out what has a visible release: a unique value, which moves only where the ownership pass says so, a closure and a `dyn` value. This keeps the documented `drop` order. The hidden locals of a `for` loop may hand over closures, because the loop releases them at the same point either way.
 - `LastUse::after_operands` marks a use such as the first `v` in `append(v, v)`: only `own_operand` may take it.
+- A reference or a closure in an argument looks into its places until the call starts, after such a take. So `Lowering::operands` ends with a use of these places: in `f(b, &b.name)` nothing takes `b`, and the parameter gets its own share.
 - A `match` on a last use gives its parts to the bindings only when no arm has a guard or a nested pattern (`binds_after_tests`): otherwise an arm that fails could have taken a part already.
 - `LiveParts` has one form for each set of parts. A loop is walked until its state stays the same, so two forms for the same set can make the compiler run for ever.
 - When you add an expression kind to the IR, add it to `Lowering::expr` in evaluation order. An operand that is read later but missing there would be released too early; `--check-leaks` reports that as `use_after_free`.

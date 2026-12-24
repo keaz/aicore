@@ -1030,6 +1030,18 @@ impl Lowering<'_> {
             self.collect_vars(&lowered[index], &mut used_later);
         }
 
+        // A value that waits is taken after the last operand, and references and
+        // closures look into their places even later.
+        let held: Vec<Step> = values
+            .iter()
+            .flat_map(|value| {
+                let referred = value.reference.is_some().then_some(&value.places);
+                let captures = value.captures.iter().chain(&value.references);
+                referred.into_iter().flatten().chain(captures)
+            })
+            .map(|place| Step::Use(place.clone(), None))
+            .collect();
+
         let mut after = Vec::new();
         for (index, (own, needed)) in lowered.into_iter().zip(needed).enumerate() {
             let updates = updates_first && index == 0
@@ -1055,7 +1067,10 @@ impl Lowering<'_> {
                 after.extend(needed.into_iter().chain(storage).map(Step::Change));
             }
         }
-        steps.extend(after);
+        if !after.is_empty() {
+            steps.extend(after);
+            steps.extend(held);
+        }
         values
     }
 

@@ -66,6 +66,7 @@ Useful options: `--first-seed`, `--count`, `--batch` (cases in one program), `--
 | A loop looks only once at what its next turn reads | 4 |
 | A name still borrows after its source changed through a `RefMut`, in both analysis passes | 4 |
 | A name still borrows from a box after another part of the box changed, in both analysis passes | 3 |
+| A call gives a variable to its parameter while a reference or a closure in the same call looks into it | 4 |
 | A name still borrows after its source changed, only in `src/ownership/data.rs` | 0, and no program is wrong: `src/last_use.rs` checks each borrow again |
 
 A mistake that needs a rare combination can pass the 200 cases. The first long run, with 26,500 cases, found nine programs with a wrong borrow and one for which the compiler never ended. All other tests had passed.

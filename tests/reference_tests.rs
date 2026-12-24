@@ -813,6 +813,52 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_reference_keeps_its_place_until_the_call_starts() {
+    // Each call is the last use of `b`, so it could give `b` to its parameter.
+    assert_output(
+        r#"
+struct Bag { name: String, n: Int }
+fn clear(all: Bag) -> Int { let mut b = all; b.name = "gone"; b.n = 9; b.n }
+fn first(all: Bag, r: Ref[String]) -> String { let n = clear(all); f"{*r} {n}" }
+fn second(r: Ref[String], all: Bag) -> String { let n = clear(all); f"{*r} {n}" }
+fn both(all: Bag, r: Ref[String], other: Bag) -> String { let n = clear(all); f"{*r} {n} {other.name}" }
+fn same(s: String, r: Ref[String]) -> String { let mut b = s; b = "gone"; f"{*r} {b}" }
+fn boxed(all: Box[Bag], r: Ref[Bag]) -> String { let mut b = all; (*b).name = "gone"; f"{r.name} {(*b).name}" }
+fn later(all: Bag, g: Fn(Int) -> String) -> String { let n = clear(all); f"{g(1)} {n}" }
+impl Bag { fn with(self: Bag, r: Ref[String]) -> String { let n = clear(self); f"{*r} {n}" } }
+fn bag(n: Int) -> Bag { Bag { name: text(n), n: n } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let b = bag(1); say(first(b, &b.name));
+    let b = bag(2); say(second(&b.name, b));
+    let b = bag(3); let r = &b.name; say(first(b, r));
+    let b = bag(4); say(both(b, &b.name, b));
+    let b = text(5); say(same(b, &b));
+    let b = box.new_box(bag(6)); say(boxed(b, &*b));
+    let b = bag(7); say(b.with(&b.name));
+    let b = bag(8); say(later(b, |n: Int| -> String { b.name }));
+    let b = bag(9); let r = &b.name; say(later(b, |n: Int| -> String { *r }));
+    let f = |all: Bag, r: Ref[String]| -> String { let n = clear(all); f"{*r} {n}" };
+    let b = bag(10); say(f(b, &b.name));
+    0
+}
+"#,
+        &[
+            "text1 9",
+            "text2 9",
+            "text3 9",
+            "text4 9 text4",
+            "text5 gone",
+            "text6 gone",
+            "text7 9",
+            "text8 9",
+            "text9 9",
+            "text10 9",
+        ],
+    );
+}
+
+#[test]
 fn an_assignment_through_a_reference_works_inside_of_every_expression() {
     // The compiler replaces lists, indexes and methods of `std` by other code.
     assert_output(
