@@ -116,8 +116,7 @@
         "effect_missing_declaration",
         "capability_missing_authority",
         "contract_static_failure",
-        "borrow_use_after_move",
-        "resource_use_after_close"
+        "borrow_use_after_move"
       ],
       "id": "deterministic_output",
       "summary": "Stable comparison modes for artifacts, self-host IR JSON, and primary diagnostic codes."

@@ -126,6 +126,7 @@
         "src/template_lowering.rs",
         "src/test_functions.rs",
         "src/totality.rs",
+        "src/type_names.rs",
         "src/type_params.rs",
         "src/typecheck.rs",
         "src/typecheck/core_traits.rs",

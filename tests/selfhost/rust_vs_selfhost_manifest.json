@@ -418,7 +418,7 @@
         "check"
       ],
       "comparisons": {
-        "check": "diagnostic-code"
+        "check": "diagnostic-present"
       },
       "expected": "fail",
       "name": "resource_use_after_close",

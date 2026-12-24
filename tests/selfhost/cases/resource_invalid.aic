@@ -1,19 +1,18 @@
 module tests.selfhost.resource_invalid;
 
-struct FileHandle {
-    handle: Int,
-}
+import std.fs;
 
-fn file_read_line(h: FileHandle) -> Int effects { fs } capabilities { fs } {
-    1
-}
-
-fn file_close(h: FileHandle) -> Bool effects { fs } capabilities { fs } {
-    true
+fn read_after_close(h: FileHandle) -> Result[Option[String], FsError] effects { fs } capabilities { fs } {
+    let closed = file_close(h);
+    file_read_line(h)
 }
 
 fn main() -> Int effects { fs } capabilities { fs } {
-    let h = FileHandle { handle: 1 };
-    let closed = file_close(h);
-    file_read_line(h)
+    match open_read("missing.txt") {
+        Ok(h) => match read_after_close(h) {
+            Ok(_) => 1,
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    }
 }
