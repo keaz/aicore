@@ -1449,6 +1449,50 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 #[test]
+fn a_tls_send_ends_when_the_owner_of_its_stream_goes_away() {
+    let Some(dir) = tls_dir() else { return };
+    // The close comes while the send waits, or between two parts of the text.
+    let source = r#"
+fn sends(s: TlsStream, text: String) -> String effects { net } capabilities { net } {
+    match tls_send(s, text) { Ok(_) => "sent", Err(err) => tls_error(err) }
+}
+fn reads_slowly(s: TlsStream, begun: Sender[Int]) -> () effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let mut open = true;
+    while open {
+        open = match tls_recv(s, 65536, 5000) { Ok(_) => true, Err(_) => false };
+        let _sent = try_send(begun, 1);
+        sleep_ms(1);
+    };
+}
+fn send_waits(l: TcpListener, text: String) -> Result[Task[String], ConcurrencyError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let both = pair(l);
+    let client = both.0;
+    let id = both.1.handle;
+    let begins: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let begun = begins.0;
+    let _reading = try_spawn(|| -> () { reads_slowly(client, begun) });
+    let task = try_spawn(|| -> String { sends(TlsStream { handle: id }, text) });
+    let _n = recv(begins.1);
+    sleep_ms(10);
+    task
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let text = string.repeat("0123456789", 5000000);
+    let mut closed = 0;
+    for _ in 0..20 { closed = closed + one(joined(send_waits(l, text)) == "closed"); };
+    print_int(closed);
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "20",
+    );
+}
+
+#[test]
 fn a_forgotten_tls_operation_gives_its_place_and_its_data_back() {
     let Some(dir) = tls_dir() else { return };
     // There is room for 256 operations at the same time.

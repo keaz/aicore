@@ -994,6 +994,13 @@ static void aic_rt_net_socket_exit(AicNetSlot** slot) {
     AicNetSlot* slot AIC_RT_ON_EXIT(aic_rt_net_socket_exit) = \
         (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle)
 
+/* The network error code of a call on the socket that failed. When another thread closes
+ * the handle, the reason of the system can be any: on Linux, `accept` reports EINVAL for
+ * a listener that was shut down during the wait. */
+static int64_t aic_rt_net_call_error(AicNetSlot* slot, int err) {
+    return aic_rt_slot_is_closing(slot) ? 8 : aic_rt_net_map_errno(err);
+}
+
 /* Gives bytes back to the stream. `pos` is the position of the first one, from
  * aic_rt_net_read_now. Returns 0 or a network error code. */
 static int64_t aic_rt_net_keep(int64_t handle, int64_t pos, const char* bytes, size_t len) {
@@ -1446,6 +1453,7 @@ typedef struct {
     int64_t out_int; /* for a receive, the position of the text in the stream */
     char* out_string_ptr;
     int64_t out_string_len;
+    int64_t closed_error; /* the result when the socket is closed before a worker starts */
     AicNetSlot* socket; /* entered and non-blocking while a worker runs the operation */
     int reactor_events;
     int64_t send_progress;
@@ -1624,7 +1632,7 @@ static int aic_rt_net_async_activate_op(int64_t op_handle) {
     int wanted = kind == AIC_RT_NET_ASYNC_OP_ACCEPT ? AIC_RT_NET_KIND_TCP_LISTENER
                                                     : AIC_RT_NET_KIND_TCP_STREAM;
     AicNetSlot* socket = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, op->arg0);
-    int64_t err = socket == NULL || socket->kind != wanted ? 6 : 0;
+    int64_t err = socket == NULL ? op->closed_error : socket->kind != wanted ? 6 : 0;
     if (err == 0) {
         err = aic_rt_net_nonblocking_begin(socket);
     }
@@ -1955,7 +1963,7 @@ static int aic_rt_net_async_progress_locked(
             if (err == EINTR || aic_rt_net_is_would_block(err)) {
                 return 0;
             }
-            *out_err = aic_rt_net_map_errno(err);
+            *out_err = aic_rt_net_call_error(op->socket, err);
             return 1;
         }
         /* The new socket can inherit the non-blocking mode of the listener. */
@@ -1992,7 +2000,7 @@ static int aic_rt_net_async_progress_locked(
         if (err == EINTR || aic_rt_net_is_would_block(err)) {
             return 0;
         }
-        *out_err = aic_rt_net_map_errno(err);
+        *out_err = aic_rt_net_call_error(op->socket, err);
         return 1;
     }
 
@@ -2014,7 +2022,7 @@ static int aic_rt_net_async_progress_locked(
     if (err == EINTR || aic_rt_net_is_would_block(err)) {
         return 0;
     }
-    *out_err = aic_rt_net_map_errno(err);
+    *out_err = aic_rt_net_call_error(op->socket, err);
     return 1;
 }
 
@@ -2337,6 +2345,7 @@ static int64_t aic_rt_net_async_submit(
         free(payload);
         return err;
     }
+    AIC_RT_USE_SOCKET(socket, arg0);
     atomic_store(&op->owned_slot.owners, 1);
     op->queued = 1;
     op->done = 0;
@@ -2352,6 +2361,7 @@ static int64_t aic_rt_net_async_submit(
     op->out_int = 0;
     op->out_string_ptr = NULL;
     op->out_string_len = 0;
+    op->closed_error = socket == NULL ? 6 : 8;
     op->socket = NULL;
     op->reactor_events = 0;
     op->send_progress = 0;
@@ -2860,7 +2870,7 @@ int64_t aic_rt_net_tcp_accept(int64_t listener, int64_t timeout_ms, int64_t* out
         }
         int accept_err = aic_rt_net_last_socket_error();
         if (!aic_rt_net_is_would_block(accept_err) || left == 0) {
-            err = aic_rt_net_map_errno(accept_err);
+            err = aic_rt_net_call_error(slot, accept_err);
             break;
         }
     }
@@ -3020,7 +3030,7 @@ int64_t aic_rt_net_tcp_send(
             if (err == EINTR) {
                 continue;
             }
-            return aic_rt_net_map_errno(err);
+            return aic_rt_net_call_error(slot, err);
         }
         if (n == 0) {
             break;
@@ -3118,7 +3128,7 @@ int64_t aic_rt_net_tcp_send_timeout(
             if (out_sent != NULL) {
                 *out_sent = (int64_t)total;
             }
-            return aic_rt_net_map_errno(err);
+            return aic_rt_net_call_error(slot, err);
         }
         if (n == 0) {
             if (out_sent != NULL) {
@@ -3179,7 +3189,7 @@ static int64_t aic_rt_net_tcp_recv_at(
         n = aic_rt_net_read_now(slot, buffer, (size_t)max_bytes, out_pos, &err);
         if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(buffer);
-            return aic_rt_net_map_errno(err);
+            return aic_rt_net_call_error(slot, err);
         }
     }
     if (n == 0) {
@@ -3860,7 +3870,7 @@ int64_t aic_rt_net_udp_recv_from(
         int err = got < 0 ? aic_rt_net_last_socket_error() : 0;
         if (got < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(payload);
-            return aic_rt_net_map_errno(err);
+            return aic_rt_net_call_error(slot, err);
         }
     }
     payload[(size_t)got] = '\0';
@@ -4454,6 +4464,10 @@ static int aic_rt_tls_io(
             *out_error = system_error == 0
                 ? 6
                 : aic_rt_tls_map_net_error(aic_rt_net_map_errno(aic_rt_net_last_socket_error()));
+        }
+        if (*out_error != 0 && aic_rt_slot_is_closing(slot)) {
+            /* The close of another thread already ended the stream with SSL_shutdown. */
+            *out_error = 6;
         }
         if (is_write && *out_error != 0) {
             /* OpenSSL gives the reason only once. */

@@ -3425,6 +3425,150 @@ int main(int argc, char** argv) {
     }
 }
 
+#[cfg(not(windows))]
+#[test]
+fn a_close_between_the_wait_and_the_call_is_reported_as_a_close() {
+    // On Linux, a close wakes a thread that waits for a listener, and the `accept` after
+    // that fails with EINVAL. Other systems do not wake the thread. Here every wait lasts
+    // until the close, so the close always comes between the wait and the next call.
+    const HARNESS: &str = r#"#ifdef __linux__
+#define _GNU_SOURCE 1
+#include <sys/epoll.h>
+#else
+#include <sys/event.h>
+#endif
+#include <errno.h>
+#include <poll.h>
+#include <stdatomic.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static atomic_int is_shut_down;
+
+static int test_shutdown(int fd, int how) {
+    int rc = shutdown(fd, how);
+    atomic_store(&is_shut_down, 1);
+    return rc;
+}
+
+static void wait_for_shutdown(void) {
+    while (!atomic_load(&is_shut_down)) {
+        usleep(1000);
+    }
+}
+
+#ifdef __linux__
+static int test_poll(struct pollfd* pollers, nfds_t len, int timeout) {
+    wait_for_shutdown();
+    return poll(pollers, len, timeout);
+}
+static int test_epoll_wait(int epfd, struct epoll_event* events, int cap, int timeout) {
+    wait_for_shutdown();
+    return epoll_wait(epfd, events, cap, timeout);
+}
+#define epoll_wait(epfd, events, cap, timeout) test_epoll_wait(epfd, events, cap, timeout)
+#else
+static int test_poll(struct pollfd* pollers, nfds_t len, int timeout) {
+    wait_for_shutdown();
+    pollers[0].revents = pollers[0].events | POLLHUP;
+    return 1;
+}
+static int test_kevent(const struct kevent* changes, struct kevent* events) {
+    wait_for_shutdown();
+    events[0] = changes[0];
+    events[0].flags = EV_EOF;
+    return 1;
+}
+static int test_accept(void) {
+    errno = EINVAL;
+    return -1;
+}
+#define kevent(kq, changes, len, events, cap, timeout) test_kevent(changes, events)
+#define accept(fd, peer, peer_len) test_accept()
+#endif
+#define poll(pollers, len, timeout) test_poll(pollers, len, timeout)
+#define shutdown(fd, how) test_shutdown(fd, how)
+#include "runtime.c"
+
+static int64_t open_listener(void) {
+    int64_t handle = 0;
+    (void)aic_rt_net_tcp_listen("127.0.0.1:0", 11, 11, &handle);
+    return handle;
+}
+
+static void* accepts(void* handle) {
+    int64_t client = 0;
+    return (void*)(intptr_t)aic_rt_net_tcp_accept((int64_t)(intptr_t)handle, 20000, &client);
+}
+
+static void* receives(void* handle) {
+    char* from = NULL;
+    char* payload = NULL;
+    int64_t from_len = 0;
+    int64_t payload_len = 0;
+    return (void*)(intptr_t)aic_rt_net_udp_recv_from(
+        (int64_t)(intptr_t)handle, 16, 20000, &from, &from_len, &payload, &payload_len
+    );
+}
+
+/* Returns when another thread works with the socket. */
+static void wait_for_user(int64_t handle) {
+    AIC_RT_USE_SOCKET(slot, handle);
+    while (!aic_rt_slot_is_shared(slot)) {
+        usleep(1000);
+    }
+}
+
+static void check_call(const char* name, void* (*call)(void*), int64_t handle, int64_t (*close)(int64_t)) {
+    pthread_t thread;
+    void* error = NULL;
+    atomic_store(&is_shut_down, 0);
+    pthread_create(&thread, NULL, call, (void*)(intptr_t)handle);
+    wait_for_user(handle);
+    (void)close(handle);
+    pthread_join(thread, &error);
+    printf("%s %d\n", name, (int)(intptr_t)error);
+}
+
+int main(void) {
+    alarm(60);
+    int64_t udp = 0;
+    (void)aic_rt_net_udp_bind("127.0.0.1:0", 11, 11, &udp);
+    check_call("accept", accepts, open_listener(), aic_rt_net_tcp_close);
+    check_call("receive", receives, udp, aic_rt_net_udp_close);
+
+    /* The worker waits for the first listener, so the second operation stays in the queue. */
+    int64_t listeners[2] = {open_listener(), open_listener()};
+    int64_t ops[2] = {0, 0};
+    int64_t client = 0;
+    atomic_store(&is_shut_down, 0);
+    (void)aic_rt_net_async_accept_submit(listeners[0], 20000, &ops[0]);
+    wait_for_user(listeners[0]);
+    (void)aic_rt_net_async_accept_submit(listeners[1], 20000, &ops[1]);
+    (void)aic_rt_net_tcp_close(listeners[1]);
+    (void)aic_rt_net_tcp_close(listeners[0]);
+    printf("async %d\n", (int)aic_rt_net_async_wait_int(ops[0], 20000, &client));
+    printf("queued %d\n", (int)aic_rt_net_async_wait_int(ops[1], 20000, &client));
+    /* This one was closed before the call. */
+    (void)aic_rt_net_async_accept_submit(listeners[1], 20000, &ops[1]);
+    printf("late %d\n", (int)aic_rt_net_async_wait_int(ops[1], 20000, &client));
+    return 0;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness"))
+        .output()
+        .expect("run harness");
+    // 8 is ConnectionClosed, and 6 is InvalidInput.
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "accept 8\nreceive 8\nasync 8\nqueued 8\nlate 6\n",
+        "{:?}",
+        output.status
+    );
+}
+
 #[test]
 fn only_the_hashes_of_maps_have_the_seed_of_the_process() {
     let hashes = |body: &str| {
