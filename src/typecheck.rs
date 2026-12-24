@@ -4892,23 +4892,28 @@ impl<'a> Checker<'a> {
                 self.expr_type_hints.insert(arg.node, param);
                 continue;
             }
-            // The argument can have a rewrite of its own, such as `v.len()`.
-            let written = self.expr_rewrites.remove(&arg.node);
-            let operand = written.unwrap_or_else(|| arg.clone());
-            let callee = format!("{}{param}", crate::ast::CAST_BUILTIN_PREFIX);
-            let callee = self.synthetic_expr(ir::ExprKind::Var(callee), arg.span);
-            let cast = self.synthetic_expr(
-                ir::ExprKind::Call {
-                    callee: Box::new(callee),
-                    args: vec![operand],
-                    arg_names: Vec::new(),
-                    type_args: Vec::new(),
-                    symbol: None,
-                },
-                arg.span,
-            );
-            self.expr_rewrites.insert(arg.node, cast);
+            self.cast_to_integer(arg, &param);
         }
+    }
+
+    /// Code generation gets `value as ty` in place of `value`, an integer.
+    fn cast_to_integer(&mut self, value: &ir::Expr, ty: &str) {
+        // The value can have a rewrite of its own, such as `v.len()`.
+        let written = self.expr_rewrites.remove(&value.node);
+        let operand = written.unwrap_or_else(|| value.clone());
+        let callee = format!("{}{ty}", crate::ast::CAST_BUILTIN_PREFIX);
+        let callee = self.synthetic_expr(ir::ExprKind::Var(callee), value.span);
+        let cast = self.synthetic_expr(
+            ir::ExprKind::Call {
+                callee: Box::new(callee),
+                args: vec![operand],
+                arg_names: Vec::new(),
+                type_args: Vec::new(),
+                symbol: None,
+            },
+            value.span,
+        );
+        self.expr_rewrites.insert(value.node, cast);
     }
 
     fn type_mentions_generic(&self, ty: &str, generic_set: &BTreeSet<String>) -> bool {
@@ -9485,10 +9490,16 @@ impl<'a> Checker<'a> {
                                 );
                                 let mut items = Vec::new();
                                 for (part, checked) in parts.into_iter().zip(checked) {
+                                    let ty = self.type_in_payload(
+                                        &part,
+                                        checked.ty,
+                                        &generic_set,
+                                        &known,
+                                    );
+                                    items.push(ty);
                                     if checked.has_failed {
                                         failed_parts.push(part.declared);
                                     }
-                                    items.push(checked.ty);
                                 }
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
                             } else {
@@ -9531,7 +9542,12 @@ impl<'a> Checker<'a> {
                                         &mut generic_bindings,
                                     );
                                 }
-                                if !inferred {
+                                let declared = substitute_type_vars(
+                                    &payload_norm,
+                                    &generic_bindings,
+                                    &generic_set,
+                                );
+                                if !inferred || !self.types_compatible(&declared, &arg_norm) {
                                     self.diagnostics.push(Diagnostic::error(
                                         "E1216",
                                         format!(
@@ -9552,7 +9568,15 @@ impl<'a> Checker<'a> {
                             ));
                         }
 
+                        // Code generation takes the types of the parts from the
+                        // values, which say nothing about a trait object.
+                        let has_object = (candidate.payload.as_ref())
+                            .is_some_and(|payload| payload.contains("dyn "));
                         if candidate.generic_params.is_empty() {
+                            if has_object {
+                                let hint = candidate.enum_name.clone();
+                                self.expr_type_hints.insert(expr.node, hint);
+                            }
                             return candidate.enum_name.clone();
                         }
 
@@ -9625,7 +9649,11 @@ impl<'a> Checker<'a> {
                             &inferred_args,
                             expr.span,
                         );
-                        return format!("{}[{}]", candidate.enum_name, applied.join(", "));
+                        let ty = format!("{}[{}]", candidate.enum_name, applied.join(", "));
+                        if has_object && !contains_unresolved_type(&ty) {
+                            self.expr_type_hints.insert(expr.node, ty.clone());
+                        }
+                        return ty;
                     }
                 }
 
@@ -23010,6 +23038,32 @@ fn main() -> Int { 0 }
             "enum E { A(Int, Int), B } fn f(e: E) -> Int { match e { A(x, y) => x + y, B => 0 } } fn main() -> Int { 0 }",
         ] {
             assert!(error_codes(src).is_empty(), "{src}: {:?}", error_codes(src));
+        }
+    }
+
+    #[test]
+    fn a_value_that_does_not_fit_its_field_of_a_variant_is_an_error() {
+        let declarations = "trait Show { fn show(self: Self) -> String; } \
+             enum E { One(dyn Show), Object(dyn Show, Int), Two(Int8, Int) } \
+             enum G[T] { Pair(T, T) }";
+        for value in [
+            "One(3)",
+            "Object(3, 4)",
+            "Two(n, 3)",
+            "Two(3, true)",
+            "Two((1i8, 2i8))",
+            // The first value says the type `T`.
+            "Pair(n, 3000)",
+        ] {
+            let source =
+                format!("{declarations} fn main() -> Int {{ let n = 200u8; let e = {value}; 0 }}");
+            let codes = error_codes(&source);
+            let expected = if value.starts_with("Pair") {
+                "E1204"
+            } else {
+                "E1216"
+            };
+            assert_eq!(codes, [expected], "{source}");
         }
     }
 

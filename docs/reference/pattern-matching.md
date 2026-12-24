@@ -76,7 +76,7 @@ fn main() -> Int {
 
 ## Semantics and Rules
 
-- Multi-field variants (`Rect(Int, Int)`) are built and matched with one argument per field: `Shape::Rect(2, 3)`, `Rect(w, h) =>`. Their payload is the tuple `(Int, Int)`, so `Rect((w, h))` means the same.
+- Multi-field variants (`Rect(Int, Int)`) are built and matched with one argument per field: `Shape::Rect(2, 3)`, `Rect(w, h) =>`. Their payload is the tuple `(Int, Int)`, so `Rect((w, h))` means the same. Only the form with one argument per field converts each value to the type of its field: a `UInt8` in `Rect(small, 3)` widens, and a value becomes a `dyn` object.
 - Struct-like variants (`Move { x: Int, y: Int }`) are built and matched like structs: `Shape::Move { x: 1, y: 2 }`, `Move { x, .. } =>`, `Shape::Move { x: 0, y } =>`. The fields live in a payload struct named `Enum__Variant` that the compiler generates. Diagnostics on a constructor name the variant (`missing field 'Shape::Move.y'`), but diagnostics on a struct pattern still name the payload struct (`unknown field 'Shape__Move.z' in struct pattern`). JSON serde (`std.json` `encode`/`decode_with`) encodes the payload as an object (`{"tag":1,"value":{"x":1,"y":2}}`).
 - A struct pattern names every field or ends with `..`; a missing field is `E1245` (`non-exhaustive struct pattern`), and so is an unknown field.
 - Arm bodies can be block expressions with statements: `Err(e) => { log(e); return 0; }`.

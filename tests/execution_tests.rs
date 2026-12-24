@@ -17637,6 +17637,54 @@ fn main() -> Int effects { io, panic } capabilities { io } {
 }
 
 #[test]
+fn exec_each_field_of_a_variant_converts_its_value() {
+    // `Two(n, 3)` was `E1216`, and `let e = One(A { });` failed in the build.
+    let src = r#"
+import std.io;
+import std.string;
+import std.vec;
+trait Show { fn show(self: Self) -> String; }
+struct A { }
+impl Show[A] { fn show(self: A) -> String { "a" } }
+enum E { Two(Int, Int), Mix(Int16, String, UInt64), One(dyn Show), Object(dyn Show, Int), Items(Vec[Int], Int) }
+enum G[T] { Pair(T, T), Tag(T, Int), Named(dyn Show, T) }
+fn sum(e: E) -> String {
+    match e {
+        Two(a, b) => f"{a + b}",
+        Mix(a, s, c) => f"{a}{s}{c}",
+        One(s) => s.show(),
+        Object(s, n) => f"{s.show()}{n + 1000}",
+        Items(v, n) => f"{v.len()}{n + 1000}",
+    }
+}
+fn pair(g: G[Int]) -> Int { match g { Pair(a, b) => a + b, Tag(a, b) => a + b, Named(_, n) => n } }
+fn tag[T](value: T, n: UInt8) -> G[T] { Tag(value, n) }
+fn main() -> Int effects { io } capabilities { io } {
+    let n = 200u8;
+    let m = -5i8;
+    let v = [1, 2];
+    println_str(f"{sum(Two(n, 100))} {sum(Two(100, n))} {sum(Two(n, m))} {sum(E::Two(v.len(), n))}");
+    println_str(sum(Mix(m, f"x{n}", 5u32)));
+    let one = One(A { });
+    let object = Object(A { }, n);
+    println_str(f"{sum(one)} {sum(object)} {sum(Items([], n))}");
+    println_str(f"{pair(Pair(n, 300))} {pair(Tag(n, n))} {pair(tag(1, n))}");
+    match Named(A { }, n) {
+        Named(s, k) => println_str(f"{s.show()}{k}"),
+        _ => (),
+    };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "300 300 195 202\n-5x2005\na a1200 01200\n500 400 201\na200\n"
+    );
+}
+
+#[test]
 fn exec_contract_failure() {
     let src = r#"
 import std.io;
