@@ -2711,6 +2711,7 @@ impl<'a> Generator<'a> {
                 ty,
                 expr,
                 span,
+                ..
             } => {
                 let expected = if let Some(ty) = ty {
                     self.type_from_id(*ty, *span)

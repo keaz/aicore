@@ -643,6 +643,7 @@ impl Builder {
                         name: binding.clone(),
                         mutable: false,
                         ty: None,
+                        pattern: None,
                         expr: self.lower_expr(index),
                         span: *span,
                     });
@@ -670,6 +671,7 @@ impl Builder {
                 name,
                 mutable,
                 ty,
+                pattern,
                 expr,
                 span,
             } => {
@@ -679,6 +681,7 @@ impl Builder {
                     name: name.clone(),
                     mutable: *mutable,
                     ty: ty.as_ref().map(|t| self.lower_type(t)),
+                    pattern: pattern.as_ref().map(|it| Box::new(self.lower_pattern(it))),
                     expr: self.lower_expr(expr),
                     span: *span,
                 }

@@ -1016,11 +1016,19 @@ impl<'a> Names<'a> {
                 ast::Stmt::Let {
                     name,
                     ty,
+                    pattern,
                     expr,
                     span,
                     ..
                 } => {
                     self.struct_let(name, *span, true);
+                    if let Some(pattern) = pattern {
+                        // The temporaries report the names of the structs.
+                        let (reported, locals) = (self.diagnostics.len(), self.locals.len());
+                        self.pattern(pattern);
+                        self.diagnostics.truncate(reported);
+                        self.locals.truncate(locals);
+                    }
                     if let Some(written) = ty {
                         let reported = self.diagnostics.len();
                         self.ty(written);

@@ -1,0 +1,23 @@
+module examples.core.let_pattern_left_out_invalid;
+
+struct Order {
+    id: Int,
+    qty: Int,
+}
+
+// E1245: the pattern does not say that it leaves `qty` out. Write
+// `let Order { id, .. } = order;`.
+fn id_of(order: Order) -> Int {
+    let Order { id } = order;
+    id
+}
+
+// E1242: the tuple has three elements.
+fn first(point: (Int, Int, Int)) -> Int {
+    let (x, _) = point;
+    x
+}
+
+fn main() -> Int {
+    id_of(Order { id: 1, qty: 2 }) + first((1, 2, 3))
+}

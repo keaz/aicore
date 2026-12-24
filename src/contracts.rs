@@ -660,6 +660,7 @@ fn lower_ensures_in_block(
                 name,
                 mutable,
                 ty,
+                pattern,
                 mut expr,
                 span,
             } => {
@@ -669,6 +670,7 @@ fn lower_ensures_in_block(
                     name,
                     mutable,
                     ty,
+                    pattern,
                     expr,
                     span,
                 });
@@ -874,6 +876,7 @@ fn lower_exit_with_ensures(
         name: result_name.clone(),
         mutable: false,
         ty: Some(ret_type),
+        pattern: None,
         expr: exit_expr,
         span,
     };
@@ -1268,6 +1271,7 @@ fn clone_block(block: &ir::Block, alloc: &mut IdAlloc) -> ir::Block {
                     name,
                     mutable,
                     ty,
+                    pattern,
                     expr,
                     span,
                 } => ir::Stmt::Let {
@@ -1275,6 +1279,7 @@ fn clone_block(block: &ir::Block, alloc: &mut IdAlloc) -> ir::Block {
                     name: name.clone(),
                     mutable: *mutable,
                     ty: *ty,
+                    pattern: pattern.clone(),
                     expr: clone_expr(expr, alloc),
                     span: *span,
                 },

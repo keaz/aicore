@@ -641,6 +641,9 @@ pub enum Stmt {
         #[serde(default)]
         mutable: bool,
         ty: Option<TypeId>,
+        /// The pattern of a destructuring `let`, see `ast::Stmt::Let`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<Box<Pattern>>,
         expr: Expr,
         span: Span,
     },

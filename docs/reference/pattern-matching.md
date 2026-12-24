@@ -78,7 +78,7 @@ fn main() -> Int {
 
 - Multi-field variants (`Rect(Int, Int)`) are built and matched with one argument per field: `Shape::Rect(2, 3)`, `Rect(w, h) =>`. Their payload is the tuple `(Int, Int)`, so `Rect((w, h))` means the same. Only the form with one argument per field converts each value to the type of its field: a `UInt8` in `Rect(small, 3)` widens, and a value becomes a `dyn` object.
 - Struct-like variants (`Move { x: Int, y: Int }`) are built and matched like structs: `Shape::Move { x: 1, y: 2 }`, `Move { x, .. } =>`, `Shape::Move { x: 0, y } =>`. The fields live in a payload struct named `Enum__Variant` that the compiler generates. Diagnostics on a constructor name the variant (`missing field 'Shape::Move.y'`), but diagnostics on a struct pattern still name the payload struct (`unknown field 'Shape__Move.z' in struct pattern`). JSON serde (`std.json` `encode`/`decode_with`) encodes the payload as an object (`{"tag":1,"value":{"x":1,"y":2}}`).
-- A struct pattern names every field or ends with `..`; a missing field is `E1245` (`non-exhaustive struct pattern`), and so is an unknown field.
+- A struct pattern names every field or ends with `..`; a missing field is `E1245` (`non-exhaustive struct pattern`), and so is an unknown field. This holds in a destructuring `let` too.
 - Arm bodies can be block expressions with statements: `Err(e) => { log(e); return 0; }`.
 - Scrutinee expression is typed first; each arm pattern must be compatible with that scrutinee type.
 - A pattern looks through a `Box`: a pattern for `T` matches a `Box[T]`, as the scrutinee or at any depth (`Cons(a, Cons(b, _))` for `Cons(Int, Box[List])`). A name or `_` stands for the box itself. See [`Box` and recursive types](./types.md#box-and-recursive-types).
@@ -142,7 +142,7 @@ fn main() -> Int {
 
   The error is ``non-exhaustive match: missing pattern `Some(Blue)` ``.
 - An arm is unreachable (`E1251`) when every value it matches is already matched by an earlier unguarded arm.
-- Tuple patterns destructure by position and use the same comma-based shape as tuple literals.
+- Tuple patterns destructure by position and use the same comma-based shape as tuple literals. A pattern with more or fewer parts than the tuple is `E1242`, also in `let`.
 - Variant disambiguation at parse time:
   - identifier with payload syntax `Name(...)` is variant pattern
   - bare uppercase identifier is treated as zero-arg variant pattern, also on a scrutinee that is not an enum (`X` on an `Int` is `E1245`)

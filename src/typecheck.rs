@@ -274,6 +274,8 @@ struct PendingLet<'b> {
     symbol: ir::SymbolId,
     name: String,
     span: crate::span::Span,
+    /// The pattern of a destructuring `let` whose value had no type yet.
+    pattern: Option<&'b ir::Pattern>,
     expr: &'b ir::Expr,
     /// Names this `let` and the later `let`s of its block bind, with the
     /// binding each name had at this `let` (`None` when it had none). The
@@ -6326,6 +6328,7 @@ impl<'a> Checker<'a> {
                     symbol,
                     name,
                     ty,
+                    pattern,
                     expr,
                     span,
                     ..
@@ -6362,7 +6365,7 @@ impl<'a> Checker<'a> {
                                 .with_help("make the initializer type match the annotation"),
                             );
                         }
-                        let binding_ty = if contains_unresolved_type(&ann_ty) {
+                        let mut binding_ty = if contains_unresolved_type(&ann_ty) {
                             let inferred_ty = self.merge_compatible_types(&ann_ty, &expr_ty);
                             self.note_typed_hole(
                                 self.file,
@@ -6374,6 +6377,9 @@ impl<'a> Checker<'a> {
                         } else {
                             expected_ann_ty
                         };
+                        if !self.let_pattern_fits(name, pattern.as_deref(), &binding_ty, *span) {
+                            binding_ty = "<?>".to_string();
+                        }
                         self.let_binding_types.insert(*symbol, binding_ty.clone());
                         // `let _: T = expr;` binds no name.
                         if name != DISCARD_BINDING {
@@ -6408,18 +6414,25 @@ impl<'a> Checker<'a> {
                             contract_mode,
                             other_bound.as_deref(),
                         );
+                        let mut whole = pattern.as_deref();
                         if self.is_never_type(&expr_ty) {
                             // `let x = return 1;` never binds; code after it is
                             // unreachable, so give the binding a concrete type.
                             diverges = true;
                             expr_ty = "()".to_string();
+                            whole = None;
                         }
                         // A bare `<?>` comes from an error already reported
                         // (in this initializer or in a binding it uses);
                         // E1204 would only repeat it.
                         let init_failed = expr_ty == "<?>" && self.error_count() > 0;
-                        let pending = contains_unresolved_type(&expr_ty) && !init_failed;
-                        self.check_struct_let_pattern(name, &expr_ty, *span);
+                        let untyped = expr_ty == "<?>";
+                        let fits = self.let_pattern_fits(name, whole, &expr_ty, *span);
+                        let pending = contains_unresolved_type(&expr_ty) && !init_failed && fits;
+                        if !fits {
+                            // Its parts would only report the same mistake again.
+                            expr_ty = "<?>".to_string();
+                        }
                         // `let _ = expr;` binds no name.
                         let mut hidden = BTreeMap::new();
                         if name != DISCARD_BINDING {
@@ -6440,6 +6453,7 @@ impl<'a> Checker<'a> {
                                 symbol: *symbol,
                                 name: name.clone(),
                                 span: *span,
+                                pattern: whole.filter(|_| untyped),
                                 expr,
                                 hidden,
                                 init_diagnostics: self.diagnostics[diagnostics_start..].to_vec(),
@@ -6717,7 +6731,7 @@ impl<'a> Checker<'a> {
             );
             return;
         }
-        self.check_struct_let_pattern(&pending.name, &final_ty, pending.span);
+        self.let_pattern_fits(&pending.name, pending.pattern, &final_ty, pending.span);
         self.let_binding_types.insert(pending.symbol, final_ty);
         self.let_types_from_later_use.insert(pending.symbol);
     }
@@ -14964,19 +14978,20 @@ impl<'a> Checker<'a> {
     /// `let Point { x, y } = value;` binds `value` to a temporary named
     /// after the struct (`__struct_let_0__Point`); the value must have that
     /// struct type.
-    fn check_struct_let_pattern(&mut self, binding: &str, value_ty: &str, span: crate::span::Span) {
+    fn struct_let_fits(&mut self, binding: &str, value_ty: &str, span: crate::span::Span) -> bool {
         let Some(rest) = binding.strip_prefix(crate::parser::STRUCT_LET_TMP_PREFIX) else {
-            return;
+            return true;
         };
         let Some((_, struct_name)) = rest.split_once("__") else {
-            return;
+            return true;
         };
         if contains_unresolved_type(value_ty) {
-            return;
+            return true;
         }
         let normalized = self.normalize_type(value_ty);
         let actual = Self::unqualified_name(base_type_name(&normalized));
-        if actual != Self::unqualified_name(struct_name) {
+        let fits = actual == Self::unqualified_name(struct_name);
+        if !fits {
             self.diagnostics.push(Diagnostic::error(
                 "E1245",
                 format!(
@@ -14987,6 +15002,34 @@ impl<'a> Checker<'a> {
                 span,
             ));
         }
+        fits
+    }
+
+    /// Checks the value of a `let` that binds `binding`. The `pattern` of a
+    /// destructuring `let` follows the rules of a pattern in `match`: the
+    /// `let`s of its names see neither a left out part nor one that is `_`.
+    /// False after an error.
+    fn let_pattern_fits(
+        &mut self,
+        binding: &str,
+        pattern: Option<&ir::Pattern>,
+        value_ty: &str,
+        span: crate::span::Span,
+    ) -> bool {
+        if !self.struct_let_fits(binding, value_ty, span) {
+            return false;
+        }
+        let Some(pattern) = pattern.filter(|_| value_ty != "<?>") else {
+            return true;
+        };
+        let errors = self.error_count();
+        self.check_pattern(
+            pattern,
+            value_ty,
+            &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
+        );
+        self.error_count() == errors
     }
 
     /// Name of a struct for diagnostics: the payload struct of a
@@ -23136,6 +23179,44 @@ fn main() -> Int { 0 }
                 "{src}: expected {code}, got {codes:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_let_pattern_follows_the_rules_of_a_match_arm() {
+        let types = "struct P { x: Int, y: Int }\nstruct W { p: P, t: (Int, Int), n: Int }\n\
+                     fn w() -> W { W { p: P { x: 1, y: 2 }, t: (1, 2), n: 3 } }\n";
+        for (pattern, value, expected) in [
+            ("P { x, y }", "w().p", None),
+            ("P { x, .. }", "w().p", None),
+            ("P { x: _, y: _ }", "w().p", None),
+            ("P { .. }", "w().p", None),
+            ("(a, _)", "w().t", None),
+            ("W { p: P { x, .. }, t: (_, b), n: _ }", "w()", None),
+            ("whole @ P { x, .. }", "w().p", None),
+            ("P { x }", "w().p", Some("E1245")),
+            ("P { x: _ }", "w().p", Some("E1245")),
+            ("P { z, .. }", "w().p", Some("E1245")),
+            ("P { z: _, .. }", "w().p", Some("E1245")),
+            ("whole @ P { x }", "w().p", Some("E1245")),
+            ("W { p: P { x }, .. }", "w()", Some("E1245")),
+            ("(P { x }, n)", "(w().p, 1)", Some("E1245")),
+            ("(_, _)", "5", Some("E1245")),
+            ("(a, b)", "(1, 2, 3)", Some("E1242")),
+            ("(a, b, _)", "w().t", Some("E1242")),
+            ("(a, b, c)", "w().t", Some("E1242")),
+            ("W { t: (a, _, _), .. }", "w()", Some("E1242")),
+        ] {
+            let expected: Vec<&str> = expected.into_iter().collect();
+            for (form, body) in [
+                ("let", format!("let {pattern} = {value}; 0")),
+                ("match", format!("match {value} {{ {pattern} => 0 }}")),
+            ] {
+                let codes = error_codes(&format!("{types}fn main() -> Int {{ {body} }}"));
+                assert_eq!(codes, expected, "{form} {pattern}");
+            }
+        }
+        let annotated = "fn main() -> Int { let P { x }: P = w().p; x }";
+        assert_eq!(error_codes(&format!("{types}{annotated}")), ["E1245"]);
     }
 
     #[test]

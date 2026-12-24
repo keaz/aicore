@@ -1028,6 +1028,11 @@ pub enum Stmt {
         #[serde(default)]
         mutable: bool,
         ty: Option<TypeExpr>,
+        /// The pattern of a destructuring `let`, on the `let` of its first
+        /// temporary. Only the checker reads it: each name that the pattern
+        /// binds has a `let` of its own after this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<Box<Pattern>>,
         expr: Expr,
         span: Span,
     },

@@ -106,6 +106,7 @@ impl TemplateLowerer {
                 name,
                 mutable,
                 ty,
+                pattern,
                 expr,
                 span,
             } => ir::Stmt::Let {
@@ -113,6 +114,7 @@ impl TemplateLowerer {
                 name: name.clone(),
                 mutable: *mutable,
                 ty: *ty,
+                pattern: pattern.clone(),
                 expr: self.lower_expr(expr),
                 span: *span,
             },

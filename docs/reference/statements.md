@@ -36,7 +36,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - require `mut` for later reassignment
   - may include explicit type annotation; otherwise type is inferred from initializer
 - Let inference failures that remain unresolved are rejected (`E1204`, for example `let v = [];`) and require explicit annotations.
-- Destructuring `let` takes an irrefutable tuple or struct pattern, whose parts are bindings, `_` or nested tuple and struct patterns (`let (a, _) = t;`, `let Point { x, y: py, .. } = p;`). The struct name must match the value's type (`E1245`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`. `let mut (a, b) = t;` is not accepted (`E1031`).
+- Destructuring `let` takes an irrefutable tuple or struct pattern, whose parts are bindings, `_` or nested tuple and struct patterns (`let (a, _) = t;`, `let Point { x, y: py, .. } = p;`). The rules are the ones of a pattern in `match`: the struct name must match the value's type, and a struct pattern names every field or ends with `..` (`E1245`); a tuple pattern has one part for each element (`E1242`). A refutable pattern (a variant, literal or or-pattern) is rejected (`E1110`); use `let ... else` or `if let`. `let mut (a, b) = t;` is not accepted (`E1031`).
 - `let _ = expr;` evaluates `expr` and binds no name:
   - `_` cannot be read afterwards (`E1041`), so a block can hold any number of `let _`, and none is reported as an unused variable
   - an annotation checks the value as for a named `let` (`let _: Int = "a";` is `E1204`); a value whose type cannot be inferred needs one (`let _: Option[Int] = None;`, otherwise `E1204`)

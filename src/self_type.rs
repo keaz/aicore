@@ -64,9 +64,16 @@ impl SelfType<'_> {
     fn block(&self, block: &mut ast::Block) {
         for stmt in &mut block.stmts {
             match stmt {
-                ast::Stmt::Let { name, ty, expr, .. } => {
+                ast::Stmt::Let {
+                    name,
+                    ty,
+                    pattern,
+                    expr,
+                    ..
+                } => {
                     self.name(name);
                     ty.iter_mut().for_each(|ty| self.ty(ty));
+                    pattern.iter_mut().for_each(|it| self.pattern(it));
                     self.expr(expr);
                 }
                 ast::Stmt::Assign { path, expr, .. } => {

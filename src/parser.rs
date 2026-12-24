@@ -118,6 +118,14 @@ fn first_repeated_binding<'p>(
     }
 }
 
+/// Gives the first `let` of a destructuring `let` the whole pattern, for the
+/// checker: the others name only the parts that the pattern binds.
+fn keep_let_pattern(stmts: &mut [Stmt], pattern: Pattern) {
+    if let Some(Stmt::Let { pattern: whole, .. }) = stmts.first_mut() {
+        *whole = Some(Box::new(pattern));
+    }
+}
+
 /// Source text of a type: `Int64`, `Option[UInt8]`.
 fn type_repr_text(ty: &TypeExpr) -> String {
     match &ty.kind {
@@ -3102,6 +3110,7 @@ impl<'a> Parser<'a> {
             mutable: mutable && name != DISCARD_BINDING,
             name,
             ty,
+            pattern: None,
             expr,
             span,
         }])
@@ -3207,8 +3216,8 @@ impl<'a> Parser<'a> {
             // The statement is consumed; keep parsing the block.
             return Some(Vec::new());
         }
-        // The pattern becomes one `let` for each name, so this is the last place
-        // that sees two equal names. The checker sees the ones of a `let .. else`.
+        // The pattern becomes one `let` for each name. The checker sees two equal
+        // names of a `let .. else`.
         if let Some((name, at)) = first_repeated_binding(&pattern, &mut BTreeSet::new()) {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -3231,6 +3240,7 @@ impl<'a> Parser<'a> {
                 name,
                 mutable,
                 ty,
+                pattern: None,
                 expr,
                 span,
             }];
@@ -3240,12 +3250,15 @@ impl<'a> Parser<'a> {
                     name: binding,
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: whole,
                     span,
                 }),
                 _ => {
                     let converted = self.convert_let_pattern(&inner)?;
-                    stmts.extend(self.expand_tuple_let(converted, None, whole, span));
+                    let mut parts = self.expand_tuple_let(converted, None, whole, span);
+                    keep_let_pattern(&mut parts, *inner);
+                    stmts.extend(parts);
                 }
             }
             return Some(stmts);
@@ -3262,7 +3275,9 @@ impl<'a> Parser<'a> {
                 .with_help("remove `mut` here and use separate mutable bindings if needed"),
             );
         }
-        Some(self.expand_tuple_let(converted, ty, expr, span))
+        let mut stmts = self.expand_tuple_let(converted, ty, expr, span);
+        keep_let_pattern(&mut stmts, pattern);
+        Some(stmts)
     }
 
     /// `let P = e else { B };` desugars to a match whose catch-all arm
@@ -3341,6 +3356,7 @@ impl<'a> Parser<'a> {
                 name: names.remove(0),
                 mutable,
                 ty: None,
+                pattern: None,
                 expr: matched,
                 span,
             }],
@@ -3351,6 +3367,7 @@ impl<'a> Parser<'a> {
                     name: temp.clone(),
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: matched,
                     span,
                 }];
@@ -3359,6 +3376,7 @@ impl<'a> Parser<'a> {
                         name,
                         mutable,
                         ty: None,
+                        pattern: None,
                         expr: Expr {
                             kind: ExprKind::FieldAccess {
                                 base: Box::new(Expr::var(temp.clone(), span)),
@@ -3445,6 +3463,7 @@ impl<'a> Parser<'a> {
             name: temp_name.clone(),
             mutable: false,
             ty,
+            pattern: None,
             expr: expr.clone(),
             span,
         }];
@@ -3469,6 +3488,7 @@ impl<'a> Parser<'a> {
                     name,
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: source,
                     span: Span::new(binding_span.start, span.end),
                 });
@@ -3496,6 +3516,7 @@ impl<'a> Parser<'a> {
                     name: temp.clone(),
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: source.clone(),
                     span,
                 });
@@ -5712,6 +5733,7 @@ impl<'a> Parser<'a> {
                     name: step_name.clone(),
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: Expr {
                         kind: ExprKind::Call {
                             callee: Box::new(self.make_var_expr("aic_for_next_iter", span)),
@@ -5743,6 +5765,7 @@ impl<'a> Parser<'a> {
                 name: iter_name.clone(),
                 mutable: true,
                 ty: None,
+                pattern: None,
                 expr: Expr {
                     kind: ExprKind::Call {
                         callee: Box::new(self.make_var_expr("aic_for_into_iter", span)),
@@ -5850,6 +5873,7 @@ impl<'a> Parser<'a> {
                 name: binding,
                 mutable: false,
                 ty: None,
+                pattern: None,
                 expr: self.make_var_expr(cur_name.clone(), span),
                 span,
             },
@@ -5923,6 +5947,7 @@ impl<'a> Parser<'a> {
                     name: cur_name,
                     mutable: true,
                     ty: None,
+                    pattern: None,
                     expr: start_expr,
                     span,
                 },
@@ -5930,6 +5955,7 @@ impl<'a> Parser<'a> {
                     name: end_name,
                     mutable: false,
                     ty: None,
+                    pattern: None,
                     expr: end_expr,
                     span,
                 },
@@ -5939,6 +5965,7 @@ impl<'a> Parser<'a> {
                 name: done_name,
                 mutable: true,
                 ty: None,
+                pattern: None,
                 expr: Expr {
                     kind: ExprKind::Bool(false),
                     span,

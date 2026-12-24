@@ -451,6 +451,7 @@ check_fail=(
   "examples/core/integer_width_type_arguments_invalid.aic"
   "examples/core/non_generic_type_arguments_invalid.aic"
   "examples/core/try_error_type_widening_invalid.aic"
+  "examples/core/let_pattern_left_out_invalid.aic"
   "examples/core/let_typed_by_later_use_invalid.aic"
   "examples/core/bounded_type_parameters_invalid.aic"
   "examples/core/integer_literal_limits_invalid.aic"
