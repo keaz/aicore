@@ -8534,8 +8534,10 @@ impl<'a> Generator<'a> {
         let mut rendered = Vec::new();
         let mut values = Vec::with_capacity(args.len());
         for (idx, expr) in args.iter().enumerate() {
-            let value = self.gen_argument(expr, None, fctx)?;
             let expected = &layout.params[idx];
+            let has_hint = self.program.expr_type_hints.contains_key(&expr.node);
+            let value = self.gen_argument(expr, (!has_hint).then_some(expected), fctx)?;
+            let value = self.coerce_value_to_expected(value, expected, expr.span, fctx)?;
             if value.ty != *expected {
                 self.diagnostics.push(Diagnostic::error(
                     "E5014",
@@ -8866,6 +8868,12 @@ impl<'a> Generator<'a> {
         fctx.tail_return_mode = true;
         let tail = self.gen_block_with_expected_tail(body, Some(ret_ty), &mut fctx);
         fctx.tail_return_mode = false;
+        let tail = match tail {
+            Some(value) if !fctx.terminated => {
+                self.coerce_value_to_expected(value, ret_ty, body.span, &mut fctx)
+            }
+            tail => tail,
+        };
         let tail = self.close_region(tail, &mut fctx);
         if !fctx.terminated {
             match ret_ty {

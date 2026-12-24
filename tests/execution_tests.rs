@@ -23493,6 +23493,42 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_function_values_convert_arguments_and_results() {
+    // A call of a function value did not give its parameter types to the
+    // arguments (E5014), and a closure did not convert its result (E5035).
+    let src = r#"
+import std.io;
+
+trait Name { fn name(self: Self) -> String; }
+struct Dog { n: String }
+impl Name[Dog] { fn name(self: Dog) -> String { self.n } }
+
+struct Step { run: Fn(Float32) -> Float32 }
+
+fn half(f: Fn(Float32) -> Float32) -> Float32 { f(0.5) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let small: Int16 = 7;
+    let widen = |x: Int16| -> Int { x };
+    println_int(widen(35) + widen(small));
+    let next = |x: Int| -> Int { x + 1 };
+    println_int(next(small));
+    let step = Step { run: |x: Float32| -> Float32 { x } };
+    println_int(if half(step.run) == 0.5f32 && (step.run)(-0.5) == -0.5f32 { 1 } else { 0 });
+    let text = "do";
+    let make = |n: Int| -> dyn Name { Dog { n: f"{text}{n}" } };
+    let tell = |d: dyn Name| -> String { d.name() };
+    println_str(tell(make(1)));
+    println_str(tell(Dog { n: f"{text}g" }));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "42\n8\n1\ndo1\ndog\n");
+}
+
+#[test]
 fn exec_narrow_integers_widen_into_builtin_parameters() {
     // #509: an integer the checker widens into a parameter (`UInt8` for a
     // `UInt16` or `Int` parameter) was passed to builtin lowerings as is and
