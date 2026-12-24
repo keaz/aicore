@@ -898,6 +898,27 @@ fn an_element_of_a_vector_is_a_place() {
     ]);
 }
 
+#[test]
+fn an_item_of_a_loop_is_not_a_place_that_changes() {
+    let body = |line: &str| {
+        format!(
+            "fn main() -> Int {{ let all = [P {{ x: 1, y: 2 }}]; for p in all {{ {line} }}; 0 }}"
+        )
+    };
+    for (line, code) in [
+        ("p.x = 2;", "E1266"),
+        ("p.bump();", "E1266"),
+        ("set(&mut p.x, 2);", "E1267"),
+    ] {
+        let found = errors(&body(line));
+        assert!(
+            matches!(found.as_slice(), [error] if error.starts_with(code)),
+            "{line}: {found:#?}"
+        );
+    }
+    assert!(errors(&body("let mut p = p; p.x = 2; p.bump(); set(&mut p.x, 2);")).is_empty());
+}
+
 fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");

@@ -2237,6 +2237,63 @@ fn main() -> Int {
 }
 
 #[test]
+fn unit_names_without_let_mut_report_e1266() {
+    let codes = |body: &str| {
+        let src = format!(
+            "struct P {{ x: Int }}\nimpl P {{ fn bump(&mut self) -> () {{ self.x = 9; }} }}\n\
+             fn main() -> Int {{\n    let p = Some(P {{ x: 1 }});\n    {body}\n    0\n}}\n"
+        );
+        let ir = lower(&src);
+        let (res, _) = resolve(&ir, "unit.aic");
+        let out = check(&ir, &res, "unit.aic");
+        let found = out.diagnostics.iter().filter(|d| d.is_error());
+        found
+            .map(|d| (d.code.clone(), d.message.clone(), d.help.join(" ")))
+            .collect::<Vec<_>>()
+    };
+    let refused = [
+        ("match p { Some(q) => { q.x = 2; }, None => () };", "'q.x'"),
+        ("match 1 { n if { n = 2; true } => (), _ => () };", "'n'"),
+        ("match 1 { n @ 1 => { n = 2; }, _ => () };", "'n'"),
+        ("if let Some(P { x }) = p { x = 2; };", "'x'"),
+        ("while let Some(q) = p { q.bump(); break; };", "'q'"),
+        ("for i in 0..3 { i = 2; };", "'i'"),
+        ("let (a, (_, b)) = (1, (2, 3)); b = a;", "'b'"),
+        ("let P { x } = P { x: 1 }; x = 2;", "'x'"),
+        ("let f = |n: Int| -> () { n = 2; }; f(1);", "'n'"),
+        (
+            "let mut q = 1; q = 2; match p { Some(q) => { q.x = 2; }, None => () };",
+            "'q.x'",
+        ),
+    ];
+    for (body, place) in refused {
+        let found = codes(body);
+        let [(code, message, help)] = found.as_slice() else {
+            panic!("{body}: {found:#?}");
+        };
+        assert_eq!(code, "E1266", "{body}");
+        assert!(message.contains(place), "{body}: {message}");
+        let name = place.trim_matches('\'').split('.').next().unwrap();
+        assert!(
+            help.contains(&format!("`let mut {name} = {name};`")),
+            "{body}: {help}"
+        );
+    }
+    let found = codes("match p { Some(q) => { let r = &mut q; r.x = 2; }, None => () };");
+    assert!(found.iter().any(|(code, ..)| code == "E1267"), "{found:#?}");
+    let allowed = [
+        "match p { Some(q) => { let mut q = q; q.x = 2; q.bump(); }, None => () };",
+        "let q = 1; for i in 0..3 { let mut q = i; q = q + 1; }; let _q = q;",
+        "let mut Some((a, b)) = Some((1, 2)) else { return 1; }; a = b; b = a;",
+        "let f = |r: RefMut[P]| -> () { r.x = 2; r.bump(); }; let mut q = P { x: 1 }; f(&mut q);",
+        "let mut n = 1; match p { Some(q) => { n = q.x; }, None => () }; n = n + 1;",
+    ];
+    for body in allowed {
+        assert_eq!(codes(body), [], "{body}");
+    }
+}
+
+#[test]
 fn unit_assignment_type_mismatch_reports_e1269() {
     let src = r#"
 fn main() -> Int {

@@ -47,7 +47,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 - `let PATTERN = expr else { ... };` binds the pattern's names when it matches; otherwise the `else` block runs and must diverge (`E1302`). With `let mut` every binding is mutable. It takes no type annotation (`E1031`).
 - Assignment (`name = expr;`):
   - target must already exist in scope (`E1208`)
-  - target must be mutable (`E1266`)
+  - target must be mutable (`E1266`): a `let mut` binding. A parameter of a function or a closure, the name of a `for` loop, and a name that a pattern binds (`match`, `if let`, `while let`, a destructuring `let`) cannot change, and neither can a part of them. To change a copy, start with a new binding of the same name: `Some(n) => { let mut n = n; n += 1; n }`
   - assigned value type must match the target binding type (`E1269`)
 - Place assignment updates part of a value: a struct field (`p.x = 1`), a nested field (`p.a.b = 1`), a tuple element (`t.0 = x`, `t.1.0 = x`), a `Vec` element (`v[i] = x`), the value in a `Box` (`*b = x`, `(*b).x = 1`), the value behind a `RefMut` (`*r = x`, `r.x = 1`, `r[i] = x`), or any mix (`items[i].qty = 4`):
   - the root binding must be `let mut`, `self` in a `&mut self` method, or a `RefMut` (`E1266` otherwise)

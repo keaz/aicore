@@ -333,7 +333,7 @@ fn main() -> Int {
 - `*r` is the value: `*count = *count + 1`, `*items = vec.push(*items, x)`. Fields, elements and methods need no `*`.
 - A field and an element of a vector are places too: `add(&mut carts[i], "pen", 2);` and `carts[i].total += 5;` change the element, also when `carts` is a `RefMut[Vec[Cart]]`. All elements of a vector count as one place, so two of them in one call are `E1263`: change one after the other.
 - A function with a parameter `cart: RefMut[Cart]` passes it on by its name: `add(cart, "pen", 2);`. A function that only reads a `Cart` gets `*cart`, which borrows it: `total_of(*cart)`.
-- `let mut` makes a local name one that can change. A parameter cannot change (`E1266`): declare it as a `RefMut` to change the value of the caller, or start with `let mut cart = cart;`.
+- `let mut` makes a local name one that can change. A parameter cannot change (`E1266`): declare it as a `RefMut` to change the value of the caller, or start with `let mut cart = cart;`. The name of a `for` loop, a name in a pattern (`Some(cart) => ..`) and a parameter of a closure cannot change either: the same `let mut cart = cart;` gives a copy that can.
 - A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
 - A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
 - For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.

@@ -12,24 +12,37 @@ use super::references::is_reference_type;
 use super::*;
 use crate::ast::{render_field_access, ELEMENT_STEP};
 use crate::ownership::{COUNTED_TYPES, HANDLE_TYPES};
+use crate::parser::{STRUCT_LET_TMP_PREFIX, TUPLE_LET_TMP_PREFIX};
+use crate::totality::RANGE_CUR_PREFIX;
 
 #[derive(Debug, Clone)]
 struct Binding {
     mutable: bool,
-    /// A parameter has no `let` that could become a `let mut`.
-    is_parameter: bool,
+    origin: Origin,
     ty: String,
 }
 
-/// The parameters and `let` bindings in scope.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Origin {
+    /// A `let` that could become a `let mut`.
+    Let,
+    /// A parameter of a function or of a closure.
+    Parameter,
+    /// A pattern in `match`, `if let` or `while let`, the name of a `for` loop, or
+    /// a `let` that takes a value apart.
+    Pattern,
+}
+
+/// The names in scope.
 type Bindings = BTreeMap<String, Binding>;
 
 /// How a program makes the binding `name` one that can change.
 fn make_mutable(name: &str, binding: Option<&Binding>) -> String {
     match binding {
-        Some(binding) if binding.is_parameter && name != "self" => {
+        Some(binding) if binding.origin == Origin::Parameter && name != "self" => {
             change_parameter(name, &binding.ty)
         }
+        Some(binding) if binding.origin == Origin::Pattern => change_copy(name),
         _ => format!("declare `{name}` as `let mut {name}`"),
     }
 }
@@ -40,13 +53,33 @@ fn change_parameter(name: &str, ty: &str) -> String {
     )
 }
 
+fn change_copy(name: &str) -> String {
+    format!("to change a copy, start with `let mut {name} = {name};`: the value that it comes from stays as it is")
+}
+
+/// Whether the parser wrote this `let` for a `for` loop over a range or for a
+/// `let` that takes a value apart: its value is a name that no source has.
+fn is_made_by_parser(value: &ir::Expr) -> bool {
+    match &value.kind {
+        ir::ExprKind::Var(name) => [
+            RANGE_CUR_PREFIX,
+            TUPLE_LET_TMP_PREFIX,
+            STRUCT_LET_TMP_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix)),
+        ir::ExprKind::FieldAccess { base, .. } => is_made_by_parser(base),
+        _ => false,
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn check_mutability(&mut self, func: &ir::Function) {
         let params = func.params.iter().map(|param| {
             let binding = Binding {
                 // A `&mut self` receiver can be updated in place.
                 mutable: param.mutable_receiver,
-                is_parameter: true,
+                origin: Origin::Parameter,
                 ty: self.types.get(&param.ty).cloned().unwrap_or_default(),
             };
             (param.name.clone(), binding)
@@ -74,7 +107,10 @@ impl Checker<'_> {
                     let ty = declared.or_else(|| self.expr_types.get(&expr.node));
                     let binding = Binding {
                         mutable: *mutable,
-                        is_parameter: false,
+                        origin: match is_made_by_parser(expr) {
+                            true => Origin::Pattern,
+                            false => Origin::Let,
+                        },
                         ty: ty.cloned().unwrap_or_default(),
                     };
                     bindings.insert(name.clone(), binding);
@@ -147,8 +183,23 @@ impl Checker<'_> {
                     self.check_mutability_in_expr(arg, bindings);
                 }
             }
-            ir::ExprKind::Closure { body, .. }
-            | ir::ExprKind::Loop { body, .. }
+            ir::ExprKind::Closure { params, body, .. } => {
+                // The type of the closure has the types that the checker found.
+                let found = self.expr_types.get(&expr.node);
+                let found = found.and_then(|ty| parse_fn_type(ty)).unwrap_or_default().0;
+                let mut inner = bindings.clone();
+                for (index, param) in params.iter().enumerate() {
+                    let declared = param.ty.and_then(|id| self.types.get(&id));
+                    let binding = Binding {
+                        mutable: false,
+                        origin: Origin::Parameter,
+                        ty: found.get(index).or(declared).cloned().unwrap_or_default(),
+                    };
+                    inner.insert(param.name.clone(), binding);
+                }
+                self.check_mutability_in_block(body, &inner);
+            }
+            ir::ExprKind::Loop { body, .. }
             | ir::ExprKind::UnsafeBlock { block: body }
             | ir::ExprKind::Block { block: body } => self.check_mutability_in_block(body, bindings),
             ir::ExprKind::If {
@@ -175,10 +226,22 @@ impl Checker<'_> {
             } => {
                 self.check_mutability_in_expr(scrutinee, bindings);
                 for arm in arms {
+                    let mut names = BTreeSet::new();
+                    collect_pattern_bindings(&arm.pattern, &mut names);
+                    let mut inner = bindings.clone();
+                    inner.extend(names.into_iter().map(|name| {
+                        // No value that a pattern takes apart has a reference in it.
+                        let binding = Binding {
+                            mutable: false,
+                            origin: Origin::Pattern,
+                            ty: String::new(),
+                        };
+                        (name, binding)
+                    }));
                     if let Some(guard) = &arm.guard {
-                        self.check_mutability_in_expr(guard, bindings);
+                        self.check_mutability_in_expr(guard, &inner);
                     }
-                    self.check_mutability_in_expr(&arm.body, bindings);
+                    self.check_mutability_in_expr(&arm.body, &inner);
                 }
             }
             ir::ExprKind::Binary { lhs, rhs, .. } => {
@@ -238,8 +301,10 @@ impl Checker<'_> {
         let place = ir::render_place(target, path);
         let message = if target == "self" {
             format!("cannot assign to '{place}': the method receiver is not `&mut self`")
-        } else if binding.is_parameter {
+        } else if binding.origin == Origin::Parameter {
             format!("cannot assign to '{place}': '{target}' is a parameter")
+        } else if binding.origin == Origin::Pattern {
+            format!("cannot assign to '{place}': '{target}' is not a `let mut` binding")
         } else if path.is_empty() {
             format!(
                 "cannot assign to immutable binding '{target}'; declare it as `let mut {target}`"
@@ -253,8 +318,10 @@ impl Checker<'_> {
             "declare the method receiver as `&mut self` to update the caller's value".to_string()
         } else if self.reference_kind(binding).as_deref() == Some("RefMut") {
             "`*` writes the value behind a reference: `*name = value`".to_string()
-        } else if binding.is_parameter {
+        } else if binding.origin == Origin::Parameter {
             change_parameter(target, &binding.ty)
+        } else if binding.origin == Origin::Pattern {
+            change_copy(target)
         } else {
             "use `let mut` for bindings that are reassigned".to_string()
         };

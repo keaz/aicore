@@ -162,7 +162,7 @@ Recent core-language additions:
 - `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while a reference to an overlapping place is still used).
 - `E1264`: immutable borrow or read of a place while a `RefMut` to an overlapping place is still used.
 - `E1265`: assignment while a reference to an overlapping place is still used; also a `match` guard that changes the matched value, when that value has a resource handle or a `drop` method.
-- `E1266`: assignment to, or `&mut self` method call on, a binding not declared `let mut` (or `self` without a `&mut self` receiver).
+- `E1266`: assignment to, or `&mut self` method call on, a binding not declared `let mut` (or `self` without a `&mut self` receiver, a parameter, or a name from a `for` loop or a pattern).
 - `E1267`: mutable borrow of an immutable binding, or through a `Ref`.
 - `E1268`: borrow operand is not a local variable, a field path or an element of a `Vec` (for example `&(1 + 2)`).
 - `E1269`: assignment type mismatch; also a `for` loop over an iterator whose `next` returns a state of another type than the iterator (the message names both types).

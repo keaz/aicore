@@ -18,7 +18,7 @@ use crate::ir;
 
 /// Name prefixes of the hidden bindings of a desugared range `for` loop
 /// (see `Parser::desugar_for_range`).
-const RANGE_CUR_PREFIX: &str = "aic_for_range_cur_";
+pub(crate) const RANGE_CUR_PREFIX: &str = "aic_for_range_cur_";
 const RANGE_END_PREFIX: &str = "aic_for_range_end_";
 const RANGE_DONE_PREFIX: &str = "aic_for_range_done_";
 
