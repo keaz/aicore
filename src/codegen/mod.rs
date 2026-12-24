@@ -2646,7 +2646,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                     .arg("-Wl,--no-entry")
                     .arg("-Wl,--allow-undefined")
                     .arg("-Wl,--export=main")
-                    .arg("-Wl,--export=aic_main");
+                    .arg("-Wl,--export=aic_main")
+                    // The host calls the functions that a runtime call gets.
+                    .arg("-Wl,--export-table");
                 append_link_options(&mut command, &options.link);
             } else {
                 for flag in &runtime_flags {

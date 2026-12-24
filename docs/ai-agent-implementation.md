@@ -180,6 +180,7 @@ In `src/codegen/`:
   - no runtime C shim or libc requirement (`-nostdlib`)
   - runtime/IO calls are left unresolved intentionally and bound as host imports (`--allow-undefined`)
   - exported functions include `main` and `aic_main`
+  - the table of functions is exported as `__indirect_function_table`: some runtime calls get a function of the program (the release of a box, a vector or a map, `panic.catch`), and the host needs the table to call it
   - wasm entry wrapper removes argv/env initialization bridge so pure programs do not force `aic_rt_env_set_args` imports
 - validation references:
   - `tests/e7_build_hermetic_tests.rs`

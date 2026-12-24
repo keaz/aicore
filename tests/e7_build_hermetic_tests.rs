@@ -153,6 +153,38 @@ fn build_wasm_target_supports_tail_calls() {
 }
 
 #[test]
+fn build_wasm_target_exports_the_table_of_functions() {
+    // `aic_rt_vec_release` gets the function that releases an element, as an
+    // index into this table.
+    let dir = tempdir().expect("temp dir");
+    let input = dir.path().join("table.aic");
+    fs::write(
+        &input,
+        concat!(
+            "import std.vec;\n",
+            "fn main() -> Int {\n",
+            "    let names = [f\"a{1}\", f\"b{2}\"];\n",
+            "    vec_len(names) - 2\n",
+            "}\n",
+        ),
+    )
+    .expect("write source");
+    let input_arg = input.to_string_lossy().to_string();
+    let args = vec!["build", input_arg.as_str(), "--target", "wasm32"];
+    let run = run_aic_in_dir(dir.path(), &args);
+    if !assert_wasm_build_succeeded_or_skip(&run) {
+        return;
+    }
+    let bytes = fs::read(dir.path().join("table.wasm")).expect("read wasm output");
+    // The name of an export stands before its kind: 1 is a table.
+    let export = b"__indirect_function_table\x01";
+    assert!(
+        bytes.windows(export.len()).any(|part| part == export),
+        "the module does not export its table"
+    );
+}
+
+#[test]
 fn build_wasm_target_emits_wasm_magic_and_manifest_target() {
     let dir = tempdir().expect("temp dir");
     let input = write_fixture_source(dir.path());
