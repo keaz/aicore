@@ -292,6 +292,30 @@ fn closure_pattern_bindings_and_module_calls_build() {
 }
 
 #[test]
+fn closures_read_consts() {
+    // A const in a closure was taken for a capture and failed with `E5031`.
+    let cases = [
+        "const LIMIT: Int = 9;\nfn main() -> Int { let f = |n: Int| -> Int { LIMIT + n }; f(0) - 9 }\n",
+        "const LIMIT: Int = 9;\nfn main() -> Int { let f = || -> Int { let g = || -> Int { LIMIT }; g() }; f() - 9 }\n",
+        "const NAME: String = \"ab\";\nfn main() -> Int { let f = || -> String { NAME }; if f() == \"ab\" { 0 } else { 1 } }\n",
+        "const LIMIT: Int = 9;\nfn main() -> Int { let LIMIT = 5; let f = || -> Int { LIMIT }; f() - 5 }\n",
+    ];
+    for source in cases {
+        let (front, path, _dir) = frontend_for_source(source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{source}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn closures_capture_locals_named_like_functions() {
     // A closure did not capture a local with the name of a function (`total`
     // of the program, `len` of std): its body then used the function, which

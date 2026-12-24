@@ -8814,7 +8814,10 @@ impl<'a> Generator<'a> {
         known_functions.insert("None".to_string());
         known_functions.insert("Ok".to_string());
         known_functions.insert("Err".to_string());
-        // A local wins over a function with the same name, as in the checker.
+        // A const is read where it is used, like a function.
+        known_functions.extend(self.const_defs.keys().cloned());
+        // A local wins over a function or a const with the same name, as in
+        // the checker.
         known_functions.retain(|name| find_local(vars, name).is_none());
 
         let mut scopes = vec![params
