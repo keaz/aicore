@@ -275,8 +275,8 @@ fn collect_bound_names_in_expr(expr: &ir::Expr, out: &mut BTreeSet<String>) {
                 collect_bound_names_in_expr(value, out);
             }
         }
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::String(_)
@@ -310,7 +310,7 @@ pub(crate) fn collect_bound_names_in_pattern(pattern: &ir::Pattern, out: &mut BT
         ir::PatternKind::Wildcard
         | ir::PatternKind::Float(_)
         | ir::PatternKind::Range { .. }
-        | ir::PatternKind::Int(_, ..)
+        | ir::PatternKind::Int(..)
         | ir::PatternKind::Bool(_)
         | ir::PatternKind::Char(_)
         | ir::PatternKind::String(_)

@@ -364,9 +364,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let ok_payload = if ok_ty == LType::String {
             raw
         } else {
@@ -423,9 +421,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let ok_payload = if ok_ty == LType::String {
             raw
         } else {
@@ -549,11 +545,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1028,9 +1020,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(layout) = &ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1526,12 +1516,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
-        let Some((_, route_match_ty, _, _)) = self.option_layout_parts(&ok_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
+        let (_, route_match_ty, _, _) = self.option_layout_parts(&ok_ty, span)?;
         let LType::Struct(route_match_layout) = &route_match_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1719,9 +1705,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let ok_payload = self.build_url_struct_value(
             &ok_ty, scheme, host, port, path, query, fragment, span, fctx,
         )?;
@@ -1904,9 +1888,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Enum(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2173,9 +2155,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         // The result keeps the arguments, so it takes its own references.
         let header_name = self.own_value(header_name, fctx);
         let header_value = self.own_value(header_value, fctx);
@@ -2234,9 +2214,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         // The result keeps the arguments, so it takes its own references.
         let method = self.own_value(method, fctx);
         let target = self.own_value(target, fctx);
@@ -2314,9 +2292,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         // The result keeps the arguments, so it takes its own references.
         let headers = self.own_value(headers, fctx);
         let body = self.own_value(body, fctx);
@@ -2677,11 +2653,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2716,11 +2688,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2755,11 +2723,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2794,11 +2758,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

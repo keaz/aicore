@@ -18,3 +18,11 @@ sha2 = "0.10"
 [dev-dependencies]
 jsonschema = "0.18"
 tempfile = "3"
+
+# These three ask for another design, not for a correction: many parameters in the
+# code generator and in the commands, a `Diagnostic` as the error of a function,
+# and the large nodes of the syntax trees.
+[lints.clippy]
+large_enum_variant = "allow"
+result_large_err = "allow"
+too_many_arguments = "allow"

@@ -1503,9 +1503,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let data_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let ok_payload = if ok_ty == LType::String {
             data_value
@@ -1990,11 +1988,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2907,9 +2901,7 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", out_value, out_slot));
         let result_ty = self.buffer_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let ok_repr = self.cast_i64_to_integral_repr(&out_value, &ok_ty, name, span, fctx)?;
         let ok_payload = Value {
             ty: ok_ty,
@@ -2972,9 +2964,7 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", out_len, out_len_slot));
         let result_ty = self.buffer_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let data_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let ok_payload = if ok_ty == LType::String {
             data_value
@@ -3020,9 +3010,7 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", out_len, out_len_slot));
         let result_ty = self.buffer_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let data_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let ok_payload = if ok_ty == LType::String {
             data_value
@@ -4111,9 +4099,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -4293,9 +4279,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(result_ty, span)?;
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -4339,9 +4323,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(result_ty, span)?;
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -4687,9 +4669,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let data_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let ok_payload = if ok_ty == LType::String {
             data_value
@@ -4879,11 +4859,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -4918,11 +4894,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

@@ -605,9 +605,7 @@ fn resolve_auth_token(
         }
     }
 
-    let Some(env_name) = registry.token_env.as_deref() else {
-        return None;
-    };
+    let env_name = registry.token_env.as_deref()?;
     let Ok(value) = std::env::var(env_name) else {
         return None;
     };
@@ -1436,7 +1434,7 @@ fn parse_releases(
         })?;
         releases.push((version, release.clone()));
     }
-    releases.sort_by(|a, b| a.0.cmp(&b.0));
+    releases.sort_by_key(|a| a.0);
     Ok(releases)
 }
 

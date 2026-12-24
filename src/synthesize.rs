@@ -1349,10 +1349,10 @@ fn synthesize_body_expression(spec: &ParsedSpec, type_index: &TypeIndex) -> anyh
         } = &ensures.kind
         {
             if is_var_named(lhs, "result") {
-                return Ok(render_expr(rhs)?);
+                return render_expr(rhs);
             }
             if is_var_named(rhs, "result") {
-                return Ok(render_expr(lhs)?);
+                return render_expr(lhs);
             }
         }
     }
@@ -2111,8 +2111,8 @@ fn visit_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
             }
         }
         ExprKind::FieldAccess { base, .. } => visit_expr(base, visit),
-        ExprKind::Int(_, ..)
-        | ExprKind::Float(_, ..)
+        ExprKind::Int(..)
+        | ExprKind::Float(..)
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
         | ExprKind::String(_)

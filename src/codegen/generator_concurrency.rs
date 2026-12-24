@@ -646,9 +646,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(result_ty, span)?;
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1236,9 +1234,7 @@ impl<'a> Generator<'a> {
             .push(format!("  {} = load i64, i64* {}", out_value, value_slot));
 
         let result_ty = self.concurrency_join_value_result_ty(name, &task.ty, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
 
         let ok_payload = if ok_ty == LType::Unit {
             Value {
@@ -1331,11 +1327,8 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
         let result_ty = self.concurrency_poll_value_result_ty(name, &task.ty, span)?;
-        let Some((layout, ok_ty, err_ty, ok_idx, err_idx)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_idx, err_idx) =
+            self.result_layout_parts(&result_ty, span)?;
         let LType::Enum(option_layout) = ok_ty.clone() else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1719,9 +1712,7 @@ impl<'a> Generator<'a> {
             out_count, out_count_slot
         ));
         let result_ty = self.concurrency_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let ok_payload =
             self.build_vec_value_from_raw_i8_ptr(&ok_ty, &out_values, &out_count, span, fctx)?;
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
@@ -1745,16 +1736,9 @@ impl<'a> Generator<'a> {
         }
         let tasks = self.gen_expr(&args[0], fctx)?;
         let (elem_ty, _) = self.vec_element_info(&tasks.ty, "select_first", args[0].span)?;
-        let is_task_element = match elem_ty {
-            LType::Struct(layout)
-                if base_type_name(&layout.repr) == "Task"
+        let is_task_element = matches!(elem_ty, LType::Struct(layout) if base_type_name(&layout.repr) == "Task"
                     && layout.fields.len() == 1
-                    && layout.fields[0].ty == LType::Int =>
-            {
-                true
-            }
-            _ => false,
-        };
+                    && layout.fields[0].ty == LType::Int);
         if !is_task_element {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1804,9 +1788,7 @@ impl<'a> Generator<'a> {
             selected_value, selected_value_slot
         ));
         let result_ty = self.concurrency_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2210,9 +2192,7 @@ impl<'a> Generator<'a> {
             selected_value, value_slot
         ));
         let result_ty = self.concurrency_result_ty(name, span)?;
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -3891,9 +3871,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
 
         let ok_payload = if ok_ty == LType::Unit {
             Value {
@@ -4020,11 +3998,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -4059,11 +4033,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

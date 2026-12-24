@@ -585,10 +585,8 @@ fn collect_call_distances(
                     continue;
                 }
                 let candidate_distance = distance + 1;
-                let should_enqueue = match seen.get(callee) {
-                    Some(existing) if *existing <= candidate_distance => false,
-                    _ => true,
-                };
+                let should_enqueue =
+                    !matches!(seen.get(callee), Some(existing) if *existing <= candidate_distance);
                 if should_enqueue {
                     seen.insert(callee.clone(), candidate_distance);
                     queue.push_back((callee.clone(), candidate_distance));
@@ -836,8 +834,8 @@ fn collect_expr_call_names(
         ast::ExprKind::FieldAccess { base, .. } => {
             collect_expr_call_names(base, caller_name, call_graph);
         }
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -860,13 +858,9 @@ fn collect_expr_path_segments(expr: &ast::Expr, out: &mut Vec<String>) -> bool {
             out.push(name.clone());
             true
         }
-        ast::ExprKind::FieldAccess { base, field } => {
-            if collect_expr_path_segments(base, out) {
-                out.push(field.clone());
-                true
-            } else {
-                false
-            }
+        ast::ExprKind::FieldAccess { base, field } if collect_expr_path_segments(base, out) => {
+            out.push(field.clone());
+            true
         }
         _ => false,
     }
@@ -912,10 +906,8 @@ fn collect_caller_distances(
                     continue;
                 }
                 let candidate_distance = distance + 1;
-                let should_enqueue = match seen.get(caller) {
-                    Some(existing) if *existing <= candidate_distance => false,
-                    _ => true,
-                };
+                let should_enqueue =
+                    !matches!(seen.get(caller), Some(existing) if *existing <= candidate_distance);
                 if should_enqueue {
                     seen.insert(caller.clone(), candidate_distance);
                     queue.push_back((caller.clone(), candidate_distance));

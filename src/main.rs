@@ -3694,7 +3694,7 @@ fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return metadata.permissions().mode() & 0o111 != 0;
+        metadata.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
@@ -4643,8 +4643,8 @@ fn repl_apply_order<T: PartialOrd>(op: aicore::ast::BinOp, left: T, right: T) ->
 
 fn repl_expr_kind_name(kind: &aicore::ast::ExprKind) -> &'static str {
     match kind {
-        aicore::ast::ExprKind::Int(_, ..) => "integer literal",
-        aicore::ast::ExprKind::Float(_, ..) => "float literal",
+        aicore::ast::ExprKind::Int(..) => "integer literal",
+        aicore::ast::ExprKind::Float(..) => "float literal",
         aicore::ast::ExprKind::Bool(_) => "bool literal",
         aicore::ast::ExprKind::Char(_) => "char literal",
         aicore::ast::ExprKind::String(_) => "string literal",

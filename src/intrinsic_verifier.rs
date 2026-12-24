@@ -344,7 +344,7 @@ fn collect_aic_files(path: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
         .collect::<Result<Vec<_>, _>>()
         .with_context(|| format!("failed to enumerate directory {}", path.display()))?;
 
-    entries.sort_by(|left, right| left.path().cmp(&right.path()));
+    entries.sort_by_key(|left| left.path());
 
     for entry in entries {
         let entry_path = entry.path();

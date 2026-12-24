@@ -562,7 +562,7 @@ fn pattern_is_flat(pattern: &ir::Pattern, in_tuple: bool) -> bool {
                     )
                 })
         }
-        ir::PatternKind::Int(_, ..)
+        ir::PatternKind::Int(..)
         | ir::PatternKind::Char(_)
         | ir::PatternKind::String(_)
         | ir::PatternKind::Float(_)

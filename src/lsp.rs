@@ -1953,8 +1953,8 @@ fn collect_expr_semantic_tokens(
         ast::ExprKind::Var(name) => {
             push_named_semantic_token(tokens, source, name, expr.span, TOKEN_VARIABLE, 0);
         }
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -2012,7 +2012,7 @@ fn collect_pattern_semantic_tokens(
         }
         ast::PatternKind::Float(_) | ast::PatternKind::Range { .. } => {}
         ast::PatternKind::Wildcard
-        | ast::PatternKind::Int(_, ..)
+        | ast::PatternKind::Int(..)
         | ast::PatternKind::Char(_)
         | ast::PatternKind::String(_)
         | ast::PatternKind::Bool(_)
@@ -2816,8 +2816,8 @@ fn collect_expr_call_sites(
         ast::ExprKind::FieldAccess { base, .. } => {
             collect_expr_call_sites(base, file, caller_module, caller_name, call_sites_by_caller);
         }
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -2846,13 +2846,9 @@ fn collect_expr_path_segments(expr: &ast::Expr, out: &mut Vec<String>) -> bool {
             out.push(name.clone());
             true
         }
-        ast::ExprKind::FieldAccess { base, field } => {
-            if collect_expr_path_segments(base, out) {
-                out.push(field.clone());
-                true
-            } else {
-                false
-            }
+        ast::ExprKind::FieldAccess { base, field } if collect_expr_path_segments(base, out) => {
+            out.push(field.clone());
+            true
         }
         _ => false,
     }
@@ -3165,8 +3161,8 @@ fn collect_expr_folding_ranges(expr: &ast::Expr, source: &str, ranges: &mut Vec<
         ast::ExprKind::FieldAccess { base, .. } => {
             collect_expr_folding_ranges(base, source, ranges)
         }
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -3634,8 +3630,8 @@ fn collect_expr_selection_spans(
         ast::ExprKind::FieldAccess { base, .. } => {
             collect_expr_selection_spans(base, offset, stmt_spans, block_spans, expr_spans);
         }
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -4261,8 +4257,8 @@ fn collect_expr_inlay_hints(
         ast::ExprKind::Break { expr: None, .. }
         | ast::ExprKind::Return { expr: None }
         | ast::ExprKind::Continue { .. }
-        | ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        | ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)
@@ -4276,8 +4272,8 @@ fn infer_expr_type(
     signature_lookup: &BTreeMap<String, String>,
 ) -> Option<String> {
     match &expr.kind {
-        ast::ExprKind::Int(_, ..) => Some("Int".to_string()),
-        ast::ExprKind::Float(_, ..) => Some("Float".to_string()),
+        ast::ExprKind::Int(..) => Some("Int".to_string()),
+        ast::ExprKind::Float(..) => Some("Float".to_string()),
         ast::ExprKind::Bool(_) => Some("Bool".to_string()),
         ast::ExprKind::Char(_) => Some("Char".to_string()),
         ast::ExprKind::String(_) => Some("String".to_string()),

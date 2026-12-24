@@ -38,7 +38,7 @@ fn errors(source: &str) -> Vec<String> {
 fn program_errors(source: &str) -> Vec<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.aic");
-    fs::write(&path, &source).expect("write source");
+    fs::write(&path, source).expect("write source");
     let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
         .expect("compiler thread")
         .expect("frontend");

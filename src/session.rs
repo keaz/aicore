@@ -1345,20 +1345,18 @@ fn inspect_and_reclaim_state_lock(path: &Path, stale_lock_ttl_ms: u64) -> Option
             let stale_by_pid = same_host && matches!(alive, Some(false));
             let stale_by_age =
                 same_host && age_ms > stale_lock_ttl_ms && !matches!(alive, Some(true));
-            if stale_by_pid || stale_by_age {
-                if reclaim_state_lock_file(path) {
-                    let reason = if stale_by_pid {
-                        "owner process is no longer alive"
-                    } else {
-                        "lock age exceeded stale TTL"
-                    };
-                    return Some(LockObservation {
-                        summary: format!(
-                            "reclaimed stale lock pid={} host={} age_ms={} reason={reason}",
-                            metadata.pid, metadata.host, age_ms
-                        ),
-                    });
-                }
+            if (stale_by_pid || stale_by_age) && reclaim_state_lock_file(path) {
+                let reason = if stale_by_pid {
+                    "owner process is no longer alive"
+                } else {
+                    "lock age exceeded stale TTL"
+                };
+                return Some(LockObservation {
+                    summary: format!(
+                        "reclaimed stale lock pid={} host={} age_ms={} reason={reason}",
+                        metadata.pid, metadata.host, age_ms
+                    ),
+                });
             }
             let alive_status = match alive {
                 Some(true) => "alive",
@@ -1440,14 +1438,14 @@ fn process_is_alive(pid: u32) -> Option<bool> {
         if pid == 0 || pid > i32::MAX as u32 {
             return Some(false);
         }
-        return std::process::Command::new("kill")
+        std::process::Command::new("kill")
             .arg("-0")
             .arg(pid.to_string())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
             .ok()
-            .map(|status| status.success());
+            .map(|status| status.success())
     }
     #[cfg(windows)]
     {

@@ -192,7 +192,7 @@ fn collect_source_files(input: &Path) -> anyhow::Result<Vec<PathBuf>> {
 
 fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let mut entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by(|a, b| a.path().cmp(&b.path()));
+    entries.sort_by_key(|a| a.path());
 
     for entry in entries {
         let path = entry.path();

@@ -623,9 +623,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let option_value =
             self.wrap_option_with_condition(&ok_ty, line_value, &has_line, span, fctx)?;
         self.wrap_io_result(&result_ty, option_value, &io_err, span, fctx)
@@ -1411,9 +1409,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
 
         let ok_payload = self.build_datetime_struct_value(
             &ok_ty,
@@ -1473,7 +1469,7 @@ impl<'a> Generator<'a> {
             return None;
         }
         let datetime = self.gen_expr(&args[0], fctx)?;
-        let (year, month, day, hour, minute, second, millis, offset) =
+        let [year, month, day, hour, minute, second, millis, offset] =
             self.datetime_parts(&datetime, args[0].span, fctx)?;
         let out_ptr_slot = self.new_temp();
         let out_len_slot = self.new_temp();
@@ -1581,7 +1577,7 @@ impl<'a> Generator<'a> {
         datetime: &Value,
         span: crate::span::Span,
         fctx: &mut FnCtx,
-    ) -> Option<(Value, Value, Value, Value, Value, Value, Value, Value)> {
+    ) -> Option<[Value; 8]> {
         let LType::Struct(layout) = &datetime.ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1724,7 +1720,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        Some((
+        Some([
             year,
             month,
             day,
@@ -1733,7 +1729,7 @@ impl<'a> Generator<'a> {
             second,
             millisecond,
             offset_minutes,
-        ))
+        ])
     }
 
     pub(super) fn wrap_io_result(
@@ -1744,11 +1740,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1783,11 +1775,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

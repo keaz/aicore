@@ -911,18 +911,17 @@ fn score_candidate(partial: &str, symbol: &SuggestSymbol) -> Option<MatchScore> 
         });
     }
 
-    if query.contains('*') || query.contains('?') {
-        if wildcard_match(query.as_bytes(), symbol.name.as_bytes())
-            || wildcard_match(query.as_bytes(), symbol.qualified_name.as_bytes())
-        {
-            return Some(MatchScore {
-                match_kind: SuggestMatchKind::Wildcard,
-                bucket: 4,
-                distance: 0,
-                len_delta,
-                score: 600 - len_delta as i64,
-            });
-        }
+    if (query.contains('*') || query.contains('?'))
+        && (wildcard_match(query.as_bytes(), symbol.name.as_bytes())
+            || wildcard_match(query.as_bytes(), symbol.qualified_name.as_bytes()))
+    {
+        return Some(MatchScore {
+            match_kind: SuggestMatchKind::Wildcard,
+            bucket: 4,
+            distance: 0,
+            len_delta,
+            score: 600 - len_delta as i64,
+        });
     }
 
     let distance = levenshtein_distance(&query_lower, &name_lower)
@@ -1019,7 +1018,7 @@ fn sorted_strings(mut values: Vec<String>) -> Vec<String> {
     values
 }
 
-fn sort_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
+fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
     diagnostics.sort_by(|lhs, rhs| {
         lhs.code
             .cmp(&rhs.code)

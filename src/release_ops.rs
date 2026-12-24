@@ -1614,11 +1614,7 @@ fn has_unsafe_keyword(source: &str) -> bool {
         }
     }
 
-    if finalize_token(&mut token, &mut pending_unsafe) {
-        return true;
-    }
-
-    false
+    finalize_token(&mut token, &mut pending_unsafe)
 }
 
 fn consume_raw_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, hash_count: usize) {
@@ -1668,7 +1664,7 @@ fn collect_rs_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
 
 fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     // RFC 2104 HMAC-SHA256 with block size 64.
-    let mut normalized_key = vec![0u8; 64];
+    let mut normalized_key = [0u8; 64];
     if key.len() > 64 {
         let mut hashed = Sha256::new();
         hashed.update(key);

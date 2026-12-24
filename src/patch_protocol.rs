@@ -885,13 +885,7 @@ fn find_struct_closing_brace_offset(source: &str, span: Span) -> Option<usize> {
         return Some(end - 1);
     }
 
-    for idx in (start..end).rev() {
-        if bytes[idx] == b'}' {
-            return Some(idx);
-        }
-    }
-
-    None
+    (start..end).rev().find(|&idx| bytes[idx] == b'}')
 }
 
 fn plan_modify_match_arm(
@@ -1111,8 +1105,8 @@ fn collect_match_expr_candidates_from_expr(expr: &Expr, out: &mut Vec<MatchExprC
         }
         ExprKind::FieldAccess { base, .. } => collect_match_expr_candidates_from_expr(base, out),
         ExprKind::Continue { .. }
-        | ExprKind::Int(_, ..)
-        | ExprKind::Float(_, ..)
+        | ExprKind::Int(..)
+        | ExprKind::Float(..)
         | ExprKind::Bool(_)
         | ExprKind::Char(_)
         | ExprKind::String(_)
@@ -1703,7 +1697,7 @@ fn copy_tree(source_root: &Path, destination_root: &Path) -> anyhow::Result<()> 
             })?;
             let mut permissions = fs::metadata(&destination_path)?.permissions();
             if permissions.readonly() {
-                permissions.set_readonly(false);
+                make_writable(&mut permissions);
                 fs::set_permissions(&destination_path, permissions).with_context(|| {
                     format!(
                         "failed to normalize temp validation permissions for {}",
@@ -1775,12 +1769,28 @@ fn run_before_commit_hook(changed_paths: &[PathBuf]) {
     });
 }
 
+/// Only the owner may write to the file afterwards. `set_readonly(false)` would
+/// give that right to every user.
+#[cfg(unix)]
+fn make_writable(permissions: &mut fs::Permissions) {
+    use std::os::unix::fs::PermissionsExt;
+    permissions.set_mode(permissions.mode() | 0o200);
+}
+
+#[cfg(not(unix))]
+fn make_writable(permissions: &mut fs::Permissions) {
+    permissions.set_readonly(false);
+}
+
+#[cfg(test)]
+type CommitHook = Box<dyn Fn(&[PathBuf])>;
+
 #[cfg(test)]
 thread_local! {
     static TEST_TEMP_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static TEST_WRITE_PREPARE_FAIL_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static TEST_COMMIT_FAIL_INDEX: RefCell<Option<usize>> = const { RefCell::new(None) };
-    static TEST_BEFORE_COMMIT_HOOK: RefCell<Option<Box<dyn Fn(&[PathBuf])>>> = RefCell::new(None);
+    static TEST_BEFORE_COMMIT_HOOK: RefCell<Option<CommitHook>> = RefCell::new(None);
 }
 
 #[cfg(test)]
@@ -1827,7 +1837,7 @@ impl Drop for TestCommitFailureScope {
 
 #[cfg(test)]
 struct TestBeforeCommitHookScope {
-    previous: Option<Box<dyn Fn(&[PathBuf])>>,
+    previous: Option<CommitHook>,
 }
 
 #[cfg(test)]

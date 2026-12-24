@@ -113,7 +113,7 @@ fn has_word_at(text: &str, start: usize, word: &str) -> bool {
     let end = start + word.len();
     text.get(start..end) == Some(word)
         && !(start > 0 && is_part(&text.as_bytes()[start - 1]))
-        && !text.as_bytes().get(end).is_some_and(|byte| is_part(byte))
+        && !text.as_bytes().get(end).is_some_and(is_part)
 }
 
 /// The source of a file with the places of one word in its code.

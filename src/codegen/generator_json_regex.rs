@@ -192,9 +192,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let raw = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let kind_ty = self.json_value_layout(&ok_ty, span)?.3;
         let kind_value = self.build_json_kind_from_code(&kind_ty, &out_kind, span, fctx)?;
@@ -606,9 +604,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         if !is_float_type(&ok_ty) {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -837,9 +833,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let raw_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let kind_ty = self.json_value_layout(&ok_ty, span)?.3;
         let kind_value = self.build_json_kind_from_code(&kind_ty, &out_kind, span, fctx)?;
@@ -924,9 +918,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let (_, some_payload_ty, _, _) = self.option_layout_parts(&ok_ty, span)?;
         let raw_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let kind_ty = self.json_value_layout(&some_payload_ty, span)?.3;
@@ -984,11 +976,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1205,9 +1193,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&call_sig.ret, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&call_sig.ret, span)?;
         if render_type(&ok_ty) != "JsonValue" {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1267,9 +1253,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&call_sig.ret, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&call_sig.ret, span)?;
         if ok_ty != target_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1361,9 +1345,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&call_sig.ret, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&call_sig.ret, span)?;
         if ok_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -3068,9 +3050,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -3409,12 +3389,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
-        let Some((_, match_ty, _, _)) = self.option_layout_parts(&ok_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
+        let (_, match_ty, _, _) = self.option_layout_parts(&ok_ty, span)?;
         let match_value = self.build_http_struct_value(
             &match_ty,
             "RegexMatch",
@@ -3541,11 +3517,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

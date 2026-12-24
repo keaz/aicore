@@ -439,9 +439,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let data_value = self.build_string_value(&out_ptr, &out_len, &out_len, fctx);
         let ok_payload = if ok_ty == LType::String {
             data_value
@@ -659,9 +657,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -855,9 +851,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let option_value =
             self.wrap_option_with_condition(&ok_ty, line_value, &has_line, span, fctx)?;
         self.wrap_fs_result(&result_ty, option_value, &err, span, fctx)
@@ -986,9 +980,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1067,9 +1059,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1205,11 +1195,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(&result_ty, span)?;
         if ok_ty != LType::Bool {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1329,9 +1316,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let Some((_, ok_ty, _, _, _)) = self.result_layout_parts(&result_ty, span) else {
-            return None;
-        };
+        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
         let LType::Struct(ok_layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1403,11 +1388,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2066,11 +2047,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((_, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(result_ty, span)
-        else {
-            return None;
-        };
+        let (_, ok_ty, err_ty, ok_index, err_index) = self.result_layout_parts(result_ty, span)?;
         if ok_payload.ty != ok_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

@@ -610,7 +610,7 @@ mod tests {
         let mut matrix: Vec<Vec<Pat>> = Vec::new();
         let mut unreachable = Vec::new();
         for (idx, arm) in arms.iter().enumerate() {
-            if !is_useful(&matrix, &[arm.clone()], &tys, &TestTypes) {
+            if !is_useful(&matrix, std::slice::from_ref(arm), &tys, &TestTypes) {
                 unreachable.push(idx);
             }
             matrix.push(vec![arm.clone()]);
@@ -800,7 +800,7 @@ mod tests {
                 let tys = vec![ty.to_string()];
                 let mut matrix: Vec<Vec<Pat>> = Vec::new();
                 for (idx, arm) in arms.iter().enumerate() {
-                    let useful = is_useful(&matrix, &[arm.clone()], &tys, &TestTypes);
+                    let useful = is_useful(&matrix, std::slice::from_ref(arm), &tys, &TestTypes);
                     let brute_useful = universe.iter().any(|value| {
                         matches(arm, value) && !arms[..idx].iter().any(|p| matches(p, value))
                     });

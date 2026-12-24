@@ -430,9 +430,7 @@ fn find_workspace_root(path: &Path) -> Option<PathBuf> {
         if workspace_manifest_path(&dir).exists() {
             return Some(canonical_or_self(dir));
         }
-        let Some(parent) = dir.parent() else {
-            return None;
-        };
+        let parent = dir.parent()?;
         dir = parent.to_path_buf();
     }
 }

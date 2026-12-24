@@ -1033,7 +1033,7 @@ impl<'a> Lexer<'a> {
             .unwrap_or(self.source.len() - self.offset);
         if label_len > 0
             && self.peek().is_some_and(Self::is_ident_start)
-            && self.source[self.offset + label_len..].chars().next() != Some('\'')
+            && !self.source[self.offset + label_len..].starts_with('\'')
         {
             let name = self.source[self.offset..self.offset + label_len].to_string();
             self.offset += label_len;

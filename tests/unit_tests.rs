@@ -200,8 +200,8 @@ fn collect_ir_call_paths(expr: &aicore::ir::Expr, out: &mut Vec<String>) {
         aicore::ir::ExprKind::Break { expr: None, .. }
         | aicore::ir::ExprKind::Return { expr: None }
         | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(_, ..)
-        | aicore::ir::ExprKind::Float(_, ..)
+        | aicore::ir::ExprKind::Int(..)
+        | aicore::ir::ExprKind::Float(..)
         | aicore::ir::ExprKind::Bool(_)
         | aicore::ir::ExprKind::Char(_)
         | aicore::ir::ExprKind::String(_)
@@ -303,8 +303,8 @@ fn collect_ir_call_paths_and_symbols(
         aicore::ir::ExprKind::Break { expr: None, .. }
         | aicore::ir::ExprKind::Return { expr: None }
         | aicore::ir::ExprKind::Continue { .. }
-        | aicore::ir::ExprKind::Int(_, ..)
-        | aicore::ir::ExprKind::Float(_, ..)
+        | aicore::ir::ExprKind::Int(..)
+        | aicore::ir::ExprKind::Float(..)
         | aicore::ir::ExprKind::Bool(_)
         | aicore::ir::ExprKind::Char(_)
         | aicore::ir::ExprKind::String(_)
@@ -11771,7 +11771,8 @@ fn unit_runtime_handle_limits_are_env_configurable_and_documented() {
     let rt_part04 = fs::read_to_string("src/codegen/runtime/part04.c")
         .expect("read src/codegen/runtime/part04.c");
 
-    for key in ["AIC_RT_LIMIT_FS_FILES"] {
+    {
+        let key = "AIC_RT_LIMIT_FS_FILES";
         assert!(
             rt_part01.contains(key),
             "runtime fs layer must expose {key} env override"

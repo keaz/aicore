@@ -657,8 +657,8 @@ fn reorder_call_args_in_expr(expr: &mut ir::Expr, orders: &BTreeMap<ir::NodeId, 
             }
         }
         ir::ExprKind::FieldAccess { base, .. } => reorder_call_args_in_expr(base, orders),
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::String(_)
@@ -955,8 +955,8 @@ fn apply_let_binding_types_in_expr(expr: &mut ir::Expr, let_binding_types: &LetT
         ir::ExprKind::FieldAccess { base, .. } => {
             apply_let_binding_types_in_expr(base, let_binding_types);
         }
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::String(_)
@@ -1432,8 +1432,8 @@ fn attach_call_symbols_in_expr(expr: &mut ir::Expr, symbols: &BTreeMap<ir::NodeI
             }
         }
         ir::ExprKind::Closure { body, .. } => attach_call_symbols_in_block(body, symbols),
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::String(_)
@@ -1461,7 +1461,7 @@ fn qualify_call_targets_in_expr(expr: &mut ir::Expr, modules: &BTreeMap<ir::Node
                 .cloned()
                 .chain(std::iter::once(name.clone()))
                 .collect::<Vec<_>>();
-            *callee = Box::new(build_qualified_callee_expr(&path, callee.span));
+            **callee = build_qualified_callee_expr(&path, callee.span);
         }
         ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args.iter_mut() {
@@ -1521,8 +1521,8 @@ fn qualify_call_targets_in_expr(expr: &mut ir::Expr, modules: &BTreeMap<ir::Node
             }
         }
         ir::ExprKind::FieldAccess { base, .. } => qualify_call_targets_in_expr(base, modules),
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
+        ir::ExprKind::Int(..)
+        | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
         | ir::ExprKind::Char(_)
         | ir::ExprKind::String(_)

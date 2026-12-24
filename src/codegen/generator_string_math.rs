@@ -1574,11 +1574,8 @@ impl<'a> Generator<'a> {
                 ));
                 None
             })?;
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(&result_ty, span)?;
         if ok_ty != LType::Int || err_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1721,11 +1718,8 @@ impl<'a> Generator<'a> {
                 ));
                 None
             })?;
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(&result_ty, span)?;
         if !is_float_type(&ok_ty) || err_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -1891,11 +1885,8 @@ impl<'a> Generator<'a> {
                 ));
                 None
             })?;
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(&result_ty, span)?;
         if ok_ty != LType::String || err_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2058,11 +2049,8 @@ impl<'a> Generator<'a> {
                 ));
                 None
             })?;
-        let Some((layout, ok_ty, err_ty, ok_index, err_index)) =
-            self.result_layout_parts(&result_ty, span)
-        else {
-            return None;
-        };
+        let (layout, ok_ty, err_ty, ok_index, err_index) =
+            self.result_layout_parts(&result_ty, span)?;
         if ok_ty != LType::String || err_ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2815,11 +2803,8 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some((layout, payload_ty, some_index, none_index)) =
-            self.option_layout_parts(option_ty, span)
-        else {
-            return None;
-        };
+        let (layout, payload_ty, some_index, none_index) =
+            self.option_layout_parts(option_ty, span)?;
         if some_payload.ty != payload_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -3145,9 +3130,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let Some(vec_ty) = self.parse_type_repr("Vec[String]", span) else {
-            return None;
-        };
+        let vec_ty = self.parse_type_repr("Vec[String]", span)?;
         let LType::Struct(layout) = vec_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

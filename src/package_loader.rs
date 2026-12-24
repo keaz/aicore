@@ -95,6 +95,16 @@ struct ParsedModule {
     diagnostics: Vec<Diagnostic>,
 }
 
+/// The program, the module of each item, the imports of each module, and the two
+/// maps from a module to its file and to its package.
+type MergedProgram = (
+    Option<ast::Program>,
+    Vec<Option<Vec<String>>>,
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+);
+
 struct Loader<'a> {
     sources: &'a Sources,
     project_root: PathBuf,
@@ -331,15 +341,7 @@ impl<'a> Loader<'a> {
         );
     }
 
-    fn merge_program(
-        &self,
-    ) -> (
-        Option<ast::Program>,
-        Vec<Option<Vec<String>>>,
-        BTreeMap<String, BTreeSet<String>>,
-        BTreeMap<String, String>,
-        BTreeMap<String, String>,
-    ) {
+    fn merge_program(&self) -> MergedProgram {
         let empty = || {
             (
                 None,
@@ -975,8 +977,8 @@ fn expr_uses_compiler_iterator_helpers(expr: &ast::Expr) -> bool {
             .iter()
             .any(|(_, value, _)| expr_uses_compiler_iterator_helpers(value)),
         ast::ExprKind::FieldAccess { base, .. } => expr_uses_compiler_iterator_helpers(base),
-        ast::ExprKind::Int(_, ..)
-        | ast::ExprKind::Float(_, ..)
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
         | ast::ExprKind::Bool(_)
         | ast::ExprKind::Char(_)
         | ast::ExprKind::String(_)

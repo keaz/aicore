@@ -392,7 +392,7 @@ fn run{index}() -> () {effects} {{
         )
         .unwrap();
     }
-    write!(source, "fn main() -> Int {effects} {{\n").unwrap();
+    writeln!(source, "fn main() -> Int {effects} {{").unwrap();
     for index in 0..cases.len() {
         writeln!(source, "    run{index}();").unwrap();
     }

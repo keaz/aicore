@@ -10266,7 +10266,7 @@ fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
     ] {
         assert_eq!(
             files_of(cwd, &["check", path, "--json"], "E2100"),
-            [broken.clone()],
+            std::slice::from_ref(&broken),
             "({cwd}) {path}"
         );
     }

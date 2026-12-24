@@ -364,9 +364,8 @@ impl FunctionNode {
             name: name.to_string(),
             in_std: module.is_some_and(is_std_module),
             is_test,
-            has_contract: function.map_or(true, |function| {
-                function.requires.is_some() || function.ensures.is_some()
-            }),
+            has_contract: function
+                .is_none_or(|function| function.requires.is_some() || function.ensures.is_some()),
             is_public: function.is_some_and(|function| function.visibility == Visibility::Public),
             runs_without_name: false,
             is_drop: false,

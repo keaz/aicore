@@ -183,13 +183,15 @@ fn accepted(
     Ok(candidates)
 }
 
-/// Compiles the program with the clauses. The result has the start and the end of
-/// each clause in the changed text of its file.
+/// The start and the end of each clause in the changed text of its file.
+type ClausePlaces = Vec<(usize, usize)>;
+
+/// Compiles the program with the clauses.
 fn errors_with(
     front: &FrontendOutput,
     options: FrontendOptions,
     candidates: &[Candidate],
-) -> anyhow::Result<(Vec<(usize, usize)>, Vec<Diagnostic>)> {
+) -> anyhow::Result<(ClausePlaces, Vec<Diagnostic>)> {
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by_key(|index| candidates[*index].offset);
     let mut places = vec![(0, 0); candidates.len()];

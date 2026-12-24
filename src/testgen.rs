@@ -131,7 +131,7 @@ pub fn generate_tests(
     let artifacts = match strategy {
         TestgenStrategy::Boundary => build_boundary_artifacts(
             project_root,
-            &target,
+            target,
             &type_index,
             &mut parsed_cache,
             &mut notes,
@@ -139,7 +139,7 @@ pub fn generate_tests(
         )?,
         TestgenStrategy::InvariantViolation => build_invariant_artifacts(
             project_root,
-            &target,
+            target,
             &type_index,
             &mut parsed_cache,
             &mut notes,
@@ -147,7 +147,7 @@ pub fn generate_tests(
         )?,
         TestgenStrategy::ExhaustiveMatch => build_exhaustive_artifacts(
             project_root,
-            &target,
+            target,
             &type_index,
             &mut parsed_cache,
             &mut notes,
@@ -155,7 +155,7 @@ pub fn generate_tests(
         )?,
         TestgenStrategy::EffectCoverage => build_effect_artifacts(
             project_root,
-            &target,
+            target,
             &type_index,
             &mut parsed_cache,
             &mut notes,
@@ -1332,10 +1332,8 @@ fn sanitize_identifier(raw: &str) -> String {
     for ch in raw.chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch.to_ascii_lowercase());
-        } else if ch == '_' || ch == '-' || ch == '.' {
-            if !out.ends_with('_') {
-                out.push('_');
-            }
+        } else if (ch == '_' || ch == '-' || ch == '.') && !out.ends_with('_') {
+            out.push('_');
         }
     }
     let trimmed = out.trim_matches('_').to_string();
