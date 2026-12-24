@@ -6466,18 +6466,50 @@ impl<'a> Generator<'a> {
         let method = match self.program.trait_method_impls.get(&symbol) {
             Some(impls) => {
                 let of_call = self.call_type_args.last().and_then(Option::as_ref);
-                let others = of_call.filter(|it| it.callee == symbol);
-                let others = others.map_or(&[][..], |it| &it.types);
-                let own = render_type(ty);
-                let types: Vec<_> = (std::iter::once(&own).chain(others))
-                    .map(|ty| crate::typecheck::impl_type_key(ty))
-                    .collect();
-                impls.find(&types)?
+                impls.find(&Self::impl_types(symbol, ty, of_call))?
             }
             None => symbol,
         };
         let name = self.fn_names_by_symbol.get(&method)?;
         Some((name.clone(), method))
+    }
+
+    /// The type arguments of the trait whose method `symbol` is, for a receiver of
+    /// type `ty` in a call with the type arguments `of_call`.
+    fn impl_types(
+        symbol: ir::SymbolId,
+        ty: &LType,
+        of_call: Option<&ir::CallTypeArgs>,
+    ) -> Vec<String> {
+        let others = of_call.filter(|it| it.callee == symbol);
+        let others = others.map_or(&[][..], |it| &it.types);
+        let own = render_type(ty);
+        (std::iter::once(&own).chain(others))
+            .map(|ty| crate::typecheck::impl_type_key(ty))
+            .collect()
+    }
+
+    /// The type arguments of the method `symbol` of an `impl`, which a call through
+    /// a trait bound runs, when `chosen` has those of the trait method.
+    fn type_args_of_impl_method(
+        &self,
+        symbol: ir::SymbolId,
+        chosen: &ir::CallTypeArgs,
+        values: &[Value],
+    ) -> Option<ir::CallTypeArgs> {
+        let impls = self.program.trait_method_impls.get(&chosen.callee)?;
+        let types = Self::impl_types(chosen.callee, &values.first()?.ty, Some(chosen));
+        let (method, mut types) = impls.find_with_types(&types)?;
+        let mut own = chosen.of_method.iter().cloned();
+        if types.is_empty() {
+            types.extend(own);
+        } else {
+            for ty in types.iter_mut().filter(|ty| *ty == "<?>") {
+                *ty = own.next()?;
+            }
+        }
+        (method == symbol && !chosen.of_method.is_empty())
+            .then(|| ir::CallTypeArgs::of(method, types))
     }
 
     /// Adds the arguments that follow the receiver in a call of the method
@@ -7921,7 +7953,7 @@ impl<'a> Generator<'a> {
     pub(super) fn type_args_of_call(&self, node: ir::NodeId) -> Option<ir::CallTypeArgs> {
         let mut chosen = self.program.call_type_args.get(&node)?.clone();
         if let Some(active) = &self.active_type_bindings {
-            for ty in &mut chosen.types {
+            for ty in chosen.types.iter_mut().chain(&mut chosen.of_method) {
                 *ty = substitute_type_vars(ty, active);
             }
         }
@@ -7950,7 +7982,12 @@ impl<'a> Generator<'a> {
             Some(symbol) => symbol == chosen.callee,
             None => self.callee_symbol(name, Some(chosen.callee)).is_some(),
         };
-        if let Some(chosen) = chosen.filter(is_callee) {
+        let chosen = chosen.and_then(|chosen| match (is_callee(&chosen), symbol) {
+            (true, _) => Some(chosen),
+            (false, Some(symbol)) => self.type_args_of_impl_method(symbol, &chosen, values),
+            (false, None) => None,
+        });
+        if let Some(chosen) = chosen {
             return self.instance_with_type_args(&chosen, span);
         }
         self.instantiate_generic_instance_on_demand(name, symbol, values, expected_ret, span)

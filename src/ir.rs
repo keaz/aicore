@@ -51,7 +51,22 @@ pub struct CallTypeArgs {
     pub callee: SymbolId,
     /// One type for each type parameter of the callee, in its order. Inside of
     /// a generic function they can name the type parameters of that function.
+    /// For a method that a trait bound names, these are the type arguments of the
+    /// trait without the first, which is the type of the receiver.
     pub types: Vec<String>,
+    /// One type for each type parameter of a method that a trait bound names. Empty
+    /// when the checker does not know them all.
+    pub of_method: Vec<String>,
+}
+
+impl CallTypeArgs {
+    pub fn of(callee: SymbolId, types: Vec<String>) -> Self {
+        Self {
+            callee,
+            types,
+            of_method: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

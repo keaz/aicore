@@ -51,14 +51,8 @@ impl Generator<'_> {
             .collect();
         let impls = self.program.trait_method_impls.get(&method.symbol)?;
         let chosen = match impls.find_with_types(&types) {
-            Some((symbol, types)) => ir::CallTypeArgs {
-                callee: symbol,
-                types,
-            },
-            None => ir::CallTypeArgs {
-                callee: self.built_in_method(&method.name)?,
-                types: vec![concrete],
-            },
+            Some((symbol, types)) => ir::CallTypeArgs::of(symbol, types),
+            None => ir::CallTypeArgs::of(self.built_in_method(&method.name)?, vec![concrete]),
         };
         if chosen.types.is_empty() {
             return self.fn_llvm_names.get(&chosen.callee).cloned();

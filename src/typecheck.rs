@@ -15,6 +15,7 @@ use crate::std_policy::find_deprecated_api;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
+mod bound_calls;
 mod branch_types;
 mod core_traits;
 mod generic_parts;
@@ -27,6 +28,7 @@ mod references;
 mod supertraits;
 mod trait_methods;
 
+use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
 use generic_parts::GenericPart;
 pub use trait_methods::MethodImpls;
@@ -8961,58 +8963,13 @@ impl<'a> Checker<'a> {
                         }
                     }
 
-                    for (generic_name, bounds) in &sig.generic_bounds {
-                        // The `impl` of an inherited method answers for the bounds.
-                        if self.inherited_from.is_some() {
-                            break;
-                        }
-                        let Some(bound_ty) = generic_bindings.get(generic_name) else {
-                            continue;
-                        };
-                        if contains_unresolved_type(bound_ty) {
-                            continue;
-                        }
-                        for bound_trait in bounds {
-                            let marker_failure =
-                                self.marker_trait_failure_reason(bound_trait, bound_ty);
-                            let implemented =
-                                self.type_satisfies_trait_bound(bound_trait, bound_ty);
-                            if !implemented {
-                                let mut diag = Diagnostic::error(
-                                    "E1258",
-                                    format!(
-                                        "type '{}' does not satisfy trait bound '{}: {}'",
-                                        bound_ty, generic_name, bound_trait
-                                    ),
-                                    self.file,
-                                    expr.span,
-                                );
-                                if Self::is_auto_marker_trait(bound_trait) {
-                                    let reason = marker_failure.unwrap_or_else(|| {
-                                        format!("type '{}' is not {}", bound_ty, bound_trait)
-                                    });
-                                    diag = diag.with_help(format!(
-                                        "{}; use a {}-safe type or move only {} values across concurrency boundaries",
-                                        reason, bound_trait, bound_trait
-                                    ));
-                                } else if let Some(reason) =
-                                    self.core_bound_failure(bound_trait, bound_ty)
-                                {
-                                    diag = diag.with_help(reason);
-                                } else if self.type_params_in_scope.contains(bound_ty) {
-                                    diag = diag.with_help(format!(
-                                        "add the bound to '{}' (`{}: {}`)",
-                                        bound_ty, bound_ty, bound_trait
-                                    ));
-                                } else {
-                                    diag = diag.with_help(format!(
-                                        "add `impl {}[{}];` or use a type that implements '{}'",
-                                        bound_trait, bound_ty, bound_trait
-                                    ));
-                                }
-                                self.diagnostics.push(diag);
-                            }
-                        }
+                    // The `impl` of an inherited method answers for the bounds.
+                    if self.inherited_from.is_none() {
+                        self.check_generic_bounds(
+                            &sig.generic_bounds,
+                            &generic_bindings,
+                            expr.span,
+                        );
                     }
                     self.enforce_std_concurrency_send_bounds(
                         resolved_module.as_deref(),
@@ -9349,7 +9306,7 @@ impl<'a> Checker<'a> {
                             if let Some(callee) = symbol {
                                 let types = applied.clone();
                                 self.call_type_args
-                                    .insert(expr.node, ir::CallTypeArgs { callee, types });
+                                    .insert(expr.node, ir::CallTypeArgs::of(callee, types));
                             }
                             self.record_instantiation(
                                 ir::GenericInstantiationKind::Function,
@@ -11713,19 +11670,6 @@ impl<'a> Checker<'a> {
                 self.refuse_direct_drop(&receiver_ty, true, call_expr.span);
                 return "<?>".to_string();
             }
-            if self.core_trait_of(&trait_name).is_none() {
-                // The type of an instance decides which `impl` runs. The other type
-                // arguments of the trait can name type parameters too.
-                self.call_symbols.insert(call_expr.node, method_sig.symbol);
-                let others = &of.args[1..];
-                if !others.is_empty() && !others.iter().any(|ty| contains_unresolved_type(ty)) {
-                    let other_args = ir::CallTypeArgs {
-                        callee: method_sig.symbol,
-                        types: others.to_vec(),
-                    };
-                    self.call_type_args.insert(call_expr.node, other_args);
-                }
-            }
             if method_sig.mutable_receiver {
                 self.mutable_receiver_calls.insert(
                     call_expr.node,
@@ -11744,22 +11688,16 @@ impl<'a> Checker<'a> {
             let mut generic_params = method_sig.generics.iter().cloned().collect::<BTreeSet<_>>();
             generic_params.extend(trait_generics);
             generic_params.insert("Self".to_string());
-            let params = method_sig
-                .param_types
-                .iter()
-                .map(|ty| {
-                    let raw = self
-                        .types
-                        .get(ty)
-                        .cloned()
-                        .unwrap_or_else(|| "<?>".to_string());
-                    substitute_type_vars(&raw, &type_bindings, &generic_params)
-                })
-                .collect::<Vec<_>>();
+            let type_of = |ty: &ir::TypeId| {
+                let ty = self.types.get(ty).cloned();
+                ty.unwrap_or_else(|| "<?>".to_string())
+            };
+            let declared: Vec<_> = method_sig.param_types.iter().map(type_of).collect();
+            let declared_ret = type_of(&method_sig.ret_type);
 
             let rendered = format!("{trait_name}::{}", field);
             self.record_indirect_use(rendered.clone(), IndirectUseKind::TraitMethod);
-            if params.is_empty() {
+            if declared.is_empty() {
                 self.diagnostics.push(Diagnostic::error(
                     "E1213",
                     format!(
@@ -11771,19 +11709,59 @@ impl<'a> Checker<'a> {
                 ));
                 return "<?>".to_string();
             }
-            if args.len() + 1 != params.len() {
+            if args.len() + 1 != declared.len() {
                 self.diagnostics.push(Diagnostic::error(
                     "E1213",
                     format!(
                         "method '{}' expects {} args, got {}",
                         rendered,
-                        params.len() - 1,
+                        declared.len() - 1,
                         args.len()
                     ),
                     self.file,
                     call_expr.span,
                 ));
             }
+
+            let call = BoundCall {
+                name: &rendered,
+                method: &method_sig,
+                params: &declared,
+                ret: &declared_ret,
+                names: &generic_params,
+            };
+            let arg_types = self.check_bound_call_args(
+                &call,
+                &mut type_bindings,
+                args,
+                call_expr,
+                locals,
+                allowed_effects,
+                ctx,
+                contract_mode,
+                expected_ty,
+            );
+            if self.core_trait_of(&trait_name).is_none() {
+                // The type of an instance decides which `impl` runs. The type
+                // arguments can name type parameters too.
+                self.call_symbols.insert(call_expr.node, method_sig.symbol);
+                self.call_type_args.remove(&call_expr.node);
+                let others = &of.args[1..];
+                let of_method = self.bound_call_type_args(&call, &type_bindings);
+                if !(others.is_empty() && of_method.is_empty())
+                    && !others.iter().any(|ty| contains_unresolved_type(ty))
+                {
+                    let type_args = ir::CallTypeArgs {
+                        callee: method_sig.symbol,
+                        types: others.to_vec(),
+                        of_method,
+                    };
+                    self.call_type_args.insert(call_expr.node, type_args);
+                }
+            }
+            let params: Vec<_> = (declared.iter())
+                .map(|ty| substitute_type_vars(ty, &type_bindings, &generic_params))
+                .collect();
 
             if !self.types_compatible(&params[0], &receiver_ty) {
                 self.diagnostics.push(Diagnostic::error(
@@ -11797,21 +11775,13 @@ impl<'a> Checker<'a> {
                 ));
             }
 
-            for (idx, arg) in args.iter().enumerate() {
+            for (idx, (arg, found)) in args.iter().zip(&arg_types).enumerate() {
                 let expected = params.get(idx + 1).map(String::as_str);
-                let found = self.check_expr_with_expected(
-                    arg,
-                    locals,
-                    allowed_effects,
-                    ctx,
-                    contract_mode,
-                    expected,
-                );
                 if let Some(expected) = expected {
-                    if !self.argument_type_compatible(expected, &found, arg) {
+                    if !self.argument_type_compatible(expected, found, arg) {
                         self.push_type_mismatch(
                             expected,
-                            &found,
+                            found,
                             Diagnostic::error(
                                 "E1214",
                                 format!(
@@ -11908,15 +11878,7 @@ impl<'a> Checker<'a> {
                 );
             }
 
-            let ret_raw = self
-                .types
-                .get(&method_sig.ret_type)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            let mut ret = substitute_type_vars(&ret_raw, &type_bindings, &generic_params);
-            if method_sig.is_async {
-                ret = format!("Async[{ret}]");
-            }
+            let ret = self.bound_call_result(&call, &type_bindings, call_expr, expected_ty);
             if let Some(core) = self.core_trait_of(&trait_name) {
                 if self
                     .use_core_trait(core, &receiver_ty, contract_mode, call_expr.span)
