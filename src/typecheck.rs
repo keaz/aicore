@@ -102,6 +102,8 @@ pub struct TypecheckOutput {
     /// Final types of call arguments whose generic instantiation was only
     /// fixed by the enclosing call (see `ir::Program::expr_type_hints`).
     pub expr_type_hints: BTreeMap<ir::NodeId, String>,
+    /// See `ir::Program::call_type_args`.
+    pub call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
     /// The methods that implement core traits.
     pub core_impls: CoreImpls,
     /// Inferred types of `_` holes in signatures and struct fields.
@@ -220,6 +222,7 @@ struct GenericCallSite {
 /// [`Typechecker::report_open_calls`].
 #[derive(Debug, Clone)]
 struct OpenCall {
+    code: &'static str,
     file: String,
     span: crate::span::Span,
     message: String,
@@ -640,6 +643,7 @@ struct Checker<'a> {
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
+    call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
     /// How many checked expressions have the type `<?>` because of an error
     /// that is reported already. An error that such a value causes says
     /// nothing new. Compare the counts before and after the check of a part
@@ -1438,6 +1442,7 @@ impl<'a> Checker<'a> {
             call_symbols: BTreeMap::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
+            call_type_args: BTreeMap::new(),
             failed_values: 0,
             open_calls: BTreeMap::new(),
             total_fns: collect_total_fn_facts(program),
@@ -2869,6 +2874,7 @@ impl<'a> Checker<'a> {
             call_symbols: self.call_symbols,
             call_target_modules: self.call_target_modules,
             expr_type_hints: self.expr_type_hints,
+            call_type_args: self.call_type_args,
             core_impls: self.core_impls,
             hole_types,
             variant_callees: self.variant_callees,
@@ -6728,6 +6734,94 @@ impl<'a> Checker<'a> {
         (self.diagnostics.len(), self.typed_holes.len(), failed)
     }
 
+    /// The type of a matched value that is still open, with what its arms say:
+    /// `None()` is an `Option[String]` in `match None() { Some(x) => len(x), .. }`.
+    /// `scopes` has the types of the names after each arm, and `result_ty` is
+    /// the type of the whole `match`, for an arm that gives a name unchanged.
+    /// A part that no arm uses can have any type, unless a generic call makes
+    /// the value. `Err` has an arm that uses a name whose type stays open, the
+    /// name and its type.
+    fn matched_type_from_arms(
+        &mut self,
+        scrutinee: &ir::Expr,
+        open_ty: &str,
+        arms: &[ir::MatchArm],
+        scopes: &[BTreeMap<String, String>],
+        result_ty: Option<&str>,
+    ) -> Result<String, (usize, String, String)> {
+        let mut holes = BTreeSet::new();
+        let mut parts = open_ty.split("<?>");
+        let mut holed_ty = parts.next().unwrap_or_default().to_string();
+        for (index, part) in parts.enumerate() {
+            let hole = format!("__Open{index}");
+            holed_ty.push_str(&hole);
+            holed_ty.push_str(part);
+            holes.insert(hole);
+        }
+
+        let mut known = BTreeMap::new();
+        let mut open = None;
+        for (index, (arm, scope)) in arms.iter().zip(scopes).enumerate() {
+            let mut names = BTreeMap::new();
+            let findings = self.diagnostics.len();
+            self.check_pattern(&arm.pattern, &holed_ty, &mut names, &mut BTreeSet::new());
+            self.diagnostics.truncate(findings);
+            names.retain(|_, ty| holes.iter().any(|hole| type_uses_generic_param(ty, hole)));
+
+            let used = crate::ownership::free_variables_of_arm(arm);
+            let mut result = &arm.body;
+            while let ir::ExprKind::Block { block } = &result.kind {
+                match (&block.tail, block.stmts.is_empty()) {
+                    (Some(tail), true) => result = tail,
+                    _ => break,
+                }
+            }
+            for (name, ty) in names.iter().filter(|(name, _)| used.contains(*name)) {
+                let is_result = matches!(&result.kind, ir::ExprKind::Var(it) if it == name);
+                let from_use = scope.get(name).map(String::as_str);
+                let found = [from_use, result_ty.filter(|_| is_result)]
+                    .into_iter()
+                    .flatten()
+                    .find(|ty| !contains_unresolved_type(ty));
+                let fits = found
+                    .is_some_and(|found| infer_generic_bindings(ty, found, &holes, &mut known));
+                if !fits && open.is_none() {
+                    let ty = holes
+                        .iter()
+                        .fold(ty.clone(), |ty, hole| ty.replace(hole, "<?>"));
+                    open = Some((index, name.clone(), ty));
+                }
+            }
+        }
+        if let Some(open) = open {
+            return Err(open);
+        }
+        let any = match self.has_open_call(scrutinee) {
+            true => "<?>",
+            false => crate::type_params::PLACEHOLDER_TYPE,
+        };
+        Ok(holes.iter().fold(holed_ty, |ty, hole| {
+            ty.replace(hole, known.get(hole).map_or(any, String::as_str))
+        }))
+    }
+
+    /// Whether an error inside of `expr` is reported.
+    fn has_error_in(&self, expr: &ir::Expr) -> bool {
+        let errors = self.diagnostics.iter().filter(|diag| is_error(diag));
+        errors.flat_map(|diag| &diag.spans).any(|label| {
+            label.file == self.file && label.start >= expr.span.start && label.end <= expr.span.end
+        })
+    }
+
+    /// Whether `expr` has a generic call whose type nothing fixed so far.
+    fn has_open_call(&self, expr: &ir::Expr) -> bool {
+        let mut found = false;
+        crate::ownership::visit_expr(expr, &mut |expr| {
+            found |= self.open_calls.contains_key(&expr.node);
+        });
+        found
+    }
+
     /// Completes the type `ty` of a value that code generation lowers without
     /// an expected type: the operand of `?` or the value of a `match`. When
     /// the value alone does not say its whole type (`Result[Vec[<?>],
@@ -6755,13 +6849,40 @@ impl<'a> Checker<'a> {
         let Some(completed) = completed else {
             return ty;
         };
-        let diagnostics = self.diagnostics[diagnostics_start..].to_vec();
-        let holes = self.typed_holes[holes_start..].to_vec();
+        let findings = (
+            self.diagnostics[diagnostics_start..].to_vec(),
+            self.typed_holes[holes_start..].to_vec(),
+        );
+        self.check_with_completed_type(
+            expr,
+            &completed,
+            &findings,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        )
+    }
+
+    /// Checks `expr` again as a value of the type `completed`, which code
+    /// generation gets too. `findings` is what the first check reported.
+    #[allow(clippy::too_many_arguments)]
+    fn check_with_completed_type(
+        &mut self,
+        expr: &ir::Expr,
+        completed: &str,
+        findings: &(Vec<Diagnostic>, Vec<TypedHole>),
+        locals: &mut BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) -> String {
+        let failed_start = self.failed_values;
         let ty = self.check_again(
             expr,
-            &diagnostics,
-            &holes,
-            Some(&completed),
+            &findings.0,
+            &findings.1,
+            Some(completed),
             locals,
             allowed_effects,
             ctx,
@@ -6769,8 +6890,8 @@ impl<'a> Checker<'a> {
         );
         // `Ok(4)` is a `Result[Int, <?>]` whatever type is expected.
         let is_open = contains_unresolved_type(&ty) && self.failed_values == failed_start;
-        let ty = if is_open && self.types_compatible(&completed, &ty) {
-            self.merge_compatible_types(&ty, &completed)
+        let ty = if is_open && self.types_compatible(completed, &ty) {
+            self.merge_compatible_types(&ty, completed)
         } else {
             ty
         };
@@ -6874,7 +6995,7 @@ impl<'a> Checker<'a> {
             });
             if !is_reported {
                 self.diagnostics.push(
-                    Diagnostic::error("E1212", call.message, &call.file, call.span)
+                    Diagnostic::error(call.code, call.message, &call.file, call.span)
                         .with_help(call.help),
                 );
             }
@@ -8619,19 +8740,13 @@ impl<'a> Checker<'a> {
                     }
 
                     if !sig.generic_params.is_empty() {
-                        for generic_name in &sig.generic_params {
-                            if generic_bindings.contains_key(generic_name) {
-                                continue;
-                            }
-                            let used_in_signature =
-                                sig.params.iter().any(|param_ty| {
-                                    type_uses_generic_param(param_ty, generic_name)
-                                }) || type_uses_generic_param(&sig.ret, generic_name);
-                            if !used_in_signature {
-                                generic_bindings.insert(generic_name.clone(), "Int".to_string());
+                        for generic in &sig.generic_params {
+                            let is_known = generic_bindings.contains_key(generic);
+                            if !is_known && self.is_placeholder(sig.symbol, generic) {
+                                let ty = crate::type_params::PLACEHOLDER_TYPE;
+                                generic_bindings.insert(generic.clone(), ty.to_string());
                             }
                         }
-
                         let unresolved = sig
                             .generic_params
                             .iter()
@@ -8645,7 +8760,36 @@ impl<'a> Checker<'a> {
                         let expected_is_concrete = expected_ty
                             .map(|expected| !contains_unresolved_type(expected))
                             .unwrap_or(false);
-                        if !unresolved.is_empty() && expected_is_concrete {
+                        // Only the call can name a type parameter that the
+                        // signature does not have (`fn none_of[T: W](n: Int)`).
+                        let is_only_written = |generic: &String| {
+                            !any_type_uses_generic_param(&sig.params, generic)
+                                && !type_uses_generic_param(&sig.ret, generic)
+                        };
+                        let has_type_args = matches!(&expr.kind, ir::ExprKind::Call { type_args, .. } if !type_args.is_empty());
+                        if !has_type_args && unresolved.iter().any(is_only_written) {
+                            let call = Self::call_with_type_arguments(
+                                &rendered_path,
+                                &sig.generic_params,
+                                &generic_bindings,
+                                args.is_empty(),
+                            );
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "E1212",
+                                    format!(
+                                        "cannot infer generic parameters for '{}': {}",
+                                        rendered_path,
+                                        unresolved.join(", ")
+                                    ),
+                                    self.file,
+                                    expr.span,
+                                )
+                                .with_help(format!(
+                                    "write the type arguments, for example `{call}`: the parameters and the result of '{rendered_path}' do not name them all"
+                                )),
+                            );
+                        } else if !unresolved.is_empty() && expected_is_concrete {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E1212",
@@ -8902,6 +9046,7 @@ impl<'a> Checker<'a> {
                         self.observe_fn_return_hole(&resolved_name, &ret_ty);
                     }
                     self.open_calls.remove(&expr.node);
+                    self.call_type_args.remove(&expr.node);
                     // Code generation sees the explicitly chosen instance
                     // through the call's result type.
                     if matches!(&expr.kind, ir::ExprKind::Call { type_args, .. } if !type_args.is_empty())
@@ -8937,6 +9082,13 @@ impl<'a> Checker<'a> {
                             sig_mut.ret = merge_types(&sig_mut.ret, &inferred_ret);
                         }
                     }
+                    // An open argument is the cause when it is a call that is
+                    // reported itself, or a binding: its `let` reports it, or a
+                    // later use still fixes both types.
+                    let has_open_argument = arg_types.iter().any(|ty| contains_unresolved_type(ty))
+                        && (names_open_local(args, locals)
+                            || args.iter().any(|arg| self.has_open_call(arg))
+                            || args.iter().any(|arg| self.has_error_in(arg)));
                     if !sig.generic_params.is_empty() && contains_unresolved_type(&ret_ty) {
                         let has_own_cause = failed_params.is_empty()
                             || sig.generic_params.iter().any(|g| {
@@ -8957,15 +9109,44 @@ impl<'a> Checker<'a> {
                                     "add explicit type annotations to constrain generic inference",
                                 ),
                             );
-                        } else if has_own_cause
-                            && !arg_types.iter().any(|ty| contains_unresolved_type(ty))
-                        {
-                            // An open argument is a binding: its `let` reports
-                            // it, or a later use still fixes both types.
+                        } else if has_own_cause && !has_open_argument {
                             let open_call = OpenCall {
+                                code: "E1212",
                                 file: self.file.to_string(),
                                 span: expr.span,
                                 message,
+                                help: self.type_arguments_help(
+                                    &rendered_path,
+                                    &sig.generic_params,
+                                    &generic_bindings,
+                                    args.is_empty(),
+                                ),
+                            };
+                            self.open_calls.insert(expr.node, open_call);
+                        }
+                    } else if !has_open_argument {
+                        // `has(None())`: the result does not name the type that
+                        // is missing, so nothing after the call can fix it.
+                        let open = sig
+                            .generic_params
+                            .iter()
+                            .filter(|g| {
+                                (generic_bindings.get(*g))
+                                    .is_some_and(|ty| contains_unresolved_type(ty))
+                                    && !any_type_uses_generic_param(&failed_params, g)
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        if !open.is_empty() {
+                            let open_call = OpenCall {
+                                code: "E1212",
+                                file: self.file.to_string(),
+                                span: expr.span,
+                                message: format!(
+                                    "cannot infer generic parameters for '{}': {}",
+                                    rendered_path,
+                                    open.join(", ")
+                                ),
                                 help: self.type_arguments_help(
                                     &rendered_path,
                                     &sig.generic_params,
@@ -9002,6 +9183,11 @@ impl<'a> Checker<'a> {
                                     .or_else(|| self.resolution.functions.get(&resolved_name))
                                     .map(|f| f.symbol)
                             });
+                            if let Some(callee) = symbol {
+                                let types = applied.clone();
+                                self.call_type_args
+                                    .insert(expr.node, ir::CallTypeArgs { callee, types });
+                            }
                             self.record_instantiation(
                                 ir::GenericInstantiationKind::Function,
                                 &resolved_name,
@@ -9783,6 +9969,16 @@ impl<'a> Checker<'a> {
                 // only bind their names (a `for` loop over a source that is
                 // not iterable matches on `step.item`).
                 let failed_scrutinee = match_ty == "<?>";
+                self.open_calls.remove(&expr.node);
+                let is_open_value = contains_unresolved_type(&match_ty)
+                    && !failed_scrutinee
+                    && self.failed_values == start.2
+                    && !names_open_local(std::slice::from_ref(scrutinee), locals);
+                let open_findings = is_open_value.then(|| {
+                    let diagnostics = self.diagnostics[start.0..].to_vec();
+                    (diagnostics, self.typed_holes[start.1..].to_vec())
+                });
+                let mut arm_scopes = Vec::new();
                 // Unguarded arms seen so far, as rows of the usefulness matrix.
                 let mut covered: Vec<Vec<match_usefulness::Pat>> = Vec::new();
 
@@ -9868,6 +10064,7 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         expected_ty,
                     );
+                    arm_scopes.push(arm_scope);
                     if desugared_arm_kind(&arm.pattern) == Some(DesugaredArm::LetElse)
                         && !self.is_never_type(&body_ty)
                         && !contains_unresolved_type(&body_ty)
@@ -9887,6 +10084,48 @@ impl<'a> Checker<'a> {
                         body_ty = NEVER_TYPE.to_string();
                     }
                     arm_types.push(body_ty);
+                }
+                if let Some(findings) = open_findings {
+                    let results = expected_ty.into_iter();
+                    let results = results.chain(arm_types.iter().map(String::as_str));
+                    let result_ty = results
+                        .filter(|ty| !self.is_never_type(ty))
+                        .find(|ty| !contains_unresolved_type(ty))
+                        .map(str::to_string);
+                    let completed = self.matched_type_from_arms(
+                        scrutinee,
+                        &match_ty,
+                        arms,
+                        &arm_scopes,
+                        result_ty.as_deref(),
+                    );
+                    match completed {
+                        Ok(completed) if !contains_unresolved_type(&completed) => {
+                            self.check_with_completed_type(
+                                scrutinee,
+                                &completed,
+                                &findings,
+                                locals,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
+                        }
+                        Err((arm, name, ty)) if !self.has_open_call(scrutinee) => {
+                            let open = OpenCall {
+                                code: "E1204",
+                                file: self.file.to_string(),
+                                span: arms[arm].pattern.span,
+                                message: format!(
+                                    "cannot infer concrete type for '{name}' (inferred '{ty}')"
+                                ),
+                                help: "bind the matched value with a type annotation before the `match`"
+                                    .to_string(),
+                            };
+                            self.open_calls.insert(expr.node, open);
+                        }
+                        _ => {}
+                    }
                 }
 
                 self.report_missing_match_patterns(
@@ -11420,6 +11659,28 @@ impl<'a> Checker<'a> {
                         )),
                     );
                 }
+            }
+
+            let hidden = crate::type_params::hidden_in_trait_method(
+                self.program,
+                &trait_name,
+                field,
+                &method_sig.generics,
+                &self.types,
+            );
+            if !hidden.is_empty() {
+                let hidden = hidden.join(", ");
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1212",
+                        format!("cannot infer generic parameters for '{rendered}': {hidden}"),
+                        self.file,
+                        call_expr.span,
+                    )
+                    .with_help(format!(
+                        "a call through a trait bound has no type arguments; name '{hidden}' in the type of a parameter or of the result"
+                    )),
+                );
             }
 
             if method_sig.is_unsafe && !(self.current_function_is_unsafe || self.unsafe_depth > 0) {
@@ -14290,6 +14551,12 @@ impl<'a> Checker<'a> {
         }
         if kind == ir::GenericInstantiationKind::Function {
             self.note_reference_argument(name, type_args);
+            // Such a call has an instance for each instance of the function
+            // that it is in, which only code generation knows.
+            let open = |arg: &String| self.type_mentions_generic(arg, &self.type_params_in_scope);
+            if type_args.iter().any(open) {
+                return;
+            }
         }
 
         let kind_tag = instantiation_kind_tag(&kind);
@@ -15483,9 +15750,32 @@ impl<'a> Checker<'a> {
         !contains_unresolved_type(ty) && symbolic_names_fixed(ty, &self.current_function_generics)
     }
 
+    fn is_placeholder(&self, callee: Option<ir::SymbolId>, param: &str) -> bool {
+        let functions = self.program.items.iter().flat_map(|item| match item {
+            ir::Item::Function(func) => std::slice::from_ref(func),
+            ir::Item::Impl(def) => def.methods.as_slice(),
+            _ => &[],
+        });
+        functions
+            .filter(|func| Some(func.symbol) == callee)
+            .any(|func| crate::type_params::is_placeholder(func, param, &self.types))
+    }
+
     /// The help for a call of `callee` whose type arguments nothing fixes.
     fn type_arguments_help(
         &self,
+        callee: &str,
+        generics: &[String],
+        known: &BTreeMap<String, String>,
+        has_no_args: bool,
+    ) -> String {
+        let call = Self::call_with_type_arguments(callee, generics, known, has_no_args);
+        format!(
+            "write the type arguments, for example `{call}`, or bind the value with a type annotation"
+        )
+    }
+
+    fn call_with_type_arguments(
         callee: &str,
         generics: &[String],
         known: &BTreeMap<String, String>,
@@ -15505,9 +15795,7 @@ impl<'a> Checker<'a> {
             Some((_, method)) => format!(".{method}"),
             None => callee.to_string(),
         };
-        format!(
-            "write the type arguments, for example `{callee}::[{types}]{args}`, or bind the value with a type annotation"
-        )
+        format!("{callee}::[{types}]{args}")
     }
 
     /// Bindings from explicit type arguments (`f::[Int, Bool](..)`) for the
@@ -17899,6 +18187,19 @@ fn foreign_primitive_type_name(name: &str) -> Option<&'static str> {
         "HashSet" => "Set",
         _ => return None,
     })
+}
+
+/// Whether an argument has a local whose type a later use can still fix.
+fn names_open_local(args: &[ir::Expr], locals: &BTreeMap<String, String>) -> bool {
+    let mut found = false;
+    for arg in args {
+        crate::ownership::visit_expr(arg, &mut |expr| {
+            if let ir::ExprKind::Var(name) = &expr.kind {
+                found |= (locals.get(name)).is_some_and(|ty| contains_unresolved_type(ty));
+            }
+        });
+    }
+    found
 }
 
 /// Whether the value of `expr` has a number literal without a type of its own:

@@ -76,7 +76,7 @@ pub(super) const INDEX_OUT_OF_BOUNDS: &str =
 
 /// Prefix of the helper that checks a struct invariant and rebuilds the
 /// value; see `contracts::lower_runtime_asserts`.
-const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
+pub(super) const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
 
 impl<'a> Generator<'a> {
     /// Address of a place expression rooted in a local (`x`, `x.a.b`, `v[i].x`),

@@ -256,6 +256,15 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     for node in alloc.moved_nodes {
         lowered.ownership.moves.insert(node, [Vec::new()].into());
     }
+    // The type checker ran before too: a copy has the types of its original.
+    for (original, copy) in alloc.copied_nodes {
+        if let Some(hint) = lowered.expr_type_hints.get(&original).cloned() {
+            lowered.expr_type_hints.insert(copy, hint);
+        }
+        if let Some(type_args) = lowered.call_type_args.get(&original).cloned() {
+            lowered.call_type_args.insert(copy, type_args);
+        }
+    }
 
     lowered
 }
@@ -895,6 +904,8 @@ struct IdAlloc {
     next_type: u32,
     /// The new expressions that move a value out of a local.
     moved_nodes: Vec<ir::NodeId>,
+    /// The expressions of a clause and their copies in the checks.
+    copied_nodes: Vec<(ir::NodeId, ir::NodeId)>,
 }
 
 impl IdAlloc {
@@ -907,6 +918,7 @@ impl IdAlloc {
             next_node,
             next_type,
             moved_nodes: Vec::new(),
+            copied_nodes: Vec::new(),
         }
     }
 
@@ -920,6 +932,13 @@ impl IdAlloc {
         let out = self.next_node;
         self.next_node += 1;
         out
+    }
+
+    /// The node of a copy of the expression `original`.
+    fn next_copy_node(&mut self, original: ir::NodeId) -> ir::NodeId {
+        let copy = ir::NodeId(self.next_node());
+        self.copied_nodes.push((original, copy));
+        copy
     }
 
     /// The node of an expression whose value leaves the local it names.
@@ -1227,7 +1246,7 @@ fn clone_expr(expr: &ir::Expr, alloc: &mut IdAlloc) -> ir::Expr {
     };
 
     ir::Expr {
-        node: ir::NodeId(alloc.next_node()),
+        node: alloc.next_copy_node(expr.node),
         kind,
         span: expr.span,
     }
@@ -1479,7 +1498,7 @@ fn substitute_result_var(expr: &ir::Expr, result_name: &str, alloc: &mut IdAlloc
     };
 
     ir::Expr {
-        node: ir::NodeId(alloc.next_node()),
+        node: alloc.next_copy_node(expr.node),
         kind,
         span: expr.span,
     }

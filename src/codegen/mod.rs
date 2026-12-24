@@ -4320,6 +4320,9 @@ struct Generator<'a> {
     drop_impl_symbols: BTreeSet<ir::SymbolId>,
     generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,
     generic_fn_instances_by_symbol: BTreeMap<ir::SymbolId, Vec<GenericFnInstance>>,
+    /// For each call that is lowered now, the innermost last: the type
+    /// arguments that the checker chose, with the types of the current instance.
+    call_type_args: Vec<Option<ir::CallTypeArgs>>,
     /// Bare function names that more than one function declares (a user
     /// `first` next to std `first`).
     shared_fn_names: BTreeSet<String>,

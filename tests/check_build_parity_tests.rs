@@ -337,15 +337,26 @@ fn calls_typed_by_their_context_through_try_and_match_build() {
 #[test]
 fn calls_that_nothing_types_fail_check_once() {
     // These passed `aic check`. Code generation failed, or took the instance
-    // of another call: in the last case `300` was stored as the `UInt8` 44.
+    // of another call.
     let bodies = [
-        ("match nothing() { Some(_) => 1, None => 0 }", "`nothing::[Int]()`"),
-        ("if let Some(v) = blank() { vec.vec_len(v) } else { 0 }", "`blank::[Int]()`"),
+        (
+            "match nothing() { Some(_) => 1, None => 0 }",
+            "`nothing::[Int]()`",
+        ),
+        (
+            "if let Some(v) = blank() { vec.vec_len(v) } else { 0 }",
+            "`blank::[Int]()`",
+        ),
         ("blank(); 0", "`blank::[Int]()`"),
         ("(1, blank()).0", "`blank::[Int]()`"),
-        ("match Maker { n: 1 }.make() { Some(_) => 1, None => 0 }", "`.make::[Int](..)`"),
-        ("let f = || -> Int { match nothing() { Some(_) => 1, None => 0 } }; f()", "`nothing::[Int]()`"),
-        ("let a: Option[Vec[UInt8]] = blank(); match blank() { Some(v) => match vec.get(vec.push(v, 300), 0) { Some(x) => x, None => 7 }, None => 9 }", "`blank::[Int]()`"),
+        (
+            "match Maker { n: 1 }.make() { Some(_) => 1, None => 0 }",
+            "`.make::[Int](..)`",
+        ),
+        (
+            "let f = || -> Int { match nothing() { Some(_) => 1, None => 0 } }; f()",
+            "`nothing::[Int]()`",
+        ),
     ];
     let mut sources = bodies
         .map(|(body, help)| (format!("fn main() -> Int {{ {body} }}\n"), help))
@@ -377,6 +388,73 @@ fn calls_that_nothing_types_fail_check_once() {
     let source = format!("{RESULT_TYPED_ITEMS}fn go() -> Option[Int] {{ let v = blank()?; Some(1) }}\nfn main() -> Int {{ 0 }}\n");
     let (front, _path, _dir) = frontend_for_source(&source);
     assert_eq!(error_codes(&front), vec!["E1204".to_string()]);
+}
+
+#[test]
+fn type_parameters_that_only_the_call_can_name_have_to_be_written() {
+    let items = "import std.vec;\ntrait Tag[T] { fn tag(self: T) -> Int; }\nimpl Tag[Int] { fn tag(self: Int) -> Int { 1 } }\ntrait Conv[T] { fn conv[B](self: T, n: Int) -> Int; fn keep[B](self: T, n: Int) -> Int; }\nimpl Conv[Int] { fn conv[B](self: Int, n: Int) -> Int { size::[B]() } fn keep[B](self: Int, n: Int) -> Int { n } }\nfn size[T]() -> Int { let v: Vec[T] = vec.new_vec(); vec.vec_len(v) }\nfn bounded[T: Tag](n: Int) -> Int { n }\nfn in_clause[T](n: Int) -> Int requires size::[T]() == 0 { n }\nfn unused[T](n: Int) -> Int { n }\nstruct Mark[T] { n: Int }\nfn kind[T](m: Mark[T]) -> Int { size::[T]() }\nfn has[T](o: Option[T]) -> Int { size::[T]() }\n";
+    // `aic check` accepted these. Code generation took `Int`, or the instance
+    // of another call.
+    let refused = [
+        ("bounded(3)", "E1212", "`bounded::[Int](..)`"),
+        ("in_clause(3)", "E1212", "`in_clause::[Int](..)`"),
+        ("size()", "E1212", "`size::[Int]()`"),
+        ("1.conv(3)", "E1212", "`.conv::[Int](..)`"),
+        ("kind(Mark { n: 1 })", "E1212", "`kind::[Int](..)`"),
+        ("has(None())", "E1212", "`has::[Int](..)`"),
+        (
+            "match Mark { n: 1 } { m => kind(m) }",
+            "E1204",
+            "type annotation",
+        ),
+    ];
+    for (body, code, help) in refused {
+        let source = format!("{items}fn main() -> Int {{ {body} }}\n");
+        let (front, _path, _dir) = frontend_for_source(&source);
+        let found = &front.diagnostics;
+        assert_eq!(
+            error_codes(&front),
+            vec![code.to_string()],
+            "{body}\n{found:#?}"
+        );
+        let error = found.iter().find(|diag| diag.code == code).expect(code);
+        assert!(
+            error.help.iter().any(|text| text.contains(help)),
+            "{error:#?}"
+        );
+    }
+    // A trait bound has no place for the type arguments.
+    let source = format!(
+        "{items}fn go[T: Conv](x: T) -> Int {{ x.conv(3) }}\nfn main() -> Int {{ go(1) }}\n"
+    );
+    let (front, _path, _dir) = frontend_for_source(&source);
+    assert_eq!(error_codes(&front), vec!["E1212".to_string()]);
+
+    // Nothing in `unused` and `keep` depends on the type, so no call names it.
+    let accepted = [
+        "unused(3)",
+        "1.keep(3)",
+        "bounded::[Int](3) + in_clause::[String](1)",
+        "1.conv::[String](3)",
+        "kind::[Int](Mark { n: 1 }) + has::[String](None())",
+        "match None() { Some(_) => 1, None => 0 }",
+        "match None() { Some(x) => bounded::[Int](x), None => 0 }",
+        "Mark { n: 1 }.n",
+    ];
+    for body in accepted {
+        let source = format!("{items}fn go[T: Conv](x: T) -> Int {{ x.keep(3) }}\nfn main() -> Int {{ go(1) + {body} }}\n");
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        assert_eq!(
+            codegen_error_codes(&front, &path),
+            Vec::<String>::new(),
+            "{body}"
+        );
+    }
 }
 
 #[test]

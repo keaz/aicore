@@ -1185,20 +1185,16 @@ impl<'a> Generator<'a> {
         let call_sig = self
             .resolve_call_sig_for_types(name, symbol, &arg_types, span)
             .or_else(|| {
-                if name == "aic_json_serde_encode_intrinsic" {
-                    let ret_ty = self.parse_type_repr("Result[JsonValue, JsonError]", span)?;
-                    Some(FnSig {
-                        is_extern: false,
-                        extern_symbol: None,
-                        extern_abi: None,
-                        is_intrinsic: false,
-                        intrinsic_abi: None,
-                        params: arg_types.clone(),
-                        ret: ret_ty,
-                    })
-                } else {
-                    None
-                }
+                let ret_ty = self.parse_type_repr("Result[JsonValue, JsonError]", span)?;
+                Some(FnSig {
+                    is_extern: false,
+                    extern_symbol: None,
+                    extern_abi: None,
+                    is_intrinsic: false,
+                    intrinsic_abi: None,
+                    params: arg_types.clone(),
+                    ret: ret_ty,
+                })
             });
         let Some(call_sig) = call_sig else {
             self.diagnostics.push(Diagnostic::error(
@@ -1250,21 +1246,17 @@ impl<'a> Generator<'a> {
         let call_sig = self
             .resolve_call_sig_for_types(name, symbol, &arg_types, span)
             .or_else(|| {
-                if name == "aic_json_serde_decode_intrinsic" {
-                    let ret_repr = format!("Result[{}, JsonError]", render_type(&target_ty));
-                    let ret_ty = self.parse_type_repr(&ret_repr, span)?;
-                    Some(FnSig {
-                        is_extern: false,
-                        extern_symbol: None,
-                        extern_abi: None,
-                        is_intrinsic: false,
-                        intrinsic_abi: None,
-                        params: arg_types.clone(),
-                        ret: ret_ty,
-                    })
-                } else {
-                    None
-                }
+                let ret_repr = format!("Result[{}, JsonError]", render_type(&target_ty));
+                let ret_ty = self.parse_type_repr(&ret_repr, span)?;
+                Some(FnSig {
+                    is_extern: false,
+                    extern_symbol: None,
+                    extern_abi: None,
+                    is_intrinsic: false,
+                    intrinsic_abi: None,
+                    params: arg_types.clone(),
+                    ret: ret_ty,
+                })
             });
         let Some(call_sig) = call_sig else {
             self.diagnostics.push(Diagnostic::error(
@@ -1349,20 +1341,16 @@ impl<'a> Generator<'a> {
         let call_sig = self
             .resolve_call_sig_for_types(name, symbol, &arg_types, span)
             .or_else(|| {
-                if name == "aic_json_serde_schema_intrinsic" {
-                    let ret_ty = self.parse_type_repr("Result[String, JsonError]", span)?;
-                    Some(FnSig {
-                        is_extern: false,
-                        extern_symbol: None,
-                        extern_abi: None,
-                        is_intrinsic: false,
-                        intrinsic_abi: None,
-                        params: arg_types.clone(),
-                        ret: ret_ty,
-                    })
-                } else {
-                    None
-                }
+                let ret_ty = self.parse_type_repr("Result[String, JsonError]", span)?;
+                Some(FnSig {
+                    is_extern: false,
+                    extern_symbol: None,
+                    extern_abi: None,
+                    is_intrinsic: false,
+                    intrinsic_abi: None,
+                    params: arg_types.clone(),
+                    ret: ret_ty,
+                })
             });
         let Some(call_sig) = call_sig else {
             self.diagnostics.push(Diagnostic::error(

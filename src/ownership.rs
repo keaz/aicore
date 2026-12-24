@@ -4109,7 +4109,7 @@ fn call_groups(
     group
 }
 
-fn visit_block(block: &ir::Block, visit: &mut dyn FnMut(&ir::Expr)) {
+pub(crate) fn visit_block(block: &ir::Block, visit: &mut dyn FnMut(&ir::Expr)) {
     for stmt in &block.stmts {
         match stmt {
             ir::Stmt::Let { expr, .. }
@@ -4128,7 +4128,7 @@ fn visit_block(block: &ir::Block, visit: &mut dyn FnMut(&ir::Expr)) {
     }
 }
 
-fn visit_expr(expr: &ir::Expr, visit: &mut dyn FnMut(&ir::Expr)) {
+pub(crate) fn visit_expr(expr: &ir::Expr, visit: &mut dyn FnMut(&ir::Expr)) {
     visit(expr);
     match &expr.kind {
         ir::ExprKind::Call { callee, args, .. } => {
@@ -4211,6 +4211,18 @@ fn free_variables(params: &[ir::ClosureParam], body: &ir::Block) -> BTreeSet<Str
         found: BTreeSet::new(),
     };
     free.block(body);
+    free.found
+}
+
+/// The names that the guard and the body of a `match` arm use and that neither
+/// of them defines. The names of its pattern are among them.
+pub(crate) fn free_variables_of_arm(arm: &ir::MatchArm) -> BTreeSet<String> {
+    let mut free = FreeVariables {
+        scopes: Vec::new(),
+        found: BTreeSet::new(),
+    };
+    arm.guard.iter().for_each(|guard| free.expr(guard));
+    free.expr(&arm.body);
     free.found
 }
 

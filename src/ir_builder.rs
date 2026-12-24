@@ -85,6 +85,7 @@ fn build_with_aliases(program: &ast::Program, aliases: Option<AliasScope>) -> ir
         types: builder.types,
         generic_instantiations: Vec::new(),
         expr_type_hints: Default::default(),
+        call_type_args: Default::default(),
         ownership: Default::default(),
         core_impls: Default::default(),
         span: program.span,

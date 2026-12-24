@@ -88,6 +88,7 @@ impl<'a> Generator<'a> {
             drop_impl_symbols,
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),
+            call_type_args: Vec::new(),
             shared_fn_names: BTreeSet::new(),
             active_type_bindings: None,
             closure_counter: 0,
@@ -4598,7 +4599,15 @@ impl<'a> Generator<'a> {
                 | ir::ExprKind::Block { .. }
                 | ir::ExprKind::UnsafeBlock { .. }
         );
+        let is_call = matches!(expr.kind, ir::ExprKind::Call { .. });
+        if is_call {
+            let type_args = self.type_args_of_call(expr.node);
+            self.call_type_args.push(type_args);
+        }
         let value = self.lower_expr_with_expected(expr, expected_ty, fctx);
+        if is_call {
+            self.call_type_args.pop();
+        }
         fctx.tail_return_mode = is_tail;
         fctx.mem.operand_hazard = inherited_hazard;
         // An expression that leaves has no value, so nothing around it goes on.
@@ -6138,7 +6147,7 @@ impl<'a> Generator<'a> {
             return result;
         }
 
-        let sig_hint = exact_sig.clone().or_else(|| self.fn_sig(name).cloned());
+        let sig_hint = self.callee_sig(name, call_symbol);
         let dyn_params = match expected_ty {
             Some(expected) if exact_sig.is_none() => {
                 self.dyn_params_of_generic_call(name, call_symbol, expected, span)
@@ -6225,13 +6234,8 @@ impl<'a> Generator<'a> {
             };
             return Some(self.temp_value(result, fctx));
         }
-        let Some(sig) = exact_sig.clone().or_else(|| self.fn_sig(name).cloned()) else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5012",
-                format!("unknown function '{}' in codegen", name),
-                self.file,
-                span,
-            ));
+        let Some(sig) = self.callee_sig(name, call_symbol) else {
+            self.report_missing_callee(name, call_symbol, span);
             return None;
         };
 
@@ -7685,12 +7689,7 @@ impl<'a> Generator<'a> {
         }
 
         let Some(sig) = self.callee_sig(name, symbol) else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5012",
-                format!("unknown function '{}' in codegen", name),
-                self.file,
-                span,
-            ));
+            self.report_missing_callee(name, symbol, span);
             return None;
         };
 
@@ -7794,9 +7793,58 @@ impl<'a> Generator<'a> {
         (Some(ptr.clone()), Some((ptr, ty.clone())))
     }
 
+    /// Reports a call for which code generation has no function. For a generic
+    /// function that is a defect of the compiler: the checker accepted the call
+    /// and did not say which instance it is.
+    fn report_missing_callee(
+        &mut self,
+        name: &str,
+        symbol: Option<ir::SymbolId>,
+        span: crate::span::Span,
+    ) {
+        let mut functions = self.program.items.iter().flat_map(|item| match item {
+            ir::Item::Function(func) => std::slice::from_ref(func),
+            ir::Item::Impl(def) => def.methods.as_slice(),
+            _ => &[],
+        });
+        let is_generic = functions.any(|func| {
+            func.name == name
+                && !func.generics.is_empty()
+                && symbol.is_none_or(|symbol| func.symbol == symbol)
+        });
+        let error = if is_generic {
+            let message = format!("internal error: no type arguments for the call of '{name}'");
+            Diagnostic::error("E5012", message, self.file, span).with_help(
+                "this is a defect of the compiler; write the type arguments in the call, or annotate its arguments and its result",
+            )
+        } else {
+            let message = format!("unknown function '{name}' in codegen");
+            Diagnostic::error("E5012", message, self.file, span)
+        };
+        self.diagnostics.push(error);
+    }
+
+    /// The type arguments that the checker chose for the call `node`, with the
+    /// types of the instance that is generated now.
+    fn type_args_of_call(&self, node: ir::NodeId) -> Option<ir::CallTypeArgs> {
+        let mut chosen = self.program.call_type_args.get(&node)?.clone();
+        if let Some(active) = &self.active_type_bindings {
+            for ty in &mut chosen.types {
+                *ty = substitute_type_vars(ty, active);
+            }
+        }
+        Some(chosen)
+    }
+
     /// Finds or creates the instance of generic function `name` for
     /// `values`. `symbol`, when the checker resolved the call, restricts the
     /// search to that function so a same-named one elsewhere is never used.
+    ///
+    /// The type arguments of the checker decide. Without them, such as for a
+    /// method that a trait bound names, the types of the values and of the
+    /// result have to say what each type parameter is. There is no instance
+    /// when they do not: which others exist, or that there is only one, says
+    /// nothing about this call.
     pub(super) fn resolve_generic_instance(
         &mut self,
         name: &str,
@@ -7805,35 +7853,14 @@ impl<'a> Generator<'a> {
         expected_ret: Option<&LType>,
         span: crate::span::Span,
     ) -> Option<GenericFnInstance> {
-        if let Some(instances) = self.generic_fn_instances.get(name) {
-            let mut matches = instances
-                .iter()
-                .filter(|inst| symbol.is_none_or(|symbol| inst.symbol == symbol))
-                .filter(|inst| {
-                    inst.params.len() == values.len()
-                        && inst
-                            .params
-                            .iter()
-                            .zip(values.iter())
-                            .all(|(expected, value)| *expected == value.ty)
-                })
-                .collect::<Vec<_>>();
-            if let Some(expected) = expected_ret {
-                matches.retain(|inst| inst.ret == *expected);
-            }
-            match matches.len() {
-                0 => {}
-                1 => return Some((*matches[0]).clone()),
-                _ => {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E5014",
-                        format!("ambiguous generic call to '{}'", name),
-                        self.file,
-                        span,
-                    ));
-                    return None;
-                }
-            }
+        let chosen = self.call_type_args.last().cloned().flatten();
+        let is_callee = |chosen: &ir::CallTypeArgs| match symbol {
+            Some(symbol) => symbol == chosen.callee,
+            // The calls that a `for` loop makes have no symbol.
+            None => self.callee_symbol(name, Some(chosen.callee)).is_some(),
+        };
+        if let Some(chosen) = chosen.filter(is_callee) {
+            return self.instance_with_type_args(&chosen, span);
         }
         self.instantiate_generic_instance_on_demand(name, symbol, values, expected_ret, span)
     }
@@ -7946,6 +7973,47 @@ impl<'a> Generator<'a> {
         }
 
         let (func, instance) = matches.remove(0);
+        self.add_generic_instance(&func, instance, span)
+    }
+
+    /// The instance of a function with the type arguments that the checker
+    /// chose for a call.
+    fn instance_with_type_args(
+        &mut self,
+        chosen: &ir::CallTypeArgs,
+        span: crate::span::Span,
+    ) -> Option<GenericFnInstance> {
+        let program = self.program;
+        let mut functions = program.items.iter().flat_map(|item| match item {
+            ir::Item::Function(func) => std::slice::from_ref(func),
+            ir::Item::Impl(def) => def.methods.as_slice(),
+            _ => &[],
+        });
+        let func = functions.find(|func| func.symbol == chosen.callee)?;
+        let mangled = self.generic_fn_instance_name(func, &chosen.types);
+        let known = self.generic_fn_instances.get(&func.name);
+        if let Some(instance) = known
+            .into_iter()
+            .flatten()
+            .find(|instance| instance.mangled == mangled)
+        {
+            return Some(instance.clone());
+        }
+        let generics = func.generics.iter().map(|generic| generic.name.clone());
+        let bindings = generics.zip(chosen.types.iter().cloned()).collect();
+        let _module_guard = self.type_module_guard_for_symbol(func.symbol);
+        let instance = self.generic_instance(func, bindings, span)?;
+        self.add_generic_instance(func, instance, span)
+    }
+
+    /// Generates `instance` of `func` when the program has no such instance.
+    fn add_generic_instance(
+        &mut self,
+        func: &ir::Function,
+        instance: GenericFnInstance,
+        span: crate::span::Span,
+    ) -> Option<GenericFnInstance> {
+        let name = &func.name;
         // Polymorphic recursion (`f[T]` calling `f[Option[T]]`) would need
         // infinitely many instances; stop with a diagnostic instead of
         // generating forever. The checker rejects the direct form (E1293).
@@ -7972,7 +8040,7 @@ impl<'a> Generator<'a> {
         }
         let inserted = self.register_generic_instance(name, &instance);
         if inserted {
-            self.defer_monomorphized_function(&func, &instance);
+            self.defer_monomorphized_function(func, &instance);
         }
         Some(instance)
     }
@@ -8033,106 +8101,70 @@ impl<'a> Generator<'a> {
             if bindings.contains_key(generic) {
                 continue;
             }
-            if let Some(active) = self
-                .active_type_bindings
-                .as_ref()
-                .and_then(|map| map.get(generic))
-                .cloned()
-            {
-                bindings.insert(generic.clone(), active);
+            let is_placeholder =
+                if name.starts_with(super::generator_place::INVARIANT_HELPER_PREFIX) {
+                    crate::type_params::is_placeholder_of_constructor(func, generic, &self.type_map)
+                } else {
+                    crate::type_params::is_placeholder(func, generic, &self.type_map)
+                };
+            if !is_placeholder {
+                return;
             }
-        }
-        // Some std trait methods carry placeholder generics that do not appear in
-        // argument or return types. Bind those to a concrete fallback so
-        // monomorphization can proceed for call sites that otherwise resolve
-        // unambiguously from arguments.
-        let param_reprs = func
-            .params
-            .iter()
-            .map(|param| {
-                self.type_map
-                    .get(&param.ty)
-                    .cloned()
-                    .unwrap_or_else(|| "<?>".to_string())
-            })
-            .collect::<Vec<_>>();
-        let ret_repr = self
-            .type_map
-            .get(&func.ret_type)
-            .cloned()
-            .unwrap_or_else(|| "<?>".to_string());
-        for generic in &generic_names {
-            if bindings.contains_key(generic) {
-                continue;
-            }
-            let used_in_sig = param_reprs
-                .iter()
-                .any(|param_repr| type_uses_generic(param_repr, generic))
-                || type_uses_generic(&ret_repr, generic);
-            if !used_in_sig {
-                bindings.insert(generic.clone(), "Int".to_string());
-            }
-        }
-        if generic_names
-            .iter()
-            .any(|generic| !bindings.contains_key(generic))
-        {
-            return;
+            let ty = crate::type_params::PLACEHOLDER_TYPE;
+            bindings.insert(generic.clone(), ty.to_string());
         }
 
-        let mut params = Vec::with_capacity(func.params.len());
-        for param in &func.params {
-            let raw = self
-                .type_map
-                .get(&param.ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            let concrete = substitute_type_vars(&raw, &bindings);
-            let Some(ty) = self.parse_type_repr(&concrete, span) else {
-                return;
-            };
-            params.push(ty);
-        }
+        let Some(instance) = self.generic_instance(func, bindings, span) else {
+            return;
+        };
         // An integer argument may widen into its parameter (`pick(n, small)`
         // with `T = Int` bound by `n`); the call site converts it.
-        for (expected, actual) in params.iter().zip(values.iter()) {
+        for (expected, actual) in instance.params.iter().zip(values.iter()) {
             if !self.types_compatible_for_codegen(expected, &actual.ty, span)
                 && !integer_value_widens_losslessly(expected, &actual.ty)
             {
                 return;
             }
         }
-
-        let ret_raw = self
-            .type_map
-            .get(&func.ret_type)
-            .cloned()
-            .unwrap_or_else(|| "<?>".to_string());
-        let ret_concrete = substitute_type_vars(&ret_raw, &bindings);
-        let Some(mut ret) = self.parse_type_repr(&ret_concrete, span) else {
-            return;
-        };
-        if func.is_async {
-            ret = LType::Async(Box::new(ret));
-        }
         if expected_ret.is_some_and(|expected| {
-            is_integral_type(expected) && !integer_value_widens_losslessly(expected, &ret)
+            is_integral_type(expected) && !integer_value_widens_losslessly(expected, &instance.ret)
         }) {
             return;
         }
+        out.push((func.clone(), instance));
+    }
 
-        let type_args = generic_names
+    /// `func` with one type for each of its type parameters. The caller holds
+    /// the module guard of `func`.
+    fn generic_instance(
+        &mut self,
+        func: &ir::Function,
+        bindings: BTreeMap<String, String>,
+        span: crate::span::Span,
+    ) -> Option<GenericFnInstance> {
+        let mut concrete = |ty: &ir::TypeId| {
+            let raw = self.type_map.get(ty)?;
+            let concrete = substitute_type_vars(raw, &bindings);
+            self.parse_type_repr(&concrete, span)
+        };
+        let params = func.params.iter().map(|param| concrete(&param.ty));
+        let params = params.collect::<Option<Vec<_>>>()?;
+        let mut ret = concrete(&func.ret_type)?;
+        if func.is_async {
+            ret = LType::Async(Box::new(ret));
+        }
+        let type_args = func
+            .generics
             .iter()
-            .map(|generic| bindings.get(generic).cloned().unwrap_or_default())
+            .map(|generic| bindings.get(&generic.name).cloned().unwrap_or_default())
             .collect::<Vec<_>>();
-        let instance = GenericFnInstance {
+        Some(GenericFnInstance {
             symbol: func.symbol,
             mangled: self.generic_fn_instance_name(func, &type_args),
             params,
             ret,
             bindings,
-        };
-        out.push((func.clone(), instance));
+        })
     }
 
     /// Mangled name of `func` specialized with `type_args`. A bare name that

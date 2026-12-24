@@ -1,0 +1,252 @@
+//! Which instance of a generic function a call runs.
+//!
+//! The checker decides it. The types of the arguments do not say it when a type
+//! parameter is in none of them: `reads::[Int, String](1, text)` for
+//! `fn reads[A, B](a: A, text: String) -> Bool`.
+//!
+//! The programs run under `aic run --check-leaks`, because an instance of another
+//! type also releases a value of another type.
+
+use std::process::Command;
+
+use aicore::codegen::emit_llvm;
+use aicore::driver::{has_errors, run_frontend, run_on_compiler_stack};
+use tempfile::tempdir;
+
+fn assert_lines(source: &str, expected: &[&str]) {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .args(["run", "--check-leaks"])
+        .arg(&file)
+        .env("AIC_LEAK_TRACE", "1")
+        .output()
+        .expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines, expected, "stderr={stderr}");
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+}
+
+#[test]
+fn calls_take_the_instance_that_the_checker_chose() {
+    // Code generation took the only instance whose values had the same types,
+    // the type of a parameter with the same name in the caller, or `Int`, so
+    // `"300"` was read as another type than the call says.
+    assert_lines(
+        r#"
+import std.io;
+import std.json;
+
+fn reads[A, B](a: A, text: String) -> Bool {
+    let marker: Option[B] = None();
+    match parse(text) {
+        Ok(value) => match decode_with(value, marker) { Ok(_) => true, Err(_) => false },
+        Err(_) => false,
+    }
+}
+struct Probe { n: Int }
+impl Probe {
+    fn ok[A, B](self: Probe, a: A) -> Bool { reads::[A, B](a, "300") }
+    fn first[A, B](a: A) -> Bool { reads::[A, B](a, "300") }
+}
+trait Conv[T] { fn conv[B](self: T, n: Int) -> Bool; }
+impl Conv[Int] { fn conv[B](self: Int, n: Int) -> Bool { reads::[Int, B](n, "300") } }
+struct Mark[T] { n: Int }
+enum Side[T] { Left(Int), Right(T) }
+
+fn only_match[U](x: U) -> Bool { reads::[U, String](x, "300") }
+fn same_name[B](x: B) -> Bool { reads::[B, String](x, "300") }
+fn swapped[A, B](a: A, b: B) -> Bool { reads::[B, A](b, "300") }
+fn method[B](r: Probe, x: B) -> Bool { r.ok::[B, String](x) }
+fn associated[B](x: B) -> Bool { Probe::first::[B, String](x) }
+fn in_closure[B](x: B) -> Bool {
+    let f = |y: B| -> Bool { reads::[B, String](y, "300") };
+    f(x)
+}
+fn again[A, B](n: Int, a: A) -> Bool {
+    if n == 0 { reads::[A, B](a, "300") } else { again::[A, B](n - 1, a) }
+}
+fn recursive[B](x: B) -> Bool { again::[B, String](2, x) }
+fn needs[A, B](a: A) -> Int requires reads::[A, B](a, "300") { 7 }
+fn in_contract[B](b: B) -> Int { needs::[Int, Int](1) + needs::[B, Int](b) }
+fn in_struct[T](m: Mark[T]) -> Bool { reads::[Int, T](m.n, "300") }
+fn in_enum[T](s: Side[T]) -> Bool { reads::[Int, T](1, "300") }
+fn left[T](x: T) -> Bool { let s: Side[String] = Left(1); in_enum(s) }
+async fn later[A, B](a: A) -> Bool { reads::[A, B](a, "300") }
+async fn awaited[B](x: B) -> Bool { await later::[B, String](x) }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let (a, text) = ("a", "300");
+    println_str(f"{reads::[Int, Int](1, text)} {reads::[Int, String](1, text)}");
+    println_str(f"{only_match(1)} {same_name(1)} {swapped(1, true)} {swapped(a, 1)}");
+    println_str(f"{method(Probe { n: 1 }, 1)} {associated(1)} {in_closure(1)} {recursive(1)}");
+    let n = 1;
+    println_str(f"{n.conv::[Int](1)} {n.conv::[String](1)} {in_contract(a)}");
+    let ints: Mark[Int] = Mark { n: 1 };
+    let texts: Mark[String] = Mark { n: 1 };
+    println_str(f"{in_struct(ints)} {in_struct(texts)} {left(1)} {await awaited(1)}");
+    0
+}
+"#,
+        &[
+            "true false",
+            "false false true false",
+            "false false false false",
+            "true false 14",
+            "true false false false",
+        ],
+    );
+}
+
+#[test]
+fn an_instance_releases_values_and_handles_of_its_own_types() {
+    assert_lines(
+        r#"
+import std.concurrent;
+import std.io;
+import std.json;
+import std.vec;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Guard { id: Int }
+impl Drop[Guard] {
+    fn drop(self: Guard) -> () effects { io } capabilities { io } { println_str(f"drop {self.id}"); }
+}
+struct Link { tx: Sender[Int], name: String }
+impl Drop[Link] {
+    fn drop(self: Link) -> () effects { io } capabilities { io } { println_str(f"drop {self.name}"); }
+}
+
+fn read[T](text: String) -> Option[T] {
+    let marker: Option[T] = None();
+    match parse(text) {
+        Ok(value) => match decode_with(value, marker) { Ok(x) => Some(x), Err(_) => None() },
+        Err(_) => None(),
+    }
+}
+// The channel is a handle, and its queue owns a value of the type that only the call names.
+fn queued[A, T](a: A, text: String) -> Int effects { concurrency } capabilities { concurrency } {
+    let (tx, rx): (Sender[T], Receiver[T]) = buffered_channel(4);
+    let found: Option[T] = read(text);
+    let copy = found;
+    let sent = match copy { Some(x) => match send(tx, x) { Ok(_) => 1, Err(_) => 5 }, None => 0 };
+    let list: Vec[Option[T]] = [found, found];
+    sent + vec.vec_len(list) * 10
+}
+fn through[T](x: T, text: String) -> Int effects { concurrency } capabilities { concurrency } { queued::[T, Guard](x, text) + queued::[T, String](x, text) }
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let guard = "{\"id\": 7}";
+    let word = "\"word\"";
+    print_int(queued::[Int, Int](1, "4"));
+    print_int(queued::[Int, Int](1, word));
+    print_int(queued::[Int, String](1, word));
+    print_int(queued::[Int, Guard](1, guard));
+    print_int(through(1, guard));
+    print_int(through("a", word));
+    let (tx, rx): (Sender[Int], Receiver[Int]) = channel();
+    let link = Link { tx: tx, name: "link" };
+    print_int(through(link, guard));
+    0
+}
+"#,
+        &[
+            "21",
+            "20",
+            "21",
+            "drop 7",
+            "21",
+            "drop 7",
+            "41",
+            "41",
+            "drop 7",
+            "41",
+            "drop link",
+        ],
+    );
+}
+
+#[test]
+fn an_arm_says_what_the_matched_value_is() {
+    // `aic check` accepted these. The open type was `Int` in the build, so the
+    // build failed for every other type.
+    assert_lines(
+        r#"
+import std.io;
+import std.string;
+import std.vec;
+
+struct Mark[T] { n: Int }
+struct Pos[T] { n: Int } invariant n > 0
+enum Side[T] { Left(Int), Right(T) }
+fn blank[T]() -> Option[Vec[T]] { Some(vec.new_vec()) }
+fn text(m: Mark[String]) -> Int { m.n }
+fn plus(n: Int) -> Int { n + 1 }
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(match None() { Some(x) => len(x), None => 1 });
+    print_int(match Ok(2) { Ok(v) => v, Err(e) => len(e) });
+    print_int(match Mark { n: 3 } { m => text(m) });
+    print_int(match Left(4) { Left(n) => n, Right(s) => len(s) });
+    print_int(match Ok(Some("five!")) { Ok(Some(s)) => len(s), Ok(None) => 0, Err(e) => plus(e) });
+    let given = match None() { Some(v) => v, None => "six" };
+    println_str(given);
+    let error = match Err("seven") { Ok(v) => v, Err(e) => e };
+    println_str(error);
+    print_int(match Ok(8) { Ok(v) => v, Err(e) => { let e = 0; e } });
+    let Some(list) = blank() else { return 1; };
+    print_int(vec.vec_len(vec.push(list, "a")) + 8);
+    if let Some(list) = blank() { print_int(vec.vec_len(vec.push(list, "a")) + 9); };
+    print_int(Pos { n: 11 }.n);
+    // `300` was stored as the `UInt8` 44, by the instance of the other call.
+    let bytes: Option[Vec[UInt8]] = blank();
+    print_int(match blank() { Some(v) => match vec.get(vec.push(v, 300), 0) { Some(x) => x, None => 7 }, None => 9 });
+    0
+}
+"#,
+        &[
+            "1", "2", "3", "4", "5", "six", "seven", "8", "9", "10", "11", "300",
+        ],
+    );
+}
+
+#[test]
+fn code_generation_does_not_guess_an_instance() {
+    let source = r#"
+trait Tag[T] { fn tag(self: T) -> Int; }
+impl Tag[Int] { fn tag(self: Int) -> Int { 1 } }
+fn tagged[T: Tag](n: Int) -> Int { n }
+fn main() -> Int { tagged::[Int](3) }
+"#;
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    std::fs::write(&path, source).expect("write source");
+    let (front, path) = run_on_compiler_stack("generic instances", move || {
+        run_frontend(&path).map(|front| (front, path))
+    })
+    .expect("compiler thread")
+    .expect("frontend");
+    assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+    let mut program = front.lowered();
+    let file = path.to_string_lossy();
+    assert!(
+        emit_llvm(&program, &file).is_ok(),
+        "a call with type arguments builds"
+    );
+
+    // `tagged[Int]` is the only instance, and still no answer.
+    program.call_type_args.clear();
+    let Err(errors) = emit_llvm(&program, &file) else {
+        panic!("a call without type arguments builds");
+    };
+    assert!(
+        errors.iter().any(|error| error.code == "E5012"
+            && error
+                .message
+                .contains("internal error: no type arguments for the call of 'tagged'")),
+        "{errors:#?}"
+    );
+}

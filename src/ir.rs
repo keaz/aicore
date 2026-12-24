@@ -45,6 +45,15 @@ impl NodeId {
     }
 }
 
+/// The type arguments of one call of a generic function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallTypeArgs {
+    pub callee: SymbolId,
+    /// One type for each type parameter of the callee, in its order. Inside of
+    /// a generic function they can name the type parameters of that function.
+    pub types: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Program {
     #[serde(default = "default_schema_version")]
@@ -63,6 +72,12 @@ pub struct Program {
     /// driver after type checking; not part of the serialized IR.
     #[serde(skip)]
     pub expr_type_hints: BTreeMap<NodeId, String>,
+    /// The type arguments that the checker chose for each call of a generic
+    /// function, by the node of the call. The types of the arguments and of
+    /// the result do not always name them (`none_of::[Int](3)`). Filled by the
+    /// driver after type checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub call_type_args: BTreeMap<NodeId, CallTypeArgs>,
     /// What each function does with the resource handles it gets. Filled by
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]

@@ -350,24 +350,15 @@ impl<'a> Generator<'a> {
                 let actual = render_type(&value.ty);
                 infer_generic_bindings(expected_ty, &actual, &template.generics, &mut bindings);
             }
-            for generic in &template.generics {
-                let fallback = self
-                    .active_type_bindings
-                    .as_ref()
-                    .and_then(|map| map.get(generic))
-                    .cloned()
-                    .unwrap_or_else(|| "Int".to_string());
-                bindings.entry(generic.clone()).or_insert(fallback);
-            }
 
             let applied_args = template
                 .generics
                 .iter()
                 .map(|g| {
-                    bindings
-                        .get(g)
-                        .cloned()
-                        .unwrap_or_else(|| "Int".to_string())
+                    // The checker refuses a value whose type matters and that
+                    // nothing names, so here every type is right.
+                    let ty = bindings.get(g).cloned();
+                    ty.unwrap_or_else(|| crate::type_params::PLACEHOLDER_TYPE.to_string())
                 })
                 .collect::<Vec<_>>();
             let applied_repr = render_applied_type_from_parts(name, &applied_args);
@@ -839,23 +830,14 @@ impl<'a> Generator<'a> {
                     continue;
                 }
             }
-            for generic in &template.generics {
-                let fallback = self
-                    .active_type_bindings
-                    .as_ref()
-                    .and_then(|map| map.get(generic))
-                    .cloned()
-                    .unwrap_or_else(|| "Int".to_string());
-                bindings.entry(generic.clone()).or_insert(fallback);
-            }
             let args = template
                 .generics
                 .iter()
                 .map(|g| {
-                    bindings
-                        .get(g)
-                        .cloned()
-                        .unwrap_or_else(|| "Int".to_string())
+                    // The checker refuses a value whose type matters and that
+                    // nothing names, so here every type is right.
+                    let ty = bindings.get(g).cloned();
+                    ty.unwrap_or_else(|| crate::type_params::PLACEHOLDER_TYPE.to_string())
                 })
                 .collect::<Vec<_>>();
             let repr = render_applied_type_from_parts(&candidate.enum_name, &args);

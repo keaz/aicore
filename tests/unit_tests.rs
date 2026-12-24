@@ -8222,7 +8222,7 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _poll_value_task: Result[Option[Int], ConcurrencyError] = poll_value_task(Task { handle: 1 });
     let _timeout_task = timeout_task(Task { handle: 1 }, 1);
     let _cancel_task = cancel_task(Task { handle: 1 });
-    let _cancel_value_task = cancel_value_task(Task { handle: 1 });
+    let _cancel_value_task = cancel_value_task::[Int](Task { handle: 1 });
     let _group = spawn_group(vec.vec_of(21), 1);
     let _first = select_first(vec.vec_of(Task { handle: 1 }), 1);
     let _chan = channel_int(2);

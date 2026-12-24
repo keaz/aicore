@@ -125,6 +125,7 @@
         "src/suggest.rs",
         "src/template_lowering.rs",
         "src/totality.rs",
+        "src/type_params.rs",
         "src/typecheck.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/map_elements.rs",

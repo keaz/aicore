@@ -1,0 +1,39 @@
+module examples.core.written_type_arguments;
+
+import std.io;
+import std.json;
+
+// Neither the parameter nor the result of `reads` names `T`, so each call
+// writes it: `reads::[Int](text)`.
+fn reads[T](text: String) -> Bool {
+    let kind: Option[T] = None;
+    match parse(text) {
+        Ok(value) => match decode_with(value, kind) {
+            Ok(_) => true,
+            Err(_) => false,
+        },
+        Err(_) => false,
+    }
+}
+
+fn points[T](text: String, count: Int) -> Int {
+    if reads::[T](text) {
+        count
+    } else {
+        0
+    }
+}
+
+// Each type of `T` has its own `points[T]`. The call below names the type
+// parameter of `both`, and `String` stays `String` for every `T`.
+fn both[T](first: T, text: String) -> Int {
+    points::[T](text, 10) + points::[String](text, 1)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let number = both(1, "42");
+    let text = both("a", "42");
+    let quoted = both("a", "\"42\"");
+    print_int(number + text + quoted * 2 + 10);
+    0
+}
