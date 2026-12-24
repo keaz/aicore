@@ -985,6 +985,13 @@ fn cli_help_snapshots_are_stable() {
     // Only for the gates that compare a program with its reference build.
     assert!(!run_help_text.contains("--count-every-copy"));
 
+    let check_help = run_aic(&["check", "--help"]);
+    assert!(check_help.status.success());
+    assert_eq!(
+        normalize_help_snapshot(&String::from_utf8_lossy(&check_help.stdout)),
+        normalize_help_snapshot(include_str!("golden/e7/help_check.txt"))
+    );
+
     let test_help = run_aic(&["test", "--help"]);
     assert!(test_help.status.success());
     let test_help_text = String::from_utf8_lossy(&test_help.stdout);

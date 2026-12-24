@@ -205,48 +205,6 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
     compile_and_run_with_setup(source, |_| {})
 }
 
-fn compile_and_run_or_backend_diags(
-    source: &str,
-) -> Result<(i32, String, String), Vec<Diagnostic>> {
-    let dir = tempdir().expect("tempdir");
-    let src = dir.path().join("main.aic");
-    fs::write(&src, source).expect("write source");
-
-    let front = run_frontend(&src).expect("frontend");
-    assert!(
-        !has_errors(&front.diagnostics),
-        "diagnostics: {:#?}",
-        front.diagnostics
-    );
-
-    let lowered = front.lowered();
-    let llvm = match emit_llvm_with_resolution_and_options(
-        &lowered,
-        Some(&front.resolution),
-        &src.to_string_lossy(),
-        CodegenOptions::default(),
-    ) {
-        Ok(llvm) => llvm,
-        Err(diags) => return Err(diags),
-    };
-
-    let exe = dir.path().join("app");
-    compile_with_clang(&llvm.llvm_ir, &exe, dir.path()).expect("clang build");
-
-    let output = Command::new(exe)
-        .current_dir(dir.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("run exe");
-
-    Ok((
-        output.status.code().unwrap_or(1),
-        String::from_utf8_lossy(&output.stdout).to_string(),
-        String::from_utf8_lossy(&output.stderr).to_string(),
-    ))
-}
-
 /// Builds and runs `main.aic` next to the module files in `modules`, each
 /// given as a path relative to the project root (`app/alpha.aic`).
 fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32, String, String) {

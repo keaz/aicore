@@ -170,7 +170,7 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use crate::diagnostics::{offset_to_line_col, Diagnostic};
+    use crate::diagnostics::Diagnostic;
     use crate::span::Span;
 
     use super::diagnostics_to_sarif;

@@ -1,9 +1,9 @@
-import std.io;
-import std.net;
-import std.http_server;
-import std.map;
-import std.string;
 import std.bytes;
+import std.http_server;
+import std.io;
+import std.map;
+import std.net;
+import std.string;
 
 fn string_eq(left: String, right: String) -> Int {
     if len(left) == len(right) && string.contains(left, right) {
@@ -28,10 +28,10 @@ fn request_ok(req: Request) -> Int effects { env } capabilities { env } {
     }
 }
 
-fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
+fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => TcpListener {handle: 0},
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -39,11 +39,11 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => TcpStream {handle: 0},
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => TcpStream {handle: 0},
     };
 
     tcp_send(client, bytes.from_string("GET /hello?name=AIC HTTP/1.1\nHost: localhost\n\n"));

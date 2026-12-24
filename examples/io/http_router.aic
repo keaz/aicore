@@ -12,7 +12,11 @@ fn string_eq(left: String, right: String) -> Int {
 }
 
 fn route_match_ok(found: RouteMatch, expected_id: Int, param_key: String, param_value: String) -> Int effects { env } capabilities { env } {
-    let id_ok = if found.route_id == expected_id { 1 } else { 0 };
+    let id_ok = if found.route_id == expected_id {
+        1
+    } else {
+        0
+    };
     let param_ok = if len(param_key) == 0 {
         1
     } else {
@@ -32,7 +36,11 @@ fn expect_route(found: Result[Option[RouteMatch], RouterError], expected_id: Int
     match found {
         Ok(value) => match value {
             Some(route) => route_match_ok(route, expected_id, param_key, param_value),
-            None => if expected_id == 0 { 1 } else { 0 },
+            None => if expected_id == 0 {
+                1
+            } else {
+                0
+            },
         },
         Err(_) => 0,
     }
@@ -47,22 +55,22 @@ fn router_err_code(err: RouterError) -> Int {
     }
 }
 
-fn main() -> Int effects { io, env } capabilities { io, env } {
+fn main() -> Int effects { env, io } capabilities { env, io } {
     let router0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => Router {handle: 0},
     };
     let router1 = match add(router0, "GET", "/health", 1) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => Router {handle: 0},
     };
     let router2 = match add(router1, "GET", "/users/:id", 2) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => Router {handle: 0},
     };
     let router3 = match add(router2, "GET", "/assets/*", 3) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => Router {handle: 0},
     };
 
     let check_health = expect_route(match_route(router3, "GET", "/health"), 1, "", "");
@@ -72,7 +80,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 
     let ordered0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => Router {handle: 0},
     };
     // `add_route` leaves the router with its owner, also when it refuses the route.
     let added = match add_route(ordered0, "GET", "/users/*", 10) {
@@ -81,7 +89,11 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     };
     let refused = match add_route(ordered0, "GET", "/users/:id", 20) {
         Ok(_) => 0,
-        Err(err) => if router_err_code(err) == 1 { 1 } else { 0 },
+        Err(err) => if router_err_code(err) == 1 {
+            1
+        } else {
+            0
+        },
     };
     let check_order = if added == 1 && refused == 1 {
         expect_route(match_route(ordered0, "GET", "/users/99"), 10, "", "")
@@ -91,11 +103,14 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 
     let invalid_pattern = match add(router3, "GET", "users/:id", 5) {
         Ok(_) => 0,
-        Err(err) => if router_err_code(err) == 1 { 1 } else { 0 },
+        Err(err) => if router_err_code(err) == 1 {
+            1
+        } else {
+            0
+        },
     };
 
-    if check_health == 1 && check_user == 1 && check_asset == 1 &&
-        check_method_miss == 1 && check_order == 1 && invalid_pattern == 1 {
+    if check_health == 1 && check_user == 1 && check_asset == 1 && check_method_miss == 1 && check_order == 1 && invalid_pattern == 1 {
         print_int(42);
     } else {
         print_int(0);

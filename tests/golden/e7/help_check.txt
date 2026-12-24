@@ -4,7 +4,11 @@ Arguments:
   [INPUT]  [default: src/main.aic]
 
 Options:
-      --json     
-      --sarif    
-      --offline  
-  -h, --help     Print help
+      --json
+      --sarif
+      --show-holes
+      --report-shares   Report where a value gets a second owner, and why
+      --offline
+      --warn-unused
+      --max-errors <N>  [default: 20]
+  -h, --help            Print help
