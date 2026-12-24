@@ -191,8 +191,7 @@ impl<'a> Generator<'a> {
                 Some(self.gen_string_parse_int_call(name, args, span, fctx))
             }
             "parse_float"
-                if self.sig_matches_shape(name, &["String"], "Result[Float, String]")
-                    || self.sig_matches_shape(name, &["String"], "Result[Float32, String]")
+                if self.sig_matches_shape(name, &["String"], "Result[Float32, String]")
                     || self.sig_matches_shape(name, &["String"], "Result[Float64, String]") =>
             {
                 Some(self.gen_string_parse_float_call(name, args, span, fctx))
@@ -430,8 +429,7 @@ impl<'a> Generator<'a> {
             }
             "float_to_string"
                 if self.sig_matches_shape(name, &["Float64"], "String")
-                    || self.sig_matches_shape(name, &["Float32"], "String")
-                    || self.sig_matches_shape(name, &["Float64"], "String") =>
+                    || self.sig_matches_shape(name, &["Float32"], "String") =>
             {
                 Some(self.gen_string_float_to_string_call(args, span, fctx))
             }
@@ -2505,19 +2503,16 @@ impl<'a> Generator<'a> {
     fn sig_matches_unary_float_to_float(&self, name: &str) -> bool {
         self.sig_matches_shape(name, &["Float64"], "Float64")
             || self.sig_matches_shape(name, &["Float32"], "Float32")
-            || self.sig_matches_shape(name, &["Float64"], "Float64")
     }
 
     fn sig_matches_binary_float_to_float(&self, name: &str) -> bool {
         self.sig_matches_shape(name, &["Float64", "Float64"], "Float64")
             || self.sig_matches_shape(name, &["Float32", "Float32"], "Float32")
-            || self.sig_matches_shape(name, &["Float64", "Float64"], "Float64")
     }
 
     fn sig_matches_unary_float_to_int(&self, name: &str) -> bool {
         self.sig_matches_shape(name, &["Float64"], "Int")
             || self.sig_matches_shape(name, &["Float32"], "Int")
-            || self.sig_matches_shape(name, &["Float64"], "Int")
     }
 
     pub(super) fn gen_math_unary_int_call(

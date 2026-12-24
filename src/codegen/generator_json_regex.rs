@@ -61,8 +61,7 @@ impl<'a> Generator<'a> {
             }
             "encode_float"
                 if self.sig_matches_shape(name, &["Float64"], "JsonValue")
-                    || self.sig_matches_shape(name, &["Float32"], "JsonValue")
-                    || self.sig_matches_shape(name, &["Float64"], "JsonValue") =>
+                    || self.sig_matches_shape(name, &["Float32"], "JsonValue") =>
             {
                 Some(self.gen_json_encode_float_call(args, span, fctx))
             }
