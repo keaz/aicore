@@ -1204,6 +1204,30 @@ fn labels_of(files: &[(&str, &str)]) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn a_lost_value_in_an_f_string_shows_its_place() {
+    let source = format!(
+        "{PRELUDE}fn main() -> String {{ let a = open(); let n = finish(a); f\"{{n}} {{ map.size(a) }}\" }}"
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, &source).expect("write source");
+    let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
+        .expect("compiler thread")
+        .expect("frontend");
+    let lost = front
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E1277")
+        .expect("E1277");
+    let start = source.rfind("a) }").expect("the last use");
+    assert_eq!(
+        (lost.spans[0].start, lost.spans[0].end),
+        (start, start + 1),
+        "{lost:#?}"
+    );
+}
+
+#[test]
 fn a_lost_value_shows_where_the_called_function_keeps_it() {
     const STORE: &str = r#"module app.store;
 import std.map;

@@ -4931,7 +4931,7 @@ impl<'a> Parser<'a> {
                         return None;
                     };
 
-                    let expr_src = raw[expr_start..expr_end].trim();
+                    let expr_src = raw[expr_start..expr_end].trim_start();
                     if expr_src.is_empty() {
                         self.diagnostics.push(Diagnostic::error(
                             "E1001",
@@ -4942,9 +4942,8 @@ impl<'a> Parser<'a> {
                         return None;
                     }
 
-                    let interp_span =
-                        Span::new(content_offset + expr_start, content_offset + expr_end);
-                    let expr = self.parse_template_expr_fragment(expr_src, interp_span)?;
+                    let expr_offset = content_offset + expr_end - expr_src.len();
+                    let expr = self.parse_template_expr_fragment(expr_src, expr_offset)?;
                     template.push_str(&format!("{{{}}}", args.len()));
                     args.push(expr);
 
@@ -4985,11 +4984,14 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_template_expr_fragment(&mut self, expr_src: &str, interp_span: Span) -> Option<Expr> {
-        let (tokens, lex_diags) = lex(expr_src, self.file);
+    /// Parses the expression between two braces. `offset` is its place in the file.
+    fn parse_template_expr_fragment(&mut self, expr_src: &str, offset: usize) -> Option<Expr> {
+        let (mut tokens, lex_diags) = lex(expr_src, self.file);
         for diag in lex_diags {
-            self.diagnostics
-                .push(Self::shift_diagnostic(diag, interp_span.start));
+            self.diagnostics.push(Self::shift_diagnostic(diag, offset));
+        }
+        for token in &mut tokens {
+            token.span = Span::new(token.span.start + offset, token.span.end + offset);
         }
 
         let mut parser = Parser::new(self.file, tokens);
@@ -5006,17 +5008,10 @@ impl<'a> Parser<'a> {
             ));
         }
 
-        for diag in parser.diagnostics {
-            self.diagnostics
-                .push(Self::shift_diagnostic(diag, interp_span.start));
-        }
-
+        self.diagnostics.extend(parser.diagnostics);
         self.for_counter = parser.for_counter;
         self.tuple_binding_counter = parser.tuple_binding_counter;
-
-        let mut expr = expr?;
-        expr.span = interp_span;
-        Some(expr)
+        expr
     }
 
     fn shift_diagnostic(mut diag: Diagnostic, offset: usize) -> Diagnostic {
@@ -8902,6 +8897,61 @@ fn main() -> String {
             nested_args[0].kind,
             ExprKind::Binary { op: BinOp::Add, .. }
         ));
+    }
+
+    #[test]
+    fn expressions_in_a_template_literal_have_their_place_in_the_file() {
+        let src = "fn main() -> String {\n    f\"é {size(names)} \\{ {  left + right }\"\n}\n";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let program = program.expect("program");
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        let tail = function.body.tail.as_ref().expect("tail expression");
+        let ExprKind::TemplateLiteral { args, .. } = &tail.kind else {
+            panic!("expected template literal");
+        };
+        let text = |expr: &Expr| &src[expr.span.start..expr.span.end];
+        let ExprKind::Call {
+            callee,
+            args: call_args,
+            ..
+        } = &args[0].kind
+        else {
+            panic!("expected call");
+        };
+        assert_eq!(
+            [text(&args[0]), text(callee), text(&call_args[0])],
+            ["size(names)", "size", "names"]
+        );
+        let ExprKind::Binary { lhs, rhs, .. } = &args[1].kind else {
+            panic!("expected binary expression");
+        };
+        assert_eq!(
+            [text(&args[1]), text(lhs), text(rhs)],
+            ["left + right", "left", "right"]
+        );
+    }
+
+    #[test]
+    fn syntax_errors_in_a_template_literal_have_their_place_in_the_file() {
+        for (expression, code, place) in [
+            ("  left right", "E1001", "right"),
+            ("  left + `", "E0001", "`"),
+        ] {
+            let src = format!("fn main() -> String {{\n    f\"é {{{expression}}}\"\n}}\n");
+            let (_, diagnostics) = parse(&src, "test.aic");
+            let error = diagnostics
+                .iter()
+                .find(|d| d.code == code)
+                .unwrap_or_else(|| panic!("no {code} for {expression}: {diagnostics:#?}"));
+            assert_eq!(
+                &src[error.spans[0].start..error.spans[0].end],
+                place,
+                "{expression}"
+            );
+        }
     }
 
     #[test]
