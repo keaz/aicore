@@ -26,3 +26,10 @@ tempfile = "3"
 large_enum_variant = "allow"
 result_large_err = "allow"
 too_many_arguments = "allow"
+
+# The tests and gates run `aic` thousands of times, so an optimized compiler saves more
+# time than its first build costs. Without `lto = "off"`, a rebuild after a small change
+# takes eight times as long. For a debugger, set CARGO_PROFILE_DEV_OPT_LEVEL=0.
+[profile.dev]
+opt-level = 1
+lto = "off"
