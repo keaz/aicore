@@ -155,7 +155,8 @@ Two real losses were tried as well. With the compiler of 3.7, four programs fail
 
 Clang instruments a function only when it has the attribute `sanitize_address` or `sanitize_thread`. `add_function_attribute` (`src/codegen/mod.rs`) adds it to every function that the compiler generates. Without it only the C runtime is checked.
 
-- For a report, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
+- The gates print the first report of each failed program as a whole, at most 150 lines of it. To see it again, run the program alone: `aic run FILE --asan` or `aic run FILE --tsan`.
+- ThreadSanitizer for Linux also reports a race between the use of a descriptor and its `close`. The one for macOS does not follow descriptors, so such a race shows up on Linux only.
 - On Linux, `FATAL: ThreadSanitizer: unexpected memory mapping` means that the system uses more random address bits than clang supports: `sudo sysctl vm.mmap_rnd_bits=28`.
 
 ## Cost
