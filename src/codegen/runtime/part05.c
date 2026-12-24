@@ -3200,6 +3200,11 @@ static size_t aic_rt_http_server_empty_lines(const char* bytes, size_t len) {
 #define AIC_RT_HTTP_ANSWER_SAYS_OPEN 2
 #define AIC_RT_HTTP_ANSWER_NO_BODY 4
 
+/* What the headers of a request say about the connection. */
+#define AIC_RT_HTTP_SAYS_CLOSE 1
+#define AIC_RT_HTTP_SAYS_KEEP_ALIVE 2
+#define AIC_RT_HTTP_SAYS_WAIT 4
+
 /*
  * Returns:
  *   0 => complete and valid chunked body
@@ -3433,8 +3438,7 @@ static int64_t aic_rt_http_server_headers_to_map(
     int64_t* out_content_length,
     int* out_has_content_length,
     int* out_has_chunked_transfer,
-    int* out_says_close,
-    int* out_says_keep_alive,
+    int* out_says,
     int64_t header_count_limit
 ) {
     if (out_handle != NULL) {
@@ -3575,9 +3579,16 @@ static int64_t aic_rt_http_server_headers_to_map(
                 *out_has_chunked_transfer = 1;
             }
         } else if (aic_rt_ascii_eq_lit_ci(lower_name, raw_name_len, "connection")) {
-            *out_says_close |= aic_rt_http_server_list_has(value_ptr, value_len, "close");
-            *out_says_keep_alive |=
-                aic_rt_http_server_list_has(value_ptr, value_len, "keep-alive");
+            if (aic_rt_http_server_list_has(value_ptr, value_len, "close")) {
+                *out_says |= AIC_RT_HTTP_SAYS_CLOSE;
+            }
+            if (aic_rt_http_server_list_has(value_ptr, value_len, "keep-alive")) {
+                *out_says |= AIC_RT_HTTP_SAYS_KEEP_ALIVE;
+            }
+        } else if (aic_rt_ascii_eq_lit_ci(lower_name, raw_name_len, "expect")) {
+            if (aic_rt_http_server_list_has(value_ptr, value_len, "100-continue")) {
+                *out_says |= AIC_RT_HTTP_SAYS_WAIT;
+            }
         }
 
         free(lower_name);
@@ -3671,6 +3682,18 @@ int64_t aic_rt_http_server_wait_request(int64_t conn, int64_t timeout_ms, int64_
     }
 }
 
+static int64_t aic_rt_http_server_send(
+    int is_async,
+    int64_t conn,
+    const char* wire,
+    size_t wire_len,
+    int64_t* out_sent
+) {
+    int64_t len = (int64_t)wire_len;
+    return is_async ? aic_rt_http_server_async_send(conn, wire, len, out_sent)
+                    : aic_rt_net_tcp_send(conn, wire, len, len, out_sent);
+}
+
 static int64_t aic_rt_http_server_read_request_parts(
     int is_async,
     int64_t conn,
@@ -3741,8 +3764,7 @@ static int64_t aic_rt_http_server_read_request_parts(
     int64_t content_length = 0;
     int has_content_length = 0;
     int has_chunked_transfer = 0;
-    int says_close = 0;
-    int says_keep_alive = 0;
+    int says = 0;
     int headers_parsed = 0;
 
     while (1) {
@@ -3775,8 +3797,7 @@ static int64_t aic_rt_http_server_read_request_parts(
                     &content_length,
                     &has_content_length,
                     &has_chunked_transfer,
-                    &says_close,
-                    &says_keep_alive,
+                    &says,
                     header_count_limit
                 );
                 if (headers_rc != 0) {
@@ -3862,6 +3883,23 @@ static int64_t aic_rt_http_server_read_request_parts(
             if (header_prefix_len > header_bytes_limit + 4) {
                 free(payload);
                 return 3;
+            }
+        }
+
+        /* The client keeps the body back until the server wants it. HTTP/1.0 does not
+         * know this answer. */
+        if ((says & AIC_RT_HTTP_SAYS_WAIT) != 0) {
+            says &= ~AIC_RT_HTTP_SAYS_WAIT;
+            size_t version_end = line_end > 0 && payload[line_end - 1] == '\r' ? line_end - 1 : line_end;
+            int is_new = version_end >= 8 && memcmp(payload + version_end - 8, "HTTP/1.1", 8) == 0;
+            if (is_new && payload_n == header_marker + delimiter_len) {
+                static const char go_on[] = "HTTP/1.1 100 Continue\r\n\r\n";
+                int64_t send_rc =
+                    aic_rt_http_server_send(is_async, conn, go_on, sizeof(go_on) - 1, NULL);
+                if (send_rc != 0) {
+                    free(payload);
+                    return aic_rt_http_server_map_net_error(send_rc);
+                }
             }
         }
 
@@ -3992,7 +4030,8 @@ static int64_t aic_rt_http_server_read_request_parts(
     /* HTTP/1.1 stays open and HTTP/1.0 ends, when the request does not say it. */
     int is_old = memcmp(version_ptr, "HTTP/1.0", 8) == 0;
     int answer = 0;
-    if (!says_close && (!is_old || says_keep_alive)) {
+    if ((says & AIC_RT_HTTP_SAYS_CLOSE) == 0 &&
+        (!is_old || (says & AIC_RT_HTTP_SAYS_KEEP_ALIVE) != 0)) {
         answer |= AIC_RT_HTTP_ANSWER_STAYS_OPEN;
         answer |= is_old ? AIC_RT_HTTP_ANSWER_SAYS_OPEN : 0;
     }
@@ -4458,9 +4497,7 @@ static int64_t aic_rt_http_server_write_response_with(
     /* Nothing may wait for the headers while the response is sent. */
     aic_rt_map_leave(&headers_slot);
     int64_t sent = 0;
-    int64_t send_rc = is_async
-        ? aic_rt_http_server_async_send(conn, wire, (int64_t)pos, &sent)
-        : aic_rt_net_tcp_send(conn, wire, (int64_t)pos, (int64_t)pos, &sent);
+    int64_t send_rc = aic_rt_http_server_send(is_async, conn, wire, pos, &sent);
     free(wire);
     free(order);
     free(reason);

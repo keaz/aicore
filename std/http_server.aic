@@ -283,7 +283,8 @@ fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerErr
 ///
 /// Bytes that come after the request stay for the next read of the connection,
 /// whether that is `read_request`, `net.tcp_recv` or an async read. A request has a
-/// body only with `content-length` or `transfer-encoding: chunked`.
+/// body only with `content-length` or `transfer-encoding: chunked`. A client that asks
+/// with `expect: 100-continue` before it sends the body gets the answer `100 Continue`.
 ///
 /// ## Example
 /// ```aic

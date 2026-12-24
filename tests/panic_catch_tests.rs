@@ -493,7 +493,14 @@ fn said(result: Result[Int, ServerError]) -> String {
 fn client(address: String, stops: Bool, parts: Vec[String]) -> () effects { io, net, time } capabilities { io, net, time } {
     let Ok(connection) = tcp_connect(address, 5000) else { return (); };
     for part in parts {
-        if part == "wait" { sleep_ms(1300); } else { let _ = tcp_send(connection, bytes.from_string(part)); };
+        if part == "wait" {
+            sleep_ms(1300);
+        } else if part == "ask" {
+            let Ok(asked) = tcp_recv(connection, 4096, 8000) else { return (); };
+            println_str(string.replace(bytes.to_string_lossy(asked), "\r\n", "|"));
+        } else {
+            let _ = tcp_send(connection, bytes.from_string(part));
+        };
     };
     if stops { let _ = tcp_shutdown_write(connection); };
     let mut text = "";
@@ -512,7 +519,7 @@ fn get(path: String) -> String { f"GET {path} HTTP/1.1\r\nhost: test\r\n\r\n" }
         let Ok(address) = tcp_local_addr(listener) else { return 1; };
         let Ok(server) = try_spawn(|| -> String {
             let mut log: Vec[String] = [];
-            while log.len < 11 {
+            while log.len < 12 {
                 let Ok(connection) = accept(listener, 8000) else { break; };
                 log = vec.push(log, said(serve_requests(connection, 65536, 2500, answer)));
             };
@@ -543,6 +550,8 @@ fn get(path: String) -> String { f"GET {path} HTTP/1.1\r\nhost: test\r\n\r\n" }
         client(address, true, [a, "GET /b HTTP/1.1\r\nho"]);
         client(address, false, [a, "wait", b]);
         client(address, false, [f"{a}G"]);
+        // The client sends the body only after the server asks for it.
+        client(address, true, ["POST /w HTTP/1.1\r\nExpect: 100-Continue\r\ncontent-length: 2\r\n\r\n", "ask", "hi"]);
 
         match join_value(server) {
             Ok(log) => println_str(log),
@@ -565,8 +574,10 @@ fn get(path: String) -> String { f"GET {path} HTTP/1.1\r\nhost: test\r\n\r\n" }
             "HTTP/1.1 200 OK|content-length: 7||GET /a ",
             "HTTP/1.1 200 OK|content-length: 7||GET /a HTTP/1.1 200 OK|content-length: 7||GET /b ",
             "HTTP/1.1 200 OK|content-length: 7||GET /a ",
+            "HTTP/1.1 100 Continue||",
+            "HTTP/1.1 200 OK|content-length: 10||POST /w hi",
             "answered 2, answered 3, answered 1, answered 2, answered 1, answered 2, answered 3, \
-             answered 0, closed, answered 2, timeout",
+             answered 0, closed, answered 2, timeout, answered 1",
         ],
         0,
     );
