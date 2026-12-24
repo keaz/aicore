@@ -1,0 +1,22 @@
+// The `{` after a name in the head of a `for`, `if let` or `while let` starts the
+// block. A struct literal there needs parentheses (`E1377`), and
+// `aic diag apply-fixes` adds them.
+import std.string;
+import std.vec;
+
+struct User {
+    name: String,
+    tags: Vec[Int],
+    boss: Option[String],
+}
+
+fn main() -> Int {
+    let mut sum = 0;
+    for tag in User { name: "Ada", tags: [1, 2], boss: None }.tags {
+        sum += tag;
+    }
+    if let Some(boss) = User { name: "Ada", tags: [], boss: Some("Bo") }.boss {
+        sum += len(boss);
+    }
+    sum
+}

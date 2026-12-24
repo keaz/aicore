@@ -641,7 +641,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1371` | [#487] `total` on a declaration that cannot be total (2.3) |
 | `E1372`-`E1375` | 3.10 (MEM-T11, no issue yet): `#[no_share]`; `E1374`: a call of a `drop` method; `E1375`: `Drop` for a type that cannot have it |
 | `E1376` | attributes that would do nothing (no issue) |
-| `E1377`-`E1399` | unassigned |
+| `E1377` | a struct literal without parentheses before a block (no issue) |
+| `E1378`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |

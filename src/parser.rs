@@ -2617,7 +2617,10 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::ColonColon) => {
                     matches!(self.kind_after(offset + 1), Some(TokenKind::Ident(_)))
                 }
-                _ => self.at_struct_literal_body(&path, offset),
+                _ => {
+                    self.at_struct_literal_body(&path, offset)
+                        || self.at_struct_literal_without_parentheses(&path, offset)
+                }
             }
     }
 
@@ -4520,7 +4523,8 @@ impl<'a> Parser<'a> {
                 {
                     self.report_macro_call(&full_name)?;
                 }
-                if self.at_struct_literal_body(&full_name, 0) {
+                let without_parentheses = self.at_struct_literal_without_parentheses(&full_name, 0);
+                if without_parentheses || self.at_struct_literal_body(&full_name, 0) {
                     self.bump();
                     let mut fields = Vec::new();
                     while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
@@ -4544,12 +4548,16 @@ impl<'a> Parser<'a> {
                         "E1040",
                         "expected '}' after struct literal",
                     )?;
+                    let span = Span::new(token.span.start, close.end);
+                    if without_parentheses {
+                        self.report_struct_literal_without_parentheses(&full_name, span);
+                    }
                     return Some(Expr {
                         kind: ExprKind::StructInit {
                             name: full_name,
                             fields,
                         },
-                        span: Span::new(token.span.start, close.end),
+                        span,
                     });
                 }
                 Some(Expr {
@@ -6537,6 +6545,41 @@ impl<'a> Parser<'a> {
             }
             BraceContext::BeforeBlockOnly => false,
         }
+    }
+
+    /// Whether the `{` after the path `name` in a head can only be a struct
+    /// literal, but needs parentheses there: `name { field: .. }` cannot be a block.
+    fn at_struct_literal_without_parentheses(&self, name: &str, offset: usize) -> bool {
+        let in_head = matches!(
+            self.braces,
+            BraceContext::BeforeBlock | BraceContext::BeforeBlockOnly
+        );
+        in_head
+            && self.looks_like_struct_literal(offset)
+            && !matches!(self.kind_after(offset + 1), Some(TokenKind::RBrace))
+            && !self.at_struct_literal_body(name, offset)
+    }
+
+    fn report_struct_literal_without_parentheses(&mut self, name: &str, span: Span) {
+        let insert = |text: &str, at: usize| SuggestedFix {
+            message: format!("insert '{text}'"),
+            replacement: Some(text.to_string()),
+            start: Some(at),
+            end: Some(at),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1377",
+                "a struct literal before a block needs parentheses",
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "write `({name} {{ .. }})`, because the `{{` after a name starts the block here"
+            ))
+            .with_fix(insert("(", span.start))
+            .with_fix(insert(")", span.end)),
+        );
     }
 
     fn looks_like_struct_literal(&self, offset: usize) -> bool {
@@ -10007,6 +10050,40 @@ fn g() -> () {
             "fn f() -> Int { match x {} { _ => 1 } }",
         ] {
             assert!(!error_codes(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_struct_literal_in_a_head_gets_its_parentheses() {
+        for (src, literal) in [
+            ("for t in U { tags: [1] }.tags { }", "U { tags: [1] }"),
+            ("for t in m.U { tags: [1] }.tags { }", "m.U { tags: [1] }"),
+            ("if let Some(x) = U { a: 1 }.a { }", "U { a: 1 }"),
+            ("while let Some(x) = U { a: 1 }.a { }", "U { a: 1 }"),
+            ("match E::V { a: 1 } { _ => 1 }", "E::V { a: 1 }"),
+        ] {
+            let src = format!("fn f() -> Int {{ {src}; 0 }}\n");
+            let (_, diagnostics) = parse(&src, "test.aic");
+            let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
+            assert_eq!(codes, ["E1377"], "{src}\n{diagnostics:#?}");
+            let mut fixed = src.clone();
+            for fix in diagnostics[0].suggested_fixes.iter().rev() {
+                let place = fix.start.expect("start")..fix.end.expect("end");
+                fixed.replace_range(place, fix.replacement.as_deref().expect("text"));
+            }
+            assert_eq!(fixed, src.replace(literal, &format!("({literal})")));
+            assert_eq!(error_codes(&fixed), [""; 0], "{fixed}");
+        }
+        // These are blocks, and a struct literal inside of brackets.
+        for src in [
+            "for t in u {} u.b",
+            "for t in u {}.b; 0",
+            "if u {} u.b",
+            "for t in f(U { a: 1 }) { }; 0",
+            "if u == U { a: 1 } { }; 0",
+        ] {
+            let src = format!("fn f() -> Int {{ {src} }}\n");
+            assert_eq!(error_codes(&src), [""; 0], "{src}");
         }
     }
 }

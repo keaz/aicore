@@ -1,0 +1,13 @@
+import std.vec;
+
+struct User {
+    tags: Vec[Int],
+}
+
+fn main() -> Int {
+    let mut sum = 0;
+    for tag in User { tags: [1, 2] }.tags {
+        sum += tag;
+    }
+    sum
+}

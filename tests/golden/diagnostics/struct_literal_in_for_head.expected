@@ -1,0 +1,4 @@
+E1377 9:16 a struct literal before a block needs parentheses
+  help: write `(User { .. })`, because the `{` after a name starts the block here
+  fix: "" -> "("
+  fix: "" -> ")"
