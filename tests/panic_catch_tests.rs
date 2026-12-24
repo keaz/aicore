@@ -186,6 +186,62 @@ fn a_caught_panic_releases_what_the_body_owns_once() {
     );
 }
 
+/// The place that changes is around the panic: the elements of a vector behind a
+/// reference, and a struct that checks its invariant after a method.
+#[test]
+fn a_caught_panic_after_a_change_of_a_part_releases_each_value_once() {
+    assert_output_with(
+        r#"
+struct Part { n: Int }
+impl Part { fn put(&mut self, l: Lease, n: Int) -> Lease { self.n = n; lease(l.id + 1) } }
+struct Whole { name: String, part: Part, own: Lease } invariant part.n > 0 && string.len(name) == 2
+fn whole(id: Int) -> Whole { Whole { name: f"n{id}", part: Part { n: 1 }, own: lease(id) } }
+fn swap(r: RefMut[Lease], l: Lease, n: Int) -> Int effects { concurrency, io } capabilities { concurrency, io } { *r = l; fail(n) }
+fn text(r: Ref[String], n: Int) -> Int { string.len(*r) + fail(n) }
+"#,
+        r#"
+        // The method returns a value with a `drop` method, then the check panics.
+        say(panic.catch(|| { let mut w = whole(1); w.part.put(lease(3), 0).id }));
+        say(panic.catch(|| { let mut all = [whole(1), whole(2)]; all[1].part.put(lease(5), 0).id }));
+        // It holds.
+        say(panic.catch(|| { let mut w = whole(1); w.part.put(lease(3), 2).id }));
+        // References to elements.
+        say(panic.catch(|| { let mut v = [lease(1), lease(2)]; swap(&mut v[0], lease(3), 1) }));
+        say(panic.catch(|| { let mut v = [lease(1), lease(2)]; swap(&mut v[2], lease(3), 0) }));
+        let words = [f"a{1}", f"b{2}"];
+        say(panic.catch(|| text(&words[1], 1)));
+        say(panic.catch(|| text(&words[1], 0)));
+        println_str(words[1]);
+        "#,
+        &[
+            "drop 4",
+            "drop 3",
+            "drop 1",
+            "panic: contract_violation{kind:invariant,owner:Whole}: invariant failed in Whole",
+            "drop 6",
+            "drop 5",
+            "drop 1",
+            "drop 2",
+            "panic: contract_violation{kind:invariant,owner:Whole}: invariant failed in Whole",
+            "drop 4",
+            "drop 3",
+            "drop 1",
+            "value 4",
+            "drop 1",
+            "drop 3",
+            "drop 2",
+            "PANIC",
+            "drop 1",
+            "drop 2",
+            "PANIC",
+            "PANIC",
+            "value 2",
+            "b2",
+        ],
+        0,
+    );
+}
+
 #[test]
 fn catch_works_inside_itself_in_tasks_and_in_drop() {
     assert_output_with(
