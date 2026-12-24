@@ -1491,6 +1491,14 @@ impl<'a> Analysis<'a> {
         last
     }
 
+    /// Whether the function is one of the program, which can change it, and does
+    /// not return the parameter.
+    fn can_stop_keeping(&self, kept: KeptParam) -> bool {
+        let module = self.functions[&kept.function].module.as_deref();
+        let is_std = module.is_some_and(|module| module == "std" || module.starts_with("std."));
+        !kept.returned && !is_std
+    }
+
     fn note_of_kept_param(&self, kept: KeptParam, last: KeptParam) -> (String, Span, String) {
         let info = &self.functions[&kept.function];
         let at = &self.kept_at[&kept];
@@ -2114,9 +2122,16 @@ impl<'w, 'a> Walker<'w, 'a> {
             None => "a value with a resource handle",
         };
         let help = match &why.how {
-            MovedHow::Call(Taker { name, .. }) => format!(
-                "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
-            ),
+            MovedHow::Call(Taker { name, param }) => {
+                let help = format!(
+                    "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
+                );
+                if param.is_some_and(|kept| self.analysis.can_stop_keeping(kept)) {
+                    format!("{help}. When '{name}' only has to read the value, remove what keeps it there: its owner releases it at the end of its scope")
+                } else {
+                    help
+                }
+            }
             MovedHow::Closure => {
                 let help = format!(
                     "the closure owns '{moved_name}' now; use the value inside the closure, or assign a new value to '{moved_name}' first"

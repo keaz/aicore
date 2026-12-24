@@ -157,6 +157,13 @@ impl Checker<'_> {
                 true => "lend the place of the value: `&mut name`",
                 false => "lend the place of the value: `&name`",
             },
+            (None, Some(target))
+                if base_type_name(&self.normalize_type(found)) == "RefMut"
+                    && self.types_compatible(expected, &target) =>
+            {
+                self.explain_reference(&[found]);
+                "a function that changes the value of its caller has a parameter of the type `RefMut[T]`"
+            }
             (_, Some(_)) => return self.explain_reference(&[found]),
             _ => return,
         };

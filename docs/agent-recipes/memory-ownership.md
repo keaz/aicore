@@ -40,6 +40,72 @@ fn main() -> Int {
 }
 ```
 
+A copy of data is a value of its own. After `let mut next = prices; next[0] = 5;`, `prices` still has its old element: a change copies the storage first when another value uses it. `v[i] = x`, `v[i].field = x` and `v[i][j] = x` change a `let mut` vector.
+
+A `Map` is an object with one owner. `map.insert(m, key, value)` changes `m` and returns the same map.
+
+## Loops, Errors And Library Calls
+
+```aic
+import std.io;
+import std.map;
+import std.vec;
+
+enum OrderError { NoNames, Unknown(String) }
+
+struct Shop { prices: Map[String, Int], sold: Vec[String] }
+
+fn price_of(shop: Shop, name: String) -> Result[Int, OrderError] {
+    match map.get(shop.prices, name) {      // an `Option`
+        Some(price) => Ok(price),
+        None => Err(Unknown(name)),
+    }
+}
+
+fn total(shop: Shop, names: Vec[String]) -> Result[Int, OrderError] {
+    let Some(first) = vec.first(names) else { return Err(NoNames()); };
+    let mut sum = 0;
+    for name in names {
+        if name == first && sum > 0 { continue; };
+        sum += price_of(shop, name)?;       // `?` returns the error
+    };
+    Ok(sum)
+}
+
+// `shop` has one owner. Its parts can move into a new value.
+fn sell(shop: Shop, name: String) -> Shop {
+    Shop { prices: shop.prices, sold: vec.push(shop.sold, name) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut shop = Shop { prices: map.new_map(), sold: [] };
+    map.insert(shop.prices, "tea", 3);
+    let mut round = 0;
+    while round < 2 {
+        shop = sell(shop, "tea");           // moves in, and comes back
+        round += 1;
+    };
+    match total(shop, ["tea"]) {
+        Ok(sum) => print_int(sum + vec.vec_len(shop.sold)),     // 5
+        Err(_) => println_str("no price"),
+    };
+    0
+}
+```
+
+| Call | Result |
+|---|---|
+| `map.get(m, key)` | `Option[V]`: a copy of the value |
+| `map.insert(m, key, value)`, `map.remove(m, key)` | the same map; `m` has changed |
+| `map.entries(m)` | a `Vec` of entries with the fields `key` and `value`; `m` stays usable |
+| `vec.push(v, x)`, `vec.set(v, i, x)`, `vec.insert(v, i, x)`, `vec.remove_at(v, i)` | the new vector; `v` stays as it was, so write `v = vec.push(v, x);` |
+| `vec.pop(v)` | the vector without its last element, and not the element: read `vec.last(v)` first |
+| `vec.first(v)`, `vec.last(v)`, `vec.get(v, i)` | `Option[T]`; `v[i]` gives the element itself, and panics when there is none |
+| `vec.take_at(v, i)`, `vec.swap_remove(v, i)` | `(Option[T], Vec[T])`: the element and the rest, or `None` and the whole vector when there is no element `i` |
+| `string.len(s)` | the number of bytes |
+
+`aic context --for function vec.take_at` prints the signature of every other function.
+
 ## See What A Function Does With Its Parameters
 
 `aic context` prints the mode of every parameter that is not plain. The target can be a function of the project or of `std`:
@@ -95,7 +161,7 @@ Use the first of these that fits:
 1. **The function does not have to keep the value.** Remove what keeps it. The owner closes a map at the end of its scope, so `map.close_map` is not needed above.
 2. **The caller only needs a part of the value later.** Read it before the call. This also holds inside one expression: in `(scores, map.size(scores))` and in `keep(files, vec.vec_len(files))` the value is gone when it is read. Write `let size = map.size(scores);` first.
 3. **The caller goes on with the value.** Return it from the function, and use the result.
-4. **Both need a value of their own.** Create a second one.
+4. **Both need a value of their own.** Create a second one. For a map this is a new map with the `map.entries` of the first one.
 
 ```aic
 import std.map;
@@ -145,7 +211,7 @@ fn main() -> Int {
 
 ## When `drop` Runs
 
-- The owner runs `drop` once, at the end of its scope. Locals go in reverse order.
+- The owner runs `drop` once, at the end of its scope. Locals go in reverse order. Every way out of the scope counts: its end, `return`, `break`, `continue`, `?` and a panic. Files, sockets, locks and channels end in the same way.
 - A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
 - The right operand of `&&` and `||` runs only when the left one does not decide the result. What it makes is dropped when it ends, and what it moves counts as moved afterwards, as in a branch of an `if`.
 - A function that only reads its argument does not drop it, also after `let mine = argument;`. One that keeps it drops it, or hands it on.
@@ -265,6 +331,9 @@ fn main() -> Int {
 ```
 
 - `*r` is the value: `*count = *count + 1`, `*items = vec.push(*items, x)`. Fields, elements and methods need no `*`.
+- A field and an element of a vector are places too: `add(&mut carts[i], "pen", 2);` and `carts[i].total += 5;` change the element, also when `carts` is a `RefMut[Vec[Cart]]`. All elements of a vector count as one place, so two of them in one call are `E1263`: change one after the other.
+- A function with a parameter `cart: RefMut[Cart]` passes it on by its name: `add(cart, "pen", 2);`. A function that only reads a `Cart` gets `*cart`, which borrows it: `total_of(*cart)`.
+- `let mut` makes a local name one that can change. A parameter cannot change (`E1266`): declare it as a `RefMut` to change the value of the caller, or start with `let mut cart = cart;`.
 - A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
 - A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
 - For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.
@@ -275,6 +344,7 @@ An index outside of a vector, an integer overflow, a division by zero, a failed 
 
 - A panic releases memory and handles as a normal end does, and it runs the `drop` methods. Write no cleanup code for it.
 - A panic in a task ends only this task. `join_value` returns `Err(Panic)`, and the other tasks go on. A panic in `main` ends the program with exit code 1.
+- Every panic writes its message (`AICore panic ..`) to standard error, also one that `join_value` or `panic.catch` handles. The program goes on: only its exit code says whether it failed.
 - `panic.catch(|| ..)` from `std.panic` stops a panic at this place: it returns `Ok(result)`, or `Err(info)` with `info.message`.
 - The closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
 - A panic that ends the guard of a lock marks the lock, because its value can be half changed. `lock` returns `Err(Panic)` until you call `clear_panic(mutex)`. Lock it again then, and check or replace the value.
@@ -309,6 +379,55 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
     }
 }
 ```
+
+## Tasks, Locks And Channels
+
+```aic
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn record(seen: Mutex[Vec[Int]], n: Int) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let mut guard = lock(seen)?;
+    guard.value = vec.push(guard.value, n);
+    Ok(vec.vec_len(guard.value))
+}                                       // the guard ends, and gives the lock back
+
+fn start(seen: Mutex[Vec[Int]]) -> Result[Receiver[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let (out, input) = try_channel::[Int]()?;
+    for n in 1..4 {
+        try_spawn(|| -> () {
+            record(seen, n);
+            send(out, n);
+        })?;
+    };
+    Ok(input)                           // `out` ends; each task has its own copy
+}
+
+fn sum_of_all() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let nothing: Vec[Int] = [];
+    let seen = try_new_mutex(nothing)?;
+    let input = start(seen)?;
+    let mut sum = 0;
+    while let Ok(n) = recv(input) {     // `Err(Closed)` after the last task
+        sum += n;
+    };
+    let guard = lock(seen)?;
+    Ok(sum + vec.vec_len(guard.value))
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    match sum_of_all() {
+        Ok(sum) => print_int(sum),      // 9
+        Err(_) => println_str("no thread, no lock, or a task that panicked in the lock"),
+    };
+    0
+}
+```
+
+- `guard.value` is the value in the lock, not a copy: the next `lock` sees the change. The guard gives the lock back at the end of its scope. For an earlier end use a block, or `unlock_guard(guard)`.
+- To get the value when the tasks are done, let a block end with it: `let all = { let guard = lock(seen)?; guard.value };`. Data is copied out, and the lock stays usable. A value with one owner, such as a `Map`, moves out: the lock is closed then, and the next `lock` returns `Err(Closed)`.
+- A closure for a task takes a copy of each `Sender` and `Receiver` that it uses, and the copy ends with the task. When `recv` never returns, some other `Sender` is still alive, mostly the one of the function that made the channel.
 
 ## Rust Habits That Are Not Needed
 

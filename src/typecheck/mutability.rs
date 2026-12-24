@@ -16,11 +16,29 @@ use crate::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 #[derive(Debug, Clone)]
 struct Binding {
     mutable: bool,
+    /// A parameter has no `let` that could become a `let mut`.
+    is_parameter: bool,
     ty: String,
 }
 
 /// The parameters and `let` bindings in scope.
 type Bindings = BTreeMap<String, Binding>;
+
+/// How a program makes the binding `name` one that can change.
+fn make_mutable(name: &str, binding: Option<&Binding>) -> String {
+    match binding {
+        Some(binding) if binding.is_parameter && name != "self" => {
+            change_parameter(name, &binding.ty)
+        }
+        _ => format!("declare `{name}` as `let mut {name}`"),
+    }
+}
+
+fn change_parameter(name: &str, ty: &str) -> String {
+    format!(
+        "to change the value of the caller, declare the parameter as `{name}: RefMut[{ty}]` and pass `&mut` of a place; for a change that stays in this function, start it with `let mut {name} = {name};`"
+    )
+}
 
 impl Checker<'_> {
     pub(super) fn check_mutability(&mut self, func: &ir::Function) {
@@ -28,6 +46,7 @@ impl Checker<'_> {
             let binding = Binding {
                 // A `&mut self` receiver can be updated in place.
                 mutable: param.mutable_receiver,
+                is_parameter: true,
                 ty: self.types.get(&param.ty).cloned().unwrap_or_default(),
             };
             (param.name.clone(), binding)
@@ -55,6 +74,7 @@ impl Checker<'_> {
                     let ty = declared.or_else(|| self.expr_types.get(&expr.node));
                     let binding = Binding {
                         mutable: *mutable,
+                        is_parameter: false,
                         ty: ty.cloned().unwrap_or_default(),
                     };
                     bindings.insert(name.clone(), binding);
@@ -218,6 +238,8 @@ impl Checker<'_> {
         let place = ir::render_place(target, path);
         let message = if target == "self" {
             format!("cannot assign to '{place}': the method receiver is not `&mut self`")
+        } else if binding.is_parameter {
+            format!("cannot assign to '{place}': '{target}' is a parameter")
         } else if path.is_empty() {
             format!(
                 "cannot assign to immutable binding '{target}'; declare it as `let mut {target}`"
@@ -228,11 +250,13 @@ impl Checker<'_> {
             )
         };
         let help = if target == "self" {
-            "declare the method receiver as `&mut self` to update the caller's value"
+            "declare the method receiver as `&mut self` to update the caller's value".to_string()
         } else if self.reference_kind(binding).as_deref() == Some("RefMut") {
-            "`*` writes the value behind a reference: `*name = value`"
+            "`*` writes the value behind a reference: `*name = value`".to_string()
+        } else if binding.is_parameter {
+            change_parameter(target, &binding.ty)
         } else {
-            "use `let mut` for bindings that are reassigned"
+            "use `let mut` for bindings that are reassigned".to_string()
         };
         self.diagnostics
             .push(Diagnostic::error("E1266", message, self.file, span).with_help(help));
@@ -256,7 +280,7 @@ impl Checker<'_> {
             None if binding.is_some_and(|binding| binding.mutable) => return,
             None => (
                 format!("cannot take mutable borrow of immutable binding '{root}'"),
-                format!("declare `{root}` as `let mut {root}`"),
+                make_mutable(root, binding),
             ),
         };
         self.diagnostics
@@ -372,7 +396,7 @@ impl Checker<'_> {
             ),
             None => (
                 format!("binding '{root}' is immutable"),
-                format!("declare `{root}` as `let mut {root}`"),
+                make_mutable(root, Some(binding)),
             ),
         };
         self.diagnostics.push(

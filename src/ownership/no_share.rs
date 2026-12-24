@@ -57,7 +57,7 @@ pub fn check_no_share(
             let (label, help) = match &share.later_use {
                 Some(_) => (
                     format!("{keeper}{in_loop}"),
-                    "remove the later use, or build the value again for one of the two; without `#[no_share]` the compiler adds the owner",
+                    "move the later use before this place, remove it, or build the value again for one of the two; without `#[no_share]` the compiler adds the owner",
                 ),
                 None => (
                     format!("{keeper}{in_loop}, and {}", reason_text(&share)),

@@ -30,6 +30,25 @@ agent-tasks: E1277 in 2 tasks: branch-move, store-map
 
 `DIR/results.json` has the same data.
 
+## Results
+
+On 2026-12-24 the model Sonnet 5.6 worked on all 27 tasks, one agent for each task, with the guide and the compiler only. All 27 answers were right, and 26 of them had no version that did not compile. The two versions of `from-rust` with errors (`E1001`, `E0001`) had extra lines that the agent had added to `main` for a test of its own. No answer had a mistake against the memory rules. A task took 20 to 160 seconds and about 100,000 tokens, nearly all of them for what the agent reads before it starts.
+
+Each agent also wrote what it had missed. What two or more agents named was corrected:
+
+| What was missing | Tasks | Correction |
+|---|---|---|
+| What `map.get`, `map.entries`, `vec.pop`, `vec.last`, `vec.set` and `vec.take_at` return | `enum-with-map`, `generic-stack`, `keep-parameter`, `part-of-drop-value`, `take-from-vector`, `undo-moves` | guide: table of library calls |
+| Loops, `?` and `let .. else` | `channel-end`, `early-return`, `loop-update`, `pass-file` | guide: a program with all of them |
+| An element of a vector behind a `RefMut`, and passing a `RefMut` on | `change-for-caller`, `change-the-best`, `two-accounts` | guide |
+| A handled panic still writes its message to standard error | `failed-orders`, `lock-after-panic`, `task-that-panics` | guide |
+| The help did not name the way that fits: `E1266` for a parameter, `E1277` for a function of the program, `E1372` | `change-for-caller`, `needless-close`, `no-share` | the three help texts |
+| `return`, `break` and `?` also end files and run `drop` | `drop-or-complete`, `early-return` | guide |
+| A change never reaches a copy | `shared-vector`, `undo-moves` | guide |
+| The parts of a value with one owner can move into a new value | `branch-move`, `enum-with-map` | guide |
+| What a guard is, and how to get the value out of a lock | `lock-after-panic`, `tasks-share-map` | guide: a program with a lock, tasks and a channel |
+| `aic context` lists callers and dependencies of functions with the same name in other modules | `take-from-vector`, `undo-moves` | open, a defect of the tool |
+
 ## The tasks
 
 | Task | Rule |

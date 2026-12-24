@@ -405,6 +405,71 @@ fn a_reference_only_lends_the_value() {
     ]);
 }
 
+/// A parameter has no `let` that could become a `let mut`, so the help must not
+/// say so. The texts were wrong until the test with AI agents (3.17).
+#[test]
+fn the_help_for_a_parameter_names_what_works() {
+    let change = "to change the value of the caller, declare the parameter as `p: RefMut[P]` and pass `&mut` of a place; for a change that stays in this function, start it with `let mut p = p;`";
+    let read = "`*` reads the value behind a reference: `*name`";
+    let lend =
+        "a function that changes the value of its caller has a parameter of the type `RefMut[T]`";
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("fn f(p: P) -> () { p.x = 2; }", "E1266", &[change]),
+        (
+            "fn f(p: P) -> () { p = P { x: 1, y: 1 }; }",
+            "E1266",
+            &[change],
+        ),
+        ("fn f(p: P) -> () { p.bump(); }", "E1266", &[change]),
+        ("fn f(p: P) -> () { set(&mut p.x, 2); }", "E1267", &[change]),
+        (
+            "fn f() -> () { let p = P { x: 1, y: 1 }; p.x = 2; }",
+            "E1266",
+            &["use `let mut` for bindings that are reassigned"],
+        ),
+        (
+            "fn f() -> () { let p = P { x: 1, y: 1 }; set(&mut p.x, 2); }",
+            "E1267",
+            &["declare `p` as `let mut p`"],
+        ),
+        (
+            "fn g(p: P) -> Int { p.x } fn f(p: RefMut[P]) -> Int { g(p) }",
+            "E1214",
+            &[read, lend],
+        ),
+        (
+            "fn g(p: P) -> Int { p.x } fn f(p: Ref[P]) -> Int { g(p) }",
+            "E1214",
+            &[read],
+        ),
+        // Both ways of the help.
+        (
+            "fn f(p: RefMut[P]) -> () { p.x = 2; } fn g(p: P) -> P { let mut p = p; f(&mut p); p }",
+            "",
+            &[],
+        ),
+    ];
+    for (source, code, help) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        fs::write(
+            &path,
+            format!("{PRELUDE}{source}\nfn main() -> Int {{ 0 }}\n"),
+        )
+        .expect("write source");
+        let front = run_on_compiler_stack("references", || run_frontend(&path))
+            .expect("compiler thread")
+            .expect("frontend");
+        let errors = front.diagnostics.iter();
+        let mut errors = errors.filter(|found| matches!(found.severity, Severity::Error));
+        let found = errors.next();
+        assert!(errors.next().is_none(), "more than one error for {source}");
+        assert_eq!(found.map_or("", |found| &found.code), *code, "{source}");
+        let found = found.map(|found| &found.help[..]).unwrap_or_default();
+        assert_eq!(found, *help, "{source}");
+    }
+}
+
 #[test]
 fn an_argument_does_not_overlap_with_what_the_call_changes() {
     check_all(&[

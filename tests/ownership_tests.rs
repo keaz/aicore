@@ -754,6 +754,36 @@ fn the_help_for_an_element_names_the_functions_that_take_it() {
     }
 }
 
+/// The help of `E1277` offers to change the called function only when that is a
+/// way: not for a function of `std`, and not for one that returns the value.
+#[test]
+fn the_help_for_a_moved_value_names_the_called_function_only_when_it_can_change() {
+    let cases = [
+        ("finish(m)", true),
+        ("map.close_map(m)", false),
+        ("{ let n = same(m); map.size(n) }", false),
+    ];
+    for (call, can_change) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        let source = format!(
+            "{PRELUDE}fn same(m: Map[String, Int]) -> Map[String, Int] {{ m }}\nfn main() -> Int {{ let m = open(); {call}; map.size(m) }}"
+        );
+        fs::write(&path, source).expect("write source");
+        let front = run_on_compiler_stack("ownership", || run_frontend(&path))
+            .expect("compiler thread")
+            .expect("frontend");
+        let found = front.diagnostics.iter().find(|found| found.code == "E1277");
+        let help = &found.unwrap_or_else(|| panic!("no E1277 for {call}")).help;
+        assert_eq!(
+            help.iter()
+                .any(|help| help.contains("remove what keeps it there")),
+            can_change,
+            "{help:?} for {call}"
+        );
+    }
+}
+
 #[test]
 fn drop_is_only_for_types_that_run_it() {
     // `drop` never ran for the first group. For the second it would change a
