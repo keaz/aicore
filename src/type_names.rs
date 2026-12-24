@@ -743,6 +743,25 @@ impl<'a> Names<'a> {
         }
     }
 
+    /// `$as:Type`, the function that stands for a cast, with the names of the
+    /// types in it replaced.
+    fn cast(&mut self, function: &str, span: Span) -> String {
+        let is_name = |c: char| c == '_' || c == '.' || c.is_alphanumeric();
+        let mut rest = &function[ast::CAST_BUILTIN_PREFIX.len()..];
+        let mut replaced = ast::CAST_BUILTIN_PREFIX.to_string();
+        while let Some(first) = rest.chars().next() {
+            let end = rest.find(|c| is_name(c) != is_name(first));
+            let (part, after) = rest.split_at(end.unwrap_or(rest.len()));
+            let new = match is_name(first) {
+                true => self.renamed(part, Group::Types, span),
+                false => None,
+            };
+            replaced.push_str(new.as_deref().unwrap_or(part));
+            rest = after;
+        }
+        replaced
+    }
+
     fn item(&mut self, item: &mut ast::Item) {
         match item {
             ast::Item::Function(func) => self.function(func),
@@ -947,6 +966,9 @@ impl<'a> Names<'a> {
         let span = expr.span;
         match &mut expr.kind {
             Int(..) | Float(..) | Bool(_) | Char(_) | String(_) | Unit | Continue { .. } => {}
+            Var(name) if name.starts_with(ast::CAST_BUILTIN_PREFIX) => {
+                *name = self.cast(name, span);
+            }
             Var(name) => {
                 self.path(name, span);
                 self.struct_let(name, span, false);

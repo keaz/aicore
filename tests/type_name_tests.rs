@@ -951,3 +951,28 @@ fn a_path_that_names_nothing_is_an_error() {
         }
     });
 }
+
+#[test]
+fn a_cast_names_the_type_of_its_module() {
+    let kinds = "module kinds;\ntype Count = Int;\n\
+                 pub fn wide(n: Int8) -> Count { n as Count }\n";
+    let main = "module app.main;\nimport kinds;\nimport std.io;\n\
+                type Count = Float;\n\
+                fn main() -> Int effects { io } capabilities { io } {\n\
+                \x20   let n: Int8 = 3;\n\
+                \x20   let own: Float = 0.5 + (n as Count);\n\
+                \x20   let other: Int = (n as kinds.Count) + kinds.wide(n);\n\
+                \x20   println_str(f\"{own} {other}\");\n\
+                \x20   0\n\
+                }\n";
+    assert_eq!(
+        printed(&[("kinds.aic", kinds), ("main.aic", main)]),
+        ["3.5 6"]
+    );
+    let main = "module app.main;\nimport kinds;\nfn main() -> Int { true as kinds.Count }\n";
+    let errors = errors(&[("kinds.aic", kinds), ("main.aic", main)]);
+    assert_eq!(
+        errors,
+        ["E1305 `as` converts between numeric types only, found 'Bool' as 'kinds.Count'"]
+    );
+}
