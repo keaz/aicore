@@ -4863,7 +4863,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
 
-                    template.push_str(&literal);
+                    template.push_str(&crate::ast::escape_template_text(&literal));
                     literal.clear();
 
                     let expr_start = cursor + ch.len_utf8();
@@ -4971,13 +4971,13 @@ impl<'a> Parser<'a> {
             }
         }
 
-        template.push_str(&literal);
         if args.is_empty() {
             return Some(Expr {
-                kind: ExprKind::String(template),
+                kind: ExprKind::String(literal),
                 span: token_span,
             });
         }
+        template.push_str(&crate::ast::escape_template_text(&literal));
         Some(Expr {
             kind: ExprKind::TemplateLiteral { template, args },
             span: token_span,

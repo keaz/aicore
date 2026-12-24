@@ -2402,20 +2402,14 @@ impl<'a> Printer<'a> {
     fn template_literal(&mut self, template: &str, args: &[ir::Expr], indent: usize) {
         self.out.push('f');
         self.out.push('"');
-        let mut cursor = 0usize;
-        for (idx, arg) in args.iter().enumerate() {
-            let placeholder = format!("{{{idx}}}");
-            let Some(rel) = template[cursor..].find(&placeholder) else {
-                break;
-            };
-            let split_at = cursor + rel;
-            escape_template_literal_segment_into(&mut self.out, &template[cursor..split_at]);
-            self.out.push('{');
-            self.nested(arg, indent);
-            self.out.push('}');
-            cursor = split_at + placeholder.len();
+        for (idx, text) in crate::ast::template_texts(template).iter().enumerate() {
+            escape_template_literal_segment_into(&mut self.out, text);
+            if let Some(arg) = args.get(idx) {
+                self.out.push('{');
+                self.nested(arg, indent);
+                self.out.push('}');
+            }
         }
-        escape_template_literal_segment_into(&mut self.out, &template[cursor..]);
         self.out.push('"');
     }
 

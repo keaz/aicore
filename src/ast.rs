@@ -826,6 +826,35 @@ pub const DISCARD_BINDING: &str = "_";
 /// argument (`f"{n}"` with an `Int`): it renders the value as text.
 pub const DISPLAY_BUILTIN: &str = "$display";
 
+/// The literal texts of `template`, the template of a `TemplateLiteral`: the
+/// text before each of its placeholders `{0}`, `{1}`, .. and the text after
+/// the last one. A literal brace is doubled in a template, as in the source,
+/// so `{{0}}` is the text `{0}` and not a placeholder.
+pub fn template_texts(template: &str) -> Vec<String> {
+    let mut texts = vec![String::new()];
+    let mut rest = template;
+    while let Some(ch) = rest.chars().next() {
+        rest = &rest[ch.len_utf8()..];
+        let is_brace = matches!(ch, '{' | '}');
+        if is_brace && rest.starts_with(ch) {
+            rest = &rest[1..];
+        } else if ch == '{' {
+            rest = rest.split_once('}').map_or("", |(_, after)| after);
+            texts.push(String::new());
+            continue;
+        }
+        if let Some(text) = texts.last_mut() {
+            text.push(ch);
+        }
+    }
+    texts
+}
+
+/// `text` with its braces doubled, for a template.
+pub fn escape_template_text(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
+}
+
 /// Builtin callee that template lowering (`src/template_lowering.rs`) puts in
 /// place of an interpolated template literal: `f"a {x} b {y}"` becomes
 /// `$template_format("a {0} b {1}", x, y)`. Code generation formats it

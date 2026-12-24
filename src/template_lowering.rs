@@ -345,12 +345,33 @@ impl TemplateLowerer {
             .iter()
             .map(|arg| self.lower_expr(arg))
             .collect::<Vec<_>>();
+        let texts = crate::ast::template_texts(template);
         if lowered_args.is_empty() {
             return ir::Expr {
                 node: root_node,
-                kind: ir::ExprKind::String(template.to_string()),
+                kind: ir::ExprKind::String(texts.concat()),
                 span,
             };
+        }
+
+        // The runtime takes every `{N}` for a placeholder. A literal `{` that
+        // could begin one goes to it as one more argument, `"{"`.
+        let mut has_brace_arg = false;
+        let brace_placeholder = format!("{{{}}}", lowered_args.len());
+        let mut format = String::new();
+        for (idx, text) in texts.iter().enumerate() {
+            let mut chars = text.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '{' && chars.peek().is_some_and(char::is_ascii_digit) {
+                    has_brace_arg = true;
+                    format.push_str(&brace_placeholder);
+                } else {
+                    format.push(ch);
+                }
+            }
+            if idx < lowered_args.len() {
+                format.push_str(&format!("{{{idx}}}"));
+            }
         }
 
         // `$template_format(template, arg0, arg1, ...)`: code generation
@@ -358,12 +379,19 @@ impl TemplateLowerer {
         // whatever the file imports (#507).
         let template_arg = ir::Expr {
             node: self.fresh_node(),
-            kind: ir::ExprKind::String(template.to_string()),
+            kind: ir::ExprKind::String(format),
             span,
         };
-        let mut call_args = Vec::with_capacity(lowered_args.len() + 1);
+        let mut call_args = Vec::with_capacity(lowered_args.len() + 2);
         call_args.push(template_arg);
         call_args.extend(lowered_args);
+        if has_brace_arg {
+            call_args.push(ir::Expr {
+                node: self.fresh_node(),
+                kind: ir::ExprKind::String("{".to_string()),
+                span,
+            });
+        }
         self.make_call(
             root_node,
             crate::ast::TEMPLATE_FORMAT_BUILTIN,
@@ -610,6 +638,36 @@ fn main(name: String) -> String {
         };
         let original_tail = original.body.tail.as_ref().expect("tail expression");
         assert_eq!(tail.node, original_tail.node);
+    }
+
+    #[test]
+    fn literal_braces_do_not_become_placeholders() {
+        let ir = parse_ir(r#"fn main(a: String) -> String { f"{{0}}{{x}}-{a}" }"#);
+        let ir::Item::Function(function) = &ir.items[0] else {
+            panic!("expected function item");
+        };
+        let tail = function.body.tail.as_ref().expect("tail expression");
+        let ir::ExprKind::TemplateLiteral { template, .. } = &tail.kind else {
+            panic!("expected template literal");
+        };
+        assert_eq!(template, "{{0}}{{x}}-{0}");
+        assert_eq!(crate::ast::template_texts(template), ["{0}{x}-", ""]);
+
+        let lowered = lower_template_literals(&ir);
+        let ir::Item::Function(function) = &lowered.items[0] else {
+            panic!("expected function item");
+        };
+        let tail = function.body.tail.as_ref().expect("tail expression");
+        let ir::ExprKind::Call { args, .. } = &tail.kind else {
+            panic!("expected lowered format call");
+        };
+        let text = |expr: &ir::Expr| match &expr.kind {
+            ir::ExprKind::String(text) => text.clone(),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(args.len(), 3);
+        assert_eq!(text(&args[0]), "{1}0}{x}-{0}");
+        assert_eq!(text(&args[2]), "{");
     }
 
     #[test]

@@ -537,20 +537,14 @@ fn render_expr(expr: &Expr) -> String {
 
 fn render_template_literal(template: &str, args: &[Expr]) -> String {
     let mut out = String::from("f\"");
-    let mut cursor = 0usize;
-    for (idx, arg) in args.iter().enumerate() {
-        let placeholder = format!("{{{idx}}}");
-        let Some(rel) = template[cursor..].find(&placeholder) else {
-            break;
-        };
-        let split_at = cursor + rel;
-        push_escaped_template_segment(&mut out, &template[cursor..split_at]);
-        out.push('{');
-        out.push_str(&render_expr(arg));
-        out.push('}');
-        cursor = split_at + placeholder.len();
+    for (idx, text) in crate::ast::template_texts(template).iter().enumerate() {
+        push_escaped_template_segment(&mut out, text);
+        if let Some(arg) = args.get(idx) {
+            out.push('{');
+            out.push_str(&render_expr(arg));
+            out.push('}');
+        }
     }
-    push_escaped_template_segment(&mut out, &template[cursor..]);
     out.push('"');
     out
 }

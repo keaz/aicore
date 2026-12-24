@@ -2762,6 +2762,41 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_fstrings_keep_literal_braces_with_digits() {
+    // `{0}` in the text was taken for the place of an argument: the first
+    // line was `x-x`.
+    let src = r#"
+import std.io;
+import std.string;
+import std.vec;
+
+fn wrap(a: String) -> String { f"{{0}}{a}{{1}}" }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let a = "x";
+    let b = "y";
+    let value = "{0}{1}";
+    println_str(f"{{0}}-{a}");
+    println_str(f"{{1}}-{a}-{b}-{{0}}{{2}}");
+    println_str(f"\{0\}{{}}{a}{{{b}}}");
+    println_str(f"{{{{0}}}}{a}{{0{b}}}{{00}}");
+    println_str(f"{value}-{a}-{{1}}-{value}");
+    println_str(f"{wrap(a)}{{0}}");
+    println_str(string.format("{1}{0}{2}", [value, "b"]));
+    println_str(string.format(f"{{0}}-{a}", ["arg"]));
+    println_str(f"{{0}}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "{0}-x\n{1}-x-y-{0}{2}\n{0}{}x{y}\n{{0}}x{0y}{00}\n{0}{1}-x-{1}-{0}{1}\n{0}x{1}{0}\nb{0}{1}{2}\narg-x\n{0}\n"
+    );
+}
+
+#[test]
 fn exec_string_format_positional_placeholders_and_composition() {
     let src = r#"
 import std.io;
