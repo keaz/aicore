@@ -9273,7 +9273,13 @@ impl<'a> Checker<'a> {
                             "cannot fully resolve return type for generic call '{}': inferred '{}'",
                             rendered_path, ret_ty
                         );
-                        if expected_ty.is_some() && has_own_cause {
+                        // An expected type with a hole is not the last word: a
+                        // later use, or the `let` around the call, still says
+                        // the type. A failed argument keeps the call open.
+                        let is_final = expected_ty.is_some_and(|ty| {
+                            !contains_unresolved_type(ty) || !failed_params.is_empty()
+                        });
+                        if is_final && has_own_cause {
                             self.diagnostics.push(
                                 Diagnostic::error("E1212", message, self.file, expr.span)
                                     .with_help(
@@ -23251,7 +23257,8 @@ fn main() -> Int { 0 }
 
     #[test]
     fn a_let_pattern_without_a_complete_type_is_one_error() {
-        let types = "struct P[T] { x: T, y: Int }\nfn take(x: Option[Int]) -> Int { 1 }\n";
+        let types = "struct P[T] { x: T, y: Int }\nfn take(x: Option[Int]) -> Int { 1 }\n\
+                     fn none[T]() -> Option[T] { None }\n";
         let pair = Some("Tuple[Option[Int], Int]");
         for (body, about, example) in [
             (
@@ -23280,6 +23287,11 @@ fn main() -> Int { 0 }
                 Some("P[Option[Int]]"),
             ),
             (
+                "let P { x: a, .. } = P { x: none(), y: 1 };",
+                "the value of this `let` pattern",
+                Some("P[Option[Int]]"),
+            ),
+            (
                 "let P { x: (a, b), .. } = P { x: (None, 2), y: 1 };",
                 "the value of this `let` pattern",
                 Some("P[Tuple[Option[Int], Int]]"),
@@ -23299,6 +23311,7 @@ fn main() -> Int { 0 }
                 "let binding 'p'",
                 None,
             ),
+            ("let p = P { x: none(), y: 1 };", "let binding 'p'", None),
             (
                 "let Some(x) = None else { return 1; };",
                 "let binding 'x'",

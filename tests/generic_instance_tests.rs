@@ -214,6 +214,35 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_later_use_types_a_call_in_a_struct_literal() {
+    // The field expects a `Vec[T]`, and that does not say what `T` is. The call
+    // was `E1212` at once, and the later use came too late.
+    assert_lines(
+        r#"
+import std.io;
+import std.vec;
+
+struct Row[T] { cells: Vec[T], id: Int }
+fn blank[T]() -> Option[T] { None }
+struct Slot[T] { value: Option[T] }
+fn total(row: Row[Int]) -> Int { vec.vec_len(row.cells) + row.id }
+fn names(row: Row[String]) -> Int { vec.vec_len(row.cells) + row.id }
+fn text(slot: Slot[String]) -> String { match slot.value { Some(text) => text, None => "none" } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let empty = Row { cells: vec.new_vec(), id: 4 };
+    let mut row = Row { cells: vec.new_vec(), id: 5 };
+    row.cells = vec.push(row.cells, "a");
+    let slot = Slot { value: blank() };
+    println_str(f"{total(empty)} {names(row)} {text(slot)}");
+    0
+}
+"#,
+        &["4 6 none"],
+    );
+}
+
+#[test]
 fn code_generation_does_not_guess_an_instance() {
     let source = r#"
 trait Tag[T] { fn tag(self: T) -> Int; }
