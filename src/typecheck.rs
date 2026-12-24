@@ -3809,6 +3809,7 @@ impl<'a> Checker<'a> {
         // `&&` that joins repeated clauses is not checked as one operator.
         for requires in func.requires_clauses() {
             let mut contract_ctx = ExprContext::default();
+            let errors = self.error_count();
             let ty = self.check_expr(
                 requires,
                 &mut locals.clone(),
@@ -3827,12 +3828,15 @@ impl<'a> Checker<'a> {
                     .with_help(format!("found `{}`", ty)),
                 );
             }
+            self.check_contract_changes(requires, &locals, errors);
         }
 
         for ensures in func.ensures_clauses() {
             let mut contract_locals = locals.clone();
             contract_locals.insert("result".to_string(), ret_type.clone());
+            let names = contract_locals.clone();
             let mut contract_ctx = ExprContext::default();
+            let errors = self.error_count();
             let ty = self.check_expr(
                 ensures,
                 &mut contract_locals,
@@ -3851,6 +3855,7 @@ impl<'a> Checker<'a> {
                     .with_help(format!("found `{}`", ty)),
                 );
             }
+            self.check_contract_changes(ensures, &names, errors);
         }
 
         let mut body_ctx = ExprContext {
@@ -6095,6 +6100,8 @@ impl<'a> Checker<'a> {
                         .unwrap_or_else(|| "<?>".to_string()),
                 );
             }
+            let names = locals.clone();
+            let errors = self.error_count();
             let mut ctx = ExprContext::default();
             self.current_invariant = Some(self.invariant_key(None, &strukt.name));
             let ty = self.check_expr(inv, &mut locals, &BTreeSet::new(), &mut ctx, true);
@@ -6107,6 +6114,7 @@ impl<'a> Checker<'a> {
                     inv.span,
                 ));
             }
+            self.check_contract_changes(inv, &names, errors);
         }
     }
 

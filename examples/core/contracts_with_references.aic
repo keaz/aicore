@@ -1,0 +1,24 @@
+// A contract only reads. `*account` and `account.balance` use the value behind
+// a `RefMut`, and `&*account` lends it to a function that takes a `Ref`.
+import std.io;
+
+struct Account {
+    balance: Int,
+    limit: Int,
+}
+
+fn available(account: Ref[Account]) -> Int {
+    account.balance + account.limit
+}
+
+fn withdraw(account: RefMut[Account], amount: Int) -> Int requires amount > 0 requires available(&*account) >= amount ensures account.balance == result {
+    account.balance -= amount;
+    account.balance
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut account = Account {balance: 100, limit: 50};
+    let rest = withdraw(&mut account, 58);
+    print_int(rest);
+    0
+}

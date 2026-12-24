@@ -27,6 +27,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them
 - `core/box_list.aic`, `core/box_tree.aic`, `core/box_expression_ast.aic` - recursive types through `Box` and `Vec`: a list with a million cells, a search tree, and an expression language with nested patterns and JSON
 - `core/references.aic` - functions that change a value of their caller through a `RefMut`, borrows that end at the last use, and closures with a reference; `core/references_invalid.aic` shows the errors
+- `core/contracts_with_references.aic` - contracts that read a value behind a `RefMut` without changing it
 - `core/change_behind_reference.aic` - statements that make the new value of a place behind a `RefMut` from the old one, for maps, options, vectors and types with a `drop` method
 - `core/update_element.aic` - `v[i] = change(v[i])` in `#[no_share]` functions: the old element moves into the new one, for elements, their parts and generic code
 - `core/element_references.aic` - references to elements of a `Vec` that changes in a loop, is in a shared box, or has maps and values with a `drop` method as elements

@@ -53,6 +53,11 @@ fn main() -> Int {
   - `invariant` must have type `Bool` (`E1203`)
 - `ensures` expressions may reference synthetic `result` bound to the function return value type.
 - Contracts run in pure mode; effectful calls in contract expressions are rejected (`E2002`), and so is `return` (`E1279`).
+- A contract only reads. It runs at each call, but not when the verifier proves it, so a change in it would come and go. `E2002` rejects each change of a parameter, `self`, `result` or a field from inside a contract:
+  - an assignment to it or to a part of it, `&mut` of it, and a `&mut self` method on it, also when it is a copy that belongs to the function
+  - any use of a `RefMut` except reading the value: `c.n`, `*c`, `c.get()` and `look(&*c)` are fine, `grow(c)` is not
+  - names that the contract itself binds can change, such as a `let mut` in a closure that it passes on
+  - a contract can call a function value (`requires is_valid(x)` with `is_valid: Fn(Int) -> Bool`). Its type does not say what it captured, so the compiler does not see a change through a captured `RefMut`: give such a function closures that only read.
 - Static contract verifier (`verify_static`) classifies obligations into:
   - statically false: compile-time error (`E4001`, `E4002`, `E4004`), for example `requires 1 > 2`, or `requires x < 0` for a `UInt8`
     - `E4002` is also the error for an `ensures` clause that is false for a value which some call returns. It shows the place of that value.
@@ -72,6 +77,7 @@ fn main() -> Int {
 
 ## Diagnostic mapping
 
+- `E2002`: a contract with an effect, or one that changes a value
 - `E4001`: statically false `requires`
 - `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual runtime obligation (note)

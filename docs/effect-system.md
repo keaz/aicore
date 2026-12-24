@@ -56,7 +56,7 @@ Violation model:
 Diagnostics:
 
 - `E2001`: a call or loop needs an effect the function does not declare.
-- `E2002`: an effectful call inside a contract.
+- `E2002`: an effectful call inside a contract, or a contract that changes a value.
 - `E2003`: unknown effect.
 - `E2004`: duplicate effect declaration.
 - `E2005`: transitive effect path requires undeclared effect.

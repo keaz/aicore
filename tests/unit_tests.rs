@@ -2237,6 +2237,59 @@ fn main() -> Int {
 }
 
 #[test]
+fn unit_contracts_that_change_a_value_report_e2002() {
+    let codes = |method: &str, item: &str| {
+        let src = format!(
+            "struct C {{ n: Int }}\n\
+             impl C {{\n\
+                 fn grow(&mut self) -> Int {{ self.n += 7; self.n }}\n\
+                 fn get(self) -> Int {{ self.n }}\n\
+                 {method}\n\
+             }}\n\
+             fn grow(c: RefMut[C]) -> Int {{ c.n += 7; c.n }}\n\
+             fn look(c: Ref[C]) -> Int {{ c.n }}\n\
+             {item}\n\
+             fn main() -> Int {{ 0 }}\n"
+        );
+        let ir = lower(&src);
+        let (res, _) = resolve(&ir, "unit.aic");
+        let out = check(&ir, &res, "unit.aic");
+        let errors = out.diagnostics.iter().filter(|d| d.is_error());
+        errors.map(|d| d.code.clone()).collect::<Vec<_>>()
+    };
+    let refused = [
+        "fn f(c: RefMut[C]) -> Int requires grow(c) > 0 { 0 }",
+        "fn f(c: RefMut[C]) -> Int ensures grow(c) > result { 0 }",
+        "fn f(c: RefMut[C]) -> Int requires c.grow() > 0 { 0 }",
+        "fn f(c: RefMut[C]) -> Int requires (|d: RefMut[C]| -> Int { grow(d) })(c) > 0 { 0 }",
+        "fn f(c: RefMut[C]) -> Int requires (if true { c.n = 1; true } else { false }) { 0 }",
+        "fn f(c: C) -> Int requires c.grow() > 0 { 0 }",
+        "fn f(c: C) -> Int requires grow(&mut c) > 0 { 0 }",
+        "fn f() -> C ensures result.grow() > 0 { C { n: 1 } }",
+        "struct I { c: C } invariant c.grow() > 0",
+        "struct J { n: Int } invariant (if true { n = 1; true } else { false })",
+    ];
+    for item in refused {
+        assert_eq!(codes("", item), ["E2002"], "{item}");
+    }
+    for clause in ["requires self.grow() > 0", "ensures grow(&mut self) > 0"] {
+        let method = format!("fn f(&mut self) -> Int {clause} {{ self.n }}");
+        assert_eq!(codes(&method, ""), ["E2002"], "{clause}");
+    }
+    let allowed = [
+        "fn f(c: RefMut[C]) -> Int requires c.n > 0 && (*c).n > 0 && c.get() > 0 { grow(c) }",
+        "fn f(c: RefMut[C]) -> Int requires look(&*c) > 0 ensures c.n == result { grow(c) }",
+        "fn f(n: RefMut[Int]) -> Int requires *n > 0 { *n = 0; *n }",
+        "fn f(c: C) -> Int requires (if true { let mut c = c; c.grow() > 0 } else { false }) { 0 }",
+        "fn f() -> C ensures look(&result) > 0 { C { n: 1 } }",
+        "struct I { c: C } invariant c.get() > 0",
+    ];
+    for item in allowed {
+        assert_eq!(codes("", item), [""; 0], "{item}");
+    }
+}
+
+#[test]
 fn unit_names_without_let_mut_report_e1266() {
     let codes = |body: &str| {
         let src = format!(

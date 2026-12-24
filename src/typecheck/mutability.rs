@@ -5,6 +5,9 @@
 //! that is not a place, `E1335` a `&mut` that would get around an invariant, and
 //! `E1336` a reference to the number of a handle.
 //!
+//! A contract may change nothing outside of itself (`E2002`): it runs at every
+//! call, unless the verifier proves it.
+//!
 //! Whether two borrows go together is not decided here: the ownership pass
 //! follows them through the program (`ownership/loans.rs`).
 
@@ -31,6 +34,8 @@ enum Origin {
     /// A pattern in `match`, `if let` or `while let`, the name of a `for` loop, or
     /// a `let` that takes a value apart.
     Pattern,
+    /// Declared outside of the contract that uses it.
+    OutsideContract,
 }
 
 /// The names in scope.
@@ -86,6 +91,69 @@ impl Checker<'_> {
         });
         let bindings = params.collect();
         self.check_mutability_in_block(&func.body, &bindings);
+    }
+
+    /// Reports each change that the contract `clause` makes to `names`, the
+    /// parameters, fields or result that it can use, with their types. It runs
+    /// after the check of the types, and says nothing when that added an error
+    /// to the `errors_before`.
+    pub(super) fn check_contract_changes(
+        &mut self,
+        clause: &ir::Expr,
+        names: &BTreeMap<String, String>,
+        errors_before: usize,
+    ) {
+        if self.error_count() > errors_before {
+            return;
+        }
+        let bindings = names.iter().map(|(name, ty)| {
+            let binding = Binding {
+                mutable: false,
+                origin: Origin::OutsideContract,
+                ty: ty.clone(),
+            };
+            (name.clone(), binding)
+        });
+        let bindings = bindings.collect();
+        self.check_mutability_in_expr(clause, &bindings);
+    }
+
+    fn report_change_in_contract(
+        &mut self,
+        change: String,
+        (name, binding): (&str, &Binding),
+        span: crate::span::Span,
+    ) {
+        let (value, loan) = match self.reference_kind(binding) {
+            Some(_) => (format!("*{name}"), format!("&*{name}")),
+            None => (name.to_string(), format!("&{name}")),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E2002",
+                format!("contracts must be pure: {change}"),
+                self.file,
+                span,
+            )
+            .with_help(format!(
+                "a contract runs at each call and only reads: use the value `{value}`, or lend it with `{loan}` to a function that takes a `Ref`"
+            )),
+        );
+    }
+
+    /// A `RefMut` from outside of a contract is read where a value is needed. Any
+    /// other use hands it on to code that can change the value.
+    fn check_reference_in_contract(&mut self, name: &str, expr: &ir::Expr, bindings: &Bindings) {
+        let Some(binding) = bindings.get(name) else {
+            return;
+        };
+        if binding.origin == Origin::OutsideContract
+            && self.reference_kind(binding).as_deref() == Some("RefMut")
+            && !self.dereferences.contains_key(&expr.node)
+        {
+            let change = format!("the `RefMut` '{name}' lets other code change the value");
+            self.report_change_in_contract(change, (name, binding), expr.span);
+        }
     }
 
     fn check_mutability_in_block(&mut self, block: &ir::Block, bindings: &Bindings) {
@@ -250,10 +318,16 @@ impl Checker<'_> {
             }
             ir::ExprKind::Unary { expr: inner, .. }
             | ir::ExprKind::Await { expr: inner }
-            | ir::ExprKind::Try { expr: inner }
-            | ir::ExprKind::FieldAccess { base: inner, .. } => {
+            | ir::ExprKind::Try { expr: inner } => {
                 self.check_mutability_in_expr(inner, bindings);
             }
+            // `name.field` and `*name` read the value of a reference.
+            ir::ExprKind::FieldAccess { base, .. } => {
+                if !matches!(base.kind, ir::ExprKind::Var(_)) {
+                    self.check_mutability_in_expr(base, bindings);
+                }
+            }
+            ir::ExprKind::Var(name) => self.check_reference_in_contract(name, expr, bindings),
             ir::ExprKind::StructInit { fields, .. } => {
                 for (_, value, _) in fields {
                     self.check_mutability_in_expr(value, bindings);
@@ -265,7 +339,6 @@ impl Checker<'_> {
             | ir::ExprKind::Char(_)
             | ir::ExprKind::String(_)
             | ir::ExprKind::Unit
-            | ir::ExprKind::Var(_)
             | ir::ExprKind::Continue { .. } => {}
         }
     }
@@ -293,6 +366,11 @@ impl Checker<'_> {
         let Some(binding) = bindings.get(target) else {
             return;
         };
+        if binding.origin == Origin::OutsideContract {
+            let place = ir::render_place(target, path);
+            let change = format!("this changes '{place}'");
+            return self.report_change_in_contract(change, (target, binding), span);
+        }
         // The type checker reports a write through a `Ref` (`E1298`).
         let is_through_reference = !path.is_empty() && self.reference_kind(binding).is_some();
         if binding.mutable || is_through_reference {
@@ -337,6 +415,10 @@ impl Checker<'_> {
         bindings: &Bindings,
     ) {
         let binding = bindings.get(root);
+        if let Some(binding) = binding.filter(|it| it.origin == Origin::OutsideContract) {
+            let change = format!("`&mut` lets other code change '{place}'");
+            return self.report_change_in_contract(change, (root, binding), span);
+        }
         let reference = binding.and_then(|binding| self.reference_kind(binding));
         let (message, help) = match reference.filter(|_| place != root).as_deref() {
             Some("RefMut") => return,
@@ -449,6 +531,10 @@ impl Checker<'_> {
             return;
         }
         let method = &receiver_call.method;
+        if binding.origin == Origin::OutsideContract {
+            let change = format!("the `&mut self` method '{method}' can change '{place}'");
+            return self.report_change_in_contract(change, (root, binding), call.span);
+        }
         let (why, help) = match self.reference_kind(binding).as_deref() {
             Some("RefMut") => return,
             Some(_) => (
