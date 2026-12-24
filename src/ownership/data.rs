@@ -1062,7 +1062,10 @@ impl<'l> Lowering<'l> {
         scopes.find_map(|scope| scope.get(name).copied())
     }
 
+    /// The place that `expr` names. An element of a vector stands for the whole
+    /// vector here: a change of one element can copy all of them.
     fn place_of(&self, expr: &ir::Expr) -> Option<Place> {
+        let expr = ir::vector_around(expr).unwrap_or(expr);
         match &expr.kind {
             ir::ExprKind::Var(name) => self.lookup(name).map(Place::root),
             ir::ExprKind::FieldAccess { base, field } => {
@@ -1717,6 +1720,9 @@ impl<'l> Lowering<'l> {
     /// `Need::Keep`, the branches of an expression keep their values
     /// themselves; the places that are left are for the caller to keep.
     fn eval(&mut self, expr: &ir::Expr, need: &Need, out: &mut Vec<Step>) -> Value {
+        if ir::element_access(expr).is_some() {
+            return self.eval_place(expr, out);
+        }
         match &expr.kind {
             ir::ExprKind::Int(..)
             | ir::ExprKind::Float(..)
@@ -1837,9 +1843,10 @@ impl<'l> Lowering<'l> {
                 self.eval(inner, &Need::Borrow, out);
                 let place = self.place_of(inner);
                 if let Some(place) = place.as_ref().filter(|_| *mutable) {
-                    if place.copied_storage().is_some() {
-                        // The box gets a content of its own here, not when
-                        // the program writes through the reference.
+                    let is_element = ir::vector_around(inner).is_some();
+                    if is_element || place.copied_storage().is_some() {
+                        // The box or the vector gets a content of its own here,
+                        // not when the program writes through the reference.
                         self.change(place.clone(), expr.span, out);
                     }
                 }
@@ -1879,6 +1886,9 @@ impl<'l> Lowering<'l> {
         let Some(place) = self.place_of(expr) else {
             return Value::default();
         };
+        for index in ir::place_indexes(expr) {
+            self.eval(index, &Need::Borrow, out);
+        }
         self.read(&place, expr.span, out);
         let ty = self.expr_type(expr);
         if self.is_untracked(&ty) {
@@ -2611,6 +2621,10 @@ impl<'l> Lowering<'l> {
             }
             if value.span.is_some() {
                 value.span = Some(expr.span);
+            }
+            if matches!(operand, Operand::Change) && value.places.is_empty() {
+                // A plain receiver can be in a box or in a vector.
+                value.places.extend(self.place_of(expr));
             }
             parts.push((steps, value, operand, self.changes.len()));
         }

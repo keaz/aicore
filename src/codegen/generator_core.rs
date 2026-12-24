@@ -6116,11 +6116,7 @@ impl<'a> Generator<'a> {
             return self.gen_arith_method_call(spec, args, span, fctx);
         }
         if name == crate::ast::INDEX_PANIC_BUILTIN {
-            self.emit_static_panic(
-                "index_out_of_bounds{op:index}: index is out of bounds",
-                span,
-                fctx,
-            );
+            self.emit_static_panic(super::generator_place::INDEX_OUT_OF_BOUNDS, span, fctx);
             fctx.terminated = true;
             return Some(Value {
                 ty: LType::Unit,
@@ -7756,10 +7752,10 @@ impl<'a> Generator<'a> {
             let modes = self.modes_of_symbol(symbol).to_vec();
             let (receiver, temporary_receiver) =
                 self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
-            let rendered_args =
-                self.call_operands(operands, Some(symbol), &modes, receiver.as_deref(), fctx);
+            let (rendered_args, taken) =
+                self.take_operands(operands, Some(symbol), &modes, receiver.as_deref(), fctx);
             if let Some(place) = &receiver_place {
-                self.finish_receiver(place, fctx);
+                self.finish_receiver(place, &taken, fctx);
             }
             self.finish_borrows(&values, fctx);
 
@@ -7848,9 +7844,10 @@ impl<'a> Generator<'a> {
         let modes = self.modes_of(&mangled).to_vec();
         let (receiver, temporary_receiver) =
             self.receiver_storage(by_ref_receiver, &receiver_place, &operands, fctx);
-        let rendered_args = self.call_operands(operands, symbol, &modes, receiver.as_deref(), fctx);
+        let (rendered_args, taken) =
+            self.take_operands(operands, symbol, &modes, receiver.as_deref(), fctx);
         if let Some(place) = &receiver_place {
-            self.finish_receiver(place, fctx);
+            self.finish_receiver(place, &taken, fctx);
         }
         self.finish_borrows(&values, fctx);
         if sig.ret == LType::Unit {

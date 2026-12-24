@@ -1,0 +1,126 @@
+// References to elements of a `Vec`: `&v[i]` and `&mut v[i]`. The rules are the
+// ones of `references.aic`. This file shows them where the vector changes, has
+// a second owner, or keeps values that are not plain data.
+//
+// The compiler does not know the numbers in `v[i]` and `v[j]`, so all elements
+// count as one place. `references_invalid.aic` shows the error for this.
+
+import std.box;
+import std.io;
+import std.map;
+import std.vec;
+
+struct Task {
+    title: String,
+    steps: Vec[String],
+}
+
+struct Board {
+    tasks: Vec[Task],
+}
+
+// Prints when it goes away, so the output shows who owned it and until when.
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Permit {
+    id: Int,
+}
+
+impl Drop[Permit] {
+    fn drop(self: Permit) -> () effects { io } capabilities { io } {
+        println_str(f"permit {self.id} ends");
+    }
+}
+
+struct Seat {
+    permit: Option[Permit],
+    used: Int,
+}
+
+fn task(title: String) -> Task {
+    Task {title: title, steps: ["plan"]}
+}
+
+fn finish(done: RefMut[Task], step: String) -> () {
+    done.title = f"{done.title}!";
+    done.steps = vec.push(done.steps, step);
+}
+
+fn describe(shown: Ref[Task]) -> String {
+    f"{shown.title} {vec.vec_len(shown.steps)}"
+}
+
+fn count(words: Ref[Map[String, Int]], word: String) -> () {
+    let old = match map.get(*words, word) {
+        Some(n) => n,
+        None => 0,
+    };
+    map.insert(*words, word, old + 1);
+}
+
+fn give(seat: RefMut[Seat], id: Int) -> () effects { io } capabilities { io } {
+    seat.permit = Some(Permit {id: id});
+    seat.used += 1;
+}
+
+// A vector that changes in the loop: each turn takes a new reference, and the
+// last use of it comes before the change. A reference that is used after
+// `vec.push` is an error (`E1265`), because the elements can have moved.
+fn grow(start: Vec[String]) -> Vec[String] {
+    let mut words = start;
+    let end = vec.vec_len(words);
+    for i in 0..end {
+        let word = &words[i];
+        words = vec.push(words, f"{*word}{*word}");
+        let last = &mut words[end + i];
+        *last = f"{*last}.";
+    };
+    words
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let words = grow(["a", "b"]);
+    println_str(f"{vec.vec_len(words)} {words[0]} {words[2]} {words[3]}");
+
+    // Two boxes share one board until one of them changes. The change copies
+    // the board, its vector and the task, and nothing else.
+    let mut mine = box.new_box(Board {tasks: [task("draw"), task("test")]});
+    let yours = mine;
+    let title = (*mine).tasks[0].title;
+    finish(&mut (*mine).tasks[0], "color");
+    println_str(f"{describe(&(*mine).tasks[0])}, {describe(&(*yours).tasks[0])}, {title}");
+
+    // The loop reads the vector as it was when the loop started.
+    let mut tasks = (*mine).tasks;
+    for old in tasks {
+        finish(&mut tasks[1], old.title);
+    };
+    println_str(f"{describe(&tasks[1])}, {describe(&(*mine).tasks[1])}");
+
+    // A map has one owner, here the vector. `map.insert` changes it where it is,
+    // so no element has to be taken out and put back.
+    let first: Map[String, Int] = map.new_map();
+    let second: Map[String, Int] = map.new_map();
+    let counts = [first, second];
+    count(&counts[0], "x");
+    count(&counts[0], "x");
+    count(&counts[1], "x");
+    let word = "x";
+    println_str(f"{word} {counts[0][word]} {counts[1][word]}");
+
+    // A value with a `drop` method stays in its element, too. An assignment
+    // through the reference ends the old one at once.
+    let mut seats = [Seat {permit: Some(Permit {id: 1}), used: 1}, Seat {permit: None, used: 0}];
+    give(&mut seats[0], 2);
+    give(&mut seats[1], 3);
+    for i in 0..vec.vec_len(seats) {
+        let permit = &mut seats[i].permit;
+        *permit = None;
+    };
+    println_str(f"used {seats[0].used} {seats[1].used}");
+
+    print_int(vec.vec_len(words) * 10 + seats[0].used);
+    0
+}

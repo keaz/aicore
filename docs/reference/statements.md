@@ -67,7 +67,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - `aic fmt` keeps the compound spelling
 - Methods with a `&mut self` receiver update the caller's value:
   - `value.method(...)` and `Type::method(value, ...)` pass the receiver's storage, so assignments to `self` or its fields inside the method are visible to the caller
-  - the receiver must be a `let mut` binding, a `RefMut`, `self` in another `&mut self` method, or a part of one of these (`E1266`), and no reference to it may be used later (`E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
+  - the receiver must be a `let mut` binding, a `RefMut`, `self` in another `&mut self` method, or a part of one of these, also an element of a `Vec` as in `team[0].bump()` (`E1266`), and no reference to it may be used later (`E1263`); a temporary receiver (`make().bump()`) is allowed and its update is discarded
   - a closure cannot call a `&mut self` method on a captured variable (`E1289`)
   - a `&mut self` method cannot be used as a first-class function value (`let f = C::bump;` is `E1303`); methods with a `self` receiver can (`C::get` has type `Fn(C) -> Int`)
   - `&mut self` is not allowed on `async` methods (`E1299`) or on trait methods used through `dyn Trait` (`E1370`), and an impl must use the same receiver form as its trait (`E1108`)

@@ -253,7 +253,7 @@ The issue stays as it is, with these decisions and additions:
 
 **Added acceptance.** Writing through `RefMut[Vec[Int]]` does not change a vector that shared its storage before. A `Vec` that is changed through `RefMut` in a loop is copied at most once.
 
-**Codes.** `E1332` to `E1336`. **Examples.** `examples/core/references.aic`, `references_invalid.aic`.
+**Codes.** `E1332` to `E1336`. **Examples.** `examples/core/references.aic`, `element_references.aic`, `references_invalid.aic`.
 
 ### 3.5 [#474]: Panic boundary
 

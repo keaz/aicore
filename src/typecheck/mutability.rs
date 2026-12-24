@@ -1,7 +1,8 @@
 //! Which places a program may change: an assignment (`E1266`), a `&mut self`
 //! call (`E1266`) and `&mut place` (`E1267`) need a `let mut` binding, a
-//! `&mut self` receiver or a `RefMut`. `E1268` reports a `&` of something that
-//! is not a place, `E1335` a `&mut` that would get around an invariant, and
+//! `&mut self` receiver or a `RefMut`. An element of a `Vec` is a place as well:
+//! `&mut v[i]` needs a `v` that can change. `E1268` reports a `&` of something
+//! that is not a place, `E1335` a `&mut` that would get around an invariant, and
 //! `E1336` a reference to the number of a handle.
 //!
 //! Whether two borrows go together is not decided here: the ownership pass
@@ -9,6 +10,7 @@
 
 use super::references::is_reference_type;
 use super::*;
+use crate::ast::{render_field_access, ELEMENT_STEP};
 use crate::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 
 #[derive(Debug, Clone)]
@@ -87,8 +89,11 @@ impl Checker<'_> {
             ir::ExprKind::Borrow {
                 mutable,
                 expr: inner,
-            } => match borrowed_path(inner) {
+            } => match self.borrowed_path(inner) {
                 Some((root, place)) => {
+                    for index in ir::place_indexes(inner) {
+                        self.check_mutability_in_expr(index, bindings);
+                    }
                     if self.refuse_handle_number(inner, &place, expr.span) {
                         return;
                     }
@@ -101,11 +106,11 @@ impl Checker<'_> {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "E1268",
-                            "borrow target must be a local variable or field path",
+                            "borrow target must be a local variable, a field path or an element of a Vec",
                             self.file,
                             expr.span,
                         )
-                        .with_help("use `&name`, `&mut name`, or `&name.field` on a local binding"),
+                        .with_help("use `&name`, `&mut name`, `&name.field` or `&name[index]` on a local binding"),
                     );
                     self.check_mutability_in_expr(inner, bindings);
                 }
@@ -280,7 +285,7 @@ impl Checker<'_> {
         let is_handle = field == "handle"
             && (HANDLE_TYPES.contains(&short) || COUNTED_TYPES.contains(&short))
             && info.is_some_and(|info| info.fields.len() == 1);
-        let around = borrowed_path(base).filter(|_| is_handle);
+        let around = self.borrowed_path(base).filter(|_| is_handle);
         let Some((_, around)) = around else {
             return false;
         };
@@ -307,16 +312,17 @@ impl Checker<'_> {
         span: crate::span::Span,
     ) {
         let mut found = None;
-        let mut inner = borrowed;
-        while let ir::ExprKind::FieldAccess { base, field } = &inner.kind {
+        for inner in ir::place_steps(borrowed) {
+            let ir::ExprKind::FieldAccess { base, field } = &inner.kind else {
+                continue;
+            };
             let ty = self.type_with_fields(base);
             let info = self.resolution.structs.get(base_type_name(&ty));
             if !crate::ast::is_dereference(field)
                 && info.is_some_and(|info| info.invariant.is_some())
             {
-                found = borrowed_path(base).map(|(_, around)| (around, ty));
+                found = self.borrowed_path(base).map(|(_, around)| (around, ty));
             }
-            inner = base;
         }
         let Some((around, ty)) = found else {
             return;
@@ -350,7 +356,7 @@ impl Checker<'_> {
             return;
         };
         let receiver = receiver_call.receiver(callee, args);
-        let Some((root, place)) = receiver.and_then(borrowed_path) else {
+        let Some((root, place)) = receiver.and_then(|place| self.borrowed_path(place)) else {
             return;
         };
         let Some(binding) = bindings.get(root) else {
@@ -387,19 +393,18 @@ impl Checker<'_> {
             .with_help(help),
         );
     }
-}
 
-/// The variable at the start of a place, and the place as text. `None` when
-/// `expr` is not a place.
-fn borrowed_path(expr: &ir::Expr) -> Option<(&str, String)> {
-    match &expr.kind {
-        ir::ExprKind::Var(name) => Some((name, name.clone())),
-        ir::ExprKind::FieldAccess { base, field } => {
-            let (root, place) = borrowed_path(base)?;
-            let prefix = place.starts_with('*');
-            let place = crate::ast::render_field_access(&place, prefix, field);
-            Some((root, place))
-        }
-        _ => None,
+    /// The variable at the start of a place, and the place as text. `None` when
+    /// `expr` is not a place.
+    fn borrowed_path<'e>(&self, expr: &'e ir::Expr) -> Option<(&'e str, String)> {
+        let (base, step) = match &expr.kind {
+            ir::ExprKind::Var(name) => return Some((name, name.clone())),
+            ir::ExprKind::FieldAccess { base, field } => (base.as_ref(), field.as_str()),
+            _ if !self.vec_elements.contains(&expr.node) => return None,
+            _ => (ir::element_access(expr)?.0, ELEMENT_STEP),
+        };
+        let (root, place) = self.borrowed_path(base)?;
+        let prefix = place.starts_with('*');
+        Some((root, render_field_access(&place, prefix, step)))
     }
 }

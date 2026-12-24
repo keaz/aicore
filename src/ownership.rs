@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{
     copied_storage, is_dereference, render_field_access, render_place, BOX_CELL_FIELD, DEREF_FIELD,
-    DISCARD_BINDING, REFERENCE_FIELD,
+    DISCARD_BINDING, ELEMENT_STEP, REFERENCE_FIELD,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
@@ -444,6 +444,15 @@ impl Place {
 
     fn overlaps(&self, other: &Place) -> bool {
         self.is_within(other) || other.is_within(self)
+    }
+
+    /// The first vector on the way to a place in an element.
+    fn vector_around(&self) -> Option<Place> {
+        let end = self.path.iter().position(|step| step == ELEMENT_STEP)?;
+        Some(Place {
+            root: self.root,
+            path: self.path[..end].to_vec(),
+        })
     }
 
     /// See [`copied_storage`].
@@ -1293,7 +1302,8 @@ impl<'a> Analysis<'a> {
         if short == "Tuple" {
             return args.get(field.parse::<usize>().ok()?).cloned();
         }
-        if field == REFERENCE_FIELD {
+        let is_element = field == ELEMENT_STEP && short == "Vec";
+        if field == REFERENCE_FIELD || is_element {
             return args.into_iter().next();
         }
         self.structs.get(short)?.iter().find_map(|def| {
@@ -1614,9 +1624,6 @@ enum UniquePart {
     /// A value of this type, which has a `drop` method.
     Drop(String),
 }
-
-/// The step from a `Vec` to its elements, see `Analysis::unique_part`.
-const ELEMENT_STEP: &str = "[]";
 
 /// The parts a call site needs from its callee.
 struct Callee {
@@ -1950,8 +1957,19 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let ty = self.place_type(&place).unwrap_or_default();
                 if let Some(only_if) = self.holds(&ty).only_if() {
                     let lenders = self.lenders_of(&place);
-                    let owners = lenders.map(|lender| (Owner::Place(lender), only_if.clone()));
+                    let owners = lenders.map(|lender| {
+                        let owner = lender
+                            .vector_around()
+                            .filter(|_| !lender.is_behind_reference());
+                        (Owner::Place(owner.unwrap_or(lender)), only_if.clone())
+                    });
                     join_views(&mut views, owners.collect::<Vec<_>>());
+                }
+            } else if let Some(vec) = place.vector_around() {
+                // An element does not leave its vector.
+                let ty = self.place_type(&place).unwrap_or_default();
+                if let Some(only_if) = self.holds(&ty).only_if() {
+                    join_views(&mut views, [(Owner::Place(vec), only_if)]);
                 }
             }
         }
@@ -2608,20 +2626,23 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Some(root) = self.lookup(target) else {
             return;
         };
-        let mut place = Place::root(root);
-        let mut into_element = false;
-        for projection in path {
-            match projection {
-                ir::PlaceProjection::Field { name, .. } if !into_element => {
-                    place = place.child(name.clone());
-                }
-                ir::PlaceProjection::Field { .. } => {}
-                ir::PlaceProjection::Index { .. } => into_element = true,
-            }
-        }
+        let assigned = Place {
+            root,
+            path: path
+                .iter()
+                .map(|projection| match projection {
+                    ir::PlaceProjection::Field { name, .. } => name.clone(),
+                    ir::PlaceProjection::Index { .. } => ELEMENT_STEP.to_string(),
+                })
+                .collect(),
+        };
+        // From here on a change of an element is one of its vector.
+        let vector = assigned.vector_around();
+        let into_element = vector.is_some();
+        let place = vector.unwrap_or_else(|| assigned.clone());
         let expr_ty = self.expr_type(expr);
         if path.is_empty() || self.use_loans(root, span) {
-            self.access(&place, Access::Assign, span);
+            self.access(&assigned, Access::Assign, span);
         }
         if compound {
             self.use_place(&place, span);
@@ -2840,7 +2861,18 @@ impl<'w, 'a> Walker<'w, 'a> {
             ir::ExprKind::FieldAccess { base, field } => {
                 self.place_of(base).map(|base| base.child(field.clone()))
             }
-            _ => None,
+            _ => {
+                let (vec, _) = ir::element_access(expr)?;
+                self.place_of(vec).map(|vec| vec.child(ELEMENT_STEP))
+            }
+        }
+    }
+
+    /// The indexes in the place `expr` get their values before anything
+    /// happens to the place.
+    fn eval_indexes(&mut self, expr: &ir::Expr) {
+        for index in ir::place_indexes(expr) {
+            self.eval(index, Want::Value);
         }
     }
 
@@ -3012,6 +3044,7 @@ impl<'w, 'a> Walker<'w, 'a> {
 
     /// The value of a place of which only these parts are read.
     fn eval_parts(&mut self, expr: &ir::Expr, place: Place, parts: &[Vec<String>]) -> Flow {
+        self.eval_indexes(expr);
         self.here = expr.span;
         let is_usable = self.use_loans(place.root, expr.span);
         let ty = self.expr_type(expr);

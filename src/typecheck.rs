@@ -132,6 +132,10 @@ pub struct TypecheckOutput {
     /// The nodes of the values that an assignment writes through a reference
     /// (`*r = v`, `r.x = v`).
     pub reference_assignments: BTreeSet<ir::NodeId>,
+    /// The index expressions `v[i]` that read an element of a `Vec`.
+    pub vec_elements: BTreeSet<ir::NodeId>,
+    /// The calls of `&mut self` methods.
+    pub mutable_receiver_calls: BTreeMap<ir::NodeId, MutableReceiverCall>,
     /// Parameter and return types of every closure, by closure node,
     /// including the ones inferred from context or from the body. The
     /// driver writes them into closures that omit them.
@@ -393,7 +397,7 @@ struct TraitBoundMethod {
 
 /// A call of a `&mut self` method.
 #[derive(Debug, Clone)]
-struct MutableReceiverCall {
+pub struct MutableReceiverCall {
     method: String,
     /// `value.method(...)`: the receiver is the callee's base. Otherwise
     /// (`Type::method(value, ...)`) it is the first argument.
@@ -401,7 +405,7 @@ struct MutableReceiverCall {
 }
 
 impl MutableReceiverCall {
-    fn receiver<'e>(&self, callee: &'e ir::Expr, args: &'e [ir::Expr]) -> Option<&'e ir::Expr> {
+    pub fn receiver<'e>(&self, callee: &'e ir::Expr, args: &'e [ir::Expr]) -> Option<&'e ir::Expr> {
         if self.method_syntax {
             match &callee.kind {
                 ir::ExprKind::FieldAccess { base, .. } => Some(base),
@@ -596,6 +600,8 @@ struct Checker<'a> {
     dereferences: BTreeMap<ir::NodeId, ir::NodeId>,
     /// See `TypecheckOutput::reference_assignments`.
     reference_assignments: BTreeSet<ir::NodeId>,
+    /// See `TypecheckOutput::vec_elements`.
+    vec_elements: BTreeSet<ir::NodeId>,
     /// See `Checker::note_reference_argument`.
     reference_argument: Option<references::ReferenceArgument>,
     /// See `TypecheckOutput::closure_signatures`.
@@ -1399,6 +1405,7 @@ impl<'a> Checker<'a> {
             expr_rewrites: BTreeMap::new(),
             dereferences: BTreeMap::new(),
             reference_assignments: BTreeSet::new(),
+            vec_elements: BTreeSet::new(),
             reference_argument: None,
             closure_signatures: BTreeMap::new(),
             next_synthetic_node: u32::MAX,
@@ -2853,6 +2860,8 @@ impl<'a> Checker<'a> {
             expr_rewrites: self.expr_rewrites,
             dereferences: self.dereferences,
             reference_assignments: self.reference_assignments,
+            vec_elements: self.vec_elements,
+            mutable_receiver_calls: self.mutable_receiver_calls,
             closure_signatures: self.closure_signatures,
             expr_types: self.expr_types,
             plain_expr_types: self.plain_expr_types,
@@ -6900,7 +6909,10 @@ impl<'a> Checker<'a> {
         collect_captured_mutations_in_block(
             body,
             outer_locals,
-            &self.mutable_receiver_calls,
+            &PlaceUses {
+                calls: &self.mutable_receiver_calls,
+                vec_elements: &self.vec_elements,
+            },
             &mut scopes,
             &mut violations,
         );
@@ -14641,6 +14653,9 @@ impl<'a> Checker<'a> {
             self.check_expr(index, locals, allowed_effects, ctx, contract_mode);
             return "<?>".to_string();
         }
+        if module == "std.vec" {
+            self.vec_elements.insert(expr.node);
+        }
         let alias = module.rsplit('.').next().unwrap_or(module);
         let lookup = self.synthetic_module_call(
             alias,
@@ -17632,12 +17647,23 @@ impl CapturedMutation {
     }
 }
 
-/// The binding at the root of a place expression (`a` in `a.b.c`).
-fn place_root_name(expr: &ir::Expr) -> Option<&str> {
-    match &expr.kind {
-        ir::ExprKind::Var(name) => Some(name),
-        ir::ExprKind::FieldAccess { base, .. } => place_root_name(base),
-        _ => None,
+/// What the checker knows about the places that a program changes.
+struct PlaceUses<'a> {
+    /// See `TypecheckOutput::mutable_receiver_calls`.
+    calls: &'a BTreeMap<ir::NodeId, MutableReceiverCall>,
+    /// See `TypecheckOutput::vec_elements`.
+    vec_elements: &'a BTreeSet<ir::NodeId>,
+}
+
+impl PlaceUses<'_> {
+    /// The binding at the root of a place expression (`a` in `a.b[0].c`).
+    fn root_name<'e>(&self, expr: &'e ir::Expr) -> Option<&'e str> {
+        match &expr.kind {
+            ir::ExprKind::Var(name) => Some(name),
+            ir::ExprKind::FieldAccess { base, .. } => self.root_name(base),
+            _ if !self.vec_elements.contains(&expr.node) => None,
+            _ => ir::element_access(expr).and_then(|(vec, _)| self.root_name(vec)),
+        }
     }
 }
 
@@ -17670,7 +17696,7 @@ fn changes_capture(
 fn collect_captured_mutations_in_block(
     block: &ir::Block,
     outer: &BTreeMap<String, String>,
-    mutating_calls: &BTreeMap<ir::NodeId, MutableReceiverCall>,
+    uses: &PlaceUses,
     scopes: &mut Vec<BTreeSet<String>>,
     out: &mut Vec<CapturedMutation>,
 ) {
@@ -17678,7 +17704,7 @@ fn collect_captured_mutations_in_block(
     for stmt in &block.stmts {
         match stmt {
             ir::Stmt::Let { name, expr, .. } => {
-                collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
                 scopes.last_mut().expect("block scope").insert(name.clone());
             }
             ir::Stmt::Assign {
@@ -17688,7 +17714,7 @@ fn collect_captured_mutations_in_block(
                 span,
                 ..
             } => {
-                collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
                 if changes_capture(target, !path.is_empty(), outer, scopes) {
                     out.push(CapturedMutation {
                         name: target.clone(),
@@ -17698,17 +17724,17 @@ fn collect_captured_mutations_in_block(
                 }
             }
             ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
-                collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
             }
             ir::Stmt::Return { expr, .. } => {
                 if let Some(expr) = expr {
-                    collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+                    collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
                 }
             }
         }
     }
     if let Some(tail) = &block.tail {
-        collect_captured_mutations_in_expr(tail, outer, mutating_calls, scopes, out);
+        collect_captured_mutations_in_expr(tail, outer, uses, scopes, out);
     }
     scopes.pop();
 }
@@ -17716,7 +17742,7 @@ fn collect_captured_mutations_in_block(
 fn collect_captured_mutations_in_expr(
     expr: &ir::Expr,
     outer: &BTreeMap<String, String>,
-    mutating_calls: &BTreeMap<ir::NodeId, MutableReceiverCall>,
+    uses: &PlaceUses,
     scopes: &mut Vec<BTreeSet<String>>,
     out: &mut Vec<CapturedMutation>,
 ) {
@@ -17727,7 +17753,7 @@ fn collect_captured_mutations_in_expr(
             mutable: true,
             expr: inner,
         } => {
-            if let Some(name) = place_root_name(inner) {
+            if let Some(name) = uses.root_name(inner) {
                 let is_inside = !matches!(inner.kind, ir::ExprKind::Var(_));
                 if changes_capture(name, is_inside, outer, scopes) {
                     out.push(CapturedMutation {
@@ -17736,20 +17762,23 @@ fn collect_captured_mutations_in_expr(
                         kind: CapturedMutationKind::MutableBorrow,
                     });
                 }
+                for index in ir::place_indexes(inner) {
+                    collect_captured_mutations_in_expr(index, outer, uses, scopes, out);
+                }
             } else {
-                collect_captured_mutations_in_expr(inner, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(inner, outer, uses, scopes, out);
             }
         }
         ir::ExprKind::Match { expr, arms } => {
-            collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
             for arm in arms {
                 let mut bindings = BTreeSet::new();
                 collect_pattern_bindings(&arm.pattern, &mut bindings);
                 scopes.push(bindings);
                 if let Some(guard) = &arm.guard {
-                    collect_captured_mutations_in_expr(guard, outer, mutating_calls, scopes, out);
+                    collect_captured_mutations_in_expr(guard, outer, uses, scopes, out);
                 }
-                collect_captured_mutations_in_expr(&arm.body, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(&arm.body, outer, uses, scopes, out);
                 scopes.pop();
             }
         }
@@ -17758,27 +17787,28 @@ fn collect_captured_mutations_in_expr(
             then_block,
             else_block,
         } => {
-            collect_captured_mutations_in_expr(cond, outer, mutating_calls, scopes, out);
-            collect_captured_mutations_in_block(then_block, outer, mutating_calls, scopes, out);
-            collect_captured_mutations_in_block(else_block, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_expr(cond, outer, uses, scopes, out);
+            collect_captured_mutations_in_block(then_block, outer, uses, scopes, out);
+            collect_captured_mutations_in_block(else_block, outer, uses, scopes, out);
         }
         ir::ExprKind::While { cond, body, .. } => {
-            collect_captured_mutations_in_expr(cond, outer, mutating_calls, scopes, out);
-            collect_captured_mutations_in_block(body, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_expr(cond, outer, uses, scopes, out);
+            collect_captured_mutations_in_block(body, outer, uses, scopes, out);
         }
         ir::ExprKind::Loop { body, .. }
         | ir::ExprKind::UnsafeBlock { block: body }
         | ir::ExprKind::Block { block: body } => {
-            collect_captured_mutations_in_block(body, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_block(body, outer, uses, scopes, out);
         }
         ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
             if let Some(expr) = expr {
-                collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(expr, outer, uses, scopes, out);
             }
         }
         ir::ExprKind::Call { callee, args, .. } => {
-            if let Some(call) = mutating_calls.get(&expr.node) {
-                if let Some(root) = call.receiver(callee, args).and_then(place_root_name) {
+            if let Some(call) = uses.calls.get(&expr.node) {
+                let receiver = call.receiver(callee, args);
+                if let Some(root) = receiver.and_then(|place| uses.root_name(place)) {
                     if changes_capture(root, true, outer, scopes) {
                         out.push(CapturedMutation {
                             name: root.to_string(),
@@ -17788,30 +17818,30 @@ fn collect_captured_mutations_in_expr(
                     }
                 }
             }
-            collect_captured_mutations_in_expr(callee, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_expr(callee, outer, uses, scopes, out);
             for arg in args {
-                collect_captured_mutations_in_expr(arg, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(arg, outer, uses, scopes, out);
             }
         }
         ir::ExprKind::TemplateLiteral { args, .. } => {
             for arg in args {
-                collect_captured_mutations_in_expr(arg, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(arg, outer, uses, scopes, out);
             }
         }
         ir::ExprKind::Binary { lhs, rhs, .. } => {
-            collect_captured_mutations_in_expr(lhs, outer, mutating_calls, scopes, out);
-            collect_captured_mutations_in_expr(rhs, outer, mutating_calls, scopes, out);
+            collect_captured_mutations_in_expr(lhs, outer, uses, scopes, out);
+            collect_captured_mutations_in_expr(rhs, outer, uses, scopes, out);
         }
         ir::ExprKind::Unary { expr, .. }
         | ir::ExprKind::Borrow { expr, .. }
         | ir::ExprKind::Await { expr }
         | ir::ExprKind::Try { expr }
         | ir::ExprKind::FieldAccess { base: expr, .. } => {
-            collect_captured_mutations_in_expr(expr, outer, mutating_calls, scopes, out)
+            collect_captured_mutations_in_expr(expr, outer, uses, scopes, out)
         }
         ir::ExprKind::StructInit { fields, .. } => {
             for (_, value, _) in fields {
-                collect_captured_mutations_in_expr(value, outer, mutating_calls, scopes, out);
+                collect_captured_mutations_in_expr(value, outer, uses, scopes, out);
             }
         }
         ir::ExprKind::Int(_, ..)

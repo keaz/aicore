@@ -420,7 +420,8 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.generic_instantiations = checked.generic_instantiations.clone();
     apply_typed_hole_types(ir, &checked.hole_types);
     // A rewrite brings the code inside of it as the program has it.
-    apply_expr_rewrites(ir, &checked.expr_rewrites);
+    let element_places = element_places(ir, checked);
+    apply_expr_rewrites(ir, &checked.expr_rewrites, &element_places);
     apply_reference_assignments(ir, &checked.reference_assignments);
     apply_dereferences(ir, &checked.dereferences);
     for item in &mut ir.items {
@@ -972,14 +973,70 @@ fn apply_call_target_modules(
     }
 }
 
+/// The index expressions `v[i]` that stand for the element in its place, not
+/// for its value: the program borrows the element or a part of it, or calls a
+/// `&mut self` method on it. They keep their form, see `ir::element_access`.
+fn element_places(program: &mut ir::Program, checked: &TypecheckOutput) -> BTreeSet<ir::NodeId> {
+    let mut places = BTreeSet::new();
+    if checked.vec_elements.is_empty() {
+        return places;
+    }
+    // The references whose value is used at once: `*(&place)` is that value.
+    let mut read = checked
+        .dereferences
+        .keys()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    ir::visit_exprs_mut(program, &mut |expr| {
+        let mut place = match &expr.kind {
+            ir::ExprKind::FieldAccess { base, field } if crate::ast::is_dereference(field) => {
+                read.insert(base.node);
+                return;
+            }
+            ir::ExprKind::Borrow { expr: place, .. } if !read.contains(&expr.node) => place,
+            ir::ExprKind::Call { callee, args, .. } => {
+                let call = checked.mutable_receiver_calls.get(&expr.node);
+                match call.and_then(|call| call.receiver(callee, args)) {
+                    Some(place) => place,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        let mut elements = Vec::new();
+        loop {
+            place = match &place.kind {
+                ir::ExprKind::Var(_) => break,
+                ir::ExprKind::FieldAccess { base, .. } => base,
+                ir::ExprKind::Borrow { expr, .. } => expr,
+                _ => match ir::element_access(place) {
+                    Some((vec, _)) if checked.vec_elements.contains(&place.node) => {
+                        elements.push(place.node);
+                        vec
+                    }
+                    // The element of a temporary value.
+                    _ => return,
+                },
+            };
+        }
+        places.extend(elements);
+    });
+    places
+}
+
 /// Substitutes the expressions the checker type-checked in an equivalent
 /// std form (`v[i]`, `[a, b]`, `v.len()`); see
-/// `TypecheckOutput::expr_rewrites`.
-fn apply_expr_rewrites(program: &mut ir::Program, rewrites: &BTreeMap<ir::NodeId, ir::Expr>) {
-    if rewrites.is_empty() {
+/// `TypecheckOutput::expr_rewrites`. The expressions in `kept` stay as they are.
+fn apply_expr_rewrites(
+    program: &mut ir::Program,
+    rewrites: &BTreeMap<ir::NodeId, ir::Expr>,
+    kept: &BTreeSet<ir::NodeId>,
+) {
+    let mut pending = rewrites.clone();
+    pending.retain(|node, _| !kept.contains(node));
+    if pending.is_empty() {
         return;
     }
-    let mut pending = rewrites.clone();
     ir::visit_exprs_mut(program, &mut |expr| {
         // A replacement keeps the original node, so each one applies once;
         // nested rewrites inside it are found as the walk descends.

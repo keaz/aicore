@@ -9,7 +9,8 @@
 //! is taken or released there (ADR 0002, rule 10).
 
 use super::generator_borrow::Alias;
-use super::generator_memory::{ValuePlace, BOX_STEP};
+use super::generator_memory::ValuePlace;
+use super::generator_place::LentPlace;
 use super::*;
 
 /// The local that stands for the value behind the reference in `local`.
@@ -32,7 +33,7 @@ pub(super) fn referenced_local(base: &ir::Expr, fctx: &FnCtx) -> Option<Local> {
     behind_reference(&find_local(&fctx.vars, name)?)
 }
 
-/// The argument `&place` or `&mut place` for a place in a box.
+/// The argument `&place` or `&mut place` for a place in a box or in a vector.
 #[derive(Debug, Clone)]
 pub(super) struct LateBorrow {
     place: ir::Expr,
@@ -48,13 +49,11 @@ impl<'a> Generator<'a> {
         is_mutable: bool,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        let (ptr, target, owners) = match self.place_of(place, fctx) {
-            Some((found, ty)) => {
-                let ptr = match is_mutable {
-                    true => self.place_address(place, fctx)?.0,
-                    false => self.place_ptr(&found, fctx),
-                };
-                (ptr, ty, self.owners_of_place(&found, fctx))
+        let (ptr, target, owners) = match self.lent_place(place, fctx) {
+            Some(lent) => {
+                self.gen_place_indexes(place, fctx)?;
+                let (ptr, ty) = self.place_address(place, is_mutable, fctx)?;
+                (ptr, ty, self.owners_of_place(&lent.owner, fctx))
             }
             None => {
                 // The name of a constant or of a function.
@@ -74,8 +73,9 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// The argument `arg` of a call. The address of a place in a box comes
-    /// later, from `finish_borrows`: another argument can still copy the box.
+    /// The argument `arg` of a call. The address of a place in a box or in a
+    /// vector comes later, from `finish_borrows`: another argument can still
+    /// copy the box or the vector.
     pub(super) fn gen_argument(
         &mut self,
         arg: &ir::Expr,
@@ -89,12 +89,17 @@ impl<'a> Generator<'a> {
         else {
             return self.gen_expr_with_expected(arg, expected, fctx);
         };
-        let found = self.place_of(place, fctx);
-        let Some((found, ty)) = found.filter(|(found, _)| found.path.contains(&BOX_STEP)) else {
+        let lent = self.lent_place(place, fctx);
+        let Some(LentPlace { owner, ty, .. }) = lent.filter(|lent| lent.is_shared) else {
             return self.gen_borrow(place, *mutable, fctx);
         };
+        if ir::vector_around(place).is_some() {
+            self.gen_place_indexes(place, fctx)?;
+            // A wrong index stops the program here, before the next argument.
+            self.place_address(place, false, fctx)?;
+        }
         let ptr = self.new_temp();
-        let owners = self.owners_of_place(&found, fctx);
+        let owners = self.owners_of_place(&owner, fctx);
         fctx.mem.borrowed.insert(ptr.clone(), owners);
         let late = LateBorrow {
             place: place.as_ref().clone(),
@@ -111,9 +116,9 @@ impl<'a> Generator<'a> {
     }
 
     /// Computes the addresses that `gen_argument` left out in `args`. Nothing
-    /// may copy a box between this and the call. The places that the call can
-    /// change come first, because that can copy a box which another argument
-    /// reads.
+    /// may copy a box or a vector between this and the call. The places that the
+    /// call can change come first, because that can copy a box which another
+    /// argument reads.
     pub(super) fn finish_borrows(&mut self, args: &[Value], fctx: &mut FnCtx) {
         for is_mutable in [true, false] {
             for ptr in args.iter().filter_map(|arg| arg.repr.as_ref()) {
@@ -122,13 +127,7 @@ impl<'a> Generator<'a> {
                     continue;
                 };
                 fctx.mem.late_borrows.remove(ptr);
-                let address = match is_mutable {
-                    true => self.place_address(&late.place, fctx),
-                    false => {
-                        let found = self.place_of(&late.place, fctx);
-                        found.map(|(found, ty)| (self.place_ptr(&found, fctx), ty))
-                    }
-                };
+                let address = self.place_address(&late.place, is_mutable, fctx);
                 if let Some((address, ty)) = address {
                     let llvm_ty = llvm_slot_type(&ty);
                     fctx.lines.push(format!(

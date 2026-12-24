@@ -577,8 +577,10 @@ impl Lowering<'_> {
         Some(var)
     }
 
-    /// The place `expr` names, and the variable it starts from.
+    /// The place `expr` names, and the variable it starts from. An element of a
+    /// vector stands for the whole vector: a change of one can copy them all.
     fn place(&mut self, expr: &ir::Expr) -> Option<(Place, ir::NodeId)> {
+        let expr = ir::vector_around(expr).unwrap_or(expr);
         match &expr.kind {
             ir::ExprKind::Var(name) => {
                 let var = self.lookup(name)?;
@@ -736,8 +738,28 @@ impl Lowering<'_> {
         self.declare_local(name, var, steps);
     }
 
+    /// An element that is borrowed, or changed by a method: it stays in its
+    /// vector, so no use of the vector here is one that could take it.
+    fn element(&mut self, expr: &ir::Expr, steps: &mut Vec<Step>) -> Value {
+        self.indexes(expr, steps);
+        let Some((place, _)) = self.place(expr) else {
+            return Value::default();
+        };
+        steps.push(Step::Use(place.clone(), None));
+        Value::at(place)
+    }
+
+    fn indexes(&mut self, place: &ir::Expr, steps: &mut Vec<Step>) {
+        for index in ir::place_indexes(place) {
+            self.expr(index, steps);
+        }
+    }
+
     /// Adds the steps of `expr` and tells what its value refers to.
     fn expr(&mut self, expr: &ir::Expr, steps: &mut Vec<Step>) -> Value {
+        if ir::vector_around(expr).is_some() {
+            return self.element(expr, steps);
+        }
         if let Some((place, root)) = self.place(expr) {
             let of_for_loop = self.for_loop_vars.contains(&place.var);
             steps.push(Step::Use(
@@ -805,12 +827,19 @@ impl Lowering<'_> {
                     reference: Some(kind),
                     ..Value::default()
                 };
+                let is_element = ir::vector_around(expr).is_some();
+                if is_element {
+                    self.indexes(expr, steps);
+                }
                 match self.place(expr) {
                     Some((place, _)) => {
                         steps.push(Step::Use(place.clone(), None));
                         if *mutable {
-                            // The box gets a content of its own here, not when
-                            // the program writes through the reference.
+                            // The box or the vector gets a content of its own
+                            // here, not when the program writes through the
+                            // reference.
+                            let own = is_element.then(|| place.clone());
+                            steps.extend(own.map(Step::Change));
                             steps.extend(place.copied_storage().map(Step::Change));
                         }
                         value.places.push(place);

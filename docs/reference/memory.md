@@ -388,7 +388,7 @@ You rarely need a `Ref`. A function that only reads a parameter borrows it alrea
 
 What can be lent:
 
-- A local name, a parameter, a constant, and a field, a tuple element or the contents of a box in one of them: `&x`, `&p.x`, `&t.0`, `&*b`, `&*r`. Anything else is `E1268`: give the value a name first.
+- A local name, a parameter, a constant, and a field, a tuple element, the contents of a box or an element of a `Vec` in one of them: `&x`, `&p.x`, `&t.0`, `&*b`, `&*r`, `&v[i]`, `&mut team.users[i].name`. Anything else is `E1268`: give the value a name first. An entry of a `Map` and a slice `v[a..b]` have no place of their own.
 - `&mut` needs a `let mut` binding, `self` in a `&mut self` method, or a `RefMut` (`E1267`).
 - `&mut` of a part of a struct with an `invariant` is `E1335`: an assignment checks the invariant, and one through the reference could not. Lend the whole struct.
 - `&x.handle` for a file, socket, channel or another handle type of `std` is `E1336`. The number also tells whether `x` owns the resource. Read it first (`let id = x.handle;`), or lend `x`.
@@ -399,6 +399,7 @@ A borrow ends at the last use of the reference, not at the end of its scope:
 - As long as a `RefMut` is used later, nothing else may read the place (`E1264`).
 - Two places overlap when one is a part of the other. `&mut p.x` and `&mut p.y` do not.
 - A change in a `Box` concerns every reference into the box, also one to another part: after `let n = &(*b).name;`, the change `(*b).size = 1;` ends the borrow of `n`. The box can get a cell of its own for the change. Several `RefMut`s to different parts of one box can be used together, because the first one has given the box its own cell.
+- The compiler does not know the numbers in `v[i]` and `v[j]`, so all elements of a vector count as one place. `swap(&mut v[0], &mut v[1])` is `E1263`: read the values first, `let old = v[0]; v[0] = v[1]; v[1] = old;`. As in a box, a change of one element concerns every reference into the vector.
 - The use of a closure is a use of the references that it captured. Use a copy of a `RefMut` for the last time before the first one is used again.
 - In a call, an argument may not stay in a place that the same call changes: `append_all(&mut v, v)` is `E1333`. A number is copied, and a computed value is a new one, so `append(&mut v, vec.vec_len(v))` is fine.
 
@@ -414,10 +415,11 @@ The help names the value type to use. A copy of a value is cheap: it shares the 
 
 Memory:
 
-- A change through a `RefMut` keeps the [value semantics](#value-semantics-of-collections): what shares storage with the place does not see it. The storage is copied before the first change when it has a second owner, and later changes work in place. The contents of a box get their own cell when `&mut *b` is taken.
+- A change through a `RefMut` keeps the [value semantics](#value-semantics-of-collections): what shares storage with the place does not see it. The storage is copied before the first change when it has a second owner, and later changes work in place. The contents of a box get their own cell when `&mut *b` is taken, and a vector its own elements when `&mut v[i]` is taken.
+- The index in `&v[i]` is checked when the reference is made. An element that does not exist stops the program with `index_out_of_bounds{op:index}`.
 - What a reference names belongs to its owner. Nothing is moved out from behind a reference (`E1327` for a value with one owner), and the end of a reference releases nothing. `*r = value` releases the old value, and runs its `drop`.
 
-Examples: [`references.aic`](../../examples/core/references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
+Examples: [`references.aic`](../../examples/core/references.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).
 
 ## Semantics and Rules
 
@@ -857,7 +859,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1265`: assignment to a place while a reference to it is still used, or a `match` guard that changes a matched value with one owner
 - `E1266`: assignment to immutable binding
 - `E1267`: mutable borrow of an immutable binding, or through a `Ref`
-- `E1268`: borrow target is not a local binding or a field path of one
+- `E1268`: borrow target is not a local binding, a field path of one or an element of a `Vec` in one
 - `E1269`: assignment type mismatch
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
 - `E1278`: move of a value with a resource handle or a `drop` method while a reference to it is still used

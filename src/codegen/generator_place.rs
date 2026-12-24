@@ -23,8 +23,9 @@ use super::*;
 pub(super) struct Receiver<'e> {
     /// The operand of the call.
     pub(super) ptr: String,
-    /// The place of a receiver in a box. Its address is computed right before
-    /// the call, because the arguments can make a second owner of the box.
+    /// The place of a receiver in a box or in a vector. Its address is computed
+    /// right before the call, because the arguments can make a second owner of
+    /// the box or of the vector.
     place: Option<&'e ir::Expr>,
     /// Whether the receiver can be a part of a heap block: it is in a box, or
     /// a reference leads to it.
@@ -57,18 +58,56 @@ pub(super) fn collect_mutable_receiver_fns(
     (names, symbols)
 }
 
+/// A place that a reference or a receiver can name.
+pub(super) struct LentPlace {
+    /// Who keeps the value: the place itself, or the vector around an element.
+    pub(super) owner: ValuePlace,
+    pub(super) ty: LType,
+    /// Whether the owner can share the storage around the place: a box or the
+    /// elements of a vector.
+    pub(super) is_shared: bool,
+}
+
+const ASSIGN_OUT_OF_BOUNDS: &str =
+    "index_out_of_bounds{op:assign,type:Vec}: Vec index is out of bounds in assignment";
+/// What `v[i]` says as a value too.
+pub(super) const INDEX_OUT_OF_BOUNDS: &str =
+    "index_out_of_bounds{op:index}: index is out of bounds";
+
 /// Prefix of the helper that checks a struct invariant and rebuilds the
 /// value; see `contracts::lower_runtime_asserts`.
 const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
 
 impl<'a> Generator<'a> {
-    /// Address of a place expression rooted in a local (`x`, `x.a.b`), with
-    /// its type, for a change. Returns `None` for any other expression.
+    /// Address of a place expression rooted in a local (`x`, `x.a.b`, `v[i].x`),
+    /// with its type. For a change, the boxes and the vectors around the place
+    /// get storage of their own first. `gen_place_indexes` has evaluated the
+    /// indexes. Returns `None` for any other expression.
     pub(super) fn place_address(
         &mut self,
         expr: &ir::Expr,
+        for_change: bool,
         fctx: &mut FnCtx,
     ) -> Option<(String, LType)> {
+        if let Some((vec, index)) = ir::element_access(expr) {
+            let (ptr, ty) = self.place_address(vec, for_change, fctx)?;
+            let (element, _, _) = self.vec_element_info(&ty, "index", expr.span)?;
+            let slot = fctx.mem.place_indexes.get(&index.node)?.clone();
+            let index = self.new_temp();
+            fctx.lines
+                .push(format!("  {index} = load i64, i64* {slot}"));
+            let address = match for_change {
+                true => {
+                    let vec_llvm = llvm_type(&ty);
+                    let panic = INDEX_OUT_OF_BOUNDS;
+                    self.vec_element_storage(
+                        &ptr, &vec_llvm, &index, &element, panic, expr.span, fctx,
+                    )
+                }
+                false => self.vec_element_address(&ptr, &ty, &index, &element, expr.span, fctx),
+            };
+            return Some((address, element));
+        }
         match &expr.kind {
             ir::ExprKind::Var(name) => {
                 let local = find_local(&fctx.vars, name)?;
@@ -79,13 +118,16 @@ impl<'a> Generator<'a> {
                 Some((self.local_ptr(&local, fctx), local.ty))
             }
             ir::ExprKind::FieldAccess { base, field } if field == DEREF_FIELD => {
-                let (ptr, ty) = self.place_address(base, fctx)?;
+                let (ptr, ty) = self.place_address(base, for_change, fctx)?;
                 let contents = self.box_contents(&ty)?;
-                let cell = self.own_cell(&ptr, &ty, &contents, fctx);
+                let cell = match for_change {
+                    true => self.own_cell(&ptr, &ty, &contents, fctx),
+                    false => self.cell_of(&ptr, &ty, &contents, fctx).0,
+                };
                 Some((cell, contents))
             }
             ir::ExprKind::FieldAccess { base, field } => {
-                let (base_ptr, base_ty) = self.place_address(base, fctx)?;
+                let (base_ptr, base_ty) = self.place_address(base, for_change, fctx)?;
                 let LType::Struct(layout) = &base_ty else {
                     return None;
                 };
@@ -109,6 +151,42 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// Evaluates the indexes in a place, from left to right. Returns `None` when
+    /// the code after them cannot run.
+    pub(super) fn gen_place_indexes(&mut self, place: &ir::Expr, fctx: &mut FnCtx) -> Option<()> {
+        for index in ir::place_indexes(place) {
+            let value = self.gen_expr(index, fctx)?;
+            if fctx.terminated {
+                return None;
+            }
+            // The address can come after an `await` in another argument.
+            let slot = self.alloc_binding_slot(&value.ty, fctx);
+            self.store_in_slot(&value, &slot, fctx);
+            fctx.mem.place_indexes.insert(index.node, slot);
+        }
+        Some(())
+    }
+
+    /// The place `expr` for a reference or a receiver. `None` for an expression
+    /// that is no place. Emits no code.
+    pub(super) fn lent_place(&mut self, expr: &ir::Expr, fctx: &mut FnCtx) -> Option<LentPlace> {
+        let Some(vec) = ir::vector_around(expr) else {
+            let (owner, ty) = self.place_of(expr, fctx)?;
+            let is_shared = owner.path.contains(&BOX_STEP);
+            return Some(LentPlace {
+                owner,
+                ty,
+                is_shared,
+            });
+        };
+        let (owner, _) = self.place_of(vec, fctx)?;
+        Some(LentPlace {
+            owner,
+            ty: self.place_type_without_codegen(expr, fctx)?,
+            is_shared: true,
+        })
+    }
+
     /// Emits `base.method(args)` when `base` is a place and `method` takes
     /// `&mut self`: the method receives the place's address, so its updates
     /// land in the caller's binding. Returns `None` when this does not
@@ -125,7 +203,9 @@ impl<'a> Generator<'a> {
     ) -> Option<Option<Value>> {
         let ty = self.place_type_without_codegen(base, fctx)?;
         let (name, symbol) = self.mutable_receiver_method(&ty, method, symbol)?;
-        let (receiver, value) = self.receiver_place(base, fctx)?;
+        let Some((receiver, value)) = self.receiver_place(base, fctx)? else {
+            return Some(None);
+        };
         let mut values = vec![value];
         if self
             .gen_args_after_receiver(&name, symbol, args, &mut values, fctx)
@@ -144,24 +224,35 @@ impl<'a> Generator<'a> {
     }
 
     /// The receiver `expr` of a `&mut self` method and the value there, when
-    /// it is a place.
+    /// it is a place. The inner `None` stands for code that cannot run.
     fn receiver_place<'e>(
         &mut self,
         expr: &'e ir::Expr,
         fctx: &mut FnCtx,
-    ) -> Option<(Receiver<'e>, Value)> {
-        let (place, ty) = self.place_of(expr, fctx)?;
-        let ptr = self.place_ptr(&place, fctx);
+    ) -> Option<Option<(Receiver<'e>, Value)>> {
+        let LentPlace {
+            owner,
+            ty,
+            is_shared,
+        } = self.lent_place(expr, fctx)?;
+        if self.gen_place_indexes(expr, fctx).is_none() {
+            return Some(None);
+        }
+        let (ptr, _) = self.place_address(expr, false, fctx)?;
         let llvm_ty = llvm_type(&ty);
         let loaded = self.new_temp();
         fctx.lines
             .push(format!("  {loaded} = load {llvm_ty}, {llvm_ty}* {ptr}"));
-        let is_boxed = place.path.contains(&BOX_STEP);
-        let in_heap = is_boxed || place.root.indirect;
-        fctx.mem.track_place(&loaded, place.root, place.path);
+        let in_heap = is_shared || owner.root.indirect;
+        if ir::vector_around(expr).is_some() {
+            let owners = self.owners_of_place(&owner, fctx);
+            fctx.mem.borrowed.insert(loaded.clone(), owners);
+        } else {
+            fctx.mem.track_place(&loaded, owner.root, owner.path);
+        }
         let receiver = Receiver {
-            ptr: if is_boxed { self.new_temp() } else { ptr },
-            place: is_boxed.then_some(expr),
+            ptr: if is_shared { self.new_temp() } else { ptr },
+            place: is_shared.then_some(expr),
             in_heap,
             ty: ty.clone(),
         };
@@ -169,15 +260,24 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(loaded),
         };
-        Some((receiver, value))
+        Some(Some((receiver, value)))
     }
 
-    /// Computes the address of a receiver in a box. Nothing may copy the box
-    /// between this and the call. `hold_receiver` comes after the call.
-    pub(super) fn finish_receiver(&mut self, receiver: &Receiver, fctx: &mut FnCtx) {
-        let address = receiver
-            .place
-            .and_then(|place| self.place_address(place, fctx));
+    /// Computes the address of a receiver in a box or in a vector. Nothing may
+    /// copy that between this and the call, which gets the values `taken`.
+    /// `hold_receiver` comes after the call.
+    pub(super) fn finish_receiver(
+        &mut self,
+        receiver: &Receiver,
+        taken: &[Value],
+        fctx: &mut FnCtx,
+    ) {
+        let address = receiver.place.and_then(|place| {
+            // An argument can have removed the element: this panics then.
+            self.while_owned(taken, fctx, |generator, fctx| {
+                generator.place_address(place, true, fctx)
+            })
+        });
         if let Some((address, ty)) = address {
             let llvm_ty = llvm_slot_type(&ty);
             fctx.lines.push(format!(
@@ -241,10 +341,11 @@ impl<'a> Generator<'a> {
         let (receiver_arg, rest) = args.split_first()?;
         let mut values = Vec::with_capacity(args.len());
         let storage = match self.receiver_place(receiver_arg, fctx) {
-            Some((receiver, value)) => {
+            Some(Some((receiver, value))) => {
                 values.push(value);
                 Some(receiver)
             }
+            Some(None) => return Some(None),
             None => {
                 let Some(value) = self.gen_expr(receiver_arg, fctx) else {
                     return Some(None);
@@ -323,7 +424,12 @@ impl<'a> Generator<'a> {
                     .find(|info| info.name == *field)
                     .map(|info| info.ty.clone())
             }
-            _ => None,
+            _ => {
+                let (vec, _) = ir::element_access(expr)?;
+                let ty = self.place_type_without_codegen(vec, fctx)?;
+                let (element, _, _) = self.vec_element_info(&ty, "index", expr.span)?;
+                Some(element)
+            }
         }
     }
 
@@ -664,8 +770,16 @@ impl<'a> Generator<'a> {
                 let index = self.load_place_index(binding, *index_span, fctx)?;
                 let (elem_ty, _, _) = self.vec_element_info(ty, "index assignment", *index_span)?;
                 self.emit_hold(value, fctx);
-                let elem_ptr =
-                    self.vec_element_storage(ptr, &llvm_ty, &index, &elem_ty, *index_span, fctx);
+                let panic = ASSIGN_OUT_OF_BOUNDS;
+                let elem_ptr = self.vec_element_storage(
+                    ptr,
+                    &llvm_ty,
+                    &index,
+                    &elem_ty,
+                    panic,
+                    *index_span,
+                    fctx,
+                );
                 self.assign_at(&elem_ptr, &elem_ty, rest, value, span, fctx)
             }
         }
@@ -673,13 +787,15 @@ impl<'a> Generator<'a> {
 
     /// Address of `vec[index]` for a write, where `ptr` points to the `Vec`.
     /// The `Vec` gets a buffer of its own first when it shares one. Panics
-    /// when the index is out of bounds.
+    /// with `panic` when the index is out of bounds.
+    #[allow(clippy::too_many_arguments)]
     fn vec_element_storage(
         &mut self,
         ptr: &str,
         vec_llvm: &str,
         index: &str,
         elem_ty: &LType,
+        panic: &str,
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> String {
@@ -707,13 +823,45 @@ impl<'a> Generator<'a> {
         let address = self.new_temp();
         fctx.lines
             .push(format!("  {address} = ptrtoint i8* {element} to i64"));
-        self.panic_unless_in_bounds(&address, span, fctx);
+        self.panic_unless_in_bounds(&address, panic, span, fctx);
         let typed = self.new_temp();
         fctx.lines.push(format!(
             "  {typed} = bitcast i8* {element} to {}*",
             llvm_slot_type(elem_ty)
         ));
         typed
+    }
+
+    /// Address of `vec[index]` for a read, where `ptr` points to the `Vec`,
+    /// which keeps its buffer. Panics when the index is out of bounds.
+    fn vec_element_address(
+        &mut self,
+        ptr: &str,
+        vec_ty: &LType,
+        index: &str,
+        elem_ty: &LType,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> String {
+        let vec_llvm = llvm_type(vec_ty);
+        let elem_llvm = llvm_slot_type(elem_ty);
+        let [vec, start, len, in_bounds, status, first, element] =
+            [(); 7].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {vec} = load {vec_llvm}, {vec_llvm}* {ptr}"),
+            format!("  {start} = extractvalue {vec_llvm} {vec}, 0"),
+            format!("  {len} = extractvalue {vec_llvm} {vec}, 1"),
+            format!("  {in_bounds} = icmp ult i64 {index}, {len}"),
+            format!("  {status} = zext i1 {in_bounds} to i64"),
+        ]);
+        self.panic_unless_in_bounds(&status, INDEX_OUT_OF_BOUNDS, span, fctx);
+        fctx.lines.extend([
+            format!("  {first} = inttoptr i64 {start} to {elem_llvm}*"),
+            format!(
+                "  {element} = getelementptr inbounds {elem_llvm}, {elem_llvm}* {first}, i64 {index}"
+            ),
+        ]);
+        element
     }
 
     /// Reads `vec[index]`, panicking when the index is out of bounds.
@@ -739,7 +887,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {found} = call i64 @aic_rt_vec_get(i8* {ptr}, i64 {len}, i64 {cap}, i64 {index}, i64 {elem_size}, i8* {out_ptr})"
         ));
-        self.panic_unless_in_bounds(&found, span, fctx);
+        self.panic_unless_in_bounds(&found, ASSIGN_OUT_OF_BOUNDS, span, fctx);
         let loaded = self.new_temp();
         fctx.lines.push(format!(
             "  {} = load {}, {}* {}",
@@ -754,8 +902,14 @@ impl<'a> Generator<'a> {
         })
     }
 
-    /// Branches to a panic when the runtime status `status` is 0.
-    fn panic_unless_in_bounds(&mut self, status: &str, span: crate::span::Span, fctx: &mut FnCtx) {
+    /// Branches to the panic `panic` when the runtime status `status` is 0.
+    fn panic_unless_in_bounds(
+        &mut self,
+        status: &str,
+        panic: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) {
         let ok = self.new_temp();
         fctx.lines.push(format!("  {ok} = icmp ne i64 {status}, 0"));
         let fail_label = self.new_label("place_index_oob");
@@ -764,11 +918,7 @@ impl<'a> Generator<'a> {
             "  br i1 {ok}, label %{ok_label}, label %{fail_label}"
         ));
         fctx.lines.push(format!("{fail_label}:"));
-        self.emit_static_panic(
-            "index_out_of_bounds{op:assign,type:Vec}: Vec index is out of bounds in assignment",
-            span,
-            fctx,
-        );
+        self.emit_static_panic(panic, span, fctx);
         fctx.lines.push(format!("{ok_label}:"));
         fctx.current_label = ok_label;
     }

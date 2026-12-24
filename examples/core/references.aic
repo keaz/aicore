@@ -15,6 +15,13 @@ struct Position {
     y: Int,
 }
 
+impl Position {
+    fn reset(&mut self) -> () {
+        self.x = 0;
+        self.y = 0;
+    }
+}
+
 struct Player {
     name: String,
     items: Vec[String],
@@ -67,6 +74,16 @@ fn main() -> Int effects { io } capabilities { io } {
     // Two parts of one value, at the same time.
     swap(&mut player.at.x, &mut player.at.y);
     println_str(f"{player.at.x} {player.at.y}");
+
+    // An element of a vector is a place too. The first change copies the
+    // elements, so `team` does not change.
+    let team = [before, player];
+    let mut others = team;
+    rename(&mut others[0], "Bea");
+    pick_up(&mut others[1].items, "coin");
+    others[1].at.reset();
+    println_str(f"{others[0].name} {vec.vec_len(others[1].items)} {others[1].at.x}");
+    println_str(f"{team[0].name} {vec.vec_len(team[1].items)} {team[1].at.x}");
 
     // The last use of `counter` ends the borrow, so `total` can be used again.
     let mut total = 0;

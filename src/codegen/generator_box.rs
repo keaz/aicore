@@ -181,6 +181,25 @@ impl<'a> Generator<'a> {
         (typed, raw)
     }
 
+    /// The address of the value in the box at `ptr`, for a read, and that of its
+    /// cell.
+    pub(super) fn cell_of(
+        &mut self,
+        ptr: &str,
+        box_ty: &LType,
+        contents: &LType,
+        fctx: &mut FnCtx,
+    ) -> (String, String) {
+        // A box is a struct with the address of its cell.
+        let [slot, address] = [(); 2].map(|()| self.new_temp());
+        let llvm_ty = llvm_type(box_ty);
+        fctx.lines.extend([
+            format!("  {slot} = bitcast {llvm_ty}* {ptr} to i64*"),
+            format!("  {address} = load i64, i64* {slot}"),
+        ]);
+        self.cell_ptr(&address, contents, fctx)
+    }
+
     /// The address of the value in the box at `ptr`, for a change: the box gets
     /// a cell of its own first when it shares one.
     pub(super) fn own_cell(

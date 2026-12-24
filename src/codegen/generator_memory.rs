@@ -216,10 +216,13 @@ pub(super) struct MemCtx {
     /// the pattern bindings that stand for a part of one. Nothing is released
     /// or taken through them.
     borrowed_slots: BTreeSet<String>,
-    /// The arguments `&place` and `&mut place` with a place in a box, by the
-    /// register that gets the address right before the call, see
+    /// The arguments `&place` and `&mut place` with a place in a box or in a
+    /// vector, by the register that gets the address right before the call, see
     /// `gen_argument`.
     pub(super) late_borrows: BTreeMap<String, LateBorrow>,
+    /// The slots with the indexes in places, by the node of the index, see
+    /// `gen_place_indexes`.
+    pub(super) place_indexes: BTreeMap<ir::NodeId, String>,
     /// The registers of string literals, function names and closures that borrow
     /// what they capture. Nobody counts these values.
     pub(super) literals: BTreeSet<String>,
@@ -2479,14 +2482,7 @@ impl<'a> Generator<'a> {
                 let contents = self
                     .box_contents(&ty)
                     .expect("a place goes through the types of its value");
-                // A box is a struct with the address of its cell.
-                let [slot, address] = [(); 2].map(|()| self.new_temp());
-                let llvm_ty = llvm_type(&ty);
-                fctx.lines.extend([
-                    format!("  {slot} = bitcast {llvm_ty}* {ptr} to i64*"),
-                    format!("  {address} = load i64, i64* {slot}"),
-                ]);
-                let (typed, raw) = self.cell_ptr(&address, &contents, fctx);
+                let (typed, raw) = self.cell_of(&ptr, &ty, &contents, fctx);
                 cells.push(raw);
                 (ptr, ty) = (typed, contents);
             }
@@ -3224,6 +3220,20 @@ impl<'a> Generator<'a> {
         receiver: Option<&str>,
         fctx: &mut FnCtx,
     ) -> Vec<String> {
+        self.take_operands(values, callee, modes, receiver, fctx).0
+    }
+
+    /// The operands of `call_operands`, and the values among them that the
+    /// function takes over. No scope has them any more. Code between this and the
+    /// call that can panic runs in `while_owned`.
+    pub(super) fn take_operands(
+        &mut self,
+        values: Vec<(Value, LType)>,
+        callee: Option<ir::SymbolId>,
+        modes: &[ParamMode],
+        receiver: Option<&str>,
+        fctx: &mut FnCtx,
+    ) -> (Vec<String>, Vec<Value>) {
         let is_borrowed = |index: usize| modes.get(index) == Some(&ParamMode::Use);
         // The places that change or become empty before the call returns.
         let mut unstable = Vec::new();
@@ -3237,6 +3247,7 @@ impl<'a> Generator<'a> {
             }
         }
         let mut operands = Vec::with_capacity(values.len());
+        let mut taken = Vec::new();
         for (index, (value, param)) in values.into_iter().enumerate() {
             if let (0, Some(receiver)) = (index, receiver) {
                 operands.push(format!("{}* {receiver}", llvm_slot_type(&param)));
@@ -3254,11 +3265,14 @@ impl<'a> Generator<'a> {
                 // The value stays here for as long as without the copy.
                 let copy = self.emit_retain(&value, fctx);
                 operands.push(slot_operand(&copy, &param));
+                taken.push(copy);
             } else {
-                operands.push(self.owned_argument(value, &param, callee, index, fctx));
+                let value = self.owned_argument(value, callee, index, fctx);
+                operands.push(slot_operand(&value, &param));
+                taken.push(value);
             }
         }
-        operands
+        (operands, taken)
     }
 
     /// Whether whoever keeps `value` takes it, or a part of it, out of its
@@ -3306,23 +3320,21 @@ impl<'a> Generator<'a> {
     fn owned_argument(
         &mut self,
         value: Value,
-        param: &LType,
         callee: Option<ir::SymbolId>,
         index: usize,
         fctx: &mut FnCtx,
-    ) -> String {
+    ) -> Value {
         let is_viewed = callee
             .and_then(|callee| self.program.ownership.functions.get(&callee))
             .is_some_and(|summary| summary.viewed.contains(&index));
-        let value = if is_viewed
+        if is_viewed
             && innermost_temp(fctx, &value).is_some()
             && self.type_is_unique(&value.ty)
         {
             self.emit_retain(&value, fctx)
         } else {
             self.own_operand(value, fctx)
-        };
-        slot_operand(&value, param)
+        }
     }
 
     /// A temporary with a reference of its own to a value that may be

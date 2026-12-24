@@ -395,6 +395,47 @@ impl Block {
     }
 }
 
+/// The vector and the index when `expr` is `v[i]`. After the type checker only
+/// the places of elements still have this form: the program borrows the element,
+/// or calls a `&mut self` method on it. Other indexes read the element with a
+/// call of `vec.get`.
+pub fn element_access(expr: &Expr) -> Option<(&Expr, &Expr)> {
+    let ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return None;
+    };
+    match (&callee.kind, args.as_slice()) {
+        (ExprKind::Var(name), [vec, index]) if name == crate::ast::INDEX_BUILTIN => {
+            Some((vec, index))
+        }
+        _ => None,
+    }
+}
+
+/// The steps from `place` back to its variable: each expression on the way,
+/// without the indexes.
+pub fn place_steps(place: &Expr) -> impl Iterator<Item = &Expr> {
+    std::iter::successors(Some(place), |step| match &step.kind {
+        ExprKind::FieldAccess { base, .. } => Some(base),
+        _ => element_access(step).map(|(vec, _)| vec),
+    })
+}
+
+/// The indexes in a place, from left to right. The program evaluates them
+/// before it borrows the place.
+pub fn place_indexes(place: &Expr) -> Vec<&Expr> {
+    let steps = place_steps(place).filter_map(element_access);
+    let mut indexes: Vec<&Expr> = steps.map(|(_, index)| index).collect();
+    indexes.reverse();
+    indexes
+}
+
+/// The first vector on the way to `place` whose elements the place goes
+/// through: `s.items` for `s.items[0].tags[1]`.
+pub fn vector_around(place: &Expr) -> Option<&Expr> {
+    let vectors = place_steps(place).filter_map(element_access);
+    vectors.map(|(vec, _)| vec).last()
+}
+
 /// Renders an assignment place for diagnostics: `p.a.0`, `v[index].x`.
 pub fn render_place(target: &str, path: &[PlaceProjection]) -> String {
     let mut out = target.to_string();

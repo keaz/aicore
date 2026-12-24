@@ -26,6 +26,12 @@ fn append(items: RefMut[Vec[Int]], more: Vec[Int]) -> () {
     }
 }
 
+fn swap(a: RefMut[Int], b: RefMut[Int]) -> () {
+    let old = *a;
+    *a = *b;
+    *b = old;
+}
+
 fn main() -> Int {
     let mut items = [1, 2];
 
@@ -37,6 +43,9 @@ fn main() -> Int {
 
     // E1333: the call changes `items` while it reads the same vector.
     append(&mut items, items);
+
+    // E1263: the elements of a vector count as one place.
+    swap(&mut items[0], &mut items[1]);
 
     // E1334: `inner` ends before the reference to it.
     let last = {

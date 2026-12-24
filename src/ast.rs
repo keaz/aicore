@@ -899,18 +899,27 @@ pub const DEREF_FIELD: &str = "*";
 /// field `x` of it), from the types that the checker found.
 pub const REFERENCE_FIELD: &str = "*&";
 
+/// The step from a `Vec` to an element in the path of a place. It stands for
+/// every element: the ownership pass does not know the numbers.
+pub const ELEMENT_STEP: &str = "[]";
+
 /// Whether `field` stands for `*`: the value in a `Box` or behind a reference.
 pub fn is_dereference(field: &str) -> bool {
     field == DEREF_FIELD || field == REFERENCE_FIELD
 }
 
 /// The part of a place that is copied when any part of `path` changes: all that
-/// the first `Box` on the way holds. Several values can share the content of a
-/// box, and a change first gives the box a copy of its own. Whatever still has
-/// an address in there would then see the content of another value.
+/// the first `Box` on the way holds, or the first `Vec` when the path goes on to
+/// an element. Several values can share the content of a box or the elements of
+/// a vector, and a change first makes a copy of its own. Whatever still has an
+/// address in there would then see the content of another value.
 pub fn copied_storage(path: &[String]) -> Option<&[String]> {
-    let step = path.iter().position(|step| step == DEREF_FIELD)?;
-    Some(&path[..=step])
+    let is_shared = |step: &String| step == DEREF_FIELD || step == ELEMENT_STEP;
+    let step = path.iter().position(is_shared)?;
+    match path[step] == ELEMENT_STEP {
+        true => Some(&path[..step]),
+        false => Some(&path[..=step]),
+    }
 }
 
 /// The only field that the declaration of `Box` in `std.box` has: the address
@@ -920,6 +929,12 @@ pub const BOX_CELL_FIELD: &str = "aic_box_cell";
 /// The text of a field access. `base` is the text of the base expression;
 /// `prefix` tells whether it starts with a prefix operator.
 pub fn render_field_access(base: &str, prefix: bool, field: &str) -> String {
+    if field == ELEMENT_STEP {
+        return match prefix {
+            true => format!("({base})[index]"),
+            false => format!("{base}[index]"),
+        };
+    }
     match (is_dereference(field), prefix) {
         (true, _) => format!("*{base}"),
         (false, true) => format!("({base}).{field}"),

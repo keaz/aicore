@@ -6,7 +6,7 @@
 //! twice or never.
 
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::thread;
 
 use aicore::diagnostics::Severity;
@@ -17,6 +17,8 @@ import std.box;
 import std.concurrent;
 import std.fs;
 import std.io;
+import std.map;
+import std.string;
 import std.vec;
 
 struct P { x: Int, y: Int }
@@ -464,11 +466,162 @@ fn an_argument_does_not_overlap_with_what_the_call_changes() {
     ]);
 }
 
-fn run(source: &str, args: &[&str]) -> (Vec<String>, String) {
+#[test]
+fn an_element_of_a_vector_is_a_place() {
+    check_all(&[
+        (
+            "elements, their parts and their methods",
+            "fn main() -> Int { let mut v = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]; swap(&mut v[0].x, &mut v[0].y); v[v[0].x - 2].bump(); set(&mut v[1].y, v[0].x); read(&v[1].x) }",
+            "",
+        ),
+        (
+            "an element behind a reference, also in a closure",
+            "fn f(v: RefMut[Vec[Int]]) -> Int { set(&mut v[0], 5); call(|n: Int| -> Int { set(&mut v[0], n); n }) }\nfn g(v: Ref[Vec[Int]]) -> Int { read(&v[0]) }",
+            "",
+        ),
+        (
+            "a borrow that ended",
+            "fn main() -> Int { let mut v = [1, 2]; let r = &mut v[0]; *r = 5; v[1] = 7; v = vec.push(v, 1); v[0] }",
+            "",
+        ),
+        (
+            "an element of a binding that is not `mut`",
+            "fn main() -> Int { let v = [1]; set(&mut v[0], 5); 0 }",
+            "E1267 cannot take mutable borrow of immutable binding 'v'",
+        ),
+        (
+            "an element behind a `Ref`",
+            "fn f(v: Ref[Vec[Int]]) -> () { set(&mut v[0], 5); }",
+            "E1267 ",
+        ),
+        (
+            "a method that changes an element of a binding that is not `mut`",
+            "fn main() -> Int { let v = [P { x: 1, y: 2 }]; v[0].bump(); 0 }",
+            "E1266 ",
+        ),
+        (
+            "an element of a computed vector",
+            "fn main() -> Int { read(&vec.push([1], 2)[0]) }",
+            "E1268 borrow target must be a local variable, a field path or an element of a Vec",
+        ),
+        (
+            "a character of a string",
+            "fn main() -> Int { let s = \"abc\"; let r: Ref[String] = &s[0]; 0 }",
+            "E1268 ",
+        ),
+        (
+            "two elements of one vector",
+            "fn main() -> Int { let mut v = [1, 2]; swap(&mut v[0], &mut v[1]); v[0] }",
+            "E1263 cannot take mutable borrow of 'v[index]' because it is already borrowed",
+        ),
+        (
+            "an element and its vector",
+            "fn f(a: RefMut[Int], v: Ref[Vec[Int]]) -> () { *a = vec.vec_len(*v); }\nfn main() -> Int { let mut v = [1, 2]; f(&mut v[0], &v); v[0] }",
+            "E1264 cannot take immutable borrow of 'v' while a mutable borrow is active",
+        ),
+        (
+            "an assignment to another element",
+            "fn main() -> Int { let mut v = [1, 2]; let r = &v[0]; v[1] = 7; *r }",
+            "E1265 cannot assign to 'v[index]' while it is actively borrowed",
+        ),
+        (
+            "an assignment to another field of an element",
+            "fn main() -> Int { let mut v = [P { x: 1, y: 2 }]; let r = &mut v[0].x; v[0].y = 7; *r = 3; v[0].y }",
+            "",
+        ),
+        (
+            "another field of another element",
+            "fn main() -> Int { let mut v = [P { x: 1, y: 2 }]; let r = &v[0].x; set(&mut v[0].y, 7); *r }",
+            "E1263 ",
+        ),
+        (
+            "a value with one owner in an element",
+            "fn f(v: RefMut[Vec[Opened]]) -> () { let r = &mut v[0]; keep(*r); }",
+            "E1327 cannot move 'v[index]': it is behind a reference, and its owner keeps it",
+        ),
+        (
+            "a value with one owner in an element of a local vector",
+            "fn main() -> Int { let mut v = [open()]; let r = &mut v[0]; let kept = keep(*r); vec.vec_len(kept) }",
+            "E1327 cannot move '*r': it belongs to 'v', which keeps it",
+        ),
+        (
+            "a method that changes an element while a name of it is used",
+            "struct Bag { items: Vec[Opened] }\nimpl Bag { fn clear(&mut self) -> () { self.items = []; } }\nfn main() -> Int { let mut v = [Bag { items: [open()] }]; let first = v[0].items; v[0].clear(); vec.vec_len(first) }",
+            "E1277 ",
+        ),
+        (
+            "an element of a struct with an `invariant`",
+            "struct Sized { v: Vec[Int], n: Int } invariant n > 0\nfn main() -> Int { let mut s = Sized { v: [1], n: 1 }; set(&mut s.v[0], 5); s.n }",
+            "E1335 ",
+        ),
+        (
+            "a change in a closure",
+            "fn main() -> Int { let mut v = [P { x: 1, y: 2 }]; call(|n: Int| -> Int { v[0].bump(); n }) }",
+            "E1289 ",
+        ),
+        (
+            "a vector that ends before the reference",
+            "fn main() -> Int { let r = { let v = [1]; &v[0] }; *r }",
+            "E1334 ",
+        ),
+        (
+            "a new reference in each turn of a loop that changes the vector",
+            "fn main() -> Int { let mut v = [1]; for i in 0..3 { let r = &v[i]; v = vec.push(v, *r + 1); let q = &mut v[0]; *q = i; }; for x in v { let r = &mut v[0]; *r = x; }; v[0] }",
+            "",
+        ),
+        (
+            "a reference that is used after the vector grew in the loop",
+            "fn main() -> Int { let mut v = [1]; let mut n = 0; for i in 0..3 { let r = &v[i]; v = vec.push(v, 1); n = n + *r; }; n }",
+            "E1265 cannot assign to 'v' while it is actively borrowed",
+        ),
+        (
+            "a reference that is used in the next turn, after the vector grew",
+            "fn main() -> Int { let mut v = [1]; let r = &v[0]; let mut n = 0; for i in 0..3 { n = n + *r; v = vec.push(v, n); }; n }",
+            "E1265 cannot assign to 'v' while it is actively borrowed",
+        ),
+        (
+            "a vector with one owner that moves away from under the reference",
+            "fn hold(v: Vec[Opened]) -> Vec[Vec[Opened]] { [v] }\nfn main() -> Int { let v = [open()]; let r = &v[0]; let w = hold(v); r.value }",
+            "E1278 ",
+        ),
+        (
+            "two elements of a vector in a box",
+            "fn main() -> Int { let mut b = box.new_box([1, 2]); swap(&mut (*b)[0], &mut (*b)[1]); 0 }",
+            "E1263 cannot take mutable borrow of '(*b)[index]' because it is already borrowed",
+        ),
+        (
+            "an element in a box of a binding that is not `mut`",
+            "fn main() -> Int { let b = box.new_box([1, 2]); set(&mut (*b)[0], 1); 0 }",
+            "E1267 ",
+        ),
+        (
+            "a new box while an element of the old one is lent",
+            "fn main() -> Int { let mut b = box.new_box([1]); let r = &(*b)[0]; b = box.new_box([3]); *r }",
+            "E1265 cannot assign to 'b' while it is actively borrowed",
+        ),
+        (
+            "a value of a map in an element",
+            "fn main() -> Int { let m: Map[String, Int] = map.new_map(); let v = [m]; read(&v[0][\"a\"]) }",
+            "E1268 ",
+        ),
+        (
+            "the number of a handle in an element",
+            "fn main() -> Int { let v = [FileHandle { handle: 0 }]; read(&v[0].handle) }",
+            "E1336 ",
+        ),
+        (
+            "a part of an element with an `invariant`",
+            "fn main() -> Int { let mut v = [Even { n: 2 }]; set(&mut v[0].n, 3); 0 }",
+            "E1335 ",
+        ),
+    ]);
+}
+
+fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(env!("CARGO_BIN_EXE_aic"))
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
@@ -476,7 +629,11 @@ fn run(source: &str, args: &[&str]) -> (Vec<String>, String) {
         .args(args)
         .env("AIC_LEAK_STATS", "1")
         .output()
-        .expect("run aic");
+        .expect("run aic")
+}
+
+fn run(source: &str, args: &[&str]) -> (Vec<String>, String) {
+    let output = aic_run(source, args);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
@@ -930,6 +1087,277 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_change_of_an_element_stays_in_its_vector() {
+    assert_output(
+        r#"
+struct Row { items: Vec[D] }
+struct Counter { n: Int }
+trait Next[T] { fn next(&mut self) -> (); }
+impl Next[Counter] { fn next(&mut self) -> () { self.n = self.n + 1; } }
+impl Counter {
+    fn give(&mut self, n: Int, all: Vec[Counter]) -> Vec[Counter] { self.n = n; all }
+}
+impl Row {
+    fn first(&mut self, id: Int) -> () effects { io } capabilities { io } { self.items[0] = D { id: id }; }
+}
+fn id[T](v: Vec[T]) -> Vec[T] { v }
+fn put[T](v: RefMut[Vec[T]], i: Int, x: T) -> () { let r = &mut v[i]; *r = x; }
+fn give(r: RefMut[Int], all: Vec[Int]) -> Vec[Int] { *r = 5; all }
+fn both(name: Ref[String], pos: RefMut[P], other: RefMut[Vec[User]]) -> String {
+    pos.x = 9; other[0].name = "changed"; f"{*name} {pos.x}"
+}
+fn step[T: Next](v: RefMut[Vec[T]]) -> () { v[0].next(); }
+fn at(n: Int) -> Int effects { io } capabilities { io } { println_str(f"at {n}"); n }
+fn sum(r: RefMut[Int], a: Int, b: Int) -> () { *r = a + b; }
+async fn five() -> Int { 5 }
+
+async fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [1, 2, 3];
+    let old = v;
+    sum(&mut v[at(1)], at(2), at(3));
+    let shared = give(&mut v[0], id(v));
+    say(f"{v[0]} {v[1]} {shared[0]} {old[0]} {old[1]}");
+    let mut counters = [Counter { n: 1 }, Counter { n: 2 }];
+    let before = counters[1].give(7, id(counters));
+    counters[at(1)].give(await five(), []);
+    step(&mut counters);
+    say(f"{counters[0].n} {counters[1].n} {before[0].n} {before[1].n}");
+
+    let mut users = [user(1), user(5)];
+    let name = users[0].name;
+    let mut twin = users;
+    say(both(&users[1].name, &mut users[0].pos, &mut twin));
+    let r = &mut users[0];
+    r.name = "new";
+    r.tags[1] = "tag";
+    put(&mut users[1].tags, 0, "put");
+    say(f"{name} {users[0].name} {users[0].tags[1]} {users[1].tags[0]} {twin[0].name} {twin[0].tags[1]}");
+    for u in users { users[1] = user(8); set(&mut users[0].pos.y, 4); say(u.name); };
+
+    let mut boxes = [box.new_box(user(1)), box.new_box(user(2))];
+    let kept = boxes;
+    set(&mut (*boxes[0]).pos.x, 6);
+    let mut b = box.new_box([user(3)]);
+    let c = b;
+    let tag = &mut (*b)[0].tags[0];
+    *tag = "boxed";
+    say(f"{(*boxes[0]).pos.x} {(*kept[0]).pos.x} {(*b)[0].tags[0]} {(*c)[0].tags[0]}");
+
+    let mut rows = [Row { items: [D { id: 1 }] }, Row { items: [D { id: 2 }] }];
+    rows[0].first(3);
+    let d = &mut rows[1].items[0];
+    *d = D { id: 4 };
+    say(f"{rows[0].items[0].id} {rows[1].items[0].id}");
+    0
+}
+"#,
+        &[
+            "at 1",
+            "at 2",
+            "at 3",
+            "5 5 1 1 2",
+            "at 1",
+            "2 5 1 2",
+            "text5 9",
+            "text1 new tag put changed text3",
+            "new",
+            "text5",
+            "6 1 boxed text4",
+            "drop 1",
+            "drop 2",
+            "3 4",
+            "drop 3",
+            "drop 4",
+        ],
+    );
+}
+
+#[test]
+fn elements_keep_their_values_while_their_vector_changes() {
+    assert_output(
+        r#"
+fn size(all: Vec[String]) -> Int { let w = vec.push(all, "x"); vec.vec_len(w) }
+fn last(all: Vec[String], r: Ref[String]) -> String { let n = size(all); f"{*r} {n}" }
+fn cut(all: Vec[User], r: Ref[String]) -> String { let mut w = all; w[0] = user(7); f"{*r} {w[0].name}" }
+fn grow(row: RefMut[Vec[Int]], n: Int) -> () { for i in 0..n { *row = vec.push(*row, i); }; }
+// `u.tags` gets a buffer of its own when `r` is made. `tags` stays in the old
+// one, which belongs to `*list` only.
+fn split(u: RefMut[User], list: RefMut[Vec[String]]) -> () effects { io } capabilities { io } {
+    let tags = u.tags;
+    let r = &mut u.tags[0];
+    say(*r);
+    *list = [];
+    say(tags[0]);
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [text(1), text(2)];
+    let start = v;
+    for i in 0..3 {
+        let r = &v[i];
+        v = vec.push(v, *r);
+        let q = &mut v[0];
+        *q = f"{*q}{i}";
+    };
+    say(f"{vec.vec_len(v)} {v[0]} {v[2]} {v[4]} {start[0]} {vec.vec_len(start)}");
+    let mut r = &v[0];
+    for i in 1..3 { say(*r); r = &v[i]; };
+    say(*r);
+    v = vec.push(v, "end");
+    for s in start { let r = &mut v[1]; *r = s; say(v[1]); };
+    say(last(v, &v[1]));
+    let users = [user(1), user(2)];
+    say(cut(users, &users[0].tags[1]));
+
+    let mut some = [Some(text(4)), None];
+    match some[0] {
+        Some(s) => { let r = &mut some[0]; *r = Some("new"); some = vec.push(some, None); say(s); },
+        None => (),
+    };
+    say(match some[0] { Some(s) => s, None => "none" });
+
+    let mut grid = [[1], [2]];
+    let old = grid;
+    grow(&mut grid[0], 2);
+    grow(&mut grid[1], 3);
+    let cell = &mut grid[grid[1][3] - 2][1];
+    *cell = 9;
+    say(f"{grid[0][1]} {vec.vec_len(grid[1])} {vec.vec_len(old[0])}");
+
+    let mut list = [text(8)];
+    let mut u = user(5);
+    u.tags = list;
+    split(&mut u, &mut list);
+    0
+}
+"#,
+        &[
+            "5 text1012 text1 text1 text1 2",
+            "text1012",
+            "text2",
+            "text1",
+            "text1",
+            "text2",
+            "text2 7",
+            "text3 text7",
+            "text4",
+            "new",
+            "9 4 1",
+            "text8",
+            "text8",
+        ],
+    );
+}
+
+#[test]
+fn elements_of_shared_boxes_and_elements_with_one_owner() {
+    assert_output(
+        r#"
+struct Bag { items: Vec[User], n: Int }
+struct Slot { d: Option[D], n: Int }
+impl Slot {
+    fn fill(&mut self, id: Int) -> () effects { io } capabilities { io } { self.d = Some(D { id: id }); self.n = id; }
+}
+fn clear(s: RefMut[Slot]) -> () effects { io } capabilities { io } { s.d = None(); s.n = 0; }
+fn add(m: Ref[Map[String, Int]], n: Int) -> () { map.insert(*m, f"k{n}", n); }
+fn renew(m: RefMut[Map[String, Int]]) -> () { *m = map.new_map(); }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut b = box.new_box(Bag { items: [user(1)], n: 1 });
+    let mut c = b;
+    let name = (*b).items[0].name;
+    set(&mut (*b).items[0].pos.x, 4);
+    say(f"{(*b).items[0].pos.x} {(*c).items[0].pos.x} {name}");
+    c = b;
+    let r = &mut (*b).items[0];
+    let old = (*c).items[0].name;
+    r.name = "new";
+    say(f"{(*c).items[0].name} {(*b).items[0].name}");
+    c = b;
+    say(f"{old} {(*c).items[0].name}");
+    let items = [box.new_box([user(3)])];
+    let mut all = box.new_box(items);
+    let q = &mut (*(*all)[0])[0].tags[0];
+    *q = "deep";
+    say(f"{(*(*all)[0])[0].tags[0]} {(*items[0])[0].tags[0]}");
+
+    let one: Map[String, Int] = map.new_map();
+    let two: Map[String, Int] = map.new_map();
+    let mut maps = [one, two];
+    add(&maps[0], 1);
+    for i in 0..5 { add(&maps[1], i); };
+    say(f"{map.size(maps[0])} {map.size(maps[1])}");
+    renew(&mut maps[1]);
+    add(&maps[1], 8);
+    say(f"{map.size(maps[0])} {map.size(maps[1])}");
+
+    let mut slots = [Slot { d: Some(D { id: 1 }), n: 1 }, Slot { d: Some(D { id: 2 }), n: 2 }];
+    slots[0].fill(3);
+    let s = &mut slots[0].d;
+    *s = Some(D { id: 4 });
+    clear(&mut slots[0]);
+    say(f"{slots[0].n} {slots[1].n}");
+    0
+}
+"#,
+        &[
+            "4 1 text1",
+            "text1 new",
+            "text1 new",
+            "deep text4",
+            "1 5",
+            "1 1",
+            "drop 1",
+            "drop 3",
+            "drop 4",
+            "0 2",
+            "drop 2",
+        ],
+    );
+}
+
+#[test]
+fn a_reference_to_an_element_that_does_not_exist_stops_the_program() {
+    // The index is checked before the next argument is evaluated.
+    let source = r#"
+fn show(r: RefMut[P], n: Int) -> () effects { io } capabilities { io } { print_int(r.x + n); }
+fn told(n: Int) -> Int effects { io } capabilities { io } { print_int(n); n }
+fn main() -> Int effects { io } capabilities { io } {
+    let mut v = [P { x: 1, y: 2 }];
+    show(&mut v[0], told(2));
+    let mut n = v[0].x;
+    if n == 2 { n = 0 - n; } else { () };
+    LINE
+    0
+}
+"#;
+    let lines = [
+        "let r = &v[n]; print_int(r.x);",
+        "let r = &mut v[n]; r.x = 4;",
+        "show(&mut v[0 - n], told(5));",
+        "v[n].bump(told(5));",
+    ];
+    for line in lines {
+        let bump = "impl P { fn bump(&mut self, n: Int) -> () { self.x = n; } }";
+        let output = aic_run(
+            &format!("{PROGRAM}{bump}{}", source.replace("LINE", line)),
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_ne!(output.status.code(), Some(0), "{line}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2\n3\n",
+            "{line}: {stderr}"
+        );
+        assert!(
+            stderr.contains("index_out_of_bounds{op:index}"),
+            "{line}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn a_vector_that_changes_through_a_reference_is_copied_once() {
     let source = r#"
 import std.env;
@@ -940,6 +1368,7 @@ struct Bag { items: Vec[Int], n: Int }
 impl Bag { fn add(&mut self, x: Int) -> () { self.items = vec.push(self.items, x); } }
 fn fill(v: RefMut[Vec[Int]], n: Int) -> () { let mut i = 0; while i < n { v[i % 8] = i; i = i + 1; }; }
 fn one(v: RefMut[Vec[Int]], i: Int) -> () { v[i % 8] = i; }
+fn set(r: RefMut[Int], i: Int) -> () { *r = i; }
 fn grow(b: RefMut[Bag], n: Int) -> () {
     let mut i = 0;
     while i < n { b.items = vec.push(b.items, i); b.add(i); b.n += 1; i = i + 1; };
@@ -951,7 +1380,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     let old = v;
     fill(&mut v, n);
     let mut i = 0;
-    while i < n { one(&mut v, i); i = i + 1; };
+    while i < n { one(&mut v, i); set(&mut v[i % 8], i); i = i + 1; };
     let mut b = Bag { items: [], n: 0 };
     grow(&mut b, n);
     print_int(v[7] + old[7] + vec.vec_len(b.items) + b.n);

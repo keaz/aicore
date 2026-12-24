@@ -38,7 +38,7 @@
   - `&mut` of a part of a struct with an `invariant` is rejected (`E1335`), and so is a reference to the `handle` field of a `std` handle (`E1336`)
   - assignment to immutable binding is rejected (`E1266`)
   - a write through a `Ref` is rejected (`E1298`)
-  - borrow target must be a local variable or a part of one (`E1268`)
+  - borrow target must be a local variable or a part of one, also an element of a `Vec` (`E1268`)
 - Match-pattern diagnostics:
   - `E1270`: non-`Bool` guard expression
   - `E1271`: or-pattern binding name-set mismatch

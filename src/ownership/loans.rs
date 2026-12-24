@@ -70,8 +70,9 @@ pub(super) struct Broken {
     lent: Option<(String, Loan)>,
     /// Why a moved value has one owner, when its type does not show it.
     reason: Option<String>,
-    /// Another part of the same box changes, see [`Place::copied_storage`].
-    in_same_box: bool,
+    /// Another part of the same box or vector changes, see
+    /// [`Place::copied_storage`].
+    in_storage: bool,
     /// One error for one access is enough.
     is_reported: bool,
 }
@@ -98,6 +99,14 @@ impl Place {
         };
         self.is_within(lent) || (lent.is_within(self) && !is_behind(lent))
     }
+}
+
+/// Whether two places, as the program names them, are elements of one vector,
+/// or parts of such elements.
+fn shares_vector(first: &str, second: &str) -> bool {
+    let step = render_field_access("", false, ELEMENT_STEP);
+    let vector = |place: &str| Some(place.split_once(&step)?.0.to_string());
+    vector(first).is_some_and(|vec| vector(second) == Some(vec))
 }
 
 /// Whether `ty` is a `Ref` or a `RefMut`; `expanded` is without aliases.
@@ -188,6 +197,7 @@ impl Walker<'_, '_> {
             self.eval(inner, Want::Value);
             return Flow::default();
         };
+        self.eval_indexes(inner);
         self.here = span;
         let is_usable = self.use_loans(place.root, inner.span);
         self.use_place(&place, inner.span);
@@ -278,7 +288,7 @@ impl Walker<'_, '_> {
                     place: self.describe(named),
                     lent: Some((self.describe(lent), *loan)),
                     reason,
-                    in_same_box: !places.iter().any(|place| place.concerns(lent)),
+                    in_storage: !places.iter().any(|place| place.concerns(lent)),
                     is_reported: false,
                 };
                 broken.push((*root, why));
@@ -303,7 +313,7 @@ impl Walker<'_, '_> {
                     place: self.describe(&Place::root(lent.root)),
                     lent: Some((self.describe(lent), *loan)),
                     reason: None,
-                    in_same_box: false,
+                    in_storage: false,
                     is_reported: false,
                 });
             }
@@ -325,7 +335,7 @@ impl Walker<'_, '_> {
                 place: owner,
                 lent: Some((self.describe(lent), *loan)),
                 reason: None,
-                in_same_box: false,
+                in_storage: false,
                 is_reported: false,
             };
             self.report_broken(&broken, None);
@@ -349,7 +359,7 @@ impl Walker<'_, '_> {
                 place: String::new(),
                 lent: lent.map(|(lent, loan)| (self.describe(lent), *loan)),
                 reason: None,
-                in_same_box: false,
+                in_storage: false,
                 is_reported: false,
             };
             self.state.broken.entry(root).or_insert(broken);
@@ -448,7 +458,7 @@ impl Walker<'_, '_> {
                 place: named.map(|named| self.describe(&named)).unwrap_or_default(),
                 lent: first,
                 reason: None,
-                in_same_box: false,
+                in_storage: false,
                 is_reported: false,
             };
             self.report_broken(&broken, Some(span));
@@ -640,9 +650,13 @@ impl Walker<'_, '_> {
                 "borrow again after the `await`, or read the value before it: `let value = *name`".to_string(),
             ),
         };
-        let help = match broken.in_same_box {
-            true => "a change in a `Box` can copy all that is in the box, so it concerns every reference into the box: use the reference before the change".to_string(),
-            false => help,
+        let are_elements = shares_vector(name, lent) && !matches!(broken.how, Access::Move(_));
+        let help = if broken.in_storage {
+            "a change in a `Box` or in a `Vec` can copy all that is in there, so it concerns every reference into it: use the reference before the change".to_string()
+        } else if are_elements {
+            "all elements of a `Vec` count as one place, because the compiler does not know the indexes: use one reference after the other, or read the values first".to_string()
+        } else {
+            help
         };
         let is_end = broken.how == Access::End;
         let loan = broken.lent.as_ref().map(|(_, loan)| loan.span);

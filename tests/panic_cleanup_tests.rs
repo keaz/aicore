@@ -219,6 +219,38 @@ fn both() -> Both {
     );
 }
 
+/// An element of a `Vec` as a reference or as a receiver.
+#[test]
+fn a_panic_at_an_element_releases_the_vector_and_the_arguments() {
+    let items = r#"
+struct Mark { n: Int, name: String }
+impl Mark {
+    fn hit(&mut self, l: Lease, s: String, n: Int) -> Int { self.n = l.id; self.name = s; (vec.vec_of(l)).len + fail(n) }
+    fn copy[T](&mut self, l: Lease, x: T, n: Int) -> Int { self.n = (vec.vec_of(x)).len; (vec.vec_of(l)).len + fail(n) }
+}
+fn marks() -> Vec[Mark] { [Mark { n: 1, name: f"a{1}" }, Mark { n: 2, name: f"b{2}" }] }
+fn swap(r: RefMut[Lease], l: Lease, n: Int) -> Int effects { io } capabilities { io } { *r = l; fail(n) }
+fn into(l: Lease, r: RefMut[Lease]) -> Int effects { io } capabilities { io } { *r = l; 1 }
+fn two(a: Ref[Lease], l: Lease, b: Ref[Lease]) -> Int { a.id + l.id + b.id }
+"#;
+    assert_cases_with(
+        items,
+        &[
+            ("let mut v = [lease(1), lease(2)]; swap(&mut v[0], lease(3), 1)", "drop 1; drop 3; drop 2; panic"),
+            ("let mut v = [lease(1), lease(2)]; into(lease(3), &mut v[2])", "drop 3; drop 1; drop 2; panic"),
+            ("let mut v = [lease(1), lease(2)]; into(lease(3), &mut v[fail(1)])", "drop 3; drop 1; drop 2; panic"),
+            ("let v = [lease(1), lease(2)]; two(&v[0], lease(3), &v[2])", "drop 3; drop 1; drop 2; panic"),
+            ("let mut v = [lease(1), lease(901)]; let r = &mut v[1]; *r = lease(6); r.id", "drop 901; drop 1; drop 6; panic"),
+            ("let mut v = marks(); v[1].hit(lease(3), f\"c{3}\", 1)", "drop 3; panic"),
+            ("let mut v = marks(); v[2].hit(lease(3), f\"c{3}\", 0)", "panic"),
+            // The last argument shrinks the vector, so the element is gone when
+            // the call starts. The other arguments are ready then.
+            ("let mut v = marks(); v[1].hit(lease(3), f\"c{3}\", { v = []; 0 })", "drop 3; panic"),
+            ("let mut v = marks(); let l = lease(3); let s = f\"c{3}\"; v[1].copy(l, s, { v = []; 0 })", "drop 3; panic"),
+        ],
+    );
+}
+
 /// The register of a reference is the slot that it refers to. The end of the
 /// reference is not the end of the value there.
 #[test]
