@@ -224,15 +224,20 @@ struct PendingLet<'b> {
     /// error is not checked again.
     init_diagnostics: Vec<Diagnostic>,
     init_holes: Vec<TypedHole>,
+    /// Whether the initializer has a value whose own error is reported
+    /// already. The type of this binding has a hole because of it.
+    has_failed_value: bool,
 }
 
 impl PendingLet<'_> {
     /// Whether the first check of the initializer reported an error.
     fn initializer_failed(&self) -> bool {
-        self.init_diagnostics
-            .iter()
-            .any(|diag| matches!(diag.severity, crate::diagnostics::Severity::Error))
+        self.init_diagnostics.iter().any(is_error)
     }
+}
+
+fn is_error(diagnostic: &Diagnostic) -> bool {
+    matches!(diagnostic.severity, crate::diagnostics::Severity::Error)
 }
 
 /// Checks one program on its own: its types, and the ownership of its
@@ -552,6 +557,11 @@ struct Checker<'a> {
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
+    /// How many checked expressions have the type `<?>` because of an error
+    /// that is reported already. An error that such a value causes says
+    /// nothing new. Compare the counts before and after the check of a part
+    /// to know whether the part has such a value.
+    failed_values: usize,
     /// Totality facts of every function and method, by symbol.
     total_fns: BTreeMap<ir::SymbolId, TotalFnFacts>,
     /// Names of functions and methods by symbol, for recursion messages.
@@ -1337,6 +1347,7 @@ impl<'a> Checker<'a> {
             call_symbols: BTreeMap::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
+            failed_values: 0,
             total_fns: collect_total_fn_facts(program),
             function_names_by_symbol: collect_function_names(program),
             invariant_structs: program
@@ -3272,10 +3283,12 @@ impl<'a> Checker<'a> {
     }
 
     fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|d| matches!(d.severity, crate::diagnostics::Severity::Error))
-            .count()
+        self.diagnostics.iter().filter(|d| is_error(d)).count()
+    }
+
+    /// Whether `ty` is the type of a value whose own error is reported already.
+    fn has_failed(&self, ty: &str) -> bool {
+        ty == "<?>" && self.error_count() > 0
     }
 
     /// Evaluates every const initializer and struct field default that type
@@ -6066,6 +6079,7 @@ impl<'a> Checker<'a> {
                     } else {
                         let diagnostics_start = self.diagnostics.len();
                         let holes_start = self.typed_holes.len();
+                        let failed_start = self.failed_values;
                         let mut expr_ty =
                             self.check_expr(expr, &mut scope, allowed_effects, ctx, contract_mode);
                         if self.is_never_type(&expr_ty) {
@@ -6104,6 +6118,7 @@ impl<'a> Checker<'a> {
                                 hidden,
                                 init_diagnostics: self.diagnostics[diagnostics_start..].to_vec(),
                                 init_holes: self.typed_holes[holes_start..].to_vec(),
+                                has_failed_value: self.failed_values > failed_start,
                             });
                         }
                     }
@@ -6325,6 +6340,9 @@ impl<'a> Checker<'a> {
             return;
         };
         if contains_unresolved_type(&final_ty) {
+            if pending.has_failed_value {
+                return;
+            }
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1204",
@@ -6388,7 +6406,7 @@ impl<'a> Checker<'a> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) {
-        if pending.initializer_failed() {
+        if pending.initializer_failed() || pending.has_failed_value {
             return;
         }
         let ty = self.check_pending_initializer(
@@ -6843,6 +6861,7 @@ impl<'a> Checker<'a> {
                 total.closure_depth += 1;
             }
         }
+        let diagnostics_start = self.diagnostics.len();
         let ty = self.check_expr_with_expected_inner(
             expr,
             locals,
@@ -6861,6 +6880,18 @@ impl<'a> Checker<'a> {
             ir::ExprKind::If { .. } | ir::ExprKind::Match { .. }
         ) {
             self.record_branching_expr_type(expr.node, &ty, expected_ty);
+        }
+        if ty == "<?>" {
+            // The error is in this expression, or in the binding that it names.
+            let is_failed = match &expr.kind {
+                ir::ExprKind::Var(_) => self.error_count() > 0,
+                _ => self
+                    .diagnostics
+                    .iter()
+                    .skip(diagnostics_start)
+                    .any(is_error),
+            };
+            self.failed_values += usize::from(is_failed);
         }
         self.check_reference_use(expr, &ty);
         match plain_type_name(&ty) {
@@ -7990,6 +8021,7 @@ impl<'a> Checker<'a> {
                     }
                     let mut arg_types = vec!["<?>".to_string(); args.len()];
                     let mut arg_diag_ranges = vec![(0usize, 0usize); args.len()];
+                    let mut arg_failed_values = vec![0usize; args.len()];
                     for (arg_idx, arg) in args.iter().enumerate() {
                         let param_idx = arg_to_param.get(arg_idx).copied().flatten();
                         let expected_hint =
@@ -8001,6 +8033,7 @@ impl<'a> Checker<'a> {
                                 }
                             });
                         let diag_start = self.diagnostics.len();
+                        let failed_start = self.failed_values;
                         let arg_ty = self.check_expr_with_expected(
                             arg,
                             locals,
@@ -8010,6 +8043,7 @@ impl<'a> Checker<'a> {
                             expected_hint.as_deref(),
                         );
                         arg_diag_ranges[arg_idx] = (diag_start, self.diagnostics.len());
+                        arg_failed_values[arg_idx] = self.failed_values - failed_start;
                         if let Some(param) = param_idx.and_then(|idx| sig.params.get(idx)) {
                             if !generic_set.is_empty() {
                                 let expected_norm = self.normalize_type(param);
@@ -8073,6 +8107,8 @@ impl<'a> Checker<'a> {
                             }
                             let (start, end) = arg_diag_ranges[arg_idx];
                             self.diagnostics.drain(start..end);
+                            self.failed_values -= arg_failed_values[arg_idx];
+                            let failed_start = self.failed_values;
                             let arg_ty = self.check_expr_with_expected(
                                 &args[arg_idx],
                                 locals,
@@ -8081,6 +8117,7 @@ impl<'a> Checker<'a> {
                                 contract_mode,
                                 Some(&refined),
                             );
+                            arg_failed_values[arg_idx] = self.failed_values - failed_start;
                             let expected_norm = self.normalize_type(param);
                             let arg_norm = self.normalize_type(&arg_ty);
                             let _ = infer_generic_bindings(
@@ -8095,6 +8132,15 @@ impl<'a> Checker<'a> {
                             arg_types[arg_idx] = arg_ty;
                         }
                     }
+
+                    // The parameters that got a value with a reported error.
+                    // Their generic parameters are not known because of it.
+                    let failed_params = arg_to_param
+                        .iter()
+                        .zip(&arg_failed_values)
+                        .filter(|(_, failed)| **failed > 0)
+                        .filter_map(|(param, _)| sig.params.get((*param)?).cloned())
+                        .collect::<Vec<_>>();
 
                     if args.len() != sig.params.len() {
                         self.diagnostics.push(Diagnostic::error(
@@ -8128,6 +8174,7 @@ impl<'a> Checker<'a> {
                             .generic_params
                             .iter()
                             .filter(|g| !generic_bindings.contains_key(*g))
+                            .filter(|g| !any_type_uses_generic_param(&failed_params, g))
                             .cloned()
                             .collect::<Vec<_>>();
                         // With a partially known expected type (a nested argument
@@ -8414,7 +8461,15 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if !sig.generic_params.is_empty() && contains_unresolved_type(&ret_ty) {
-                        if expected_ty.is_some() {
+                        let has_own_cause = failed_params.is_empty()
+                            || sig.generic_params.iter().any(|g| {
+                                type_uses_generic_param(&sig.ret, g)
+                                    && generic_bindings
+                                        .get(g)
+                                        .is_none_or(|bound| contains_unresolved_type(bound))
+                                    && !any_type_uses_generic_param(&failed_params, g)
+                            });
+                        if expected_ty.is_some() && has_own_cause {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E1212",
@@ -8540,6 +8595,9 @@ impl<'a> Checker<'a> {
                             expected_ty,
                         );
 
+                        // The parts of the payload that got a value with a
+                        // reported error, as `failed_params` of a call.
+                        let mut failed_parts = Vec::new();
                         if let Some(payload_ty) = &candidate.payload {
                             let payload_norm = self.normalize_type(payload_ty);
                             let payload_hint = contextual_bindings
@@ -8561,6 +8619,7 @@ impl<'a> Checker<'a> {
                                 })
                                 .flatten();
                             let arg_ty = if args.len() == 1 {
+                                let failed_start = self.failed_values;
                                 let arg_ty = self.check_expr_with_expected(
                                     &args[0],
                                     locals,
@@ -8569,6 +8628,9 @@ impl<'a> Checker<'a> {
                                     contract_mode,
                                     payload_hint.as_deref(),
                                 );
+                                if self.failed_values > failed_start {
+                                    failed_parts.push(payload_norm.clone());
+                                }
                                 let arg_norm = self.normalize_type(&arg_ty);
                                 let hint = payload_hint.unwrap_or_else(|| {
                                     substitute_type_vars(
@@ -8623,6 +8685,7 @@ impl<'a> Checker<'a> {
                                             ))
                                             .filter(|hint| !contains_unresolved_type(hint)),
                                         };
+                                        let failed_start = self.failed_values;
                                         let ty = self.check_expr_with_expected(
                                             arg,
                                             locals,
@@ -8631,6 +8694,9 @@ impl<'a> Checker<'a> {
                                             contract_mode,
                                             hint.as_deref(),
                                         );
+                                        if self.failed_values > failed_start {
+                                            failed_parts.push(item_type.clone());
+                                        }
                                         let item_norm = self.normalize_type(&ty);
                                         self.record_part_type(
                                             arg.node,
@@ -8741,18 +8807,26 @@ impl<'a> Checker<'a> {
                             })
                             .collect::<Vec<_>>();
                         if applied.iter().any(|ty| contains_unresolved_type(ty)) {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E1212",
-                                    format!(
-                                        "cannot infer generic parameters for enum '{}'",
-                                        candidate.enum_name
-                                    ),
-                                    self.file,
-                                    expr.span,
-                                )
-                                .with_help("add a type annotation at the call site"),
+                            let has_own_cause = candidate.generic_params.iter().zip(&applied).any(
+                                |(generic, ty)| {
+                                    contains_unresolved_type(ty)
+                                        && !any_type_uses_generic_param(&failed_parts, generic)
+                                },
                             );
+                            if has_own_cause {
+                                self.diagnostics.push(
+                                    Diagnostic::error(
+                                        "E1212",
+                                        format!(
+                                            "cannot infer generic parameters for enum '{}'",
+                                            candidate.enum_name
+                                        ),
+                                        self.file,
+                                        expr.span,
+                                    )
+                                    .with_help("add a type annotation at the call site"),
+                                );
+                            }
                         } else {
                             self.record_instantiation(
                                 ir::GenericInstantiationKind::Enum,
@@ -8976,7 +9050,7 @@ impl<'a> Checker<'a> {
                 else_block,
             } => {
                 let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
-                if self.normalize_type(&cond_ty) != "Bool" {
+                if self.normalize_type(&cond_ty) != "Bool" && !self.has_failed(&cond_ty) {
                     self.diagnostics.push(Diagnostic::error(
                         "E1219",
                         "if condition must be Bool",
@@ -9051,7 +9125,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
-                if self.normalize_type(&cond_ty) != "Bool" {
+                if self.normalize_type(&cond_ty) != "Bool" && !self.has_failed(&cond_ty) {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "E1273",
@@ -9261,7 +9335,7 @@ impl<'a> Checker<'a> {
                             ctx,
                             contract_mode,
                         );
-                        if self.normalize_type(&guard_ty) != "Bool" {
+                        if self.normalize_type(&guard_ty) != "Bool" && !self.has_failed(&guard_ty) {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E1270",
@@ -9446,6 +9520,12 @@ impl<'a> Checker<'a> {
                 }
                 let ty = self.check_expr(inner, locals, allowed_effects, ctx, contract_mode);
                 let ty_norm = self.normalize_type(&ty);
+                if self.has_failed(&ty_norm) {
+                    return match op {
+                        crate::ast::UnaryOp::Not => "Bool".to_string(),
+                        _ => ty_norm,
+                    };
+                }
                 match op {
                     crate::ast::UnaryOp::Neg => {
                         if let Some(kind) = parse_float_kind(&ty_norm) {
@@ -9568,6 +9648,9 @@ impl<'a> Checker<'a> {
                 let ty_norm = self.normalize_type(&ty);
                 if base_type_name(&ty_norm) == "Option" {
                     return self.check_option_try(&ty, &ty_norm, inner, expr, ctx);
+                }
+                if self.has_failed(&ty_norm) {
+                    return ty_norm;
                 }
                 if base_type_name(&ty_norm) != "Result" {
                     self.diagnostics.push(
@@ -10073,6 +10156,9 @@ impl<'a> Checker<'a> {
                     rendered = format!("*{rendered}");
                     continue;
                 }
+            }
+            if self.has_failed(&normalized) {
+                return None;
             }
             match projection {
                 ir::PlaceProjection::Field { name, span } => {
@@ -16425,6 +16511,10 @@ fn infer_generic_bindings_at(
     true
 }
 
+fn any_type_uses_generic_param(types: &[String], generic: &str) -> bool {
+    types.iter().any(|ty| type_uses_generic_param(ty, generic))
+}
+
 fn type_uses_generic_param(ty: &str, generic: &str) -> bool {
     if ty == generic {
         return true;
@@ -18348,6 +18438,83 @@ fn f(x: Int) -> Int {
 }
 "#;
         assert!(!error_codes(missing).is_empty());
+    }
+
+    /// `bad` has no type, because its error is reported at the `let`.
+    fn error_codes_after_a_failed_let(body: &str) -> Vec<String> {
+        let codes = error_codes(&format!(
+            "struct List[T] {{ first: Option[T] }}
+struct User {{ name: String, tags: List[String] }}
+enum Slot[T] {{ Empty, Filled(T) }}
+enum Duo[A, B] {{ Neither, Both(A, Option[B]) }}
+fn size[T](items: List[T]) -> Int {{ 0 }}
+fn show(n: Int) -> Int {{ n }}
+fn same[T](x: T) -> T {{ x }}
+fn seconds[A, B](a: A, b: Option[B]) -> List[B] {{ List {{ first: b }} }}
+fn make[T]() -> List[T] {{ List {{ first: None }} }}
+fn main() -> Int {{
+    let user = User {{ name: \"a\", tags: make() }};
+    let mut bad = user.copy();
+    {body}
+    0
+}}"
+        ));
+        assert_eq!(codes.first().map(String::as_str), Some("E1228"), "{body}");
+        codes[1..].to_vec()
+    }
+
+    #[test]
+    fn a_value_that_failed_causes_no_second_error() {
+        for body in [
+            "bad.tags = make();",
+            "bad.tags[0] = \"b\";",
+            "bad[0] = \"b\";",
+            "bad.count += 1;",
+            "let n = show(size(bad));",
+            "let n = show(size(bad.tags));",
+            "let n = show(size(same(bad)));",
+            "let o = Some(bad);",
+            "let _ = Some(bad);",
+            "let s = Filled(bad);",
+            "let d = Both(bad, Some(1));",
+            "let t = (bad, 1);",
+            "let n = match Some(bad) { Some(u) => show(size(u.tags)), None => 0 };",
+            "let n = -bad;",
+            "let n = ~bad;",
+            "let b = !bad;",
+            "if bad { show(1); };",
+            "while bad { show(1); };",
+            "let n = match user { u if bad => 1, _ => 2 };",
+        ] {
+            assert_eq!(
+                error_codes_after_a_failed_let(body),
+                Vec::<String>::new(),
+                "{body}"
+            );
+        }
+        let codes = error_codes(
+            "fn size[T](item: Option[T]) -> Int { 0 } fn main() -> Int { size(\"a\".copy()) }",
+        );
+        assert_eq!(codes, vec!["E1228".to_string()]);
+    }
+
+    #[test]
+    fn errors_with_their_own_cause_stay_next_to_a_failed_value() {
+        for (body, code) in [
+            ("let mut n = 1; n.x = 1;", "E1297"),
+            ("let n = show(size(make()));", "E1212"),
+            ("let n = show(size(seconds(bad, None)));", "E1212"),
+            ("let d = Both(bad, None);", "E1212"),
+            ("let o = make();", "E1204"),
+            ("let n = -\"a\";", "E1222"),
+            ("if 1 { show(1); };", "E1219"),
+        ] {
+            assert_eq!(
+                error_codes_after_a_failed_let(body),
+                vec![code.to_string()],
+                "{body}"
+            );
+        }
     }
 
     #[test]
