@@ -3742,9 +3742,9 @@ fn main() -> Float {
     #[test]
     fn formats_attributes_stably() {
         let src = r#"
-#[controller("/users")]
-struct UsersController {
-    #[required]
+#[filter(order = 1)]
+struct UsersFilter {
+    #[validate(required)]
     name: String,
 }
 
@@ -3758,11 +3758,11 @@ async fn show_user(#[path("id")] id: String) -> Int {
         assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
         let formatted_once = format_program(&build(&program.expect("program")));
         assert!(
-            formatted_once.contains("#[controller(\"/users\")]"),
+            formatted_once.contains("#[filter(order = 1)]"),
             "formatted={formatted_once}"
         );
         assert!(
-            formatted_once.contains("#[required]"),
+            formatted_once.contains("#[validate(required)]"),
             "formatted={formatted_once}"
         );
         assert!(
@@ -3949,7 +3949,7 @@ fn main(name: String) -> String {
 module demo.comments; // module note
 
 /// Doc comment.
-#[derive_like]
+#[filter(order = 1)]
 // between attribute and item
 pub struct Point { // open brace note
     // leading x
@@ -4243,7 +4243,8 @@ impl Config {
 
     #[test]
     fn attribute_literals_keep_source_spelling() {
-        let src = "#[limit(0xFF, name = \"\\u{301}\")]\nfn main() -> Int {\n    0\n}\n";
+        let src =
+            "struct Limit {\n    #[validate(max = 0xFF, name = \"\\u{301}\")]\n    n: Int,\n}\n";
         assert_eq!(fmt(src), src);
     }
 

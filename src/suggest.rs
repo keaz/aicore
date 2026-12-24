@@ -8,10 +8,12 @@
 //!   languages (`println`, `to_uppercase`, `Vec::new`) to the AICore std
 //!   name, where edit distance is too far to find it.
 
-/// Levenshtein distance counted in Unicode scalar values.
+/// Edit distance counted in Unicode scalar values. Two neighbours in the wrong
+/// order (`tset`) are one edit.
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a_chars = a.chars().collect::<Vec<_>>();
     let b_chars = b.chars().collect::<Vec<_>>();
+    let mut before_prev = vec![0usize; b_chars.len() + 1];
     let mut prev = (0..=b_chars.len()).collect::<Vec<_>>();
     let mut curr = vec![0usize; b_chars.len() + 1];
     for (i, ca) in a_chars.iter().enumerate() {
@@ -19,7 +21,11 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
         for (j, cb) in b_chars.iter().enumerate() {
             let cost = usize::from(ca != cb);
             curr[j + 1] = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
+            if i > 0 && j > 0 && *ca == b_chars[j - 1] && a_chars[i - 1] == *cb {
+                curr[j + 1] = curr[j + 1].min(before_prev[j - 1] + 1);
+            }
         }
+        std::mem::swap(&mut before_prev, &mut prev);
         std::mem::swap(&mut prev, &mut curr);
     }
     prev[b_chars.len()]
@@ -205,6 +211,8 @@ mod tests {
         assert_eq!(edit_distance("age", "agee"), 1);
         assert_eq!(edit_distance("count", "countr"), 1);
         assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("tset", "test"), 1);
+        assert_eq!(edit_distance("abcd", "badc"), 2);
         assert_eq!(edit_distance("é", "e"), 1);
     }
 
@@ -225,10 +233,10 @@ mod tests {
             Some("age".to_string())
         );
         assert_eq!(closest_name("xyz", ["name", "age"].iter().copied()), None);
-        // Equal distance: the smaller name wins.
+        // Equal distance, a swap is one edit too: the smaller name wins.
         assert_eq!(
             closest_name("cat", ["bat", "act", "cut"].iter().copied()),
-            Some("bat".to_string())
+            Some("act".to_string())
         );
         // Case-insensitive exact match wins over a closer-looking name.
         assert_eq!(

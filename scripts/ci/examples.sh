@@ -431,6 +431,7 @@ check_fail=(
   "examples/core/core_traits_invalid.aic"
   "examples/data/generic_map_keys_invalid.aic"
   "examples/core/no_share_invalid.aic"
+  "examples/core/unknown_attributes_invalid.aic"
   "examples/core/moved_by_call_invalid.aic"
   "examples/core/references_invalid.aic"
   "examples/core/catch_panic_invalid.aic"

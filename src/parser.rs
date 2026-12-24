@@ -7,6 +7,7 @@ use crate::lexer::{
 };
 use crate::ownership::NO_SHARE;
 use crate::span::Span;
+use crate::suggest;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary of a destructured tuple pattern in `let`.
@@ -377,6 +378,11 @@ enum TupleLetPattern {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AttributeTarget {
     Function,
+    AsyncFunction,
+    ExternFunction,
+    IntrinsicFunction,
+    Method,
+    TraitMethod,
     Struct,
     Field,
     Enum,
@@ -387,6 +393,32 @@ enum AttributeTarget {
     TypeAlias,
     Const,
 }
+
+impl AttributeTarget {
+    fn has_body(self) -> bool {
+        matches!(self, Self::Function | Self::AsyncFunction | Self::Method)
+    }
+
+    fn is_function(self) -> bool {
+        self.has_body()
+            || matches!(
+                self,
+                Self::ExternFunction | Self::IntrinsicFunction | Self::TraitMethod
+            )
+    }
+}
+
+/// Reported for an attribute that would do nothing without a message.
+pub(crate) const ATTRIBUTE_WITHOUT_EFFECT: &str = "E1376";
+
+/// The attributes that `aic test` reads.
+pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property"];
+
+/// The attributes that `src/web_annotations.rs` reads.
+pub(crate) const WEB_ATTRIBUTES: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "filter", "body", "header", "path", "query",
+    "validate",
+];
 
 impl<'a> Parser<'a> {
     fn new(file: &'a str, tokens: Vec<Token>) -> Self {
@@ -489,13 +521,11 @@ impl<'a> Parser<'a> {
         let visibility = self.parse_visibility_modifier();
         let total = self.parse_total_modifier("function");
         if self.at_kind(|k| matches!(k, TokenKind::KwExtern)) {
-            self.validate_attributes(&attrs, AttributeTarget::Function);
-            self.refuse_no_share(&attrs, "an `extern` function");
+            self.validate_attributes(&attrs, AttributeTarget::ExternFunction);
             self.parse_extern_function(attrs, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwIntrinsic)) {
-            self.validate_attributes(&attrs, AttributeTarget::Function);
-            self.refuse_no_share(&attrs, "an `intrinsic` function");
+            self.validate_attributes(&attrs, AttributeTarget::IntrinsicFunction);
             self.parse_intrinsic_function(attrs, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
@@ -555,7 +585,7 @@ impl<'a> Parser<'a> {
                 ));
                 return None;
             }
-            self.validate_attributes(&attrs, AttributeTarget::Function);
+            self.validate_attributes(&attrs, AttributeTarget::AsyncFunction);
             self.parse_function(attrs, true, false, start, false, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwFn)) {
@@ -688,35 +718,116 @@ impl<'a> Parser<'a> {
     }
 
     /// `#[no_share]` is a promise about a body, so nothing else can have it.
-    fn refuse_no_share(&mut self, attrs: &[Attribute], target: &str) {
+    fn validate_no_share(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         for attr in attrs.iter().filter(|attr| attr.name == NO_SHARE) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1373",
-                    format!("`#[no_share]` is not supported on {target}"),
-                    self.file,
-                    attr.span,
+            let (message, help) = if !target.has_body() {
+                (
+                    format!(
+                        "`#[no_share]` is not supported on {}",
+                        self.attribute_target_label(target)
+                    ),
+                    "write `#[no_share]` before a function or method with a body",
                 )
-                .with_help("write `#[no_share]` before a function or method with a body"),
-            );
+            } else if !attr.args.is_empty() {
+                (
+                    "`#[no_share]` takes no arguments".to_string(),
+                    "write `#[no_share]`",
+                )
+            } else {
+                continue;
+            };
+            self.diagnostics
+                .push(Diagnostic::error("E1373", message, self.file, attr.span).with_help(help));
         }
     }
 
-    fn validate_no_share(&mut self, attrs: &[Attribute], target: AttributeTarget) {
-        if target != AttributeTarget::Function {
-            self.refuse_no_share(attrs, self.attribute_target_label(target));
-            return;
+    fn report_attribute_without_effect(
+        &mut self,
+        attr: &Attribute,
+        message: String,
+        help: impl Into<String>,
+    ) {
+        self.diagnostics.push(
+            Diagnostic::error(ATTRIBUTE_WITHOUT_EFFECT, message, self.file, attr.span)
+                .with_help(help),
+        );
+    }
+
+    fn report_unknown_attribute(&mut self, attr: &Attribute) {
+        let name = &attr.name;
+        let known = || {
+            TEST_ATTRIBUTES
+                .iter()
+                .chain([&NO_SHARE])
+                .chain(WEB_ATTRIBUTES)
+        };
+        let near = suggest::closest_name(name, known().copied());
+        let help = if name == "derive" {
+            "`#[derive(..)]` is not supported yet: write an `impl` block for each trait".to_string()
+        } else if let Some(near) = &near {
+            format!("did you mean `#[{near}]`?")
+        } else {
+            let names = known().map(|name| format!("`{name}`")).collect::<Vec<_>>();
+            format!("the known attributes are {}", names.join(", "))
+        };
+        self.report_attribute_without_effect(attr, format!("unknown attribute `#[{name}]`"), help);
+        if let (Some(near), true, Some(diagnostic)) =
+            (near, attr.args.is_empty(), self.diagnostics.last_mut())
+        {
+            diagnostic.suggested_fixes.push(SuggestedFix {
+                message: format!("replace the attribute with `#[{near}]`"),
+                replacement: Some(format!("#[{near}]")),
+                start: Some(attr.span.start),
+                end: Some(attr.span.end),
+            });
         }
+    }
+
+    /// `aic test` runs functions of a file, so the attributes of a test do
+    /// nothing anywhere else.
+    fn validate_test_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let has = |name: &str| attrs.iter().any(|attr| attr.name == name);
         for attr in attrs {
-            if attr.name == NO_SHARE && !attr.args.is_empty() {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1373",
-                        "`#[no_share]` takes no arguments",
-                        self.file,
-                        attr.span,
-                    )
-                    .with_help("write `#[no_share]`"),
+            let name = attr.name.as_str();
+            if !TEST_ATTRIBUTES.contains(&name) {
+                continue;
+            }
+            if target != AttributeTarget::Function {
+                self.report_attribute_without_effect(
+                    attr,
+                    format!(
+                        "`#[{name}]` is not supported on {}",
+                        self.attribute_target_label(target)
+                    ),
+                    format!("write `#[{name}]` before a function that is not `async` and not in an `impl` block"),
+                );
+            } else if name == "property" {
+                let is_valid = match attr.args.as_slice() {
+                    [] => true,
+                    [AttributeArg::Named { name, value, .. }] => {
+                        name == "iterations"
+                            && matches!(value.kind, AttributeValueKind::Int(count) if count > 0)
+                    }
+                    _ => false,
+                };
+                if !is_valid {
+                    self.report_attribute_without_effect(
+                        attr,
+                        "invalid arguments of `#[property]`".to_string(),
+                        "write `#[property]` or `#[property(iterations = 32)]`, with a number above 0",
+                    );
+                }
+            } else if !attr.args.is_empty() {
+                self.report_attribute_without_effect(
+                    attr,
+                    format!("`#[{name}]` takes no arguments"),
+                    format!("write `#[{name}]`"),
+                );
+            } else if name == "should_panic" && !has("test") {
+                self.report_attribute_without_effect(
+                    attr,
+                    "`#[should_panic]` on a function that is no test".to_string(),
+                    "write `#[test]` before the function too",
                 );
             }
         }
@@ -724,34 +835,36 @@ impl<'a> Parser<'a> {
 
     fn validate_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         self.validate_no_share(attrs, target);
+        self.validate_test_attributes(attrs, target);
         for (index, attr) in attrs.iter().enumerate() {
-            if !self.is_known_web_attribute(&attr.name) {
+            if !WEB_ATTRIBUTES.contains(&attr.name.as_str()) {
+                if attr.name != NO_SHARE && !TEST_ATTRIBUTES.contains(&attr.name.as_str()) {
+                    self.report_unknown_attribute(attr);
+                }
                 continue;
             }
             self.validate_web_attribute_target(attr, target);
             self.validate_web_attribute_shape(attr);
-            if self.is_singleton_web_attribute(&attr.name) {
-                for earlier in &attrs[..index] {
-                    if earlier.name == attr.name {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E1096",
-                                format!("duplicate framework attribute `#[{}]`", attr.name),
-                                self.file,
-                                attr.span,
-                            )
-                            .with_help("remove the duplicate attribute on this declaration"),
-                        );
-                        break;
-                    }
-                }
+            if attrs[..index]
+                .iter()
+                .any(|earlier| earlier.name == attr.name)
+            {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E1096",
+                        format!("duplicate framework attribute `#[{}]`", attr.name),
+                        self.file,
+                        attr.span,
+                    )
+                    .with_help("remove the duplicate attribute on this declaration"),
+                );
             }
         }
     }
 
     fn validate_web_attribute_target(&mut self, attr: &Attribute, target: AttributeTarget) {
         let allowed = match attr.name.as_str() {
-            "get" | "post" | "put" | "patch" | "delete" => target == AttributeTarget::Function,
+            "get" | "post" | "put" | "patch" | "delete" => target.is_function(),
             "filter" => target == AttributeTarget::Struct,
             "body" | "header" | "path" | "query" => target == AttributeTarget::Param,
             "validate" => target == AttributeTarget::Field || target == AttributeTarget::Param,
@@ -799,27 +912,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn is_known_web_attribute(&self, name: &str) -> bool {
-        matches!(
-            name,
-            "get"
-                | "post"
-                | "put"
-                | "patch"
-                | "delete"
-                | "filter"
-                | "body"
-                | "header"
-                | "path"
-                | "query"
-                | "validate"
-        )
-    }
-
-    fn is_singleton_web_attribute(&self, name: &str) -> bool {
-        self.is_known_web_attribute(name)
-    }
-
     fn has_one_positional_string(&self, attr: &Attribute) -> bool {
         if attr.args.len() != 1 {
             return false;
@@ -854,6 +946,11 @@ impl<'a> Parser<'a> {
     fn attribute_target_label(&self, target: AttributeTarget) -> &'static str {
         match target {
             AttributeTarget::Function => "a function",
+            AttributeTarget::AsyncFunction => "an `async` function",
+            AttributeTarget::ExternFunction => "an `extern` function",
+            AttributeTarget::IntrinsicFunction => "an `intrinsic` function",
+            AttributeTarget::Method => "a method",
+            AttributeTarget::TraitMethod => "a trait method signature",
             AttributeTarget::Struct => "a struct",
             AttributeTarget::Field => "a struct field",
             AttributeTarget::Enum => "an enum",
@@ -1772,8 +1869,7 @@ impl<'a> Parser<'a> {
             let member_index = self.index;
             let method_start = self.current_span().start;
             let method_attrs = self.parse_attributes();
-            self.validate_attributes(&method_attrs, AttributeTarget::Function);
-            self.refuse_no_share(&method_attrs, "a trait method signature");
+            self.validate_attributes(&method_attrs, AttributeTarget::TraitMethod);
             let method_visibility = self.parse_visibility_modifier();
             if self.at_container_terminator() {
                 break;
@@ -1869,7 +1965,7 @@ impl<'a> Parser<'a> {
                 let member_index = self.index;
                 let method_start = self.current_span().start;
                 let method_attrs = self.parse_attributes();
-                self.validate_attributes(&method_attrs, AttributeTarget::Function);
+                self.validate_attributes(&method_attrs, AttributeTarget::Method);
                 let method_visibility = self.parse_visibility_modifier();
                 if self.at_container_terminator() {
                     break;
@@ -7754,13 +7850,13 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn attribute_integer_arguments_must_fit_int() {
         let (_, diagnostics) = parse(
-            "#[deprecated(-9223372036854775808)] fn a() -> Int { 0 }",
+            "#[filter(order = -9223372036854775808)] struct A {}",
             "test.aic",
         );
         assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
         for src in [
-            "#[deprecated(9223372036854775808)] fn a() -> Int { 0 }",
-            "#[deprecated(-9223372036854775809)] fn a() -> Int { 0 }",
+            "#[filter(order = 9223372036854775808)] struct A {}",
+            "#[filter(order = -9223372036854775809)] struct A {}",
         ] {
             let (_, diagnostics) = parse(src, "test.aic");
             assert!(
@@ -8206,9 +8302,9 @@ fn main() -> Int {
     #[test]
     fn parses_general_attributes_on_items_fields_params_and_variants() {
         let src = r#"
-#[controller("/users")]
-struct UsersController {
-    #[required]
+#[filter(order = 1)]
+struct UsersFilter {
+    #[validate(required)]
     name: String,
 }
 
@@ -8225,8 +8321,10 @@ async fn show_user(
     0
 }
 "#;
+        // No attribute of a variant is known. The parser keeps it all the same.
         let (program, diagnostics) = parse(src, "test.aic");
-        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
+        let codes = diagnostics.iter().map(|diag| diag.code.as_str());
+        assert_eq!(codes.collect::<Vec<_>>(), ["E1376"], "{diagnostics:#?}");
         let program = program.expect("program");
 
         let controller = match &program.items[0] {
@@ -8234,8 +8332,8 @@ async fn show_user(
             other => panic!("expected struct, got {other:?}"),
         };
         assert_eq!(controller.attrs.len(), 1);
-        assert_eq!(controller.attrs[0].name, "controller");
-        assert_eq!(controller.fields[0].attrs[0].name, "required");
+        assert_eq!(controller.attrs[0].name, "filter");
+        assert_eq!(controller.fields[0].attrs[0].name, "validate");
 
         let reply = match &program.items[1] {
             Item::Enum(value) => value,
@@ -8296,6 +8394,83 @@ fn create_user(
         assert_eq!(handler.params[0].attrs[0].name, "body");
         assert_eq!(handler.params[1].attrs[0].name, "query");
         assert_eq!(handler.params[2].attrs[0].name, "header");
+    }
+
+    #[test]
+    fn attributes_that_do_nothing_are_errors() {
+        let cases = [
+            ("#[tset] fn a() -> () { }", "did you mean `#[test]`?"),
+            (
+                "#[no_shared] fn a() -> () { }",
+                "did you mean `#[no_share]`?",
+            ),
+            (
+                "#[derive(Eq)] struct A { n: Int }",
+                "write an `impl` block for each trait",
+            ),
+            (
+                "#[inline] fn a() -> () { }",
+                "the known attributes are `test`, `should_panic`",
+            ),
+            ("enum E { #[default] A, B }", "the known attributes are"),
+            (
+                "trait T[A] { #[doc] fn f(self: A) -> Int; }",
+                "the known attributes are",
+            ),
+            (
+                "#[test] struct A { n: Int }",
+                "before a function that is not `async`",
+            ),
+            (
+                "#[test] async fn a() -> () { }",
+                "before a function that is not `async`",
+            ),
+            (
+                "struct A { n: Int } impl A { #[test] fn f(self) -> () { } }",
+                "not in an `impl` block",
+            ),
+            ("#[test(name = \"a\")] fn a() -> () { }", "write `#[test]`"),
+            (
+                "#[test] #[should_panic(\"x\")] fn a() -> () { }",
+                "write `#[should_panic]`",
+            ),
+            (
+                "#[should_panic] fn a() -> () { }",
+                "write `#[test]` before the function too",
+            ),
+            (
+                "#[property(iteration = 5)] fn a(n: Int) -> () { }",
+                "`#[property(iterations = 32)]`",
+            ),
+            (
+                "#[property(iterations = 0)] fn a(n: Int) -> () { }",
+                "a number above 0",
+            ),
+        ];
+        for (src, help) in cases {
+            let (program, diagnostics) = parse(src, "test.aic");
+            assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
+            assert_eq!(diagnostics[0].code, "E1376", "{src}");
+            let found = diagnostics[0].help.join(" ");
+            assert!(found.contains(help), "{src}: {found}");
+            assert_eq!(
+                program.expect("program").items.len(),
+                src.matches("impl").count() + 1
+            );
+        }
+        let (_, diagnostics) = parse(cases[0].0, "test.aic");
+        let fix = &diagnostics[0].suggested_fixes[0];
+        assert_eq!(fix.replacement.as_deref(), Some("#[test]"));
+        assert_eq!((fix.start, fix.end), (Some(0), Some(7)));
+        for src in [
+            "#[test] fn a() -> () { }",
+            "#[should_panic] #[no_share] #[test] pub(crate) fn a() -> () { }",
+            "#[property] fn a(n: Int) -> () { }",
+            "#[property(iterations = 5)] fn a(n: Int) -> () { }",
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            assert!(diagnostics.is_empty(), "{src}: {diagnostics:#?}");
+        }
     }
 
     #[test]

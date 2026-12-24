@@ -251,6 +251,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Marks a `#[test]` function as expected to fail. Use `#[test]` with `#[should_panic]`.",
     },
     AttributeCompletion {
+        name: "property",
+        snippet: "property(iterations = ${1:32})]",
+        detail: "property test marker on a function",
+        documentation: "Marks a function that `aic test` calls with generated arguments. Use `#[property]` or `#[property(iterations = 32)]`.",
+    },
+    AttributeCompletion {
         name: "no_share",
         snippet: "no_share]",
         detail: "attribute that forbids second owners in a function",
@@ -5344,6 +5350,7 @@ mod tests {
         MOD_DECLARATION, MOD_DEPRECATED, MOD_EFFECTFUL, MOD_MUTABLE, MOD_READONLY, TOKEN_DECORATOR,
         TOKEN_ENUM_MEMBER, TOKEN_FUNCTION, TOKEN_PROPERTY, TOKEN_TYPE_PARAMETER, TOKEN_VARIABLE,
     };
+    use super::{BTreeSet, ATTRIBUTE_COMPLETIONS};
     use serde_json::{json, Value};
     use std::fs;
     use std::path::PathBuf;
@@ -6269,6 +6276,18 @@ fn compute(x: Int) -> Int {
             );
             cursor = parent;
         }
+    }
+
+    #[test]
+    fn completion_offers_every_attribute_that_the_parser_knows() {
+        let offered = ATTRIBUTE_COMPLETIONS.iter().map(|item| item.name);
+        let known = crate::parser::TEST_ATTRIBUTES.iter();
+        let known = known.chain([&crate::ownership::NO_SHARE]);
+        let known = known.chain(crate::parser::WEB_ATTRIBUTES).copied();
+        assert_eq!(
+            offered.collect::<BTreeSet<_>>(),
+            known.collect::<BTreeSet<_>>()
+        );
     }
 
     #[test]

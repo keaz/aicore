@@ -1,0 +1,24 @@
+// An attribute that would do nothing is an error (E1376). Without it, a test
+// that never runs would look like a test that passes.
+struct Account {
+    cents: Int,
+}
+
+impl Account {
+    // `aic test` runs functions of a file, not methods.
+    #[test]
+    fn starts_empty(self: Account) -> Bool {
+        self.cents == 0
+    }
+}
+
+// The help names the nearest attribute, `#[test]`.
+#[tset]
+fn adds_cents() -> () {
+    ()
+}
+
+fn main() -> Int {
+    let account = Account { cents: 42 };
+    account.cents
+}
