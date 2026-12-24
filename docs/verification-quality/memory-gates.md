@@ -76,7 +76,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 - **Every answer is checked,** and at the end the server says how many requests each route had. One of eight requests must be refused: broken JSON, a missing field, an order for nothing, an unknown customer, an unknown path. One of ten connections closes in the middle of a request.
 - **Memory of the normal build.** The script reads the memory of the process after each tenth of the requests, while no request is on its way. The gate fails when the last value is more than 5% above the first one.
-- **Open objects.** The same requests go to a build with `--check-leaks`. The server ends after `POST /stop`, and the runtime reports every block and handle that is left. Tasks and scopes are not in this report before the end of step 3.15.
+- **Open objects.** The same requests go to a build with `--check-leaks`. The server ends after `POST /stop`, and the runtime reports every block and handle that is left.
 - **Not covered:** a handler that panics. This needs step 3.5. `KINDS` in the script is the place for such a request.
 
 **The allocator of the system.** The script sets `MallocSpaceEfficient=1` (macOS) and `MALLOC_ARENA_MAX=1` (Linux) for the server. Without it the server grows on macOS from 2,560 to 2,880 KiB in 1,000,000 requests, and to 3,296 KiB in 4,000,000. That is not a leak: `heap` shows 496 live blocks after 200,000 requests and 497 after 4,000,000. The allocator keeps free pages for each processor, and the threads of the server meet on more of them with time. With the setting, the memory stays at 1,520 KiB. So a server in production can be some hundred KiB larger than its live blocks.

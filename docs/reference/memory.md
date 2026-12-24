@@ -4,7 +4,14 @@ See also: [Statements](./statements.md), [Expressions](./expressions.md), [Types
 
 This page documents how the compiler manages memory, and the mutability and borrow rules that the type checker (`src/typecheck.rs`) enforces. Code generation (`src/codegen/`) emits the cleanup described here.
 
-The memory model is **hybrid reference counting** ([ADR 0001: Memory model](../adr/0001-memory-model.md)): copying a shared value is O(1) because the copies share storage, a change copies the storage only when another copy still uses it, and storage is freed when its last copy is gone. There is no garbage collector and no pause: every value is freed at a point you can read from the source.
+In short ([ADR 0002](../adr/0002-ownership-memory-model.md) has the reasons):
+
+- **Data** (`String`, `Vec`, structs of them, ...) can be used any number of times. A copy is O(1), because the copies share storage. A change copies the storage only when another copy still uses it. The storage is freed when its last copy is gone.
+- **A value with a resource handle or a `drop` method** has one owner. It moves when something keeps it, and it closes with its owner.
+- The compiler finds out where a function only reads a value and where it keeps it. You write no lifetimes, no `clone` and no `free`.
+- There is no garbage collector and no pause: every value is freed at a point that follows from the source.
+
+[Limits that stay](#limits-that-stay) lists what the model does not do.
 
 ## What is freed, and when
 
@@ -79,7 +86,7 @@ A panic stops the process at once: no `Drop` method runs and no handle is closed
 - A change is made in place when the value has the only reference to its storage, and on a new copy otherwise.
 - **Threads.** A value that crosses to another thread is handed over, see [Values that cross threads](#values-that-cross-threads).
 - **Last use.** When a value is used for the last time and something keeps it there (a call, a new binding, a field, a container, a closure or a result), the compiler hands the reference over instead of adding one. The only effects are speed and memory use: the value then has a single reference, so the next change is made in place. A closure or `dyn` value is not handed over, because it can contain a value with a `drop` method. That `drop` runs at the end of the scope, as described in [Semantics and Rules](#semantics-and-rules).
-- The rules of the language allow no reference cycle, so nothing needs a cycle collector.
+- Data cannot form a cycle, so nothing needs a cycle collector. Only a channel or a lock can hold itself, see *Cycles* in [What is freed, and when](#what-is-freed-and-when).
 - A C function called through `extern "C"` borrows its arguments: it must not free them or keep the pointer after it returns. A `String` that a C function returns is copied; the C side keeps its own storage.
 
 ### Values that cross threads
@@ -136,7 +143,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - a pattern binding that is itself moved: `match o { Some(m) => finish(m), ... }` moves the payload out of `o`, and `Some(m) => map.size(m)` leaves it there
 - an argument of a call that takes it over
 
-**Which calls take an argument over.** The signature does not say it; the body does. A function takes a parameter over when it closes it, stores it, sends it away, or passes it to something that does. Otherwise the function only uses it and the caller stays the owner. So `map.size(m)`, `map.get(m, k)`, `file_write_str(file, text)` and your own `size_of` above leave the argument usable, while `map.close_map(m)`, `vec.push(items, m)` and `finish` take it. A call through a closure or function value takes every argument over. A method call on a `dyn` value takes an argument over when one of the trait's implementations does.
+**Which calls take an argument over.** The signature does not say it; the body does. A function takes a parameter over when it closes it, stores it, sends it away, or passes it to something that does. Otherwise the function only uses it and the caller stays the owner. So `map.size(m)`, `map.get(m, k)`, `file_write_str(file, text)` and your own `size_of` above leave the argument usable, while `map.close_map(m)`, `vec.push(items, m)` and `finish` take it. Another name for a parameter does not keep it: after `let mine = c;` in `size_of`, the value still belongs to the caller, and closes or runs `drop` there. A call through a closure or function value takes every argument over. A method call on a `dyn` value takes an argument over when one of the trait's implementations does.
 
 `aic context --for function map.close_map` prints what a function does with each parameter; [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter) lists the other tools. An `E1277` after a call also shows the line in the called function that keeps the value, and the line in the last function when the value goes through several calls:
 
@@ -315,7 +322,7 @@ fn value_semantics() -> Bool {
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
 - `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
-- Handle types have reference semantics: `Map[K, V]`, `Set[T]`, `ByteBuffer`, file handles, sockets, and channels refer to a runtime object, so every copy of the handle observes changes made through any copy. `Map`/`Set` functions that return a map return the same handle.
+- A `Map`, `Set`, `ByteBuffer`, file or socket is no value but an object with one owner, so there is no copy that could stay as it was: `map.insert(m, k, v)` changes `m`, also when a function does it with the map of its caller. `Map` and `Set` functions that return a map return the same one. A channel or lock is one object for all its copies.
 
 ### Taking values out of a `Vec`
 
@@ -505,8 +512,6 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-- Not implemented yet: cleanup on panic (MEM-T6, [#474](https://github.com/keaz/aicore/issues/474)).
-
 ## Calling `drop`
 
 Only the owner of a value runs its `drop` method. A call in the program would run it a second time, so it is `E1374` in every form: `x.drop()`, `Lease::drop(x)`, on a field, an element or `self`, on a `dyn` value, on a type parameter with a `Drop` bound, and `Lease::drop` as a function value. A method named `drop` that belongs to another trait or to an inherent `impl` is an ordinary method.
@@ -555,7 +560,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Discarded values
 
-`let _ = expr;` binds no name, so its value has no scope to wait for. It follows rule 3 of [ADR 0001](../adr/0001-memory-model.md): a temporary is cleaned up when it is no longer needed, which is the end of the statement. An expression statement (`f();`) and the parts that `_` skips in a destructuring `let` (`let (a, _) = f();`) follow the same rules. `let _` keeps nothing, so it moves nothing:
+`let _ = expr;` binds no name, so its value has no scope to wait for. It is a temporary and is cleaned up at the end of the statement. An expression statement (`f();`) and the parts that `_` skips in a destructuring `let` (`let (a, _) = f();`) follow the same rules. `let _` keeps nothing, so it moves nothing:
 
 | Statement | Cleanup |
 |---|---|
@@ -644,7 +649,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Vec Capacity APIs
 
-`std.vec` now exposes explicit capacity-management APIs:
+`std.vec` has functions for the capacity of a vector:
 
 - `new_vec_with_capacity[T](capacity: Int) -> Vec[T]`
 - `reserve[T](v: Vec[T], additional: Int) -> Vec[T]`
@@ -729,6 +734,27 @@ As above, no `drop` method runs and nothing in the program can catch it.
 A small function needs about 30 to 50 bytes for each call, so the main thread has room for more than 1,000,000 nested calls and a task for more than 100,000. A function with many locals needs more, above all in a debug build. A [tail call](#tail-calls) needs none. For data that can be nested without a limit, use a loop with a `Vec` as the list of open work.
 
 The message exists on Linux and macOS, on x86-64 and arm64. On Windows it is not tested. In other places, and for C code that uses the stack of a thread of its own, the system ends the program with a signal. In a run with `--asan` or `--tsan`, the sanitizer reports the overflow.
+
+## Limits that stay
+
+These limits belong to the model. No later version is planned to remove them.
+
+| Limit | What to do |
+|---|---|
+| A channel or lock that holds a copy of itself is never closed. | Break the cycle by hand, see *Cycles* in [What is freed, and when](#what-is-freed-and-when). `--check-leaks` shows it. |
+| The program does not wait for its tasks. When `main` returns, a task that still runs ends in the middle of its work, and no `drop` runs for it. | Join every task whose work matters. |
+| Without memory or stack the program ends at once: no `drop` runs, no handle closes, and nothing in the program can catch it. | Set limits for sizes from outside and use `vec.try_reserve`, see [Running out of memory](#running-out-of-memory). Use a loop for data that can be nested without a limit, see [Running out of stack](#running-out-of-stack). |
+| `exit` ends the program without cleanup, and the leak check does not run. | Return from `main` instead. |
+| A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |
+| A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
+| A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |
+| `Drop` works for one concrete type at a time: a struct or enum of your program, or a handle type such as `Map[String, Int]`. For `String`, `Vec`, a tuple and other types it is `E1375`. | Put the value into a struct. |
+| The signature does not show whether a function takes a parameter, so a change of the body can break its callers. | Look at the mode, see [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter). |
+| A copy that nobody meant is no error. It costs time and memory when the value changes later. | `aic check --report-shares`, and [`#[no_share]`](#no_share) where a copy would be too slow. |
+| A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
+| The compiler does not check [second names](#what-is-freed-and-when), such as `TcpListener { handle: id }`. | Use one only while the owner exists. Later calls return an error, and never reach another resource. |
+| The compiler does not see what C code does. | A function called through `extern "C"` must not free its arguments or keep them. `--asan` finds many mistakes. |
+| Freed memory goes back to the allocator of the system, which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
 
 ## Tail Calls
 

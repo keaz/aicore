@@ -4,7 +4,7 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 
 ## The Short Version
 
-1. Pass values by name: `size_of(users)`. There is no `&` for arguments, no `.clone()`, no lifetime and no `move`.
+1. Pass values by name: `size_of(users)`. You need no `&` for arguments, no `.clone()`, no lifetime and no `move`.
 2. `String`, `Vec`, `Bytes`, and structs, enums and tuples of them can be used any number of times. No use of them is ever an ownership error.
 3. A value with a resource handle (`Map`, `Set`, `FileHandle`, ...) or with a `drop` method has one owner. It moves when something keeps it, and a later use is `E1277`.
 4. The body of a function decides whether it takes such a value. The signature does not show it. Ask the compiler: `aic context --for function map.close_map`.
@@ -14,8 +14,9 @@ How to write AICore code that passes the ownership checks at the first try. CI c
 
 | Kind | Types | A second use |
 |---|---|---|
-| plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them, ids such as `Sender`, `Receiver`, `Mutex`, tasks, sockets | always allowed |
+| plain | `Int` and the other numbers, `Bool`, `Char`, structs and tuples of them | always allowed |
 | data | `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and types that contain them | always allowed; the value may get a second owner |
+| counted | `Sender`, `Receiver`, `Mutex`, `RwLock`, `Task`, `AtomicInt`, `AtomicBool`, `ThreadLocal`, `Pool` | always allowed; every copy is the same channel, lock or task, and it ends with the last copy |
 | unique | `Map`, `Set`, `FileHandle`, `TcpListener`, `TcpStream`, `UdpSocket`, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `Arc`, `Async[T]`, a type with a `drop` method, and every type that contains one of these | `E1277` after it moved |
 
 One unique field makes the whole struct unique.
@@ -92,7 +93,7 @@ fn main() -> Int {
 Use the first of these that fits:
 
 1. **The function does not have to keep the value.** Remove what keeps it. The owner closes a map at the end of its scope, so `map.close_map` is not needed above.
-2. **The caller only needs a part of the value later.** Read it before the call.
+2. **The caller only needs a part of the value later.** Read it before the call. This also holds inside one expression: in `(scores, map.size(scores))` and in `keep(files, vec.vec_len(files))` the value is gone when it is read. Write `let size = map.size(scores);` first.
 3. **The caller goes on with the value.** Return it from the function, and use the result.
 4. **Both need a value of their own.** Create a second one.
 
@@ -122,6 +123,8 @@ fn main() -> Int {
 
 Do not wrap the value in a closure to get around the error: the closure keeps the value too, and taking it out is `E1327`.
 
+A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `maps` is gone. Use an index to keep it: `for i in 0..vec.vec_len(maps) { total = total + map.size(maps[i]); }`.
+
 An element of a `Vec` also belongs to the `Vec`: `let m = maps[0];` only borrows it, and `map.close_map(m)` is then `E1327`. Take it out with a call that returns the element and the rest:
 
 ```aic
@@ -145,7 +148,8 @@ fn main() -> Int {
 - The owner runs `drop` once, at the end of its scope. Locals go in reverse order.
 - A value that nothing holds, such as the result of a statement, is dropped at the end of the statement.
 - The right operand of `&&` and `||` runs only when the left one does not decide the result. What it makes is dropped when it ends, and what it moves counts as moved afterwards, as in a branch of an `if`.
-- A function that only reads its argument does not drop it. One that keeps it drops it, or hands it on.
+- A function that only reads its argument does not drop it, also after `let mine = argument;`. One that keeps it drops it, or hands it on.
+- A channel closes when its last `Sender` goes away, and `recv` then returns `Err(Closed)`. A function that gives a `Sender` to its tasks and then receives has to let its own one go first: make the channel in a block that returns only the `Receiver`.
 - For an earlier `drop`, put the local into a block of its own. `let _ = x;` does not end `x`, and there is no `drop(x)` function.
 - Implement `Drop` for a struct or enum of your program. For a `Vec`, a `String`, a tuple or a type of `std` it is `E1375`: put the value into a struct first.
 - You cannot call the method: `x.drop()` is `E1374`, because the owner runs `drop` too. To do the work at a chosen point, write a method with another name that `drop` can also call, and record that the work is done: see [Calling `drop`](../reference/memory.md#calling-drop).
@@ -270,7 +274,7 @@ fn main() -> Int {
 | Rust | AICore |
 |---|---|
 | `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1026`), and `&user` for a `User` parameter is `E1214`. |
-| `user.clone()`, `clone(user)` | Use `user` again. The methods and functions do not exist (`E1228`, `E1218`). |
+| `user.clone()`, `clone(user)` | Use `user` again; a copy shares the storage. `clone` is only a method of the trait `Clone` of `std.traits`, for generic code. Without it `user.clone()` is `E1228`, and `clone(user)` is `E1218`. |
 | Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1005`. |
 | `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1041`. A closure shares the data it captures and takes over unique values. |
 | `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`), and `value.drop()` is `E1374`. |

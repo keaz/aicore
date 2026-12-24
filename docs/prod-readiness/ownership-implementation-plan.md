@@ -477,11 +477,12 @@ Do this only if measurements after 3.9 and 3.3 show a need.
 
 **Files.** `scripts/ci/`, `benchmarks/`, `Makefile`, `.github/workflows/`, `docs/reference/memory.md`, `docs/prod-readiness/language-production-roadmap.md`.
 
-**Status.** In progress, the parts that do not wait for 3.4, 3.5 and 3.15.
+**Status.** In progress, the parts that do not wait for 3.4 and 3.5.
 
-- *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,520 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). Open: a handler that panics now and then waits for 3.5, tasks and scopes are not in the report of open objects before 3.15 ends, and nothing ran on Linux yet.
+- *Soak test:* `make memory-soak-nightly` sends 1,000,000 requests to an HTTP server with JSON, maps, tasks and channels, and `make memory-soak` sends 100,000 in `make ci`. On macOS the memory is 1,520 KiB after 100,000 requests and at the end, and no object is open. See [Soak test](../verification-quality/memory-gates.md#soak-test). Open: a handler that panics now and then waits for 3.5, and nothing ran on Linux yet.
 - *Speed gate:* `make memory-speed`, part of `make ci`, compares the instructions and cycles of seven programs of 3.2, 3.8 and 3.9 with a baseline and fails for a loss of more than 20%. All programs are within the targets of their steps. See [Speed gate](../verification-quality/memory-gates.md#speed-gate). Open: it judges only on macOS and only on a processor with a baseline.
 - *Test with AI agents:* 21 tasks in [`benchmarks/agent-tasks/`](../../benchmarks/agent-tasks/README.md), each with a check that runs without a person, and `scripts/ci/agent-tasks.py`, which gives them to an agent and records the results. `make agent-tasks-check`, part of `make ci`, tests the tasks themselves. Open: no model has worked on them yet, and references (3.4) and a panic that ends one task only (3.5) have no task.
+- *Reference page:* `docs/reference/memory.md` describes the model of ADR 0002 and has the section [Limits that stay](../reference/memory.md#limits-that-stay). Open: the section on references comes with 3.4, and the sentence about panics changes with 3.5.
 
 **Codes.** None. **Size.** M.
 
