@@ -2245,6 +2245,31 @@ fn testgen_command_emits_deterministic_harness_artifacts_and_runs_them() {
 }
 
 #[test]
+fn test_command_runs_the_tests_of_one_file() {
+    let project = tempdir().expect("tempdir");
+    let source = |name: &str, body: &str| {
+        let text = format!("import std.testing;\n#[test]\nfn {name}() -> () {{\n    {body}\n}}\n");
+        fs::write(project.path().join(format!("{name}.aic")), text).expect("write tests");
+    };
+    source("adds", "assert_eq(1 + 1, 2);");
+    source("fails", "assert_eq(1 + 1, 3);");
+
+    for (file, code, passed, failed) in [("adds.aic", 0, 1, 0), ("fails.aic", 1, 0, 1)] {
+        let output = run_aic_in_dir(project.path(), &["test", file, "--json"]);
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{file} stdout={}\nstderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).expect("test report");
+        assert_eq!(report["passed"], passed, "{report:#}");
+        assert_eq!(report["failed"], failed, "{report:#}");
+    }
+}
+
+#[test]
 fn testgen_command_reports_actionable_strategy_target_failures() {
     let project = tempdir().expect("tempdir");
     write_testgen_fixture(project.path());
