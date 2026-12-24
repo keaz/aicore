@@ -703,3 +703,78 @@ fn main() -> Int { 0 }
         ],
     );
 }
+
+#[test]
+fn paths_become_an_object_of_a_trait_or_its_supertrait() {
+    assert_lines(
+        r##"
+import std.io;
+import std.string;
+import std.vec;
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+trait Named { fn name(self: Self) -> String; }
+trait Shape: Named { fn area(self: Self) -> Int; }
+struct Square { side: Int, label: String }
+struct Lease { id: Int }
+struct Tag { text: String }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(f"end {self.id}"); } }
+impl Named[Square] { fn name(self: Square) -> String { self.label } }
+impl Named[Lease] { fn name(self: Lease) -> String { f"lease {self.id}" } }
+impl Named[Tag] { fn name(self: Tag) -> String { self.text } }
+impl Shape[Square] { fn area(self: Square) -> Int { self.side * self.side } }
+impl Shape[Lease] { fn area(self: Lease) -> Int { self.id } }
+struct Holder { shape: dyn Shape }
+fn square(n: Int) -> Square { Square { side: n, label: "sq".repeat(n) } }
+fn pick(n: Int, other: dyn Shape) -> dyn Shape {
+    if n == 0 { square(3) } else if n == 1 { Lease { id: 7 } } else { other }
+}
+fn of_match(n: Int, other: dyn Shape) -> dyn Named {
+    match n { 0 => square(2), 1 => Lease { id: 8 }, 2 => { let made = Tag { text: "t".repeat(3) }; made }, _ => other }
+}
+fn named(x: dyn Named) -> String { x.name() }
+fn by_name(a: Square, b: Lease, c: Bool) -> String { named(if c { a } else { b }) }
+fn early(c: Int, a: Square) -> dyn Named { let shape: dyn Named = if c == 0 { return Tag { text: "early" }; } else { if c == 1 { a } else { Lease { id: 9 } } }; shape }
+fn main() -> Int effects { io } capabilities { io } {
+    for n in 0..3 { let s = pick(n, square(1)); println_str(f"{s.name()} {s.area()}"); }
+    for n in 0..4 { println_str(of_match(n, square(1)).name()); }
+    println_str(by_name(square(2), Lease { id: 1 }, true));
+    println_str(by_name(square(2), Lease { id: 2 }, false));
+    for n in 0..3 { println_str(early(n, square(4)).name()); }
+    let kept = square(5);
+    for flag in [true, false] {
+        let holder = Holder { shape: if flag { kept } else { Lease { id: 3 } } };
+        println_int(holder.shape.area());
+    }
+    let list: Vec[dyn Named] = [if kept.side == 5 { kept } else { Tag { text: "no" } }, Tag { text: "yes" }];
+    for item in list { println_str(item.name()); }
+    println_str(kept.label);
+    0
+}
+"##,
+        &[
+            "sqsqsq 9",
+            "lease 7 7",
+            "end 7",
+            "sq 1",
+            "sqsq",
+            "lease 8",
+            "end 8",
+            "ttt",
+            "sq",
+            "sqsq",
+            "end 1",
+            "lease 2",
+            "end 2",
+            "early",
+            "sqsqsqsq",
+            "lease 9",
+            "end 9",
+            "25",
+            "3",
+            "end 3",
+            "sqsqsqsqsq",
+            "yes",
+            "sqsqsqsqsq",
+        ],
+    );
+}
