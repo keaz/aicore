@@ -73,6 +73,13 @@ demonstrations, `aic test` files, tool inputs). A new example that fails on
 purpose needs an entry with a reason; an entry whose file now passes, reports
 other codes, or no longer exists fails the gate.
 
+`make examples-check` and `make examples-run` run up to 8 checks at the same
+time, all with one copy of the compiler. `AIC_GATE_JOBS` sets another number,
+also for the memory gates. In `scripts/ci/examples.sh`, `expect_...` starts a
+check with `in_parallel`, and `finish_jobs` waits for all of them and prints
+what failed. An example must not write a file, or listen on a port, that
+another example uses.
+
 `make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
 has a `main` function with `aic run --check-leaks`. It fails when a program
 leaks, releases a block twice or uses a freed block. A new example must close

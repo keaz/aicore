@@ -1979,6 +1979,13 @@ per-run `ARTIFACT_DIR` (`mktemp -d`, removed by an `EXIT` trap); use
 checks, never a fixed `/tmp/...` path, so concurrent runs from different
 worktrees stay isolated.
 
+The `expect_...` functions run their check with `in_parallel`, next to the
+others: a process group with its own `TMPDIR`, `EXAMPLE_OUT` and `EXAMPLE_ERR`.
+`finish_jobs` waits for them and fails when one failed. A command that changes
+an example folder, or reads what another check wrote, comes after
+`finish_jobs`. Bash 3.2 does not stop at a `[[ ... ]]` that is false, so a check
+uses `if` and `exit 1`.
+
 ## Std Essentials: Secure Random, Arguments, Assertions (REL-T7, #498)
 
 - `std.rand` gains `secure_bytes`, `secure_int` and `secure_range` (`Result[_, RandError]`, `effects { rand }`). Their intrinsics (`aic_rand_secure_*_intrinsic`) are bound in `INTRINSIC_BINDING_EXPECTATIONS` to `aic_rt_rand_secure_bytes` / `_int` / `_range`, lowered in `src/codegen/generator_io.rs` (`gen_rand_secure_*_call`, `wrap_rand_result`; error codes 1/2/3 map to `InvalidInput` / `Unavailable` / `Internal`). The runtime (`src/codegen/runtime/part01.c`) reads the OS generator through `aic_rt_os_random_fill`: `BCryptGenRandom` (Windows, linked with `-lbcrypt`), `getrandom` (Linux, `/dev/urandom` on `ENOSYS`), `getentropy` (macOS, FreeBSD, OpenBSD), `/dev/urandom` elsewhere. There is no PRNG fallback, and the test seeds do not apply. `aic_rt_crypto_fill_random` (behind `crypto.random_bytes`) now uses the same function; it used to fall back to the seeded PRNG, and always used it on Windows.

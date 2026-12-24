@@ -5,9 +5,30 @@ MODE="${1:-check}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-AIC=(cargo run --quiet --bin aic --)
 ARTIFACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-examples.XXXXXX")"
-trap 'rm -rf "$ARTIFACT_DIR"' EXIT
+# Every check runs this copy of the compiler: another `cargo` command, as in
+# `make -j ci`, can put a new file in the place of `target/debug/aic`, and a
+# program that starts in that moment is not found.
+AIC=("$ARTIFACT_DIR/aic")
+# How many checks run at the same time, as in example_programs.py.
+MAX_JOBS="$(getconf _NPROCESSORS_ONLN)"
+MAX_JOBS="${AIC_GATE_JOBS:-$(( MAX_JOBS < 8 ? MAX_JOBS : 8 ))}"
+if (( MAX_JOBS < 1 )); then
+  MAX_JOBS=1
+fi
+job_count=0
+finished_jobs=0
+
+stop() {
+  local job
+  for job in $(jobs -pr); do
+    kill -KILL -- "-$job" "$job" 2>/dev/null || true
+  done
+  rm -rf "$ARTIFACT_DIR"
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # Per-run scratch files live under ARTIFACT_DIR so concurrent runs from other
 # checkouts or worktrees never read each other's output.
 EXAMPLE_OUT="$ARTIFACT_DIR/example.out"
@@ -707,17 +728,67 @@ for f in "${wave2b_float_run_candidates[@]}"; do
   fi
 done
 
-expect_check_fail() {
-  local file="$1"
-  if "${AIC[@]}" check "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
-    echo "expected check failure but passed: $file" >&2
-    cat "$EXAMPLE_OUT" >&2 || true
-    cat "$EXAMPLE_ERR" >&2 || true
+build_compiler() {
+  local target_dir
+  cargo build --quiet --locked --bin aic
+  target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  cp "$target_dir/debug/aic" "$ARTIFACT_DIR/aic"
+}
+
+# Starts a check, a function of this script with its arguments, next to the
+# others that run. Each one has its own scratch files, and is its own process
+# group, so `stop` also ends the programs that it started.
+in_parallel() {
+  while (( $(jobs -pr | wc -l) >= MAX_JOBS )); do
+    sleep 0.05
+  done
+  job_count=$((job_count + 1))
+  local dir="$ARTIFACT_DIR/jobs/$job_count"
+  mkdir -p "$dir/tmp"
+  echo "$*" >"$dir/command"
+  {
+    set -m
+    (
+      export TMPDIR="$dir/tmp"
+      EXAMPLE_OUT="$dir/example.out"
+      EXAMPLE_ERR="$dir/example.err"
+      "$@"
+      rm -rf "$dir/tmp"
+      touch "$dir/passed"
+    ) </dev/null >"$dir/log" 2>&1 &
+    set +m
+  } 2>/dev/null # On macOS, Bash sometimes says "child setpgid" here.
+}
+
+# Waits for the checks that `in_parallel` started, and prints what they printed.
+finish_jobs() {
+  local failed=0
+  local dir
+  wait
+  while (( finished_jobs < job_count )); do
+    finished_jobs=$((finished_jobs + 1))
+    dir="$ARTIFACT_DIR/jobs/$finished_jobs"
+    cat "$dir/log" >&2
+    if [[ ! -f "$dir/passed" ]]; then
+      echo "failed: $(<"$dir/command")" >&2
+      failed=$((failed + 1))
+    fi
+  done
+  if (( failed > 0 )); then
+    echo "$failed example checks failed" >&2
     exit 1
   fi
 }
 
+check_format() {
+  "${AIC[@]}" fmt "$1" --check
+}
+
 expect_fmt_roundtrip() {
+  in_parallel check_fmt_roundtrip "$@"
+}
+
+check_fmt_roundtrip() {
   local file="$1"
   local copy="$ARTIFACT_DIR/fmt-roundtrip/${file//\//__}"
   mkdir -p "$ARTIFACT_DIR/fmt-roundtrip"
@@ -762,6 +833,10 @@ PY
 }
 
 expect_run_fail() {
+  in_parallel check_run_fail "$@"
+}
+
+check_run_fail() {
   local file="$1"
   local marker="${2:-ensures failed}"
   if "${AIC[@]}" run "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
@@ -777,6 +852,10 @@ expect_run_fail() {
 }
 
 expect_run_success() {
+  in_parallel check_run_success "$@"
+}
+
+check_run_success() {
   local file="$1"
   if ! "${AIC[@]}" run "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected run success but failed: $file" >&2
@@ -787,6 +866,10 @@ expect_run_success() {
 }
 
 expect_run_value() {
+  in_parallel check_run_value "$@"
+}
+
+check_run_value() {
   local file="$1"
   local expected="$2"
   "${AIC[@]}" run "$file" >"$EXAMPLE_OUT"
@@ -801,6 +884,10 @@ expect_run_value() {
 
 # `aic check --report-shares` prints what the file next to the example has.
 expect_share_report() {
+  in_parallel check_share_report "$@"
+}
+
+check_share_report() {
   local file="$1"
   local expected="${file%.aic}.report.txt"
   if ! "${AIC[@]}" check --report-shares "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
@@ -818,6 +905,10 @@ expect_share_report() {
 # Runs `aic <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
+  in_parallel check_output_in_dir "$@"
+}
+
+check_output_in_dir() {
   local dir="$1"
   local expected="$2"
   shift 2
@@ -849,9 +940,13 @@ expect_relative_entry_paths() {
 }
 
 expect_run_exit_code() {
+  in_parallel check_run_exit_code "$@"
+}
+
+check_run_exit_code() {
   local file="$1"
   local expected="$2"
-  local binary="$ARTIFACT_DIR/$(basename "$file" .aic).exit_check"
+  local binary="$TMPDIR/$(basename "$file" .aic).exit_check"
   "${AIC[@]}" build "$file" -o "$binary" >"$EXAMPLE_OUT"
   set +e
   "$binary" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"
@@ -866,6 +961,10 @@ expect_run_exit_code() {
 }
 
 expect_build_artifact() {
+  in_parallel check_build_artifact "$@"
+}
+
+check_build_artifact() {
   local file="$1"
   local artifact="$2"
   local out="$3"
@@ -1046,6 +1145,10 @@ validate_wasm_example() {
 
 
 expect_verify_intrinsics_pass() {
+  in_parallel check_verify_intrinsics_pass "$@"
+}
+
+check_verify_intrinsics_pass() {
   local target="$1"
   if ! "${AIC[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected verify-intrinsics success but failed: $target" >&2
@@ -1062,6 +1165,10 @@ expect_verify_intrinsics_pass() {
 }
 
 expect_verify_intrinsics_fail() {
+  in_parallel check_verify_intrinsics_fail "$@"
+}
+
+check_verify_intrinsics_fail() {
   local target="$1"
   local marker="$2"
   if "${AIC[@]}" verify-intrinsics "$target" --json >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
@@ -1078,33 +1185,37 @@ expect_verify_intrinsics_fail() {
     exit 1
   fi
 }
+
+build_compiler
 case "$MODE" in
   check)
     # Every example file passes `aic check` or is listed, with its codes, in
     # scripts/ci/example-check-failures.txt.
-    cargo build --quiet --locked --bin aic
-    python3 scripts/ci/examples-check-all.py "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/aic"
-    for f in "${check_pass[@]}"; do
-      "${AIC[@]}" check "$f" >/dev/null
-    done
+    # It also checks the projects in `check_pass`, and compares both lists here
+    # with its own.
+    python3 scripts/ci/examples-check-all.py "${AIC[0]}" --jobs "$MAX_JOBS" \
+      --pass "${check_pass[@]}" --fail "${check_fail[@]}"
     expect_relative_entry_paths check "check: ok"
     expect_share_report "examples/core/ownership_shares.aic"
     for f in "${fmt_check_pass[@]}"; do
-      "${AIC[@]}" fmt "$f" --check
+      in_parallel check_format "$f"
     done
     for f in "${fmt_roundtrip[@]}"; do
       expect_fmt_roundtrip "$f"
-    done
-    for f in "${check_fail[@]}"; do
-      expect_check_fail "$f"
     done
     expect_verify_intrinsics_pass "std"
     expect_verify_intrinsics_pass "examples/verify/intrinsics/valid_bindings.aic"
     expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "signature_mismatch"
     expect_verify_intrinsics_fail "examples/verify/intrinsics/invalid_bindings.aic" "missing_lowering"
-    validate_wasm_example
+    in_parallel validate_wasm_example
+    finish_jobs
     ;;
   run)
+    # All programs link one object of the C runtime, as in the memory gates.
+    export AIC_REAL_CLANG="${AIC_CLANG:-clang}"
+    export AIC_CLANG="$ROOT_DIR/scripts/ci/clang-with-cached-runtime.sh"
+    export AIC_RUNTIME_CACHE="$ARTIFACT_DIR/runtime"
+    mkdir "$AIC_RUNTIME_CACHE"
     expect_run_value "examples/option_match.aic" "42"
     expect_run_value "examples/contracts_abs_ok.aic" "7"
     expect_run_value "examples/e4/verified_abs.aic" "7"
@@ -1351,6 +1462,9 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
       expect_run_value "examples/crypto/pg_scram_auth.aic" "42"
       expect_run_value "examples/io/postgres_tls_scram_reference.aic" "42"
     fi
+    # The commands from here on change example folders, or read what another
+    # one wrote, so they run one after another.
+    finish_jobs
     "${AIC[@]}" lock "examples/e6/pkg_app" >/dev/null
     "${AIC[@]}" check "examples/e6/pkg_app" --offline >/dev/null
     if "${AIC[@]}" check "examples/e7/diag_errors.aic" --sarif >"$ARTIFACT_DIR/diag_errors.sarif"; then
@@ -1492,6 +1606,7 @@ PY
       marker="${entry#*:}"
       expect_run_fail "$file" "$marker"
     done
+    finish_jobs
     ;;
   *)
     echo "usage: $0 [check|run]" >&2

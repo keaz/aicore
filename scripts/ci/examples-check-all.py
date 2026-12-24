@@ -11,11 +11,14 @@ The gate works with a copy of the compiler: every `cargo` command that runs at
 the same time, as in `make -j ci`, puts a new file in the place of
 `target/debug/aic`, and a program that starts in that moment is not found.
 
-Usage: examples-check-all.py <path of aic>
+With `--pass` and `--fail`, the gate also compares its results with the lists of
+`examples.sh`, so nothing is checked twice. A project directory in these lists
+is one more thing to check.
 """
 
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import os
 import pathlib
@@ -67,10 +70,20 @@ def check(aic: str, path: str) -> tuple[str, bool, frozenset[str], str]:
     return path, result.returncode == 0, frozenset(CODE_RE.findall(output)), output
 
 
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("aic", help="path of the compiler")
+    jobs = os.environ.get("AIC_GATE_JOBS") or min(8, os.cpu_count() or 1)
+    parser.add_argument("--jobs", type=int, default=jobs)
+    parser.add_argument("--pass", dest="passing", nargs="*", default=[], metavar="PATH")
+    parser.add_argument("--fail", dest="failing", nargs="*", default=[], metavar="PATH")
+    return parser.parse_args()
+
+
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(__doc__, file=sys.stderr)
-        return 2
+    options = parse_arguments()
     expected, errors = load_expectations()
     # `.aic-cache/` holds generated test harness sources (gitignored); they
     # are build output, not examples.
@@ -79,15 +92,30 @@ def main() -> int:
         for path in (ROOT / "examples").rglob("*.aic")
         if ".aic-cache" not in path.relative_to(ROOT).parts
     )
-    workers = max(1, min(8, os.cpu_count() or 1))
+    listed = [(path, True) for path in options.passing]
+    listed += [(path, False) for path in options.failing]
+    projects = sorted({path for path, _ in listed}.difference(files))
     with (
         tempfile.TemporaryDirectory(prefix="aic-compiler.") as folder,
-        concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
+        concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool,
     ):
-        aic = shutil.copy2(sys.argv[1], folder)
-        results = list(pool.map(lambda path: check(aic, path), files))
+        aic = shutil.copy2(options.aic, folder)
+        results = list(pool.map(lambda path: check(aic, path), files + projects))
+
+    outcomes = {path: (passed, output) for path, passed, _, output in results}
+    for path, passes in listed:
+        passed, output = outcomes[path]
+        if not (ROOT / path).exists():
+            errors.append(f"{path}: examples.sh lists it, but it does not exist")
+        elif passed != passes:
+            errors.append(
+                f"{path}: aic check {'passed' if passed else 'failed'}, "
+                f"examples.sh expects the opposite\n{output.rstrip()}"
+            )
 
     for path, passed, codes, output in results:
+        if path in projects:
+            continue
         want = expected.get(path)
         if want is None:
             if not passed:
@@ -113,7 +141,7 @@ def main() -> int:
     failing = sum(1 for path in files if path in expected)
     print(
         f"examples-check-all: ok ({len(files)} files, {len(files) - failing} pass, "
-        f"{failing} fail as expected)"
+        f"{failing} fail as expected; {len(projects)} projects of examples.sh)"
     )
     return 0
 
