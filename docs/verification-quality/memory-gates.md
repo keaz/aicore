@@ -121,11 +121,11 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 |---|---|---|---|---|
 | `pass_string` | 3.8 | a call of a function that only reads a string | 175 (1.5 times the time before MEM-T2) | 163 |
 | `for_in` | 3.9 | `for item in items` that only reads | 1,280 (1.25 times the time before MEM-T2) | 135 |
-| `push` | 3.2 | `vec.push` on a vector with one owner | 369 (the time before 3.1) | 247 |
-| `change_element` | 3.2 | `items[i] = items[i] + 1` | 373 (the time after 3.1) | 196 |
-| `structs` | 3.2 | a struct with a string and a vector is made, passed and released | 237 (the time before 3.1) | 214 |
+| `push` | 3.2 | `vec.push` on a vector with one owner | 369 (the time before 3.1) | 179 |
+| `change_element` | 3.2 | `items[i] = items[i] + 1` | 373 (the time after 3.1) | 175 |
+| `structs` | 3.2 | a struct with a string and a vector is made, passed and released | 237 (the time before 3.1) | 211 |
 | `read_fields` | 3.9 | names for fields, and a loop in a loop | no number in the plan; 3,230 before 3.8 and 3.9 | 160 |
-| `closure` | 3.9 | a closure that captures a string and is called | no number in the plan; 856 before 3.8 and 3.9 | 114 |
+| `closure` | 3.9 | a closure that captures a string and is called | no number in the plan; 856 before 3.8 and 3.9 | 83 |
 
 The steps gave their limits in seconds on one day. The compiler of that day (`3bae8c6`, after 3.7) still exists, so its cycles give the same limits in cycles.
 
