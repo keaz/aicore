@@ -424,6 +424,7 @@ Memory:
 - A value with one owner does not move out from behind a reference (`E1327`), except in the statement that gives the same place a new value: `*m = map.insert(*m, k, v);`, `r.job = next(r.job);`, `*slot = match *slot { Some(job) => Some(next(job)), None => None };`. The place is empty until the statement ends:
   - A second use of the place in between is `E1277`, also through a call, a closure or another reference.
   - The code cannot leave the statement in between with `return`, `?`, `break` or `continue` (`E1327`). Compute what can leave before the statement. A panic can leave it: the owner then releases an empty place, and nothing is released twice.
+  - The reference cannot get another place in between (`E1327`): the new value would go there.
   - An element of a vector does not count as such a place, and neither does a part of a type with a `drop` method. Change it with a function that gets `&mut v[i]`, or take it out with `vec.take_at`.
 
 Examples: [`references.aic`](../../examples/core/references.aic), [`change_behind_reference.aic`](../../examples/core/change_behind_reference.aic), [`element_references.aic`](../../examples/core/element_references.aic), [`references_invalid.aic`](../../examples/core/references_invalid.aic).

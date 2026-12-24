@@ -2672,10 +2672,34 @@ impl<'w, 'a> Walker<'w, 'a> {
                 .filter(|(refilled, _)| fills(refilled, place));
             outer_loop.is_none_or(|index| statements.any(|(_, loops)| index < *loops))
         };
-        let empty: Vec<_> = (self.state.moved.iter())
-            .filter(|(place, _)| place.is_behind_reference() && is_left(place))
-            .map(|(place, why)| (place.clone(), why.clone()))
-            .collect();
+        let mut empty = self.state.moved.clone();
+        empty.retain(|place, _| place.is_behind_reference() && is_left(place));
+        let ending = StaysEmpty {
+            because: "the code can leave the statement",
+            help: "compute the value that can leave the statement",
+            label: "the code can leave the statement here".to_string(),
+        };
+        self.report_empty(empty, &ending, span);
+    }
+
+    /// The reference `root` gets another place. If the statement around that
+    /// fills the present one, the new value would go to the other place.
+    fn check_new_target(&mut self, root: RootId, span: Span) {
+        if self.state.unreachable || self.refilled.iter().all(|(place, _)| place.root != root) {
+            return;
+        }
+        let mut empty = self.state.moved.clone();
+        empty.retain(|place, _| place.root == root && self.is_refilled(place));
+        let name = &self.roots[root].name;
+        let ending = StaysEmpty {
+            because: &format!("'{name}' refers to another place"),
+            help: &format!("give '{name}' its new place"),
+            label: format!("'{name}' refers to another place from here"),
+        };
+        self.report_empty(empty, &ending, span);
+    }
+
+    fn report_empty(&mut self, empty: BTreeMap<Place, Moved>, ending: &StaysEmpty<'_>, span: Span) {
         for (place, why) in empty {
             self.state.moved.remove(&place);
             if let Some(params) = &why.only_if {
@@ -2685,14 +2709,13 @@ impl<'w, 'a> Walker<'w, 'a> {
             let name = self.describe(&place);
             let ty = self.place_type(&place).unwrap_or_default();
             let message = format!(
-                "cannot move '{name}': it is behind a reference, and the code can leave the statement before '{name}' has a new value"
+                "cannot move '{name}': it is behind a reference, and {} before '{name}' has a new value",
+                ending.because
             );
-            let help =
-                format!("compute the value that can leave the statement before '{name}' is used");
+            let help = format!("{} before '{name}' is used", ending.help);
             let file = self.info.file.clone();
             let diagnostic = self.unique_error("E1327", message, why.span, help, &ty);
-            let label = "the code can leave the statement here".to_string();
-            Self::note(diagnostic, &file, span, label);
+            Self::note(diagnostic, &file, span, ending.label.clone());
         }
     }
 
@@ -2708,6 +2731,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Some(root) = self.lookup(target) else {
             return;
         };
+        if path.is_empty() && self.analysis.is_reference(&self.roots[root].ty) {
+            self.check_new_target(root, span);
+        }
         let assigned = Place::assigned(root, path);
         // From here on a change of an element is one of its vector.
         let vector = assigned.vector_around();
@@ -4039,6 +4065,13 @@ fn handle_owner(expr: &ir::Expr) -> Option<&ir::Expr> {
         ir::ExprKind::FieldAccess { base, field } if field == "handle" => Some(base),
         _ => None,
     }
+}
+
+/// Why a place behind a reference would stay empty.
+struct StaysEmpty<'s> {
+    because: &'s str,
+    help: &'s str,
+    label: String,
 }
 
 /// Whether a new value in `refilled` also fills `place`. An element of a vector
