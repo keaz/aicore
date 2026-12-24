@@ -2932,7 +2932,12 @@ impl<'a> Generator<'a> {
                 } else if !*mutable {
                     self.record_let_range(&ptr, expr, &expected, fctx);
                 }
-                return Some(LetBinding::new(*symbol, name, expected, ptr));
+                let mut binding = LetBinding::new(*symbol, name, expected, ptr);
+                if !*mutable && fctx.mem.literals.contains(&repr) {
+                    // Nobody counts it, so there is nothing to release.
+                    binding.slot = None;
+                }
+                return Some(binding);
             }
             ir::Stmt::Assign {
                 target,
@@ -8693,12 +8698,16 @@ impl<'a> Generator<'a> {
             ret: Box::new(ret.clone()),
         };
 
-        let env_ptr = self.alloc_closure_env(closure.node, &captures, fctx)?;
+        let (env_ptr, is_counted) = self.alloc_closure_env(closure.node, &captures, fctx);
 
         let closure_name = format!("__aic_closure_{}", self.closure_counter);
         self.closure_counter += 1;
         self.emit_closure_helper(&closure_name, params, &param_tys, &ret, body, &captures);
         let closure = self.build_fn_value_from_symbol(&closure_name, &layout, &env_ptr, fctx)?;
+        if !is_counted {
+            fctx.mem.literals.extend(closure.repr.clone());
+            return Some(closure);
+        }
         Some(self.temp_value(closure, fctx))
     }
 
@@ -8718,15 +8727,16 @@ impl<'a> Generator<'a> {
 
     /// The environment holds its own reference to every captured value, and
     /// takes over the handles that move into the closure `node`. A closure that
-    /// nothing keeps borrows what it captures.
+    /// nothing keeps borrows what it captures. The second part of the result says
+    /// whether the environment counts its references.
     pub(super) fn alloc_closure_env(
         &mut self,
         node: ir::NodeId,
         captures: &[(String, Local)],
         fctx: &mut FnCtx,
-    ) -> Option<String> {
+    ) -> (String, bool) {
         if captures.is_empty() {
-            return Some("null".to_string());
+            return ("null".to_string(), false);
         }
 
         let env_ty = LType::Struct(self.closure_env_layout(captures));
@@ -8752,11 +8762,12 @@ impl<'a> Generator<'a> {
             ty: env_ty,
             repr: Some(env),
         };
-        Some(if borrows {
+        let env = if borrows {
             self.emit_borrowed_box(&env, fctx)
         } else {
             self.emit_owned_box(&env, fctx)
-        })
+        };
+        (env, !borrows)
     }
 
     pub(super) fn emit_closure_helper(

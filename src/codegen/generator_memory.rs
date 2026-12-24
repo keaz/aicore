@@ -220,7 +220,8 @@ pub(super) struct MemCtx {
     /// register that gets the address right before the call, see
     /// `gen_argument`.
     pub(super) late_borrows: BTreeMap<String, LateBorrow>,
-    /// The registers of string literals and function names, which nobody counts.
+    /// The registers of string literals, function names and closures that borrow
+    /// what they capture. Nobody counts these values.
     pub(super) literals: BTreeSet<String>,
     /// The names that borrow, by slot.
     pub(super) aliases: BTreeMap<String, Alias>,

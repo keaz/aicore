@@ -816,8 +816,9 @@ fn lexical_drop_releases_strings_in_reverse_lexical_order() {
         &file,
         r#"
 fn main() -> Int {
-let outer = "outer";
-let inner = "inner";
+let mut outer = "outer";
+let fixed = "nobody counts a literal";
+let mut inner = "inner";
 if true { 0 } else { 1 }
 }
 "#,
@@ -834,7 +835,9 @@ if true { 0 } else { 1 }
     let output = emit_llvm(&lowered, &file.to_string_lossy()).expect("llvm");
     let main_block = function_block(&output.llvm_ir, "aic_main");
     let locals = slots_of_type(main_block, "{ i8*, i64, i64 }");
-    assert_eq!(locals.len(), 2, "llvm={}", output.llvm_ir);
+    let [outer, _, inner] = locals[..] else {
+        panic!("expected three locals\nllvm={}", output.llvm_ir);
+    };
 
     // Each release loads the local, takes the block pointer out of it and
     // hands it to the function that gives up one reference.
@@ -845,10 +848,10 @@ if true { 0 } else { 1 }
         .filter_map(|window| window[0].split_once(", { i8*, i64, i64 }* %"))
         .map(|(_, slot)| slot)
         .collect();
-    let expected: Vec<&str> = locals.iter().rev().copied().collect();
     assert_eq!(
-        released, expected,
-        "expected one release per local, last local first\nllvm={}",
+        released,
+        [inner, outer],
+        "expected one release per local that can change, last local first\nllvm={}",
         output.llvm_ir
     );
 

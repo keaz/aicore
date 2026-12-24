@@ -671,9 +671,14 @@ fn with_cleanup<'l>(lines: &[&'l str], unwinding: &Unwinding<'l>) -> Option<Vec<
             calls += 1;
             pads.insert(owned);
             let (call, metadata) = split_metadata(line);
+            // LLVM makes one `invoke` of all panics with the same pad. Their
+            // operands then take registers from the code around them, and loops
+            // without a panic get slower.
+            let merges = Call::of(line).is_none_or(|call| call.callee != Some("aic_rt_panic"));
             out.push(format!(
-                "{} to label %{next} unwind label %unwind.pad{owned}{metadata}",
-                call.replacen("call ", "invoke ", 1)
+                "{}{} to label %{next} unwind label %unwind.pad{owned}{metadata}",
+                call.replacen("call ", "invoke ", 1),
+                if merges { "" } else { " nomerge" }
             ));
             out.push(format!("{next}:"));
             ends.insert(block.label, next);
@@ -882,6 +887,14 @@ unwind.release0:
             let result = add_cleanup(&format!("{ops}\n{end}{}", with_call(call)));
             assert!(result.contains("  invoke "), "{call}: {result}");
         }
+    }
+
+    #[test]
+    fn llvm_keeps_the_panics_of_a_function_apart() {
+        let panics = add_cleanup(&with_call("call void @aic_rt_panic(i8* null), !dbg !7"));
+        let expected = "  invoke void @aic_rt_panic(i8* null) nomerge to label %unwind.next0 \
+                        unwind label %unwind.pad1, !dbg !7\n";
+        assert!(panics.contains(expected), "{panics}");
     }
 
     #[test]

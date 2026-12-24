@@ -4362,18 +4362,29 @@ static void aic_rt_vec_extend(
     value->offset = 0;
 }
 
+/* Extends a buffer that nobody else reads, if it has the room and holds nothing
+ * after the value. */
+static AIC_RT_INLINE int aic_rt_vec_extend_in_place(const AicVecParts* value, size_t need) {
+    if (value->base == NULL || need > value->cap || !aic_rt_is_unique(value->base)) {
+        return 0;
+    }
+    AicRtBlock* block = aic_rt_block_of(value->base);
+    if (aic_rt_vec_committed(block) != (int64_t)(value->offset + value->len)) {
+        return 0;
+    }
+    block->meta.committed = (int64_t)(value->offset + need);
+    return 1;
+}
+
 /* Like aic_rt_vec_extend, but takes over the caller's reference to `value`: a
  * buffer that nobody else reads is extended or moved without touching the
  * counts of its elements. */
 static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRtElemOps* ops) {
     unsigned char* base = value->base;
+    if (aic_rt_vec_extend_in_place(value, need)) {
+        return;
+    }
     if (base != NULL && aic_rt_is_unique(base)) {
-        AicRtBlock* block = aic_rt_block_of(base);
-        if (need <= value->cap &&
-            aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
-            block->meta.committed = (int64_t)(value->offset + need);
-            return;
-        }
         size_t min_cap =
             need <= value->cap ? value->cap : aic_rt_vec_grown_capacity(value->cap, need);
         aic_rt_vec_take(value, min_cap, ops);
@@ -4634,10 +4645,16 @@ void aic_rt_vec_push_counted(
     if (value_ptr == NULL || !aic_rt_vec_load(io_ptr, io_len, io_cap, elem_size, &value)) {
         return;
     }
-    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
-    AIC_RT_OWN_ELEM(added, ops, value_ptr);
     aic_rt_vec_elem_hold(ops, value_ptr);
     size_t need = value.len + 1;
+    if (aic_rt_vec_extend_in_place(&value, need)) {
+        /* No code of the program runs here, so no panic can come. */
+        memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+        *io_len = (int64_t)need;
+        return;
+    }
+    AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
+    AIC_RT_OWN_ELEM(added, ops, value_ptr);
     aic_rt_vec_extend_owned(&value, need, ops);
     memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
@@ -4701,8 +4718,13 @@ unsigned char* aic_rt_vec_element_mut(
         (size_t)index >= value.len) {
         return NULL;
     }
+    int64_t committed = aic_rt_block_of(value.base)->meta.committed;
     /* The Vec itself can be a part of an element of another one. */
-    int64_t held = aic_rt_block_of(value.base)->meta.committed & AIC_RT_VEC_HELD;
+    int64_t held = committed & AIC_RT_VEC_HELD;
+    if (aic_rt_is_unique(value.base) &&
+        (committed ^ held) == (int64_t)(value.offset + value.len)) {
+        return value.ptr + (size_t)index * value.elem;
+    }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     aic_rt_vec_take(&value, value.cap, ops);
     aic_rt_block_of(value.base)->meta.committed |= held;
