@@ -683,6 +683,7 @@ struct LoopContext {
 #[derive(Debug, Clone)]
 struct VariantMatch {
     enum_name: String,
+    module: String,
     generic_params: Vec<String>,
     enum_symbol: ir::SymbolId,
     payload: Option<String>,
@@ -7550,7 +7551,11 @@ impl<'a> Checker<'a> {
                     }
                     return render_fn_type(&sig.params, &ret);
                 }
-                if let Some(callee) = self.unit_variant_callee(name) {
+                let variant = self.unit_variant_callee(name).filter(|_| {
+                    expected_ty.is_some_and(|ty| self.is_variant_of(name, ty))
+                        || !self.own_struct_hides_variants(name)
+                });
+                if let Some(callee) = variant {
                     // A unit variant used as a value (`Red`, `Color::Red`,
                     // `None`) is a constructor call without arguments.
                     let call = ir::Expr {
@@ -7969,7 +7974,11 @@ impl<'a> Checker<'a> {
                         return default_ty;
                     }
                 }
-                if !qualified && !locals.contains_key(&name) && !self.functions.contains_key(&name)
+                if !qualified
+                    && !locals.contains_key(&name)
+                    && !self.functions.contains_key(&name)
+                    && !expected_ty.is_some_and(|ty| self.is_variant_of(&name, ty))
+                    && !self.own_variant_hides_structs(&name)
                 {
                     if let Some(shape) = self.visible_struct_info(&name).map(|info| info.shape) {
                         if shape != crate::ast::StructShape::Named {
@@ -9009,6 +9018,7 @@ impl<'a> Checker<'a> {
                             candidates.retain(|c| c.enum_name == expected_enum);
                         }
                     }
+                    self.prefer_own_variants(&mut candidates);
                     if candidates.len() > 1 {
                         self.diagnostics.push(
                             Diagnostic::error(
@@ -9033,6 +9043,13 @@ impl<'a> Checker<'a> {
                     }
 
                     if let Some(candidate) = candidates.first() {
+                        if enum_filter.is_none()
+                            && self.other_enum_has_variant(&candidate.enum_name, variant_name)
+                        {
+                            // Code generation sees the enums of all modules.
+                            let callee = format!("{}::{variant_name}", candidate.enum_name);
+                            self.variant_callees.insert(expr.node, callee);
+                        }
                         let generic_set = candidate
                             .generic_params
                             .iter()
@@ -13062,7 +13079,7 @@ impl<'a> Checker<'a> {
                 .insert(pattern.node, rewritten.clone());
             return self.check_pattern(&rewritten, scrutinee_ty, locals, bound_names);
         }
-        match self.tuple_struct_pattern(pattern) {
+        match self.tuple_struct_pattern(pattern, &normalized_scrutinee_ty) {
             Some(Ok(rewritten)) => {
                 self.pattern_rewrites
                     .insert(pattern.node, rewritten.clone());
@@ -13749,7 +13766,7 @@ impl<'a> Checker<'a> {
         if let Some(rewritten) = self.struct_variant_pattern(pattern, &ty, pattern.node) {
             return self.pattern_to_usefulness(&rewritten, &ty);
         }
-        if let Some(Ok(rewritten)) = self.tuple_struct_pattern(pattern) {
+        if let Some(Ok(rewritten)) = self.tuple_struct_pattern(pattern, &ty) {
             return self.pattern_to_usefulness(&rewritten, &ty);
         }
         match &pattern.kind {
@@ -15581,11 +15598,18 @@ impl<'a> Checker<'a> {
     fn tuple_struct_pattern(
         &self,
         pattern: &ir::Pattern,
+        scrutinee_ty: &str,
     ) -> Option<Result<ir::Pattern, (usize, usize)>> {
         let ir::PatternKind::Variant { name, args } = &pattern.kind else {
             return None;
         };
-        if name.contains("::") || self.unit_variant_callee(name).is_some() {
+        if name.contains("::") || self.is_variant_of(name, scrutinee_ty) {
+            return None;
+        }
+        let is_struct = self
+            .visible_struct_info(base_type_name(scrutinee_ty))
+            .is_some();
+        if !is_struct && self.unit_variant_callee(name).is_some() {
             return None;
         }
         let info = self.visible_struct_info(name)?;
@@ -15718,6 +15742,7 @@ impl<'a> Checker<'a> {
                     .retain(|candidate| Self::unqualified_name(&candidate.enum_name) == expected);
             }
         }
+        self.prefer_own_variants(&mut matches);
         let [candidate] = matches.as_slice() else {
             return None;
         };
@@ -15812,6 +15837,7 @@ impl<'a> Checker<'a> {
                 let payload_ty = payload.and_then(|id| self.types.get(&id).cloned());
                 out.push(VariantMatch {
                     enum_name: enum_name.clone(),
+                    module: info.module.clone(),
                     generic_params: info.generics.clone(),
                     enum_symbol: info.symbol,
                     payload: payload_ty,
@@ -15819,6 +15845,60 @@ impl<'a> Checker<'a> {
             }
         }
         out
+    }
+
+    /// Among several enums with a variant of one name, those of the current
+    /// module win.
+    fn prefer_own_variants(&self, candidates: &mut Vec<VariantMatch>) {
+        let module = self.current_module_name();
+        let is_own = |candidate: &VariantMatch| candidate.module == module;
+        if candidates.len() > 1 && candidates.iter().any(is_own) {
+            candidates.retain(is_own);
+        }
+    }
+
+    /// Whether `ty` is an enum with the variant `name`.
+    fn is_variant_of(&self, name: &str, ty: &str) -> bool {
+        let ty = self.normalize_type(ty);
+        let owner = base_type_name(&ty);
+        match self.visible_enum_info(owner) {
+            Some(info) => info.variants.contains_key(name),
+            None => {
+                matches!(owner, "Option" | "Result")
+                    && matches!(name, "None" | "Some" | "Ok" | "Err")
+            }
+        }
+    }
+
+    /// Whether the bare `name` means a tuple struct or a unit struct of the
+    /// current module and not a variant of an enum of another one.
+    fn own_struct_hides_variants(&self, name: &str) -> bool {
+        self.has_own_struct(name) && !self.has_own_variant(name)
+    }
+
+    /// The same the other way round.
+    fn own_variant_hides_structs(&self, name: &str) -> bool {
+        self.has_own_variant(name) && !self.has_own_struct(name)
+    }
+
+    fn has_own_variant(&self, name: &str) -> bool {
+        let module = self.current_module_name();
+        (self.find_variants(name).iter()).any(|candidate| candidate.module == module)
+    }
+
+    fn has_own_struct(&self, name: &str) -> bool {
+        let module = self.current_module_name();
+        self.visible_struct_info(name).is_some_and(|info| {
+            info.module == module && info.shape != crate::ast::StructShape::Named
+        })
+    }
+
+    /// Whether an enum of any module, visible or not, has a variant `variant`
+    /// as `enum_name` does.
+    fn other_enum_has_variant(&self, enum_name: &str, variant: &str) -> bool {
+        let enums = &self.resolution.module_enum_infos;
+        (enums.iter())
+            .any(|((_, name), info)| name != enum_name && info.variants.contains_key(variant))
     }
 
     fn find_enum(&self, ty: &str) -> Option<&EnumInfo> {
@@ -18542,7 +18622,7 @@ impl Checker<'_> {
         let path = self.extract_callee_path(callee);
         if let Some(name) = path.as_ref().and_then(|path| path.last()) {
             if matches!(name.as_str(), "Some" | "None" | "Ok" | "Err")
-                || !self.find_variants(name).is_empty()
+                || !(self.find_variants(name).is_empty() || self.own_struct_hides_variants(name))
             {
                 return;
             }

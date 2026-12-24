@@ -751,6 +751,14 @@ impl<'a> Generator<'a> {
             if candidates.is_empty() {
                 return None;
             }
+        } else if let Some(owner) = match name {
+            "Some" | "None" => Some("Option"),
+            "Ok" | "Err" => Some("Result"),
+            _ => None,
+        } {
+            // The checker takes these names for the types of the language, also
+            // when an enum of the program has a variant of that name.
+            candidates.retain(|candidate| candidate.enum_name == owner);
         }
         let expected_layout = if let Some(LType::Enum(layout)) = expected_ty {
             Some(layout.clone())

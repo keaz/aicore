@@ -16984,6 +16984,88 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_bare_variants_build_the_enum_that_the_checker_found() {
+    // `Red` is the second variant of a private enum of another module, and
+    // `Some`, `Ok` and `None` are variants of enums of the program too.
+    let src = r#"module app.main;
+import std.io;
+import a.util;
+
+enum Beta { Red(Int), Other(Int) }
+enum Maybe { Some(Int), Nope }
+enum Kept { Ok(Int), None }
+
+fn maybe() -> Maybe { Maybe::Some(4) }
+fn kept() -> Kept { Kept::None }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let red = Red(5);
+    println_int(match red { Red(n) => n, Other(n) => n + 100 });
+    println_int(a.util.go());
+    let some = Some(6);
+    println_int(match some { Some(n) => n, None => 0 });
+    println_int(match maybe() { Some(n) => n, Nope => 0 });
+    println_int(match kept() { Ok(n) => n, None => 9 });
+    0
+}
+"#;
+    let alpha = "module a.util;\nenum Alpha { Zeroth(Int), Red(Int) }\n\
+                 pub fn go() -> Int { let x = Zeroth(3); match x { Zeroth(n) => n, Red(n) => n + 10 } }\n";
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/util.aic", alpha)]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "5\n3\n6\n4\n9\n");
+}
+
+#[test]
+fn exec_structs_and_variants_with_one_name_stay_apart() {
+    // `std.concurrent` has an enum with `Closed`, `Full` and `Empty`, and
+    // `a.names` has structs with the names of variants of `Own`. The module
+    // itself goes before the others, and a known type before both.
+    let src = r#"module app.main;
+import std.io;
+import std.concurrent;
+import a.names;
+struct Empty;
+struct Closed(Int);
+enum Own { Meters(Int), Origin, Pair(Int, Int) }
+fn full(e: ChannelError) -> Int { match e { Closed => 1, Full => 2, Empty => 3, Timeout => 4 } }
+fn own(o: Own) -> Int { match o { Meters(n) => n, Origin => 7, Pair(a, b) => a + b } }
+fn opt(o: Option[Closed]) -> Int { match o { Some(Closed(n)) => n, None => 0 } }
+fn main() -> Int effects { io } capabilities { io } {
+    let e = Empty;
+    let c = Closed(3);
+    println_int(match c { Closed(n) => n });
+    println_int(match e { Empty => 4 });
+    let f: ChannelError = Empty;
+    println_int(full(f) + full(ChannelError::Closed) * 10);
+    println_int(own(Meters(5)) + own(Origin) * 10 + own(Pair(1, 2)) * 100);
+    let m = Meters(6);
+    println_int(own(m));
+    println_int(opt(Some(Closed(8))));
+    println_int(a.names.go());
+    0
+}
+"#;
+    let names = r#"module a.names;
+pub struct Meters(pub Int);
+pub struct Origin;
+pub struct Pair(pub Int, pub Int);
+pub struct Full;
+pub fn go() -> Int {
+    let m = Meters(4);
+    let p = Pair(2, 3);
+    let f = Full;
+    let g = match f { Full => 100 };
+    let o = match Origin { Origin => 1000 };
+    o + g + match m { Meters(n) => n } * 10 + match p { Pair(a, b) => a + b }
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_modules(src, &[("a/names.aic", names)]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "3\n4\n13\n375\n6\n8\n1145\n");
+}
+
+#[test]
 fn exec_items_after_a_struct_with_defaults_keep_their_module() {
     // `Config::default` is one more item than the source has. The items after it
     // must not count as items of the next module.
