@@ -282,6 +282,40 @@ fn a_program_can_declare_a_type_with_any_name_that_the_compiler_knows() {
     assert_eq!(found, expected(&prelude, "8"));
 }
 
+/// `std.io` moves the file out of its own `Reader`, which only a type without a
+/// `drop` method allows. The `Reader` of the program has one.
+#[test]
+fn a_drop_method_belongs_to_the_type_of_its_module() {
+    let main = r#"module app.main;
+import std.io;
+import app.other;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Reader { name: String }
+impl Drop[Reader] {
+    fn drop(self: Reader) -> () effects { io } capabilities { io } {
+        println_str(f"close {self.name}");
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let reader = Reader { name: "mine" };
+    let other = app.other.reader("other");
+    println_str(app.other.name_of(other));
+    println_str(reader.name);
+    0
+}
+"#;
+    let other = r#"module app.other;
+
+struct Reader { name: String }
+pub fn reader(name: String) -> Reader { Reader { name: name } }
+pub fn name_of(reader: Reader) -> String { match reader { Reader { name } => name } }
+"#;
+    let found = printed(&[("main.aic", main), ("other.aic", other)]);
+    assert_eq!(found, ["other", "mine", "close mine"]);
+}
+
 fn declared_types(program: &ast::Program) -> impl Iterator<Item = &str> {
     program.items.iter().filter_map(|item| match item {
         ast::Item::Struct(def) => Some(def.name.as_str()),
