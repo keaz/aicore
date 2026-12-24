@@ -6,8 +6,13 @@ use anyhow::bail;
 use serde::Serialize;
 
 use crate::ast;
-use crate::driver::{run_frontend_with_options, FrontendOptions};
-use crate::ownership::ParameterMode;
+use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::ir;
+use crate::lsp_names::{
+    files_of_items, functions_of, ir_functions_of, item_with_code_of, written_functions,
+};
+use crate::machine_paths::canonical_machine_path;
+use crate::ownership::{self, ParameterMode};
 use crate::package_loader::resolve_entry_path;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
@@ -107,7 +112,7 @@ pub fn build_context_report(
 
     let selector = parse_target_selector(target_tokens)?;
     let mut symbols = symbol_query::list_symbols(project_root)?;
-    let mut call_graph = BTreeMap::new();
+    let mut roots = vec![project_root.to_path_buf()];
     let is_project_target = symbols
         .iter()
         .any(|symbol| symbol_matches_selector(symbol, &selector));
@@ -121,32 +126,34 @@ pub fn build_context_report(
         let found = std_target_selector(&std_symbols, &selector);
         if found.is_some() {
             symbols.extend(std_symbols);
-            call_graph = collect_syntactic_call_graph(&std_root)?;
+            roots.push(std_root);
         }
         found
     };
     let target_symbol = select_target_symbol(&symbols, std_selector.as_ref().unwrap_or(&selector))?;
 
     let mut modes = ModeIndex::default();
+    let mut call_graph = CallGraph::default();
     let front = resolve_entry_path(project_root)
         .and_then(|entry| run_frontend_with_options(&entry, FrontendOptions::default()));
     match front {
         Ok(front) => {
             modes.add(&front);
-            call_graph = merge_call_graphs(
-                call_graph,
-                normalize_call_graph(&front.typecheck.call_graph),
-            );
+            call_graph.add_program(&front);
         }
         // A function of `std` has a context without a program too.
-        Err(_)
-            if target_symbol
-                .module
-                .as_deref()
-                .is_some_and(|module| module == "std" || module.starts_with("std.")) => {}
+        Err(_) if roots.len() > 1 => {}
         Err(error) => return Err(error),
     }
-    let call_graph = merge_call_graphs(call_graph, collect_syntactic_call_graph(project_root)?);
+    for root in &roots {
+        call_graph.add_files(root, &symbols)?;
+    }
+    let functions: BTreeMap<FunctionKey, &SymbolRecord> = symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::Function)
+        .map(|symbol| (key_of(symbol), symbol))
+        .collect();
+    let target_key = key_of(&target_symbol);
 
     let type_dependency_names = collect_type_dependency_names(&target_symbol)?;
     let mut dependencies = Vec::new();
@@ -177,12 +184,8 @@ pub fn build_context_report(
     }
 
     if target_symbol.kind == SymbolKind::Function {
-        let call_distances = collect_call_distances(&call_graph, &target_symbol.name, depth);
-        for (name, distance) in call_distances {
-            for symbol in symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Function && symbol.name == name)
-            {
+        for (key, distance) in distances(&call_graph.callees, &target_key, depth) {
+            if let Some(symbol) = functions.get(&key) {
                 dependencies.push(ContextDependency {
                     name: symbol.name.clone(),
                     kind: symbol.kind,
@@ -208,6 +211,7 @@ pub fn build_context_report(
             .then(lhs.kind.as_str().cmp(rhs.kind.as_str()))
             .then(lhs.name.cmp(&rhs.name))
             .then(lhs.module.cmp(&rhs.module))
+            .then(lhs.signature.cmp(&rhs.signature))
     });
     dependencies.dedup_by(|lhs, rhs| {
         lhs.distance == rhs.distance
@@ -215,16 +219,13 @@ pub fn build_context_report(
             && lhs.kind == rhs.kind
             && lhs.name == rhs.name
             && lhs.module == rhs.module
+            && lhs.signature == rhs.signature
     });
 
     let callers = if target_symbol.kind == SymbolKind::Function {
-        let caller_distances = collect_caller_distances(&call_graph, &target_symbol.name, depth);
         let mut rows = Vec::new();
-        for (name, distance) in caller_distances {
-            for symbol in symbols
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Function && symbol.name == name)
-            {
+        for (key, distance) in distances(&call_graph.callers, &target_key, depth) {
+            if let Some(symbol) = functions.get(&key) {
                 rows.push(ContextCaller {
                     name: symbol.name.clone(),
                     signature: symbol.signature.clone(),
@@ -238,10 +239,9 @@ pub fn build_context_report(
                 .cmp(&rhs.distance)
                 .then(lhs.name.cmp(&rhs.name))
                 .then(lhs.module.cmp(&rhs.module))
+                .then(lhs.signature.cmp(&rhs.signature))
         });
-        rows.dedup_by(|lhs, rhs| {
-            lhs.distance == rhs.distance && lhs.name == rhs.name && lhs.module == rhs.module
-        });
+        rows.dedup();
         rows
     } else {
         Vec::new()
@@ -554,140 +554,210 @@ fn std_target_selector(
         .then_some(found)
 }
 
-fn collect_call_distances(
-    call_graph: &BTreeMap<String, Vec<String>>,
-    target: &str,
-    depth: usize,
-) -> BTreeMap<String, usize> {
-    let mut seen = BTreeMap::<String, usize>::new();
-    let mut queue = VecDeque::<(String, usize)>::new();
+/// The file of a function and where its declaration starts. Two modules can each
+/// have a function with one name, so the name is not enough.
+type FunctionKey = (String, usize);
 
-    if let Some(callees) = call_graph.get(target) {
-        for callee in callees {
-            if callee == target {
-                continue;
-            }
-            seen.entry(callee.clone()).or_insert(1);
-        }
+fn key_of(symbol: &SymbolRecord) -> FunctionKey {
+    (symbol.location.file.clone(), symbol.location.span_start)
+}
+
+/// Which functions call which ones.
+#[derive(Default)]
+struct CallGraph {
+    callees: BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
+    callers: BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
+    /// The calls whose function the type checker knows: file, start and end.
+    checked: BTreeSet<(String, usize, usize)>,
+}
+
+impl CallGraph {
+    fn add(&mut self, caller: &FunctionKey, callee: &FunctionKey) {
+        let callees = self.callees.entry(caller.clone()).or_default();
+        callees.insert(callee.clone());
+        let callers = self.callers.entry(callee.clone()).or_default();
+        callers.insert(caller.clone());
     }
 
-    for (name, distance) in &seen {
-        queue.push_back((name.clone(), *distance));
-    }
-
-    while let Some((name, distance)) = queue.pop_front() {
-        if distance >= depth {
-            continue;
-        }
-        if let Some(next) = call_graph.get(&name) {
-            for callee in next {
-                if callee == target {
+    /// Adds the calls that the type checker found in a program.
+    fn add_program(&mut self, front: &FrontendOutput) {
+        let files: Vec<String> = files_of_items(front)
+            .iter()
+            .map(|file| file.to_string_lossy().into_owned())
+            .collect();
+        let functions = written_functions(front, &files);
+        let key = |symbol: &ir::SymbolId| -> Option<FunctionKey> {
+            let at = functions.get(symbol)?;
+            let func = &functions_of(&front.ast.items[at.item])[at.method.unwrap_or(0)];
+            Some((files[at.item].clone(), func.span.start))
+        };
+        for (index, item) in front.ir.items.iter().enumerate() {
+            for func in ir_functions_of(item) {
+                let is_written = item_with_code_of(front, &functions, index, func).is_some();
+                let Some(caller) = key(&func.symbol).filter(|_| is_written) else {
                     continue;
-                }
-                let candidate_distance = distance + 1;
-                let should_enqueue =
-                    !matches!(seen.get(callee), Some(existing) if *existing <= candidate_distance);
-                if should_enqueue {
-                    seen.insert(callee.clone(), candidate_distance);
-                    queue.push_back((callee.clone(), candidate_distance));
-                }
+                };
+                ownership::visit_block(&func.body, &mut |expr| {
+                    let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
+                        return;
+                    };
+                    let symbol =
+                        symbol.or_else(|| front.typecheck.call_symbols.get(&expr.node).copied());
+                    if let Some(callee) = symbol.as_ref().and_then(key) {
+                        self.add(&caller, &callee);
+                        let place = (caller.0.clone(), expr.span.start, expr.span.end);
+                        self.checked.insert(place);
+                    }
+                });
             }
         }
     }
 
+    /// Adds the calls in the files under `root` that the type checker did not
+    /// find: a file that no program loads, or a method that a value has by its
+    /// trait. The modules that a file imports say what a name can mean.
+    fn add_files(&mut self, root: &Path, symbols: &[SymbolRecord]) -> anyhow::Result<()> {
+        let mut files = Vec::new();
+        collect_context_aic_files(root, &mut files)?;
+        files.sort();
+        let mut functions: BTreeMap<&str, Vec<&SymbolRecord>> = BTreeMap::new();
+        for symbol in symbols {
+            if symbol.kind == SymbolKind::Function {
+                functions.entry(&symbol.name).or_default().push(symbol);
+            }
+        }
+        for file in files {
+            let Ok(source) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let file = canonical_machine_path(&file);
+            let (program, diagnostics) = parser::parse(&source, &file);
+            let Some(program) = program.filter(|_| !diagnostics.iter().any(|it| it.is_error()))
+            else {
+                continue;
+            };
+            let imports = program.imports.iter().map(|it| it.path.join("."));
+            let scope = Scope {
+                functions: &functions,
+                imports: imports.collect(),
+                file: &file,
+            };
+            for func in program.items.iter().flat_map(functions_of) {
+                let caller = (file.clone(), func.span.start);
+                let mut calls = Calls {
+                    locals: func.params.iter().map(|it| it.name.clone()).collect(),
+                    visit: &mut |callee, span| {
+                        if !self.checked.contains(&(file.clone(), span.start, span.end)) {
+                            for found in scope.functions_called(callee) {
+                                self.add(&caller, &key_of(found));
+                            }
+                        }
+                    },
+                };
+                calls.visit_block(&func.body);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The functions that a file sees.
+struct Scope<'a> {
+    functions: &'a BTreeMap<&'a str, Vec<&'a SymbolRecord>>,
+    imports: BTreeSet<String>,
+    file: &'a str,
+}
+
+impl<'a> Scope<'a> {
+    /// The functions that a call of `callee` can mean by its name.
+    fn functions_called(&self, callee: &ast::Expr) -> Vec<&'a SymbolRecord> {
+        let mut path = Vec::new();
+        let (is_method, name) = match &callee.kind {
+            _ if collect_expr_path_segments(callee, &mut path) => {
+                let name = path.pop().unwrap_or_default();
+                (!path.is_empty(), name)
+            }
+            // `make().name()`
+            ast::ExprKind::FieldAccess { field, .. } => (true, field.clone()),
+            _ => return Vec::new(),
+        };
+        let (owner, name) = match name.rsplit_once("::") {
+            Some((owner, name)) => (Some(owner), name),
+            None => (None, name.as_str()),
+        };
+        let named = self.functions.get(name).map_or(&[][..], Vec::as_slice);
+        let pick = |is_wanted: &dyn Fn(&SymbolRecord) -> bool| -> Vec<&'a SymbolRecord> {
+            named.iter().copied().filter(|it| is_wanted(it)).collect()
+        };
+        let is_own = |it: &SymbolRecord| it.location.file == self.file;
+        let is_seen = |it: &SymbolRecord| {
+            let module = it.module.as_ref();
+            is_own(it) || module.is_some_and(|module| self.imports.contains(module))
+        };
+        if let Some(owner) = owner {
+            let owner = owner.rsplit('.').next().unwrap_or(owner);
+            let is_part = |c: char| c == '_' || c.is_alphanumeric();
+            let has_owner = |it: &SymbolRecord| {
+                let container = it.container.as_deref().unwrap_or_default();
+                container.split(|c| !is_part(c)).any(|word| word == owner)
+            };
+            return pick(&|it| has_owner(it) && is_seen(it));
+        }
+        if !is_method {
+            let own = pick(&|it| it.container.is_none() && is_own(it));
+            if !own.is_empty() {
+                return own;
+            }
+            let seen = pick(&|it| it.container.is_none() && is_seen(it));
+            if !seen.is_empty() {
+                return seen;
+            }
+            // The modules of `std` call functions of each other without an import.
+            let all = pick(&|it| it.container.is_none());
+            return if all.len() == 1 { all } else { Vec::new() };
+        }
+        // `map.get()` and `std.map.get()` name a module.
+        let path = path.join(".");
+        let is_named = |module: &str| {
+            let rest = module.strip_suffix(path.as_str());
+            !path.is_empty() && rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        };
+        if self.imports.iter().any(|module| is_named(module)) {
+            return pick(&|it| {
+                it.container.is_none() && is_seen(it) && it.module.as_deref().is_some_and(is_named)
+            });
+        }
+        // A method can belong to a type of a module that the file does not import.
+        let seen = pick(&|it| it.container.is_some() && is_seen(it));
+        match seen.is_empty() {
+            true => pick(&|it| it.container.is_some()),
+            false => seen,
+        }
+    }
+}
+
+/// The functions that `target` reaches over at most `depth` calls in `graph`,
+/// with the number of calls.
+fn distances(
+    graph: &BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
+    target: &FunctionKey,
+    depth: usize,
+) -> BTreeMap<FunctionKey, usize> {
+    let mut seen = BTreeMap::from([(target.clone(), 0)]);
+    let mut queue = VecDeque::from([(target.clone(), 0)]);
+    while let Some((function, distance)) = queue.pop_front() {
+        if distance == depth {
+            continue;
+        }
+        for next in graph.get(&function).into_iter().flatten() {
+            if !seen.contains_key(next) {
+                seen.insert(next.clone(), distance + 1);
+                queue.push_back((next.clone(), distance + 1));
+            }
+        }
+    }
+    seen.remove(target);
     seen
-}
-
-fn normalize_call_graph(raw: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    let mut normalized = BTreeMap::<String, BTreeSet<String>>::new();
-    for (caller, callees) in raw {
-        let caller_name = normalize_function_key(caller);
-        for callee in callees {
-            normalized
-                .entry(caller_name.clone())
-                .or_default()
-                .insert(normalize_function_key(callee));
-        }
-        normalized.entry(caller_name).or_default();
-    }
-
-    normalized
-        .into_iter()
-        .map(|(caller, callees)| (caller, callees.into_iter().collect::<Vec<_>>()))
-        .collect()
-}
-
-fn merge_call_graphs(
-    lhs: BTreeMap<String, Vec<String>>,
-    rhs: BTreeMap<String, Vec<String>>,
-) -> BTreeMap<String, Vec<String>> {
-    let mut merged = BTreeMap::<String, BTreeSet<String>>::new();
-    for (caller, callees) in lhs.into_iter().chain(rhs) {
-        let entry = merged.entry(caller).or_default();
-        for callee in callees {
-            entry.insert(callee);
-        }
-    }
-    merged
-        .into_iter()
-        .map(|(caller, callees)| (caller, callees.into_iter().collect()))
-        .collect()
-}
-
-fn normalize_function_key(raw: &str) -> String {
-    raw.rsplit_once("::")
-        .map(|(_, name)| name.to_string())
-        .unwrap_or_else(|| raw.to_string())
-}
-
-fn collect_syntactic_call_graph(
-    project_root: &Path,
-) -> anyhow::Result<BTreeMap<String, Vec<String>>> {
-    let mut files = Vec::new();
-    collect_context_aic_files(project_root, &mut files)?;
-    files.sort();
-
-    let mut graph = BTreeMap::<String, BTreeSet<String>>::new();
-    for file in files {
-        let source = match fs::read_to_string(&file) {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        let (program, diagnostics) = parser::parse(&source, &file.to_string_lossy());
-        if diagnostics.iter().any(|diag| diag.is_error()) {
-            continue;
-        }
-        let Some(program) = program else {
-            continue;
-        };
-
-        for item in &program.items {
-            match item {
-                ast::Item::Function(function) => {
-                    graph.entry(function.name.clone()).or_default();
-                    collect_block_call_names(&function.body, &function.name, &mut graph);
-                }
-                ast::Item::Trait(trait_def) => {
-                    for method in &trait_def.methods {
-                        graph.entry(method.name.clone()).or_default();
-                        collect_block_call_names(&method.body, &method.name, &mut graph);
-                    }
-                }
-                ast::Item::Impl(impl_def) => {
-                    for method in &impl_def.methods {
-                        graph.entry(method.name.clone()).or_default();
-                        collect_block_call_names(&method.body, &method.name, &mut graph);
-                    }
-                }
-                ast::Item::Struct(_) | ast::Item::Enum(_) => {}
-            }
-        }
-    }
-
-    Ok(graph
-        .into_iter()
-        .map(|(caller, callees)| (caller, callees.into_iter().collect()))
-        .collect())
 }
 
 fn collect_context_aic_files(root: &Path, out: &mut Vec<std::path::PathBuf>) -> anyhow::Result<()> {
@@ -725,131 +795,132 @@ fn collect_context_aic_files(root: &Path, out: &mut Vec<std::path::PathBuf>) -> 
     Ok(())
 }
 
-fn collect_block_call_names(
-    block: &ast::Block,
-    caller_name: &str,
-    call_graph: &mut BTreeMap<String, BTreeSet<String>>,
-) {
-    for stmt in &block.stmts {
-        match stmt {
-            ast::Stmt::Let { expr, .. }
-            | ast::Stmt::Expr { expr, .. }
-            | ast::Stmt::Assert { expr, .. } => {
-                collect_expr_call_names(expr, caller_name, call_graph);
-            }
-            ast::Stmt::Assign { path, expr, .. } => {
-                for index in ast::place_index_exprs(path) {
-                    collect_expr_call_names(index, caller_name, call_graph);
+/// Gives `visit` the callee and the place of each call of a function.
+struct Calls<'a> {
+    /// The variables that the place sees.
+    locals: Vec<String>,
+    visit: &'a mut dyn FnMut(&ast::Expr, Span),
+}
+
+impl Calls<'_> {
+    fn visit_block(&mut self, block: &ast::Block) {
+        let outside = self.locals.len();
+        for stmt in &block.stmts {
+            match stmt {
+                ast::Stmt::Let { name, expr, .. } => {
+                    self.visit_expr(expr);
+                    self.locals.push(name.clone());
                 }
-                collect_expr_call_names(expr, caller_name, call_graph);
+                ast::Stmt::Expr { expr, .. } | ast::Stmt::Assert { expr, .. } => {
+                    self.visit_expr(expr);
+                }
+                ast::Stmt::Assign { path, expr, .. } => {
+                    for index in ast::place_index_exprs(path) {
+                        self.visit_expr(index);
+                    }
+                    self.visit_expr(expr);
+                }
+                ast::Stmt::Return { expr, .. } => {
+                    if let Some(expr) = expr {
+                        self.visit_expr(expr);
+                    }
+                }
             }
-            ast::Stmt::Return { expr, .. } => {
+        }
+
+        if let Some(tail) = &block.tail {
+            self.visit_expr(tail);
+        }
+        self.locals.truncate(outside);
+    }
+
+    fn visit_expr(&mut self, expr: &ast::Expr) {
+        match &expr.kind {
+            ast::ExprKind::Call { callee, args, .. } => {
+                // A closure in a variable hides the function with its name.
+                if !matches!(&callee.kind, ast::ExprKind::Var(name) if self.locals.contains(name)) {
+                    (self.visit)(callee, expr.span);
+                }
+                self.visit_expr(callee);
+                for arg in args {
+                    self.visit_expr(arg);
+                }
+            }
+            ast::ExprKind::TemplateLiteral { args, .. } => {
+                for arg in args {
+                    self.visit_expr(arg);
+                }
+            }
+            ast::ExprKind::Closure { params, body, .. } => {
+                let outside = self.locals.len();
+                self.locals.extend(params.iter().map(|it| it.name.clone()));
+                self.visit_block(body);
+                self.locals.truncate(outside);
+            }
+            ast::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.visit_expr(cond);
+                self.visit_block(then_block);
+                self.visit_block(else_block);
+            }
+            ast::ExprKind::While { cond, body, .. } => {
+                self.visit_expr(cond);
+                self.visit_block(body);
+            }
+            ast::ExprKind::Loop { body, .. } => {
+                self.visit_block(body);
+            }
+            ast::ExprKind::Break { expr, .. } | ast::ExprKind::Return { expr } => {
                 if let Some(expr) = expr {
-                    collect_expr_call_names(expr, caller_name, call_graph);
+                    self.visit_expr(expr);
                 }
             }
-        }
-    }
-
-    if let Some(tail) = &block.tail {
-        collect_expr_call_names(tail, caller_name, call_graph);
-    }
-}
-
-fn collect_expr_call_names(
-    expr: &ast::Expr,
-    caller_name: &str,
-    call_graph: &mut BTreeMap<String, BTreeSet<String>>,
-) {
-    match &expr.kind {
-        ast::ExprKind::Call { callee, args, .. } => {
-            if let Some(callee_name) = extract_callee_name(callee) {
-                call_graph
-                    .entry(caller_name.to_string())
-                    .or_default()
-                    .insert(callee_name);
-            }
-            collect_expr_call_names(callee, caller_name, call_graph);
-            for arg in args {
-                collect_expr_call_names(arg, caller_name, call_graph);
-            }
-        }
-        ast::ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                collect_expr_call_names(arg, caller_name, call_graph);
-            }
-        }
-        ast::ExprKind::Closure { body, .. } => {
-            collect_block_call_names(body, caller_name, call_graph);
-        }
-        ast::ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            collect_expr_call_names(cond, caller_name, call_graph);
-            collect_block_call_names(then_block, caller_name, call_graph);
-            collect_block_call_names(else_block, caller_name, call_graph);
-        }
-        ast::ExprKind::While { cond, body, .. } => {
-            collect_expr_call_names(cond, caller_name, call_graph);
-            collect_block_call_names(body, caller_name, call_graph);
-        }
-        ast::ExprKind::Loop { body, .. } => {
-            collect_block_call_names(body, caller_name, call_graph);
-        }
-        ast::ExprKind::Break { expr, .. } | ast::ExprKind::Return { expr } => {
-            if let Some(expr) = expr {
-                collect_expr_call_names(expr, caller_name, call_graph);
-            }
-        }
-        ast::ExprKind::Continue { .. } => {}
-        ast::ExprKind::Match { expr, arms } => {
-            collect_expr_call_names(expr, caller_name, call_graph);
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    collect_expr_call_names(guard, caller_name, call_graph);
+            ast::ExprKind::Continue { .. } => {}
+            ast::ExprKind::Match { expr, arms } => {
+                self.visit_expr(expr);
+                for arm in arms {
+                    let outside = self.locals.len();
+                    parser::collect_pattern_binding_names(&arm.pattern, &mut self.locals);
+                    if let Some(guard) = &arm.guard {
+                        self.visit_expr(guard);
+                    }
+                    self.visit_expr(&arm.body);
+                    self.locals.truncate(outside);
                 }
-                collect_expr_call_names(&arm.body, caller_name, call_graph);
             }
-        }
-        ast::ExprKind::Binary { lhs, rhs, .. } => {
-            collect_expr_call_names(lhs, caller_name, call_graph);
-            collect_expr_call_names(rhs, caller_name, call_graph);
-        }
-        ast::ExprKind::Unary { expr, .. }
-        | ast::ExprKind::Borrow { expr, .. }
-        | ast::ExprKind::Await { expr }
-        | ast::ExprKind::Try { expr } => {
-            collect_expr_call_names(expr, caller_name, call_graph);
-        }
-        ast::ExprKind::UnsafeBlock { block } | ast::ExprKind::Block { block } => {
-            collect_block_call_names(block, caller_name, call_graph);
-        }
-        ast::ExprKind::StructInit { fields, .. } => {
-            for (_, field_expr, _) in fields {
-                collect_expr_call_names(field_expr, caller_name, call_graph);
+            ast::ExprKind::Binary { lhs, rhs, .. } => {
+                self.visit_expr(lhs);
+                self.visit_expr(rhs);
             }
+            ast::ExprKind::Unary { expr, .. }
+            | ast::ExprKind::Borrow { expr, .. }
+            | ast::ExprKind::Await { expr }
+            | ast::ExprKind::Try { expr } => {
+                self.visit_expr(expr);
+            }
+            ast::ExprKind::UnsafeBlock { block } | ast::ExprKind::Block { block } => {
+                self.visit_block(block);
+            }
+            ast::ExprKind::StructInit { fields, .. } => {
+                for (_, field_expr, _) in fields {
+                    self.visit_expr(field_expr);
+                }
+            }
+            ast::ExprKind::FieldAccess { base, .. } => {
+                self.visit_expr(base);
+            }
+            ast::ExprKind::Int(..)
+            | ast::ExprKind::Float(..)
+            | ast::ExprKind::Bool(_)
+            | ast::ExprKind::Char(_)
+            | ast::ExprKind::String(_)
+            | ast::ExprKind::Unit
+            | ast::ExprKind::Var(_) => {}
         }
-        ast::ExprKind::FieldAccess { base, .. } => {
-            collect_expr_call_names(base, caller_name, call_graph);
-        }
-        ast::ExprKind::Int(..)
-        | ast::ExprKind::Float(..)
-        | ast::ExprKind::Bool(_)
-        | ast::ExprKind::Char(_)
-        | ast::ExprKind::String(_)
-        | ast::ExprKind::Unit
-        | ast::ExprKind::Var(_) => {}
     }
-}
-
-fn extract_callee_name(expr: &ast::Expr) -> Option<String> {
-    let mut segments = Vec::new();
-    if !collect_expr_path_segments(expr, &mut segments) {
-        return None;
-    }
-    segments.pop()
 }
 
 fn collect_expr_path_segments(expr: &ast::Expr, out: &mut Vec<String>) -> bool {
@@ -864,59 +935,6 @@ fn collect_expr_path_segments(expr: &ast::Expr, out: &mut Vec<String>) -> bool {
         }
         _ => false,
     }
-}
-
-fn collect_caller_distances(
-    call_graph: &BTreeMap<String, Vec<String>>,
-    target: &str,
-    depth: usize,
-) -> BTreeMap<String, usize> {
-    let mut inverse = BTreeMap::<String, BTreeSet<String>>::new();
-    for (caller, callees) in call_graph {
-        for callee in callees {
-            inverse
-                .entry(callee.clone())
-                .or_default()
-                .insert(caller.clone());
-        }
-    }
-
-    let mut seen = BTreeMap::<String, usize>::new();
-    let mut queue = VecDeque::<(String, usize)>::new();
-
-    if let Some(callers) = inverse.get(target) {
-        for caller in callers {
-            if caller == target {
-                continue;
-            }
-            seen.entry(caller.clone()).or_insert(1);
-        }
-    }
-    for (name, distance) in &seen {
-        queue.push_back((name.clone(), *distance));
-    }
-
-    while let Some((name, distance)) = queue.pop_front() {
-        if distance >= depth {
-            continue;
-        }
-        if let Some(next) = inverse.get(&name) {
-            for caller in next {
-                if caller == target {
-                    continue;
-                }
-                let candidate_distance = distance + 1;
-                let should_enqueue =
-                    !matches!(seen.get(caller), Some(existing) if *existing <= candidate_distance);
-                if should_enqueue {
-                    seen.insert(caller.clone(), candidate_distance);
-                    queue.push_back((caller.clone(), candidate_distance));
-                }
-            }
-        }
-    }
-
-    seen
 }
 
 fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeSet<String>> {
@@ -1084,9 +1102,9 @@ fn collect_related_tests(
     target_name: &str,
     callers: &[ContextCaller],
 ) -> Vec<String> {
-    let caller_names = callers
+    let callers = callers
         .iter()
-        .map(|caller| caller.name.clone())
+        .map(|caller| (&caller.module, &caller.name))
         .collect::<BTreeSet<_>>();
 
     let mut tests = symbols
@@ -1096,7 +1114,7 @@ fn collect_related_tests(
             if !is_test_symbol(symbol) {
                 return false;
             }
-            caller_names.contains(&symbol.name) || symbol.name.contains(target_name)
+            callers.contains(&(&symbol.module, &symbol.name)) || symbol.name.contains(target_name)
         })
         .map(|symbol| qualified_name(&symbol.module, &symbol.name))
         .collect::<BTreeSet<_>>()
@@ -1289,6 +1307,120 @@ mod tests {
             .related_tests
             .iter()
             .any(|name| name.ends_with(".test_process_user_ok")));
+    }
+
+    /// The functions that the target calls and the ones that call it, with their
+    /// modules.
+    fn calls(project: &std::path::Path, target: &str) -> (Vec<String>, Vec<String>) {
+        let target = ["function".to_string(), target.to_string()];
+        let report = build_context_report(project, &target, 1, None).expect("context");
+        let name = |module: &Option<String>, name: &str| super::qualified_name(module, name);
+        let callees = report.dependencies.iter();
+        let callees = callees.filter(|it| it.relation == "call");
+        (
+            callees.map(|it| name(&it.module, &it.name)).collect(),
+            (report.callers.iter().map(|it| name(&it.module, &it.name))).collect(),
+        )
+    }
+
+    fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
+        for (name, text) in files {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            fs::write(path, text).expect("file");
+        }
+    }
+
+    #[test]
+    fn functions_with_one_name_keep_their_own_calls() {
+        let project = tempdir().expect("tempdir");
+        write_files(
+            project.path(),
+            &[
+                (
+                    "src/a.aic",
+                    "module demo.a;\n\
+                     pub struct Room { pub n: Int }\n\
+                     impl Room { pub fn size(self) -> Int { only_a() } }\n\
+                     fn only_a() -> Int { 1 }\n\
+                     pub fn get() -> Int { only_a() }\n",
+                ),
+                (
+                    "src/b.aic",
+                    "module demo.b;\n\
+                     pub struct Hall { pub n: Int }\n\
+                     impl Hall { pub fn size(self) -> Int { only_b() } }\n\
+                     fn only_b() -> Int { 2 }\n\
+                     pub fn get() -> Int { only_b() }\n",
+                ),
+                (
+                    "src/main.aic",
+                    "module demo.main;\nimport demo.a;\nimport demo.b;\n\
+                     fn first() -> Int { a.get() }\n\
+                     fn second() -> Int { b.get() + Hall { n: 1 }.size() }\n\
+                     fn main() -> Int { first() + second() }\n",
+                ),
+                // The program does not load this file.
+                (
+                    "src/more.aic",
+                    "module demo.more;\nimport demo.b;\n\
+                     fn third() -> Int { b.get() }\n\
+                     fn fourth(hall: Hall) -> Int { let get = |n: Int| n; hall.size() + get(1) }\n",
+                ),
+            ],
+        );
+        for (target, callees, callers) in [
+            ("demo.a.get", vec!["demo.a.only_a"], vec!["demo.main.first"]),
+            (
+                "demo.b.get",
+                vec!["demo.b.only_b"],
+                vec!["demo.main.second", "demo.more.third"],
+            ),
+            ("demo.a.size", vec!["demo.a.only_a"], vec![]),
+            (
+                "demo.b.size",
+                vec!["demo.b.only_b"],
+                vec!["demo.more.fourth", "demo.main.second"],
+            ),
+            (
+                "second",
+                vec!["demo.b.get", "demo.b.size"],
+                vec!["demo.main.main"],
+            ),
+        ] {
+            let found = calls(project.path(), target);
+            assert_eq!(
+                (found.0, found.1),
+                (
+                    callees.into_iter().map(str::to_string).collect(),
+                    callers.into_iter().map(str::to_string).collect(),
+                ),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_function_of_std_has_the_calls_of_its_module() {
+        let project = tempdir().expect("tempdir");
+        let (callees, callers) = calls(project.path(), "map.get");
+        assert!(!callees.is_empty());
+        for name in callees {
+            assert!(name.starts_with("std.map."), "{name}");
+        }
+        assert!(
+            !callers.iter().any(|it| it.starts_with("std.vec.")),
+            "{callers:?}"
+        );
+    }
+
+    /// `std.net` does not import `std.vec`.
+    #[test]
+    fn a_module_of_std_calls_functions_of_another_one() {
+        let project = tempdir().expect("tempdir");
+        let (callees, _) = calls(project.path(), "net.net_format_host_port");
+        let intrinsic = "std.vec.aic_vec_push_intrinsic".to_string();
+        assert!(callees.contains(&intrinsic), "{callees:?}");
     }
 
     #[test]

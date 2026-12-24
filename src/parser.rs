@@ -66,7 +66,7 @@ fn first_refutable_pattern(pattern: &Pattern) -> Option<&Pattern> {
 }
 
 /// Names bound by `pattern`, in source order.
-fn collect_pattern_binding_names(pattern: &Pattern, out: &mut Vec<String>) {
+pub(crate) fn collect_pattern_binding_names(pattern: &Pattern, out: &mut Vec<String>) {
     match &pattern.kind {
         PatternKind::Var(name) => out.push(name.clone()),
         PatternKind::Variant { args, .. } => {

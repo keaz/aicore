@@ -267,7 +267,7 @@ struct Checked {
     enums: BTreeMap<String, usize>,
 }
 
-fn functions_of(item: &ast::Item) -> &[ast::Function] {
+pub(crate) fn functions_of(item: &ast::Item) -> &[ast::Function] {
     match item {
         ast::Item::Function(func) => std::slice::from_ref(func),
         ast::Item::Impl(def) => &def.methods,
@@ -453,21 +453,33 @@ struct Program {
     entry_file: PathBuf,
 }
 
+fn files_of_modules(front: &FrontendOutput) -> BTreeMap<String, PathBuf> {
+    let files = front.module_files.iter();
+    files
+        .map(|(module, file)| (module.clone(), canonical_machine_path_buf(Path::new(file))))
+        .collect()
+}
+
+/// The real path of the file that has each item of the program.
+pub(crate) fn files_of_items(front: &FrontendOutput) -> Vec<PathBuf> {
+    let files = files_of_modules(front);
+    let entry_file = canonical_machine_path_buf(Path::new(&front.file));
+    (0..front.ast.items.len())
+        .map(|index| {
+            let module = front.item_modules.get(index).and_then(Option::as_ref);
+            let module = module.or(front.ast.module.as_ref().map(|it| &it.path));
+            let file = module.and_then(|module| files.get(&module.join(".")));
+            file.unwrap_or(&entry_file).clone()
+        })
+        .collect()
+}
+
 impl Program {
     fn load(entry: &Path, sources: &Sources) -> Option<Self> {
         let front = run_frontend_with_sources(entry, FrontendOptions::default(), sources).ok()?;
         let entry_file = canonical_machine_path_buf(Path::new(&front.file));
-        let files: BTreeMap<String, PathBuf> = (front.module_files.iter())
-            .map(|(module, file)| (module.clone(), canonical_machine_path_buf(Path::new(file))))
-            .collect();
-        let files_of_items = (0..front.ast.items.len())
-            .map(|index| {
-                let module = front.item_modules.get(index).and_then(Option::as_ref);
-                let module = module.or(front.ast.module.as_ref().map(|it| &it.path));
-                let file = module.and_then(|module| files.get(&module.join(".")));
-                file.unwrap_or(&entry_file).clone()
-            })
-            .collect();
+        let files = files_of_modules(&front);
+        let files_of_items = files_of_items(&front);
         Some(Self {
             front,
             files_of_items,
