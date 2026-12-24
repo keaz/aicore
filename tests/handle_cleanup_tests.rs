@@ -1782,9 +1782,7 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
 }
 
 #[test]
-fn a_task_that_is_over_has_no_result_for_a_second_name() {
-    // The `drop` of the thread-local value keeps the thread of the task busy after the task
-    // has its result.
+fn a_join_through_a_second_name_needs_an_owner_when_it_starts() {
     let dir = tempdir().expect("tempdir");
     let source = r#"
 import std.concurrent;
@@ -1801,18 +1799,33 @@ fn result(id: Int) -> String effects { concurrency } capabilities { concurrency 
     match join_value(task) { Ok(text) => text, Err(err) => match err { NotFound => "not found", _ => "other" } }
 }
 fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    // The task runs until `go` gets a value, so this join comes before its end.
+    let (go, wait): (Sender[Int], Receiver[Int]) = channel();
+    let (over, ends): (Sender[Int], Receiver[Int]) = channel();
+    let runs = { let task = spawn(|| -> String { let _n = recv(wait); let _sent = send(over, 1); "result" }); task.handle };
+    println_str(result(runs));
+    let _sent = send(go, 1);
+    let _over = recv(ends);
+    // The `drop` of the thread-local value keeps the thread busy after the task has its
+    // result.
     let local = thread_local(|| -> Slow { Slow { number: 1 } });
-    let works = || -> String { sleep_ms(400); f"result {tl_get(local).number}" };
-    // This join waits before the end of the task.
-    let early = { let task = spawn(works); task.handle };
-    println_str(result(early));
-    let late = { let task = spawn(works); task.handle };
-    sleep_ms(900);
+    let late = { let task = spawn(|| -> String { f"result {tl_get(local).number}" }); task.handle };
+    sleep_ms(500);
     println_str(result(late));
+    // This join waits already when the last owner goes away.
+    let early = {
+        let task = spawn(|| -> String { sleep_ms(1000); "result" });
+        let id = task.handle;
+        let join = spawn(|| -> String { result(id) });
+        sleep_ms(400);
+        let _owner = task;
+        join
+    };
+    println_str(match join_value(early) { Ok(text) => text, Err(_) => "no result" });
     0
 }
 "#;
-    assert_program(dir.path(), source, "result 1; not found");
+    assert_program(dir.path(), source, "not found; not found; result");
 }
 
 #[test]
@@ -2025,8 +2038,18 @@ fn main() -> Int effects { io, fs, concurrency, time, proc, env } capabilities {
     // The number alone does not keep it.
     let id = { let op = read("data.txt"); op.handle };
     println_str(text(AsyncFsTextOp { handle: id }));
-    // The write waits until something reads the pipe. The end of its owner does not.
-    { let waits = async_write_text_submit("pipe", "written"); let _same = waits; sleep_ms(20); };
+    // The write waits until something reads the pipe. The end of its owner does not, and
+    // a wait after that does not either.
+    let writes = {
+        let waits = async_write_text_submit("pipe", "written");
+        let _same = waits;
+        sleep_ms(20);
+        match waits { Ok(op) => op.handle, Err(_) => 0 }
+    };
+    println_str(match async_wait_bool(AsyncFsBoolOp { handle: writes }, 10000) {
+        Ok(_) => "result",
+        Err(err) => match err { InvalidInput => "invalid input", _ => "error" },
+    });
     println_str("goes on");
     println_str(match proc.run("cat pipe") { Ok(done) => done.stdout, Err(_) => "error" });
     tries = 0;
@@ -2038,7 +2061,7 @@ fn main() -> Int effects { io, fs, concurrency, time, proc, env } capabilities {
     assert_program(
         dir.path(),
         source,
-        "1000; data; error; error; goes on; written; 0",
+        "1000; data; error; error; invalid input; goes on; written; 0",
     );
 }
 

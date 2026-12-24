@@ -277,8 +277,9 @@ shows this.
 - The result of a task goes to one `join`. Every later one, and a `cancel_value_task`,
   gets `NotFound`.
 - `Task { handle: id }` is a second name and no owner. When the last owner is gone, a
-  join through a second name gets `NotFound`, unless it waited already before the end
-  of the task.
+  join through a second name gets `NotFound`, also while the task still runs. A join that
+  waited already when the last owner went away gets the result. `select_first` does not
+  wait in this sense, because it asks each task again and again.
 - The thread-local values of a task are dropped before a join of the task returns.
 - **The program does not wait for tasks.** When `main` returns, tasks that still run
   end at once, in the middle of their work, and no `drop` method runs for them. Join
@@ -316,7 +317,8 @@ program does not have to wait for an operation. The last copy ends it, and never
   gone, a wait through a second name gets `NotFound` (`ProtocolError` for `std.tls`),
   also when a send still runs. A wait that started before that gets the result.
 - The operations of `std.fs` have no such exception: without an owner, every wait gets
-  `InvalidInput`. Give the thread that waits a copy of the operation.
+  `InvalidInput`, also one that started earlier. Give the thread that waits a copy of
+  the operation.
 - The number in `op.handle` only names the operation. Do not compute with it: that of
   `std.tls` is 2,305,843,009,213,693,952 (2^61) or more.
 - A future that is dropped while it waits cancels its operation, also a send, and does
