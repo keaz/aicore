@@ -30,6 +30,8 @@ Implemented LSP capabilities:
 - code actions (`textDocument/codeAction`)
 - semantic tokens (`textDocument/semanticTokens/full`)
 
+Addresses (`file://` URIs) can have codes such as `%20`, and the server writes them so. The columns of a position are UTF-16 units, the default of the protocol.
+
 ### Rename
 
 Hover, go-to-definition and rename use the compiled program, not the text of a name. So two modules can each declare `Id`, and a rename of `b.util.Id` changes `b.util.Id` only: its declaration, its `impl` blocks and every use in the files of the project, also in f-strings. `a.util.Id` keeps its name. The same holds for functions, constants, type aliases, variants, traits, fields, methods, parameters with the labels of arguments, type parameters and variables. The method of a trait and all methods that implement it change together. In a pattern such as `P { x }`, a rename of the variable gives `P { x: position }`, and a rename of the field gives `P { left: x }`.

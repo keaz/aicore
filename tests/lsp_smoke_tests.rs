@@ -566,7 +566,9 @@ fn lsp_hover_shows_which_parameters_a_function_takes() {
 #[test]
 fn lsp_keeps_equal_names_of_two_modules_apart() {
     let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("src");
+    let project = dir.path().join("my projects");
+    let source = project.join("src");
+    let file_uri = |path: &Path| file_uri(path).replace(' ', "%20");
     let util = |module: &str| {
         format!(
             "module {module}.util;\npub struct Id {{ pub n: Int }}\n\
@@ -580,7 +582,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
     fs::create_dir_all(source.join("a")).expect("folder");
     fs::create_dir_all(source.join("b")).expect("folder");
-    fs::write(dir.path().join("aic.toml"), manifest).expect("manifest");
+    fs::write(project.join("aic.toml"), manifest).expect("manifest");
     fs::write(source.join("a/util.aic"), util("a")).expect("a");
     fs::write(source.join("b/util.aic"), util("b")).expect("b");
     // The editor has the newer text of the main file.
@@ -588,7 +590,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
         .arg("lsp")
-        .current_dir(dir.path())
+        .current_dir(&project)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -596,7 +598,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
         .expect("spawn lsp");
     let mut stdin = child.stdin.take().expect("stdin");
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
-    let root = file_uri(dir.path());
+    let root = file_uri(&project);
     let params = json!({"rootUri": root, "capabilities": {}});
     let start = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params});
     send_message(&mut stdin, &start);

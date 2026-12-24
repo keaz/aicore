@@ -1748,7 +1748,8 @@ fn push_offset_semantic_token(
     token_modifiers: u32,
 ) {
     let (line, character) = offset_to_line_char(source, start);
-    let length = end.saturating_sub(start);
+    let text = source.get(start..end).unwrap_or_default();
+    let length = text.encode_utf16().count();
     if length == 0 {
         return;
     }
@@ -5316,6 +5317,7 @@ fn is_ident_start_byte(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_'
 }
 
+/// The protocol counts the columns of a line in UTF-16 units.
 fn line_char_to_offset(source: &str, line: usize, character: usize) -> Option<usize> {
     let mut current_line = 0usize;
     let mut line_start = 0usize;
@@ -5336,13 +5338,10 @@ fn line_char_to_offset(source: &str, line: usize, character: usize) -> Option<us
 
     let mut col = 0usize;
     for (idx, ch) in source[line_start..].char_indices() {
-        if col == character {
+        if col >= character || ch == '\n' {
             return Some(line_start + idx);
         }
-        if ch == '\n' {
-            return Some(line_start + idx);
-        }
-        col += 1;
+        col += ch.len_utf16();
     }
 
     Some(source.len())
@@ -5361,7 +5360,7 @@ fn offset_to_line_char(source: &str, offset: usize) -> (usize, usize) {
             line += 1;
             char_pos = 0;
         } else {
-            char_pos += 1;
+            char_pos += ch.len_utf16();
         }
     }
 
@@ -5389,11 +5388,29 @@ fn span_to_lsp_range(file: &Path, span: Span) -> Value {
 
 fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let path = uri.strip_prefix("file://")?;
-    Some(PathBuf::from(path))
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        // `%20` is one byte of the path.
+        let digits = after.get(..2).and_then(|it| std::str::from_utf8(it).ok());
+        let digits = digits.filter(|it| *first == b'%' && !it.starts_with('+'));
+        let byte = digits.and_then(|it| u8::from_str_radix(it, 16).ok());
+        bytes.push(byte.unwrap_or(*first));
+        rest = if byte.is_some() { &after[2..] } else { after };
+    }
+    Some(PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn path_to_uri(path: &Path) -> String {
-    format!("file://{}", path.to_string_lossy())
+    let mut uri = "file://".to_string();
+    for byte in path.to_string_lossy().bytes() {
+        match byte {
+            b'/' | b'-' | b'.' | b'_' | b'~' => uri.push(char::from(byte)),
+            _ if byte.is_ascii_alphanumeric() => uri.push(char::from(byte)),
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri
 }
 
 fn read_message(reader: &mut dyn BufRead) -> anyhow::Result<Option<Value>> {
@@ -5433,14 +5450,15 @@ fn write_message(writer: &mut dyn Write, message: &Value) -> anyhow::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::{
-        full_document_range, line_char_to_offset, offset_to_line_char, word_at_position, LspServer,
-        MOD_DECLARATION, MOD_DEPRECATED, MOD_EFFECTFUL, MOD_MUTABLE, MOD_READONLY, TOKEN_DECORATOR,
+        full_document_range, line_char_to_offset, offset_to_line_char, path_to_uri,
+        push_offset_semantic_token, uri_to_path, word_at_position, LspServer, MOD_DECLARATION,
+        MOD_DEPRECATED, MOD_EFFECTFUL, MOD_MUTABLE, MOD_READONLY, TOKEN_COMMENT, TOKEN_DECORATOR,
         TOKEN_ENUM_MEMBER, TOKEN_FUNCTION, TOKEN_PROPERTY, TOKEN_TYPE_PARAMETER, TOKEN_VARIABLE,
     };
     use super::{BTreeSet, ATTRIBUTE_COMPLETIONS};
     use serde_json::{json, Value};
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_workspace(prefix: &str) -> PathBuf {
@@ -5523,6 +5541,35 @@ mod tests {
     fn maps_line_character_to_offset() {
         let source = "a\nxyz\n";
         assert_eq!(line_char_to_offset(source, 1, 2), Some(4));
+    }
+
+    #[test]
+    fn a_column_counts_utf16_units() {
+        let source = "x\n\"é𝄞\" y\n";
+        let start = source.find('y').expect("y");
+        assert_eq!(offset_to_line_char(source, start), (1, 6));
+        assert_eq!(line_char_to_offset(source, 1, 6), Some(start));
+        assert_eq!(word_at_position(source, 1, 6).as_deref(), Some("y"));
+        let mut tokens = Vec::new();
+        let end = source.find(" y").expect("end");
+        push_offset_semantic_token(&mut tokens, source, 2, end, TOKEN_COMMENT, 0);
+        assert_eq!((tokens[0].character, tokens[0].length), (0, 5));
+    }
+
+    #[test]
+    fn an_address_has_the_letters_of_the_path() {
+        for (path, uri) in [
+            ("/a/b.aic", "file:///a/b.aic"),
+            ("/my files/ü.aic", "file:///my%20files/%C3%BC.aic"),
+            ("/100%/%20#?.aic", "file:///100%25/%2520%23%3F.aic"),
+        ] {
+            assert_eq!(path_to_uri(Path::new(path)), uri);
+            assert_eq!(uri_to_path(uri), Some(PathBuf::from(path)));
+        }
+        // An editor can leave out the code.
+        let plain = Some(PathBuf::from("/a b/100%.aic"));
+        assert_eq!(uri_to_path("file:///a b/100%.aic"), plain);
+        assert_eq!(uri_to_path("untitled:1"), None);
     }
 
     #[test]
