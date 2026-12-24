@@ -4713,6 +4713,49 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Gives each argument of a call with explicit type arguments the type of
+    /// its parameter. Code generation finds the instance by the types of the
+    /// arguments: for `show::[Int](small)` with an `Int16` it would take
+    /// `show[Int16]`.
+    fn convert_to_explicit_type_args(
+        &mut self,
+        args: &[ir::Expr],
+        arg_types: &[String],
+        arg_to_param: &[Option<usize>],
+        params: &[String],
+    ) {
+        for ((arg, arg_ty), param) in args.iter().zip(arg_types).zip(arg_to_param) {
+            let Some(param) = param.and_then(|idx| params.get(idx)) else {
+                continue;
+            };
+            let (param, arg_ty) = (self.normalize_type(param), self.normalize_type(arg_ty));
+            if contains_unresolved_type(&param) || param.contains("dyn ") {
+                continue;
+            }
+            let is_integer = |ty: &str| numeric_kind(ty).is_some_and(|kind| !kind.is_float());
+            if arg_ty == param || !is_integer(&param) || !is_integer(&arg_ty) {
+                self.expr_type_hints.insert(arg.node, param);
+                continue;
+            }
+            // The argument can have a rewrite of its own, such as `v.len()`.
+            let written = self.expr_rewrites.remove(&arg.node);
+            let operand = written.unwrap_or_else(|| arg.clone());
+            let callee = format!("{}{param}", crate::ast::CAST_BUILTIN_PREFIX);
+            let callee = self.synthetic_expr(ir::ExprKind::Var(callee), arg.span);
+            let cast = self.synthetic_expr(
+                ir::ExprKind::Call {
+                    callee: Box::new(callee),
+                    args: vec![operand],
+                    arg_names: Vec::new(),
+                    type_args: Vec::new(),
+                    symbol: None,
+                },
+                arg.span,
+            );
+            self.expr_rewrites.insert(arg.node, cast);
+        }
+    }
+
     fn type_mentions_generic(&self, ty: &str, generic_set: &BTreeSet<String>) -> bool {
         ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|word| generic_set.contains(word))
@@ -8689,6 +8732,15 @@ impl<'a> Checker<'a> {
                     {
                         self.expr_type_hints
                             .insert(expr.node, self.normalize_type(&ret_ty));
+                    }
+                    if matches!(&expr.kind, ir::ExprKind::Call { type_args, .. } if !type_args.is_empty())
+                    {
+                        self.convert_to_explicit_type_args(
+                            args,
+                            &arg_types,
+                            &arg_to_param,
+                            &instantiated_params,
+                        );
                     }
                     let param_inferred = (0..sig.params.len())
                         .map(|idx| {

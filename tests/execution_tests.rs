@@ -23082,6 +23082,47 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_explicit_type_arguments_convert_integer_arguments() {
+    // `show::[Int](small)` ran `show[Int16]` and printed 16: code generation
+    // found the instance by the types of the arguments.
+    let src = r#"
+import std.io;
+import std.vec;
+
+trait Bits[T] { fn bits(self: T) -> Int; }
+impl Bits[Int16] { fn bits(self: Int16) -> Int { 16 } }
+impl Bits[Int] { fn bits(self: Int) -> Int { 64 } }
+
+struct Meter { k: Int }
+impl Meter { fn show[T: Bits](self, a: T) -> Int { a.bits() } }
+
+fn show[T: Bits](a: T) -> Int { a.bits() }
+fn both[A: Bits, B: Bits](a: A, b: B) -> Int { a.bits() * 1000 + b.bits() }
+fn outer[A: Bits, B: Bits](a: A, b: B) -> Int { both::[A, B](a, b) }
+fn first[T](a: T, b: T) -> T { b }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let small: Int16 = 7;
+    let byte: UInt8 = 3;
+    println_int(show::[Int](small));
+    println_int(show(small));
+    println_int(both::[Int, Int16](b: small, a: small));
+    println_int(outer::[Int16, Int](byte, small));
+    println_int(Meter { k: 1 }.show::[Int](small));
+    println_int(show::[Int](if byte > 2u8 { small } else { 1i16 }));
+    let wide = first::[Int](small, byte);
+    println_int(wide.bits());
+    let list = vec.push::[Int](vec.new_vec(), small);
+    println_int(match vec.get(list, 0) { Some(x) => x.bits(), None => 0 });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "64\n16\n64016\n16064\n64\n64\n64\n64\n");
+}
+
+#[test]
 fn exec_explicit_type_arguments_select_instances() {
     let src = r#"
 import std.io;
