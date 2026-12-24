@@ -6188,52 +6188,44 @@ int64_t aic_rt_tls_async_poll_string_once(int64_t op_handle, char** out_ptr, int
     return aic_rt_tls_async_take_result(op_handle, AIC_RT_TLS_ASYNC_OP_RECV, -1, NULL, out_ptr, out_len);
 }
 
-int64_t aic_rt_async_poll_int(int64_t op_handle, int64_t* out_value) {
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
+/* Waits for an operation of `std.net` or `std.tls` until it ends. */
+static int64_t aic_rt_async_wait_for_end(
+    int64_t op_handle,
+    int64_t* out_value,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    int is_tls = op_handle > AIC_RT_TLS_OP_MARK;
+    int64_t timeout = is_tls ? 8 : 4;
+    int64_t not_found = is_tls ? 5 : 1;
     int saw_timeout = 0;
     for (;;) {
-        int64_t err = aic_rt_net_async_wait_int(op_handle, AIC_RT_ASYNC_POLL_SLICE_MS, out_value);
-        if (err == 4) {
+        int64_t err;
+        if (out_ptr != NULL) {
+            err = (is_tls ? aic_rt_tls_async_wait_string : aic_rt_net_async_wait_string)(
+                op_handle, AIC_RT_ASYNC_POLL_SLICE_MS, out_ptr, out_len
+            );
+        } else {
+            err = (is_tls ? aic_rt_tls_async_wait_int : aic_rt_net_async_wait_int)(
+                op_handle, AIC_RT_ASYNC_POLL_SLICE_MS, out_value
+            );
+        }
+        if (err == timeout) {
             saw_timeout = 1;
             aic_rt_time_sleep_ms(1);
             continue;
         }
-        if (err == 1 && saw_timeout) {
-            // Timed-out operation completion can consume the slot and surface as NotFound.
-            return 4;
-        }
-        return err;
+        /* The time of the operation itself was over: that wait ended it. */
+        return err == not_found && saw_timeout ? timeout : err;
     }
 }
 
+int64_t aic_rt_async_poll_int(int64_t op_handle, int64_t* out_value) {
+    return aic_rt_async_wait_for_end(op_handle, out_value, NULL, NULL);
+}
+
 int64_t aic_rt_async_poll_string(int64_t op_handle, char** out_ptr, int64_t* out_len) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    int saw_timeout = 0;
-    for (;;) {
-        int64_t err = aic_rt_net_async_wait_string(
-            op_handle,
-            AIC_RT_ASYNC_POLL_SLICE_MS,
-            out_ptr,
-            out_len
-        );
-        if (err == 4) {
-            saw_timeout = 1;
-            aic_rt_time_sleep_ms(1);
-            continue;
-        }
-        if (err == 1 && saw_timeout) {
-            // Timed-out operation completion can consume the slot and surface as NotFound.
-            return 4;
-        }
-        return err;
-    }
+    return aic_rt_async_wait_for_end(op_handle, NULL, out_ptr, out_len);
 }
 
 #define AIC_RT_JSON_KIND_NULL 0L

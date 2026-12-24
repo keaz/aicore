@@ -1511,6 +1511,46 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 
 #[test]
+fn an_await_in_a_closure_waits_for_every_kind_of_operation() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+async fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs, concurrency } {
+    let l = listener();
+    let both = pair(l);
+    let client = both.0;
+    let server = both.1;
+    let id = client.handle;
+    let peer = server.handle;
+    let sends = |text: String| -> Int {
+        match await tls_async_send_submit(TlsStream { handle: id }, bytes.from_string(text), 5000) { Ok(n) => n, Err(_) => -1 }
+    };
+    let receives = |ms: Int| -> String {
+        match await tls_async_recv_submit(TlsStream { handle: peer }, 10, ms) { Ok(data) => bytes.to_string_lossy(data), Err(err) => tls_error(err) }
+    };
+    print_int(sends("hello"));
+    println_str(receives(5000));
+    println_str(receives(20));
+    let accepts = |ms: Int| -> String {
+        match await net.async_accept_submit(l, ms) { Ok(_) => "accepted", Err(err) => net_error(err) }
+    };
+    println_str(accepts(20));
+    let reads = |path: String| -> String {
+        match await fs.async_read_text_submit(path) { Ok(text) => text, Err(err) => "no file" }
+    };
+    let _w = fs.write_text("data.txt", "data");
+    println_str(reads("data.txt"));
+    println_str(reads("none.txt"));
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("import std.fs;{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        "5; hello; timeout; timeout; data; no file",
+    );
+}
+
+#[test]
 fn a_cancelled_tls_read_leaves_the_data_in_the_stream() {
     let Some(dir) = tls_dir() else { return };
     let source = r#"
