@@ -32,9 +32,9 @@ The sections below intentionally separate `Current behavior` from `Target behavi
   - Tuple constructor/projection typing and tuple-pattern arity checks are implemented in the type checker.
   - Tuple values and projected elements participate in existing borrow/mutability checks.
   - Code generation lowers every tuple pattern the checker accepts, nested to any depth (see [Pattern Matching](./pattern-matching.md)).
-  - Known gap: a tuple with a `()` element (`((), 2)`) passes `aic check` and fails `aic build` (see [Types](./types.md)).
+  - A tuple can have a `()` element: `((), 2)`.
 - Target behavior:
-  - Lower `()` tuple elements without regressing deterministic typing/borrow behavior.
+  - Preserve current behavior.
 
 ### Expected diagnostics
 
