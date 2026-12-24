@@ -23333,6 +23333,54 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn exec_integer_results_of_generic_calls_widen() {
+    // The checker takes the instance from the arguments (`id[Int16]`) and
+    // widens the result. Code generation looked for an instance with the
+    // expected result type and failed with E5012.
+    let src = r#"
+import std.io;
+import std.vec;
+
+struct Count { n: Int }
+
+fn id[T](a: T) -> T { a }
+fn first[T](a: T, b: T) -> T { b }
+fn or[T](a: T, o: Option[T]) -> T { match o { Some(v) => v, None => a } }
+fn size[T](v: Vec[T]) -> Int16 { 5 }
+fn from_result(small: Int16) -> Int { first(small, small) }
+fn in_body[T](x: T) -> T { let y: T = id(x); y }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let small: Int16 = 7;
+    let other: Int16 = -8;
+    println_int(first(small, 300));
+    let r: Int = first(small, other);
+    println_int(r);
+    println_int(from_result(small));
+    println_int(Count { n: id(other) }.n);
+    let some: Option[Int] = Some(id(small));
+    println_int(match some { Some(v) => v, None => 0 });
+    println_int(or(small, None()) + 0i16);
+    println_int(size(["a"]));
+    println_int(in_body(small));
+    let mut wide: Int = id(1);
+    wide = id(small);
+    println_int(wide + id(35));
+    let bytes: UInt8 = 200;
+    let signed: Int16 = id(bytes);
+    println_int(signed);
+    let word: UInt32 = 4000000000;
+    let long: UInt64 = id(word);
+    println_int(if long == 4000000000u64 { 1 } else { 0 });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout, "300\n-8\n7\n-8\n7\n7\n5\n7\n42\n200\n1\n");
+}
+
+#[test]
 fn exec_untyped_literals_reach_fixed_width_buffer_writers() {
     // #509: builtin lowerings generated their arguments without the
     // parameter type, so an untyped literal passed to a `std.buffer` writer

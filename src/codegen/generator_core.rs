@@ -8124,7 +8124,11 @@ impl<'a> Generator<'a> {
                 .get(&func.ret_type)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
+            // The arguments come first, as in the checker: an integer result can
+            // widen into the expected type (`let r: Int = id(small)`). The type
+            // of the result is compared below.
             if !infer_generic_bindings(&ret_raw, &expected_rendered, &generic_names, &mut bindings)
+                && !is_integral_type(expected)
             {
                 return;
             }
@@ -8215,6 +8219,11 @@ impl<'a> Generator<'a> {
         };
         if func.is_async {
             ret = LType::Async(Box::new(ret));
+        }
+        if expected_ret.is_some_and(|expected| {
+            is_integral_type(expected) && !integer_value_widens_losslessly(expected, &ret)
+        }) {
+            return;
         }
 
         let type_args = generic_names
