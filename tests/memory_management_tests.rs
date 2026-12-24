@@ -2571,17 +2571,41 @@ async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, co
 }
 
 /// Instead of `clang`: `main` first makes its future again and again, polls it
-/// one time more in each round, and drops it where it waits.
+/// one time more in each round, and drops it where it waits. The first poll of a
+/// task never finds its result, and the second one waits for it. So each `await` of
+/// a file operation stops once, on a fast machine and on a slow one.
 #[cfg(unix)]
 const DROPS_AT_EACH_STOP: &str = r#"#!/bin/sh
 for file in "$@"; do
   case "$file" in
     *.ll)
-      sed '/^  /s/ i64 @aic_rt_async_drive(/ i64 @drop_at_each_stop(/' "$file" > "$file.new"
+      sed -e '/^  /s/ i64 @aic_rt_async_drive(/ i64 @drop_at_each_stop(/' \
+        -e '/^  /s/ i64 @aic_rt_conc_join_poll(/ i64 @stop_once(/' "$file" > "$file.new"
       grep -q '^declare i64 @aic_rt_async_poll_once' "$file" ||
         echo 'declare i64 @aic_rt_async_poll_once(i8*, i8*, i8*)' >> "$file.new"
+      grep -q '^declare i64 @aic_rt_conc_join_poll' "$file" ||
+        echo 'declare i64 @aic_rt_conc_join_poll(i64, i64*)' >> "$file.new"
       cat >> "$file.new" <<'LL'
 declare i32 @puts(i8*)
+@stop_once.task = internal global i64 0
+define i64 @stop_once(i64 %task, i64* %out) {
+entry:
+  %before = load i64, i64* @stop_once.task
+  %is_known = icmp eq i64 %task, %before
+  store i64 %task, i64* @stop_once.task
+  br i1 %is_known, label %ask, label %first
+first:
+  ret i64 2
+ask:
+  %rc = call i64 @aic_rt_conc_join_poll(i64 %task, i64* %out)
+  %runs = icmp eq i64 %rc, 2
+  br i1 %runs, label %again, label %ended
+again:
+  call void @aic_rt_time_sleep_ms(i64 1)
+  br label %ask
+ended:
+  ret i64 %rc
+}
 @drop_at_each_stop.text = private constant [5 x i8] c"stop\00"
 define i64 @drop_at_each_stop(i8* %last, i8* %last_poll, i8* %out) {
 entry:
@@ -2602,7 +2626,6 @@ go_on:
   %pending = icmp eq i64 %rc, 1
   br i1 %pending, label %waits, label %finished
 waits:
-  call void @aic_rt_time_sleep_ms(i64 2)
   %counted = add i64 %count, 1
   br label %next
 stop:
@@ -2727,8 +2750,9 @@ async fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, co
     assert_eq!(output.status.code(), Some(0), "{stdout}\n{stderr}");
 
     let rounds = stdout.split("stop\n").collect::<Vec<_>>();
-    // A read that is ready at once makes no stop.
-    assert!(rounds.len() > 10, "{} rounds: {stdout}", rounds.len());
+    // The program waits for 22 reads. One round ends before the first of them,
+    // and the last one has no stop.
+    assert_eq!(rounds.len(), 24, "{stdout}");
     for (stops, round) in rounds.iter().enumerate() {
         let names = |what: &str| {
             let mut names = round
