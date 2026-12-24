@@ -1,0 +1,78 @@
+module examples.literal_text_and_width;
+
+import std.io;
+
+// The width of a literal, of a result and of an explicit type argument.
+
+trait Bits[T] {
+    fn bits(self: T) -> Int;
+}
+
+impl Bits[Int16] {
+    fn bits(self: Int16) -> Int {
+        16
+    }
+}
+
+impl Bits[Int] {
+    fn bits(self: Int) -> Int {
+        64
+    }
+}
+
+impl Bits[Float32] {
+    fn bits(self: Float32) -> Int {
+        32
+    }
+}
+
+impl Bits[Float64] {
+    fn bits(self: Float64) -> Int {
+        64
+    }
+}
+
+fn show[T: Bits](value: T) -> Int {
+    value.bits()
+}
+
+fn second[T](a: T, b: T) -> T {
+    b
+}
+
+fn half_of(value: Float32) -> Float32 {
+    value * 0.5
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // Doubled braces are text, also around a number.
+    let name = "x";
+    println_str(f"{{0}}-{name}");
+
+    // A suffix gives the type. A literal without one takes the type that is
+    // expected, also after a minus sign.
+    println_int(show(1.5f32));
+    println_int(show(1.5));
+    let below: Float32 = -0.5;
+    println_int(if half_of(below) == -0.25 {
+        1
+    } else {
+        0
+    });
+
+    // The arguments give `second[Int16]`; its result widens to `Int`.
+    let small: Int16 = 7;
+    let wide: Int = second(small, 300);
+    println_int(wide);
+
+    // An explicit type argument wins: the argument widens before the call.
+    println_int(show(small));
+    println_int(show::[Int](small));
+
+    // Function values convert their arguments and results too.
+    let widen = |value: Int16| -> Int {
+        value
+    };
+    println_int(widen(35) + widen(small));
+    0
+}
