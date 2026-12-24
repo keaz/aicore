@@ -132,8 +132,10 @@
         "src/type_params.rs",
         "src/typecheck.rs",
         "src/typecheck/core_traits.rs",
+        "src/typecheck/generic_parts.rs",
         "src/typecheck/map_elements.rs",
         "src/typecheck/mutability.rs",
+        "src/typecheck/number_literals.rs",
         "src/typecheck/references.rs",
         "src/typecheck/trait_methods.rs",
         "src/unused_analysis.rs"

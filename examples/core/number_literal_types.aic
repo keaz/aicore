@@ -1,0 +1,63 @@
+module examples.core.number_literal_types;
+
+// A number literal without a suffix takes its type from its context. Next to a
+// value it takes the type of that value, on both sides.
+
+import std.io;
+import std.vec;
+
+struct Packet {
+    kind: UInt8,
+    parts: Vec[UInt8],
+}
+
+enum Reply {
+    Accepted(UInt8),
+    Refused,
+}
+
+const FULL: UInt8 = ~0;
+
+fn checksum(packet: Packet) -> UInt8 {
+    // The expected type reaches the literal in `~`, and the sum is a `UInt8`.
+    let mut sum: UInt8 = ~0;
+    for index in 0..packet.parts.len() {
+        sum = sum.wrapping_add(packet.parts[index]);
+    };
+    3 ^ sum
+}
+
+fn answer(packet: Packet) -> Reply {
+    if 4 < packet.kind {
+        Refused
+    } else {
+        Accepted(1)
+    }
+}
+
+fn retry_after(attempt: UInt64) -> UInt64 {
+    // The literals take the type of the other arm.
+    let factor = match attempt {
+        0 => 1,
+        1 => 2,
+        _ => attempt * attempt,
+    };
+    100 * factor
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let packet = Packet {kind: 2, parts: [1, 2, 250]};
+    println_str(f"checksum {checksum(packet)}");
+    println_str(f"full {FULL}: {255 == FULL}");
+    match answer(packet) {
+        Accepted(code) => println_str(f"accepted {code}"),
+        Refused => println_str("refused"),
+    };
+
+    // The end of the range says the type of the start.
+    let attempts = 3u64;
+    for attempt in 0..attempts {
+        println_str(f"retry after {retry_after(attempt)} ms");
+    };
+    0
+}

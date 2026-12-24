@@ -357,6 +357,16 @@ pub fn eval_expr(
         }
         ir::ExprKind::Binary { op, lhs, rhs } => {
             let operand_expected = if op.is_comparison() { None } else { expected };
+            // `~5 == LIMIT`: the literal takes the type of the other operand.
+            if operand_expected.is_none() && ir::left_takes_type_of_right(*op, lhs, rhs) {
+                let Some(rhs) = eval_expr(rhs, None, lookup)? else {
+                    return Ok(None);
+                };
+                let Some(lhs) = eval_expr(lhs, rhs.num_kind(), lookup)? else {
+                    return Ok(None);
+                };
+                return eval_binary(*op, lhs, rhs, expected, expr.span).map(Some);
+            }
             let Some(lhs) = eval_expr(lhs, operand_expected, lookup)? else {
                 return Ok(None);
             };

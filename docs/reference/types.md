@@ -56,8 +56,8 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - Generic functions are monomorphized. A generic function that calls itself with a growing type argument (polymorphic recursion, `f[T]` calling `f[Option[T]]`) fails with `E1293`. Mutual polymorphic recursion through several functions is caught in code generation (`E5037`).
 - The entry function `main` takes no parameters and returns an integer type, `Bool`, or `()` (`async fn main` returns the same inside `Async`). Other signatures fail with `E1295`. Read command-line arguments with `std.env` (`env.args()`) or parse them with `std.args`.
 - Integer arithmetic stays within the operand type: `+`, `-`, `*` and unary `-` panic when the result does not fit (`integer_overflow{op:..,type:..}`), and `wrapping_*`, `checked_*` and `saturating_*` methods choose another policy. See [Integer Arithmetic and Overflow](./integer-arithmetic.md).
-- Integer and float literal suffixes (`65u8`, `1.5f32`) are kept on the literal itself, so they type the literal in every module of a program. The suffix wins over the expected type: `let x: Float64 = 1.5f32;` is `E1204`. A float literal without a suffix takes the expected float type, with a sign too (`let x: Float32 = -0.5;`), and is a `Float64` without one.
-- An unsuffixed integer literal takes the integer type the context expects, and `aic check` rejects it when it is out of that type's range (`E1204`). This holds for every call argument, including std functions that code generation lowers directly to the runtime: `buffer.buf_write_u8(buf, 1)` writes a `UInt8`, `buffer.buf_write_i16_be(buf, -2)` an `Int16`, and `buffer.buf_write_u8(buf, 256)` is `E1204`. The same applies to `-literal` and to arithmetic on literals (`buf_write_u8(buf, 1 + 2)`). An integer value of a narrower type widens into such a parameter as into a user function's (`print_int(small)` with `small: UInt8`, `vec.get(v, idx)` with `idx: UInt8`); an `Int` value does not narrow (`E1214`).
+- Integer and float literal suffixes (`65u8`, `1.5f32`) are kept on the literal itself, so they type the literal in every module of a program. The suffix wins over the expected type: `let x: Float64 = 1.5f32;` is `E1204`. A literal without a suffix takes its type from its context, see [Number literals](#number-literals).
+- `aic check` rejects a literal that is out of the range of its type (`E1204`). This holds for every call argument, including std functions that code generation lowers directly to the runtime: `buffer.buf_write_u8(buf, 1)` writes a `UInt8`, `buffer.buf_write_i16_be(buf, -2)` an `Int16`, and `buffer.buf_write_u8(buf, 256)` is `E1204`. The same applies to `-literal` and to arithmetic on literals (`buf_write_u8(buf, 1 + 2)`). An integer value of a narrower type widens into such a parameter as into a user function's (`print_int(small)` with `small: UInt8`, `vec.get(v, idx)` with `idx: UInt8`); an `Int` value does not narrow (`E1214`).
 - Type aliases may not expand to themselves, directly or through other aliases or type arguments (`type A = B; type B = A;`, `type A = Option[A];`): `E1318`.
 - A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. A `Float32` constant is rounded after each operation, as at run time. Constants that depend on each other in a cycle fail with `E1316`. `String` constants support `==`, `!=`, ordering and `+`.
@@ -66,6 +66,29 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
 - `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into AICore's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
+
+## Number literals
+
+A number literal without a suffix has no type of its own. The checker looks for one in this order:
+
+1. **The expected type.** An annotation, a parameter, a field, a payload, a result or an assigned place says the type: `let n: Int16 = 3;`, `let v: Vec[UInt8] = [1, 2];`, `let r: Range[UInt8] = 0..3;`. It reaches the literals inside `-`, `~`, arithmetic, `if`, `match` and blocks: `let n: UInt8 = ~5;`, `let n: Int32 = -(1 + 2);`.
+2. **A value beside the literal.** The literal takes the type of that value, and it does not matter which of them comes first.
+3. **Nothing says it.** An integer literal is an `Int`, and a literal with a `.` or an exponent is a `Float64`.
+
+| Beside | With `n: UInt8`, each literal is a `UInt8` |
+|---|---|
+| The other operand | `3 < n`, `n + 3`, `2 * (1 + n)`, `Some(3) == some_byte` |
+| The other bound of a range | `0..n`, `for x in n..10 { .. }` |
+| The elements of a list | `[1, 2, n]` |
+| The arguments for one type parameter | `max(3, n)` for `fn max[T: Ord](a: T, b: T) -> T`, `Pair { a: 3, b: n }` |
+| The other branches | `if ready { n } else { 0 }`, `match x { 1 => 0, _ => n }` |
+
+- The order has a reason: in `let total: Int = n + 3;` the literal is an `Int`, so the sum of an `Int` and a `UInt8` is `E1230`. A sum in `UInt8` could overflow, although the result has room. Write `(n as Int) + 3`.
+- The count of a shift does not say the type of the value: `1 << n` is `E1230`. Write `1u8 << n`.
+- An integer literal never becomes a float. Write `2.0 * x`.
+- The type decides the range and the result: `300 < n` is `E1204`, and `~5` is `250` for a `UInt8` and `-6` for an `Int`.
+- Values that are empty (`[]`, `None()`) get their type from the values beside them too, see [Generics](generics.md).
+- Constants follow the same order: `const IS_LIMIT: Bool = ~5 == LIMIT;`.
 
 ## Examples
 

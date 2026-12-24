@@ -677,6 +677,61 @@ impl Expr {
             _ => None,
         }
     }
+
+    /// Whether the type of this value depends on a number literal without a
+    /// suffix, which takes the type that its context gives: `3` in `3 < n`,
+    /// `1 + 2` in `(1 + 2) * n`, and `Some(3)` in `Some(3) == o`.
+    pub fn has_untyped_number(&self) -> bool {
+        match &self.kind {
+            ExprKind::Int(_, suffix) => suffix.is_none(),
+            ExprKind::Float(_, suffix) => suffix.is_none(),
+            ExprKind::Unary { op, expr } => *op != UnaryOp::Not && expr.has_untyped_number(),
+            ExprKind::Binary { op, lhs, rhs } => {
+                !op.is_comparison()
+                    && !matches!(op, BinOp::And | BinOp::Or)
+                    && lhs.has_untyped_number()
+                    && rhs.has_untyped_number()
+            }
+            ExprKind::Call { callee, args, .. } => match &callee.kind {
+                ExprKind::Var(name) if name == crate::ast::VEC_LITERAL_BUILTIN => {
+                    !args.is_empty() && args.iter().all(Self::has_untyped_number)
+                }
+                ExprKind::Var(name) if matches!(name.as_str(), "Some" | "Ok" | "Err") => {
+                    args.iter().any(Self::has_untyped_number)
+                }
+                _ => false,
+            },
+            ExprKind::StructInit { name, fields } if name == "Tuple" => fields
+                .iter()
+                .any(|(_, value, _)| value.has_untyped_number()),
+            ExprKind::If {
+                then_block,
+                else_block,
+                ..
+            } => then_block.has_untyped_number() && else_block.has_untyped_number(),
+            ExprKind::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|arm| arm.body.has_untyped_number())
+            }
+            ExprKind::Block { block } => block.has_untyped_number(),
+            _ => false,
+        }
+    }
+}
+
+impl Block {
+    /// [`Expr::has_untyped_number`] of the value of this block.
+    pub fn has_untyped_number(&self) -> bool {
+        (self.tail.as_ref()).is_some_and(|tail| tail.has_untyped_number())
+    }
+}
+
+/// Whether `lhs` is a number literal that takes the type of `rhs` in
+/// `lhs op rhs`, as in `3 < n`. The count of a shift does not say the type of the
+/// value: `1 << n`.
+pub fn left_takes_type_of_right(op: BinOp, lhs: &Expr, rhs: &Expr) -> bool {
+    let is_shift = matches!(op, BinOp::Shl | BinOp::Shr | BinOp::Ushr);
+    let is_logic = matches!(op, BinOp::And | BinOp::Or);
+    !is_shift && !is_logic && lhs.has_untyped_number() && !rhs.has_untyped_number()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

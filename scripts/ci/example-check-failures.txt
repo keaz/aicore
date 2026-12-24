@@ -36,6 +36,7 @@ examples/core/match_missing_witness_invalid.aic E1247 # shows the non-exhaustive
 examples/core/moved_by_call_invalid.aic E1277 # shows the place in the called function that keeps the value
 examples/core/no_share_invalid.aic E1372 # shows second owners in functions marked `#[no_share]`
 examples/core/non_generic_type_arguments_invalid.aic E1250 # shows type arguments on primitives, non-generic structs and generic parameters
+examples/core/number_literal_out_of_range_invalid.aic E1204 # shows a literal that takes the type of the value beside it and does not fit
 examples/core/other_language_syntax_invalid.aic E1322,E1323,E1325,E1326 # shows parse errors (with fixes) for syntax from other languages
 examples/core/pub_crate_boundary/app_invalid/src/main.aic E2102 # shows `pub(crate)` items of a dependency package used from another package
 examples/core/receiver_missing_comma_invalid.aic E1024 # shows methods without the comma after the receiver

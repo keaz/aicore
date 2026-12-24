@@ -49,8 +49,8 @@ run time.
 ## Literal ranges
 
 An integer literal can be any value of its type. Its type is its suffix's
-type (`18446744073709551615u64`), else the type the context expects (an
-annotation, a parameter, a return type, a field, the other operand), else
+type (`18446744073709551615u64`), else the type that its context gives it (see
+[Number literals](./types.md#number-literals)), else
 `Int`. So `UInt64`, `USize` and `UInt` literals go up to
 `18446744073709551615`, and a negated literal reaches each signed minimum:
 `-9223372036854775808` for `Int` and `Int64`, `-128i8`,

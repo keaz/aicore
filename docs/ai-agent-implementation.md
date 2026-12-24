@@ -1555,6 +1555,17 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - The runtime gets a `UInt64` as the bits of an `int64_t`, so a function that takes one must not refuse negative numbers. `aic_rt_buffer_put_64_be` and `_le` in `src/codegen/runtime/part02.c` write both `Int64` and `UInt64` (test `exec_buffer_u64_codecs_take_every_value`).
 - Verification: lexer `lexes_literals_above_int64_max_with_their_exact_value`, `reports_out_of_range_u128_literal_deterministically`; parser `literals_above_int64_max_keep_their_exact_value`, `attribute_integer_arguments_must_fit_int`; `ast::tests` (`IntPatternValue` order and serde); `const_eval::tests::negated_literals_reach_each_signed_minimum`; typecheck `literals_above_int64_max_fit_unsigned_64_bit_types_and_int64_minimum`, `literals_outside_their_type_are_e1204_and_e1234`, `range_patterns_above_int64_max_order_exactly`; `tests/check_build_parity_tests.rs` (`integer_literals_above_int64_max_check_and_build_alike`); `tests/execution_tests.rs` (`exec_integer_literals_above_int64_max_print_their_exact_values`, `exec_contract_with_literal_above_int64_max_is_checked_at_run_time`); `examples/core/integer_literal_limits.aic`, `examples/core/integer_literal_limits_invalid.aic` (`E1204`).
 
+## Types of Number Literals
+
+- The rule is in `docs/reference/types.md` (Number literals): the expected type, then a value beside the literal, then `Int` or `Float64`.
+- `ir::Expr::has_untyped_number` says whether the type of a value depends on a literal without a suffix (`3`, `~(1 + 2)`, `Some(3)`, `[1, 2]`, an `if` with literals in both branches). When one side of a construct is such a value and the other is not, the checker checks the other side first and passes its type on. `src/typecheck/number_literals.rs` has the helpers. The places are: operands, bounds of a range, elements of a list, arguments of a generic call (`argument_order`), fields and payloads of a generic type, branches and arms.
+- `check_generic_parts` (`src/typecheck/generic_parts.rs`) checks the parts of a struct literal or a variant in this order, and then again each part whose type stayed open, as a generic call does with its arguments. So `Node { kids: [], item: 1.5 }` needs no annotation.
+- `context_from` checks an expression only to know its type and drops the findings. The caller checks it again.
+- The checker builds a list literal from calls of `vec.vec_of` and `vec.push`. `Checker::list_calls` has their nodes, because their expected type binds the type parameter before the elements are checked. In other calls the arguments come first.
+- `check_integer_literal` and `check_float_literal_expr` record the type of a literal in `expr_type_hints`, except for `Int` and `Float64`. Code generation takes this type for `ExprKind::Int` and `ExprKind::Float`, also when the surrounding code expects another one. A new construct needs no rule of its own in code generation.
+- `const_eval::eval_expr` uses the same test (`ir::left_takes_type_of_right`).
+- Tests: `tests/number_literal_tests.rs`. Examples: `examples/core/number_literal_types.aic` and `examples/core/number_literal_out_of_range_invalid.aic` (`E1204`).
+
 ## Ranges, Range Patterns and `@` Bindings (SYNTAX-T11, #458)
 
 - Language surface: range values `a..b` / `a..=b` (`std.range::Range[T]`), slices `v[a..b]` (and the open forms), range patterns `lo..=hi` / `lo..hi` / `lo..` / `..=hi`, negative and float literal patterns, `name @ pattern`. Rules: `docs/reference/expressions.md`, `docs/reference/pattern-matching.md`.

@@ -566,6 +566,7 @@ impl<'a> Generator<'a> {
             self.parse_type_repr(&inferred, span)?
         };
         let (elem_ty, elem_repr) = self.vec_element_info(&result_ty, "vec_of", span)?;
+        let value = self.widen_integer_field_value(&value, &elem_ty, args[0].span, fctx);
         if value.ty != elem_ty {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

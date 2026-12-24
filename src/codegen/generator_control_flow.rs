@@ -464,10 +464,11 @@ impl<'a> Generator<'a> {
 
     /// A struct field value converted to the field type when it is an
     /// integer that widens losslessly into it (the checker accepts
-    /// `P { a: small }` for an `Int` field). Any other value is returned
+    /// `P { a: small }` for an `Int` field, and `[small, 300]` for a
+    /// `Vec[Int]`). Any other value is returned
     /// unchanged, so a real mismatch is still reported. Tuple elements are
     /// type arguments and are never widened.
-    fn widen_integer_field_value(
+    pub(super) fn widen_integer_field_value(
         &mut self,
         value: &Value,
         field_ty: &LType,

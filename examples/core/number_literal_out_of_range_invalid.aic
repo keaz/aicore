@@ -1,0 +1,15 @@
+module examples.core.number_literal_out_of_range_invalid;
+
+// `300` takes the type of `level`, a `UInt8`, and does not fit (E1204).
+
+fn is_high(level: UInt8) -> Bool {
+    300 < level
+}
+
+fn main() -> Int {
+    if is_high(200u8) {
+        1
+    } else {
+        0
+    }
+}

@@ -15,11 +15,15 @@ use crate::std_policy::find_deprecated_api;
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
 mod core_traits;
+mod generic_parts;
 mod map_elements;
 mod mutability;
+mod number_literals;
 mod references;
 mod trait_methods;
+
 pub(crate) use core_traits::impl_type_key;
+use generic_parts::GenericPart;
 pub use trait_methods::MethodImpls;
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
@@ -655,6 +659,8 @@ struct Checker<'a> {
     /// The module and the name of the method that a method call runs, until the
     /// call is checked as a call of a function.
     chosen_methods: BTreeMap<ir::NodeId, (String, String)>,
+    /// The calls that build the list of a list literal.
+    list_calls: BTreeSet<ir::NodeId>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
     expr_type_hints: BTreeMap<ir::NodeId, String>,
     call_type_args: BTreeMap<ir::NodeId, ir::CallTypeArgs>,
@@ -712,6 +718,8 @@ struct ExprContext {
 #[derive(Debug, Clone, Default)]
 struct LoopContext {
     break_ty: Option<String>,
+    /// The type that the context expects of the loop.
+    expected_ty: Option<String>,
     /// `'label` of a labeled loop, without the quote.
     label: Option<String>,
 }
@@ -1458,6 +1466,7 @@ impl<'a> Checker<'a> {
             value_symbols: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
             chosen_methods: BTreeMap::new(),
+            list_calls: BTreeSet::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
             call_type_args: BTreeMap::new(),
@@ -6251,7 +6260,7 @@ impl<'a> Checker<'a> {
         let expected_fn_ret_ty = self.normalize_type(&fn_ret_ty);
         let mut diverges = false;
 
-        for stmt in &block.stmts {
+        for (index, stmt) in block.stmts.iter().enumerate() {
             match stmt {
                 ir::Stmt::Let {
                     symbol,
@@ -6322,8 +6331,23 @@ impl<'a> Checker<'a> {
                         let diagnostics_start = self.diagnostics.len();
                         let holes_start = self.typed_holes.len();
                         let failed_start = self.failed_values;
-                        let mut expr_ty =
-                            self.check_expr(expr, &mut scope, allowed_effects, ctx, contract_mode);
+                        let other_bound = self.range_bound_context(
+                            name,
+                            expr,
+                            block.stmts.get(index + 1),
+                            &mut scope,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
+                        let mut expr_ty = self.check_expr_with_expected(
+                            expr,
+                            &mut scope,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                            other_bound.as_deref(),
+                        );
                         if self.is_never_type(&expr_ty) {
                             // `let x = return 1;` never binds; code after it is
                             // unreachable, so give the binding a concrete type.
@@ -7420,6 +7444,7 @@ impl<'a> Checker<'a> {
         let literal_ty = self
             .integer_expected_type_hint(expected_ty)
             .unwrap_or_else(|| "Int".to_string());
+        self.record_literal_type(literal_expr, &literal_ty);
         self.validate_integer_literal_range(
             value,
             &literal_ty,
@@ -7432,15 +7457,18 @@ impl<'a> Checker<'a> {
 
     /// Types a float literal. A suffix fixes the type; a literal without one
     /// takes the expected float type, or `Float64` when none is expected.
-    fn check_float_literal_expr(&self, expr: &ir::Expr, expected_ty: Option<&str>) -> String {
+    fn check_float_literal_expr(&mut self, expr: &ir::Expr, expected_ty: Option<&str>) -> String {
         if let Some(meta) = expr.float_literal_metadata() {
             return match meta.kind.width {
                 crate::ast::FloatLiteralWidth::W32 => "Float32".to_string(),
                 crate::ast::FloatLiteralWidth::W64 => "Float64".to_string(),
             };
         }
-        self.float_expected_type_hint(expected_ty)
-            .unwrap_or_else(|| "Float64".to_string())
+        let literal_ty = self
+            .float_expected_type_hint(expected_ty)
+            .unwrap_or_else(|| "Float64".to_string());
+        self.record_literal_type(expr, &literal_ty);
+        literal_ty
     }
 
     fn check_expr_with_expected(
@@ -7864,6 +7892,7 @@ impl<'a> Checker<'a> {
                                 allowed_effects,
                                 ctx,
                                 contract_mode,
+                                expected_ty,
                             );
                         }
                         crate::ast::RANGE_FROM_BUILTIN
@@ -8666,8 +8695,9 @@ impl<'a> Checker<'a> {
                     let generic_set = sig.generic_params.iter().cloned().collect::<BTreeSet<_>>();
                     let mut generic_bindings =
                         self.explicit_type_args(expr, &sig.generic_params, &rendered_path);
+                    let is_list = self.list_calls.contains(&expr.node);
                     if let Some(expected) = expected_ty {
-                        let from_result = self.dyn_bindings_from_result(&sig, expected);
+                        let from_result = self.bindings_from_result(&sig, expected, is_list);
                         for (generic, bound) in from_result {
                             generic_bindings.entry(generic).or_insert(bound);
                         }
@@ -8675,7 +8705,22 @@ impl<'a> Checker<'a> {
                     let mut arg_types = vec!["<?>".to_string(); args.len()];
                     let mut arg_diag_ranges = vec![(0usize, 0usize); args.len()];
                     let mut arg_failed_values = vec![0usize; args.len()];
-                    for (arg_idx, arg) in args.iter().enumerate() {
+                    let order = if generic_set.is_empty() {
+                        (0..args.len()).collect()
+                    } else {
+                        number_literals::argument_order(args)
+                    };
+                    for arg_idx in order.iter().copied() {
+                        let arg = &args[arg_idx];
+                        if !generic_set.is_empty() && arg.has_untyped_number() {
+                            // `let x: UInt8 = max(3, 4);`
+                            self.infer_literals_from_result(
+                                &sig,
+                                expected_ty,
+                                &generic_set,
+                                &mut generic_bindings,
+                            );
+                        }
                         let param_idx = arg_to_param.get(arg_idx).copied().flatten();
                         let expected_hint =
                             param_idx.and_then(|idx| sig.params.get(idx)).map(|param| {
@@ -8714,34 +8759,19 @@ impl<'a> Checker<'a> {
                     // The arguments come first: what they fix stays. The expected
                     // result then types the ones that say nothing themselves
                     // (`box.new_box(Nil())` for a `Box[List[Int]]`).
-                    if !sig.generic_params.is_empty() {
-                        if let Some(expected) = expected_ty {
-                            let expected_norm = self.normalize_type(expected);
-                            let expected_ret_hint =
-                                if sig.is_async && base_type_name(&expected_norm) == "Async" {
-                                    extract_generic_args(&expected_norm)
-                                        .and_then(|args| args.into_iter().next())
-                                        .unwrap_or_else(|| expected.to_string())
-                                } else {
-                                    expected.to_string()
-                                };
-                            if !contains_unresolved_type(&expected_ret_hint) {
-                                let ret_norm = self.normalize_type(&sig.ret);
-                                let expected_ret_norm = self.normalize_type(&expected_ret_hint);
-                                infer_generic_bindings(
-                                    &ret_norm,
-                                    &expected_ret_norm,
-                                    &generic_set,
-                                    &mut generic_bindings,
-                                );
-                            }
-                        }
+                    if !generic_set.is_empty() {
+                        self.infer_from_expected_result(
+                            &sig,
+                            expected_ty,
+                            &generic_set,
+                            &mut generic_bindings,
+                        );
                     }
 
                     if !generic_set.is_empty() {
                         // Re-check in reverse order so the recorded diagnostic
                         // ranges of earlier arguments stay valid.
-                        for arg_idx in (0..args.len()).rev() {
+                        for arg_idx in order.into_iter().rev() {
                             if !contains_unresolved_type(&arg_types[arg_idx]) {
                                 continue;
                             }
@@ -8981,13 +9011,19 @@ impl<'a> Checker<'a> {
                                 &observed_ty,
                                 Diagnostic::error(
                                     "E1214",
-                                    format!(
-                                        "argument {} to '{}' expected '{}', found '{}'",
-                                        param_idx + 1,
-                                        rendered_path,
-                                        expected,
-                                        observed_ty
-                                    ),
+                                    if is_list {
+                                        format!(
+                                            "the elements of this list have type '{expected}', found '{observed_ty}'"
+                                        )
+                                    } else {
+                                        format!(
+                                            "argument {} to '{}' expected '{}', found '{}'",
+                                            param_idx + 1,
+                                            rendered_path,
+                                            expected,
+                                            observed_ty
+                                        )
+                                    },
                                     self.file,
                                     args[*arg_idx].span,
                                 ),
@@ -9369,6 +9405,13 @@ impl<'a> Checker<'a> {
                                         &generic_set,
                                     ))
                                 })
+                                .or_else(|| {
+                                    Some(substitute_type_vars(
+                                        &payload_norm,
+                                        &generic_bindings,
+                                        &generic_set,
+                                    ))
+                                })
                                 .filter(|hint| !contains_unresolved_type(hint));
                             // `V(a, b)` builds the tuple payload of a
                             // multi-field variant.
@@ -9421,57 +9464,32 @@ impl<'a> Checker<'a> {
                                     _ => Some(arg_ty),
                                 }
                             } else if args.len() > 1 && tuple_arity == Some(args.len()) {
-                                let item_hints = payload_hint
-                                    .as_deref()
-                                    .and_then(extract_generic_args)
-                                    .filter(|hints| hints.len() == args.len());
                                 let item_types =
                                     extract_generic_args(&payload_norm).unwrap_or_default();
-                                // Without a hint from the context, the earlier
-                                // arguments type the later ones: `Nil()` in
-                                // `Cons("a", box.new_box(Nil()))`.
-                                let mut known = generic_bindings.clone();
-                                let items = args
+                                let parts: Vec<_> = args
                                     .iter()
-                                    .zip(&item_types)
-                                    .enumerate()
-                                    .map(|(idx, (arg, item_type))| {
-                                        let hint = match &item_hints {
-                                            Some(hints) => Some(hints[idx].clone()),
-                                            None => Some(substitute_type_vars(
-                                                item_type,
-                                                &known,
-                                                &generic_set,
-                                            ))
-                                            .filter(|hint| !contains_unresolved_type(hint)),
-                                        };
-                                        let failed_start = self.failed_values;
-                                        let ty = self.check_expr_with_expected(
-                                            arg,
-                                            locals,
-                                            allowed_effects,
-                                            ctx,
-                                            contract_mode,
-                                            hint.as_deref(),
-                                        );
-                                        if self.failed_values > failed_start {
-                                            failed_parts.push(item_type.clone());
-                                        }
-                                        let item_norm = self.normalize_type(&ty);
-                                        self.record_part_type(
-                                            arg,
-                                            &item_norm,
-                                            hint.as_deref().unwrap_or("<?>"),
-                                        );
-                                        infer_generic_bindings(
-                                            item_type,
-                                            &item_norm,
-                                            &generic_set,
-                                            &mut known,
-                                        );
-                                        ty
-                                    })
-                                    .collect::<Vec<_>>();
+                                    .zip(item_types)
+                                    .map(|(value, declared)| GenericPart { value, declared })
+                                    .collect();
+                                let context = contextual_bindings.as_ref();
+                                let mut known = context.unwrap_or(&generic_bindings).clone();
+                                let checked = self.check_generic_parts(
+                                    &parts,
+                                    true,
+                                    &generic_set,
+                                    &mut known,
+                                    locals,
+                                    allowed_effects,
+                                    ctx,
+                                    contract_mode,
+                                );
+                                let mut items = Vec::new();
+                                for (part, checked) in parts.into_iter().zip(checked) {
+                                    if checked.has_failed {
+                                        failed_parts.push(part.declared);
+                                    }
+                                    items.push(checked.ty);
+                                }
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
                             } else {
                                 let expected = tuple_arity.unwrap_or(1);
@@ -9819,22 +9837,40 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 let branch_expected = expected_ty.unwrap_or("()");
-                let then_ty = self.check_block(
-                    then_block,
+                // `if ready { 0 } else { n }`: the literal takes the type of `n`.
+                let has_context = self.has_literal_context(expected_ty);
+                let else_first = !has_context
+                    && then_block.has_untyped_number()
+                    && !else_block.has_untyped_number();
+                let (first, second) = if else_first {
+                    (else_block, then_block)
+                } else {
+                    (then_block, else_block)
+                };
+                let first_ty = self.check_block(
+                    first,
                     locals,
                     branch_expected,
                     allowed_effects,
                     ctx,
                     contract_mode,
                 );
-                let else_ty = self.check_block(
-                    else_block,
+                let other_branch = (!has_context && second.has_untyped_number())
+                    .then(|| self.literal_context(&first_ty))
+                    .flatten();
+                let second_ty = self.check_block(
+                    second,
                     locals,
-                    branch_expected,
+                    other_branch.as_deref().unwrap_or(branch_expected),
                     allowed_effects,
                     ctx,
                     contract_mode,
                 );
+                let (then_ty, else_ty) = if else_first {
+                    (second_ty, first_ty)
+                } else {
+                    (first_ty, second_ty)
+                };
                 // The parser gives `if` without `else` an empty, zero-width
                 // else block.
                 let else_missing = else_block.stmts.is_empty()
@@ -9899,6 +9935,7 @@ impl<'a> Checker<'a> {
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
                     break_ty: Some("()".to_string()),
+                    expected_ty: None,
                     label: label.clone(),
                 });
                 let _ = self.check_block(body, locals, "()", allowed_effects, ctx, contract_mode);
@@ -9915,6 +9952,7 @@ impl<'a> Checker<'a> {
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
                     break_ty: None,
+                    expected_ty: expected_ty.map(str::to_string),
                     label: label.clone(),
                 });
                 let _ = self.check_block(body, locals, "()", allowed_effects, ctx, contract_mode);
@@ -9941,7 +9979,18 @@ impl<'a> Checker<'a> {
                 }
 
                 let break_ty = if let Some(break_expr) = break_expr {
-                    self.check_expr(break_expr, locals, allowed_effects, ctx, contract_mode)
+                    let mut loops = ctx.loop_stack.iter().rev();
+                    let expected = loops
+                        .find(|target| label.is_none() || target.label == *label)
+                        .and_then(|target| target.expected_ty.clone().or(target.break_ty.clone()));
+                    self.check_expr_with_expected(
+                        break_expr,
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected.as_deref(),
+                    )
                 } else {
                     "()".to_string()
                 };
@@ -10053,6 +10102,11 @@ impl<'a> Checker<'a> {
                     (diagnostics, self.typed_holes[start.1..].to_vec())
                 });
                 let mut arm_scopes = Vec::new();
+                // `match n { 1 => 0, _ => n }`: the literal takes the type of `n`,
+                // so its arm comes last.
+                let typed_arms_first = !self.has_literal_context(expected_ty)
+                    && !arms.iter().all(|arm| arm.body.has_untyped_number());
+                let mut literal_arms = Vec::new();
                 // Unguarded arms seen so far, as rows of the usefulness matrix.
                 let mut covered: Vec<Vec<match_usefulness::Pat>> = Vec::new();
 
@@ -10130,6 +10184,14 @@ impl<'a> Checker<'a> {
                     } else {
                         covered.push(vec![arm_pat]);
                     }
+                    let is_let_else =
+                        desugared_arm_kind(&arm.pattern) == Some(DesugaredArm::LetElse);
+                    if typed_arms_first && !is_let_else && arm.body.has_untyped_number() {
+                        literal_arms.push(arm_types.len());
+                        arm_types.push(NEVER_TYPE.to_string());
+                        arm_scopes.push(arm_scope);
+                        continue;
+                    }
                     let mut body_ty = self.check_expr_with_expected(
                         &arm.body,
                         &mut arm_scope,
@@ -10139,7 +10201,7 @@ impl<'a> Checker<'a> {
                         expected_ty,
                     );
                     arm_scopes.push(arm_scope);
-                    if desugared_arm_kind(&arm.pattern) == Some(DesugaredArm::LetElse)
+                    if is_let_else
                         && !self.is_never_type(&body_ty)
                         && !contains_unresolved_type(&body_ty)
                     {
@@ -10158,6 +10220,17 @@ impl<'a> Checker<'a> {
                         body_ty = NEVER_TYPE.to_string();
                     }
                     arm_types.push(body_ty);
+                }
+                let other_arm = arm_types.iter().find_map(|ty| self.literal_context(ty));
+                for index in literal_arms {
+                    arm_types[index] = self.check_expr_with_expected(
+                        &arms[index].body,
+                        &mut arm_scopes[index],
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        other_arm.as_deref().or(expected_ty),
+                    );
                 }
                 if let Some(findings) = open_findings {
                     let results = expected_ty.into_iter();
@@ -10264,16 +10337,20 @@ impl<'a> Checker<'a> {
                 let expected_numeric = self
                     .integer_expected_type_hint(expected_ty)
                     .or_else(|| self.float_expected_type_hint(expected_ty));
-                let mut left_ty = self.check_expr_with_expected(
-                    lhs,
+                // `3 < n`: the literal takes the type of `n`.
+                let right_first =
+                    expected_numeric.is_none() && ir::left_takes_type_of_right(*op, lhs, rhs);
+                let (first, second) = if right_first { (rhs, lhs) } else { (lhs, rhs) };
+                let first_ty = self.check_expr_with_expected(
+                    first,
                     locals,
                     allowed_effects,
                     ctx,
                     contract_mode,
                     expected_numeric.as_deref(),
                 );
-                let mut rhs_expected = expected_numeric;
-                if rhs_expected.is_none()
+                let mut second_expected = expected_numeric;
+                if second_expected.is_none()
                     && matches!(
                         op,
                         BinOp::Add
@@ -10295,24 +10372,29 @@ impl<'a> Checker<'a> {
                             | BinOp::Ge
                     )
                 {
-                    let left_norm = self.normalize_type(&left_ty);
-                    if parse_integer_kind(&left_norm).is_some() {
-                        rhs_expected = Some(left_norm);
-                    } else if let Some(kind) = parse_float_kind(&left_norm) {
-                        rhs_expected = Some(float_kind_type_name(kind).to_string());
-                    } else if op.is_comparison() && left_norm.contains('[') {
+                    let first_norm = self.normalize_type(&first_ty);
+                    if parse_integer_kind(&first_norm).is_some() {
+                        second_expected = Some(first_norm);
+                    } else if let Some(kind) = parse_float_kind(&first_norm) {
+                        second_expected = Some(float_kind_type_name(kind).to_string());
+                    } else if op.is_comparison() && first_norm.contains('[') {
                         // `x == None` and `v == []`
-                        rhs_expected = Some(left_norm);
+                        second_expected = Some(first_norm);
                     }
                 }
-                let mut right_ty = self.check_expr_with_expected(
-                    rhs,
+                let second_ty = self.check_expr_with_expected(
+                    second,
                     locals,
                     allowed_effects,
                     ctx,
                     contract_mode,
-                    rhs_expected.as_deref(),
+                    second_expected.as_deref(),
                 );
+                let (mut left_ty, mut right_ty) = if right_first {
+                    (second_ty, first_ty)
+                } else {
+                    (first_ty, second_ty)
+                };
                 if contains_unresolved_type(&left_ty) && !contains_unresolved_type(&right_ty) {
                     if let Some(refined) =
                         self.refine_variable_with_expected(lhs, &right_ty, locals)
@@ -10342,10 +10424,13 @@ impl<'a> Checker<'a> {
                         return self.check_negated_int_literal_expr(inner, value, expected_ty);
                     }
                 }
-                // `-0.5` takes the expected float type, as `0.5` does.
+                // The literals in `-(1 + 2)`, `-0.5` and `~5` take the expected type.
                 let operand_expected = match op {
-                    crate::ast::UnaryOp::Neg => self.float_expected_type_hint(expected_ty),
-                    _ => None,
+                    crate::ast::UnaryOp::Neg => self
+                        .integer_expected_type_hint(expected_ty)
+                        .or_else(|| self.float_expected_type_hint(expected_ty)),
+                    crate::ast::UnaryOp::BitNot => self.integer_expected_type_hint(expected_ty),
+                    crate::ast::UnaryOp::Not => None,
                 };
                 let ty = self.check_expr_with_expected(
                     inner,
@@ -10791,6 +10876,8 @@ impl<'a> Checker<'a> {
                 };
                 let mut seen_fields = BTreeSet::new();
 
+                let mut names = Vec::new();
+                let mut parts = Vec::new();
                 for (field_name, value, span) in fields {
                     if !seen_fields.insert(field_name.clone()) {
                         self.diagnostics.push(Diagnostic::error(
@@ -10832,59 +10919,30 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                     }
-                    let expected_ty = self
-                        .types
-                        .get(expected)
-                        .cloned()
-                        .unwrap_or_else(|| "<?>".to_string());
-                    let contextual_expected_ty = self.normalize_type(&substitute_type_vars(
-                        &expected_ty,
-                        &generic_bindings,
-                        &generic_set,
-                    ));
-                    let found_ty = self.check_expr_with_expected(
-                        value,
-                        locals,
-                        allowed_effects,
-                        ctx,
-                        contract_mode,
-                        Some(&contextual_expected_ty),
-                    );
+                    let declared = self.types.get(expected).cloned();
+                    let declared = declared.unwrap_or_else(|| "<?>".to_string());
+                    names.push(field_name);
+                    parts.push(GenericPart { value, declared });
+                }
+
+                let checked = self.check_generic_parts(
+                    &parts,
+                    false,
+                    &generic_set,
+                    &mut generic_bindings,
+                    locals,
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                );
+                for ((field_name, part), checked) in names.into_iter().zip(parts).zip(checked) {
+                    let (value, expected_ty, found_ty) = (part.value, part.declared, checked.ty);
                     if contains_unresolved_type(&expected_ty) {
                         self.observe_struct_field_hole(name, field_name, &found_ty);
                     }
-                    let expected_norm = self.normalize_type(&expected_ty);
-                    let found_norm = self.normalize_type(&found_ty);
-                    if !generic_set.is_empty() {
-                        self.record_part_type(value, &found_norm, &contextual_expected_ty);
-                    }
-
-                    let inferred = infer_generic_bindings(
-                        &expected_norm,
-                        &found_norm,
-                        &generic_set,
-                        &mut generic_bindings,
-                    );
-                    if !inferred {
-                        self.push_type_mismatch(
-                            &expected_norm,
-                            &found_norm,
-                            Diagnostic::error(
-                                "E1226",
-                                format!(
-                                    "field '{}.{}' expects '{}', found '{}'",
-                                    name, field_name, expected_ty, found_ty
-                                ),
-                                self.file,
-                                value.span,
-                            ),
-                        );
-                        continue;
-                    }
                     let expected_inst =
                         substitute_type_vars(&expected_ty, &generic_bindings, &generic_set);
-
-                    if !self.types_compatible(&expected_inst, &found_ty) {
+                    if !checked.fits || !self.types_compatible(&expected_inst, &found_ty) {
                         self.push_type_mismatch(
                             &expected_inst,
                             &found_ty,
@@ -15319,6 +15377,7 @@ impl<'a> Checker<'a> {
         allowed_effects: &BTreeSet<String>,
         ctx: &mut ExprContext,
         contract_mode: bool,
+        expected_ty: Option<&str>,
     ) -> String {
         let [lo, hi] = args else {
             return "<?>".to_string();
@@ -15328,10 +15387,27 @@ impl<'a> Checker<'a> {
             self.check_expr(hi, locals, allowed_effects, ctx, contract_mode);
             return "<?>".to_string();
         }
+        // `0..n`: the end says the type of the range.
+        let (first, second) = if lo.has_untyped_number() && !hi.has_untyped_number() {
+            (hi, lo)
+        } else {
+            (lo, hi)
+        };
+        let item = expected_ty
+            .map(|expected| self.normalize_type(expected))
+            .filter(|expected| base_type_name(expected) == "Range")
+            .and_then(|expected| extract_generic_args(&expected)?.into_iter().next());
         let before = self.diagnostics.len();
-        let lo_ty = self.check_expr(lo, locals, allowed_effects, ctx, contract_mode);
+        let lo_ty = self.check_expr_with_expected(
+            first,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+            item.as_deref(),
+        );
         if self.diagnostics.len() > before {
-            self.check_expr(hi, locals, allowed_effects, ctx, contract_mode);
+            self.check_expr(second, locals, allowed_effects, ctx, contract_mode);
             return "<?>".to_string();
         }
         if !contains_unresolved_type(&lo_ty) {
@@ -15360,7 +15436,14 @@ impl<'a> Checker<'a> {
             node: expr.node,
             ..call
         };
-        let ty = self.check_expr(&rewritten, locals, allowed_effects, ctx, contract_mode);
+        let ty = self.check_expr_with_expected(
+            &rewritten,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+            expected_ty,
+        );
         self.expr_rewrites.insert(expr.node, rewritten);
         ty
     }
@@ -15384,22 +15467,32 @@ impl<'a> Checker<'a> {
             }
             return "<?>".to_string();
         }
+        let list_ty = self.list_type(
+            args,
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+            expected_ty,
+        );
         let span = expr.span;
         let mut built = match args.first() {
             None => self.synthetic_module_call("vec", "new_vec", Vec::new(), span),
             Some(first) => self.synthetic_module_call("vec", "vec_of", vec![first.clone()], span),
         };
         for arg in args.iter().skip(1) {
+            self.list_calls.insert(built.node);
             built = self.synthetic_module_call("vec", "push", vec![built, arg.clone()], span);
         }
         built.node = expr.node;
+        self.list_calls.insert(built.node);
         let ty = self.check_expr_with_expected(
             &built,
             locals,
             allowed_effects,
             ctx,
             contract_mode,
-            expected_ty,
+            list_ty.as_deref().or(expected_ty),
         );
         self.expr_rewrites.insert(expr.node, built);
         ty
@@ -16783,17 +16876,25 @@ impl<'a> Checker<'a> {
     /// The type parameters of `sig` that the expected type of the call makes a
     /// trait object, or a type with one in it. The arguments cannot bind them:
     /// each can have its own type that implements the trait
-    /// (`[Dog { .. }, Cat { .. }]` for a `Vec[dyn Speak]`).
-    fn dyn_bindings_from_result(&self, sig: &FnSig, expected: &str) -> BTreeMap<String, String> {
+    /// (`[Dog { .. }, Cat { .. }]` for a `Vec[dyn Speak]`). For a list literal the
+    /// expected type says the type of the elements whatever it is.
+    fn bindings_from_result(
+        &self,
+        sig: &FnSig,
+        expected: &str,
+        is_list: bool,
+    ) -> BTreeMap<String, String> {
         let mut bindings = BTreeMap::new();
         let expected = self.normalize_type(expected);
-        if sig.generic_params.is_empty() || !expected.contains("dyn ") {
+        if sig.generic_params.is_empty() || !(is_list || expected.contains("dyn ")) {
             return bindings;
         }
         let generics = sig.generic_params.iter().cloned().collect();
         let ret = self.normalize_type(&sig.ret);
         infer_generic_bindings(&ret, &expected, &generics, &mut bindings);
-        bindings.retain(|_, bound| bound.contains("dyn ") && !contains_unresolved_type(bound));
+        bindings.retain(|_, bound| {
+            (is_list || bound.contains("dyn ")) && !contains_unresolved_type(bound)
+        });
         bindings
     }
 

@@ -83,6 +83,8 @@
 - Unsuffixed integer literals:
   - default to `Int`
   - if an expected integer type exists (annotation/argument/return context), they are checked against that expected type and typed accordingly
+  - next to a value (`3 < n`, `0..n`, `[1, n]`) they take the type of that value, on both sides
+  - the full order is in [Number literals](reference/types.md#number-literals)
 - Suffixed integer literals force fixed-width type:
   - signed: `i8`, `i16`, `i32`, `i64`, `i128`
   - unsigned: `u8`, `u16`, `u32`, `u64`, `u128`

@@ -4668,8 +4668,10 @@ impl<'a> Generator<'a> {
         }
         // The checker records the type of expressions (such as a generic
         // constructor nested in another generic call) that cannot be derived
-        // here from the surrounding code.
-        let hinted_ty = if expected_ty.is_none() {
+        // here from the surrounding code. The type of a number literal is always
+        // the one of the checker.
+        let is_number = matches!(expr.kind, ir::ExprKind::Int(..) | ir::ExprKind::Float(..));
+        let hinted_ty = if expected_ty.is_none() || is_number {
             self.program
                 .expr_type_hints
                 .get(&expr.node)
@@ -4678,7 +4680,7 @@ impl<'a> Generator<'a> {
         } else {
             None
         };
-        let expected_ty = expected_ty.or(hinted_ty.as_ref());
+        let expected_ty = hinted_ty.as_ref().or(expected_ty);
         match &expr.kind {
             ir::ExprKind::Int(v, ..) => {
                 let literal_ty = self
