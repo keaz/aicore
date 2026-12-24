@@ -46,6 +46,15 @@ fn sum_for[T](owner: T, handlers: Vec[dyn Handler]) -> Int {
     sum
 }
 
+// Each branch becomes a `dyn Handler`, because the function returns one.
+fn handler_for(level: Int) -> dyn Handler {
+    if level > 1 {
+        PlusTwo { base: level }
+    } else {
+        PlusOne { base: level }
+    }
+}
+
 fn main() -> Int effects { io, env } capabilities { io, env } {
     let mut handlers: Vec[dyn Handler] = vec.new_vec();
     handlers = vec.push(handlers, PlusOne { base: 40 });
@@ -62,6 +71,7 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
         rest = rest + h.value();
     }
     let shared = sum_for("team", [PlusOne { base: 1 }, PlusTwo { base: 2 }]);
-    print_int(first + bonus + rest + shared);
+    let chosen = handler_for(1).value() - handler_for(0).value() * 2;
+    print_int(first + bonus + rest + shared + chosen);
     0
 }

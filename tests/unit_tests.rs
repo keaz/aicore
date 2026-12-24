@@ -2237,6 +2237,66 @@ fn main() -> Int {
 }
 
 #[test]
+fn unit_paths_of_an_expression_become_a_dyn_value() {
+    let findings = |body: &str| {
+        let src = format!(
+            "trait Show {{ fn show(self: Self) -> Int; }}\n\
+             struct A {{ }}\nstruct B {{ }}\nstruct N {{ }}\n\
+             impl Show[A] {{ fn show(self: A) -> Int {{ 1 }} }}\n\
+             impl Show[B] {{ fn show(self: B) -> Int {{ 2 }} }}\n\
+             fn f(c: Bool, d: dyn Show) -> Int {{ {body} 0 }}\n\
+             fn main() -> Int {{ 0 }}\n"
+        );
+        let ir = lower(&src);
+        let (res, _) = resolve(&ir, "unit.aic");
+        let out = check(&ir, &res, "unit.aic");
+        let errors = out.diagnostics.iter().filter(|d| d.is_error());
+        errors
+            .map(|d| (d.code.clone(), d.help.join(" ")))
+            .collect::<Vec<_>>()
+    };
+    for body in [
+        "let s: dyn Show = if c { A { } } else { B { } };",
+        "let s: dyn Show = match c { true => A { }, false => B { } };",
+        "let s: dyn Show = loop { if c { break A { }; }; break B { }; };",
+        "let s: dyn Show = if c { A { } } else if d.show() > 1 { return 1; } else { d };",
+        "let s = if c { B { } } else { d }; s.show();",
+    ] {
+        assert_eq!(findings(body), [], "{body}");
+    }
+    for (body, code, has_help) in [
+        (
+            "let s: dyn Show = if c { A { } } else { N { } };",
+            "E1220",
+            true,
+        ),
+        (
+            "let s: dyn Show = match c { true => A { }, false => N { } };",
+            "E1221",
+            true,
+        ),
+        (
+            "let s: dyn Show = loop { if c { break A { }; }; break N { }; };",
+            "E1274",
+            true,
+        ),
+        ("let s = if c { A { } } else { B { } };", "E1220", false),
+        ("let s: dyn Show = if c { A { } };", "E1220", false),
+    ] {
+        let found = findings(body);
+        let [(found_code, help)] = found.as_slice() else {
+            panic!("{body}: {found:#?}");
+        };
+        assert_eq!(found_code, code, "{body}");
+        assert_eq!(
+            help.contains("'N' has no `impl Show[N]`"),
+            has_help,
+            "{body}: {help}"
+        );
+    }
+}
+
+#[test]
 fn unit_contracts_that_change_a_value_report_e2002() {
     let codes = |method: &str, item: &str| {
         let src = format!(

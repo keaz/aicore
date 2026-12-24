@@ -13,6 +13,26 @@ This page describes runtime trait objects using `dyn Trait`. Object safety is ch
 
 A concrete value becomes a `dyn Trait` where that type is expected (a `let` annotation, an argument, a return value, a `Vec[dyn Trait]` element). The concrete type needs an `impl Trait[ConcreteType]`. Method calls like `h.method(...)` are dispatched through the vtable at runtime. The table also has the methods that the `impl` leaves out because the trait has a [default body](./generics.md#default-method-bodies) for them.
 
+The branches of an `if`, the arms of a `match` and the values of `break` are such places too, so they can give values of different types:
+
+```aic
+trait Handler {
+    fn value(self: Self) -> Int;
+}
+
+struct Fast { base: Int }
+struct Safe { base: Int }
+
+impl Handler[Fast] { fn value(self: Fast) -> Int { self.base } }
+impl Handler[Safe] { fn value(self: Safe) -> Int { self.base + 1 } }
+
+fn pick(fast: Bool) -> dyn Handler {
+    if fast { Fast { base: 1 } } else { Safe { base: 1 } }
+}
+```
+
+When one path is a `dyn Handler` already, the others turn into one, also without an expected type. A path without a value (`()`) does not, and without an expected `dyn` type the paths need one type (`E1220`, `E1221`, `E1274`).
+
 ## Basic usage
 
 ```aic

@@ -170,7 +170,7 @@ impl Checker<'_> {
         self.help_last_error(help);
     }
 
-    fn help_last_error(&mut self, help: &str) {
+    pub(super) fn help_last_error(&mut self, help: &str) {
         if let Some(diag) = self.diagnostics.last_mut() {
             diag.help.push(help.to_string());
         }

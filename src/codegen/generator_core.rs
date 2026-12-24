@@ -4669,9 +4669,15 @@ impl<'a> Generator<'a> {
         // The checker records the type of expressions (such as a generic
         // constructor nested in another generic call) that cannot be derived
         // here from the surrounding code. The type of a number literal is always
-        // the one of the checker.
+        // the one of the checker. So is the type of an `if`, `match` or `loop` where
+        // a `dyn` value is expected: the paths, or the whole value, turn into one.
         let is_number = matches!(expr.kind, ir::ExprKind::Int(..) | ir::ExprKind::Float(..));
-        let hinted_ty = if expected_ty.is_none() || is_number {
+        let is_joined = matches!(expected_ty, Some(LType::DynTrait(_)))
+            && matches!(
+                expr.kind,
+                ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
+            );
+        let hinted_ty = if expected_ty.is_none() || is_number || is_joined {
             self.program
                 .expr_type_hints
                 .get(&expr.node)
@@ -6727,7 +6733,7 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn coerce_value_to_dyn_trait(
+    pub(super) fn coerce_value_to_dyn_trait(
         &mut self,
         value: Value,
         trait_name: &str,

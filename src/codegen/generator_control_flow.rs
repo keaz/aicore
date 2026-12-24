@@ -482,8 +482,9 @@ impl<'a> Generator<'a> {
             .unwrap_or_else(|| value.clone())
     }
 
-    /// The value at the end of a path of an `if` or `loop` whose paths give
-    /// integers of different types, as the type of the whole expression.
+    /// The value at the end of a path of an `if` or `loop` as the type of the whole
+    /// expression, when the paths give integers of different types, or values that
+    /// become a `dyn` value.
     fn widen_path_value(
         &mut self,
         value: Value,
@@ -492,6 +493,10 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Value {
         match expected_ty {
+            Some(LType::DynTrait(name)) if !fctx.terminated && value.ty != LType::Unit => {
+                let converted = self.coerce_value_to_dyn_trait(value.clone(), name, span, fctx);
+                converted.unwrap_or(value)
+            }
             Some(expected_ty) if !fctx.terminated => {
                 self.widen_integer_field_value(&value, expected_ty, span, fctx)
             }

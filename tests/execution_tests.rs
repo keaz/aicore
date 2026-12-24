@@ -1899,6 +1899,50 @@ async fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_paths_of_an_expression_become_dyn_values() {
+    let src = r#"
+import std.io;
+import std.string;
+
+trait Show { fn show(self: Self) -> String; }
+struct Name { text: String }
+struct Mark { n: Int }
+impl Show[Name] { fn show(self: Name) -> String { f"name {self.text}" } }
+impl Show[Mark] { fn show(self: Mark) -> String { f"mark {self.n}" } }
+impl Show[Int] { fn show(self: Int) -> String { f"int {self}" } }
+struct Page { title: dyn Show }
+
+fn made(i: Int) -> dyn Show {
+    match i { 0 => Name { text: f"made{i}" }, _ => Mark { n: i } }
+}
+fn shown(s: dyn Show) -> String { s.show() }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let known: dyn Show = Name { text: "known" };
+    let small = 3i8;
+    for i in 0..2 {
+        let a: dyn Show = if i == 0 { Name { text: f"a{i}" } } else { Mark { n: i } };
+        let b: dyn Show = loop { if i == 0 { break Mark { n: 7 }; }; break Name { text: "b" }; };
+        let c = if i == 0 { Mark { n: 8 } } else { known };
+        let d: dyn Show = if i == 0 { small } else { i };
+        let page = Page { title: if i == 0 { made(i) } else { Name { text: "page" } } };
+        println_str(f"{a.show()}, {b.show()}, {c.show()}, {d.show()}, {page.title.show()}");
+        println_str(shown(if i == 0 { made(1) } else { Name { text: "argument" } }));
+    };
+    println_str(known.show());
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "name a0, mark 7, mark 8, int 3, name made0\nmark 1\n\
+         mark 1, name b, name known, int 1, name page\nname argument\nname known\n"
+    );
+}
+
+#[test]
 fn exec_dyn_trait_vec_and_option_dispatch() {
     let src = r#"
 import std.io;

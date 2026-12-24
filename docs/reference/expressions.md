@@ -130,7 +130,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - To run both sides, give the right one a name first: `let saved = save(b); let ok = save(a) && saved;`.
   - The other binary operators always run both operands, from left to right.
 - `await call(x)` waits for the result of an `async fn`, inside another `async fn`. It can stand wherever an expression can: `await a() + await b()`, an argument, a struct or list literal, `f"{await name()}"`. The parts of the expression that ran before it keep their values while the function waits.
-- `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`). For integers of different types see [Integers of different types](types.md#integers-of-different-types).
+- `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`). For integers of different types see [Integers of different types](types.md#integers-of-different-types), and for values that become a `dyn Trait` value see [Dyn trait objects](dyn-trait-objects.md).
   - A branch that fixes only part of its type (`if c { Err("bad") } else { Ok(1) }`, `None`, or the same in `match` arms) takes the rest from the other branches or from the expected type, in either order. This also holds for a branch or arm whose body is a block that ends in such a constructor (`Some(v) => { let y = v + 1; Ok(y) }`): the block's tail gets the type of the whole `if` or `match`.
 - `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`).
 - `loop` and `break` are typed together: all breaks in one loop must agree on one break type (`E1274`). They give each other their types like the branches of an `if`.

@@ -9939,7 +9939,7 @@ impl<'a> Checker<'a> {
                 let else_missing = else_block.stmts.is_empty()
                     && else_block.tail.is_none()
                     && else_block.span.start == else_block.span.end;
-                if let Some(ty) = self.integer_type_of_paths(&[&then_ty, &else_ty], expected_ty) {
+                if let Some(ty) = self.converted_type_of_paths(&[&then_ty, &else_ty], expected_ty) {
                     ty
                 } else if !self.is_never_type(&then_ty)
                     && !self.types_compatible(&then_ty, &else_ty)
@@ -9969,6 +9969,7 @@ impl<'a> Checker<'a> {
                         )
                     };
                     self.diagnostics.push(diagnostic);
+                    self.explain_dyn_paths(&[&then_ty, &else_ty], expected_ty);
                     "<?>".to_string()
                 } else {
                     self.merge_compatible_types(&then_ty, &else_ty)
@@ -10344,7 +10345,7 @@ impl<'a> Checker<'a> {
                 arm_types.retain(|ty| !self.is_never_type(ty));
                 if all_arms_diverge {
                     NEVER_TYPE.to_string()
-                } else if let Some(ty) = self.integer_type_of_paths(
+                } else if let Some(ty) = self.converted_type_of_paths(
                     &arm_types.iter().map(String::as_str).collect::<Vec<_>>(),
                     expected_ty,
                 ) {
@@ -10381,6 +10382,7 @@ impl<'a> Checker<'a> {
                                 )
                             };
                             self.diagnostics.push(diagnostic);
+                            self.explain_dyn_paths(&[&first, ty], expected_ty);
                             return "<?>".to_string();
                         }
                     }
