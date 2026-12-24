@@ -309,6 +309,8 @@ program does not have to wait for an operation. The last copy ends it, and never
 
 - An operation gives its place back at its end. So a program that forgets sends or
   file operations faster than they end still gets `Timeout` from the next `_submit`.
+- A close of the stream ends a send that still runs, also when the last owner of the
+  stream goes away. Keep the stream until the peer has the data.
 - Call `async_cancel_int` first to end a send early. The peer can have a part of the
   data then.
 - Data that goes back keeps its place in the stream, also when several receives give

@@ -1241,12 +1241,18 @@ fn main() -> Int effects { io, net, concurrency, time, panic } capabilities { io
     while size < 600 { size = size + match tcp_recv(client, 1000, 5000) { Ok(d) => bytes.byte_len(d), Err(_) => 1000 }; };
     print_int(size);
 
-    // The peer reads nothing, so the send does not end. Nothing waits for it.
+    // The peer reads nothing, so the send does not end. Nothing waits for it. The closure
+    // gets a second name for the socket: as its owner, it would close the socket at its
+    // end, and that ends the send.
     let start = monotonic_ms();
     let big = string.repeat("x", 20000000);
-    println_str(match panic.catch(|| panics(client, l, big)) { Ok(_) => "no panic", Err(info) => info.message });
+    let id = client.handle;
+    println_str(match panic.catch(|| panics(TcpStream { handle: id }, l, big)) { Ok(_) => "no panic", Err(info) => info.message });
     println_str(in_time(start));
+    // The small sends are over by then, and this one has started.
+    sleep_ms(100);
     print_int(active());
+    tcp_close(client);
     let _end = async_shutdown();
     print_int(active());
     0
@@ -1541,6 +1547,8 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let start = monotonic_ms();
     print_int(sends(client, string.repeat("x", 20000000)));
     println_str(if monotonic_ms() - start < 5000 { "in time" } else { "late" });
+    // The peer can have the text before the send of it is over.
+    sleep_ms(100);
     print_int(active());
     let _end = tls_async_shutdown();
     print_int(active());
