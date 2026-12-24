@@ -1,0 +1,32 @@
+module examples.core.supertraits_invalid;
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+trait Solid[T]: Shape {
+    fn volume(self: T) -> Int;
+}
+
+struct Crate {
+    side: Int,
+}
+
+// `Crate` has no `impl Shape[Crate]`, which `Solid` needs (E1349).
+impl Solid[Crate] {
+    fn volume(self: Crate) -> Int {
+        self.side
+    }
+}
+
+// Each of the two traits would need the other one first (E1350).
+trait Chicken[T]: Egg;
+
+trait Egg[T]: Chicken;
+
+// No trait has this name (E1259).
+trait Painted[T]: Colour;
+
+fn main() -> Int {
+    0
+}

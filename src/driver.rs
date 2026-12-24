@@ -251,6 +251,7 @@ fn run_frontend_passes(
                 ownership: Default::default(),
                 core_impls: Default::default(),
                 trait_method_impls: Default::default(),
+                dyn_supertraits: Default::default(),
                 span: crate::span::Span::new(0, 0),
             },
             resolution: Resolution {
@@ -490,6 +491,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.core_impls = checked.core_impls.clone();
     ir.value_symbols = checked.value_symbols.clone();
     ir.trait_method_impls = checked.trait_method_impls.clone();
+    ir.dyn_supertraits = checked.dyn_supertraits.clone();
     apply_call_arg_orders(ir, &checked.call_arg_orders);
     apply_call_symbols(ir, &checked.call_symbols);
     apply_call_target_modules(ir, &checked.call_target_modules);

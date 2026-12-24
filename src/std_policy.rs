@@ -631,7 +631,8 @@ fn render_enum_signature(enm: &ast::EnumDef) -> String {
 
 fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
     let generics = render_generics(&trait_def.generics);
-    format!("{}{};", trait_def.name, generics)
+    let supertraits = ast::supertrait_clause(&trait_def.supertraits, render_type);
+    format!("{}{}{};", trait_def.name, generics, supertraits)
 }
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {

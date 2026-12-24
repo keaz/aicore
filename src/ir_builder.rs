@@ -117,6 +117,7 @@ fn build_items(
         ownership: Default::default(),
         core_impls: Default::default(),
         trait_method_impls: Default::default(),
+        dyn_supertraits: Default::default(),
         span: program.span,
     }
 }
@@ -356,6 +357,13 @@ impl Builder {
                 .map(|g| ir::GenericParam {
                     name: g.name.clone(),
                     bounds: g.bounds.clone(),
+                })
+                .collect(),
+            supertraits: (def.supertraits.iter())
+                .map(|it| ast::Supertrait {
+                    name: it.name.clone(),
+                    args: it.args.iter().map(|arg| self.lower_type(arg)).collect(),
+                    span: it.span,
                 })
                 .collect(),
             methods: def

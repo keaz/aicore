@@ -1017,6 +1017,12 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     && target.name == trait_def.name
                 {
                     generics.extend(trait_def.generics.iter().map(|param| param.name.clone()));
+                    for supertrait in &trait_def.supertraits {
+                        names.insert(supertrait.name.clone());
+                        for arg in &supertrait.args {
+                            collect_type_names_from_type_expr(arg, &mut names);
+                        }
+                    }
                     for method in &trait_def.methods {
                         collect_type_names_for_function(method, &mut names, &mut generics);
                     }

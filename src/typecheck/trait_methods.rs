@@ -9,6 +9,7 @@
 //! A method that an `impl` inherits from the default body in the trait is a method
 //! like the others here (`ir_builder::default_methods`).
 
+use super::supertraits::TraitRef;
 use super::*;
 use crate::core_traits;
 use crate::type_names::{without_generated, written};
@@ -73,9 +74,6 @@ impl MethodChoice {
 /// The methods of the `impl` blocks that implement one method of a trait.
 #[derive(Debug, Clone, Default)]
 pub struct MethodImpls {
-    /// The type parameters of the trait after the first one, which is the type
-    /// that has the method. Only a default body names them.
-    pub other_params: Vec<String>,
     impls: BTreeMap<Vec<String>, ir::SymbolId>,
     /// Those of an `impl` for a type with type parameters, such as `Pair[A]`.
     generic: Vec<GenericImpl>,
@@ -84,7 +82,9 @@ pub struct MethodImpls {
 #[derive(Debug, Clone)]
 struct GenericImpl {
     types: Vec<String>,
+    /// Those of the method that `types` names, and all of them in their order.
     params: BTreeSet<String>,
+    generics: Vec<String>,
     method: ir::SymbolId,
 }
 
@@ -92,19 +92,35 @@ impl MethodImpls {
     /// The method for the type arguments `types` of the trait, as [`impl_type_key`]
     /// writes them.
     pub fn find(&self, types: &[String]) -> Option<ir::SymbolId> {
-        let is_for = |it: &&GenericImpl| {
+        self.find_with_types(types).map(|(method, _)| method)
+    }
+
+    /// Like `find`, with the type arguments of the method. A type parameter that only
+    /// the method itself has is `<?>`.
+    pub fn find_with_types(&self, types: &[String]) -> Option<(ir::SymbolId, Vec<String>)> {
+        if let Some(method) = self.impls.get(types) {
+            return Some((*method, Vec::new()));
+        }
+        self.generic.iter().find_map(|it| {
             let mut found = BTreeMap::new();
-            let pairs = it.types.iter().zip(types);
-            it.types.len() == types.len() && { pairs }
-                .all(|(pattern, ty)| matches_type(pattern, ty, &it.params, &mut found))
-        };
-        let generic = || self.generic.iter().find(is_for).map(|it| it.method);
-        self.impls.get(types).copied().or_else(generic)
+            let mut pairs = it.types.iter().zip(types);
+            let is_for = it.types.len() == types.len()
+                && pairs.all(|(pattern, ty)| matches_type(pattern, ty, &it.params, &mut found));
+            let unknown = || "<?>".to_string();
+            let args = (it.generics.iter()).map(|name| found.remove(name).unwrap_or_else(unknown));
+            is_for.then(|| (it.method, args.collect()))
+        })
+    }
+
+    /// The methods of all `impl` blocks.
+    pub fn symbols(&self) -> impl Iterator<Item = ir::SymbolId> + '_ {
+        let generic = self.generic.iter().map(|it| it.method);
+        self.impls.values().copied().chain(generic)
     }
 }
 
 /// Whether `ty` is `pattern` with a type for each name in `params`.
-fn matches_type(
+pub(super) fn matches_type(
     pattern: &str,
     ty: &str,
     params: &BTreeSet<String>,
@@ -149,17 +165,11 @@ impl Checker<'_> {
 
     /// See `ir::Program::trait_method_impls`.
     pub(super) fn collect_trait_method_impls(&self) -> ir::TraitMethodImpls {
-        let mut impls = ir::TraitMethodImpls::new();
-        for info in self.resolution.traits.values() {
-            let other_params: Vec<_> = info.generics.iter().skip(1).cloned().collect();
-            for method in info.methods.values() {
-                let found = MethodImpls {
-                    other_params: other_params.clone(),
-                    ..MethodImpls::default()
-                };
-                impls.insert(method.symbol, found);
-            }
-        }
+        let traits = self.resolution.traits.values();
+        let methods = traits.flat_map(|info| info.methods.values());
+        let mut impls: ir::TraitMethodImpls = methods
+            .map(|method| (method.symbol, MethodImpls::default()))
+            .collect();
         for item in &self.program.items {
             let ir::Item::Impl(def) = item else {
                 continue;
@@ -185,6 +195,7 @@ impl Checker<'_> {
                     found.generic.push(GenericImpl {
                         types: types.clone(),
                         params,
+                        generics: method.generics.iter().map(|it| it.name.clone()).collect(),
                         method: method.symbol,
                     });
                 }
@@ -277,8 +288,19 @@ impl Checker<'_> {
         })
     }
 
+    /// The method when there is one. A method of a trait hides the one with its name
+    /// in a supertrait of the trait.
     fn only_offer(&self, methods: &[&ImplMethod], other: Option<Offer>) -> MethodChoice {
-        if let ([method], None) = (methods, &other) {
+        let traits: Vec<_> = methods
+            .iter()
+            .filter_map(|it| it.trait_name.clone())
+            .collect();
+        let is_hidden = |name: &str| traits.iter().any(|it| self.has_supertrait(it, name));
+        let methods: Vec<_> = (methods.iter())
+            .filter(|it| !it.trait_name.as_deref().is_some_and(is_hidden))
+            .collect();
+        let other = other.filter(|it| !matches!(it, Offer::Trait { name, .. } if is_hidden(name)));
+        if let ([method], None) = (&methods[..], &other) {
             return MethodChoice::of(method);
         }
         let mut offers: Vec<_> = methods.iter().map(|method| self.offer_of(method)).collect();
@@ -408,27 +430,47 @@ impl Checker<'_> {
             .push(Diagnostic::error("E2104", message, self.file, span).with_help(help));
     }
 
-    /// `E2104` for a method that several bounds of the type parameter `param`
-    /// declare.
+    /// `E2104` for a method that several bounds of the type parameter `param`, or
+    /// several supertraits of the `dyn` type `param`, declare.
     pub(super) fn report_ambiguous_bounds(
         &mut self,
         param: &str,
         method: &str,
-        traits: &[String],
+        traits: &[TraitRef],
         span: crate::span::Span,
     ) {
-        let shown: Vec<_> = traits
-            .iter()
-            .map(|name| format!("'{}'", Self::unqualified_name(name)))
+        let shown: Vec<_> = (traits.iter())
+            .map(|it| format!("'{}'", it.shown()))
             .collect();
-        let first = Self::unqualified_name(&traits[0]);
+        let first = traits[0].shown();
+        let is_dyn = parse_dyn_trait_name(param).is_some();
         let message = format!(
-            "ambiguous method '{method}' of '{param}': the bounds {} declare it",
+            "ambiguous method '{method}' of '{param}': the {} {} declare it",
+            if is_dyn { "supertraits" } else { "bounds" },
             shown.join(" and ")
         );
-        let help = format!(
-            "pass the value to a function with one of the bounds, such as `fn {method}_of[T: {first}](value: T)`, and call `value.{method}(..)` there"
-        );
+        let is_object = |it: &&TraitRef| {
+            let info = self.resolution.traits.get(&it.name);
+            info.is_some_and(|info| info.generics.is_empty())
+        };
+        let help = match traits[0].args.len() {
+            _ if is_dyn => match traits.iter().find(is_object) {
+                Some(object) => format!(
+                    "convert the value to one of them first, such as `let value: dyn {} = ..;`, and call `value.{method}(..)`",
+                    object.name
+                ),
+                None => format!(
+                    "declare `{method}` in the trait itself, which hides the methods of its supertraits"
+                ),
+            },
+            1 => format!(
+                "pass the value to a function with one of the bounds, such as `fn {method}_of[T: {first}](value: T)`, and call `value.{method}(..)` there"
+            ),
+            // A bound has no place for the other type arguments.
+            _ => format!(
+                "pass the value to a function whose bound is a trait with only one of them, such as `trait Only[{param}]: {first};`, and call `value.{method}(..)` there"
+            ),
+        };
         self.diagnostics
             .push(Diagnostic::error("E2104", message, self.file, span).with_help(help));
     }

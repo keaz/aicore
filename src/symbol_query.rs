@@ -1059,19 +1059,15 @@ fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
         .map(|method| format!("{};", render_function_signature(method, None, None)))
         .collect::<Vec<_>>()
         .join(" ");
+    let generics = render_generic_params(&trait_def.generics);
+    let supertraits = ast::supertrait_clause(&trait_def.supertraits, render_type_expr);
 
     if methods.is_empty() {
-        format!(
-            "trait {}{};",
-            trait_def.name,
-            render_generic_params(&trait_def.generics)
-        )
+        format!("trait {}{generics}{supertraits};", trait_def.name)
     } else {
         format!(
-            "trait {}{} {{ {} }}",
-            trait_def.name,
-            render_generic_params(&trait_def.generics),
-            methods
+            "trait {}{generics}{supertraits} {{ {methods} }}",
+            trait_def.name
         )
     }
 }

@@ -141,6 +141,7 @@
         "src/typecheck/mutability.rs",
         "src/typecheck/number_literals.rs",
         "src/typecheck/references.rs",
+        "src/typecheck/supertraits.rs",
         "src/typecheck/trait_methods.rs",
         "src/unused_analysis.rs"
       ],

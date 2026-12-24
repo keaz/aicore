@@ -141,7 +141,7 @@ pub(crate) fn is_language_type(name: &str) -> bool {
 /// Whether each trait with this name is the one that the compiler knows. A program
 /// can declare it in more than one module. The traits of `std.traits` are not
 /// among them: an `Eq` of the program is a trait of its own.
-fn is_known_trait(name: &str) -> bool {
+pub fn is_known_trait(name: &str) -> bool {
     matches!(name, "Drop" | "Send" | "Sync")
 }
 
@@ -897,6 +897,13 @@ impl<'a> Names<'a> {
             }
             ast::Item::Trait(def) => {
                 self.with_generics(&mut def.generics, |names| {
+                    for supertrait in &mut def.supertraits {
+                        let span = supertrait.span;
+                        if let Some(new) = names.renamed(&supertrait.name, Group::Traits, span) {
+                            supertrait.name = new;
+                        }
+                        supertrait.args.iter_mut().for_each(|arg| names.ty(arg));
+                    }
                     def.methods.iter_mut().for_each(|it| names.function(it));
                 });
                 self.declared(&mut def.name, Group::Traits);

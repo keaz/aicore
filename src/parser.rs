@@ -1846,6 +1846,7 @@ impl<'a> Parser<'a> {
         self.bump(); // trait
         let (name, _) = self.expect_ident("E1053", "expected trait name")?;
         let generics = self.parse_generics();
+        let supertraits = self.parse_supertraits();
         if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
             // Marker trait: `trait Name[T];`.
             let end = self.current_span().end;
@@ -1855,6 +1856,7 @@ impl<'a> Parser<'a> {
                 visibility,
                 attrs,
                 generics,
+                supertraits,
                 methods: Vec::new(),
                 span: Span::new(start, end),
             });
@@ -1957,9 +1959,62 @@ impl<'a> Parser<'a> {
             visibility,
             attrs,
             generics,
+            supertraits,
             methods,
             span: Span::new(start, close.end),
         })
+    }
+
+    /// `: Shape + util.Named + Convert[T, Int]` after the type parameters of a
+    /// trait.
+    fn parse_supertraits(&mut self) -> Vec<Supertrait<TypeExpr>> {
+        let mut supertraits = Vec::new();
+        if !self.at_kind(|k| matches!(k, TokenKind::Colon)) {
+            return supertraits;
+        }
+        self.bump();
+        loop {
+            let Some((mut name, span)) =
+                self.expect_ident("E1059", "expected the name of a trait after ':'")
+            else {
+                return supertraits;
+            };
+            let Some(mut end) = self.parse_module_path(&mut name, span.end) else {
+                return supertraits;
+            };
+            let mut args = Vec::new();
+            if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
+                self.bump();
+                while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
+                    let Some(arg) = self.parse_type() else {
+                        break;
+                    };
+                    args.push(arg);
+                    if !self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                        break;
+                    }
+                    self.bump();
+                }
+                let close = self.expect(
+                    |k| matches!(k, TokenKind::RBracket),
+                    "E1028",
+                    "expected ']' after type arguments",
+                );
+                let Some(close) = close else {
+                    return supertraits;
+                };
+                end = close.end;
+            }
+            supertraits.push(Supertrait {
+                name,
+                args,
+                span: Span::new(span.start, end),
+            });
+            if !self.at_kind(|k| matches!(k, TokenKind::Plus)) {
+                return supertraits;
+            }
+            self.bump();
+        }
     }
 
     fn parse_impl(&mut self, attrs: Vec<Attribute>, visibility: Visibility) -> Option<ImplDef> {

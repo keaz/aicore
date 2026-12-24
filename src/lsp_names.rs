@@ -1033,6 +1033,10 @@ impl<'a> Walk<'a> {
                     self.claim_declaration(meaning);
                 }
                 self.push_generics(&def.generics);
+                for supertrait in &def.supertraits {
+                    self.named(&supertrait.name, supertrait.span.start, Group::Traits);
+                    supertrait.args.iter().for_each(|it| self.ty(it));
+                }
                 // A default body knows the type of `self` by the trait.
                 if self.generics.is_empty() {
                     self.generics.push(TypeParameter {
@@ -1437,18 +1441,40 @@ impl<'a> Walk<'a> {
             let generic = generics.find(|it| it.variable.name == head);
             bounds.extend(generic.into_iter().flat_map(|it| it.bounds.clone()));
         }
-        let mut found = Vec::new();
-        for bound in bounds {
-            for item in self.items_named(&bound, Group::Traits) {
-                let methods = functions_of(&self.items()[item]);
-                let method = methods.iter().position(|it| self.is(&it.name));
-                found.extend(method.map(|_| FunctionAt { item, method }));
+        let named = |bound: &String| self.items_named(bound, Group::Traits);
+        let mut traits: BTreeSet<usize> = bounds.iter().flat_map(named).collect();
+        for item in traits.clone() {
+            traits.extend(self.supertraits_of(item));
+        }
+        let mut found = BTreeMap::new();
+        for item in traits {
+            let methods = functions_of(&self.items()[item]);
+            if let Some(method) = methods.iter().position(|it| self.is(&it.name)) {
+                found.insert(item, method);
             }
         }
-        match found[..] {
-            [only] => Some(self.function_meaning(only)),
-            _ => None,
+        // A method hides the one with its name in a supertrait.
+        for item in found.keys().copied().collect::<Vec<_>>() {
+            for hidden in self.supertraits_of(item) {
+                found.remove(&hidden);
+            }
         }
+        let (item, method) = found.pop_first().filter(|_| found.is_empty())?;
+        let method = Some(method);
+        Some(self.function_meaning(FunctionAt { item, method }))
+    }
+
+    /// The supertraits of the trait `item` and theirs.
+    fn supertraits_of(&mut self, item: usize) -> BTreeSet<usize> {
+        let mut found = BTreeSet::new();
+        let mut open = vec![item];
+        while let Some(item) = open.pop() {
+            for name in written_supertraits(&self.items()[item]) {
+                let traits = self.find_from(item, name, Group::Traits).into_iter();
+                open.extend(traits.filter(|it| found.insert(*it)));
+            }
+        }
+        found
     }
 
     /// `base.field`: a member of a value, or a name with its module. `call` is
@@ -2176,7 +2202,13 @@ impl Names {
                 let name = def.trait_name.rsplit('.').next();
                 !def.is_inherent && name.is_some_and(|name| traits.contains(name))
             };
+            // A method hides the one with its name in a supertrait.
+            let supertraits_of = |item| supertrait_names(&program.front.ast.items, item);
             let changed_traits = traits_with(&is_changed);
+            let above_changed: BTreeSet<&str> = items()
+                .filter(|(index, item)| is_changed(*index, item))
+                .flat_map(|(_, item)| supertraits_of(item))
+                .collect();
             let changed: BTreeSet<String> = items()
                 .filter(|(index, item)| {
                     is_changed(*index, item) || is_one_of(&changed_traits, item)
@@ -2184,9 +2216,18 @@ impl Names {
                 .flat_map(|(_, item)| owners(item))
                 .collect();
             let new_traits = traits_with(&|_, item| has_new(functions_of(item)));
-            let taken = items().find(|(_, item)| {
+            let mut related = BTreeSet::new();
+            for (index, item) in items() {
+                let is_above = matches!(item, ast::Item::Trait(def)
+                    if above_changed.contains(def.name.as_str()));
+                if is_above || !supertraits_of(item).is_disjoint(&changed_traits) {
+                    related.insert(index);
+                }
+            }
+            let taken = items().find(|(index, item)| {
                 (has_new(functions_of(item)) || is_one_of(&new_traits, item))
-                    && owners(item).iter().any(|it| changed.contains(it))
+                    && (related.contains(index)
+                        || owners(item).iter().any(|it| changed.contains(it)))
             });
             if let Some((index, _)) = taken {
                 let file = program.files_of_items[index].display();
@@ -2197,6 +2238,33 @@ impl Names {
         }
         None
     }
+}
+
+/// The names of the supertraits that a trait declares. A bound of its first type
+/// parameter is one too.
+fn written_supertraits(item: &ast::Item) -> Vec<&str> {
+    let ast::Item::Trait(def) = item else {
+        return Vec::new();
+    };
+    let bounds = def.generics.first().into_iter().flat_map(|it| &it.bounds);
+    let names = def.supertraits.iter().map(|it| &it.name).chain(bounds);
+    names.map(String::as_str).collect()
+}
+
+/// The names of the supertraits of the trait `item` and of theirs.
+fn supertrait_names<'a>(items: &'a [ast::Item], item: &'a ast::Item) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::new();
+    let mut open = written_supertraits(item);
+    while let Some(name) = open.pop() {
+        let name = name.rsplit('.').next().unwrap_or(name);
+        if found.insert(name) {
+            let named = items
+                .iter()
+                .filter(|it| matches!(it, ast::Item::Trait(def) if def.name == name));
+            open.extend(named.flat_map(written_supertraits));
+        }
+    }
+    found
 }
 
 fn has_syntax_error(text: &str) -> bool {
@@ -2662,6 +2730,110 @@ mod tests {
             let reason = project.refusal(file, mark, new);
             assert!(reason.contains("for the same type"), "{mark}: {reason}");
         }
+    }
+
+    #[test]
+    fn a_rename_covers_supertraits() {
+        let project = Project::new(&[
+            (
+                "src/shapes.aic",
+                "module shapes;\n\
+                 pub trait Base { fn area(self) -> Int; fn name(self) -> Int { self.area() } }\n\
+                 pub trait Convert[T, U] { fn convert(self: T) -> U; }\n\
+                 pub struct Mile { pub n: Int }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import shapes;\n\
+                 trait Left: Base { fn area(self) -> Int { 1 } }\n\
+                 trait Right: shapes.Base { fn turn(self) -> Int { self.area() } }\n\
+                 trait Note[T] { fn note(self: T) -> Int; }\n\
+                 trait Solid[T: Note]: Left + Right + Convert[T, Mile] {\n\
+                 \x20   fn volume(self: T) -> Int { self.area() + self.name() + self.convert().n }\n\
+                 }\n\
+                 fn wide(x: dyn Right) -> Int { x.name() + x.area() }\n\
+                 fn both[T: Solid](x: T) -> Int { x.turn() + x.name() + x.note() }\n\
+                 fn main() -> Int { 0 }\n",
+            ),
+        ]);
+        let changed = |mark: &str, new: &str| {
+            let mut lines = project.changed_lines("src/main.aic", mark, new);
+            lines.sort();
+            lines
+        };
+        assert_eq!(
+            changed("Left: ^Base", "Root"),
+            [
+                "main.aic: trait Left: Root { fn area(self) -> Int { 1 } }",
+                "main.aic: trait Right: shapes.Root { fn turn(self) -> Int { self.area() } }",
+                "shapes.aic: pub trait Root { fn area(self) -> Int; fn name(self) -> Int { self.area() } }",
+            ]
+        );
+        assert_eq!(
+            changed("trait ^Right", "Side"),
+            [
+                "main.aic: fn wide(x: dyn Side) -> Int { x.name() + x.area() }",
+                "main.aic: trait Side: shapes.Base { fn turn(self) -> Int { self.area() } }",
+                "main.aic: trait Solid[T: Note]: Left + Side + Convert[T, Mile] {",
+            ]
+        );
+        assert_eq!(
+            changed("Convert[T, ^Mile]", "Metre"),
+            [
+                "main.aic: trait Solid[T: Note]: Left + Right + Convert[T, Metre] {",
+                "shapes.aic: pub struct Metre { pub n: Int }",
+            ]
+        );
+        assert_eq!(
+            changed("trait ^Note", "Memo"),
+            [
+                "main.aic: trait Memo[T] { fn note(self: T) -> Int; }",
+                "main.aic: trait Solid[T: Memo]: Left + Right + Convert[T, Mile] {",
+            ]
+        );
+        assert_eq!(
+            changed("x.^note()", "memo"),
+            [
+                "main.aic: fn both[T: Solid](x: T) -> Int { x.turn() + x.name() + x.memo() }",
+                "main.aic: trait Note[T] { fn memo(self: T) -> Int; }",
+            ]
+        );
+        // `area` of `Left` hides the one of `Base` in `Solid`, but not in `Right`.
+        assert_eq!(
+            changed("{ self.^area() + self.name()", "size"),
+            [
+                "main.aic: fn volume(self: T) -> Int { self.size() + self.name() + self.convert().n }",
+                "main.aic: trait Left: Base { fn size(self) -> Int { 1 } }",
+            ]
+        );
+        assert_eq!(
+            changed("x.name() + x.^area()", "size"),
+            [
+                "main.aic: fn wide(x: dyn Right) -> Int { x.name() + x.size() }",
+                "main.aic: trait Right: shapes.Base { fn turn(self) -> Int { self.size() } }",
+                "shapes.aic: pub trait Base { fn size(self) -> Int; fn name(self) -> Int { self.size() } }",
+            ]
+        );
+        assert_eq!(
+            changed("x.turn() + x.^name()", "text"),
+            [
+                "main.aic: fn both[T: Solid](x: T) -> Int { x.turn() + x.text() + x.note() }",
+                "main.aic: fn volume(self: T) -> Int { self.area() + self.text() + self.convert().n }",
+                "main.aic: fn wide(x: dyn Right) -> Int { x.text() + x.area() }",
+                "shapes.aic: pub trait Base { fn area(self) -> Int; fn text(self) -> Int { self.area() } }",
+            ]
+        );
+        // The new name would hide a method of a supertrait, or the other way round.
+        for (file, mark, new) in [
+            ("src/main.aic", "fn ^volume", "name"),
+            ("src/shapes.aic", "fn ^name", "volume"),
+        ] {
+            let reason = project.refusal(file, mark, new);
+            assert!(reason.contains("for the same type"), "{mark}: {reason}");
+        }
+        // `Left` and `Right` have nothing to do with each other.
+        assert_eq!(changed("fn ^turn", "other").len(), 2);
     }
 
     #[test]

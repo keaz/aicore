@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{decode_internal_const, decode_internal_type_alias, Visibility};
+use crate::ast::{decode_internal_const, decode_internal_type_alias, Supertrait, Visibility};
 use crate::diagnostics::Diagnostic;
 use crate::ir;
 
@@ -111,8 +111,40 @@ pub struct TraitInfo {
     pub module: String,
     pub visibility: Visibility,
     pub generics: Vec<String>,
+    /// The bounds of each type parameter, in the order of `generics`. Those of the
+    /// first one are in `supertraits` too.
+    pub generic_bounds: Vec<Vec<String>>,
+    /// The traits that a type with this one has too: those after the `:`, then the
+    /// bounds of the first type parameter.
+    pub supertraits: Vec<Supertrait<ir::TypeId>>,
     pub methods: BTreeMap<String, FunctionInfo>,
     pub span: crate::span::Span,
+}
+
+impl TraitInfo {
+    fn new(
+        def: &ir::TraitDef,
+        module: String,
+        visibility: Visibility,
+        methods: BTreeMap<String, FunctionInfo>,
+    ) -> Self {
+        let bounds = def.generics.first().into_iter().flat_map(|it| &it.bounds);
+        let bounds = bounds.map(|bound| Supertrait {
+            name: bound.clone(),
+            args: Vec::new(),
+            span: def.span,
+        });
+        Self {
+            symbol: def.symbol,
+            module,
+            visibility,
+            generics: def.generics.iter().map(|it| it.name.clone()).collect(),
+            generic_bounds: def.generics.iter().map(|it| it.bounds.clone()).collect(),
+            supertraits: def.supertraits.iter().cloned().chain(bounds).collect(),
+            methods,
+            span: def.span,
+        }
+    }
 }
 
 fn function_info_for(f: &ir::Function) -> FunctionInfo {
@@ -534,13 +566,8 @@ pub fn resolve_with_package_context(
                     }
                 }
                 let trait_visibility = effective_visibility(&module_name, t.visibility, &t.name);
-                traits.entry(t.name.clone()).or_insert_with(|| TraitInfo {
-                    symbol: t.symbol,
-                    module: module_name.clone(),
-                    visibility: trait_visibility,
-                    generics: t.generics.iter().map(|g| g.name.clone()).collect(),
-                    methods,
-                    span: t.span,
+                traits.entry(t.name.clone()).or_insert_with(|| {
+                    TraitInfo::new(t, module_name.clone(), trait_visibility, methods)
                 });
             }
             ir::Item::Impl(impl_def) => {
@@ -584,14 +611,8 @@ pub fn resolve_with_package_context(
 
                 let trait_info = traits.get(&impl_def.trait_name).cloned().or_else(|| {
                     program.items.iter().find_map(|item| match item {
-                        ir::Item::Trait(t) if t.name == impl_def.trait_name => Some(TraitInfo {
-                            symbol: t.symbol,
-                            module: ROOT_MODULE.to_string(),
-                            visibility: effective_visibility(ROOT_MODULE, t.visibility, &t.name),
-                            generics: t.generics.iter().map(|g| g.name.clone()).collect(),
-                            methods: t
-                                .methods
-                                .iter()
+                        ir::Item::Trait(t) if t.name == impl_def.trait_name => {
+                            let methods = (t.methods.iter())
                                 .map(|method| {
                                     let mut info = function_info_for(method);
                                     info.visibility = effective_visibility(
@@ -601,9 +622,16 @@ pub fn resolve_with_package_context(
                                     );
                                     (method_name_key(&method.name).to_string(), info)
                                 })
-                                .collect(),
-                            span: t.span,
-                        }),
+                                .collect();
+                            let visibility =
+                                effective_visibility(ROOT_MODULE, t.visibility, &t.name);
+                            Some(TraitInfo::new(
+                                t,
+                                ROOT_MODULE.to_string(),
+                                visibility,
+                                methods,
+                            ))
+                        }
                         _ => None,
                     })
                 });

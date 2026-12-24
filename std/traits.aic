@@ -173,3 +173,12 @@ trait Clone[T] {
     /// A value of its own that is equal to `self`.
     fn clone(self: T) -> T;
 }
+
+// The methods that a trait object gets for a type that has a core trait without an
+// `impl`. Only the compiler uses them.
+
+fn aic_trait_object_display[T: Display](value: T) -> String { value.display() }
+
+fn aic_trait_object_debug[T: Debug](value: T) -> String { value.debug() }
+
+fn aic_trait_object_hash[T: Hash](value: T) -> UInt64 { value.hash() }

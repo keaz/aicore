@@ -53,7 +53,7 @@ Recent core-language additions:
 - `E0010`: float literal suffix other than `f32` / `f64`.
 - `E0008`: invalid char literal (must contain exactly one Unicode codepoint).
 - `E1052`: invalid `async` item form (expected `async fn`).
-- `E1053-E1059`: trait/impl header syntax (`E1053` missing trait name, `E1054` missing `;`/`{` after a trait header, `E1055` body-less impl head that is not a nominal type, `E1058` missing `;` after a body-less impl, `E1059` missing trait bound after `:`/`+`); `E1056`-`E1057` are reserved.
+- `E1053-E1059`: trait/impl header syntax (`E1053` missing trait name, `E1054` missing `;`/`{` after a trait header or its supertraits, `E1055` body-less impl head that is not a nominal type, `E1058` missing `;` after a body-less impl, `E1059` missing trait name after `:`/`+` in a bound or a list of supertraits); `E1056`-`E1057` are reserved.
 - `E1062`: assignment statement not terminated by `;`. `E1060`/`E1061` are unreachable in the Rust parser, which only enters assignment parsing after seeing a place and an assignment operator (the self-host parser uses `E1060` for an invalid type-reference token).
 - `E1063-E1068`: `extern`/`unsafe` parsing and declaration form errors.
 - `E1084`: associated type (`type X;`) in a trait or impl block is not supported yet.
@@ -93,6 +93,8 @@ Recent core-language additions:
 - `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
 - `E1341`: the closure in a call of `panic.catch` assigns to, mutably borrows, or calls a `&mut self` method on a captured variable. It takes the place of `E1289` there, so a line never gets both.
 - `E1342`: the method `drop` of a trait `Drop` has a default body. `drop` ends a value of one type, so each `impl Drop[Type]` writes it. Other trait methods can have a [default body](reference/generics.md#default-method-bodies).
+- `E1349`: an `impl` of a trait for a type that does not implement a [supertrait](reference/generics.md#supertraits) of the trait. The error is at the `impl`, and the help names the `impl` that is missing. For a core trait, `Send` or `Sync` it says why the type does not have the trait.
+- `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
@@ -144,7 +146,7 @@ Recent core-language additions:
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
-- `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
+- `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). The supertraits count too. An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
 - `E1373`: `#[no_share]` on something that is not a function or method with a body (a type, constant, field, parameter, `extern` or `intrinsic` declaration, trait method signature), or with arguments.
@@ -154,8 +156,8 @@ Recent core-language additions:
 - `E1377`: a struct literal without parentheses before a block, as in `for tag in User { tags: [1] }.tags { .. }`. The fix adds the parentheses.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
 - `E1257`: `await` operand is not `Async[T]`.
-- `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait.
-- `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1.
+- `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait. An `impl` reports it for the bound of a second or later type parameter of its trait.
+- `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1, or a trait names an unknown supertrait.
 - `E1260`: `?` operand is not `Result[T, E]`.
 - `E1261`: `?` used outside a function body or in a function without a `Result` return type.
 - `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.
@@ -189,9 +191,9 @@ Recent core-language additions:
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
 - `E2100`: import names a module that does not resolve to any file.
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
-- `E2102`: symbol not accessible: a private item or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
+- `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
 - `E2103`: module import cycle (including a module importing itself).
-- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits or several bounds of a type parameter have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
+- `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
 - `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`.
 - `E2107`: locked path dependency missing or its checksum differs from `aic.lock`.
@@ -334,6 +336,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1342` | `drop` of a trait `Drop` has a default body. | End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
+| `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
+| `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |

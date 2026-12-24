@@ -55,6 +55,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - A method of an `impl Type` block has its own modifier: without `pub` only its module calls it, also when the type is `pub`. The methods of an `impl Trait[Type]` block have none: they are visible where the trait is. The generated `Type::default()` is as visible as the type.
   - A public function can return a value of a private type. Another module can keep the value, pass it on and call its `pub` methods, but it cannot name the type, read or set a field, or match on it (`E2102`).
   - `type` aliases and `const` items have no modifier (`E1091`); every module can use them.
+  - A public trait with a private [supertrait](./generics.md#supertraits) can be used everywhere, and implemented only in the module of the supertrait.
 - Package boundary: every loaded module belongs to exactly one package.
   - A file under the root of a dependency (a directory with its own `aic.toml`, listed under `[dependencies]`) belongs to that dependency's package. When package roots nest (a dependency in `deps/util` inside the project), the deepest root that contains the file wins.
   - Every other file belongs to the project's package: the directory of the nearest `aic.toml` above the entry file.
@@ -97,6 +98,7 @@ A type can have several methods with one name: an inherent one, and one of each 
 
 - When two traits of one step have the method, the call is `E2104`, for example ``ambiguous method 'show' of 'P': it comes from trait 'a.one.ShowA' and trait 'b.two.ShowB'``. A function with a bound says which one: `fn show_of[T: ShowA](value: T) -> Int { value.show() }`. In a module that imports only one of the traits, the call needs no bound.
 - A method that an `impl` takes from the [default body](./generics.md#default-method-bodies) in the trait is a method of that trait in this order too. So an inherent method with its name comes first in a call on a value, and the trait's method still runs through a bound and in the default bodies.
+- A method of a trait hides the one with its name in a [supertrait](./generics.md#supertraits), so the two are not ambiguous.
 - `impl` blocks of one trait for `Vec[Int]` and for `Vec[String]` are told apart by the type of the value. A path has no value, so `Vec::total` is `E2104` there.
 - A `for` loop calls an inherent `iter` or `next`, or the one of the traits of `std.iterator`. Other traits with such a method do not change the loop.
 - Only the method of a trait `Drop` runs at the end of a value. Another trait can have a method `drop`.

@@ -6455,9 +6455,8 @@ impl<'a> Generator<'a> {
 
     /// The method that runs for a call of `symbol` on a value of type `ty`, with
     /// its name. The checker chose `symbol`. A method of a trait, which a call
-    /// through a bound names, stands for that of the `impl` for `ty`. For a trait
-    /// with several type parameters the call is in a default body, which has the
-    /// others too.
+    /// through a bound names, stands for that of the `impl` for `ty` and for the
+    /// other type arguments of the trait, which the checker has with the call.
     pub(super) fn called_method(
         &self,
         symbol: Option<ir::SymbolId>,
@@ -6466,11 +6465,13 @@ impl<'a> Generator<'a> {
         let symbol = symbol?;
         let method = match self.program.trait_method_impls.get(&symbol) {
             Some(impls) => {
-                let mut types = vec![crate::typecheck::impl_type_key(&render_type(ty))];
-                for param in &impls.other_params {
-                    let ty = self.active_type_bindings.as_ref()?.get(param)?;
-                    types.push(crate::typecheck::impl_type_key(ty));
-                }
+                let of_call = self.call_type_args.last().and_then(Option::as_ref);
+                let others = of_call.filter(|it| it.callee == symbol);
+                let others = others.map_or(&[][..], |it| &it.types);
+                let own = render_type(ty);
+                let types: Vec<_> = (std::iter::once(&own).chain(others))
+                    .map(|ty| crate::typecheck::impl_type_key(ty))
+                    .collect();
                 impls.find(&types)?
             }
             None => symbol,
@@ -6583,12 +6584,12 @@ impl<'a> Generator<'a> {
 
         match (expected, found) {
             (LType::DynTrait(expected_trait), LType::DynTrait(found_trait)) => {
-                expected_trait == found_trait
+                expected_trait == found_trait || self.is_dyn_supertrait(expected_trait, found_trait)
             }
             (LType::DynTrait(expected_trait), concrete) => {
                 let concrete_repr = render_type(concrete);
                 self.ensure_dyn_trait_info(expected_trait, span)
-                    .map(|info| info.impl_methods.contains_key(&concrete_repr))
+                    .map(|info| info.implementors.contains(&concrete_repr))
                     .unwrap_or(false)
             }
             (LType::Async(expected_inner), LType::Async(found_inner)) => {
@@ -6744,6 +6745,10 @@ impl<'a> Generator<'a> {
             if found_trait == trait_name {
                 return Some(value);
             }
+            if self.is_dyn_supertrait(trait_name, found_trait) {
+                let found_trait = found_trait.clone();
+                return self.gen_dyn_upcast(value, &found_trait, trait_name, span, fctx);
+            }
             self.diagnostics.push(
                 Diagnostic::error(
                     "E5014",
@@ -6754,7 +6759,7 @@ impl<'a> Generator<'a> {
                     self.file,
                     span,
                 )
-                .with_help("coerce from a concrete type that implements the target trait"),
+                .with_help("coerce from a concrete type that implements the target trait, or from the `dyn` value of a trait with this supertrait"),
             );
             return None;
         }
@@ -6768,7 +6773,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  {} = bitcast [{} x i8*]* @{} to i8*",
             vtable_ptr,
-            trait_info.methods.len(),
+            trait_info.methods.len() + trait_info.supertraits.len(),
             vtable_global
         ));
 
@@ -6796,7 +6801,7 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(value, fctx))
     }
 
-    fn ensure_dyn_trait_info(
+    pub(super) fn ensure_dyn_trait_info(
         &mut self,
         trait_name: &str,
         span: crate::span::Span,
@@ -6814,134 +6819,151 @@ impl<'a> Generator<'a> {
         let resolved_trait_name = trait_def.name.clone();
         let mut methods = Vec::new();
         let mut method_index = BTreeMap::new();
-        for method in &trait_def.methods {
-            if !method.generics.is_empty() {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E5019",
-                        format!(
-                            "dyn trait '{}' method '{}' cannot be generic",
-                            resolved_trait_name,
-                            method_base_name(&method.name)
-                        ),
-                        self.file,
-                        method.span,
-                    )
-                    .with_help("remove method generics for dyn dispatch"),
-                );
-                return None;
-            }
-            if method.params.is_empty() {
-                self.diagnostics.push(Diagnostic::error(
-                    "E5019",
-                    format!(
-                        "dyn trait '{}' method '{}' is missing receiver parameter",
-                        resolved_trait_name,
-                        method_base_name(&method.name)
-                    ),
-                    self.file,
-                    method.span,
-                ));
-                return None;
-            }
-
-            let receiver_repr = self
-                .type_map
-                .get(&method.params[0].ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            if receiver_repr.trim() != "Self" {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E5019",
-                        format!(
-                            "dyn trait '{}' method '{}' is not object-safe: first parameter must be Self",
-                            resolved_trait_name,
-                            method_base_name(&method.name)
-                        ),
-                        self.file,
-                        method.span,
-                    )
-                    .with_help("use `self: Self` as the first parameter"),
-                );
-                return None;
-            }
-
-            let mut param_tys = Vec::new();
-            for param in method.params.iter().skip(1) {
-                let raw = self
-                    .type_map
-                    .get(&param.ty)
-                    .cloned()
-                    .unwrap_or_else(|| "<?>".to_string());
-                if type_uses_self_repr(&raw) {
+        for (def, of, names) in self.traits_of_dyn(trait_def) {
+            let resolved_trait_name = &def.name;
+            let mut own_names = BTreeSet::new();
+            for method in &def.methods {
+                if of.name == "Drop" && method_base_name(&method.name) == "drop" {
+                    // It runs with the end of the box.
+                    continue;
+                }
+                if !method.generics.is_empty() {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "E5019",
                             format!(
-                                "dyn trait '{}' method '{}' is not object-safe: Self appears outside receiver",
+                                "dyn trait '{}' method '{}' cannot be generic",
                                 resolved_trait_name,
                                 method_base_name(&method.name)
                             ),
                             self.file,
                             method.span,
                         )
-                        .with_help("remove `Self` from non-receiver parameters"),
+                        .with_help("remove method generics for dyn dispatch"),
                     );
                     return None;
                 }
-                param_tys.push(self.type_from_id(param.ty, param.span)?);
-            }
-
-            let ret_raw = self
-                .type_map
-                .get(&method.ret_type)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
-            if type_uses_self_repr(&ret_raw) {
-                self.diagnostics.push(
-                    Diagnostic::error(
+                if method.params.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
                         "E5019",
                         format!(
-                            "dyn trait '{}' method '{}' is not object-safe: Self appears in return type",
+                            "dyn trait '{}' method '{}' is missing receiver parameter",
                             resolved_trait_name,
                             method_base_name(&method.name)
                         ),
                         self.file,
                         method.span,
-                    )
-                    .with_help("use concrete return types for dyn dispatch"),
-                );
-                return None;
-            }
-            let mut ret = self.type_from_id(method.ret_type, method.span)?;
-            if method.is_async {
-                ret = LType::Async(Box::new(ret));
-            }
+                    ));
+                    return None;
+                }
 
-            let name = method_base_name(&method.name).to_string();
-            if method_index.contains_key(&name) {
-                self.diagnostics.push(Diagnostic::error(
-                    "E5019",
-                    format!(
-                        "duplicate dyn trait method '{}' in trait '{}'",
-                        name, resolved_trait_name
-                    ),
-                    self.file,
-                    method.span,
-                ));
-                return None;
+                let type_of = |ty: &ir::TypeId| match self.type_map.get(ty) {
+                    Some(ty) => substitute_type_vars(ty, &names),
+                    None => "<?>".to_string(),
+                };
+                let receiver_repr = type_of(&method.params[0].ty);
+                let param_reprs: Vec<_> = (method.params.iter().skip(1))
+                    .map(|param| (type_of(&param.ty), param.span))
+                    .collect();
+                let ret_raw = type_of(&method.ret_type);
+                if receiver_repr.trim() != "Self" {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E5019",
+                            format!(
+                                "dyn trait '{}' method '{}' is not object-safe: first parameter must be Self",
+                                resolved_trait_name,
+                                method_base_name(&method.name)
+                            ),
+                            self.file,
+                            method.span,
+                        )
+                        .with_help("use `self: Self` as the first parameter"),
+                    );
+                    return None;
+                }
+
+                let mut param_tys = Vec::new();
+                for (raw, param_span) in param_reprs {
+                    if type_uses_self_repr(&raw) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E5019",
+                                format!(
+                                    "dyn trait '{}' method '{}' is not object-safe: Self appears outside receiver",
+                                    resolved_trait_name,
+                                    method_base_name(&method.name)
+                                ),
+                                self.file,
+                                method.span,
+                            )
+                            .with_help("remove `Self` from non-receiver parameters"),
+                        );
+                        return None;
+                    }
+                    param_tys.push(self.parse_type_repr(&raw, param_span)?);
+                }
+
+                if type_uses_self_repr(&ret_raw) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E5019",
+                            format!(
+                                "dyn trait '{}' method '{}' is not object-safe: Self appears in return type",
+                                resolved_trait_name,
+                                method_base_name(&method.name)
+                            ),
+                            self.file,
+                            method.span,
+                        )
+                        .with_help("use concrete return types for dyn dispatch"),
+                    );
+                    return None;
+                }
+                let mut ret = self.parse_type_repr(&ret_raw, method.span)?;
+                if method.is_async {
+                    ret = LType::Async(Box::new(ret));
+                }
+
+                let name = method_base_name(&method.name).to_string();
+                if own_names.contains(&name) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "E5019",
+                        format!(
+                            "duplicate dyn trait method '{}' in trait '{}'",
+                            name, resolved_trait_name
+                        ),
+                        self.file,
+                        method.span,
+                    ));
+                    return None;
+                }
+                // The nearest trait with the method hides the others.
+                method_index.entry(name.clone()).or_insert(methods.len());
+                own_names.insert(name.clone());
+                let mut modes = vec![ParamMode::Use; param_tys.len() + 1];
+                let impls = self.program.trait_method_impls.get(&method.symbol);
+                for symbol in impls.into_iter().flat_map(|impls| impls.symbols()) {
+                    let of_impl = self.modes_of_symbol(symbol);
+                    for (index, mode) in modes.iter_mut().enumerate().skip(1) {
+                        if of_impl.get(index) != Some(&ParamMode::Use) {
+                            *mode = ParamMode::Take;
+                        }
+                    }
+                }
+                methods.push(DynTraitMethodInfo {
+                    name,
+                    of: of.name.clone(),
+                    symbol: method.symbol,
+                    other_args: of.args[1..].to_vec(),
+                    modes,
+                    params: param_tys,
+                    ret,
+                });
             }
-            method_index.insert(name.clone(), methods.len());
-            methods.push(DynTraitMethodInfo {
-                name,
-                modes: vec![ParamMode::Use; param_tys.len() + 1],
-                params: param_tys,
-                ret,
-            });
         }
 
-        let mut impl_methods: BTreeMap<String, BTreeMap<String, ir::SymbolId>> = BTreeMap::new();
+        let mut implementors = BTreeSet::new();
         for item in &self.program.items {
             let ir::Item::Impl(impl_def) = item else {
                 continue;
@@ -6970,28 +6992,24 @@ impl<'a> Generator<'a> {
             let Some(target_repr) = self.normalize_type_repr(&target_raw, span) else {
                 continue;
             };
-            let mut methods_for_impl = BTreeMap::new();
-            for method in &impl_def.methods {
-                let name = method_base_name(&method.name);
-                methods_for_impl.insert(name.to_string(), method.symbol);
-                let Some(index) = method_index.get(name) else {
-                    continue;
-                };
-                let info: &mut DynTraitMethodInfo = &mut methods[*index];
-                let modes = self.modes_of_symbol(method.symbol);
-                for (index, mode) in info.modes.iter_mut().enumerate().skip(1) {
-                    if modes.get(index) != Some(&ParamMode::Use) {
-                        *mode = ParamMode::Take;
-                    }
-                }
-            }
-            impl_methods.insert(target_repr, methods_for_impl);
+            implementors.insert(target_repr);
         }
 
+        let supertraits = self.program.dyn_supertraits.get(&resolved_trait_name);
+        let is_object = |name: &String| {
+            (self.program.items.iter()).any(|item| {
+                matches!(item, ir::Item::Trait(def) if def.name == *name && def.generics.is_empty())
+            })
+        };
+        let supertraits = (supertraits.into_iter().flatten())
+            .map(|it| it.name.clone())
+            .filter(is_object)
+            .collect();
         let info = DynTraitInfo {
             methods,
             method_index,
-            impl_methods,
+            implementors,
+            supertraits,
         };
         self.dyn_traits
             .insert(resolved_trait_name.clone(), info.clone());
@@ -7120,7 +7138,7 @@ impl<'a> Generator<'a> {
             return Some((global, dyn_info));
         }
 
-        let Some(impl_methods) = dyn_info.impl_methods.get(&concrete_repr) else {
+        if !dyn_info.implementors.contains(&concrete_repr) {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E5014",
@@ -7134,26 +7152,12 @@ impl<'a> Generator<'a> {
                 .with_help("add a matching trait impl before coercing to dyn"),
             );
             return None;
-        };
+        }
 
         let mut entry_exprs = Vec::new();
         for method in &dyn_info.methods {
-            let Some(symbol) = impl_methods.get(&method.name) else {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E5014",
-                        format!(
-                            "impl for '{}' is missing method '{}' required by dyn trait '{}'",
-                            concrete_repr, method.name, trait_name
-                        ),
-                        self.file,
-                        span,
-                    )
-                    .with_help("implement all trait methods for dyn dispatch"),
-                );
-                return None;
-            };
-            let Some(impl_llvm_name) = self.fn_llvm_names.get(symbol).cloned() else {
+            let function = self.dyn_method_function(method, concrete_ty, span);
+            let Some(impl_llvm_name) = function else {
                 self.diagnostics.push(Diagnostic::error(
                     "E5012",
                     "internal codegen error: missing LLVM name for dyn impl method",
@@ -7163,8 +7167,10 @@ impl<'a> Generator<'a> {
                 return None;
             };
 
-            let wrapper_llvm_name =
-                crate::mangle::join("aic_dynwrap", &[trait_name, &method.name, &concrete_repr]);
+            // The tables of all traits that have the method share it.
+            let mut wrapper_parts = vec![method.of.as_str(), &method.name, &concrete_repr];
+            wrapper_parts.extend(method.other_args.iter().map(String::as_str));
+            let wrapper_llvm_name = crate::mangle::join("aic_dynwrap", &wrapper_parts);
             self.emit_dyn_wrapper_if_needed(
                 &wrapper_llvm_name,
                 &impl_llvm_name,
@@ -7177,6 +7183,13 @@ impl<'a> Generator<'a> {
                 "i8* bitcast ({}* @{} to i8*)",
                 wrapper_fn_ty, wrapper_llvm_name
             ));
+        }
+
+        for supertrait in &dyn_info.supertraits {
+            let (table, info) =
+                self.ensure_dyn_vtable_for_concrete(supertrait, concrete_ty, span)?;
+            let len = info.methods.len() + info.supertraits.len();
+            entry_exprs.push(format!("i8* bitcast ([{len} x i8*]* @{table} to i8*)"));
         }
 
         let global_name = crate::mangle::join("aic_dyn_vtable", &[trait_name, &concrete_repr]);
@@ -7905,7 +7918,7 @@ impl<'a> Generator<'a> {
 
     /// The type arguments that the checker chose for the call `node`, with the
     /// types of the instance that is generated now.
-    fn type_args_of_call(&self, node: ir::NodeId) -> Option<ir::CallTypeArgs> {
+    pub(super) fn type_args_of_call(&self, node: ir::NodeId) -> Option<ir::CallTypeArgs> {
         let mut chosen = self.program.call_type_args.get(&node)?.clone();
         if let Some(active) = &self.active_type_bindings {
             for ty in &mut chosen.types {
@@ -8056,7 +8069,7 @@ impl<'a> Generator<'a> {
 
     /// The instance of a function with the type arguments that the checker
     /// chose for a call.
-    fn instance_with_type_args(
+    pub(super) fn instance_with_type_args(
         &mut self,
         chosen: &ir::CallTypeArgs,
         span: crate::span::Span,

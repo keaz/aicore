@@ -298,9 +298,46 @@ pub struct TraitDef {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attrs: Vec<Attribute>,
     pub generics: Vec<GenericParam>,
+    /// `trait Solid[T]: Shape + Named`: the traits that a type has to implement
+    /// to implement this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supertraits: Vec<Supertrait<TypeExpr>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     pub span: Span,
+}
+
+/// A trait after the `:` of a trait declaration. `T` is a type of the syntax tree
+/// or of the IR.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Supertrait<T> {
+    pub name: String,
+    /// `[T, Int]` of `trait Meters[T]: Convert[T, Int]`. Empty when only the name
+    /// is written.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<T>,
+    pub span: Span,
+}
+
+/// The supertraits of a declaration as the program writes them, with the `:` in
+/// front, and nothing when there are none.
+pub fn supertrait_clause<T>(
+    supertraits: &[Supertrait<T>],
+    type_text: impl Fn(&T) -> String,
+) -> String {
+    let written: Vec<String> = (supertraits.iter())
+        .map(|it| match &it.args[..] {
+            [] => it.name.clone(),
+            args => {
+                let args: Vec<String> = args.iter().map(&type_text).collect();
+                format!("{}[{}]", it.name, args.join(", "))
+            }
+        })
+        .collect();
+    match written.is_empty() {
+        true => String::new(),
+        false => format!(": {}", written.join(" + ")),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

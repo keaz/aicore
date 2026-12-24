@@ -565,9 +565,9 @@ impl Checker<'_> {
         }
         let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
         let sig = self.fn_sig_for_key(&site.callee);
-        let bounds = sig.and_then(|sig| sig.generic_bounds.get(param));
+        let bounds = self.traits_of_param(sig, param);
         // A missing trait of a bound is `E1258`.
-        let has_bound = (bounds.into_iter().flatten()).any(|it| self.core_trait_of(it).is_some());
+        let has_bound = bounds.iter().any(|it| self.core_trait_of(it).is_some());
         let is_total = |sig: Option<&FnSig>| {
             let facts = sig.and_then(|sig| self.total_fns.get(&sig.symbol?));
             facts.is_some_and(|facts| facts.is_total)

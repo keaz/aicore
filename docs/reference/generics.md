@@ -20,7 +20,9 @@ call_type_args   = "::" type_args ;   (* before a call's arguments: f::[Int](x) 
 fn_decl          = "fn" ident generics? "(" ... ")" "->" type where_clause? ... ;
 struct_decl      = "struct" ident generics? "{" ... "}" ... ;
 enum_decl        = "enum" ident generics? "{" ... "}" ;
-trait_decl       = "trait" ident generics? (";" | "{" trait_method* "}") ;
+trait_decl       = "trait" ident generics? supertraits? (";" | "{" trait_method* "}") ;
+supertraits      = ":" supertrait ("+" supertrait)* ;
+supertrait       = trait_name type_args? ;         (* `Shape`, `Convert[T, Int]` *)
 trait_method     = ("async" | "unsafe")* "fn" ident generics? "(" ... ")" "->" type where_clause? ... (";" | block) ;
 impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 ```
@@ -71,6 +73,7 @@ impl_decl        = "impl" type (";" | "{" impl_method* "}") ;
 - Inherent impl targets are named types (`struct` or `enum`, `E1106` otherwise) and can expose generic behavior through method-level generics: `impl Box { fn get[T](self: Box[T]) -> T { self.value } }`.
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
 - A trait method can have a body, which an `impl` can leave out: see [Default method bodies](#default-method-bodies).
+- A trait can ask for other traits: see [Supertraits](#supertraits).
 - Traits do not support associated types (`E1084`) or associated constants (`E1085`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`). They are roadmap Wave 4, item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
 - Built-in constructor behavior participates in generic inference:
   - `Some(v)` => `Option[T]`
@@ -118,12 +121,65 @@ fn main() -> Int effects { io } capabilities { io } {
 - A method without a default body stays required (`E1107`), and an own method of an `impl` must match the signature of the trait (`E1108`).
 - The names in a default body mean what they mean in the module of the trait. It can use private functions, constants and types of that module, and the `impl` can be in another one. The method is as visible as the trait.
 - Everything else works as for a method that the `impl` writes: calls through a bound, by the path (`Square::describe(s)`), as a function value and on a `dyn` value; `self`, `&self` and `&mut self`; type parameters of the method; `async`; `#[no_share]`. A value with one owner has one owner in the default body too, and its `drop` runs at the same place.
-- An `impl` must fit the bodies that it takes. A type that does not satisfy a bound of the trait is `E1258` there. A type with one owner is `E1328` when a body copies a value of the type (`[self, self]`): write the method in this `impl`, or change the body so that it moves the value.
+- An `impl` must fit the bodies that it takes. A type without a [supertrait](#supertraits) of the trait is `E1349` there, also when the `impl` takes no body. A type with one owner is `E1328` when a body copies a value of the type (`[self, self]`): write the method in this `impl`, or change the body so that it moves the value.
 - The method `drop` of a trait `Drop` cannot have a default body (`E1342`), because each type needs its own end. A method of a trait cannot have a contract, with a body or without one (`E1089`).
 - When a type has the same method from the default bodies of two traits, a call on a value is `E2104`, as for [methods with equal names](./modules.md#methods-with-equal-names). A function with a bound says which one.
 - A default body is a generic function, so a recursion through it needs stack for each call: there is no [guaranteed tail call](../runtime-performance/tail-call-optimization.md).
 
 `examples/core/trait_default_methods.aic` is a runnable program, and `examples/core/trait_default_methods_invalid.aic` shows the errors.
+
+## Supertraits
+
+A trait can name supertraits after a colon. A type that implements the trait must implement the supertraits too, so everything that has the trait has their methods.
+
+```aic
+import std.io;
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+trait Solid[T]: Shape {
+    fn height(self: T) -> Int;
+    fn volume(self: T) -> Int { self.area() * self.height() }
+}
+
+struct Crate { side: Int }
+
+impl Shape[Crate] {
+    fn area(self: Crate) -> Int { self.side * self.side }
+}
+
+impl Solid[Crate] {
+    fn height(self: Crate) -> Int { self.side }
+}
+
+fn area_of[S: Shape](shape: S) -> Int { shape.area() }
+
+fn both[S: Solid](solid: S) -> Int { area_of(solid) + solid.volume() }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(both(Crate { side: 3 })); // 36
+    0
+}
+```
+
+- `trait Solid[T]: Shape + Named` has two supertraits. A supertrait is a trait name, with its module in front where needed. The bounds of the first type parameter mean the same: `trait Solid[T: Shape]`.
+- **At the `impl`.** `impl Solid[Crate]` without `impl Shape[Crate]` is `E1349`, and the help names the missing `impl`. The two can be in any order and in different modules.
+- **At a bound.** `S: Solid` gives the methods of `Shape`, also over several levels, and an `S` goes to a function with the bound `S: Shape`. A trait that two paths reach counts once: with `Left: Base` and `Right: Base`, `x.id()` of `Base` is not ambiguous for `T: Left + Right`.
+- **In a default body** `self` has the methods of the supertraits.
+- **Equal names.** A method of a trait hides the one with its name in its supertraits. This holds for a bound, for a `dyn` value and for a call on a value of a known type. For the method of the supertrait, pass the value to a function with the bound `T: Shape`. Two supertraits with the same method, when neither is a supertrait of the other, make the call `E2104`.
+- **Type arguments.** A supertrait with several type parameters gets all its type arguments. The first one is the type that implements the trait: `trait Count[T]: Convert[T, Int]`. The name alone stands for `Shape[T]`. A trait without type parameters writes `Self` there: `trait Count: Convert[Self, Int]`. This is also the way to a bound for a trait with several type parameters, because `T: Count` is a bound and `T: Convert` is not (`E1259`).
+  - One supertrait can stand there twice with different type arguments: `trait Dual[T]: Convert[T, Int] + Convert[T, String]`. A call `x.convert()` is then `E2104`. Declare a trait with only one of them, such as `trait Count[T]: Convert[T, Int];`, and use it as the bound of a function that makes the call.
+- **Core traits.** `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone` work as supertraits: `trait Key[K]: Eq + Hash + Display` makes `a == b` and `f"{a}"` valid for a `K: Key`. A type of the language, such as `Int`, has them without an `impl`.
+- **`Send` and `Sync`.** `trait Job[T]: Send` accepts only types that can go to another thread, and a `T: Job` can be sent. The types have the traits by the rules in [Memory](./memory.md#values-that-cross-threads).
+- **`Drop`.** `trait Lease[T]: Drop` accepts only types with a `drop` method. It gives no way to call `drop`: that stays `E1374`.
+- **`dyn`.** A `dyn Solid` has the methods of `Shape` and becomes a `dyn Shape`: see [Dyn Trait Objects](./dyn-trait-objects.md#supertraits).
+- **Private supertraits.** A public trait can have a private supertrait. Then only the module of the supertrait can implement the public trait, and other modules can use it as a bound and call its methods. A private supertrait of another module is `E2102`.
+- Wrong declarations are errors at the supertrait: an unknown trait is `E1259`. `E1350` is a cycle, a trait that is its own supertrait, a supertrait that is named twice with the same type arguments, a wrong number of type arguments, and a first type argument that is not the type of the trait (`trait Solid[T]: Shape[Int]`).
+- The bounds of the other type parameters of a trait (`trait Convert[T, U: Shape]`) hold at each `impl` too. A type that does not satisfy one is `E1258` there.
+
+`examples/core/supertraits.aic` is a runnable program, and `examples/core/supertraits_invalid.aic` shows the errors.
 
 ## Example
 

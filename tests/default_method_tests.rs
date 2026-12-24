@@ -656,7 +656,11 @@ impl Differ[Int] {}
 impl Differ[Plain] {}
 fn main() -> Int { 0 }
 "#,
-        &[("E1258", "impl Differ[Plain", "'Plain' does not satisfy")],
+        &[(
+            "E1349",
+            "impl Differ[Plain",
+            "'Plain' does not implement 'Eqv'",
+        )],
     );
 }
 

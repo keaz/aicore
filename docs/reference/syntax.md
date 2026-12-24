@@ -81,7 +81,9 @@ intrinsic_decl = "intrinsic" "fn" ident generics? "(" param_list? ")" "->" type
 
 struct_decl    = "struct" ident generics? struct_body ;
 enum_decl      = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
-trait_decl     = "trait" ident generics? ( ";" | "{" trait_member* "}" ) ;
+trait_decl     = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
+supertraits    = ":" supertrait ( "+" supertrait )* ;
+supertrait     = module_path type_args? ;
 impl_decl      = "impl" type_path type_args? ( ";" | "{" impl_member* "}" ) ;
 type_alias     = "type" ident generics? "=" type ";" ;
 const_decl     = "const" ident ":" type "=" expr ";" ;
@@ -135,6 +137,7 @@ highest
   - `impl Type { ... }` adds methods to a struct or an enum.
   - `impl Trait[Type];` and `impl Trait[Type] { ... }` implement a trait.
   - `impl Trait for Type` is an error with a fix (`E1324`).
+- A trait can name [supertraits](./generics.md#supertraits) after a colon: `trait Solid[T]: Shape + Convert[T, Int] { .. }`.
 - A trait block holds methods only. A method ends with `;`, or has a [default body](./generics.md#default-method-bodies): `fn twice(self: T) -> Int { self.area() * 2 }`. These members are errors; the parser skips the member and keeps parsing the file:
   - associated types (`type Output;`, `type Output = Int;`) in trait or impl blocks: `E1084`
   - associated constants (`const MAX: Int;`) in trait or impl blocks: `E1085`

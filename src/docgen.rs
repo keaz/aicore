@@ -860,7 +860,10 @@ fn render_trait_signature(
     trait_def: &ir::TraitDef,
     types: &BTreeMap<ir::TypeId, String>,
 ) -> String {
-    let generics = render_generic_params(&trait_def.generics);
+    let mut generics = render_generic_params(&trait_def.generics);
+    generics += &crate::ast::supertrait_clause(&trait_def.supertraits, |ty| {
+        types.get(ty).cloned().unwrap_or_else(|| "<?>".to_string())
+    });
     if trait_def.methods.is_empty() {
         return format!("trait {}{};", trait_def.name, generics);
     }

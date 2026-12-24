@@ -1529,6 +1529,17 @@ impl LspServer {
                         MOD_DECLARATION | MOD_DEFINITION,
                     );
                     push_generic_param_tokens(&mut tokens, &source, &trait_def.generics);
+                    for supertrait in &trait_def.supertraits {
+                        let name = supertrait.name.rsplit('.').next();
+                        push_named_semantic_token(
+                            &mut tokens,
+                            &source,
+                            name.unwrap_or_default(),
+                            supertrait.span,
+                            TOKEN_INTERFACE,
+                            0,
+                        );
+                    }
                     for method in &trait_def.methods {
                         let mut modifiers = MOD_DECLARATION | MOD_DEFINITION;
                         if method.is_async {
@@ -4472,7 +4483,8 @@ fn render_enum_variant_signature(enum_name: &str, variant: &ast::VariantDef) -> 
 }
 
 fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
-    let generics = render_generic_params(&trait_def.generics, "<", ">");
+    let mut generics = render_generic_params(&trait_def.generics, "<", ">");
+    generics += &ast::supertrait_clause(&trait_def.supertraits, render_type_expr);
     if trait_def.methods.is_empty() {
         return format!(
             "{}trait {}{};",

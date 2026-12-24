@@ -11,8 +11,8 @@ use std::fmt::{self, Write};
 use serde_json::Value;
 
 use crate::ast::{
-    self, decode_internal_const, decode_internal_type_alias, Attribute, AttributeArg,
-    AttributeValue, AttributeValueKind, BinOp, BoolLiteral, UnaryOp, Visibility,
+    self, decode_internal_const, decode_internal_type_alias, supertrait_clause, Attribute,
+    AttributeArg, AttributeValue, AttributeValueKind, BinOp, BoolLiteral, UnaryOp, Visibility,
 };
 use crate::diagnostics::Diagnostic;
 use crate::ir;
@@ -1603,6 +1603,8 @@ impl<'a> Printer<'a> {
         self.out.push_str("trait ");
         self.out.push_str(&t.name);
         self.out.push_str(&format_generic_params(&t.generics));
+        let supertraits = supertrait_clause(&t.supertraits, |ty| self.display_type(ty));
+        self.out.push_str(&supertraits);
         if t.methods.is_empty() && !self.has_comments_inside(open) {
             self.out.push(';');
             self.trailing(t.span.end);

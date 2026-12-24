@@ -1,4 +1,4 @@
-use crate::ast::{Attribute, BinOp, RangeBound, StructShape, UnaryOp, Visibility};
+use crate::ast::{Attribute, BinOp, RangeBound, StructShape, Supertrait, UnaryOp, Visibility};
 use crate::span::Span;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,6 +94,19 @@ pub struct Program {
     /// Filled by the driver after type checking; not part of the serialized IR.
     #[serde(skip)]
     pub trait_method_impls: TraitMethodImpls,
+    /// All supertraits of each trait that `dyn` can have, the nearest first, with
+    /// `Self` as the first type argument. Filled by the driver after type checking;
+    /// not part of the serialized IR.
+    #[serde(skip)]
+    pub dyn_supertraits: BTreeMap<String, Vec<TraitRef>>,
+}
+
+/// A trait with its type arguments, such as `Convert[Mile, Int]`. The first one is
+/// the type that has the trait, also for a trait without type parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitRef {
+    pub name: String,
+    pub args: Vec<String>,
 }
 
 /// The methods that implement each method of a trait. A call through a bound, or
@@ -401,6 +414,8 @@ pub struct TraitDef {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attrs: Vec<Attribute>,
     pub generics: Vec<GenericParam>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supertraits: Vec<Supertrait<TypeId>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     pub span: Span,

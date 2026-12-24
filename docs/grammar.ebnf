@@ -178,7 +178,9 @@ variant_field      = ident ":" type ;
 
 (* Associated types and constants (E1084, E1085), contracts (E1089) and `total`
    (E1371) are errors in a trait. A method with a block has a default body. *)
-trait_decl         = "trait" ident generics? ( ";" | "{" trait_member* "}" ) ;
+trait_decl         = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
+supertraits        = ":" supertrait ( "+" supertrait )* ;
+supertrait         = module_path type_args? ;
 trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method_signature
                      effects_clause? capabilities_clause? ( ";" | block ) ;
 

@@ -417,6 +417,11 @@ impl<'a> Uses<'a> {
             }
             ast::Item::Trait(def) => {
                 self.visit_generics(&def.generics);
+                for supertrait in &def.supertraits {
+                    self.visit_name(&supertrait.name, Group::Traits);
+                    let args = supertrait.args.iter();
+                    args.for_each(|ty| self.visit_type_expr(ty));
+                }
                 def.methods.iter().for_each(|it| self.visit_function(it));
             }
             ast::Item::Impl(def) => {
@@ -1237,6 +1242,11 @@ mod tests {
                     impl Size[Room] { fn size(self: Room) -> Int { self.n } }\n\
                     fn main() -> Int { Room { n: 1 }.size() }"),
             (true, "fn all[T: Size](x: T) -> Int { x.size() }\nfn main() -> Int { 0 }"),
+            (true, "trait Room[T]: Size { fn wide(self: T) -> Int; }\nfn main() -> Int { 0 }"),
+            (true, "trait Room[T]: a.util.Size { fn wide(self: T) -> Int; }\nfn main() -> Int { 0 }"),
+            (true, "trait Room[T: Size] { fn wide(self: T) -> Int; }\nfn main() -> Int { 0 }"),
+            (true, "trait To[T, U] { fn to(self: T) -> U; }\n\
+                    trait ToId[T]: To[T, Id];\nfn main() -> Int { 0 }"),
             (true, "fn main() -> Int requires LIMIT > 1 { 0 }"),
             (true, "const MORE: Int = LIMIT + 1;\nfn main() -> Int { 0 }"),
             (true, "struct Room { n: Int = LIMIT }\nfn main() -> Int { 0 }"),

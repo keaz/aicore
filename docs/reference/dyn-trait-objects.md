@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Generics](./generics.md), [Expressions](./expressions.md), [Memory](./memory.md)
 
-This page describes runtime trait objects using `dyn Trait`. Object safety is checked in `src/typecheck.rs`; the fat pointer, vtables and dispatch are generated in `src/codegen/generator_core.rs`.
+This page describes runtime trait objects using `dyn Trait`. Object safety is checked in `src/typecheck.rs`; the fat pointer, vtables and dispatch are generated in `src/codegen/generator_core.rs` and `src/codegen/generator_dyn.rs`.
 
 ## What `dyn Trait` means
 
@@ -115,6 +115,7 @@ A trait can be used as `dyn Trait` only when it is object-safe:
 - The first method parameter must be `Self`.
 - `Self` may only appear in the receiver position (`other: Self` and `o: Option[Self]` are rejected).
 - `Self` may not appear in return types (`-> Self`, `-> Option[Self]`).
+- All [supertraits](#supertraits) follow these rules too. `Eq`, `Ord` and `Clone` do not, because their methods take or return a second value of the type.
 
 Violations are reported by `aic check` as `E1370` where the trait is used as `dyn Trait`; a trait that is never used as `dyn` is not checked for object safety.
 
@@ -129,6 +130,45 @@ fn check(c: dyn Cmp) -> Int { 0 }
 
 fn main() -> Int { 0 }
 ```
+
+## Supertraits
+
+A `dyn Solid` has the methods of `Solid` and of all its [supertraits](./generics.md#supertraits). Where a `dyn Shape` is expected, a `dyn Solid` becomes one when `Shape` is a supertrait of `Solid`, also over several levels.
+
+```aic
+trait Shape {
+    fn area(self: Self) -> Int;
+}
+
+trait Solid: Shape {
+    fn height(self: Self) -> Int;
+}
+
+struct Crate { side: Int }
+
+impl Shape[Crate] {
+    fn area(self: Crate) -> Int { self.side * self.side }
+}
+
+impl Solid[Crate] {
+    fn height(self: Crate) -> Int { self.side }
+}
+
+fn area_of(shape: dyn Shape) -> Int { shape.area() }
+
+fn main() -> Int {
+    let solid: dyn Solid = Crate { side: 3 };
+    solid.height() * solid.area() + area_of(solid) - 36
+}
+```
+
+- The conversion copies nothing. The new value has the same box and the vtable of the supertrait. The value in the box ends with the last value that uses the box, as before.
+- The other direction is an error: a `dyn Shape` does not become a `dyn Solid`, because the type in the box may have no `impl Solid`.
+- A container that exists is not converted: a `Vec[dyn Solid]` is not a `Vec[dyn Shape]`. A new `Vec[dyn Shape]` takes a `dyn Solid` as an element.
+- A supertrait can have type parameters: `trait Count: Convert[Self, Int]`. The `dyn Count` has its methods, and there is no `dyn Convert` to turn it into.
+- When two supertraits have a method with one name, a call of it is `E2104`. Convert the value first: `let left: dyn Left = value;`. A method of the trait itself hides those of its supertraits.
+- `Display`, `Debug` and `Hash` can be supertraits. Then `value.display()` works on the `dyn` value. The interpolation `f"{value}"` does not: a `dyn` type has no core traits of its own.
+- A `dyn` value does not satisfy a bound, also not one of a supertrait.
 
 ## Current impl syntax note
 

@@ -149,6 +149,7 @@ STD_AND_CLI_TESTS := \
 	semantic_diff_cli_tests \
 	std_essentials_tests \
 	suggest_contracts_cli_tests \
+	supertrait_tests \
 	work_dir_tests
 
 test-std-and-cli:

@@ -36,6 +36,7 @@ mod generator_control_flow;
 mod generator_convert;
 mod generator_core;
 mod generator_crypto_web;
+mod generator_dyn;
 mod generator_fs_env;
 mod generator_io;
 mod generator_json_box;
@@ -2135,6 +2136,11 @@ struct EnumVariantType {
 #[derive(Debug, Clone)]
 struct DynTraitMethodInfo {
     name: String,
+    /// The trait that declares the method, its symbol there and the type arguments
+    /// of the trait after the first one.
+    of: String,
+    symbol: ir::SymbolId,
+    other_args: Vec<String>,
     params: Vec<LType>,
     /// What a call does with `self`, which stays in the box, and with `params`:
     /// it takes what any implementation takes.
@@ -2146,7 +2152,10 @@ struct DynTraitMethodInfo {
 struct DynTraitInfo {
     methods: Vec<DynTraitMethodInfo>,
     method_index: BTreeMap<String, usize>,
-    impl_methods: BTreeMap<String, BTreeMap<String, ir::SymbolId>>,
+    /// The types with an `impl` of the trait.
+    implementors: BTreeSet<String>,
+    /// The supertraits whose tables follow the methods.
+    supertraits: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

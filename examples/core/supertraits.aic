@@ -1,0 +1,144 @@
+module examples.core.supertraits;
+
+import std.io;
+import std.traits;
+import std.vec;
+
+// A trait can name supertraits after a colon. A type that implements `Solid` must
+// implement `Shape` and `Named` too, so a `Solid` has their methods.
+trait Named[T] {
+    fn name(self: T) -> String;
+}
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+trait Solid[T]: Shape + Named {
+    fn height(self: T) -> Int;
+    // A default body calls the methods of the supertraits on `self`.
+    fn volume(self: T) -> Int {
+        self.area() * self.height()
+    }
+    fn describe(self: T) -> String {
+        f"{self.name()} of {self.volume()}"
+    }
+}
+
+struct Crate {
+    side: Int,
+}
+
+impl Named[Crate] {
+    fn name(self: Crate) -> String {
+        "crate"
+    }
+}
+
+impl Shape[Crate] {
+    fn area(self: Crate) -> Int {
+        self.side * self.side
+    }
+}
+
+impl Solid[Crate] {
+    fn height(self: Crate) -> Int {
+        self.side
+    }
+}
+
+fn area_of[S: Shape](shape: S) -> Int {
+    shape.area()
+}
+
+// The bound `Solid` is enough for the methods of `Shape`, and for a function that
+// asks for a `Shape`.
+fn summary[S: Solid](solid: S) -> String {
+    f"{solid.describe()}, base {area_of(solid)}, {solid.name()}"
+}
+
+// A core trait can be a supertrait. `Key` allows `==` and an f-string.
+trait Key[K]: Eq + Display {
+    fn matches(self: K, other: K) -> String {
+        if self == other {
+            f"{self} matches"
+        } else {
+            f"{self} is not {other}"
+        }
+    }
+}
+
+impl Key[Int];
+
+// A supertrait with more type parameters gets its type arguments. The first one is
+// the type that implements the trait.
+trait Convert[T, U] {
+    fn convert(self: T) -> U;
+}
+
+trait Count[T]: Convert[T, Int] {
+    fn next(self: T) -> Int {
+        self.convert() + 1
+    }
+}
+
+impl Convert[Crate, Int] {
+    fn convert(self: Crate) -> Int {
+        self.side
+    }
+}
+
+impl Count[Crate];
+
+// A `dyn Pet` has the methods of `Animal`, and it becomes a `dyn Animal` without a
+// copy of the value.
+trait Animal {
+    fn legs(self: Self) -> Int;
+}
+
+trait Pet: Animal {
+    fn call(self: Self) -> String;
+}
+
+struct Cat {
+}
+
+struct Bird {
+}
+
+impl Animal[Cat] {
+    fn legs(self: Cat) -> Int {
+        4
+    }
+}
+
+impl Pet[Cat] {
+    fn call(self: Cat) -> String {
+        "meow"
+    }
+}
+
+impl Animal[Bird] {
+    fn legs(self: Bird) -> Int {
+        2
+    }
+}
+
+fn legs_of(animals: Vec[dyn Animal]) -> Int {
+    let mut legs = 0;
+    for animal in animals {
+        legs += animal.legs();
+    };
+    legs
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let box_ = Crate {side: 3};
+    println_str(summary(box_));
+    println_str(1.matches(2));
+    println_int(box_.next());
+    let pet: dyn Pet = Cat {};
+    println_str(f"{pet.call()} on {pet.legs()} legs");
+    println_int(legs_of([pet, Bird {}]) * 7);
+    0
+}

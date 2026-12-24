@@ -666,7 +666,11 @@ impl<'a> Generator<'a> {
             || !self.borrows_value(true, &vec.ty)
         {
             // Such as an instance of a generic function for values with one owner.
-            return Some(self.gen_other_loop_start((symbol, name), vec, *iter, source.span, fctx));
+            let type_args = self.type_args_of_call(expr.node);
+            self.call_type_args.push(type_args);
+            let start = self.gen_other_loop_start((symbol, name), vec, *iter, source.span, fctx);
+            self.call_type_args.pop();
+            return Some(start);
         }
         let scope = fctx.drop_scopes.len().saturating_sub(2);
         let borrowed = self

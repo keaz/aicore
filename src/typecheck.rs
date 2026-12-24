@@ -24,6 +24,7 @@ mod module_values;
 mod mutability;
 mod number_literals;
 mod references;
+mod supertraits;
 mod trait_methods;
 
 pub(crate) use core_traits::impl_type_key;
@@ -120,6 +121,8 @@ pub struct TypecheckOutput {
     pub core_impls: CoreImpls,
     /// See `ir::Program::trait_method_impls`.
     pub trait_method_impls: ir::TraitMethodImpls,
+    /// See `ir::Program::dyn_supertraits`.
+    pub dyn_supertraits: BTreeMap<String, Vec<ir::TraitRef>>,
     /// Inferred types of `_` holes in signatures and struct fields.
     pub hole_types: TypedHoleTypes,
     /// Variant expressions to canonicalize before codegen, by node: a bare
@@ -409,11 +412,12 @@ pub fn validate_type_fast(
 /// function (`y.show()` for `fn s[X: Show](y: X)`).
 #[derive(Debug, Clone)]
 struct TraitBoundMethod {
-    trait_name: String,
+    /// The trait that declares it: the bound or one of its supertraits.
+    of: supertraits::TraitRef,
     method: FunctionInfo,
-    /// `Self` and a one-parameter trait's own parameter, both bound to the
-    /// receiver type whatever the trait and the function call their
-    /// parameters.
+    /// The types of `Self` and of the trait's own parameters. `Self` and the first
+    /// parameter are the receiver type whatever the trait and the function call
+    /// their parameters.
     bindings: BTreeMap<String, String>,
     /// All of the trait's parameters, which the caller substitutes in the
     /// method's signature. A trait with another number of parameters cannot
@@ -1574,7 +1578,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.type_params_in_scope = header_scope;
-                    self.type_param_bounds_in_scope = header_bounds;
+                    self.type_param_bounds_in_scope = (header_bounds.into_iter())
+                        .map(|(name, bounds)| (name, self.with_supertraits(&bounds)))
+                        .collect();
                     let before = self.diagnostics.len();
                     for ty in &impl_def.trait_args {
                         let ty = self
@@ -1599,6 +1605,7 @@ impl<'a> Checker<'a> {
                         if self.diagnostics.len() == before {
                             self.check_drop_target(impl_def);
                             self.check_core_impl_target(impl_def);
+                            self.check_impl_supertraits(impl_def);
                         }
                     }
                     for method in &impl_def.methods {
@@ -1979,6 +1986,7 @@ impl<'a> Checker<'a> {
     /// parameter and return types are validated here.
     fn check_trait_signatures(&mut self, trait_def: &ir::TraitDef) {
         self.check_generic_param_bounds(&trait_def.generics, trait_def.span);
+        self.check_supertraits(trait_def);
         for method in &trait_def.methods {
             self.check_generic_param_bounds(&method.generics, method.span);
             self.refuse_default_drop(trait_def, method);
@@ -1997,6 +2005,9 @@ impl<'a> Checker<'a> {
                 own.push(trait_def.name.clone());
             }
             bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
+            for bounds in bounds.values_mut() {
+                *bounds = self.with_supertraits(bounds);
+            }
             self.type_param_bounds_in_scope = bounds;
             for param in &method.params {
                 let ty = self
@@ -2861,6 +2872,7 @@ impl<'a> Checker<'a> {
         self.check_generic_map_bindings();
         self.check_generic_json_bindings();
         let trait_method_impls = self.collect_trait_method_impls();
+        let dyn_supertraits = self.collect_dyn_supertraits();
         let generic_instantiations = self
             .instantiation_seen
             .into_values()
@@ -2932,6 +2944,7 @@ impl<'a> Checker<'a> {
             call_type_args: self.call_type_args,
             core_impls: self.core_impls,
             trait_method_impls,
+            dyn_supertraits,
             hole_types,
             variant_callees: self.variant_callees,
             variant_struct_inits: self.variant_struct_inits,
@@ -8949,6 +8962,10 @@ impl<'a> Checker<'a> {
                     }
 
                     for (generic_name, bounds) in &sig.generic_bounds {
+                        // The `impl` of an inherited method answers for the bounds.
+                        if self.inherited_from.is_some() {
+                            break;
+                        }
                         let Some(bound_ty) = generic_bindings.get(generic_name) else {
                             continue;
                         };
@@ -8956,10 +8973,6 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                         for bound_trait in bounds {
-                            // The type gets the trait by this `impl`.
-                            if self.inherited_from.as_ref() == Some(bound_trait) {
-                                continue;
-                            }
                             let marker_failure =
                                 self.marker_trait_failure_reason(bound_trait, bound_ty);
                             let implemented =
@@ -11681,17 +11694,18 @@ impl<'a> Checker<'a> {
         }
         let mut bounds = self.find_trait_bound_methods(&receiver_ty, field);
         if bounds.len() > 1 {
-            let traits: Vec<_> = bounds.into_iter().map(|bound| bound.trait_name).collect();
+            let traits: Vec<_> = bounds.into_iter().map(|bound| bound.of).collect();
             self.report_ambiguous_bounds(&receiver_ty, field, &traits, call_expr.span);
             return "<?>".to_string();
         }
         if let Some(TraitBoundMethod {
-            trait_name,
+            of,
             method: method_sig,
             bindings: mut type_bindings,
             trait_generics,
         }) = bounds.pop()
         {
+            let trait_name = of.name;
             if is_drop_of_trait(&trait_name, field) {
                 for arg in args {
                     self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
@@ -11700,8 +11714,17 @@ impl<'a> Checker<'a> {
                 return "<?>".to_string();
             }
             if self.core_trait_of(&trait_name).is_none() {
-                // The type of an instance decides which `impl` runs.
+                // The type of an instance decides which `impl` runs. The other type
+                // arguments of the trait can name type parameters too.
                 self.call_symbols.insert(call_expr.node, method_sig.symbol);
+                let others = &of.args[1..];
+                if !others.is_empty() && !others.iter().any(|ty| contains_unresolved_type(ty)) {
+                    let other_args = ir::CallTypeArgs {
+                        callee: method_sig.symbol,
+                        types: others.to_vec(),
+                    };
+                    self.call_type_args.insert(call_expr.node, other_args);
+                }
             }
             if method_sig.mutable_receiver {
                 self.mutable_receiver_calls.insert(
@@ -12130,14 +12153,13 @@ impl<'a> Checker<'a> {
             ok = false;
         }
 
-        for (method_name, method_sig) in &trait_info.methods {
+        for (method_name, method_sig, names) in self.methods_of_dyn(&resolved_trait_name) {
             if !method_sig.generics.is_empty() {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1370",
                         format!(
-                            "trait '{}.{}' is not object-safe: generic methods are not supported for dyn dispatch",
-                            resolved_trait_name, method_name
+                            "trait '{method_name}' is not object-safe: generic methods are not supported for dyn dispatch"
                         ),
                         self.file,
                         span,
@@ -12151,8 +12173,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         "E1370",
                         format!(
-                            "trait '{}.{}' is not object-safe: `&mut self` methods are not supported for dyn dispatch",
-                            resolved_trait_name, method_name
+                            "trait '{method_name}' is not object-safe: `&mut self` methods are not supported for dyn dispatch"
                         ),
                         self.file,
                         span,
@@ -12167,20 +12188,14 @@ impl<'a> Checker<'a> {
             let param_types = method_sig
                 .param_types
                 .iter()
-                .map(|ty| {
-                    self.types
-                        .get(ty)
-                        .cloned()
-                        .unwrap_or_else(|| "<?>".to_string())
-                })
+                .map(|ty| self.type_with(ty, &names))
                 .collect::<Vec<_>>();
             if param_types.is_empty() || self.normalize_type(&param_types[0]) != "Self" {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1370",
                         format!(
-                            "trait '{}.{}' is not object-safe: first parameter must be receiver `Self`",
-                            resolved_trait_name, method_name
+                            "trait '{method_name}' is not object-safe: first parameter must be receiver `Self`"
                         ),
                         self.file,
                         span,
@@ -12196,8 +12211,7 @@ impl<'a> Checker<'a> {
                         Diagnostic::error(
                             "E1370",
                             format!(
-                                "trait '{}.{}' is not object-safe: `Self` may only appear in receiver position",
-                                resolved_trait_name, method_name
+                                "trait '{method_name}' is not object-safe: `Self` may only appear in receiver position"
                             ),
                             self.file,
                             span,
@@ -12208,18 +12222,13 @@ impl<'a> Checker<'a> {
                 }
             }
 
-            let ret_ty = self
-                .types
-                .get(&method_sig.ret_type)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string());
+            let ret_ty = self.type_with(&method_sig.ret_type, &names);
             if type_uses_self(&ret_ty) {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1370",
                         format!(
-                            "trait '{}.{}' is not object-safe: `Self` may not appear in return type",
-                            resolved_trait_name, method_name
+                            "trait '{method_name}' is not object-safe: `Self` may not appear in return type"
                         ),
                         self.file,
                         span,
@@ -12262,7 +12271,7 @@ impl<'a> Checker<'a> {
             );
         }
 
-        let Some((resolved_trait_name, trait_info)) = self.lookup_trait_info(trait_name) else {
+        let Some((resolved_trait_name, _)) = self.lookup_trait_info(trait_name) else {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1228",
@@ -12282,7 +12291,24 @@ impl<'a> Checker<'a> {
         }
 
         let method_name = method_name_key(field);
-        let Some(method_sig) = trait_info.methods.get(method_name).cloned() else {
+        let receiver = format!("dyn {resolved_trait_name}");
+        let own = supertraits::TraitRef {
+            name: resolved_trait_name.clone(),
+            args: vec!["Self".to_string()],
+        };
+        let mut found = self.trait_methods_named(&[own], method_name);
+        if found.len() > 1 {
+            let traits: Vec<_> = found.into_iter().map(|bound| bound.of).collect();
+            self.report_ambiguous_bounds(&receiver, field, &traits, call_expr.span);
+            return "<?>".to_string();
+        }
+        let Some(TraitBoundMethod {
+            of,
+            method: method_sig,
+            bindings: names,
+            ..
+        }) = found.pop()
+        else {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1228",
@@ -12297,28 +12323,22 @@ impl<'a> Checker<'a> {
             );
             return "<?>".to_string();
         };
-        if is_drop_of_trait(&resolved_trait_name, method_name) {
+        if is_drop_of_trait(&of.name, method_name) {
             for arg in args {
                 self.check_expr(arg, locals, allowed_effects, ctx, contract_mode);
             }
-            let receiver = format!("dyn {resolved_trait_name}");
             self.refuse_direct_drop(&receiver, true, call_expr.span);
             return "<?>".to_string();
         }
         self.record_indirect_use(
-            format!("{resolved_trait_name}::{method_name}"),
+            format!("{}::{method_name}", of.name),
             IndirectUseKind::TraitMethod,
         );
 
         let method_params = method_sig
             .param_types
             .iter()
-            .map(|ty| {
-                self.types
-                    .get(ty)
-                    .cloned()
-                    .unwrap_or_else(|| "<?>".to_string())
-            })
+            .map(|ty| self.type_with(ty, &names))
             .collect::<Vec<_>>();
         if method_params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
@@ -12433,18 +12453,7 @@ impl<'a> Checker<'a> {
             );
         }
 
-        let ret_raw = self
-            .types
-            .get(&method_sig.ret_type)
-            .cloned()
-            .unwrap_or_else(|| "<?>".to_string());
-        let mut bindings = BTreeMap::new();
-        bindings.insert(
-            "Self".to_string(),
-            format!("dyn {}", resolved_trait_name.clone()),
-        );
-        let generic_params = method_sig.generics.iter().cloned().collect::<BTreeSet<_>>();
-        let mut ret = substitute_type_vars(&ret_raw, &bindings, &generic_params);
+        let mut ret = self.type_with(&method_sig.ret_type, &names);
         if method_sig.is_async {
             ret = format!("Async[{ret}]");
         }
@@ -12827,54 +12836,6 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// Finds `method_name` on the traits that bound the type parameter
-    /// `receiver_ty` of the current function.
-    fn find_trait_bound_methods(
-        &self,
-        receiver_ty: &str,
-        method_name: &str,
-    ) -> Vec<TraitBoundMethod> {
-        let receiver_base = base_type_name(receiver_ty);
-        // In a file with a `module` line the key is `module::name`, which
-        // `self.functions` (bare names) does not hold.
-        let current = self.current_function.as_ref();
-        let current_sig = current.and_then(|current| self.fn_sig_for_key(current));
-        let bounds = current_sig.and_then(|sig| sig.generic_bounds.get(receiver_base));
-        let mut found: Vec<TraitBoundMethod> = Vec::new();
-        for bound_trait in bounds.into_iter().flatten() {
-            let Some((_, trait_info)) = self.lookup_trait_info(bound_trait) else {
-                continue;
-            };
-            let Some(method) = trait_info.methods.get(method_name) else {
-                continue;
-            };
-            if found.iter().any(|it| it.method.symbol == method.symbol) {
-                continue;
-            }
-            let mut bindings = BTreeMap::new();
-            bindings.insert("Self".to_string(), receiver_ty.to_string());
-            if let Some((own, others)) = trait_info.generics.split_first() {
-                bindings.insert(own.clone(), receiver_ty.to_string());
-                // Such a bound is an error (`E1259`), but not in a default body,
-                // which has the other type parameters of its trait.
-                if self
-                    .current_function
-                    .as_deref()
-                    .is_some_and(crate::type_names::is_generated)
-                {
-                    bindings.extend(others.iter().map(|it| (it.clone(), it.clone())));
-                }
-            }
-            found.push(TraitBoundMethod {
-                trait_name: bound_trait.clone(),
-                method: method.clone(),
-                bindings,
-                trait_generics: trait_info.generics.clone(),
-            });
-        }
-        found
-    }
-
     fn extract_callee_path(&self, callee: &ir::Expr) -> Option<Vec<String>> {
         fn walk(expr: &ir::Expr, out: &mut Vec<String>) -> bool {
             match &expr.kind {
@@ -12906,7 +12867,10 @@ impl<'a> Checker<'a> {
         self.type_params_in_scope = generic_names(generics);
         self.type_param_bounds_in_scope = generics
             .iter()
-            .map(|generic| (generic.name.clone(), generic.bounds.clone()))
+            .map(|generic| {
+                let bounds = self.with_supertraits(&generic.bounds);
+                (generic.name.clone(), bounds)
+            })
             .collect();
     }
 
@@ -14905,7 +14869,7 @@ impl<'a> Checker<'a> {
     /// Whether a value of type `found` turns into the trait object `expected`.
     fn becomes_trait_object(&self, expected: &str, found: &str) -> bool {
         parse_dyn_trait_name(expected).is_some()
-            && parse_dyn_trait_name(found).is_none()
+            && !types_match_exactly(expected, found)
             && self.types_compatible(expected, found)
     }
 
@@ -16712,17 +16676,8 @@ impl<'a> Checker<'a> {
         if contains_unresolved_type(bound_ty) || self.contains_type_variable(bound_ty) {
             return;
         }
-        if sig
-            .generic_bounds
-            .get(generic_name)
-            .map(|bounds| {
-                bounds.iter().any(|bound_trait| {
-                    Self::is_auto_marker_trait(bound_trait)
-                        && Self::unqualified_name(bound_trait) == "Send"
-                })
-            })
-            .unwrap_or(false)
-        {
+        let bounds = self.traits_of_param(Some(sig), generic_name);
+        if (bounds.iter()).any(|bound| Self::unqualified_name(bound) == "Send") {
             return;
         }
 
@@ -17010,7 +16965,8 @@ impl<'a> Checker<'a> {
             if let Some(found_dyn_trait) = parse_dyn_trait_name(found) {
                 let expected_name = Self::unqualified_name(&expected_dyn_trait);
                 let found_name = Self::unqualified_name(&found_dyn_trait);
-                return expected_name == found_name;
+                return expected_name == found_name
+                    || self.has_supertrait(found_name, expected_name);
             }
             return self.trait_is_implemented_for(&expected_dyn_trait, found);
         }
@@ -17036,16 +16992,16 @@ impl<'a> Checker<'a> {
     /// integer width: lossless widening converts a value, so a `UInt8` value
     /// is accepted where `Int` is expected, but a `Vec[UInt8]` is not a
     /// `Vec[Int]` (code generation has no conversion for the container).
-    /// The same holds for a trait object: a `Vec[Dog]` is not a
-    /// `Vec[dyn Speak]`.
+    /// The same holds for a trait object: neither a `Vec[Dog]` nor a `Vec[dyn Pet]`
+    /// is a `Vec[dyn Speak]`.
     fn type_argument_compatible(&self, expected: &str, found: &str) -> bool {
         if let (Some(expected_kind), Some(found_kind)) =
             (parse_integer_kind(expected), parse_integer_kind(found))
         {
             return integer_kinds_match_exact(expected_kind, found_kind);
         }
-        if parse_dyn_trait_name(expected).is_some() && parse_dyn_trait_name(found).is_none() {
-            return matches!(found, "<?>" | NEVER_TYPE);
+        if parse_dyn_trait_name(expected).is_some() {
+            return found == NEVER_TYPE || types_match_exactly(expected, found);
         }
         self.types_compatible_with_dyn(expected, found)
     }
@@ -17110,7 +17066,7 @@ impl<'a> Checker<'a> {
         let mut first = None;
         for (expected_arg, found_arg) in expected_args.into_iter().zip(found_args) {
             let is_new_object = parse_dyn_trait_name(&expected_arg).is_some()
-                && parse_dyn_trait_name(&found_arg).is_none();
+                && !types_match_exactly(&expected_arg, &found_arg);
             if self.types_compatible(&expected_arg, &found_arg) {
                 if is_new_object && !is_container {
                     return None;
@@ -17168,21 +17124,11 @@ fn type_compatible(expected: &str, found: &str) -> bool {
         return expected_kind == found_kind;
     }
 
-    if let Some(expected_dyn_trait) = parse_dyn_trait_name(expected) {
-        if let Some(found_dyn_trait) = parse_dyn_trait_name(found) {
-            let expected_name = expected_dyn_trait
-                .rsplit('.')
-                .next()
-                .unwrap_or(&expected_dyn_trait);
-            let found_name = found_dyn_trait
-                .rsplit('.')
-                .next()
-                .unwrap_or(&found_dyn_trait);
-            return expected_name == found_name;
-        }
+    if parse_dyn_trait_name(expected).is_some() {
         // Generic inference uses this helper before full trait-impl checks.
-        // Accept concrete candidates here and let semantic compatibility checks
-        // validate actual trait implementation later.
+        // Accept concrete candidates and the objects of other traits here and let
+        // semantic compatibility checks validate the implementation and the
+        // supertraits later.
         return true;
     }
 
@@ -17292,6 +17238,9 @@ fn type_argument_compatible(expected: &str, found: &str) -> bool {
         (parse_integer_kind(expected), parse_integer_kind(found))
     {
         return integer_kinds_match_exact(expected_kind, found_kind);
+    }
+    if parse_dyn_trait_name(expected).is_some() && parse_dyn_trait_name(found).is_some() {
+        return types_match_exactly(expected, found);
     }
     type_compatible(expected, found)
 }
@@ -17834,19 +17783,9 @@ fn infer_generic_bindings_at(
                     || (!in_type_argument
                         && integer_conversion_is_lossless(bound_kind, found_kind));
             }
-            if let Some(bound_dyn_trait) = parse_dyn_trait_name(&bound) {
-                if let Some(found_dyn_trait) = parse_dyn_trait_name(found) {
-                    let bound_name = bound_dyn_trait
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or(&bound_dyn_trait);
-                    let found_name = found_dyn_trait
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or(&found_dyn_trait);
-                    return bound_name == found_name;
-                }
-                return true;
+            if parse_dyn_trait_name(&bound).is_some() {
+                let is_object = parse_dyn_trait_name(found).is_some();
+                return !(in_type_argument && is_object) || types_match_exactly(&bound, found);
             }
             if contains_unresolved_type(&bound) && !contains_unresolved_type(found) {
                 bindings.insert(expected.to_string(), found.to_string());
