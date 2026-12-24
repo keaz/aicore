@@ -268,7 +268,47 @@ fn main() -> Int {
 - A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
 - A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
 - For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.
-- A closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
+
+## When Code Panics
+
+An index outside of a vector, an integer overflow, a division by zero, a failed contract and `io.panic(msg)` are panics. For an error that a caller handles, return a `Result`.
+
+- A panic releases memory and handles as a normal end does, and it runs the `drop` methods. Write no cleanup code for it.
+- A panic in a task ends only this task. `join_value` returns `Err(Panic)`, and the other tasks go on. A panic in `main` ends the program with exit code 1.
+- `panic.catch(|| ..)` from `std.panic` stops a panic at this place: it returns `Ok(result)`, or `Err(info)` with `info.message`.
+- The closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`). Return the new value from it, and assign it in the `Ok` case.
+- A panic that ends the guard of a lock marks the lock, because its value can be half changed. `lock` returns `Err(Panic)` until you call `clear_panic(mutex)`. Lock it again then, and check or replace the value.
+- A function that calls `io.panic`, or a function with the effect `panic`, declares `effects { panic }`, also when it catches the panic.
+
+```aic
+import std.concurrent;
+import std.io;
+import std.panic;
+import std.vec;
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let steps = [10, 20];
+    let first = match panic.catch(|| steps[7]) {
+        Ok(step) => step,
+        Err(info) => { println_str(info.message); 0 },
+    };
+    let Ok(counter) = try_new_mutex(5) else { return 1; };
+    let Ok(task) = try_spawn(|| -> Int {
+        match lock(counter) {
+            Ok(guard) => steps[guard.value],    // panics, and marks the lock
+            Err(_) => 0,
+        }
+    }) else { return 1; };
+    match join_value(task) {
+        Err(Panic) => { clear_panic(counter); },
+        _ => (),
+    };
+    match lock(counter) {
+        Ok(guard) => first + guard.value - 5,
+        Err(_) => 1,
+    }
+}
+```
 
 ## Rust Habits That Are Not Needed
 
