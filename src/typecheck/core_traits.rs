@@ -705,6 +705,37 @@ impl Checker<'_> {
         self.core_trait_failure(self.core_trait_of(bound)?, ty)
     }
 
+    /// `aic test` makes the arguments of a function with `#[property]` (`E1258`).
+    pub(super) fn check_property_params(&mut self, func: &ir::Function) {
+        if !func.attrs.iter().any(|attr| attr.name == "property") {
+            return;
+        }
+        for param in &func.params {
+            let has_error = self
+                .diagnostics
+                .iter()
+                .filter(|diag| is_error(diag))
+                .any(|diag| {
+                    let place = diag.spans.first();
+                    place.is_some_and(|it| it.file == self.file && it.start == param.span.start)
+                });
+            let Some(ty) = self.types.get(&param.ty).filter(|_| !has_error).cloned() else {
+                continue;
+            };
+            let is_open = |param: &ir::GenericParam| crate::type_params::names(&ty, &param.name);
+            let help = match func.generics.iter().any(is_open) {
+                true => Some("`aic test` has no type for a type parameter; write one here".into()),
+                false => self.core_trait_failure(CoreTrait::Arbitrary, &ty),
+            };
+            if let Some(help) = help {
+                let message = format!("'{ty}' does not implement 'Arbitrary'");
+                self.diagnostics.push(
+                    Diagnostic::error("E1258", message, self.file, param.span).with_help(help),
+                );
+            }
+        }
+    }
+
     /// `==` works on a type parameter without a bound, so the types that take
     /// its place must have `Eq` (`E1291`). In a total function, the methods that
     /// run for them must be total. The requirement goes through generic callers.

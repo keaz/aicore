@@ -28,6 +28,8 @@ const DEFAULT_ITERATIONS: usize = 100;
 /// How often a failing property runs again to find a smaller counterexample. Most need
 /// about 100 runs, and lists of structs with texts up to 800.
 const MAX_SHRINK_RUNS: usize = 2000;
+/// How much the report of a failure shows of a value, and of the message of a panic.
+const MAX_SHOWN_CHARS: usize = 2000;
 /// The line before each text that `testing.property_choices` and `property_value` print.
 const REPORT_MARKER: &str = "aic-property\n";
 
@@ -73,8 +75,30 @@ struct PropertyValues {
 #[derive(Debug)]
 struct PropertyBinary {
     // The folder of `program` goes away with this value.
-    _work: WorkDir,
+    work: WorkDir,
     program: TestProgram,
+}
+
+/// A property that failed or that cannot run.
+struct CaseFailure {
+    details: String,
+    /// What the failing run wrote to the standard error.
+    stderr: String,
+}
+
+impl From<anyhow::Error> for CaseFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            details: error.to_string(),
+            stderr: String::new(),
+        }
+    }
+}
+
+impl From<std::io::Error> for CaseFailure {
+    fn from(error: std::io::Error) -> Self {
+        anyhow::Error::from(error).into()
+    }
 }
 
 #[derive(Debug)]
@@ -147,7 +171,9 @@ pub fn run_property_tests_with_settings(
         .max(1);
 
     let queue = Arc::new(Mutex::new(VecDeque::from(discovered)));
-    let results = Arc::new(Mutex::new(Vec::<(PropertyCase, bool, String)>::new()));
+    let results = Arc::new(Mutex::new(
+        Vec::<(PropertyCase, Result<String, CaseFailure>)>::new(),
+    ));
 
     let mut handles = Vec::new();
     for _ in 0..worker_count {
@@ -164,13 +190,10 @@ pub fn run_property_tests_with_settings(
                 break;
             };
 
-            let (passed, details) = match run_property_case(&case, seed, &settings) {
-                Ok(details) => (true, details),
-                Err(err) => (false, err.to_string()),
-            };
+            let result = run_property_case(&case, seed, &settings);
 
             let mut lock = results.lock().expect("results lock poisoned");
-            lock.push((case, passed, details));
+            lock.push((case, result));
         }));
     }
 
@@ -191,23 +214,24 @@ pub fn run_property_tests_with_settings(
             .then(lhs.0.name.cmp(&rhs.0.name))
     });
 
-    for (case, passed, details) in finished {
+    for (case, result) in finished {
         report.total += 1;
         *report
             .by_category
             .entry(PROPERTY_CATEGORY.to_string())
             .or_default() += 1;
 
-        if passed {
-            report.passed += 1;
-        } else {
-            report.failed += 1;
-        }
-
-        let assertion = if passed {
-            None
-        } else {
-            crate::test_harness::parse_assertion_failure(&details)
+        let passed = result.is_ok();
+        let (details, assertion) = match result {
+            Ok(details) => {
+                report.passed += 1;
+                (details, None)
+            }
+            Err(CaseFailure { details, stderr }) => {
+                report.failed += 1;
+                let assertion = crate::test_harness::parse_assertion_failure(&stderr);
+                (details, assertion)
+            }
         };
         report.cases.push(HarnessCase {
             category: PROPERTY_CATEGORY.to_string(),
@@ -225,9 +249,9 @@ fn run_property_case(
     case: &PropertyCase,
     seed: u64,
     settings: &RunSettings,
-) -> anyhow::Result<String> {
+) -> Result<String, CaseFailure> {
     if let Some(message) = &case.discovery_error {
-        anyhow::bail!("property discovery failed: {message}");
+        return Err(anyhow::anyhow!("property discovery failed: {message}").into());
     }
 
     let source = fs::read_to_string(&case.file)?;
@@ -252,13 +276,35 @@ fn run_property_case(
             // Each smaller value could take as long again.
             PropertyRunFailure::NoResult(_) => found.clone(),
         };
-        anyhow::bail!(
-            "iteration={iteration} seed={} counterexample={} shrunk={} failure={}",
-            run.seed,
-            render_values(&case.params, found.as_ref()),
-            render_values(&case.params, shrunk.as_ref()),
-            format_failure(&failure)
-        );
+        let failure = match (&failure, &shrunk) {
+            // The report has to belong to the values that it stands next to.
+            (PropertyRunFailure::Exited(_), Some(shrunk)) => {
+                let of_shrunk = run.check(&choices_text(&shrunk.choices)).err();
+                let of_shrunk = of_shrunk.filter(|it| matches!(it, PropertyRunFailure::Exited(_)));
+                of_shrunk.unwrap_or(failure)
+            }
+            _ => failure,
+        };
+        let hint = shrunk.as_ref().and_then(|values| {
+            let hint = binary.debug_hint(&transformed, &case.params, values, settings)?;
+            Some(format!(" hint={hint}"))
+        });
+        return Err(CaseFailure {
+            details: format!(
+                "iteration={iteration} seed={} counterexample={} shrunk={} failure={}{}",
+                run.seed,
+                render_values(&case.params, found.as_ref()),
+                render_values(&case.params, shrunk.as_ref()),
+                format_failure(&failure),
+                hint.unwrap_or_default()
+            ),
+            stderr: match failure {
+                PropertyRunFailure::Exited(output) => {
+                    String::from_utf8_lossy(&output.stderr).into_owned()
+                }
+                PropertyRunFailure::NoResult(_) => String::new(),
+            },
+        });
     }
 
     Ok(format!(
@@ -287,10 +333,38 @@ fn compile_property_case(
 
     let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", settings)?;
 
-    Ok(PropertyBinary {
-        _work: work,
-        program,
-    })
+    Ok(PropertyBinary { work, program })
+}
+
+impl PropertyBinary {
+    /// How the first value that shows only its type gets a text. The compiler knows which
+    /// part of the type has no `Debug`, and what to write there.
+    fn debug_hint(
+        &self,
+        transformed: &str,
+        params: &[PropertyParam],
+        values: &PropertyValues,
+        settings: &RunSettings,
+    ) -> Option<String> {
+        let shown = params.iter().zip(&values.texts);
+        let is_hidden = |text: &str| text.starts_with('<') && text.ends_with('>');
+        let hidden = { shown }.filter(|(_, text)| is_hidden(text));
+        let functions: String = hidden
+            .enumerate()
+            .map(|(index, (PropertyParam { ty, .. }, _))| {
+                format!("fn property_shown_{index}(it: {ty}) -> String {{ it.debug() }}\n")
+            })
+            .collect();
+        if functions.is_empty() {
+            return None;
+        }
+        let file = self.work.path().join("property_hint.aic");
+        fs::write(&file, format!("{transformed}{functions}")).ok()?;
+        let front = run_frontend_with_options(&file, settings.frontend_options()).ok()?;
+        let mut errors = { front.diagnostics.iter() }.filter(|it| it.severity == Severity::Error);
+        let reason = errors.find_map(|it| it.help.first())?;
+        Some(format!("no `Debug` shows a value: {reason}"))
+    }
 }
 
 fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<WorkDir> {
@@ -422,7 +496,7 @@ fn render_values(params: &[PropertyParam], values: Option<&PropertyValues>) -> S
     };
     let shown = params.iter().zip(&values.texts);
     let shown: Vec<_> = shown
-        .map(|(param, text)| format!("{}: {}", param.name, truncate_text(text, 2000)))
+        .map(|(param, text)| format!("{}: {}", param.name, truncate_text(text, MAX_SHOWN_CHARS)))
         .collect();
     format!("{{{}}}", shown.join(", "))
 }
@@ -452,8 +526,22 @@ fn format_failure(failure: &PropertyRunFailure) -> String {
         .map(|code| code.to_string())
         .unwrap_or_else(|| "signal".to_string());
     let stdout = truncate_text(&String::from_utf8_lossy(&output.stdout), 256);
-    let stderr = truncate_text(&String::from_utf8_lossy(&output.stderr), 256);
+    let stderr = without_backtrace(&String::from_utf8_lossy(&output.stderr));
+    let stderr = truncate_text(&stderr, MAX_SHOWN_CHARS);
     format!("status={status} stdout={stdout:?} stderr={stderr:?}")
+}
+
+/// `stderr` without the lines that `aic_rt_print_backtrace` writes after the message of a
+/// panic: they hold addresses of the program that `aic test` made, and no place in the file.
+fn without_backtrace(stderr: &str) -> String {
+    let mut is_frame = false;
+    let kept = stderr.split_inclusive('\n').filter(|line| {
+        let number = line.trim_start().split(':').next().unwrap_or_default();
+        is_frame = line.starts_with("stack backtrace:")
+            || is_frame && line.starts_with("  ") && number.parse::<usize>().is_ok();
+        !is_frame
+    });
+    kept.collect()
 }
 
 fn truncate_text(text: &str, max_chars: usize) -> String {
@@ -774,7 +862,7 @@ mod tests {
 
     use super::{
         discover_property_tests, parse_property_parameters, read_values, run_property_tests,
-        Shrinker, MAX_SHRINK_RUNS,
+        without_backtrace, Shrinker, MAX_SHRINK_RUNS,
     };
     use crate::test_harness::HarnessReport;
 
@@ -1002,6 +1090,9 @@ fn prop_plain(p: Plain) -> () effects { panic } { assert(true); }
         assert_eq!((report.total, report.failed), (3, 3), "{report:#?}");
         let details = failure(&report, "prop_hidden");
         assert!(details.contains("shrunk={h: <Hidden>}"), "{details}");
+        let (_, hint) = details.split_once(" hint=").expect("a hint");
+        assert!(hint.contains("`#[derive(Debug)]`"), "{hint}");
+        assert!(hint.contains("'Hidden'"), "{hint}");
         let details = failure(&report, "prop_broken");
         assert!(
             details.contains("counterexample=<no values: a generator fails>"),
@@ -1013,6 +1104,70 @@ fn prop_plain(p: Plain) -> () effects { panic } { assert(true); }
             "{details}"
         );
         assert!(details.contains("#[derive(Arbitrary)]"), "{details}");
+    }
+
+    #[test]
+    fn the_report_belongs_to_the_shrunk_values_and_is_whole() {
+        let report = run_file(
+            r#"
+import std.string;
+import std.testing;
+
+#[property]
+fn prop_next(x: Int) -> () effects { panic } { assert_eq(x + 1, x); }
+
+#[property]
+fn prop_long(x: Int) -> () effects { panic } {
+    assert_eq(string.repeat("ab", 400), string.repeat("ab", 401));
+}
+"#,
+        );
+        assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
+        let details = failure(&report, "prop_next");
+        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="AICore panic: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
+        assert!(details.ends_with(end), "{details}");
+        let details = failure(&report, "prop_long");
+        assert!(details.contains(&"ab".repeat(401)), "{details}");
+        let of = |name: &str| {
+            let case = report.cases.iter().find(|it| it.file.ends_with(name));
+            case.and_then(|it| it.assertion.clone()).expect("assertion")
+        };
+        let found = of("prop_next");
+        assert_eq!(found.assertion, "assert_eq");
+        assert_eq!(
+            (found.left, found.right),
+            (Some("1".into()), Some("0".into()))
+        );
+        assert_eq!(
+            of("prop_long").left,
+            Some(format!("{:?}", "ab".repeat(400)))
+        );
+    }
+
+    #[test]
+    fn properties_of_a_program_with_a_main_run() {
+        let report = run_file(
+            r#"
+import std.testing;
+fn twice(x: Int) -> Int { x + x }
+#[property]
+fn prop_twice(x: Int) -> () effects { panic } { assert_eq(twice(x), x * 2); }
+#[property]
+fn prop_main(x: Int) -> () effects { panic } { assert(main() + x < 60); }
+fn main() -> Int { twice(21) }
+"#,
+        );
+        assert_eq!((report.total, report.failed), (2, 1), "{report:#?}");
+        let details = failure(&report, "prop_main");
+        assert!(details.contains("shrunk={x: 18}"), "{details}");
+    }
+
+    #[test]
+    fn only_the_backtrace_of_a_panic_is_left_out() {
+        let stderr = "AICore panic at 3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
+        let kept = "AICore panic at 3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
+        assert_eq!(without_backtrace(stderr), kept);
+        assert_eq!(without_backtrace("stack backtrace: unavailable\nx"), "x");
     }
 
     #[test]

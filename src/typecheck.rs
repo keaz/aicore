@@ -3725,6 +3725,7 @@ impl<'a> Checker<'a> {
             self.check_generic_param_bounds(own.unwrap_or_default(), func.span);
             self.check_declared_item_bounds(own.unwrap_or_default());
         }
+        self.check_property_params(func);
 
         // Each written clause must be `Bool` on its own (#504); the folded
         // `&&` that joins repeated clauses is not checked as one operator.

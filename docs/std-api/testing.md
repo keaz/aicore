@@ -111,7 +111,7 @@ fn prop_more_parcels_cost_more(parcels: Vec[Parcel], one: Parcel) -> () effects 
 | tuples, `Box[T]` | by the parts |
 | a struct or enum | `#[derive(Arbitrary)]`, or an `impl` |
 
-A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic test` reports a parameter without `Arbitrary` as `E1258`.
+A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic check` reports a parameter without `Arbitrary` as `E1258`, also a parameter whose type is a type parameter of the property.
 
 ### Own generators
 
@@ -154,7 +154,8 @@ impl Arbitrary[Range] {
 iteration=3 seed=5164 counterexample={parcel: Parcel { size: Large, weight: 88, labels: ["k#", "9"] }} shrunk={parcel: Parcel { size: Small, weight: 51, labels: [] }} failure=status=1 ..
 ```
 
-- The values are `debug()` texts. A type without `Debug` is shown as `<Parcel>`, so derive both traits.
+- `failure` is the report of the run with the `shrunk` values: the message of the panic, without the backtrace. A value and the message can have up to 2000 characters each. `aic test --json` also has the parts of a failed assertion in `assertion`, as for a `#[test]`.
+- The values are `debug()` texts. A type without `Debug` is shown as `<Parcel>`, and `hint=` at the end says where to add `#[derive(Debug)]`. So derive both traits.
 - `--seed N` makes a run with the same arguments again.
 - `gen_from_text`, `property_choices` and `property_value` are the functions of `std.testing` that `aic test` uses for this.
 

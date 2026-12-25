@@ -363,6 +363,23 @@ fn types_without_a_generator_are_errors() {
             &["E1258", "P[B]", "'B'"],
         ),
         (
+            "struct A { n: Int }\n#[property] fn f(n: Int, a: (Int, Option[A])) -> () {}",
+            &["E1258", "'Tuple[Int, Option[A]]'", "'A' has no `Arbitrary`", "#[derive(Arbitrary)]"],
+        ),
+        (
+            "#[property] fn f(a: Ref[Int]) -> () {}",
+            &["E1258", "'Ref[Int]' has no `Arbitrary`"],
+        ),
+        (
+            "#[property] fn f[T: Arbitrary](a: Option[T]) -> () {}",
+            &["E1258", "'Option[T]'", "no type for a type parameter"],
+        ),
+        // The type has an error already.
+        (
+            "#[property] fn f(a: Nope) -> () {}",
+            &["E1228", "'Nope'"],
+        ),
+        (
             "fn f(gen: RefMut[Gen]) -> Int { gen.int_in(5, 1) }",
             &["E4006", "low <= high"],
         ),
@@ -393,6 +410,7 @@ fn types_with_an_end_have_a_generator() {
 struct E { n: Int }
 impl Arbitrary[E] { fn arbitrary(gen: RefMut[Gen]) -> E { E { n: gen.pick(3) } } }
 fn f(gen: RefMut[Gen]) -> (A, B, C) { (A::arbitrary(gen), B::arbitrary(gen), C::arbitrary(gen)) }
+#[property] fn g(a: A, all: Vec[(B, D[Result[C, E]])]) -> () {}
 ";
     assert_eq!(errors(good), Vec::<String>::new());
 }
