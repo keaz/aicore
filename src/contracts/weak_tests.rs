@@ -4,6 +4,7 @@
 //! what this module does not understand counts as a check: a call of C code, or a condition
 //! that calls a function.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::intervals::{is_same_value, prove_invariant, Env, ProofState, TypeNames};
@@ -16,7 +17,7 @@ use crate::ir;
 use crate::span::Span;
 use crate::totality::{for_each_child, Child};
 use crate::type_names::written;
-use crate::typecheck::{IndirectUseKind, TypecheckOutput};
+use crate::typecheck::{IndirectUseKind, TypecheckOutput, UNREACHABLE_BUILTIN};
 
 /// Whether `diagnostic` is about a clause, a test or an assertion that says nothing.
 pub(crate) fn is_about_weak_checks(diagnostic: &Diagnostic) -> bool {
@@ -53,7 +54,7 @@ const EXIT: &str = "exit";
 pub(super) fn check(files: SourceFiles, checked: &TypecheckOutput) -> Vec<Diagnostic> {
     let program = files.program;
     let mut diagnostics = Vec::new();
-    let mut graph = None;
+    let graph = LazyCell::new(|| Graph::new(files, checked));
     let functions = program.items.iter().filter_map(|item| match item {
         // An own function with such a name is an assertion too, when it can panic.
         ir::Item::Function(func) if func.effects.iter().any(|it| it == "panic") => {
@@ -82,13 +83,14 @@ pub(super) fn check(files: SourceFiles, checked: &TypecheckOutput) -> Vec<Diagno
             let mut search = Search {
                 assertions: &assertions,
                 structs: &structs,
+                graph: &graph,
                 program,
                 checked,
                 env: Env::new([].into_iter(), program),
-                found: Vec::new(),
+                part: Part::default(),
             };
             search.function(func);
-            let found = search.found.into_iter();
+            let found = search.part.always.into_iter();
             diagnostics.extend(found.map(|(span, always)| always.warning(file, span)));
 
             let Some(kind) = kind_of_test(func) else {
@@ -97,7 +99,6 @@ pub(super) fn check(files: SourceFiles, checked: &TypecheckOutput) -> Vec<Diagno
             if returns_result(func, &module, files) || tries_values(func) {
                 continue;
             }
-            let graph = graph.get_or_insert_with(|| Graph::new(files, checked));
             if !graph.can_fail(&key(&module, &func.name)) {
                 diagnostics.push(empty_test(kind, func, file));
             }
@@ -200,18 +201,31 @@ impl Always {
     }
 }
 
+/// What one arm or branch has, or the whole function.
+#[derive(Default)]
+struct Part {
+    /// The assertions that are always true.
+    always: Vec<(Span, Always)>,
+    /// Whether another assertion is there, or `unreachable()`.
+    has_check: bool,
+    /// The other functions that it calls.
+    calls: Vec<ir::SymbolId>,
+}
+
 /// Finds the assertions of a function that are always true.
-struct Search<'p> {
+struct Search<'p, G> {
     assertions: &'p BTreeMap<ir::SymbolId, Assertion>,
     structs: &'p BTreeMap<&'p str, &'p ir::StructDef>,
+    graph: &'p LazyCell<Graph<'p>, G>,
     program: &'p ir::Program,
     checked: &'p TypecheckOutput,
     /// The names in scope, with the limits of their types.
     env: Env<'p>,
-    found: Vec<(Span, Always)>,
+    /// The part that the search is in.
+    part: Part,
 }
 
-impl Search<'_> {
+impl<'p, G: FnOnce() -> Graph<'p>> Search<'p, G> {
     fn function(&mut self, func: &ir::Function) {
         let mut has_assertion = false;
         for_each_expr(&func.body, &mut |expr| {
@@ -230,11 +244,16 @@ impl Search<'_> {
 
     /// The assertion that `expr` calls.
     fn assertion(&self, expr: &ir::Expr) -> Option<Assertion> {
+        self.assertions.get(&self.called(expr)?).copied()
+    }
+
+    /// The function that `expr` calls.
+    fn called(&self, expr: &ir::Expr) -> Option<ir::SymbolId> {
         let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
             return None;
         };
         let of_call = self.checked.call_symbols.get(&expr.node);
-        self.assertions.get(symbol.as_ref().or(of_call)?).copied()
+        symbol.as_ref().or(of_call).copied()
     }
 
     /// What the type `name` says about a value. A struct can have parts with limits, at
@@ -318,14 +337,27 @@ impl Search<'_> {
                 arms,
             } => {
                 self.expr(matched);
+                let mut parts = Vec::new();
                 for arm in arms {
                     self.pattern(&arm.pattern);
                     if let Some(guard) = &arm.guard {
                         self.expr(guard);
                     }
-                    self.expr(&arm.body);
+                    parts.push(self.part_of(|search| search.expr(&arm.body)));
                     self.env.leave_scope(scope);
                 }
+                self.add_ways(parts);
+                return;
+            }
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.expr(cond);
+                let blocks = [then_block, else_block];
+                let parts = blocks.map(|block| self.part_of(|search| search.block(block)));
+                self.add_ways(parts.into());
                 return;
             }
             ir::ExprKind::Closure { params, .. } => {
@@ -333,11 +365,7 @@ impl Search<'_> {
                     self.env.bind(&param.name, Value::Other, true);
                 }
             }
-            ir::ExprKind::Call { args, .. } => {
-                if let Some(always) = self.asserted(expr, args).and_then(|it| self.always(&it)) {
-                    self.found.push((expr.span, always));
-                }
-            }
+            ir::ExprKind::Call { callee, args, .. } => self.call(expr, callee, args),
             _ => {}
         }
         for_each_child(expr, &mut |child| match child {
@@ -345,6 +373,53 @@ impl Search<'_> {
             Child::Block(block) => self.block(block),
         });
         self.env.leave_scope(scope);
+    }
+
+    fn call(&mut self, call: &ir::Expr, callee: &ir::Expr, args: &[ir::Expr]) {
+        if let Some(condition) = self.asserted(call, args) {
+            match self.always(&condition) {
+                Some(always) => self.part.always.push((call.span, always)),
+                None => self.part.has_check = true,
+            }
+            return;
+        }
+        match self.called(call) {
+            Some(symbol) => self.part.calls.push(symbol),
+            None => {
+                let name = match &callee.kind {
+                    ir::ExprKind::Var(name) => name,
+                    _ => "",
+                };
+                self.part.has_check |= name == UNREACHABLE_BUILTIN;
+            }
+        }
+    }
+
+    /// What `visit` finds, apart from the rest of the function.
+    fn part_of(&mut self, visit: impl FnOnce(&mut Self)) -> Part {
+        let outer = std::mem::take(&mut self.part);
+        visit(self);
+        std::mem::replace(&mut self.part, outer)
+    }
+
+    /// Adds the arms or branches of one expression. `assert(true)` in one of them says that
+    /// this is the right way, when the program can fail in another one.
+    fn add_ways(&mut self, parts: Vec<Part>) {
+        let is_needed = parts.iter().any(|part| !part.always.is_empty());
+        let can_fail = |part: &Part| {
+            let mut calls = part.calls.iter();
+            is_needed && (part.has_check || calls.any(|it| self.graph.function_can_fail(*it)))
+        };
+        let can_fail = parts.iter().map(can_fail).collect::<Vec<_>>();
+        let count = can_fail.iter().filter(|it| **it).count();
+        for (part, can_fail) in parts.into_iter().zip(can_fail) {
+            // No part except this one can fail.
+            if count == usize::from(can_fail) {
+                self.part.always.extend(part.always);
+            }
+            self.part.has_check |= part.has_check;
+            self.part.calls.extend(part.calls);
+        }
     }
 
     /// The condition that the call checks, when it is one of an assertion.
@@ -392,6 +467,8 @@ struct Graph<'p> {
     checked: &'p TypecheckOutput,
     /// The functions and methods, by the name that the call graph has for them.
     functions: BTreeMap<String, &'p ir::Function>,
+    /// These names, by function.
+    names: BTreeMap<ir::SymbolId, String>,
     /// What runs without a call in the body: `==` of a type, or a function used as a value.
     indirect: BTreeMap<&'p str, Vec<&'p str>>,
     /// The methods that a call through a bound or on a `dyn` value can run, by caller.
@@ -405,17 +482,17 @@ impl<'p> Graph<'p> {
     fn new(files: SourceFiles<'p>, checked: &'p TypecheckOutput) -> Self {
         let program = files.program;
         let mut functions = BTreeMap::new();
+        let mut names = BTreeMap::new();
         let mut conditions = BTreeSet::new();
         for (index, item) in program.items.iter().enumerate() {
             let module = module_for_item(program, files.item_modules, index);
-            let mut add = |func: &'p ir::Function| functions.insert(key(&module, &func.name), func);
+            let mut add = |func: &'p ir::Function| {
+                names.insert(func.symbol, key(&module, &func.name));
+                functions.insert(key(&module, &func.name), func);
+            };
             match item {
-                ir::Item::Function(func) => {
-                    add(func);
-                }
-                ir::Item::Impl(def) => def.methods.iter().for_each(|method| {
-                    add(method);
-                }),
+                ir::Item::Function(func) => add(func),
+                ir::Item::Impl(def) => def.methods.iter().for_each(add),
                 ir::Item::Struct(def) => {
                     let condition = def.invariant.as_ref();
                     let says = |it| prove_invariant(&def.fields, it, program) != ProofState::True;
@@ -443,11 +520,17 @@ impl<'p> Graph<'p> {
         Self {
             checked,
             functions,
+            names,
             indirect,
             of_traits,
             conditions,
             program,
         }
+    }
+
+    fn function_can_fail(&self, function: ir::SymbolId) -> bool {
+        let name = self.names.get(&function);
+        name.is_some_and(|name| self.can_fail(name))
     }
 
     /// Whether the function `test`, or one that it reaches, can say that something is wrong:

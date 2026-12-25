@@ -183,13 +183,15 @@ fn is_no_test() -> () { }
 /// The assertions of a test with `lines` that are always true.
 fn empty_assertions(lines: &str) -> Vec<String> {
     let source = format!(
-        "import std.testing;
+        "import std.io;
+import std.testing;
 import std.traits;
 struct Point {{ x: Int, name: String, weight: Float }}
 struct Even {{ n: Int }}
 impl Eq[Even] {{ fn eq(self: Even, other: Even) -> Bool {{ self.n % 2 == other.n % 2 }} }}
 type Port = Int where self >= 1 && self <= 65535;
 fn twice(n: Int) -> Int {{ n * 2 }}
+fn wrong_way() -> () effects {{ panic }} {{ fail(\"wrong way\") }}
 const LIMIT: Int = 4;
 #[test]
 fn checks() -> () effects {{ panic }} {{
@@ -264,6 +266,44 @@ fn an_assertion_that_some_value_breaks_has_no_warning() {
     for assertion in useful {
         let found = empty_assertions(&format!("{assertion};"));
         assert_eq!(found, Vec::<String>::new(), "{assertion}");
+    }
+}
+
+/// `assert(true)` says that this arm is the right one, when the test fails in another one.
+#[test]
+fn an_assertion_in_an_arm_can_say_that_the_arm_is_right() {
+    let useful = [
+        "match Some(x) { Some(_) => assert(true), None => assert(false) }",
+        "match Some(x) { Some(_) => assert(true), None => assert_eq(x, 3) }",
+        "match Some(x) { Some(_) => assert(true), None => fail(\"none\") }",
+        "match Some(x) { Some(_) => assert(true), None => panic(\"none\") }",
+        "match Some(x) { Some(_) => assert(true), None => unreachable(\"none\") }",
+        "match Some(x) { Some(_) => assert(true), None => wrong_way() }",
+        "match Some(x) { None => { wrong_way(); }, Some(_) => { let y = 1; assert(true); } }",
+        "match Some(x) { Some(_) => if on { assert(true) } else { () }, None => assert(false) }",
+        "if on { assert(true) } else { assert(false) }",
+        "if on { assert(true) } else if x > 2 { assert(true) } else { assert(false) }",
+    ];
+    for assertion in useful {
+        let found = empty_assertions(&format!("{assertion};"));
+        assert_eq!(found, Vec::<String>::new(), "{assertion}");
+    }
+    // No other arm or branch of the same expression can fail.
+    let once = [
+        "match Some(x) { Some(_) => assert(true), None => () }",
+        "match Some(x) { Some(_) => assert(true), None => { let _ = twice(x); } }",
+        "match Some(x) { Some(_) => { assert(true); wrong_way() }, None => () }",
+        "if on { assert(true) }",
+        "if on { assert(true) } else { let _ = twice(x); }",
+        "if wrong_way() == () { assert(true) }",
+        "assert(true); if on { assert(false) }",
+        "if on { assert(false) } else { () }; assert(true)",
+    ];
+    let once = once.map(|lines| (lines, 1));
+    let in_each_arm = "match Some(x) { Some(_) => assert(true), None => assert(true) }";
+    for (lines, count) in once.into_iter().chain([(in_each_arm, 2)]) {
+        let found = empty_assertions(&format!("{lines};"));
+        assert_eq!(found, vec!["assert(true)"; count], "{lines}");
     }
 }
 

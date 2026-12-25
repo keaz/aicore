@@ -117,6 +117,7 @@ warning[E4019]: test 'test_empty' checks nothing, so it does not see a wrong res
 - A clause that says nothing (`E4018`) is no check. See [Clauses that say nothing](../reference/contracts.md#clauses-that-say-nothing).
 - `E4020` is about each assertion outside of `std`, also in a helper function. It is always true when it has only literals, when both sides read the same name or field, or when each value of the types fulfills it (`assert(n >= 0)` for a `UInt8`).
 - There is no `E4020` for a value that can be different from itself (a `Float`, or a type with its own `Eq`), for a comparison of two calls, or for an assertion that is always false: the run shows that one.
+- There is none either in one arm of a `match` or one branch of an `if` when another arm or branch of it can fail. `match mode { Fast => assert(true), _ => fail("wrong mode") }` checks the mode.
 - `aic test --json` has them in `warnings`, with the same fields as `aic check --json`. They do not change the exit code. `--filter` leaves out those in tests that do not run.
 
 Example: `examples/verify/says_nothing.aic`.
