@@ -22,6 +22,7 @@ use crate::ir;
 use crate::ir_builder;
 use crate::lexer::{self, Comment, Token, TokenKind};
 use crate::parser;
+use crate::quantifiers::{quantifier, Domain};
 use crate::span::Span;
 use crate::type_names::written;
 
@@ -2077,6 +2078,37 @@ impl<'a> Printer<'a> {
             self.parenthesized(expr, indent);
             return;
         }
+        if let Some(parts) = quantifier(expr) {
+            let (word, binding) = (parts.word, parts.binding);
+            self.out.push_str(&format!("{word} {binding} in "));
+            match parts.domain {
+                Domain::Values(values) => self.head(values, 0, indent),
+                Domain::Range {
+                    start,
+                    end,
+                    is_inclusive,
+                } => {
+                    self.head(start, RANGE_OPERAND_PREC, indent);
+                    self.out.push_str(if is_inclusive { "..=" } else { ".." });
+                    self.head(end, RANGE_OPERAND_PREC, indent);
+                }
+            }
+            self.out.push(' ');
+            let condition = match &parts.condition.kind {
+                ir::ExprKind::Block { block } if block.stmts.is_empty() => block.tail.as_deref(),
+                ir::ExprKind::Block { .. } => None,
+                _ => Some(parts.condition),
+            };
+            match (condition, &parts.condition.kind) {
+                (None, ir::ExprKind::Block { block }) => self.block(block, indent),
+                (condition, _) => {
+                    self.out.push_str("{ ");
+                    self.nested(condition.unwrap_or(parts.condition), indent);
+                    self.out.push_str(" }");
+                }
+            }
+            return;
+        }
         if let Some(rendered_for) = extract_for_syntax(expr) {
             self.loop_label(for_loop_label(expr));
             self.out.push_str("for ");
@@ -3645,7 +3677,7 @@ const POSTFIX_OPERAND_PREC: u8 = 12;
 fn needs_parens_in_head(expr: &ir::Expr) -> bool {
     match &expr.kind {
         ir::ExprKind::StructInit { name, .. } => name != TUPLE_INTERNAL_NAME,
-        ir::ExprKind::Block { .. } => old_value(expr).is_none(),
+        ir::ExprKind::Block { .. } => old_value(expr).is_none() && quantifier(expr).is_none(),
         ir::ExprKind::Closure { .. } => true,
         // `if return {` would read the block as the returned value.
         ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => expr.is_none(),

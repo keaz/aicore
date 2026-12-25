@@ -22,6 +22,7 @@ use crate::contracts::old::{old_value, old_values};
 use crate::contracts::text;
 use crate::ir;
 use crate::ownership::FOR_ITERATOR;
+use crate::quantifiers::{quantifier, Domain as Values, Quantifier};
 use crate::span::Span;
 use crate::totality::{for_each_child, range_for_loop, Child};
 
@@ -116,6 +117,7 @@ pub(super) fn questions<'p>(
         inlined_call: None,
         room: MAX_INLINED_IN_ALL,
         sizes: BTreeMap::new(),
+        quantifiers: 0,
     };
     let mut params = Vec::new();
     let mut invariants = Term::Bool(true);
@@ -161,6 +163,8 @@ struct Walk<'p, 'c> {
     room: usize,
     /// How many expressions a function has. `None` when it stays a call.
     sizes: BTreeMap<ir::SymbolId, Option<usize>>,
+    /// How many quantifiers are around the present place.
+    quantifiers: usize,
 }
 
 impl<'p> Walk<'p, '_> {
@@ -666,7 +670,10 @@ impl<'p> Walk<'p, '_> {
             ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => {
                 match old_value(expr) {
                     Some(old) => self.name(old.name, old.named),
-                    None => self.block(block),
+                    None => match quantifier(expr) {
+                        Some(parts) => self.quantified(expr, block, &parts),
+                        None => self.block(block),
+                    },
                 }
             }
             ir::ExprKind::Call {
@@ -1014,6 +1021,99 @@ impl<'p> Walk<'p, '_> {
         self.block(body);
         let exits = self.loops.pop().map_or(Vec::new(), |frame| frame.exits);
         self.meet(exits)
+    }
+
+    /// The value of a quantifier. Its formula has one for integers whose condition is
+    /// about nothing unknown.
+    fn quantified(
+        &mut self,
+        expr: &'p ir::Expr,
+        block: &'p ir::Block,
+        parts: &Quantifier<'p, ir::Expr>,
+    ) -> Value {
+        let is_integer = |expr: &ir::Expr| matches!(self.type_of(expr), Type::Int(_));
+        let range = match parts.domain {
+            Values::Range {
+                start,
+                end,
+                is_inclusive,
+            } if is_integer(start) && is_integer(end) => Some((start, end, is_inclusive)),
+            _ => None,
+        };
+        let written = names_written(self.program, parts.condition);
+        let state = self.state.as_ref();
+        let mut locals = state.map_or([].iter(), |state| state.locals.iter());
+        let writes = locals.any(|local| written.contains(local.name.as_str()));
+        let Some((start, end, is_inclusive)) = range.filter(|_| !writes) else {
+            let before = self.path();
+            self.block(block);
+            if let (Some(state), Some(before)) = (&mut self.state, before) {
+                // A message is about the quantifier, and not about the loop in it.
+                state.path = before;
+                return self.unknown_code(expr);
+            }
+            return Value::Other;
+        };
+        let (first, last) = (self.value(start), self.value(end));
+        let (Value::Int { term: first, kind }, Value::Int { term: last, .. }) = (first, last)
+        else {
+            return self.unknown_code(expr);
+        };
+        let Some(before) = self.state.clone() else {
+            return Value::Other;
+        };
+        let names = self.terms.count();
+        let term = self.terms.in_quantifier(self.quantifiers, kind);
+        let from = self.terms.compare(BinOp::Le, first, term);
+        let to = if is_inclusive { BinOp::Le } else { BinOp::Lt };
+        let to = self.terms.compare(to, term, last);
+        let is_inside = self.terms.and(from, to);
+        self.assume(is_inside);
+        let Some(start) = self.path() else {
+            // There is no value.
+            self.state = Some(before);
+            return Value::Bool(Term::Bool(parts.is_forall()));
+        };
+        self.bind(parts.binding, Value::Int { term, kind }, false);
+        self.quantifiers += 1;
+        let cond = self.condition(parts.condition);
+        self.quantifiers -= 1;
+        let end = self.path().unwrap_or(Term::Bool(false));
+        self.state = Some(before);
+        if self.terms.has_free_since(names, &[cond, end]) {
+            return self.unknown_code(expr);
+        }
+        // `exists` is true when its condition is not false for all values.
+        let goes_on = match parts.is_forall() {
+            true => cond,
+            false => self.terms.not(cond),
+        };
+        let is_outside = self.terms.not(is_inside);
+        let for_all = |terms: &mut Terms, body: Term| {
+            let body = terms.or(is_outside, body);
+            terms.for_all(term, body)
+        };
+        let goes_through = match end == start {
+            true => for_all(&mut self.terms, goes_on),
+            false => {
+                let is_next = self.terms.and(end, goes_on);
+                let goes_through = for_all(&mut self.terms, is_next);
+                // The condition can panic. Then the program goes on only when it does
+                // so for no value, or when a value decides before.
+                let decides = self.terms.not(goes_on);
+                let decides = self.terms.and(end, decides);
+                let decides_not = self.terms.not(decides);
+                let decides_never = for_all(&mut self.terms, decides_not);
+                let is_decided = self.terms.not(decides_never);
+                let returns = self.terms.or(goes_through, is_decided);
+                self.assume(returns);
+                goes_through
+            }
+        };
+        Value::Bool(match parts.is_forall() {
+            true => goes_through,
+            false => self.terms.not(goes_through),
+        })
     }
 
     /// Something else can write to `name` from here on.

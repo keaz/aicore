@@ -12,6 +12,7 @@ use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
+use crate::quantifiers::quantifier;
 use crate::std_policy::find_deprecated_api;
 use crate::type_names::{shown, shown_in, written};
 
@@ -1182,7 +1183,10 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
         ir::ExprKind::UnsafeBlock { .. } => "unsafe { ... }".to_string(),
         ir::ExprKind::Block { .. } => match old_value(expr) {
             Some(old) => format!("old({})", render_expr(old.value)),
-            None => "{ ... }".to_string(),
+            None => match quantifier(expr) {
+                Some(parts) => parts.text(render_expr),
+                None => "{ ... }".to_string(),
+            },
         },
     }
 }

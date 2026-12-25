@@ -5,6 +5,7 @@ use crate::ast::{UnaryOp, REFERENCE_FIELD};
 use crate::const_eval::binary_op_symbol;
 use crate::docgen::render_expr;
 use crate::ir;
+use crate::quantifiers::quantifier;
 
 /// `expr` as a program writes it: `x >= 0 && !on`.
 pub(crate) fn expr(expr: &ir::Expr) -> String {
@@ -49,7 +50,10 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
         }
         _ => match old_value(expr) {
             Some(old) => format!("old({})", self::expr(old.value)),
-            None => render_expr(expr),
+            None => match quantifier(expr) {
+                Some(parts) => parts.text(self::expr),
+                None => render_expr(expr),
+            },
         },
     }
 }

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
 use crate::parser;
+use crate::quantifiers::written_quantifier;
 
 mod members;
 
@@ -642,7 +643,10 @@ fn render_expr(expr: &Expr) -> String {
         ExprKind::UnsafeBlock { block } => format!("unsafe {}", render_block(block)),
         ExprKind::Block { block } => match ast::old_value(expr) {
             Some(value) => format!("old({})", render_expr(value)),
-            None => render_block(block),
+            None => match written_quantifier(expr) {
+                Some(parts) => parts.text(render_expr),
+                None => render_block(block),
+            },
         },
         ExprKind::StructInit { name, fields } => {
             let rendered_fields = fields

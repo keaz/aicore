@@ -13,6 +13,7 @@ use super::values::{IntRange, Outcomes, Value};
 use crate::ast::{BinOp, UnaryOp};
 use crate::const_eval::{self, IntKind};
 use crate::ir;
+use crate::quantifiers::{quantifier, Domain, Quantifier};
 use crate::span::Span;
 
 /// With more paths than this through a body, the prover gives up.
@@ -828,7 +829,69 @@ impl<'e, 'f> Evaluation<'e, 'f> {
                 BinOp::Or => self.logic(lhs).or(self.logic(rhs)),
                 _ => self.comparison(*op, lhs, rhs),
             },
+            ir::ExprKind::Block { .. } => match quantifier(expr) {
+                Some(parts) => self.quantified(&parts),
+                None => Outcomes::ANY,
+            },
             _ => Outcomes::ANY,
+        }
+    }
+
+    /// What can happen when a quantifier over a range of integers runs.
+    fn quantified(&self, parts: &Quantifier<'_, ir::Expr>) -> Outcomes {
+        let Domain::Range {
+            start,
+            end,
+            is_inclusive,
+        } = parts.domain
+        else {
+            return Outcomes::ANY;
+        };
+        let (Some(first), Some(last)) = (self.int(start), self.int(end)) else {
+            return Outcomes::ANY;
+        };
+        let one = IntRange::exactly(1);
+        let stop = match is_inclusive {
+            true => last.range,
+            false => last.range.minus(one),
+        };
+        // The values that some round can have.
+        let values = IntRange {
+            lower: first.range.lower,
+            upper: stop.upper,
+        };
+        let without_rounds = Outcomes {
+            panics: first.panics || last.panics,
+            ..Outcomes::only(parts.is_forall())
+        };
+        if values.is_empty() {
+            return without_rounds;
+        }
+        let kind = self.kind(start).or_else(|| self.kind(end));
+        let mut env = self.env.clone();
+        env.bind(parts.binding, Value::int(values, kind), true);
+        let mut inner = Evaluation {
+            env: &env,
+            limits: self.limits,
+        };
+        inner.limit_to_types_in(parts.condition);
+        let round = inner.logic(parts.condition);
+        // Without a round that decides, the result is the one without rounds.
+        let can_decide = round.can_be(!parts.is_forall());
+        let has_round = first
+            .range
+            .upper
+            .zip(stop.lower)
+            .is_some_and(|(a, b)| a <= b);
+        let is_decided = has_round && !round.can_be(parts.is_forall());
+        let result = match (can_decide, is_decided) {
+            (false, _) => Outcomes::only(parts.is_forall()),
+            (true, true) => Outcomes::only(!parts.is_forall()),
+            (true, false) => Outcomes::ANY,
+        };
+        Outcomes {
+            panics: without_rounds.panics || round.panics,
+            ..result
         }
     }
 

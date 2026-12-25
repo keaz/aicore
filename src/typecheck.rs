@@ -43,6 +43,7 @@ mod mutability;
 mod number_literals;
 mod old_values;
 mod projections;
+mod quantifiers;
 mod references;
 mod supertraits;
 mod trait_methods;
@@ -714,6 +715,8 @@ struct Checker<'a> {
     let_types_from_later_use: BTreeSet<ir::SymbolId>,
     expr_types: BTreeMap<ir::NodeId, String>,
     plain_expr_types: Vec<(ir::NodeId, &'static str)>,
+    /// The conditions of the quantifiers so far, each with `forall` or `exists`.
+    quantifier_conditions: BTreeMap<ir::NodeId, &'static str>,
     fn_param_holes: BTreeMap<(String, usize), DeferredHole>,
     fn_param_inferred: BTreeMap<(String, usize), String>,
     fn_return_holes: BTreeMap<String, DeferredHole>,
@@ -1495,6 +1498,7 @@ impl<'a> Checker<'a> {
             let_binding_types: BTreeMap::new(),
             expr_types: BTreeMap::new(),
             plain_expr_types: Vec::new(),
+            quantifier_conditions: BTreeMap::new(),
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
@@ -9755,12 +9759,7 @@ impl<'a> Checker<'a> {
             } => {
                 let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
                 if self.normalize_type(&cond_ty) != "Bool" && !self.has_failed(&cond_ty) {
-                    self.diagnostics.push(Diagnostic::error(
-                        "E1219",
-                        "if condition must be Bool",
-                        self.file,
-                        cond.span,
-                    ));
+                    self.report_condition(cond, &cond_ty);
                 }
                 let branch_expected = expected_ty.unwrap_or("()");
                 // `if ready { 0 } else { n }`: the literal takes the type of `n`.
@@ -10622,14 +10621,17 @@ impl<'a> Checker<'a> {
                 self.unsafe_depth = previous_depth;
                 ty
             }
-            ir::ExprKind::Block { block } => self.check_block(
-                block,
-                locals,
-                expected_ty.unwrap_or("()"),
-                allowed_effects,
-                ctx,
-                contract_mode,
-            ),
+            ir::ExprKind::Block { block } => {
+                self.enter_quantifier(expr);
+                self.check_block(
+                    block,
+                    locals,
+                    expected_ty.unwrap_or("()"),
+                    allowed_effects,
+                    ctx,
+                    contract_mode,
+                )
+            }
             ir::ExprKind::StructInit { name, fields } => {
                 if name != TUPLE_INTERNAL_NAME && self.find_struct(name).is_none() {
                     if let Some((callee, payload_struct)) =

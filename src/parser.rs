@@ -4964,6 +4964,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary(&mut self) -> Option<Expr> {
+        if let Some(word) = self.at_quantifier() {
+            return self.parse_quantifier(word);
+        }
         let token = self.current().clone();
         match token.kind {
             TokenKind::Int(literal) => {

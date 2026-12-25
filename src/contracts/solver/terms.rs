@@ -73,7 +73,13 @@ struct Operation {
 pub(super) struct Terms {
     names: Vec<Name>,
     definitions: HashMap<Operation, usize>,
+    /// The names of the values in quantifiers, by how many quantifiers are around
+    /// them. So two quantifiers with the same text are the same formula.
+    in_quantifiers: BTreeMap<(usize, bool, u8), usize>,
 }
+
+/// A formula for each value of its first argument.
+const FOR_ALL: &str = "forall";
 
 impl Terms {
     /// An argument, or a value that the walk does not know.
@@ -245,6 +251,68 @@ impl Terms {
         self.and(lower, upper)
     }
 
+    /// The value of a quantifier with `depth` other ones around it.
+    pub(super) fn in_quantifier(&mut self, depth: usize, kind: IntKind) -> Term {
+        let key = (depth, kind.signed, kind.bits);
+        if let Some(name) = self.in_quantifiers.get(&key) {
+            return Term::Name(*name);
+        }
+        let term = self.free(Domain::Int(kind), None);
+        self.in_quantifiers.insert(key, self.names.len() - 1);
+        term
+    }
+
+    /// Whether `body` is true for each `value` of a quantifier.
+    pub(super) fn for_all(&mut self, value: Term, body: Term) -> Term {
+        match body {
+            Term::Name(_) => self.define(Sort::Bool, FOR_ALL, &[value, body]),
+            _ => body,
+        }
+    }
+
+    /// How many names there are.
+    pub(super) fn count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Whether `terms` are about a free name that is newer than the first `count` ones
+    /// and no value of a quantifier.
+    pub(super) fn has_free_since(&self, count: usize, terms: &[Term]) -> bool {
+        let mut names = self.names_in(terms).into_iter();
+        names.any(|name| {
+            let is_free = matches!(self.names[name].kind, NameKind::Free { .. });
+            let mut values = self.in_quantifiers.values();
+            name >= count && is_free && !values.any(|value| *value == name)
+        })
+    }
+
+    /// For each of `names` the values of quantifiers that it is about, without those
+    /// that it binds itself.
+    fn parameters(&self, names: &[usize]) -> BTreeMap<usize, BTreeSet<usize>> {
+        let values = self.in_quantifiers.values().copied();
+        let values = values.collect::<BTreeSet<_>>();
+        let mut parameters = BTreeMap::<usize, BTreeSet<usize>>::new();
+        // A definition comes after the names in it.
+        for name in names {
+            let mut own = BTreeSet::new();
+            match &self.names[*name].kind {
+                NameKind::Free { .. } => own.extend(values.get(name)),
+                NameKind::Defined(Operation { operator, args }) => {
+                    for arg in args {
+                        if let Term::Name(arg) = arg {
+                            own.extend(&parameters[arg]);
+                        }
+                    }
+                    if let (&FOR_ALL, Some(Term::Name(bound))) = (operator, args.first()) {
+                        own.remove(bound);
+                    }
+                }
+            }
+            parameters.insert(*name, own);
+        }
+        parameters
+    }
+
     /// The names that `terms` are about.
     fn names_in(&self, terms: &[Term]) -> BTreeSet<usize> {
         let mut names = BTreeSet::new();
@@ -322,6 +390,8 @@ impl Terms {
                 let chosen = self.choose(args[0], known[1], known[2]);
                 self.and(known[0], chosen)
             }
+            // The answer for the body can be about the value in the quantifier.
+            FOR_ALL => Term::Bool(self.unknowns_in(args[1]).next().is_none()),
             _ => all(self),
         }
     }
@@ -335,6 +405,21 @@ impl Terms {
         let numbers = names.iter().enumerate();
         let numbers = numbers.map(|(number, name)| (*name, number));
         let numbers = numbers.collect::<BTreeMap<_, _>>();
+        let parameters = self.parameters(&names);
+        let written = |term| match term {
+            Term::Int(value) => integer(value),
+            Term::Bool(value) => value.to_string(),
+            Term::Name(name) => {
+                let number = numbers[&name];
+                let is_defined = matches!(self.names[name].kind, NameKind::Defined(_));
+                let values = parameters[&name].iter().map(|value| numbers[value]);
+                let values = values.map(|value| format!(" v{value}")).collect::<String>();
+                match values.is_empty() || !is_defined {
+                    true => format!("v{number}"),
+                    false => format!("(v{number}{values})"),
+                }
+            }
+        };
         let mut text = SETTINGS.to_string();
         let mut free = Vec::new();
         for name in names {
@@ -366,15 +451,25 @@ impl Terms {
                         Sort::Int => "Int",
                         Sort::Bool => "Bool",
                     };
-                    let args = args.iter().map(|arg| written(*arg, &numbers));
-                    let args = args.collect::<Vec<_>>().join(" ");
-                    writeln!(text, "(define-fun v{number} () {sort} ({operator} {args}))")
-                        .expect("text");
+                    let mut args = args.iter().map(|arg| written(*arg)).collect::<Vec<_>>();
+                    if *operator == FOR_ALL {
+                        args[0] = format!("(({} Int))", args[0]);
+                    }
+                    let args = args.join(" ");
+                    // A definition about the value of a quantifier is a function of it.
+                    let parameters = parameters[&name].iter();
+                    let parameters = parameters.map(|value| format!("(v{} Int)", numbers[value]));
+                    let parameters = parameters.collect::<Vec<_>>().join(" ");
+                    writeln!(
+                        text,
+                        "(define-fun v{number} ({parameters}) {sort} ({operator} {args}))"
+                    )
+                    .expect("text");
                 }
             }
         }
         for fact in facts {
-            writeln!(text, "(assert {})", written(*fact, &numbers)).expect("text");
+            writeln!(text, "(assert {})", written(*fact)).expect("text");
         }
         text.push_str("(check-sat)\n");
         if !free.is_empty() {
@@ -392,15 +487,6 @@ fn ordered(op: BinOp, ordering: Ordering) -> bool {
         BinOp::Le => ordering.is_le(),
         BinOp::Gt => ordering.is_gt(),
         _ => ordering.is_ge(),
-    }
-}
-
-/// `term` in the text for the solver. A name has the number that `numbers` gives.
-fn written(term: Term, numbers: &BTreeMap<usize, usize>) -> String {
-    match term {
-        Term::Int(value) => integer(value),
-        Term::Bool(value) => value.to_string(),
-        Term::Name(name) => format!("v{}", numbers[&name]),
     }
 }
 
