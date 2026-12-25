@@ -1556,6 +1556,8 @@ Verification: `values_become_trait_objects_inside_new_containers` in `tests/chec
 
 clang gets `-fno-global-isel` at `-O0` (`CompileOptions::optimization_flags` in `src/codegen/mod.rs`). Without it, clang selects instructions with GlobalISel and falls back to another selector for a function that GlobalISel cannot handle, such as one with an `Int128` product. The two pass a `Bool` in a struct on the stack in different sizes, so a call between them gave the callee wrong values. The flag costs about 0.14 s for each debug build. `--release` builds were never affected.
 
+A store of a whole argument is split into its fields when the argument is an aggregate with a field of less than 4 bytes (`src/codegen/generator_arguments.rs`, a pass over the finished functions). LLVM can use the place of an argument on the stack as the slot of the function, without a copy. It compares only the size of the slot with that of the first field on the stack. On Apple arm64 at `-O0`, `{ i1, i1, i1, i1 }` and the place of one `i1` have 4 bytes both, but the fields are 4 bytes apart there. So the function read `true false false false` for four times `true`. Results have no such problem. The test is `exec_small_fields_of_an_argument_on_the_stack_keep_their_values`.
+
 Verification: `exec_bool_fields_on_the_stack_keep_their_place` in `tests/execution_tests.rs`.
 
 ## Core Traits (TRAIT-T5, #481)

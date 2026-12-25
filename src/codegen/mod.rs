@@ -31,6 +31,7 @@ mod async_keep;
 mod debug_info;
 mod edited_source;
 mod generator_arbitrary;
+mod generator_arguments;
 mod generator_arith;
 mod generator_borrow;
 mod generator_box;

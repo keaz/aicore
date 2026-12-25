@@ -128,6 +128,7 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn finish(mut self) -> String {
+        super::generator_arguments::store_arguments_by_field(&mut self.out);
         super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
         if let Some(debug) = &mut self.debug {
             debug.attach(&mut self.out);

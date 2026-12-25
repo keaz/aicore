@@ -1,0 +1,26 @@
+// Structs with small fields as arguments: every field keeps its value, also when
+// the arguments before the struct leave no register for it.
+
+import std.io;
+
+struct Endpoint { host: String, user: String, database: String }
+
+struct Security { require_tls: Bool, verify_server: Bool, verify_name: Bool, allow_plain: Bool }
+struct Version { major: UInt8, minor: UInt8, patch: Int16 }
+
+fn describe(endpoint: Endpoint, security: Security, version: Version) -> String {
+    let flags = f"{security.require_tls} {security.verify_server} {security.verify_name} {security.allow_plain}";
+    f"{endpoint.host}: {flags}, version {version.major}.{version.minor}.{version.patch}"
+}
+
+fn number(endpoint: Endpoint, version: Version) -> Int {
+    (version.major as Int) * 10 + (version.minor as Int) + (version.patch as Int)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let endpoint = Endpoint { host: "db", user: "app", database: "main" };
+    let strict = Security { require_tls: true, verify_server: true, verify_name: true, allow_plain: false };
+    println_str(describe(endpoint, strict, Version { major: 1, minor: 2, patch: -3 }));
+    print_int(number(endpoint, Version { major: 5, minor: 2, patch: -10 }));
+    0
+}

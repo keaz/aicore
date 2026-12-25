@@ -2072,6 +2072,175 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "true false true row 1\n5\n");
 }
 
+/// `Pad` fills the registers for arguments, so what follows it goes to the stack.
+/// There a field can have more room than in memory. See
+/// `src/codegen/generator_arguments.rs`.
+#[test]
+fn exec_small_fields_of_an_argument_on_the_stack_keep_their_values() {
+    let source = r#"
+import std.io;
+import std.traits;
+
+struct Pad { s1: String, s2: String, s3: String }
+struct Bools { a: Bool, b: Bool, c: Bool, d: Bool }
+struct Bytes4 { a: UInt8, b: UInt8, c: UInt8, d: UInt8 }
+struct Signed { a: Int8, b: Int8, c: Int8, d: Int8 }
+struct Shorts { a: Int16, b: Int16 }
+struct Mixed { a: UInt8, b: Int16 }
+struct Pair { x: UInt8, y: Bool }
+struct Nested { left: Pair, right: Pair }
+struct Long { a: Bool, b: UInt8, c: Int32, d: Bool, e: Bool, f: Int16, g: Int, h: Bool, i: UInt8, j: Bool, k: Int8 }
+enum Shape { Nothing, Two(Bool, Bool), Three(UInt8, UInt8, UInt8), Small }
+struct Choice { a: Option[Bool], b: Option[Bool], c: Bool }
+
+fn bools(p: Pad, v: Bools) -> String { f"{p.s3} {v.a} {v.b} {v.c} {v.d}" }
+fn bytes(p: Pad, v: Bytes4) -> String { f"{v.a} {v.b} {v.c} {v.d}" }
+fn signed(p: Pad, v: Signed) -> String { f"{v.a} {v.b} {v.c} {v.d}" }
+fn shorts(p: Pad, v: Shorts) -> String { f"{v.a} {v.b}" }
+fn mixed(p: Pad, v: Mixed) -> String { f"{v.a} {v.b}" }
+fn nested(p: Pad, v: Nested) -> String { f"{v.left.x} {v.left.y} {v.right.x} {v.right.y}" }
+fn tuple(p: Pad, v: (UInt8, Bool, UInt8, Bool)) -> String { f"{v.0} {v.1} {v.2} {v.3}" }
+fn long(p: Pad, v: Long) -> String {
+    f"{v.a} {v.b} {v.c} {v.d} {v.e} {v.f} {v.g} {v.h} {v.i} {v.j} {v.k}"
+}
+fn shape(p: Pad, v: Shape) -> String {
+    match v {
+        Nothing => "nothing",
+        Two(a, b) => f"two {a} {b}",
+        Three(a, b, c) => f"three {a} {b} {c}",
+        Small => "small",
+    }
+}
+fn choice(p: Pad, v: Choice) -> String { f"{v.a.unwrap_or(false)} {v.b.is_none()} {v.c}" }
+fn two(p: Pad, v: Bytes4, w: Bytes4, last: UInt8) -> String {
+    f"{v.a} {v.b} {v.c} {v.d} {w.a} {w.b} {w.c} {w.d} {last}"
+}
+fn change(p: Pad, v: Bytes4) -> String {
+    let mut own = v;
+    own.b = 9u8;
+    bytes(p, own)
+}
+fn generic[T: Debug](p: Pad, v: T) -> String { v.debug() }
+fn same[T: Eq](p: Pad, v: T, w: T) -> Bool { v == w }
+fn back(p: Pad, v: Bytes4) -> Bytes4 { v }
+fn back_long(p: Pad, v: Long) -> Long { v }
+async fn later(p: Pad, v: Bytes4) -> Bytes4 { Bytes4 { a: v.d, b: v.c, c: v.b, d: v.a } }
+
+impl Bytes4 {
+    fn sum(self, p: Pad, other: Bytes4) -> Int {
+        let digits = |n: UInt8, m: UInt8| (n as Int) * 10 + (m as Int);
+        digits(self.a, self.b) * 10000 + digits(self.c, self.d) * 100 + digits(other.b, other.d)
+    }
+}
+trait Shown { fn text(self: Self, p: Pad, v: Bytes4) -> String; }
+impl Shown[Pair] {
+    fn text(self: Pair, p: Pad, v: Bytes4) -> String { f"{self.x} {self.y} {v.a} {v.b} {v.c} {v.d}" }
+}
+fn dynamic(d: dyn Shown, p: Pad, v: Bytes4) -> String { d.text(p, v) }
+
+#[derive(Debug, Eq)]
+struct Derived { a: UInt8, b: Bool, c: UInt8, d: Bool }
+
+async fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let pad = Pad { s1: "1", s2: "2", s3: "3" };
+    let four = Bytes4 { a: 1u8, b: 2u8, c: 3u8, d: 4u8 };
+    println_str(bools(pad, Bools { a: true, b: false, c: true, d: true }));
+    println_str(bytes(pad, four));
+    println_str(signed(pad, Signed { a: -1i8, b: 2i8, c: -3i8, d: 4i8 }));
+    println_str(shorts(pad, Shorts { a: 300i16, b: -400i16 }));
+    println_str(mixed(pad, Mixed { a: 200u8, b: -400i16 }));
+    println_str(nested(pad, Nested { left: Pair { x: 7u8, y: true }, right: Pair { x: 8u8, y: false } }));
+    println_str(tuple(pad, (5u8, true, 6u8, false)));
+    let long_one = Long { a: true, b: 2u8, c: 3i32, d: false, e: true, f: 6i16, g: 7, h: false, i: 9u8, j: true, k: -11i8 };
+    println_str(long(pad, long_one));
+    println_str(long(pad, back_long(pad, long_one)));
+    println_str(shape(pad, Two(false, true)));
+    println_str(shape(pad, Three(1u8, 2u8, 3u8)));
+    println_str(choice(pad, Choice { a: Some(true), b: None(), c: true }));
+    println_str(two(pad, four, Bytes4 { a: 5u8, b: 6u8, c: 7u8, d: 8u8 }, 9u8));
+    println_str(change(pad, four));
+    let derived = Derived { a: 1u8, b: true, c: 3u8, d: false };
+    println_str(generic(pad, derived));
+    println_str(generic(pad, (1u8, true, 3u8, false)));
+    println_str(f"{same(pad, derived, derived)} {same(pad, derived, Derived { a: 1u8, b: true, c: 4u8, d: false })}");
+    println_str(bytes(pad, back(pad, four)));
+    println_str(bytes(pad, await later(pad, four)));
+    println_str(f"{four.sum(pad, Bytes4 { a: 5u8, b: 6u8, c: 7u8, d: 8u8 })}");
+    println_str(dynamic(Pair { x: 7u8, y: true }, pad, four));
+    let outside = 10u8;
+    let closure = |p: Pad, v: Bytes4| -> String { f"{p.s1} {v.a} {v.b} {v.c} {v.d} {outside}" };
+    println_str(closure(pad, four));
+    let captured = || -> String { bytes(pad, four) };
+    println_str(captured());
+    let named: Fn(Pad, Bytes4) -> String = bytes;
+    println_str(named(pad, four));
+    0
+}
+"#;
+    let expected = [
+        "3 true false true true",
+        "1 2 3 4",
+        "-1 2 -3 4",
+        "300 -400",
+        "200 -400",
+        "7 true 8 false",
+        "5 true 6 false",
+        "true 2 3 false true 6 7 false 9 true -11",
+        "true 2 3 false true 6 7 false 9 true -11",
+        "two false true",
+        "three 1 2 3",
+        "true true true",
+        "1 2 3 4 5 6 7 8 9",
+        "1 9 3 4",
+        "Derived { a: 1, b: true, c: 3, d: false }",
+        "(1, true, 3, false)",
+        "true false",
+        "1 2 3 4",
+        "4 3 2 1",
+        "123468",
+        "7 true 1 2 3 4",
+        "1 1 2 3 4 10",
+        "1 2 3 4",
+        "1 2 3 4",
+    ];
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    fs::write(&file, source).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    assert!(
+        !has_errors(&front.diagnostics),
+        "diagnostics: {:#?}",
+        front.diagnostics
+    );
+    let llvm = emit_llvm_with_resolution_and_options(
+        &front.lowered(),
+        Some(&front.resolution),
+        &file.to_string_lossy(),
+        CodegenOptions::default(),
+    )
+    .expect("emit llvm");
+    for opt_level in [OptimizationLevel::O0, OptimizationLevel::O1] {
+        let exe = dir.path().join(format!("small_fields_{opt_level:?}"));
+        let options = CompileOptions {
+            opt_level,
+            ..CompileOptions::default()
+        };
+        compile_with_clang_artifact_with_options(
+            &llvm.llvm_ir,
+            &exe,
+            dir.path(),
+            ArtifactKind::Exe,
+            options,
+        )
+        .expect("clang build");
+        let output = Command::new(&exe).output().expect("run exe");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let found: Vec<_> = stdout.lines().collect();
+        assert_eq!(found, expected, "at {opt_level:?}");
+        assert_eq!(output.status.code(), Some(0), "at {opt_level:?}");
+    }
+}
+
 #[test]
 fn exec_struct_methods_associated_and_instance_calls() {
     let src = r#"
