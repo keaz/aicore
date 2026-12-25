@@ -731,19 +731,19 @@ impl<'a> Generator<'a> {
         }
         let tcp_fd = self.gen_expr(&args[0], fctx)?;
         let verify_server = self.gen_expr(&args[1], fctx)?;
-        let ca_cert_path = self.gen_expr(&args[2], fctx)?;
-        let has_ca_cert_path = self.gen_expr(&args[3], fctx)?;
-        let client_cert_path = self.gen_expr(&args[4], fctx)?;
-        let has_client_cert_path = self.gen_expr(&args[5], fctx)?;
-        let client_key_path = self.gen_expr(&args[6], fctx)?;
-        let has_client_key_path = self.gen_expr(&args[7], fctx)?;
+        let ca_cert_pem = self.gen_expr(&args[2], fctx)?;
+        let has_ca_cert_pem = self.gen_expr(&args[3], fctx)?;
+        let client_cert_pem = self.gen_expr(&args[4], fctx)?;
+        let has_client_cert_pem = self.gen_expr(&args[5], fctx)?;
+        let client_key_pem = self.gen_expr(&args[6], fctx)?;
+        let has_client_key_pem = self.gen_expr(&args[7], fctx)?;
         let server_name = self.gen_expr(&args[8], fctx)?;
         let has_server_name = self.gen_expr(&args[9], fctx)?;
 
         if tcp_fd.ty != LType::Int
-            || ca_cert_path.ty != LType::String
-            || client_cert_path.ty != LType::String
-            || client_key_path.ty != LType::String
+            || ca_cert_pem.ty != LType::String
+            || client_cert_pem.ty != LType::String
+            || client_key_pem.ty != LType::String
             || server_name.ty != LType::String
         {
             self.diagnostics.push(Diagnostic::error(
@@ -762,19 +762,19 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
         let has_ca_cert_i64 = self.bool_arg_to_i64(
-            &has_ca_cert_path,
+            &has_ca_cert_pem,
             "aic_tls_connect_intrinsic",
             args[3].span,
             fctx,
         )?;
         let has_client_cert_i64 = self.bool_arg_to_i64(
-            &has_client_cert_path,
+            &has_client_cert_pem,
             "aic_tls_connect_intrinsic",
             args[5].span,
             fctx,
         )?;
         let has_client_key_i64 = self.bool_arg_to_i64(
-            &has_client_key_path,
+            &has_client_key_pem,
             "aic_tls_connect_intrinsic",
             args[7].span,
             fctx,
@@ -786,11 +786,11 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
 
-        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_path, args[2].span, fctx)?;
+        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_pem, args[2].span, fctx)?;
         let (client_cert_ptr, client_cert_len, client_cert_cap) =
-            self.string_parts(&client_cert_path, args[4].span, fctx)?;
+            self.string_parts(&client_cert_pem, args[4].span, fctx)?;
         let (client_key_ptr, client_key_len, client_key_cap) =
-            self.string_parts(&client_key_path, args[6].span, fctx)?;
+            self.string_parts(&client_key_pem, args[6].span, fctx)?;
         let (server_name_ptr, server_name_len, server_name_cap) =
             self.string_parts(&server_name, args[8].span, fctx)?;
 
@@ -857,20 +857,20 @@ impl<'a> Generator<'a> {
         }
         let addr = self.gen_expr(&args[0], fctx)?;
         let verify_server = self.gen_expr(&args[1], fctx)?;
-        let ca_cert_path = self.gen_expr(&args[2], fctx)?;
-        let has_ca_cert_path = self.gen_expr(&args[3], fctx)?;
-        let client_cert_path = self.gen_expr(&args[4], fctx)?;
-        let has_client_cert_path = self.gen_expr(&args[5], fctx)?;
-        let client_key_path = self.gen_expr(&args[6], fctx)?;
-        let has_client_key_path = self.gen_expr(&args[7], fctx)?;
+        let ca_cert_pem = self.gen_expr(&args[2], fctx)?;
+        let has_ca_cert_pem = self.gen_expr(&args[3], fctx)?;
+        let client_cert_pem = self.gen_expr(&args[4], fctx)?;
+        let has_client_cert_pem = self.gen_expr(&args[5], fctx)?;
+        let client_key_pem = self.gen_expr(&args[6], fctx)?;
+        let has_client_key_pem = self.gen_expr(&args[7], fctx)?;
         let server_name = self.gen_expr(&args[8], fctx)?;
         let has_server_name = self.gen_expr(&args[9], fctx)?;
         let timeout_ms = self.gen_expr(&args[10], fctx)?;
 
         if addr.ty != LType::String
-            || ca_cert_path.ty != LType::String
-            || client_cert_path.ty != LType::String
-            || client_key_path.ty != LType::String
+            || ca_cert_pem.ty != LType::String
+            || client_cert_pem.ty != LType::String
+            || client_key_pem.ty != LType::String
             || server_name.ty != LType::String
             || timeout_ms.ty != LType::Int
         {
@@ -890,19 +890,19 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
         let has_ca_cert_i64 = self.bool_arg_to_i64(
-            &has_ca_cert_path,
+            &has_ca_cert_pem,
             "aic_tls_connect_addr_intrinsic",
             args[3].span,
             fctx,
         )?;
         let has_client_cert_i64 = self.bool_arg_to_i64(
-            &has_client_cert_path,
+            &has_client_cert_pem,
             "aic_tls_connect_addr_intrinsic",
             args[5].span,
             fctx,
         )?;
         let has_client_key_i64 = self.bool_arg_to_i64(
-            &has_client_key_path,
+            &has_client_key_pem,
             "aic_tls_connect_addr_intrinsic",
             args[7].span,
             fctx,
@@ -915,11 +915,11 @@ impl<'a> Generator<'a> {
         )?;
 
         let (addr_ptr, addr_len, addr_cap) = self.string_parts(&addr, args[0].span, fctx)?;
-        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_path, args[2].span, fctx)?;
+        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_pem, args[2].span, fctx)?;
         let (client_cert_ptr, client_cert_len, client_cert_cap) =
-            self.string_parts(&client_cert_path, args[4].span, fctx)?;
+            self.string_parts(&client_cert_pem, args[4].span, fctx)?;
         let (client_key_ptr, client_key_len, client_key_cap) =
-            self.string_parts(&client_key_path, args[6].span, fctx)?;
+            self.string_parts(&client_key_pem, args[6].span, fctx)?;
         let (server_name_ptr, server_name_len, server_name_cap) =
             self.string_parts(&server_name, args[8].span, fctx)?;
 
@@ -989,18 +989,18 @@ impl<'a> Generator<'a> {
         }
         let listener_handle = self.gen_expr(&args[0], fctx)?;
         let verify_server = self.gen_expr(&args[1], fctx)?;
-        let ca_cert_path = self.gen_expr(&args[2], fctx)?;
-        let has_ca_cert_path = self.gen_expr(&args[3], fctx)?;
-        let client_cert_path = self.gen_expr(&args[4], fctx)?;
-        let has_client_cert_path = self.gen_expr(&args[5], fctx)?;
-        let client_key_path = self.gen_expr(&args[6], fctx)?;
-        let has_client_key_path = self.gen_expr(&args[7], fctx)?;
+        let ca_cert_pem = self.gen_expr(&args[2], fctx)?;
+        let has_ca_cert_pem = self.gen_expr(&args[3], fctx)?;
+        let client_cert_pem = self.gen_expr(&args[4], fctx)?;
+        let has_client_cert_pem = self.gen_expr(&args[5], fctx)?;
+        let client_key_pem = self.gen_expr(&args[6], fctx)?;
+        let has_client_key_pem = self.gen_expr(&args[7], fctx)?;
         let timeout_ms = self.gen_expr(&args[8], fctx)?;
 
         if listener_handle.ty != LType::Int
-            || ca_cert_path.ty != LType::String
-            || client_cert_path.ty != LType::String
-            || client_key_path.ty != LType::String
+            || ca_cert_pem.ty != LType::String
+            || client_cert_pem.ty != LType::String
+            || client_key_pem.ty != LType::String
             || timeout_ms.ty != LType::Int
         {
             self.diagnostics.push(Diagnostic::error(
@@ -1019,29 +1019,29 @@ impl<'a> Generator<'a> {
             fctx,
         )?;
         let has_ca_cert_i64 = self.bool_arg_to_i64(
-            &has_ca_cert_path,
+            &has_ca_cert_pem,
             "aic_tls_accept_intrinsic",
             args[3].span,
             fctx,
         )?;
         let has_client_cert_i64 = self.bool_arg_to_i64(
-            &has_client_cert_path,
+            &has_client_cert_pem,
             "aic_tls_accept_intrinsic",
             args[5].span,
             fctx,
         )?;
         let has_client_key_i64 = self.bool_arg_to_i64(
-            &has_client_key_path,
+            &has_client_key_pem,
             "aic_tls_accept_intrinsic",
             args[7].span,
             fctx,
         )?;
 
-        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_path, args[2].span, fctx)?;
+        let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_pem, args[2].span, fctx)?;
         let (client_cert_ptr, client_cert_len, client_cert_cap) =
-            self.string_parts(&client_cert_path, args[4].span, fctx)?;
+            self.string_parts(&client_cert_pem, args[4].span, fctx)?;
         let (client_key_ptr, client_key_len, client_key_cap) =
-            self.string_parts(&client_key_path, args[6].span, fctx)?;
+            self.string_parts(&client_key_pem, args[6].span, fctx)?;
 
         let handle_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));

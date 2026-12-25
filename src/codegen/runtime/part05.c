@@ -2074,6 +2074,12 @@ int64_t aic_rt_regex_replace(
     return 4;
 }
 #else
+/* A pattern or a text as a C string. NULL for one with a zero byte: `regcomp` stops there, and
+ * on macOS `$` matches in front of it also when `regexec` knows the length. */
+static char* aic_rt_regex_copy(const char* ptr, int64_t len) {
+    return aic_rt_fs_copy_name(ptr, len);
+}
+
 static int64_t aic_rt_regex_map_compile_error(int err) {
     switch (err) {
 #ifdef REG_ESPACE
@@ -2118,9 +2124,9 @@ static int64_t aic_rt_regex_compile_pattern(
     if (pattern_len < 0 || (pattern_len > 0 && pattern_ptr == NULL)) {
         return 2;
     }
-    char* pattern = aic_rt_fs_copy_slice(pattern_ptr, pattern_len);
+    char* pattern = aic_rt_regex_copy(pattern_ptr, pattern_len);
     if (pattern == NULL) {
-        return 6;
+        return 2;
     }
 
     int cflags = REG_EXTENDED;
@@ -2172,10 +2178,10 @@ int64_t aic_rt_regex_is_match(
         return err;
     }
 
-    char* text = aic_rt_fs_copy_slice(text_ptr, text_len);
+    char* text = aic_rt_regex_copy(text_ptr, text_len);
     if (text == NULL) {
         regfree(&compiled);
-        return 6;
+        return 2;
     }
     int rc = regexec(&compiled, text, 0, NULL, 0);
     free(text);
@@ -2224,10 +2230,10 @@ int64_t aic_rt_regex_find(
         return err;
     }
 
-    char* text = aic_rt_fs_copy_slice(text_ptr, text_len);
+    char* text = aic_rt_regex_copy(text_ptr, text_len);
     if (text == NULL) {
         regfree(&compiled);
-        return 6;
+        return 2;
     }
     regmatch_t match;
     int rc = regexec(&compiled, text, 1, &match, 0);
@@ -2306,10 +2312,10 @@ int64_t aic_rt_regex_captures(
         return err;
     }
 
-    char* text = aic_rt_fs_copy_slice(text_ptr, text_len);
+    char* text = aic_rt_regex_copy(text_ptr, text_len);
     if (text == NULL) {
         regfree(&compiled);
-        return 6;
+        return 2;
     }
 
     size_t raw_match_count = (size_t)compiled.re_nsub + 1;
@@ -2439,13 +2445,13 @@ int64_t aic_rt_regex_replace(
         return err;
     }
 
-    char* text = aic_rt_fs_copy_slice(text_ptr, text_len);
+    char* text = aic_rt_regex_copy(text_ptr, text_len);
     char* replacement = aic_rt_fs_copy_slice(replacement_ptr, replacement_len);
     if (text == NULL || replacement == NULL) {
         free(text);
         free(replacement);
         regfree(&compiled);
-        return 6;
+        return 2;
     }
 
     regmatch_t match;
@@ -2482,7 +2488,7 @@ int64_t aic_rt_regex_replace(
     }
 
     size_t text_bytes = strlen(text);
-    size_t repl_bytes = strlen(replacement);
+    size_t repl_bytes = (size_t)replacement_len;
     size_t prefix = (size_t)match.rm_so;
     size_t suffix_start = (size_t)match.rm_eo;
     if (suffix_start > text_bytes || prefix > suffix_start) {
@@ -5854,11 +5860,15 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
         ptr = "panic without a message";
         len = (int64_t)strlen(ptr);
     }
+    aic_rt_file_lock(stderr);
     if (line > 0 && column > 0) {
-        fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 ": %.*s\n", line, column, (int)len, ptr);
+        fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 ": ", line, column);
     } else {
-        fprintf(stderr, "AICore panic: %.*s\n", (int)len, ptr);
+        fputs("AICore panic: ", stderr);
     }
+    fwrite(ptr, 1, (size_t)len, stderr);
+    fputc('\n', stderr);
+    aic_rt_file_unlock(stderr);
     if (aic_rt_backtrace_enabled()) {
         aic_rt_print_backtrace();
     }

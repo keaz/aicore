@@ -1381,12 +1381,22 @@ fn tls_dir() -> Option<TempDir> {
     Some(dir)
 }
 
+/// `TLS_PRELUDE` with the certificate and the key of `tls_dir`.
+fn tls_prelude(dir: &Path) -> String {
+    ["cert.pem", "key.pem"]
+        .iter()
+        .fold(TLS_PRELUDE.to_string(), |program, name| {
+            let text = std::fs::read_to_string(dir.join(name)).expect("read a PEM file");
+            program.replace(&format!("{name:?}"), &format!("{text:?}"))
+        })
+}
+
 /// The two ends of a TLS connection.
 const TLS_PRELUDE: &str = r#"
 fn server_config() -> TlsConfig {
     TlsConfig {
-        verify_server: false, ca_cert_path: None(), server_name: None(),
-        client_cert_path: Some("cert.pem"), client_key_path: Some("key.pem"),
+        verify_server: false, ca_cert_pem: None(), server_name: None(),
+        client_cert_pem: Some("cert.pem"), client_key_pem: Some("key.pem"),
     }
 }
 fn tls_error(err: TlsError) -> String {
@@ -1464,13 +1474,47 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "closed; in time; closed; closed; 150",
     );
 }
 
 /// The way to share a connection without a second handle for it, for both transports of
 /// `std.tls`: examples/io/shared_connection.aic shows it for TCP.
+/// The system resets a connection that is closed with unread bytes, and the other side loses
+/// what it did not read yet.
+#[test]
+fn a_tls_close_with_unread_bytes_does_not_lose_the_last_message() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn last_message(l: TcpListener) -> String effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let (client, server) = pair(l);
+    let _ = tls_send(server, "welcome");
+    sleep_ms(20);
+    let _ = tls_send(client, "last");
+    let _ = tls_close(client);
+    sleep_ms(20);
+    match tls_recv(server, 16, 5000) { Ok(text) => text, Err(err) => tls_error(err) }
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let mut arrived = 0;
+    let mut n = 0;
+    while n < 40 {
+        if last_message(l) == "last" { arrived = arrived + 1; };
+        n = n + 1;
+    };
+    println_int(arrived);
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        "40",
+    );
+}
+
 #[test]
 fn copies_of_a_client_share_a_tcp_or_tls_connection_in_a_mutex() {
     let Some(dir) = tls_dir() else { return };
@@ -1544,7 +1588,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let each = "3; bad; 5; onebadthree; end; true; none; false; end";
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         &format!("{each}; {each}"),
     );
 }
@@ -1588,7 +1632,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "20",
     );
 }
@@ -1652,7 +1696,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "600; 0; abcde; fghijkl; mnop; back; 1; hello; 1; in time; 1; 0",
     );
 }
@@ -1698,7 +1742,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "0; 0; sent 5; sent 5",
     );
 }
@@ -1719,7 +1763,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "1",
     );
 }
@@ -1759,7 +1803,10 @@ async fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, n
 "#;
     assert_program(
         dir.path(),
-        &format!("import std.fs;{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!(
+            "import std.fs;{NET_PRELUDE}{}{source}",
+            tls_prelude(dir.path())
+        ),
         "5; hello; timeout; timeout; data; no file",
     );
 }
@@ -1793,7 +1840,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
         "1000",
     );
 }
@@ -2299,7 +2346,7 @@ fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } 
 }
 "#;
     assert_eq!(
-        reported_handles(dir.path(), &format!("{TLS_PRELUDE}{source}")),
+        reported_handles(dir.path(), &format!("{}{source}", tls_prelude(dir.path()))),
         serde_json::json!({"Channel": 2, "Task": 1, "TlsStream": 2})
     );
 }

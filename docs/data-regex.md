@@ -62,7 +62,7 @@ Behavior notes:
 ## Error model
 
 - `InvalidPattern`: regex compile failure (`regcomp` style syntax errors).
-- `InvalidInput`: invalid flags or invalid ABI string input.
+- `InvalidInput`: invalid flags, or a pattern or a text with a zero byte. The functions of the system stop at such a byte, so the rest would be ignored. A replacement can have one.
 - `NoMatch`: `find` has no match.
 - `UnsupportedFeature`: unsupported flag combinations or unsupported host runtime.
 - `TooComplex`: runtime allocation/engine complexity boundary.

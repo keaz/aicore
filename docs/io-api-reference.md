@@ -723,9 +723,9 @@ enum TlsError {
 
 struct TlsConfig {
     verify_server: Bool,
-    ca_cert_path: Option[String],
-    client_cert_path: Option[String],
-    client_key_path: Option[String],
+    ca_cert_pem: Option[String],
+    client_cert_pem: Option[String],
+    client_key_pem: Option[String],
     server_name: Option[String],
 }
 
@@ -837,6 +837,8 @@ Notes:
 - `unsafe_insecure_tls_config(...)` is the explicit unsafe override path (`verify_server: false`).
 - Unsafe override emits runtime audit warning tag: `AIC_TLS_POLICY_UNSAFE`.
 - Machine-readable policy contract: `docs/security-ops/tls-policy.v1.json`.
+- The three `_pem` fields of `TlsConfig` hold the text of a PEM file, not its path. The program reads the file with `std.fs`, so only the function that reads it needs the effect and the capability `fs`. Text without a certificate is `CertificateInvalid` in `ca_cert_pem` and `ProtocolError` in the other two.
+- More certificates after the first one in `client_cert_pem` go to the other side too, so it can check the whole chain. A server uses the same two fields for its own certificate and key.
 - `tls_connect_with_config` upgrades an existing TCP connection handle using `config.server_name` when provided.
 - `tls_connect` / `tls_upgrade` are explicit hostname-aware wrappers for StartTLS-style upgrades over existing TCP handles.
 - With `verify_server: true`, the host name is matched against `subjectAltName` DNS entries only, never the subject CN, on OpenSSL 3.x and 4.x alike; a CN-only certificate fails with `TlsError::HostnameMismatch`. Supported OpenSSL versions: see `docs/std-api/tls.md`.

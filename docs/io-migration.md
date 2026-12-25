@@ -224,6 +224,17 @@ The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `Router
 
 A project with a folder `std` of its own can still use these fields there, because the folder counts as a part of the library. Tests of a module of `std` need this; other programs should not do it.
 
+### 12. `TlsConfig` holds certificates and not paths
+
+The fields `ca_cert_path`, `client_cert_path` and `client_key_path` are now `ca_cert_pem`, `client_cert_pem` and `client_key_pem`, and they hold the text of the file (#497). Before, `tls_connect` read these files with only the effect `net`. So a function without the right to use files could find out which files exist, and use a private key.
+
+| Before | Now |
+|---|---|
+| `ca_cert_path: None()` | `ca_cert_pem: None()` |
+| `ca_cert_path: Some("ca.pem")` | `ca_cert_pem: Some(ca)`, after `let ca = fs.read_text("ca.pem")?;` |
+
+The function that reads the file needs `effects { fs }` and `capabilities { fs }`. The function that connects does not. A missing file is now an `FsError` of `read_text`.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |

@@ -1,0 +1,46 @@
+// Only the function that reads the certificates needs the right to use files.
+// The configuration holds their text, so the function that connects needs only
+// the network.
+import std.fs;
+import std.io;
+import std.tls;
+
+/// A `ReadDir` is the right to read below one directory, so no clause is needed.
+fn trust(certificates: ReadDir, name: String) -> Result[TlsConfig, FsError] effects { fs } {
+    let trusted = certificates.read_text(name)?;
+    Ok(TlsConfig {verify_server: true, ca_cert_pem: Some(trusted), client_cert_pem: None, client_key_pem: None, server_name: Some("localhost")})
+}
+
+fn connect(addr: String, config: TlsConfig) -> String effects { net } capabilities { net } {
+    match tls.tls_connect_addr(addr, config, 2000) {
+        Ok(_) => "connected",
+        Err(_) => "refused",
+    }
+}
+
+fn run() -> Result[Int, FsError] effects { fs, io, net } capabilities { io, net } {
+    let home = fs.scratch_dir()?;
+    home.write_text("ca.pem", "this is no certificate")?;
+    let certificates = home.read_only()?;
+
+    // A missing file is an error of the function that reads it.
+    println_str(if trust(certificates, "missing.pem").is_ok() {
+        "found"
+    } else {
+        "no such file"
+    });
+
+    // Text that is no certificate is an error of the connection, before any
+    // message goes to the server.
+    let config = trust(certificates, "ca.pem")?;
+    println_str(connect("127.0.0.1:1", config));
+    Ok(42)
+}
+
+fn main() -> Int effects { fs, io, net } capabilities { io, net } {
+    match run() {
+        Ok(value) => print_int(value),
+        Err(_) => print_int(0),
+    };
+    0
+}

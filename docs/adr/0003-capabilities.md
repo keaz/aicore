@@ -143,6 +143,8 @@ A review gets shorter: the functions with `capabilities { fs }` are the ones tha
 - Functions on open files, sockets, processes, channels and locks lose the clause. `--warn-unused` finds them.
 - A `drop` method that prints needs `capabilities { io }`, and the method in the trait too.
 - A function that only makes a closure needs the clause of the closure's body.
+- No function of `std` uses a file that a program names without the clause. `std.tls` did: a `TlsConfig` had the paths
+  of certificates. It has their text now, and the program reads the files itself.
 - The change can stop an existing program from compiling, so it is made before the first release. In `examples/` it
   changed 11 programs that work and 5 that show errors, and nothing in two projects outside of this repository.
 

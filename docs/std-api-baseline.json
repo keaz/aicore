@@ -9651,7 +9651,7 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "aic_tls_accept_intrinsic(listener_handle: Int, verify_server: Bool, ca_cert_path: String, has_ca_cert_path: Bool, client_cert_path: String, has_client_cert_path: Bool, client_key_path: String, has_client_key_path: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+      "signature": "aic_tls_accept_intrinsic(listener_handle: Int, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -9701,12 +9701,12 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "aic_tls_connect_addr_intrinsic(addr: String, verify_server: Bool, ca_cert_path: String, has_ca_cert_path: Bool, client_cert_path: String, has_client_cert_path: Bool, client_key_path: String, has_client_key_path: Bool, server_name: String, has_server_name: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+      "signature": "aic_tls_connect_addr_intrinsic(addr: String, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, server_name: String, has_server_name: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "aic_tls_connect_intrinsic(tcp_fd: Int, verify_server: Bool, ca_cert_path: String, has_ca_cert_path: Bool, client_cert_path: String, has_client_cert_path: Bool, client_key_path: String, has_client_key_path: Bool, server_name: String, has_server_name: Bool) -> Result[Int, TlsError] effects { net }"
+      "signature": "aic_tls_connect_intrinsic(tcp_fd: Int, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, server_name: String, has_server_name: Bool) -> Result[Int, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -10439,7 +10439,7 @@
     {
       "module": "std.tls",
       "kind": "struct",
-      "signature": "TlsConfig { verify_server: Bool, ca_cert_path: Option[String], client_cert_path: Option[String], client_key_path: Option[String], server_name: Option[String] }"
+      "signature": "TlsConfig { verify_server: Bool, ca_cert_pem: Option[String], client_cert_pem: Option[String], client_key_pem: Option[String], server_name: Option[String] }"
     },
     {
       "module": "std.tls",

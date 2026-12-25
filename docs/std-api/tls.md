@@ -31,9 +31,9 @@ type TlsFrameLengthU32 = UInt32;
 
 struct TlsConfig {
     verify_server: Bool,
-    ca_cert_path: Option[String],
-    client_cert_path: Option[String],
-    client_key_path: Option[String],
+    ca_cert_pem: Option[String],
+    client_cert_pem: Option[String],
+    client_key_pem: Option[String],
     server_name: Option[String],
 }
 
@@ -244,21 +244,25 @@ fn main() -> Int effects { net } capabilities { net } {
 ```aic
 module docs.std_api.tls_accept;
 
+import std.fs;
 import std.net;
 import std.tls;
 
 fn none_string() -> Option[String] { None() }
 
-fn main() -> Int effects { net } capabilities { net } {
+fn main() -> Int effects { net, fs } capabilities { net, fs } {
+    // The configuration holds the text of the files, not their paths.
+    let Ok(certificate) = fs.read_text("server_cert.pem") else { return 1 };
+    let Ok(key) = fs.read_text("server_key.pem") else { return 1 };
     let listener = match tcp_listen("127.0.0.1:9443") {
         Ok(h) => h,
         Err(_) => return 1,
     };
     let cfg = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: Some("server_cert.pem"),
-        client_key_path: Some("server_key.pem"),
+        ca_cert_pem: none_string(),
+        client_cert_pem: Some(certificate),
+        client_key_pem: Some(key),
         server_name: none_string(),
     };
     match tls_accept_timeout(listener, cfg, 1000) {

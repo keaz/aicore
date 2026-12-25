@@ -4044,6 +4044,64 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// C functions stop at a zero byte. The rest of the text must not go away without an error.
+#[test]
+fn exec_a_text_with_a_zero_byte_is_never_cut() {
+    let program = r#"
+import std.io;
+import std.path;
+import std.proc;
+import std.regex;
+import std.string;
+import std.vec;
+
+fn yes(value: Bool) -> String { if value { "yes" } else { "no" } }
+fn shown(result: Result[String, RegexError]) -> String {
+    match result {
+        Ok(text) => yes(text == "X\0Y"),
+        Err(err) => match err { InvalidInput => "invalid input", _ => "another error" },
+    }
+}
+
+fn main() -> Int effects { io, proc, env, panic } capabilities { io, proc, env } {
+    println_str(yes(path.join("a\0b", "c\0d") == "a\0b/c\0d"));
+    println_str(yes(path.join("a", "/c\0d") == "/c\0d"));
+    println_str(yes(path.join("", "\0") == "\0" && path.join("\0", "") == "\0"));
+    println_str(yes(path.basename("x/a\0b") == "a\0b" && path.basename("x\0y/a") == "a"));
+    println_str(yes(path.dirname("x\0y/a") == "x\0y"));
+    println_str(yes(path.extension("a.txt\0.png") == "png" && path.extension("a.t\0t") == "t\0t"));
+    println_str(yes(path.is_abs("\0/a")));
+
+    let options = RunOptions { stdin: "ab\0cd", cwd: "", env: vec.new_vec(), timeout_ms: 10000 };
+    println_str(match proc.run_with("cat", options) { Ok(done) => yes(done.stdout == "ab\0cd"), Err(_) => "error" });
+
+    let Ok(word) = regex.compile("^[a-z]+$") else { return 1 };
+    let text = "safe\0; more";
+    println_str(match regex.is_match(word, text) { Ok(found) => yes(found), Err(err) => shown(Err(err)) });
+    println_str(shown(regex.find(word, text)));
+    println_str(shown(regex.replace(word, text, "x")));
+    println_str(shown(regex.replace(word, "safe", "X\0Y")));
+    println_str(match regex.captures(word, text) { Ok(_) => "found", Err(err) => shown(Err(err)) });
+    println_str(match regex.find_all(word, text) { Ok(_) => "found", Err(err) => shown(Err(err)) });
+    println_str(match regex.compile("a\0[") { Ok(_) => "compiled", Err(err) => shown(Err(err)) });
+
+    println_str(match string.parse_float("1.5\07") { Ok(value) => f"{value}", Err(text) => text });
+    panic("first\0second");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(program);
+    assert_ne!(code, 0);
+    assert_eq!(
+        stdout,
+        "yes\nyes\nyes\nyes\nyes\nyes\nno\nyes\ninvalid input\ninvalid input\n\
+         invalid input\nyes\ninvalid input\ninvalid input\ninvalid input\n\
+         invalid float: malformed\n",
+        "stderr={stderr}"
+    );
+    assert!(stderr.contains("first\0second\n"), "{stderr:?}");
+}
+
 #[test]
 fn exec_regex_reports_structured_errors() {
     let src = r#"
@@ -19874,6 +19932,7 @@ fn exec_tls_local_server_handshake_and_certificate_paths() {
 
     let src = r#"
 import std.io;
+import std.fs;
 import std.tls;
 import std.env;
 import std.net;
@@ -19884,6 +19943,13 @@ import std.vec;
 
 fn bool_to_int(value: Bool) -> Int {
     if value { 1 } else { 0 }
+}
+
+fn read_file_or(path: String, fallback: String) -> String effects { fs } capabilities { fs } {
+    match fs.read_text(path) {
+        Ok(text) => text,
+        Err(_) => fallback,
+    }
 }
 
 fn read_env_or(key: String, fallback: String) -> String effects { env } capabilities { env } {
@@ -20049,23 +20115,23 @@ fn score_connected(stream: TlsStream, addr: String, secure: TlsConfig) -> Int ef
     if score == 15 { 42 } else { score }
 }
 
-fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
+fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
     let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_path = read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem");
+    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
 
     let insecure = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     };
 
     let secure = TlsConfig {
         verify_server: true,
-        ca_cert_path: Some(ca_path),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: Some(ca_pem),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     };
 
@@ -20105,6 +20171,120 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     } else {
         assert_eq!(stdout, "43\n", "stderr={stderr}");
     }
+}
+
+/// Both ends show a certificate of an intermediate authority and trust only the root, so
+/// each needs the whole chain of the other. The configuration holds text: the path of a file
+/// with a certificate is not a certificate, whether the file is there or not.
+#[test]
+fn exec_tls_certificates_come_from_text_with_their_chain() {
+    if !(tls_backend_enabled_for_tests() && openssl_cli_available_for_tests()) {
+        return;
+    }
+    let program = r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.net;
+import std.tls;
+
+fn config(trusted: String, own: String, key: String) -> TlsConfig {
+    TlsConfig {
+        verify_server: true,
+        ca_cert_pem: Some(trusted),
+        client_cert_pem: Some(own),
+        client_key_pem: Some(key),
+        server_name: Some("localhost"),
+    }
+}
+
+fn shown(result: Result[TlsStream, TlsError]) -> String {
+    match result {
+        Ok(_) => "connected",
+        Err(err) => match err {
+            CertificateInvalid => "invalid certificate",
+            ProtocolError => "protocol error",
+            _ => "another error",
+        },
+    }
+}
+
+fn try_both(server: TlsConfig, client: TlsConfig) -> () effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return () };
+    let Ok(addr) = net.tcp_local_addr(listener) else { return () };
+    let connecting = spawn_named("client", || -> String { shown(tls_connect_addr(addr, client, 10000)) });
+    let accepted = shown(tls_accept_timeout(listener, server, 10000));
+    println_str(f"server: {accepted}");
+    println_str(match join_value(connecting) { Ok(text) => f"client: {text}", Err(_) => "client: no result" });
+}
+
+fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs, concurrency } {
+    let Ok(root) = fs.read_text("root.pem") else { return 1 };
+    let Ok(chain) = fs.read_text("chain.pem") else { return 1 };
+    let Ok(leaf) = fs.read_text("leaf.pem") else { return 1 };
+    let Ok(key) = fs.read_text("leaf.key") else { return 1 };
+    try_both(config(root, chain, key), config(root, chain, key));
+    let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return 1 };
+    let Ok(addr) = net.tcp_local_addr(listener) else { return 1 };
+    println_str(shown(tls_connect_addr(addr, config("root.pem", chain, key), 2000)));
+    println_str(shown(tls_connect_addr(addr, config("missing.pem", chain, key), 2000)));
+    println_str(shown(tls_connect_addr(addr, config(root, "leaf.pem", key), 2000)));
+    println_str(shown(tls_connect_addr(addr, config(root, chain, "leaf.key"), 2000)));
+    println_str(shown(tls_connect_addr(addr, config(root, f"{leaf}-----BEGIN CERTIFICATE-----\nx\n", key), 2000)));
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_setup(program, |dir| {
+        let make = |name: &str, issuer: Option<&str>, extensions: &[&str]| {
+            let mut command = Command::new("openssl");
+            command
+                .current_dir(dir)
+                .args(["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes"])
+                .args(["-days", "8", "-subj", &format!("/CN={name}")])
+                .args([
+                    "-keyout",
+                    &format!("{name}.key"),
+                    "-out",
+                    &format!("{name}.pem"),
+                ]);
+            for extension in extensions {
+                command.args(["-addext", extension]);
+            }
+            if let Some(issuer) = issuer {
+                command.args([
+                    "-CA",
+                    &format!("{issuer}.pem"),
+                    "-CAkey",
+                    &format!("{issuer}.key"),
+                ]);
+            }
+            let made = command.output().expect("run openssl");
+            assert!(made.status.success(), "{made:?}");
+            std::fs::read_to_string(dir.join(format!("{name}.pem"))).expect("read certificate")
+        };
+        make("root", None, &[]);
+        let middle = make(
+            "middle",
+            Some("root"),
+            &["basicConstraints=critical,CA:TRUE"],
+        );
+        let leaf = make(
+            "leaf",
+            Some("middle"),
+            &[
+                "basicConstraints=critical,CA:FALSE",
+                "subjectAltName=DNS:localhost",
+            ],
+        );
+        std::fs::write(dir.join("chain.pem"), format!("{leaf}{middle}")).expect("write chain");
+    });
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "server: connected\nclient: connected\ninvalid certificate\ninvalid certificate\n\
+         protocol error\nprotocol error\nprotocol error\n",
+        "stderr={stderr}"
+    );
 }
 
 /// A build without OpenSSL reports `ProtocolError` before it uses the network, so a
@@ -20164,8 +20344,16 @@ fn run_tls_hostname_verification_probe(subject: &str, san: Option<&str>) -> Opti
 
     let src = r#"
 import std.io;
+import std.fs;
 import std.tls;
 import std.env;
+
+fn read_file_or(path: String, fallback: String) -> String effects { fs } capabilities { fs } {
+    match fs.read_text(path) {
+        Ok(text) => text,
+        Err(_) => fallback,
+    }
+}
 
 fn read_env_or(key: String, fallback: String) -> String effects { env } capabilities { env } {
     match env.get(key) {
@@ -20192,12 +20380,12 @@ fn tls_code(err: TlsError) -> Int {
     }
 }
 
-fn connect_code(addr: String, verify: Bool, ca_path: String, host: String) -> Int effects { net } capabilities { net } {
+fn connect_code(addr: String, verify: Bool, ca_pem: String, host: String) -> Int effects { net } capabilities { net } {
     let cfg = TlsConfig {
         verify_server: verify,
-        ca_cert_path: Some(ca_path),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: Some(ca_pem),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some(host),
     };
     match tls_connect_addr(addr, cfg, 5000) {
@@ -20209,12 +20397,12 @@ fn connect_code(addr: String, verify: Bool, ca_path: String, host: String) -> In
     }
 }
 
-fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
+fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } {
     let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
-    let ca_path = read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem");
-    let a = connect_code(addr, true, ca_path, "localhost");
-    let b = connect_code(addr, true, ca_path, "other.invalid");
-    let c = connect_code(addr, false, ca_path, "localhost");
+    let ca_pem = read_file_or(read_env_or("AIC_TLS_CA_PATH", "tls_cert.pem"), "");
+    let a = connect_code(addr, true, ca_pem, "localhost");
+    let b = connect_code(addr, true, ca_pem, "other.invalid");
+    let c = connect_code(addr, false, ca_pem, "localhost");
     print_int(a * 100 + b * 10 + c);
     0
 }
@@ -20334,9 +20522,9 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     };
 
@@ -20418,9 +20606,9 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     };
 
@@ -20526,9 +20714,9 @@ fn none_string() -> Option[String] {
 fn tls_cfg() -> TlsConfig {
     TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     }
 }
@@ -20743,9 +20931,9 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
     let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
     let cfg = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("localhost"),
     };
 
@@ -21223,9 +21411,9 @@ fn score_https(stream: TlsStream) -> Int effects { net } capabilities { net } {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let cfg = TlsConfig {
         verify_server: true,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("httpbin.org"),
     };
     let result = match tls_connect_addr("httpbin.org:443", cfg, 5000) {
@@ -21817,9 +22005,9 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
         let addr = read_env_or("AIC_TLS_ADDR", "127.0.0.1:65535");
         let cfg = TlsConfig {
             verify_server: false,
-            ca_cert_path: none_string(),
-            client_cert_path: none_string(),
-            client_key_path: none_string(),
+            ca_cert_pem: none_string(),
+            client_cert_pem: none_string(),
+            client_key_pem: none_string(),
             server_name: Some("localhost"),
         };
 

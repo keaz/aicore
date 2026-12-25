@@ -45,9 +45,9 @@ fn score_connected(stream: TlsStream) -> Int effects { net } capabilities { net 
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let cfg = TlsConfig {
         verify_server: false,
-        ca_cert_path: none_string(),
-        client_cert_path: none_string(),
-        client_key_path: none_string(),
+        ca_cert_pem: none_string(),
+        client_cert_pem: none_string(),
+        client_key_pem: none_string(),
         server_name: Some("example.com"),
     };
 

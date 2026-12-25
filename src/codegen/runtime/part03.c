@@ -1002,7 +1002,8 @@ int64_t aic_rt_string_parse_float(
     errno = 0;
     char* tail = NULL;
     double parsed = strtod(text, &tail);
-    if (tail == text || (tail != NULL && *tail != '\0')) {
+    /* `strtod` also stops at a zero byte in the text. */
+    if (tail == text || tail != text + (end - start)) {
         free(text);
         return aic_rt_string_parse_float_error("invalid float: malformed", out_err_ptr, out_err_len);
     }
@@ -1622,6 +1623,8 @@ void aic_rt_string_format(
     aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
 }
 
+/* The functions of `std.path` only work on text, so they keep a zero byte. The functions that
+ * use the path refuse it. */
 void aic_rt_path_join(
     const char* left_ptr,
     int64_t left_len,
@@ -1647,18 +1650,18 @@ void aic_rt_path_join(
         free(right);
         return;
     }
-    if (right[0] == '\0') {
-        aic_rt_write_string_out(out_ptr, out_len, left);
+    size_t left_n = (size_t)left_len;
+    size_t right_n = (size_t)right_len;
+    if (right_n == 0) {
+        aic_rt_write_text_out(out_ptr, out_len, left, left_n);
         free(right);
         return;
     }
-    if (left[0] == '\0' || aic_rt_path_is_abs_cstr(right)) {
-        aic_rt_write_string_out(out_ptr, out_len, right);
+    if (left_n == 0 || aic_rt_path_is_abs_cstr(right)) {
+        aic_rt_write_text_out(out_ptr, out_len, right, right_n);
         free(left);
         return;
     }
-    size_t left_n = strlen(left);
-    size_t right_n = strlen(right);
     int need_sep = !(aic_rt_path_is_sep(left[left_n - 1]) || aic_rt_path_is_sep(right[0]));
 #ifdef _WIN32
     char sep = '\\';
@@ -1677,7 +1680,7 @@ void aic_rt_path_join(
     out[out_n] = '\0';
     free(left);
     free(right);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_n);
 }
 
 void aic_rt_path_basename(
@@ -1698,7 +1701,7 @@ void aic_rt_path_basename(
     if (path == NULL) {
         return;
     }
-    size_t n = strlen(path);
+    size_t n = (size_t)path_len;
     while (n > 0 && aic_rt_path_is_sep(path[n - 1])) {
         n -= 1;
     }
@@ -1713,7 +1716,7 @@ void aic_rt_path_basename(
     }
     char* out = aic_rt_copy_bytes(path + start, n - start);
     free(path);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, n - start);
 }
 
 void aic_rt_path_dirname(
@@ -1734,7 +1737,7 @@ void aic_rt_path_dirname(
     if (path == NULL) {
         return;
     }
-    size_t n = strlen(path);
+    size_t n = (size_t)path_len;
     while (n > 0 && aic_rt_path_is_sep(path[n - 1])) {
         n -= 1;
     }
@@ -1765,7 +1768,7 @@ void aic_rt_path_dirname(
     }
     char* out = aic_rt_copy_bytes(path, end - 1);
     free(path);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, end - 1);
 }
 
 void aic_rt_path_extension(
@@ -1786,7 +1789,7 @@ void aic_rt_path_extension(
     if (path == NULL) {
         return;
     }
-    size_t n = strlen(path);
+    size_t n = (size_t)path_len;
     while (n > 0 && aic_rt_path_is_sep(path[n - 1])) {
         n -= 1;
     }
@@ -1815,7 +1818,7 @@ void aic_rt_path_extension(
     size_t ext_n = (size_t)(name + name_n - (dot + 1));
     char* out = aic_rt_copy_bytes(dot + 1, ext_n);
     free(path);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, ext_n);
 }
 
 int64_t aic_rt_path_is_abs(const char* path_ptr, int64_t path_len, int64_t path_cap) {
@@ -1965,7 +1968,7 @@ static int64_t aic_rt_proc_decode_wait_status(int status) {
 #endif
 }
 
-static int64_t aic_rt_proc_write_text_file(const char* path, const char* text) {
+static int64_t aic_rt_proc_write_text_file(const char* path, const char* text, size_t n) {
     if (path == NULL) {
         return 3;
     }
@@ -1973,10 +1976,8 @@ static int64_t aic_rt_proc_write_text_file(const char* path, const char* text) {
     if (f == NULL) {
         return aic_rt_proc_map_errno(errno);
     }
-    const char* effective = text == NULL ? "" : text;
-    size_t n = strlen(effective);
     if (n > 0) {
-        size_t wrote = fwrite(effective, 1, n, f);
+        size_t wrote = fwrite(text, 1, n, f);
         if (wrote != n) {
             fclose(f);
             return 4;
@@ -2169,6 +2170,7 @@ static int64_t aic_rt_proc_run_windows_command(
 static int64_t aic_rt_proc_run_shell_with_options(
     const char* command,
     const char* stdin_text,
+    size_t stdin_len,
     const char* cwd,
     const AicString* env_items,
     int64_t env_count,
@@ -2227,7 +2229,7 @@ static int64_t aic_rt_proc_run_shell_with_options(
         free(stdin_path);
         return mk_in;
     }
-    int64_t wrote = aic_rt_proc_write_text_file(stdin_path, stdin_text);
+    int64_t wrote = aic_rt_proc_write_text_file(stdin_path, stdin_text, stdin_len);
     if (wrote != 0) {
         remove(stdout_path);
         remove(stderr_path);
@@ -2503,6 +2505,7 @@ static int64_t aic_rt_proc_wait_for_pid(
 static int64_t aic_rt_proc_run_shell_with_options(
     const char* command,
     const char* stdin_text,
+    size_t stdin_len,
     const char* cwd,
     const AicString* env_items,
     int64_t env_count,
@@ -2563,7 +2566,7 @@ static int64_t aic_rt_proc_run_shell_with_options(
         free(stdin_path);
         return mk_in;
     }
-    int64_t wrote = aic_rt_proc_write_text_file(stdin_path, stdin_text);
+    int64_t wrote = aic_rt_proc_write_text_file(stdin_path, stdin_text, stdin_len);
     if (wrote != 0) {
         remove(stdout_path);
         remove(stderr_path);
@@ -3320,6 +3323,7 @@ int64_t aic_rt_proc_run_with(
     int64_t result = aic_rt_proc_run_shell_with_options(
         command,
         stdin_text,
+        (size_t)stdin_len,
         cwd,
         env_items,
         env_len,
@@ -3359,6 +3363,7 @@ int64_t aic_rt_proc_run_timeout(
     int64_t result = aic_rt_proc_run_shell_with_options(
         command,
         "",
+        0,
         "",
         NULL,
         0,
@@ -3426,6 +3431,7 @@ int64_t aic_rt_proc_pipe_chain(
     int64_t result = aic_rt_proc_run_shell_with_options(
         command,
         "",
+        0,
         "",
         NULL,
         0,

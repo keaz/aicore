@@ -65,6 +65,7 @@ Notes:
 - `current_pid` returns the process number of this program, not a handle.
 - Public wrappers validate runtime `Int` values before exposing `ProcExitStatus`.
 - `stderr` is captured independently from `stdout`.
+- `run_with` gives every byte of `stdin` to the command, also a zero byte. A command, `cwd` or `env` entry with a zero byte is `InvalidInput`.
 - `run_with` is the explicit cwd/env/stdin control path; `run_timeout` and `pipe_chain` are the convenience wrappers used in current examples.
 
 ## `std.env`
@@ -112,6 +113,8 @@ fn dirname(path: String) -> String
 fn extension(path: String) -> String
 fn is_abs(path: String) -> Bool
 ```
+
+These functions only work on text and never look at the disk. They keep every byte, also a zero byte. The functions of `std.fs` refuse a path with one (`InvalidInput`).
 
 ## Runtime ABI
 

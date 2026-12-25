@@ -5201,6 +5201,82 @@ static int64_t aic_rt_tls_map_ssl_handshake_error(SSL* ssl, int ssl_error, int64
 }
 #endif
 
+#if AIC_RT_TLS_OPENSSL
+/* The functions below read PEM text and never a file: a program reads its files itself, with the
+ * effect and the capability `fs`. */
+
+/* Trusts the certificates in `pem`, and uses its revocation lists. 0 when there is none. */
+static int aic_rt_tls_trust(SSL_CTX* ctx, const char* pem) {
+    BIO* bio = BIO_new_mem_buf(pem, -1);
+    if (bio == NULL) {
+        return 0;
+    }
+    STACK_OF(X509_INFO)* items = PEM_X509_INFO_read_bio(bio, NULL, NULL, NULL);
+    BIO_free(bio);
+    if (items == NULL) {
+        return 0;
+    }
+    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+    int found = 0;
+    int ok = 1;
+    for (int i = 0; ok && i < sk_X509_INFO_num(items); ++i) {
+        X509_INFO* item = sk_X509_INFO_value(items, i);
+        if (item->x509 != NULL) {
+            ok = X509_STORE_add_cert(store, item->x509) == 1;
+            found = 1;
+        }
+        if (ok && item->crl != NULL) {
+            ok = X509_STORE_add_crl(store, item->crl) == 1;
+            found = 1;
+        }
+    }
+    sk_X509_INFO_pop_free(items, X509_INFO_free);
+    return ok && found;
+}
+
+/* Uses the first certificate in `pem` as the own one, and sends the others with it. */
+static int aic_rt_tls_use_certificates(SSL_CTX* ctx, const char* pem) {
+    BIO* bio = BIO_new_mem_buf(pem, -1);
+    if (bio == NULL) {
+        return 0;
+    }
+    X509* own = PEM_read_bio_X509_AUX(bio, NULL, NULL, NULL);
+    int ok = own != NULL && SSL_CTX_use_certificate(ctx, own) == 1;
+    X509_free(own);
+    while (ok) {
+        X509* next = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+        if (next == NULL) {
+            unsigned long err = ERR_peek_last_error();
+            ok = ERR_GET_LIB(err) == ERR_LIB_PEM && ERR_GET_REASON(err) == PEM_R_NO_START_LINE;
+            break;
+        }
+        /* The context owns `next` after a success. */
+        if (SSL_CTX_add_extra_chain_cert(ctx, next) != 1) {
+            X509_free(next);
+            ok = 0;
+        }
+    }
+    BIO_free(bio);
+    if (ok) {
+        /* The end of the text is an error for OpenSSL, and must not count for the connection. */
+        ERR_clear_error();
+    }
+    return ok;
+}
+
+static int aic_rt_tls_use_key(SSL_CTX* ctx, const char* pem) {
+    BIO* bio = BIO_new_mem_buf(pem, -1);
+    if (bio == NULL) {
+        return 0;
+    }
+    EVP_PKEY* key = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
+    BIO_free(bio);
+    int ok = key != NULL && SSL_CTX_use_PrivateKey(ctx, key) == 1;
+    EVP_PKEY_free(key);
+    return ok;
+}
+#endif
+
 static int64_t aic_rt_tls_connect_core(
     int64_t tcp_handle,
     int64_t verify_server,
@@ -5330,7 +5406,7 @@ static int64_t aic_rt_tls_connect_core(
                 result = 5;
                 goto cleanup;
             }
-            if (SSL_CTX_load_verify_locations(ctx, ca_cert, NULL) != 1) {
+            if (!aic_rt_tls_trust(ctx, ca_cert)) {
                 SSL_CTX_free(ctx);
                 result = 2;
                 goto cleanup;
@@ -5357,12 +5433,12 @@ static int64_t aic_rt_tls_connect_core(
             result = 5;
             goto cleanup;
         }
-        if (SSL_CTX_use_certificate_file(ctx, client_cert, SSL_FILETYPE_PEM) != 1) {
+        if (!aic_rt_tls_use_certificates(ctx, client_cert)) {
             SSL_CTX_free(ctx);
             result = 5;
             goto cleanup;
         }
-        if (SSL_CTX_use_PrivateKey_file(ctx, client_key, SSL_FILETYPE_PEM) != 1) {
+        if (!aic_rt_tls_use_key(ctx, client_key)) {
             SSL_CTX_free(ctx);
             result = 5;
             goto cleanup;
@@ -5550,12 +5626,12 @@ static int64_t aic_rt_tls_accept_core(
         result = 5;
         goto cleanup;
     }
-    if (SSL_CTX_use_certificate_file(ctx, client_cert, SSL_FILETYPE_PEM) != 1) {
+    if (!aic_rt_tls_use_certificates(ctx, client_cert)) {
         SSL_CTX_free(ctx);
         result = 5;
         goto cleanup;
     }
-    if (SSL_CTX_use_PrivateKey_file(ctx, client_key, SSL_FILETYPE_PEM) != 1) {
+    if (!aic_rt_tls_use_key(ctx, client_key)) {
         SSL_CTX_free(ctx);
         result = 5;
         goto cleanup;
@@ -5572,7 +5648,7 @@ static int64_t aic_rt_tls_accept_core(
             result = 5;
             goto cleanup;
         }
-        if (SSL_CTX_load_verify_locations(ctx, ca_cert, NULL) != 1) {
+        if (!aic_rt_tls_trust(ctx, ca_cert)) {
             SSL_CTX_free(ctx);
             result = 2;
             goto cleanup;

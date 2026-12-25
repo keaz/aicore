@@ -57,17 +57,40 @@ enum TlsVersion {
     Tls13,
 }
 
-/// `TlsConfig` is a `struct` in `std.tls`.
+/// `TlsConfig` says which certificates a connection trusts, and with which
+/// certificate it shows who it is.
+///
+/// The three `_pem` fields hold the text of a PEM file and not its path. The
+/// program reads the file itself, so only the function that reads it needs the
+/// effect and the capability `fs`:
+///
+/// - `ca_cert_pem`: the certificates to trust. With `None()`, a client trusts
+///   those of the system.
+/// - `client_cert_pem`: the own certificate, also for a server. More
+///   certificates after it go to the other side with it.
+/// - `client_key_pem`: the private key of the own certificate.
 ///
 /// ## Example
 /// ```aic
-/// // Use `TlsConfig` through `std.tls` APIs.
+/// import std.fs;
+/// import std.tls;
+///
+/// fn trust_only(path: String) -> Result[TlsConfig, FsError] effects { fs } capabilities { fs } {
+///     let certificates = fs.read_text(path)?;
+///     Ok(TlsConfig {
+///         verify_server: true,
+///         ca_cert_pem: Some(certificates),
+///         client_cert_pem: None(),
+///         client_key_pem: None(),
+///         server_name: None(),
+///     })
+/// }
 /// ```
 struct TlsConfig {
     verify_server: Bool,
-    ca_cert_path: Option[String],
-    client_cert_path: Option[String],
-    client_key_path: Option[String],
+    ca_cert_pem: Option[String],
+    client_cert_pem: Option[String],
+    client_key_pem: Option[String],
     server_name: Option[String],
 }
 
@@ -157,12 +180,12 @@ struct TlsAsyncStringSelectionU32 {
 intrinsic fn aic_tls_connect_intrinsic(
     tcp_fd: Int,
     verify_server: Bool,
-    ca_cert_path: String,
-    has_ca_cert_path: Bool,
-    client_cert_path: String,
-    has_client_cert_path: Bool,
-    client_key_path: String,
-    has_client_key_path: Bool,
+    ca_cert_pem: String,
+    has_ca_cert_pem: Bool,
+    client_cert_pem: String,
+    has_client_cert_pem: Bool,
+    client_key_pem: String,
+    has_client_key_pem: Bool,
     server_name: String,
     has_server_name: Bool,
 ) -> Result[Int, TlsError] effects { net };
@@ -181,12 +204,12 @@ intrinsic fn aic_tls_connect_intrinsic(
 intrinsic fn aic_tls_connect_addr_intrinsic(
     addr: String,
     verify_server: Bool,
-    ca_cert_path: String,
-    has_ca_cert_path: Bool,
-    client_cert_path: String,
-    has_client_cert_path: Bool,
-    client_key_path: String,
-    has_client_key_path: Bool,
+    ca_cert_pem: String,
+    has_ca_cert_pem: Bool,
+    client_cert_pem: String,
+    has_client_cert_pem: Bool,
+    client_key_pem: String,
+    has_client_key_pem: Bool,
     server_name: String,
     has_server_name: Bool,
     timeout_ms: Int,
@@ -206,12 +229,12 @@ intrinsic fn aic_tls_connect_addr_intrinsic(
 intrinsic fn aic_tls_accept_intrinsic(
     listener_handle: Int,
     verify_server: Bool,
-    ca_cert_path: String,
-    has_ca_cert_path: Bool,
-    client_cert_path: String,
-    has_client_cert_path: Bool,
-    client_key_path: String,
-    has_client_key_path: Bool,
+    ca_cert_pem: String,
+    has_ca_cert_pem: Bool,
+    client_cert_pem: String,
+    has_client_cert_pem: Bool,
+    client_key_pem: String,
+    has_client_key_pem: Bool,
     timeout_ms: Int,
 ) -> Result[Int, TlsError] effects { net };
 /// `aic_tls_send_intrinsic` in `std.tls`.
@@ -468,9 +491,9 @@ intrinsic fn aic_tls_version_intrinsic(handle: Int) -> Result[Int, TlsError] eff
 fn default_tls_config() -> TlsConfig {
     TlsConfig {
         verify_server: true,
-        ca_cert_path: None(),
-        client_cert_path: None(),
-        client_key_path: None(),
+        ca_cert_pem: None(),
+        client_cert_pem: None(),
+        client_key_pem: None(),
         server_name: None(),
     }
 }
@@ -490,9 +513,9 @@ fn default_tls_config() -> TlsConfig {
 fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig {
     TlsConfig {
         verify_server: false,
-        ca_cert_path: None(),
-        client_cert_path: None(),
-        client_key_path: None(),
+        ca_cert_pem: None(),
+        client_cert_pem: None(),
+        client_key_pem: None(),
         server_name: server_name,
     }
 }
@@ -553,12 +576,12 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
     let raw = aic_tls_connect_intrinsic(
         stream.handle,
         config.verify_server,
-        option_text(config.ca_cert_path),
-        option_present(config.ca_cert_path),
-        option_text(config.client_cert_path),
-        option_present(config.client_cert_path),
-        option_text(config.client_key_path),
-        option_present(config.client_key_path),
+        option_text(config.ca_cert_pem),
+        option_present(config.ca_cert_pem),
+        option_text(config.client_cert_pem),
+        option_present(config.client_cert_pem),
+        option_text(config.client_key_pem),
+        option_present(config.client_key_pem),
         option_text(config.server_name),
         option_present(config.server_name),
     );
@@ -583,9 +606,9 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let applied = TlsConfig {
         verify_server: config.verify_server,
-        ca_cert_path: config.ca_cert_path,
-        client_cert_path: config.client_cert_path,
-        client_key_path: config.client_key_path,
+        ca_cert_pem: config.ca_cert_pem,
+        client_cert_pem: config.client_cert_pem,
+        client_key_pem: config.client_key_pem,
         server_name: Some(hostname),
     };
     tls_connect_with_config(stream, applied)
@@ -623,12 +646,12 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
     let raw = aic_tls_connect_addr_intrinsic(
         addr,
         config.verify_server,
-        option_text(config.ca_cert_path),
-        option_present(config.ca_cert_path),
-        option_text(config.client_cert_path),
-        option_present(config.client_cert_path),
-        option_text(config.client_key_path),
-        option_present(config.client_key_path),
+        option_text(config.ca_cert_pem),
+        option_present(config.ca_cert_pem),
+        option_text(config.client_cert_pem),
+        option_present(config.client_cert_pem),
+        option_text(config.client_key_pem),
+        option_present(config.client_key_pem),
         option_text(config.server_name),
         option_present(config.server_name),
         timeout_ms,
@@ -655,12 +678,12 @@ fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int)
     let raw = aic_tls_accept_intrinsic(
         listener.handle,
         config.verify_server,
-        option_text(config.ca_cert_path),
-        option_present(config.ca_cert_path),
-        option_text(config.client_cert_path),
-        option_present(config.client_cert_path),
-        option_text(config.client_key_path),
-        option_present(config.client_key_path),
+        option_text(config.ca_cert_pem),
+        option_present(config.ca_cert_pem),
+        option_text(config.client_cert_pem),
+        option_present(config.client_cert_pem),
+        option_text(config.client_key_pem),
+        option_present(config.client_key_pem),
         timeout_ms,
     );
     match raw {

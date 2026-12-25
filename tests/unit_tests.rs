@@ -5346,7 +5346,7 @@ fn unit_std_tls_bytes_apis_bridge_bytes_at_intrinsic_boundary() {
         "std/tls.aic default_tls_config must verify server certificates by default"
     );
     assert!(
-        source.contains("ca_cert_path: None()"),
+        source.contains("ca_cert_pem: None()"),
         "std/tls.aic default_tls_config must default to system CA bundle"
     );
     assert!(
