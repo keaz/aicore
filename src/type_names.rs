@@ -93,6 +93,7 @@ const KNOWN_TYPES: &[&str] = &[
     "JsonError",
     "JsonKind",
     "JsonValue",
+    "LazyIter",
     "MutexGuard",
     "NetError",
     "Ordering",
