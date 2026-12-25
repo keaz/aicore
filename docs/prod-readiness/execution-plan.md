@@ -634,7 +634,7 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
-Done, the issue is still open: 5.3 and 5.6.
+Done, the issues are still open: 5.2, 5.3 and 5.6.
 
 Notes:
 
@@ -648,10 +648,10 @@ Notes:
   - *Limits:* the solver does not know `Float`, strings, containers, bit operations, closures, `dyn`, functions with effects, and what a loop writes. It does not count on the invariant of an argument, because a panic in the middle of a change can leave a struct whose invariant is false (a `drop` method or `clear_panic` shows it). A `total` function needs a proof by the interval verifier.
   - Codes `E4006` to `E4009`. Examples `examples/verify/checked_calls.aic`, `checked_calls_invalid.aic`, `contract_exits.aic`, `solver_proofs.aic` and `solver_counterexamples.aic`.
 - **5.2** Clauses for loops, recursion, old values and collections. Unblocks `total` functions from 2.3.
-  - *`old(e)`* in `ensures` is a copy of the value from before the call. A value with one owner and a reference have no copy (`E4010`).
-  - *`forall x in xs { c }` and `exists x in xs { c }`* are `Bool` expressions for clauses and bodies, over everything that a `for` loop accepts.
+  - *`old(e)`* in `ensures` is a copy of the value from before the call. A value with one owner and a reference have no copy (`E4010`). A program that has a function `old` gets an error in such a clause, and not another meaning.
+  - *`forall x in xs { c }` and `exists x in xs { c }`* are `Bool` expressions for clauses and bodies, over everything that a `for` loop accepts. The panic of a clause names the value that breaks it: ``requires failed in total for `x` = -4``.
   - *`while cond invariant i decreases d { .. }`*: the invariant is true each time before the condition, and the measure is 0 or more and gets smaller in each pass. `for`, `loop` and `while let` have no clauses.
-  - *`decreases d` of a function* counts for each call by name that leads back into it, also through other functions. Calls through function values and `dyn` values are not seen.
+  - *`decreases d` of a function* counts for each call by name that leads back into it, also through other functions. Calls through function values, `dyn` values and bounds, and those of a `drop` method, are not compared.
   - *Proofs without `z3`:* a prover for linear facts about integers follows the ways through a function, and removes the checks of the clauses that it proves. A clause that could panic itself, because a number does not fit, is never proved. A clause that is always wrong is `E4012` or `E4013`. `aic check --solver` proves more and shows arguments that break a clause.
   - *`total` functions* can have `while` loops and recursion with proved measures. The same prover allows more arithmetic in them, such as `i += 1` below `while i < n` (`E2015`).
   - *Tests:* `tests/contract_loop_proof_tests.rs` compares each verdict about random loops and recursive functions with real runs, and `tests/contract_language_tests.rs` has the rules.

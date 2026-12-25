@@ -81,7 +81,7 @@ fn main() -> Int {
   - `ensures`: inserted at each exit, one per clause that is not discharged: at the end of the body, at each `return`, and at each `?` that returns `None` or an error. A `return` or `?` in a closure leaves the closure, so the clauses of the function do not apply there.
   - A clause names the parameters, constants and functions that the head of the function sees. A local with the same name in the body does not change the clause.
   - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
-- Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant|loop_invariant|decreases>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
+- Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant|loop_invariant|decreases>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`). When a [quantifier](#quantifiers) breaks the clause, the message ends with the value: ``requires failed in area for `side` = -4``.
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
 - Extern declarations cannot carry contracts (`E1066`).
 
@@ -119,8 +119,29 @@ fn main() -> Int {
 
 - The program works `e` out once, after the `requires` clauses and before the body. So `ensures b == 0 || result == old(a / b)` panics for `b == 0`: put such a condition into a `requires` clause, or inside of the brackets.
 - Without `old`, a name in a clause has its value from the end of the function. A parameter that cannot change is the same in both.
+- `old` compares with the same value on each way out of the function: at its end, at a `return` and at a `?`. An `async fn` has old values too. Its parameters are values, so they are those from the call, also after an `await`.
 - `old` keeps a copy. `E4010` refuses a value that has no copy: one with a single owner (a resource handle, a `Map`, a `Set`, a type with a `drop` method) and a reference. Keep a part of it, as in `old(m.size())` or `old(*r)`.
-- `E4010` also refuses `result` and names that the clause itself binds inside of `old`, an `old` in another one, and `old` outside of `ensures`. In all other places, `old` is an ordinary name.
+- `E4010` also refuses `result` and names that the clause itself binds inside of `old`, an `old` in another one, and `old` outside of `ensures`.
+- For the old value of each element, keep the whole vector and put the index outside: `old(*xs)[i]`, and not `old(xs[i])`. When the function starts, `i` has no value yet. The error shows the text to write:
+
+```aic error=E4010
+import std.vec;
+
+fn clear(xs: RefMut[Vec[Int]], at: Int) -> ()
+    ensures forall i in 0..xs.len() { i == at || xs[i] == old(xs[i]) }
+{
+    *xs = vec.set(*xs, at, 0);
+}
+
+fn main() -> Int { 0 }
+```
+
+```text
+error[E4010]: `i` has no value when the function starts, so `old` cannot use it
+      help: take the old value of the whole and use `i` outside: `old(*xs)[i]`
+```
+
+- Outside of `ensures` clauses, `old` is an ordinary name. In an `ensures` clause, `old(e)` never calls a function. So `E4010` refuses it when the program has a function `old` there, or a parameter `old` of a function type: give the function another name.
 
 ## Quantifiers
 
@@ -149,6 +170,8 @@ fn main() -> Int { if is_sorted([1, 2, 5]) { index_of([4, 7], 7) - 1 } else { 1 
 - The values are a range or everything that a `for` loop accepts. `forall` over nothing is `true`, and `exists` over nothing is `false`.
 - A quantifier is an ordinary expression of type `Bool`. It works in each clause and in each body. Its cost is that of a loop, and it stops at the first value that decides.
 - The condition is a block of type `Bool` (`E4014`). `return`, `break`, `continue` and `?` cannot leave it (`E4014`).
+- In a clause, the values and the condition only read (`E2002`): no call with an effect, and no iterator whose `next` has one.
+- The panic of a clause names the value that breaks it, as `Debug` shows it: ``requires failed in total for `x` = -4``, and with an inner quantifier ``for `i` = 1, `c` = 30``. A type without `Debug` gives its name, such as `<Row>`. There is no value when `exists` finds nothing, and none where the quantifier does not decide alone, as on the left side of `||` or beside `==`.
 - `forall` and `exists` are words of the language only before a name and `in`. Everywhere else they are ordinary names.
 - The interval verifier proves a quantifier over a range when the condition follows from the limits of the range: `requires n > 0 && n < 100 ensures forall i in 0..n { i + n > 0 }`. All others stay checks at run time.
 
@@ -173,7 +196,7 @@ fn main() -> Int { position([2, 3, 5, 7], 5) - 2 }
 ```
 
 - `invariant i` is true each time before the loop looks at its condition: when the loop starts, after each pass, and after `continue`. It says nothing after a `break`. When it is false, the program panics with `contract_violation{kind:loop_invariant,owner:position}`.
-- `decreases d` names the *measure*, a number that gets smaller, so the loop ends. Each time a pass starts, `d` must be 0 or more, and smaller than in the pass before. Else the program panics with `contract_violation{kind:decreases,owner:position}`. The measure has type `Int`, or a smaller integer type such as `UInt8` (`E4011` for others, such as `UInt`).
+- `decreases d` names the *measure*, a number that gets smaller, so the loop ends. Each time a pass starts, `d` must be 0 or more, and smaller than in the pass before. Else the program panics with `contract_violation{kind:decreases,owner:position}`. The measure is one number of type `Int`, or of a smaller integer type such as `UInt8`. Others are `E4011`, such as `UInt` or a tuple. When two numbers matter, write one for both, such as `(rows - i) + (columns - j)`.
 - Both only read, like all clauses (`E2002`). They see the names of the loop, but not `result` and `old`: keep the value from before the loop in a `let`.
 - `for`, `loop` and `while let` have no clauses (`E4011`). A `for` loop over a range always ends.
 
@@ -194,9 +217,9 @@ fn main() -> Int { if is_even(10) { gcd(48, 18) - 6 } else { 1 } }
 ```
 
 - When functions call each other in a circle and one has a `decreases` clause, all of them need one (`E4011`). Their measures are compared with each other. A clause on a function that no call leads back to is a warning (`E4011`).
-- The compiler sees calls by name, in the body and in its closures. It does not see calls through a function value or a `dyn` value, and calls inside of `requires` and `ensures` clauses do not count.
+- The compiler sees calls by name, in the body and in its closures. It does not compare the measures when a function comes back to itself in another way: through a function value, a `dyn` value, a method of a bound (`T: Step`) or a `drop` method. Calls inside of `requires` and `ensures` clauses do not count either. So a `decreases` clause is no promise that such a function ends. A `total` function cannot call function values, `dyn` values and methods of bounds (`E2013`).
 - The first call from outside can have any measure, also a negative one. Only a call that goes on needs 0 or more.
-- An `async fn` and a method of a trait have no `decreases` clause (`E4011`).
+- An `async fn` and a method of a trait have no `decreases` clause (`E4011`). A method of an `impl` can have one, also when the method is of a trait.
 - A check at run time costs one comparison for each call. A call whose measure is proved costs nothing, and a tail call stays one.
 
 ## Proofs about loops and recursion
@@ -223,7 +246,14 @@ error[E4013]: the measure `n - i` does not get smaller in this loop
 
 A `total` function can have `while` loops and recursion when the compiler proves their measures. See [Total functions](./effects.md#total-functions).
 
-Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and_quantifiers.aic`; `examples/verify/loops_and_recursion_invalid.aic` and `examples/verify/old_and_quantifiers_invalid.aic` show the errors.
+Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and_quantifiers.aic`; `examples/verify/loops_and_recursion_invalid.aic` and `examples/verify/old_and_quantifiers_invalid.aic` show the errors. `examples/verify/quantifier_violation.aic` panics and names the value.
+
+## Tools and the contract language
+
+- `aic fmt`, `aic doc` and the language server know all forms. Completion offers `old`, `forall`, `exists` and `decreases`, and the server marks them as keywords where they are clauses. Hover shows the head of a function without its clauses.
+- `aic diff --semantic` compares `requires` and `ensures` clauses, with old values and quantifiers in them. It does not report a change of a loop `invariant` or a `decreases` clause: they are no promise to a caller.
+- `aic testgen` makes tests for functions with `old` and quantifiers in their `ensures` clauses. It cannot work out a quantifier in a `requires` clause, so it finds no arguments for such a function and says so.
+- `aic suggest-contracts` suggests no `old`, no quantifier and no clause of a loop or of recursion.
 
 ## Calls
 
