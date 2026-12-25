@@ -133,7 +133,7 @@ aic check src/main.aic
 aic run src/main.aic
 ```
 
-The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `aic` writes.
+The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `aic` writes. In a folder that has an `aic.toml` or a `src/main.aic` already, `aic init` changes nothing and ends with the exit code 1.
 
 `aic init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
 

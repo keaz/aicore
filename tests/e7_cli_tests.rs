@@ -8386,12 +8386,67 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     let again = run_aic_in_dir(&project.join("src"), &["test", "..", "--replay", id]);
     let text = String::from_utf8_lossy(&again.stdout).to_string();
     assert!(text.contains("tests/sum.aic::test_sum"), "{text}");
+}
 
-    // `init` keeps the rules that are there.
-    fs::write(project.join(".gitignore"), "mine\n").expect("write rules");
-    run(&["init", "."], 0);
-    let rules = fs::read_to_string(project.join(".gitignore")).expect("read rules");
-    assert_eq!(rules, "mine\n");
+#[test]
+fn init_changes_nothing_in_a_folder_with_a_project() {
+    let dir = tempdir().expect("tempdir");
+    let manifest = (
+        "aic.toml",
+        "[package]\nname = \"mine\"\nversion = \"2.0.0\"\n",
+    );
+    let main = ("src/main.aic", "fn main() -> Int { 7 }\n");
+    let other = ("README.md", "my notes\n");
+    for (name, files, named) in [
+        (
+            "both",
+            vec![manifest, main, other],
+            "`aic.toml` and `src/main.aic`;",
+        ),
+        ("manifest", vec![manifest, other], "has `aic.toml`;"),
+        ("main", vec![main, other], "has `src/main.aic`;"),
+    ] {
+        let project = dir.path().join(name);
+        for (file, text) in files {
+            let path = project.join(file);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write a file");
+        }
+        let before = files_below(&project);
+        let refused = run_aic_in_dir(dir.path(), &["init", name]);
+        assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
+        let text = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(text.contains(named), "{name}: {text}");
+        assert!(refused.stdout.is_empty(), "{name}: {refused:?}");
+        assert!(files_below(&project) == before, "{name}");
+        assert!(!project.join("docs").exists(), "{name}");
+    }
+
+    // Other files are no problem, and all of them stay, also the rules for git.
+    let folder = dir.path().join("notes");
+    fs::create_dir_all(folder.join("src")).expect("mkdir");
+    run_git(&folder, &["init", "-q"]);
+    for (file, text) in [other, (".gitignore", "mine\n"), ("src/data.txt", "1\n")] {
+        fs::write(folder.join(file), text).expect("write a file");
+    }
+    let before = files_below(&folder);
+    let created = run_aic_in_dir(&folder, &["init", "."]);
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let mut after = files_below(&folder);
+    assert!(after.remove("aic.toml").is_some() && after.remove("src/main.aic").is_some());
+    assert!(after == before);
+}
+
+#[cfg(unix)]
+#[test]
+fn init_does_not_write_through_a_link() {
+    let dir = tempdir().expect("tempdir");
+    let project = dir.path().join("app");
+    fs::create_dir(&project).expect("mkdir");
+    std::os::unix::fs::symlink("../shared.toml", project.join("aic.toml")).expect("link");
+    let refused = run_aic_in_dir(&project, &["init", "."]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(!dir.path().join("shared.toml").exists() && !project.join("src").exists());
 }
 
 /// Each file below `root` with its content.
@@ -9453,7 +9508,7 @@ fn command_deep_dive_guides_are_linked_and_cover_bootstrap_editor_and_diff_loops
 
     for expected in [
         "[Agent-First aic Command Playbook](../aic-command-playbook.md)",
-        "Existing files at those paths are overwritten.",
+        "`aic init` never replaces a file.",
         "aic check src/main.aic --json",
         "aic run src/main.aic",
         "aic lock .",

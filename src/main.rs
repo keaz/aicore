@@ -53,7 +53,7 @@ use aicore::patch_protocol::{self, PatchMode};
 use aicore::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
-use aicore::project::init_project;
+use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
 use aicore::release_ops::{
@@ -1491,7 +1491,20 @@ fn run_cli() -> anyhow::Result<i32> {
 
     let exit = match cli.command {
         Command::Init { path } => {
-            let project = init_project(&path)?;
+            let project = match init_project(&path)? {
+                InitResult::Created(project) => project,
+                InitResult::Exists(files) => {
+                    eprintln!(
+                        "init: {} already has `{}`; nothing is changed",
+                        path.display(),
+                        files.join("` and `")
+                    );
+                    eprintln!(
+                        "help: use another folder, or delete what is there for a new project"
+                    );
+                    return Ok(EXIT_DIAGNOSTIC_ERROR);
+                }
+            };
             println!("initialized AICore project at {}", path.display());
             if let Some(directory) = project.changed_from {
                 println!(

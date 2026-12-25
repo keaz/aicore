@@ -3,6 +3,9 @@ use std::path::Path;
 
 use crate::lexer::{self, TokenKind};
 
+const MANIFEST: &str = "aic.toml";
+const MAIN: &str = "src/main.aic";
+
 /// The files that `aic` writes into a project and can write again. The program goes
 /// to the current directory when `aic build` has no `-o`.
 const INIT_GITIGNORE: &str = "\
@@ -46,8 +49,23 @@ pub struct InitProject {
     pub changed_from: Option<String>,
 }
 
+pub enum InitResult {
+    Created(InitProject),
+    /// `path` has these files of a project already. Nothing is changed.
+    Exists(Vec<&'static str>),
+}
+
 /// Creates a project in `path`. The package has the name of the directory.
-pub fn init_project(path: &Path) -> anyhow::Result<InitProject> {
+pub fn init_project(path: &Path) -> anyhow::Result<InitResult> {
+    // A link to a file that does not exist counts too: a write would create that file.
+    let existing: Vec<&str> = [MANIFEST, MAIN]
+        .into_iter()
+        .filter(|file| fs::symlink_metadata(path.join(file)).is_ok())
+        .collect();
+    if !existing.is_empty() {
+        return Ok(InitResult::Exists(existing));
+    }
+
     for dir in ["src", "examples", "docs", "tests"] {
         fs::create_dir_all(path.join(dir))?;
     }
@@ -59,11 +77,11 @@ pub fn init_project(path: &Path) -> anyhow::Result<InitProject> {
         .into_owned();
     let package = package_name(&directory);
     fs::write(
-        path.join("aic.toml"),
-        format!("[package]\nname = \"{package}\"\nmain = \"src/main.aic\"\n"),
+        path.join(MANIFEST),
+        format!("[package]\nname = \"{package}\"\nmain = \"{MAIN}\"\n"),
     )?;
     fs::write(
-        path.join("src/main.aic"),
+        path.join(MAIN),
         format!("module {package}.main;\n\n{INIT_MAIN}"),
     )?;
     let rules = path.join(".gitignore");
@@ -71,10 +89,10 @@ pub fn init_project(path: &Path) -> anyhow::Result<InitProject> {
         fs::write(rules, INIT_GITIGNORE)?;
     }
 
-    Ok(InitProject {
+    Ok(InitResult::Created(InitProject {
         changed_from: (package != directory).then_some(directory),
         package,
-    })
+    }))
 }
 
 /// A valid name for a package and the first part of its modules: `directory` itself

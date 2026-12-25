@@ -41,19 +41,25 @@ Use `aic init` when an agent needs a clean AICore project root and no existing p
 
 ## When not to use
 
-- Do not run in a mature repository root that already has curated `aic.toml`/`src/main.aic`.
+- Do not run it in a folder that has an `aic.toml` or a `src/main.aic`: it refuses such a folder.
 - Do not use it for adding a new package to an existing workspace; scaffold manually to preserve workspace wiring.
 
-## Overwrite and idempotency caveats
+## Folders that have files already
 
-- `aic init` creates directories if missing.
-- It writes `aic.toml` and `src/main.aic` directly.
-- Existing files at those paths are overwritten.
-- An existing `.gitignore` stays as it is.
+- `aic init` never replaces a file.
+- When `aic.toml` or `src/main.aic` exists, it changes nothing, names the files that exist on stderr, and ends with the exit code `1`:
+
+  ```text
+  init: my_service already has `aic.toml` and `src/main.aic`; nothing is changed
+  help: use another folder, or delete what is there for a new project
+  ```
+
+- There is no option to replace them. For a new project in the same folder, delete these files first.
+- Other files, such as `README.md` or `.git`, are no problem. An existing `.gitignore` stays as it is, so add the lines for the files of `aic` to it: `.aic/`, `.aic-cache/`, `.aic-checkpoints/` and `.aic-sessions/`.
 
 ## Common failure modes
 
-- Running `aic init` in a populated directory where `aic.toml`/`src/main.aic` should be preserved.
+- Exit code `1`: the folder has an `aic.toml` or a `src/main.aic` already.
 - Filesystem permission/path errors when creating directories or writing starter files.
 - Immediate std import failures on fresh machines when global std toolchain has not been installed.
 
@@ -71,8 +77,8 @@ aic lock .
 
 ## Agent checklist
 
-1. Confirm target directory is safe to initialize.
-2. Run `aic init <path>`.
+1. Choose a folder without an `aic.toml` and a `src/main.aic`.
+2. Run `aic init <path>`, and stop when the exit code is not `0`.
 3. Run `aic check src/main.aic --json`.
 4. If std imports fail, run `aic setup` and retry check.
 5. Capture deterministic baseline by running `aic lock .`.
