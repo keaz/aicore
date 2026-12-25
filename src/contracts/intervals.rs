@@ -6,7 +6,9 @@
 //! leaves anything out.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
+use super::values::{IntRange, Outcomes, Value};
 use crate::ast::{BinOp, UnaryOp};
 use crate::const_eval::{self, IntKind};
 use crate::ir;
@@ -108,7 +110,7 @@ pub(super) fn prove_ensures(
 ) -> EnsuresProof {
     let env = Env::of_params(func, types);
     let returned = Value::of_type(func.ret_type, types);
-    match env.clone().with_result(returned).verdict(clause) {
+    match env.clone().with_result(returned.clone()).verdict(clause) {
         ProofState::True => return EnsuresProof::True,
         ProofState::False => return EnsuresProof::AlwaysFalse,
         ProofState::Unknown => {}
@@ -131,7 +133,7 @@ pub(super) fn prove_ensures(
             Outcome::Value(expr) => Evaluation::of_body(&path.env).int(expr),
             Outcome::Unit | Outcome::Any => None,
         };
-        let result = returned.with_range(value.map(|value| value.range));
+        let result = returned.clone().with_range(value.map(|value| value.range));
         if result.is_impossible() {
             // Each result overflows, so no call returns here.
             continue;
@@ -149,229 +151,28 @@ pub(super) fn prove_ensures(
     }
 }
 
-/// The integers from `lower` to `upper`; `None` is no limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct IntRange {
-    lower: Option<i128>,
-    upper: Option<i128>,
-}
-
-impl IntRange {
-    const ALL: IntRange = IntRange {
-        lower: None,
-        upper: None,
-    };
-
-    fn of_kind(kind: IntKind) -> Self {
-        // `IntKind::max` is too small for `UInt128`.
-        let has_max = kind.signed || kind.bits < 128;
-        Self {
-            lower: Some(kind.min()),
-            upper: has_max.then(|| kind.max()),
-        }
-    }
-
-    fn exactly(value: i128) -> Self {
-        Self {
-            lower: Some(value),
-            upper: Some(value),
-        }
-    }
-
-    fn single_value(self) -> Option<i128> {
-        self.lower.filter(|_| self.lower == self.upper)
-    }
-
-    fn is_empty(self) -> bool {
-        matches!((self.lower, self.upper), (Some(lower), Some(upper)) if lower > upper)
-    }
-
-    fn meet(self, other: Self) -> Self {
-        let tighter = |a: Option<i128>, b: Option<i128>, pick: fn(i128, i128) -> i128| match (a, b)
-        {
-            (Some(a), Some(b)) => Some(pick(a, b)),
-            (a, b) => a.or(b),
-        };
-        Self {
-            lower: tighter(self.lower, other.lower, i128::max),
-            upper: tighter(self.upper, other.upper, i128::min),
-        }
-    }
-
-    /// Whether each value of this range is in `limits`.
-    fn is_within(self, limits: Self) -> bool {
-        self.meet(limits) == self
-    }
-
-    // A bound that does not fit `i128` is no bound.
-
-    fn plus(self, other: Self) -> Self {
-        Self {
-            lower: self
-                .lower
-                .zip(other.lower)
-                .and_then(|(a, b)| a.checked_add(b)),
-            upper: self
-                .upper
-                .zip(other.upper)
-                .and_then(|(a, b)| a.checked_add(b)),
-        }
-    }
-
-    fn minus(self, other: Self) -> Self {
-        Self {
-            lower: self
-                .lower
-                .zip(other.upper)
-                .and_then(|(a, b)| a.checked_sub(b)),
-            upper: self
-                .upper
-                .zip(other.lower)
-                .and_then(|(a, b)| a.checked_sub(b)),
-        }
-    }
-
-    /// `self < other`.
-    fn less(self, other: Self) -> Outcomes {
-        Outcomes {
-            yes: !matches!((self.lower, other.upper), (Some(a), Some(b)) if a >= b),
-            no: !matches!((self.upper, other.lower), (Some(a), Some(b)) if a < b),
-            panics: false,
-        }
-    }
-
-    fn equal(self, other: Self) -> Outcomes {
-        let same_value = self.single_value().is_some() && self == other;
-        Outcomes {
-            yes: !self.meet(other).is_empty(),
-            no: !same_value,
-            panics: false,
-        }
-    }
-}
-
-/// What can happen when a condition runs.
-#[derive(Debug, Clone, Copy)]
-struct Outcomes {
-    yes: bool,
-    no: bool,
-    panics: bool,
-}
-
-impl Outcomes {
-    const ANY: Outcomes = Outcomes {
-        yes: true,
-        no: true,
-        panics: true,
-    };
-    const YES_OR_NO: Outcomes = Outcomes {
-        panics: false,
-        ..Outcomes::ANY
-    };
-
-    fn only(value: bool) -> Self {
-        Self {
-            yes: value,
-            no: !value,
-            panics: false,
-        }
-    }
-
-    fn negated(self) -> Self {
-        Self {
-            yes: self.no,
-            no: self.yes,
-            ..self
-        }
-    }
-
-    /// `self && rhs`: the right side runs only after a `true`.
-    fn and(self, rhs: Self) -> Self {
-        Self {
-            yes: self.yes && rhs.yes,
-            no: self.no || (self.yes && rhs.no),
-            panics: self.panics || (self.yes && rhs.panics),
-        }
-    }
-
-    /// `self || rhs`: the right side runs only after a `false`.
-    fn or(self, rhs: Self) -> Self {
-        self.negated().and(rhs.negated()).negated()
-    }
-
-    /// `self == rhs`.
-    fn equal(self, rhs: Self) -> Self {
-        Self {
-            yes: (self.yes && rhs.yes) || (self.no && rhs.no),
-            no: (self.yes && rhs.no) || (self.no && rhs.yes),
-            panics: self.panics || rhs.panics,
-        }
-    }
-
-    /// Whether nothing but `value` can happen.
-    fn is_only(self, value: bool) -> bool {
-        self.yes == value && self.no != value && !self.panics
-    }
-}
-
-/// What is known about a parameter, a field or a result.
-#[derive(Debug, Clone, Copy)]
-enum Value {
-    /// `kind` is unknown for a type with a name of its own.
-    Int {
-        range: IntRange,
-        kind: Option<IntKind>,
-    },
-    /// A `Bool`, `Char` or `String`: always equal to itself.
-    Plain,
-    /// A reference: the value behind it can change.
-    Reference,
-    /// Any other type. It can be different from itself (NaN, an own `Eq`),
-    /// and code of the program can run when it is compared.
-    Other,
-}
-
-impl Value {
-    fn of_type(ty: ir::TypeId, types: &dyn TypeNames) -> Self {
-        let name = types.type_name(ty).unwrap_or("<?>");
-        match (IntKind::from_type_name(name), name) {
-            (Some(kind), _) => Value::Int {
-                range: IntRange::of_kind(kind),
-                kind: Some(kind),
-            },
-            (None, "Bool" | "Char" | "String") => Value::Plain,
-            (None, _) if name.starts_with("Ref[") || name.starts_with("RefMut[") => {
-                Value::Reference
-            }
-            (None, _) => Value::Other,
-        }
-    }
-
-    /// The value when it is an integer in `range` too.
-    fn with_range(self, range: Option<IntRange>) -> Self {
-        match (self, range) {
-            (Value::Int { range, kind }, Some(other)) => Value::Int {
-                range: range.meet(other),
-                kind,
-            },
-            (Value::Other, Some(range)) => Value::Int { range, kind: None },
-            (value, _) => value,
-        }
-    }
-
-    fn is_impossible(self) -> bool {
-        matches!(self, Value::Int { range, .. } if range.is_empty())
-    }
-}
-
-/// The parameters of a function at one place of its body. Nothing can write
-/// to a parameter, so a fact about one stays true.
+/// What is known at one place of the program. A fact is about a name that
+/// nothing can write to, so it stays true.
 #[derive(Debug, Clone)]
-struct Env<'f> {
-    values: BTreeMap<String, Value>,
+pub(super) struct Env<'f> {
+    /// The names in scope; a later one hides an earlier one.
+    names: Vec<Name>,
+    /// The constants of the program, when the place knows them.
+    constants: Option<Rc<BTreeMap<String, Value>>>,
+    /// Whether a condition narrows a field of a struct too. Before the type
+    /// checker has marked each `*r`, a field can be behind a reference.
+    narrows_fields: bool,
     /// The conditions on the way to this place that the values do not show, and
     /// whether each one was true.
     unknown_conditions: Vec<(&'f ir::Expr, bool)>,
+}
+
+#[derive(Debug, Clone)]
+struct Name {
+    name: Rc<str>,
+    value: Value,
+    /// Whether nothing can write to it.
+    is_fixed: bool,
 }
 
 impl<'f> Env<'f> {
@@ -379,12 +180,16 @@ impl<'f> Env<'f> {
         names: impl Iterator<Item = (&'n String, ir::TypeId)>,
         types: &dyn TypeNames,
     ) -> Self {
-        Self {
-            values: names
-                .map(|(name, ty)| (name.clone(), Value::of_type(ty, types)))
-                .collect(),
+        let mut env = Self {
+            names: Vec::new(),
+            constants: None,
+            narrows_fields: false,
             unknown_conditions: Vec::new(),
+        };
+        for (name, ty) in names {
+            env.bind(name, Value::of_type(ty, types), true);
         }
+        env
     }
 
     fn of_params(func: &ir::Function, types: &dyn TypeNames) -> Self {
@@ -392,17 +197,79 @@ impl<'f> Env<'f> {
         Self::new(params, types)
     }
 
+    /// A place outside of all functions, in a program that the type checker
+    /// accepted.
+    pub(super) fn checked(constants: Rc<BTreeMap<String, Value>>) -> Self {
+        Self {
+            names: Vec::new(),
+            constants: Some(constants),
+            narrows_fields: true,
+            unknown_conditions: Vec::new(),
+        }
+    }
+
+    pub(super) fn bind(&mut self, name: &str, value: Value, is_fixed: bool) {
+        self.names.push(Name {
+            name: name.into(),
+            value,
+            is_fixed,
+        });
+    }
+
+    /// The number of names in scope, for [`Self::leave_scope`].
+    pub(super) fn scope(&self) -> usize {
+        self.names.len()
+    }
+
+    pub(super) fn leave_scope(&mut self, scope: usize) {
+        self.names.truncate(scope);
+    }
+
+    /// What is known when the program comes from one of `places`, which have the
+    /// same names in scope. `None` when there is no such place.
+    pub(super) fn join(places: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut places = places.into_iter();
+        let mut all = places.next()?;
+        for place in places {
+            for (name, other) in all.names.iter_mut().zip(&place.names) {
+                name.value = name.value.join(&other.value);
+            }
+            all.unknown_conditions.clear();
+        }
+        Some(all)
+    }
+
     /// The place of an `ensures` clause, where `result` is the returned value.
     fn with_result(mut self, result: Value) -> Self {
-        self.values.insert("result".to_string(), result);
+        self.bind("result", result, true);
         self
+    }
+
+    fn get(&self, name: &str) -> Option<&Name> {
+        self.names.iter().rev().find(|it| *it.name == *name)
+    }
+
+    /// What is known about the value of a name or of a field.
+    pub(super) fn value_of_place(&self, place: &ir::Expr) -> Value {
+        match &place.kind {
+            ir::ExprKind::Var(name) => match self.get(name) {
+                Some(name) => name.value.clone(),
+                None => {
+                    let constants = self.constants.as_ref();
+                    let constant = constants.and_then(|constants| constants.get(name));
+                    constant.cloned().unwrap_or(Value::Other)
+                }
+            },
+            ir::ExprKind::FieldAccess { base, field } => self.value_of_place(base).field(field),
+            _ => Value::Other,
+        }
     }
 
     /// Whether `clause` is true at this place. A clause that can panic is not
     /// always true.
     fn verdict(self, clause: &'f ir::Expr) -> ProofState {
         let can_panic = Evaluation::of_clause(clause, &self).logic(clause).panics;
-        if self.clone().split(clause, true).is_empty() {
+        if self.is_never_true(clause) {
             ProofState::False
         } else if !can_panic && self.split(clause, false).is_empty() {
             ProofState::True
@@ -411,9 +278,13 @@ impl<'f> Env<'f> {
         }
     }
 
+    pub(super) fn is_never_true(&self, clause: &'f ir::Expr) -> bool {
+        self.clone().split(clause, true).is_empty()
+    }
+
     /// The places where `cond` is `truth`: none when it cannot be, and several
     /// for `a || b`.
-    fn split(self, cond: &'f ir::Expr, truth: bool) -> Vec<Self> {
+    pub(super) fn split(self, cond: &'f ir::Expr, truth: bool) -> Vec<Self> {
         let outcomes = Evaluation::of_body(&self).logic(cond);
         if !(if truth { outcomes.yes } else { outcomes.no }) {
             return Vec::new();
@@ -457,22 +328,93 @@ impl<'f> Env<'f> {
     }
 
     /// This place after a condition without `&&`, `||` and `!`. A comparison
-    /// of a name with an integer literal narrows the name.
+    /// narrows the names in it. `None` when a value is left with no number.
     fn narrow(mut self, cond: &'f ir::Expr, truth: bool) -> Option<Self> {
-        let narrowed = name_and_range(cond, truth).and_then(|(name, range)| {
-            let value = self.values.get(name)?.with_range(Some(range));
-            let is_narrowed = matches!(value, Value::Int { .. });
-            is_narrowed.then(|| (name.to_string(), value))
-        });
-        let Some((name, value)) = narrowed else {
+        let is_shown = match &cond.kind {
+            ir::ExprKind::Binary { op, lhs, rhs } if op.is_comparison() => {
+                let op = if truth { *op } else { inverted(*op) };
+                self.narrow_integers(op, lhs, rhs)?
+            }
+            _ => self.narrow_place(cond, Value::Bool(Outcomes::only(truth)))?,
+        };
+        if !is_shown {
             self.unknown_conditions.push((cond, truth));
-            return Some(self);
+        }
+        Some(self)
+    }
+
+    /// Narrows both sides of the comparison `lhs op rhs`, which is true. The
+    /// result tells whether the values show all of it.
+    fn narrow_integers(&mut self, op: BinOp, lhs: &ir::Expr, rhs: &ir::Expr) -> Option<bool> {
+        let evaluation = Evaluation::of_body(self);
+        let range = |expr| evaluation.int(expr).map(|number| number.range);
+        let (left, right) = match (range(lhs), range(rhs)) {
+            (None, None) => return Some(false),
+            // A name of an unknown type is an integer here too.
+            (left, right) => (
+                left.unwrap_or(IntRange::ALL),
+                right.unwrap_or(IntRange::ALL),
+            ),
+        };
+        let (new_left, new_right) = match op {
+            BinOp::Lt => (left.below(right), right.above(left)),
+            BinOp::Le => (left.at_most(right.upper), right.at_least(left.lower)),
+            BinOp::Gt => (left.above(right), right.below(left)),
+            BinOp::Ge => (left.at_least(right.lower), right.at_most(left.upper)),
+            BinOp::Eq => (left.meet(right), right.meet(left)),
+            BinOp::Ne => (left.without(right), right.without(left)),
+            _ => return Some(false),
+        };
+        let left_is_shown = self.narrow_place(lhs, Value::int(new_left, None))?;
+        let right_is_shown = self.narrow_place(rhs, Value::int(new_right, None))?;
+        // With a number on one side, the range of the other side shows it all.
+        let is_shown = (left_is_shown && int_literal(rhs).is_some())
+            || (right_is_shown && int_literal(lhs).is_some());
+        Some(is_shown && op != BinOp::Ne)
+    }
+
+    /// This place when `place` has the value `known` too. `None` when there is
+    /// no such value.
+    pub(super) fn with_place(mut self, place: &ir::Expr, known: Value) -> Option<Self> {
+        self.narrow_place(place, known)?;
+        Some(self)
+    }
+
+    /// Notes that `place` has the value `known` too. The result tells whether the
+    /// value of a name shows it now. `None` when there is no such value.
+    fn narrow_place(&mut self, place: &ir::Expr, known: Value) -> Option<bool> {
+        let mut path = Vec::new();
+        let mut root = place;
+        while let ir::ExprKind::FieldAccess { base, field } = &root.kind {
+            if crate::ast::is_dereference(field) || !self.narrows_fields {
+                return Some(false);
+            }
+            path.push(field.as_str());
+            root = base;
+        }
+        path.reverse();
+        let value = self.value_of_place(place).when(&known);
+        let value = match (value, &known) {
+            (Value::Other, Value::Bool(_)) => known,
+            (Value::Reference, _) => return Some(false),
+            (value, _) => value,
         };
         if value.is_impossible() {
             return None;
         }
-        self.values.insert(name, value);
-        Some(self)
+        let ir::ExprKind::Var(root) = &root.kind else {
+            return Some(false);
+        };
+        let mut names = self.names.iter_mut().rev();
+        let Some(name) = names.find(|it| *it.name == **root && it.is_fixed) else {
+            return Some(false);
+        };
+        let Some(value) = name.value.with_field(&path, value) else {
+            return Some(false);
+        };
+        name.value = value;
+        // The invariant of a struct can exclude the value of a field.
+        Some(path.is_empty())
     }
 
     /// Whether some arguments lead to this place. Each parameter can have each
@@ -490,11 +432,11 @@ impl<'f> Env<'f> {
         }
     }
 
-    /// Whether `cond` is a `Bool` parameter, or compares a parameter with a
-    /// different one or with an integer.
+    /// Whether `cond` compares a parameter with a different one or with an
+    /// integer.
     fn is_simple(&self, cond: &ir::Expr) -> bool {
         let ir::ExprKind::Binary { lhs, rhs, .. } = &cond.kind else {
-            return self.param(cond).is_some();
+            return false;
         };
         match (self.param(lhs), self.param(rhs)) {
             (Some(left), Some(right)) => left != right,
@@ -509,42 +451,9 @@ impl<'f> Env<'f> {
         let ir::ExprKind::Var(name) = &expr.kind else {
             return None;
         };
-        let value = self.values.get(name)?;
-        matches!(value, Value::Int { .. } | Value::Plain).then_some(name)
-    }
-}
-
-/// For `name < literal` and the like: the name and the range that it has when
-/// the comparison is `truth`.
-fn name_and_range(cond: &ir::Expr, truth: bool) -> Option<(&str, IntRange)> {
-    let ir::ExprKind::Binary { op, lhs, rhs } = &cond.kind else {
-        return None;
-    };
-    let (name, op, value) = match (&lhs.kind, &rhs.kind) {
-        (ir::ExprKind::Var(name), _) => (name, *op, int_literal(rhs)?),
-        (_, ir::ExprKind::Var(name)) => (name, flipped(*op), int_literal(lhs)?),
-        _ => return None,
-    };
-    let op = if truth { op } else { inverted(op) };
-    let (lower, upper) = match op {
-        BinOp::Lt => (None, Some(value.checked_sub(1)?)),
-        BinOp::Le => (None, Some(value)),
-        BinOp::Gt => (Some(value.checked_add(1)?), None),
-        BinOp::Ge => (Some(value), None),
-        BinOp::Eq => (Some(value), Some(value)),
-        _ => return None,
-    };
-    Some((name, IntRange { lower, upper }))
-}
-
-/// The comparison with its sides exchanged. Other operators stay.
-fn flipped(op: BinOp) -> BinOp {
-    match op {
-        BinOp::Lt => BinOp::Gt,
-        BinOp::Le => BinOp::Ge,
-        BinOp::Gt => BinOp::Lt,
-        BinOp::Ge => BinOp::Le,
-        other => other,
+        let value = &self.get(name)?.value;
+        let has_each = matches!(value, Value::Int { .. } | Value::Bool(_) | Value::Plain);
+        has_each.then_some(name)
     }
 }
 
@@ -742,16 +651,16 @@ struct Number {
 }
 
 /// The evaluation of expressions at one place.
-struct Evaluation<'e> {
-    env: &'e Env<'e>,
+pub(super) struct Evaluation<'e, 'f> {
+    env: &'e Env<'f>,
     /// Arithmetic with a result outside of these limits can panic.
     limits: IntRange,
 }
 
-impl<'e> Evaluation<'e> {
+impl<'e, 'f> Evaluation<'e, 'f> {
     /// Evaluates code of the body. A panic there ends the call, so no result
     /// is left to check.
-    fn of_body(env: &'e Env) -> Self {
+    pub(super) fn of_body(env: &'e Env<'f>) -> Self {
         Self {
             env,
             limits: IntRange::ALL,
@@ -761,7 +670,7 @@ impl<'e> Evaluation<'e> {
     /// Evaluates a clause. It proves nothing when it panics itself: the type
     /// of its arithmetic is the one of a name, a literal with a suffix or
     /// `Int`, so a result must fit all of them.
-    fn of_clause(clause: &ir::Expr, env: &'e Env) -> Self {
+    fn of_clause(clause: &ir::Expr, env: &'e Env<'f>) -> Self {
         let mut evaluation = Self {
             env,
             limits: IntRange::of_kind(IntKind::INT),
@@ -776,35 +685,41 @@ impl<'e> Evaluation<'e> {
             ir::ExprKind::Int(_, Some(literal)) => {
                 Some(const_eval::literal_suffix_kind(literal.kind))
             }
-            ir::ExprKind::Var(name) => match self.value(name) {
-                Value::Int { kind, .. } => kind,
-                _ => return,
-            },
+            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+                match self.env.value_of_place(expr) {
+                    Value::Int { kind, .. } => kind,
+                    _ => return,
+                }
+            }
             ir::ExprKind::Unary { expr, .. } => return self.limit_to_types_in(expr),
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.limit_to_types_in(lhs);
                 return self.limit_to_types_in(rhs);
             }
-            // `int` and `logic` know nothing about the rest.
-            _ => return,
+            _ => match cast(expr) {
+                Some((kind, value)) => {
+                    self.limit_to_types_in(value);
+                    Some(kind)
+                }
+                // `int` and `logic` know nothing about the rest.
+                None => return,
+            },
         };
         // Nothing is sure to fit a type without a known size.
         let limits = kind.map_or(IntRange::exactly(0), IntRange::of_kind);
         self.limits = self.limits.meet(limits);
     }
 
-    fn value(&self, name: &str) -> Value {
-        self.env.values.get(name).copied().unwrap_or(Value::Other)
-    }
-
     /// What can happen when the condition `expr` runs.
-    fn logic(&self, expr: &ir::Expr) -> Outcomes {
+    pub(super) fn logic(&self, expr: &ir::Expr) -> Outcomes {
         match &expr.kind {
             ir::ExprKind::Bool(value) => Outcomes::only(*value),
-            ir::ExprKind::Var(name) => match self.value(name) {
-                Value::Plain => Outcomes::YES_OR_NO,
-                _ => Outcomes::ANY,
-            },
+            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+                match self.env.value_of_place(expr) {
+                    Value::Bool(outcomes) => outcomes,
+                    _ => Outcomes::ANY,
+                }
+            }
             ir::ExprKind::Unary {
                 op: UnaryOp::Not,
                 expr,
@@ -825,7 +740,9 @@ impl<'e> Evaluation<'e> {
             _ => return Outcomes::ANY,
         };
         if let (ir::ExprKind::Var(left), ir::ExprKind::Var(right)) = (&lhs.kind, &rhs.kind) {
-            if left == right && matches!(self.value(left), Value::Int { .. } | Value::Plain) {
+            let value = self.env.value_of_place(lhs);
+            let is_same = matches!(value, Value::Int { .. } | Value::Bool(_) | Value::Plain);
+            if left == right && is_same {
                 return Outcomes::only(holds_for_equal);
             }
         }
@@ -863,12 +780,9 @@ impl<'e> Evaluation<'e> {
             });
         }
         let (range, panics) = match &expr.kind {
-            ir::ExprKind::Var(name) => {
-                let Value::Int { range, .. } = self.value(name) else {
-                    return None;
-                };
+            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
                 return Some(Number {
-                    range,
+                    range: self.env.value_of_place(expr).range()?,
                     panics: false,
                 });
             }
@@ -881,28 +795,131 @@ impl<'e> Evaluation<'e> {
             }
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let (left, right) = (self.int(lhs)?, self.int(rhs)?);
-                let values = left.range.single_value().zip(right.range.single_value());
-                let of_values = |compute: fn(i128, i128) -> Option<i128>| {
-                    let (left, right) = values?;
-                    compute(left, right).map(IntRange::exactly)
-                };
                 let range = match op {
                     BinOp::Add => left.range.plus(right.range),
                     BinOp::Sub => left.range.minus(right.range),
-                    BinOp::Mul => of_values(i128::checked_mul)?,
-                    BinOp::Div => of_values(i128::checked_div)?,
-                    BinOp::Mod => of_values(i128::checked_rem)?,
+                    BinOp::Mul => left.range.times(right.range),
+                    BinOp::Div => left.range.divided_by(right.range)?,
+                    BinOp::Mod => left.range.remainder(right.range)?,
                     _ => return None,
                 };
                 (range, left.panics || right.panics)
             }
-            _ => return None,
+            _ => {
+                let (kind, value) = cast(expr)?;
+                let value = self.int(value)?;
+                let limits = IntRange::of_kind(kind);
+                // A number that does not fit wraps around.
+                let fits = value.range.is_within(limits);
+                return Some(Number {
+                    range: if fits { value.range } else { limits },
+                    ..value
+                });
+            }
         };
         Some(Number {
             range,
             panics: panics || !range.is_within(self.limits),
         })
     }
+
+    /// What is known about the value of `expr`, when it has one.
+    pub(super) fn value(&self, expr: &ir::Expr) -> Value {
+        match &expr.kind {
+            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+                return self.env.value_of_place(expr);
+            }
+            ir::ExprKind::StructInit { fields, .. } => {
+                let fields = fields.iter();
+                return Value::of_fields(
+                    fields.map(|(name, value, _)| (name.clone(), self.value(value))),
+                );
+            }
+            ir::ExprKind::Borrow {
+                mutable: false,
+                expr,
+            } => {
+                let field = crate::ast::REFERENCE_FIELD.to_string();
+                return Value::of_fields([(field, self.value(expr))]);
+            }
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                let mut value: Option<Value> = None;
+                for (block, truth) in [(then_block, true), (else_block, false)] {
+                    for env in self.env.clone().split(cond, truth) {
+                        let of_block = Evaluation::of_body(&env).value_of_block(block);
+                        value = Some(match value {
+                            Some(value) => value.join(&of_block),
+                            None => of_block,
+                        });
+                    }
+                }
+                return value.unwrap_or(Value::Other);
+            }
+            ir::ExprKind::Block { block } => return self.value_of_block(block),
+            _ => {}
+        }
+        match self.int(expr) {
+            Some(number) => Value::int(number.range, self.kind(expr)),
+            None => match is_condition(expr) {
+                true => Value::Bool(self.logic(expr)),
+                false => Value::Other,
+            },
+        }
+    }
+
+    fn value_of_block(&self, block: &ir::Block) -> Value {
+        match &block.tail {
+            Some(tail) if block.stmts.is_empty() => self.value(tail),
+            _ => Value::Other,
+        }
+    }
+
+    /// The type of an integer expression, when something in it tells.
+    fn kind(&self, expr: &ir::Expr) -> Option<IntKind> {
+        match &expr.kind {
+            ir::ExprKind::Int(_, literal) => {
+                let literal = literal.as_ref()?;
+                Some(const_eval::literal_suffix_kind(literal.kind))
+            }
+            ir::ExprKind::Unary { expr, .. } => self.kind(expr),
+            ir::ExprKind::Binary { lhs, rhs, .. } => self.kind(lhs).or_else(|| self.kind(rhs)),
+            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+                match self.env.value_of_place(expr) {
+                    Value::Int { kind, .. } => kind,
+                    _ => None,
+                }
+            }
+            _ => cast(expr).map(|(kind, _)| kind),
+        }
+    }
+}
+
+/// Whether the operator of `expr` gives a `Bool`.
+fn is_condition(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Bool(_) => true,
+        ir::ExprKind::Unary { op, .. } => *op == UnaryOp::Not,
+        ir::ExprKind::Binary { op, .. } => {
+            op.is_comparison() || matches!(op, BinOp::And | BinOp::Or)
+        }
+        _ => false,
+    }
+}
+
+/// The type and the value of a cast to an integer type (`n as UInt8`).
+fn cast(expr: &ir::Expr) -> Option<(IntKind, &ir::Expr)> {
+    let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return None;
+    };
+    let (ir::ExprKind::Var(name), [value]) = (&callee.kind, args.as_slice()) else {
+        return None;
+    };
+    let target = name.strip_prefix(crate::ast::CAST_BUILTIN_PREFIX)?;
+    Some((IntKind::from_type_name(target)?, value))
 }
 
 /// Whether two integer expressions have the same value.
@@ -989,17 +1006,19 @@ mod tests {
         let function = |condition: &str, result: &str| {
             format!("fn f(x: Int, y: Int, on: Bool) -> Int ensures result > 0 {{ if {condition} {{ {result} }} else {{ 1 }} }}")
         };
-        for condition in ["x > y", "x != 5", "on", "!on", "true", "x == x"] {
+        for condition in [
+            "x > y",
+            "x != 5",
+            "on",
+            "!on",
+            "true",
+            "x == x",
+            "on && x > y",
+        ] {
             assert_eq!(verdict(&function(condition, "-1")), "E4002", "{condition}");
         }
         // The first three are never true, and the prover does not see it.
-        for condition in [
-            "g(x)",
-            "x * x < 0",
-            "x > y && y > x",
-            "x + 1 > y",
-            "on && x > y",
-        ] {
+        for condition in ["g(x)", "x * x < 0", "x > y && y > x", "x + 1 > y"] {
             assert_eq!(verdict(&function(condition, "-1")), "E4003", "{condition}");
         }
         // Here the condition is true, but no call returns `x - y`.
@@ -1008,7 +1027,8 @@ mod tests {
             "E4003"
         );
         assert_eq!(verdict(&function("x < 5", "x - 9")), "E4002");
-        assert_eq!(verdict(&function("x < 5", "x / 9 - 9")), "E4003");
+        assert_eq!(verdict(&function("x < 5", "x / 9 - 9")), "E4002");
+        assert_eq!(verdict(&function("x < 5", "g(x) - 9")), "E4003");
     }
 
     #[test]
@@ -1025,7 +1045,9 @@ mod tests {
         };
         assert_eq!(verdict_of_ensures("x > 0 && y > 0"), "E4005");
         assert_eq!(verdict_of_ensures("x > 0 requires y > 0"), "E4005");
-        assert_eq!(verdict_of_ensures("x > 0"), "E4003");
+        // After `x <= y`, `y` is not less than `x`.
+        assert_eq!(verdict_of_ensures("x > 0"), "E4005");
+        assert_eq!(verdict_of_ensures("x > -1"), "E4003");
         assert_eq!(verdict_of_ensures("x < 0 && y < 0"), "E4002");
         assert_eq!(verdict_of_ensures("x < 0 && y < 0 && g(x)"), "E4003");
     }

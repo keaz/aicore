@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
 use crate::ir;
 
+mod calls;
 mod intervals;
+mod text;
+mod values;
 
 pub(crate) use intervals::TypeNames;
 use intervals::{
@@ -82,6 +85,77 @@ pub fn verify_static_with_context(
     }
 
     diagnostics
+}
+
+/// Reports each call that always breaks a `requires` clause (`E4006`), in a program
+/// that the type checker accepted.
+pub fn check_calls(
+    program: &ir::Program,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    let Some(callees) = calls::Callees::of_program(program) else {
+        return Vec::new();
+    };
+    let file_of = |index: usize| {
+        let module_name = module_for_item(program, item_modules, index);
+        file_for_module(module_files, &module_name, file)
+    };
+    let mut diagnostics = Vec::new();
+    for (index, item) in program.items.iter().enumerate() {
+        let broken = match item {
+            ir::Item::Function(func) => callees.broken_in_function(func),
+            ir::Item::Impl(def) => {
+                let methods = def.methods.iter();
+                methods
+                    .flat_map(|method| callees.broken_in_function(method))
+                    .collect()
+            }
+            ir::Item::Struct(strukt) => callees.broken_in_struct(strukt),
+            ir::Item::Enum(_) | ir::Item::Trait(_) => Vec::new(),
+        };
+        for call in broken {
+            let declares = |item: &ir::Item| match item {
+                ir::Item::Function(func) => func.symbol == call.callee.symbol,
+                ir::Item::Impl(def) => {
+                    let mut methods = def.methods.iter();
+                    methods.any(|method| method.symbol == call.callee.symbol)
+                }
+                _ => false,
+            };
+            let callee = program.items.iter().position(declares);
+            let callee_file = callee.map_or(file, file_of);
+            diagnostics.push(broken_call_error(&call, file_of(index), callee_file));
+        }
+    }
+    diagnostics
+}
+
+fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) -> Diagnostic {
+    let clause = text::expr(call.clause);
+    let values = call.values.iter();
+    let values = values.map(|(name, value)| format!("`{name}` is {value}"));
+    let values = values.collect::<Vec<_>>().join(" and ");
+    let reason = match values.is_empty() {
+        true => "which is never true for this call".to_string(),
+        false => format!("but {values} here"),
+    };
+    let mut diagnostic = Diagnostic::error(
+        "E4006",
+        format!("'{}' requires `{clause}`, {reason}", call.callee.name),
+        file,
+        call.span,
+    )
+    .with_help("this call always panics; pass other arguments, or call it only when they fit");
+    diagnostic.spans.push(DiagnosticSpan {
+        file: callee_file.to_string(),
+        start: call.clause.span.start,
+        end: call.clause.span.end,
+        label: Some("the call breaks this clause".to_string()),
+        ..DiagnosticSpan::default()
+    });
+    diagnostic
 }
 
 /// Statically checks `requires`/`ensures` of a free function or impl method.
@@ -1978,8 +2052,9 @@ fn make(x: Int) -> NonEmpty {
     fn repeated_clauses_lower_to_one_assert_per_residual_clause() {
         let src = r#"
 fn f(x: Int) -> Int requires x > 0 requires true requires x < 10 ensures result > 0 ensures true ensures result < 10 {
-    x * x
+    g(x)
 }
+fn g(x: Int) -> Int { x * x }
 struct Counter { value: Int }
 impl Counter {
     fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 { self.value + n }

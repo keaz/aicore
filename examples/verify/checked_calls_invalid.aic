@@ -1,0 +1,42 @@
+module examples.verify.checked_calls_invalid;
+
+import std.io;
+
+// Each call here always breaks a `requires` clause, so `aic check` reports
+// `E4006` with the values. The program that is right is `checked_calls.aic`.
+const LIMIT: Int = 100;
+
+struct Account {
+    balance: Int,
+}
+
+impl Account {
+    fn withdraw(self, amount: Int) -> Account requires amount >= 0 requires amount <= self.balance {
+        Account {balance: self.balance - amount}
+    }
+}
+
+fn average(total: Int, count: Int) -> Int requires count > 0 {
+    total / count
+}
+
+fn percent(part: Int) -> Int requires part >= 0 && part <= LIMIT {
+    part
+}
+
+// The condition is the wrong way round: only 0 and less get to the call.
+fn average_or_zero(total: Int, count: Int) -> Int {
+    if count > 0 {
+        return 0;
+    };
+    average(total, count)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(percent(-1));
+    print_int(percent(LIMIT + 1));
+    let account = Account {balance: 50};
+    print_int(account.withdraw(80).balance);
+    print_int(average_or_zero(30, 4));
+    0
+}

@@ -4,7 +4,8 @@
 //! result without an error. The test makes random functions from a fixed seed
 //! and asks the verifier about each clause. One program then runs the functions
 //! and the clauses as ordinary code, for all pairs of some values. Each call runs
-//! in a task, so a panic is an outcome too.
+//! in a task, so a panic is an outcome too. The same goes for random calls: one
+//! that the compiler refuses must break the clause in each run that reaches it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -24,60 +25,101 @@ const PANIC: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Type {
-    Int,
-    Int8,
-    UInt8,
+    /// An integer type with its name, its suffix, and its smallest and largest
+    /// value.
+    Int(&'static str, &'static str, &'static str, &'static str),
     Bool,
     Float,
 }
 
+const INT: Type = Type::Int("Int", "", "-9223372036854775808", "9223372036854775807");
+const INTEGERS: [Type; 10] = [
+    INT,
+    Type::Int("Int8", "i8", "-128", "127"),
+    Type::Int("UInt8", "u8", "0", "255"),
+    Type::Int("Int16", "i16", "-32768", "32767"),
+    Type::Int("UInt16", "u16", "0", "65535"),
+    Type::Int("Int32", "i32", "-2147483648", "2147483647"),
+    Type::Int("UInt32", "u32", "0", "4294967295"),
+    Type::Int("UInt64", "u64", "0", "18446744073709551615"),
+    Type::Int(
+        "Int128",
+        "i128",
+        "-170141183460469231731687303715884105728",
+        "170141183460469231731687303715884105727",
+    ),
+    Type::Int(
+        "UInt128",
+        "u128",
+        "0",
+        "340282366920938463463374607431768211455",
+    ),
+];
+
 impl Type {
     fn name(self) -> &'static str {
         match self {
-            Type::Int => "Int",
-            Type::Int8 => "Int8",
-            Type::UInt8 => "UInt8",
+            Type::Int(name, ..) => name,
             Type::Bool => "Bool",
             Type::Float => "Float",
         }
     }
 
     fn is_integer(self) -> bool {
-        matches!(self, Type::Int | Type::Int8 | Type::UInt8)
+        matches!(self, Type::Int(..))
+    }
+
+    fn is_signed(self) -> bool {
+        matches!(self, Type::Int(_, _, min, _) if min != "0")
     }
 
     fn suffix(self) -> &'static str {
         match self {
-            Type::Int8 => "i8",
-            Type::UInt8 => "u8",
+            Type::Int(_, suffix, ..) => suffix,
             _ => "",
         }
+    }
+
+    /// The values for the runs. They hold each literal of `Source::literal`, so a
+    /// comparison with one is true and false in some run.
+    fn values(self) -> String {
+        let Type::Int(_, suffix, min, max) = self else {
+            return match self {
+                Type::Bool => "[true, false]",
+                _ => "let zero = 0.0; [zero / zero, -1.5, 0.0, 2.0]",
+            }
+            .to_string();
+        };
+        let small = if self.is_signed() { -5..=6 } else { 0..=6 };
+        let small = small.map(|value| value.to_string());
+        let values = [min.to_string()].into_iter().chain(small);
+        let mut values = values.chain([max.to_string()]).collect::<Vec<_>>();
+        values.dedup();
+        let values = values.iter().map(|value| format!("{value}{suffix}"));
+        format!("[{}]", values.collect::<Vec<_>>().join(", "))
     }
 }
 
 /// Functions for conditions that the verifier does not look into.
-const HELPERS: &str = r#"
-fn never_Int(n: Int) -> Bool { n > 4 && n < 2 }
-fn never_Int8(n: Int8) -> Bool { n > 4i8 && n < 2i8 }
-fn never_UInt8(n: UInt8) -> Bool { n > 4u8 && n < 2u8 }
-fn never_Bool(n: Bool) -> Bool { n && !n }
-fn never_Float(n: Float) -> Bool { n > 4.0 && n < 2.0 }
-"#;
+fn helpers() -> String {
+    let mut helpers = String::new();
+    for ty in INTEGERS {
+        let (name, suffix) = (ty.name(), ty.suffix());
+        writeln!(
+            helpers,
+            "fn never_{name}(n: {name}) -> Bool {{ n > 4{suffix} && n < 2{suffix} }}"
+        )
+        .unwrap();
+    }
+    helpers.push_str("fn never_Bool(n: Bool) -> Bool { n && !n }\n");
+    helpers.push_str("fn never_Float(n: Float) -> Bool { n > 4.0 && n < 2.0 }\n");
+    helpers
+}
 
-/// The values hold each literal of `Source::literal`, so a comparison with one is
-/// true and false in some run.
 const PRELUDE: &str = r#"
 import std.concurrent;
 import std.io;
 import std.vec;
-
-fn values_Int() -> Vec[Int] {
-    [-9223372036854775808, -8, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 9223372036854775807]
-}
-fn values_Int8() -> Vec[Int8] { [-128i8, -8i8, -5i8, -4i8, -3i8, -2i8, -1i8, 0i8, 1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 127i8] }
-fn values_UInt8() -> Vec[UInt8] { [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 8u8, 254u8, 255u8] }
-fn values_Bool() -> Vec[Bool] { [true, false] }
-fn values_Float() -> Vec[Float] { let zero = 0.0; [zero / zero, -1.5, 0.0, 2.0] }
 
 fn attempt[T](work: Fn() -> T) -> Option[T] effects { concurrency } capabilities { concurrency } {
     match join_value(spawn(work)) {
@@ -96,7 +138,7 @@ fn seen(clause: Option[Bool]) -> Int {
 /// Three functions with the parameters `a` and `b`: one with a `requires` clause,
 /// one that returns a wrong result when the condition `reached` is true, and one
 /// with a random body and an `ensures` clause, which can use what it `assumes`: up
-/// to two `requires` clauses.
+/// to two `requires` clauses. The function `caller` calls the first one.
 struct Case {
     params: [Type; 2],
     ret: Type,
@@ -105,12 +147,19 @@ struct Case {
     assumes: Vec<String>,
     ensures: String,
     body: String,
+    /// The body of a function that can call `CALLEE`.
+    caller: String,
 }
 
 impl Case {
     fn random(random: &mut Random) -> Self {
-        let types = [Type::Int, Type::Int8, Type::UInt8, Type::Bool, Type::Float];
-        let params = [types[random.below(3)], types[random.below(5)]];
+        let first = INTEGERS[random.below(10)];
+        let second = match random.below(4) {
+            0 => INTEGERS[random.below(10)],
+            1 => [Type::Bool, Type::Float][random.below(2)],
+            _ => first,
+        };
+        let params = [first, second];
         let ret = params[random.below(2)];
         let mut names = vec![("a", params[0]), ("b", params[1])];
         let mut source = Source {
@@ -123,6 +172,7 @@ impl Case {
         let reached = source.condition(1);
         let assumes = [0, 0, 1, 2, 2][source.random.below(5)];
         let assumes = (0..assumes).map(|_| source.condition(1)).collect();
+        let caller = source.caller(params);
         names.push(("result", ret));
         let ensures = Source {
             random,
@@ -137,6 +187,7 @@ impl Case {
             assumes,
             ensures,
             body,
+            caller,
         }
     }
 
@@ -164,7 +215,7 @@ impl Source<'_> {
             };
         }
         let condition = if self.random.below(8) == 0 {
-            let (early, late) = (self.value(ty, 0), self.literal(Type::Int));
+            let (early, late) = (self.value(ty, 0), self.literal(INT));
             let inner = self.condition(0);
             format!("(if {inner} {{ return {early} }} else {{ {late} }}) > 0")
         } else {
@@ -172,6 +223,33 @@ impl Source<'_> {
         };
         let (then, other) = (self.body(ty, depth - 1), self.body(ty, depth - 1));
         format!("if {condition} {{ {then} }} else {{ {other} }}")
+    }
+
+    /// A body with a call of `CALLEE`, which has parameters of the types `params`.
+    fn caller(&mut self, params: [Type; 2]) -> String {
+        let [first, second] = params;
+        let (value, other) = (self.value(first, 1), self.value(second, 1));
+        let call = format!("CALLEE({value}, {other})");
+        let condition = self.condition(1);
+        match self.random.below(8) {
+            0 => call,
+            1 => format!("if {condition} {{ return 0; }} {call}"),
+            2 => format!("if {condition} {{ {call} }} else {{ 0 }}"),
+            3 => format!("let t = {value}; if {condition} {{ 0 }} else {{ CALLEE(t, {other}) }}"),
+            4 => {
+                let (old, new) = (self.literal(first), self.literal(first));
+                format!("let mut t = {old}; if {condition} {{ t = {new}; }} CALLEE(t, {other})")
+            }
+            5 => format!("for i in 0..2 {{ if {condition} {{ return {call}; }} }} 0"),
+            6 => {
+                let last = self.literal(first);
+                format!("match a {{ ..={last} => CALLEE(a, {other}), _ => 0 }}")
+            }
+            _ => {
+                let inner = self.condition(1);
+                format!("if {condition} {{ if {inner} {{ {call} }} else {{ 0 }} }} else {{ 0 }}")
+            }
+        }
     }
 
     fn condition(&mut self, depth: usize) -> String {
@@ -251,7 +329,7 @@ impl Source<'_> {
                 let divisor = names[self.random.below(names.len())];
                 format!("({name} {op} {divisor})")
             }
-            _ if ty == Type::UInt8 => name.to_string(),
+            _ if !ty.is_signed() => name.to_string(),
             _ => format!("(-{name})"),
         }
     }
@@ -261,7 +339,7 @@ impl Source<'_> {
             Type::Bool => ["true", "false"][self.random.below(2)].to_string(),
             Type::Float => ["0.0", "1.5", "-1.5"][self.random.below(3)].to_string(),
             _ => {
-                let sign = if ty != Type::UInt8 && self.random.below(3) == 0 {
+                let sign = if ty.is_signed() && self.random.below(3) == 0 {
                     "-"
                 } else {
                     ""
@@ -284,9 +362,10 @@ impl Random {
 }
 
 /// The verdict about each clause, by the name of the function: the code, or
-/// `ALWAYS_FALSE` for an `ensures` that no result can fulfill.
+/// `ALWAYS_FALSE` for an `ensures` that no result can fulfill. `caller` has one
+/// only when its call is an error.
 fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
-    let mut source = HELPERS.to_string();
+    let mut source = helpers();
     for (index, case) in cases.iter().enumerate() {
         let (signature, ret) = (case.signature(), case.ret.name());
         let Case {
@@ -314,6 +393,12 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
             "fn ensures{index}({signature}) -> {ret} {assumes} ensures {ensures} {{ {body} }}"
         )
         .unwrap();
+        let caller = case.caller.replace("CALLEE", &format!("requires{index}"));
+        writeln!(
+            source,
+            "fn caller{index}({signature}) -> Int {{ {caller} }}"
+        )
+        .unwrap();
     }
     source.push_str("fn main() -> Int { 0 }\n");
 
@@ -323,12 +408,18 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
     let front = run_frontend(&file).expect("frontend");
     let mut verdicts = BTreeMap::new();
     for diagnostic in &front.diagnostics {
-        let line = || source[..diagnostic.spans[0].start].lines().last();
+        let line = source[..diagnostic.spans[0].start].lines().last();
         assert!(
             diagnostic.code.starts_with("E400"),
-            "{diagnostic:#?}\n{:?}",
-            line()
+            "{diagnostic:#?}\n{line:?}"
         );
+        if diagnostic.code == "E4006" {
+            let name = line.and_then(|line| line.strip_prefix("fn ")?.split('(').next());
+            let name = name.expect("function name").to_string();
+            assert!(name.starts_with("caller"), "{diagnostic:#?}");
+            verdicts.insert(name, diagnostic.code.clone());
+            continue;
+        }
         let name = diagnostic
             .message
             .split('\'')
@@ -349,14 +440,19 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
         };
         verdicts.insert(name.to_string(), verdict.to_string());
     }
-    let of_clauses = verdicts.keys().filter(|name| !name.starts_with("assumes"));
+    let is_of_clause = |name: &&String| !name.starts_with("assumes") && !name.starts_with("caller");
+    let of_clauses = verdicts.keys().filter(is_of_clause);
     assert_eq!(of_clauses.count(), 3 * cases.len());
     verdicts
 }
 
 /// What each clause did in the runs, by the name of the function.
 fn outcomes(cases: &[Case]) -> BTreeMap<String, u32> {
-    let mut source = [PRELUDE, HELPERS].concat();
+    let mut source = [PRELUDE, &helpers()].concat();
+    for ty in INTEGERS.into_iter().chain([Type::Bool, Type::Float]) {
+        let (name, values) = (ty.name(), ty.values());
+        writeln!(source, "fn values_{name}() -> Vec[{name}] {{ {values} }}").unwrap();
+    }
     let effects = "effects { io, concurrency } capabilities { io, concurrency }";
     for (index, case) in cases.iter().enumerate() {
         let (signature, ret) = (case.signature(), case.ret.name());
@@ -372,9 +468,12 @@ fn outcomes(cases: &[Case]) -> BTreeMap<String, u32> {
             [] => "true".to_string(),
             clauses => clauses.join(" && "),
         };
+        let caller = case.caller.replace("CALLEE", &format!("target{index}"));
         write!(
             source,
             r#"
+fn target{index}({signature}) -> Int {{ if requires{index}(a, b) {{ 1 }} else {{ 2 }} }}
+fn caller{index}({signature}) -> Int {{ {caller} }}
 fn body{index}({signature}) -> {ret} {{ {body} }}
 fn requires{index}({signature}) -> Bool {{ {requires} }}
 fn reached{index}({signature}) -> Bool {{ !({reached}) }}
@@ -385,12 +484,14 @@ fn run{index}() -> () {effects} {{
     let mut path = 0;
     let mut assumed = 0;
     let mut after = 0;
+    let mut called = 0;
     for a in values_{a}() {{
         for b in values_{b}() {{
             before = before | seen(attempt(|| -> Bool {{ requires{index}(a, b) }}));
             path = path | seen(attempt(|| -> Bool {{ reached{index}(a, b) }}));
             let runs = attempt(|| -> Bool {{ assumes{index}(a, b) }});
             assumed = assumed | seen(runs);
+            called = called | (match attempt(|| -> Int {{ caller{index}(a, b) }}) {{ Some(value) => value, None => 4 }});
             match attempt(|| -> {ret} {{ body{index}(a, b) }}) {{
                 Some(value) if runs == Some(true) => {{ after = after | seen(attempt(|| -> Bool {{ ensures{index}(a, b, value) }})); }},
                 _ => (),
@@ -401,6 +502,7 @@ fn run{index}() -> () {effects} {{
     println_str(f"reached{index} {{path}}");
     println_str(f"assumes{index} {{assumed}}");
     println_str(f"ensures{index} {{after}}");
+    println_str(f"caller{index} {{called}}");
 }}
 "#
         )
@@ -450,8 +552,9 @@ fn verdicts_agree_with_real_runs() {
         let agrees = match code.as_str() {
             // Proved: true each time, and the clause cannot panic.
             "E4005" => seen & fails == 0,
-            // `requires` is never true, or both clauses together are not.
-            "E4001" => seen & TRUE == 0,
+            // `requires` is never true, or both clauses together are not. No call
+            // that is reached fulfills it.
+            "E4001" | "E4006" => seen & TRUE == 0,
             // `ensures` is false for some call.
             "E4002" => seen & fails != 0,
             // `ensures` is false for each call that returns.
@@ -464,21 +567,22 @@ fn verdicts_agree_with_real_runs() {
                 .parse::<usize>()
                 .unwrap()];
             wrong.push(format!(
-                "{name} is {code}, outcomes {seen:03b}: fn({}) -> {} requires {} reached {} assumes {:?} ensures {} {{ {} }}",
+                "{name} is {code}, outcomes {seen:03b}: fn({}) -> {} requires {} reached {} assumes {:?} ensures {} {{ {} }} caller {{ {} }}",
                 case.signature(),
                 case.ret.name(),
                 case.requires,
                 case.reached,
                 case.assumes,
                 case.ensures,
-                case.body
+                case.body,
+                case.caller
             ));
         }
     }
     assert!(wrong.is_empty(), "{counts:?}\n{}", wrong.join("\n"));
     let excluded = verdicts.keys().filter(|name| name.starts_with("assumes"));
     assert!(excluded.count() >= 10, "{counts:?}");
-    for code in ["E4001", "E4002", "E4003", "E4005"] {
+    for code in ["E4001", "E4002", "E4003", "E4005", "E4006"] {
         assert!(counts.get(code) >= Some(&10), "too few {code}: {counts:?}");
     }
 }

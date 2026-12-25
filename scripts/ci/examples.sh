@@ -331,6 +331,7 @@ check_pass=(
   "examples/verify/method_contracts.aic"
   "examples/verify/method_contract_violation.aic"
   "examples/verify/contract_not_a_number.aic"
+  "examples/verify/checked_calls.aic"
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
@@ -342,6 +343,8 @@ fmt_check_pass=(
   "examples/core/unreachable_arms.aic"
   "examples/core/repeated_contract_clauses.aic"
   "examples/core/repeated_contract_clause_violation.aic"
+  "examples/verify/checked_calls.aic"
+  "examples/verify/checked_calls_invalid.aic"
   "examples/core/unit_values.aic"
   "examples/core/try_error_types.aic"
   "examples/core/try_error_type_widening_invalid.aic"
@@ -439,6 +442,7 @@ check_fail=(
   "examples/verify/generic_channel_protocol_invalid.aic"
   "examples/verify/net_proc_protocol_invalid.aic"
   "examples/verify/qv_contract_proof_fail.aic"
+  "examples/verify/checked_calls_invalid.aic"
   "examples/core/intrinsic_declaration_invalid_body.aic"
   "examples/core/extern_effects_pure_caller_invalid.aic"
   "examples/core/trait_unsupported_members_invalid.aic"
@@ -727,6 +731,7 @@ run_pass=(
   "examples/verify/range_proofs.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
+  "examples/verify/checked_calls.aic"
 )
 run_fail=(
   "examples/contracts_abs_fail.aic:ensures failed"
@@ -734,7 +739,7 @@ run_fail=(
   "examples/e5/panic_line_map.aic:AICore panic at"
   "examples/verify/method_contract_violation.aic:contract_violation{kind:requires,owner:Account::withdraw}"
   "examples/verify/contract_not_a_number.aic:contract_violation{kind:requires,owner:half}"
-  "examples/core/repeated_contract_clause_violation.aic:AICore panic at 8:70: contract_violation{kind:requires,owner:percent}"
+  "examples/core/repeated_contract_clause_violation.aic:AICore panic at 9:70: contract_violation{kind:requires,owner:percent}"
   "examples/core/integer_division_by_zero.aic:division_by_zero{op:div,type:Int}"
   "examples/core/integer_overflow_trap.aic:integer_overflow{op:add,type:UInt8}: UInt8 addition overflows"
 )

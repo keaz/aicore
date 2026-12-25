@@ -1,0 +1,51 @@
+module examples.verify.checked_calls;
+
+import std.io;
+
+// `aic check` follows the values on the way to each call. A call that always
+// breaks a `requires` clause is an error (`E4006`); see
+// `checked_calls_invalid.aic`. The calls here are right, or the compiler cannot
+// know it and the clause is checked when the program runs.
+const LIMIT: Int = 100;
+
+struct Account {
+    balance: Int,
+}
+
+impl Account {
+    fn withdraw(self, amount: Int) -> Account requires amount >= 0 requires amount <= self.balance {
+        Account {balance: self.balance - amount}
+    }
+}
+
+fn average(total: Int, count: Int) -> Int requires count > 0 {
+    total / count
+}
+
+fn percent(part: Int) -> Int requires part >= 0 && part <= LIMIT {
+    part
+}
+
+// Without the first `if`, `count` could be 0 at the call.
+fn average_or_zero(total: Int, count: Int) -> Int {
+    if count <= 0 {
+        return 0;
+    };
+    average(total, count)
+}
+
+fn limited(part: Int) -> Int {
+    match part {
+        ..=-1 => percent(0),
+        0..=100 => percent(part),
+        _ => percent(LIMIT),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let account = Account {balance: 50};
+    print_int(account.withdraw(8).balance);
+    print_int(average_or_zero(30, 4) + average_or_zero(30, 0));
+    print_int(limited(-5) + limited(7) + limited(1000));
+    0
+}

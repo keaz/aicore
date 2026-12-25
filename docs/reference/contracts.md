@@ -36,7 +36,7 @@ fn main() -> Int {
 }
 ```
 
-`a.withdraw(30)` would panic with `contract_violation{kind:requires,owner:Acct::withdraw}: requires failed in Acct::withdraw`.
+`a.withdraw(30)` is a compile-time error here (`E4006`), because `amt <= self.bal` is never true for it. When the compiler does not know the values, such a call panics with `contract_violation{kind:requires,owner:Acct::withdraw}: requires failed in Acct::withdraw`.
 
 ## Semantics and Rules
 
@@ -65,9 +65,10 @@ fn main() -> Int {
   - statically true: compile-time discharge note (`E4005`), for example `requires true`, or `requires x < 5 || x >= 5` for an `Int`
   - unknown: residual runtime obligation note (`E4003`)
 - A clause counts as true only when it is true for each value of its names and cannot panic itself. `requires x + 1 > x` stays a run-time check, because `x + 1` overflows for the largest `Int`.
-- The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
+- The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-`, `*`, `/`, `%` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
 - A path with a value that breaks an `ensures` clause is an error only when it is certain that some call takes the path. The verifier is certain about comparisons of parameters with integers, and about one condition that is a `Bool` parameter or compares two parameters. After `if is_odd(x)` or `if x * x < 0` it is not, and the clause stays a run-time check.
 - A value of type `Float`, or one that can contain a `Float`, can be different from itself (NaN), and so can a type with its own `Eq`. So `requires x == x` stays a run-time check for them.
+- A call that always breaks a `requires` clause is an error (`E4006`), in each `aic check` and `aic build`. See [Calls](#calls).
 - Runtime lowering (`lower_runtime_asserts`) performs:
   - `requires`: inserted as entry assertions, one per clause that is not discharged
   - `ensures`: inserted at explicit returns and implicit tail exits, one per clause that is not discharged
@@ -75,6 +76,35 @@ fn main() -> Int {
 - Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
 - Extern declarations cannot carry contracts (`E1066`).
+
+## Calls
+
+`aic check` looks at each call of a function with `requires` clauses. It is an error when no value that the arguments can have there fulfills a clause:
+
+```aic error=E4006
+fn average(total: Int, count: Int) -> Int requires count > 0 { total / count }
+
+fn average_or_zero(total: Int, count: Int) -> Int {
+    if count > 0 { return 0; }
+    average(total, count)
+}
+
+fn main() -> Int { average_or_zero(30, 4) }
+```
+
+```text
+error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for example `0` here
+```
+
+- The error names the part of the clause that is false, and what is known about each name in it. Its second place is the clause.
+- Known are the values of literals and constants, of a `let` without `mut`, and of the fields of a struct literal; and what the conditions on the way to the call say: `if`, `&&`, `||`, `while`, `match` with numbers, an early `return`, `assert` and the `requires` clauses of the function itself. A name that the program can change has an unknown value.
+- A call that can be right is no error. Then the clause is checked when the program runs.
+- Places that the program certainly cannot reach are not checked: `if false { average(1, 0) } else { 0 }` is no error.
+- The compiler sees the clauses of functions, methods and `&self`/`&mut self` methods that the call names. It does not see them through a function value or a `dyn` value.
+- An `async fn` runs only when something waits for it, so its call counts with `await`.
+- A test with `#[should_panic]` can break a clause on purpose.
+
+Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`.
 
 ## Diagnostic mapping
 
@@ -84,3 +114,4 @@ fn main() -> Int {
 - `E4003`: residual runtime obligation (note)
 - `E4004`: statically false struct invariant
 - `E4005`: statically discharged obligation (note)
+- `E4006`: a call that always breaks a `requires` clause

@@ -410,6 +410,24 @@ fn test_division_by_zero() -> () {
     }
 
     #[test]
+    fn a_should_panic_test_can_break_a_contract() {
+        // A call that always breaks a contract is an error (`E4006`) elsewhere.
+        let dir = tempdir().expect("tempdir");
+        let source = |test: &str| {
+            format!("fn pos(x: Int) -> Int requires x >= 0 {{ x }}\n{test}\nfn breaks() -> () {{ pos(-1); }}\n")
+        };
+        let file = dir.path().join("a.aic");
+        fs::write(&file, source("#[test]\n#[should_panic]")).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        assert_eq!((report.total, report.failed), (1, 0), "{report:#?}");
+
+        fs::write(&file, source("#[test]")).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        assert_eq!((report.total, report.failed), (1, 1), "{report:#?}");
+        assert!(report.cases[0].details.contains("E4006"), "{report:#?}");
+    }
+
+    #[test]
     fn a_test_runs_wherever_its_line_breaks_are() {
         // The runner read the file line by line. It did not run the tests that
         // fail here, without a message, and could not run the others.

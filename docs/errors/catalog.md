@@ -1,6 +1,6 @@
 # Diagnostic Code Catalog
 
-This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (378 codes).
+This catalog covers all registered diagnostics from `src/diagnostic_codes.rs` (379 codes).
 
 Each code has one row: what the compiler reports, how to produce it, and how to fix it.
 `tests/diagnostic_catalog_tests.rs` runs every trigger and fix program in this table, so the
@@ -355,6 +355,7 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E4003` | check | Note: a `requires`/`ensures`/`invariant` could not be proved or refuted statically and is kept as a runtime assertion. | `fn f(x: Int, y: Int) -> Int ensures result >= y { x } fn main() -> Int { 0 }` | `fn f(x: Int, y: Int) -> Int ensures result >= 0 { 1 } fn main() -> Int { 0 }` |
 | `E4004` | check | The static verifier proves a struct `invariant` is always false. | `struct P { n: Int } invariant false fn main() -> Int { 0 }` | `struct P { n: Int } invariant n > 0 fn main() -> Int { 0 }` |
 | `E4005` | check | Note: a `requires`/`ensures`/`invariant` was proved true at compile time, so no runtime check is emitted. | `fn f() -> Int ensures result == 1 { 1 } fn main() -> Int { f() }` | `fn f() -> Int { 1 } fn main() -> Int { f() }` |
+| `E4006` | check | A call always breaks a `requires` clause of the function: no value that the arguments can have there fulfills it. The message shows the values. | `fn f(x: Int) -> Int requires x >= 0 { x } fn main() -> Int { f(-1) }` | `fn f(x: Int) -> Int requires x >= 0 { x } fn main() -> Int { f(1) }` |
 | `E5001` | internal | Codegen found no local slot for a variable being read or assigned, or a const initializer names something that is not a constant. | Not reachable after a clean check: the checker reports an unknown name first as `E1208` (`fn main() -> Int { y }`) and a const initializer that names a non-constant as `E1287`. | Declare the variable or constant before using it; if `E5001` follows a clean `aic check`, report a compiler bug. |
 | `E5002` | internal | Codegen cannot lower a unary operator for its operand type, a const initializer applies a unary operator to an unsupported constant, or an `await` operand is not `Async[T]` or a matching `Result[Async*Op, NetError/TlsError/FsError]`. | Not reachable after a clean check: unary `-` on any unsigned type (including the `UInt`/`USize` alias) reports `E1222`, and an `await` on a non-`Async` value reports `E1257`. | Nothing to fix in user code; if it ever appears, report it as a compiler bug. |
 | `E5003` | internal | Codegen received a call whose callee path is empty. | No source program produces an empty callee path: the parser always records a named callee, and the checker's own backstop for this shape is `E1209`. | Nothing to change in user code; report a compiler bug (malformed IR). |

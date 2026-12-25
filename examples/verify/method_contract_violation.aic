@@ -2,8 +2,9 @@ module examples.verify.method_contract_violation;
 import std.io;
 
 // Withdrawing more than the balance violates the method's `requires`
-// contract. The run panics with
-// contract_violation{kind:requires,owner:Account::withdraw}.
+// contract. `aic check` sees no error, because `pay` can get any amount, so the
+// run panics with contract_violation{kind:requires,owner:Account::withdraw}.
+// For a call that is always wrong, see `checked_calls_invalid.aic`.
 struct Account {
     balance: Int,
 }
@@ -14,8 +15,11 @@ impl Account {
     }
 }
 
+fn pay(account: Account, amount: Int) -> Int {
+    account.withdraw(amount)
+}
+
 fn main() -> Int effects { io } capabilities { io } {
-    let account = Account { balance: 5 };
-    print_int(account.withdraw(10));
+    print_int(pay(Account { balance: 5 }, 10));
     0
 }

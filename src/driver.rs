@@ -11,7 +11,7 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::contracts::{lower_runtime_asserts, verify_static_with_context};
+use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, Severity, SuggestedFix,
 };
@@ -407,6 +407,7 @@ fn run_frontend_passes(
         ));
     }
 
+    let is_accepted = !has_errors(&diagnostics);
     let verify_started = Instant::now();
     diagnostics.extend(verify_static_with_context(
         &ir,
@@ -414,6 +415,14 @@ fn run_frontend_passes(
         Some(&item_modules),
         Some(&load.module_files),
     ));
+    if is_accepted {
+        diagnostics.extend(contracts::check_calls(
+            &ir,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
+    }
     timings.verify_ms = elapsed_ms(verify_started);
 
     if load_failed {

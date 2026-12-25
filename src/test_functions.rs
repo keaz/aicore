@@ -30,7 +30,8 @@ pub(crate) struct TestFile<'a> {
     source: &'a str,
     tokens: Vec<Token>,
     functions: Vec<TestFunction>,
-    /// Removes the attributes of the tests and gives them their effects.
+    /// Removes the attributes of the tests, but for `#[should_panic]`, and gives
+    /// them their effects.
     edits: Vec<Edit>,
 }
 
@@ -89,7 +90,8 @@ impl<'a> TestFile<'a> {
     }
 
     /// The file with functions that `main` can call: without the attributes of
-    /// the tests, and with the effects of the assertions.
+    /// the tests, except those that can panic, and with the effects of the
+    /// assertions.
     pub(crate) fn runnable(&self, imports: &[&str]) -> String {
         self.with_assertions(imports, self.edits.iter())
     }
@@ -154,7 +156,9 @@ impl<'a> TestFile<'a> {
             return index;
         };
         let name = name.clone();
-        for attribute in &attributes {
+        // The compiler lets a `#[should_panic]` function break contracts.
+        let is_kept = kind == TestKind::Test { should_panic: true };
+        for attribute in attributes.iter().filter(|_| !is_kept) {
             self.edits.push(Edit {
                 start: attribute.start,
                 end: attribute.end,

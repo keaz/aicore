@@ -948,7 +948,7 @@ fn render_generic_params(generics: &[ir::GenericParam]) -> String {
     )
 }
 
-fn render_expr(expr: &ir::Expr) -> String {
+pub(crate) fn render_expr(expr: &ir::Expr) -> String {
     match &expr.kind {
         ir::ExprKind::Int(v, ..) => v.to_string(),
         ir::ExprKind::Float(v, ..) => render_float_literal(*v),

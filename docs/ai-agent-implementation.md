@@ -123,6 +123,15 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
   - `ensures` checks on every explicit return and implicit tail return
   - struct invariants via synthesized helper constructors (`__aic_invariant_ctor_*`)
 
+### Interval Verifier (VERIFY-T3, #489)
+
+- Files under `src/contracts/`: `values.rs` (`IntRange`, `Outcomes`, `Value`: what is known about a value), `intervals.rs` (`Env`: what is known at a place; `Evaluation`: what an expression can give there; the proofs of clauses), `calls.rs` (the walk that finds broken calls), `text.rs` (a clause as text for messages).
+- A proof (`E4005`) removes the check at run time, so `intervals.rs` must cover each value and each path. What it does not understand is an unknown value or a path that can be taken. `ProofState` and `EnsuresProof` say exactly what each verdict claims.
+- `requires_checked_at_runtime` and `ensures_checked_at_runtime` prove clauses before the type checker has marked each `*r` too. So the environments for proofs do not narrow fields (`Env::narrows_fields`); only the walk over calls does, which runs after all passes.
+- `contracts::check_calls` reports `E4006`. `Walk` follows a body in the order of the program. A fact is only about a name that nothing can write to, so it stays true in loops and after calls. `Env::split(cond, truth)` gives the places after a condition; `None` as the environment means that the program cannot get there.
+- `#[should_panic]` functions can break contracts. `TestFile::runnable` keeps the attribute for them, so that the test runner compiles them too.
+- `tests/contract_proof_tests.rs` compares each verdict about random functions and calls with real runs. Extend its generator when the verifier learns a new kind of expression. `tests/contract_call_tests.rs` has the calls with and without an error. Examples: `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic`.
+
 ### Repeated Contract Clauses (CORR-T14, #504)
 
 - `parse_function` (`src/parser.rs`) folds repeated `requires` (and `ensures`) clauses into one left-nested `&&` chain in source order (`conjoin_contract_clause`): `requires a requires b requires c` is stored as `(a && b) && c`. Every pass that reads `Function::requires` / `ensures` as one expression therefore sees all clauses, including facts extraction (`overflow_facts`, `divisor_facts`), effect and purity checks, and the agent tools.

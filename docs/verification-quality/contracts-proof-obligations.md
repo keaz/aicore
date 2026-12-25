@@ -7,6 +7,7 @@ This runbook documents the static verifier model in the Rust compiler (`src/cont
 - `requires`: checked against parameter ranges at function entry.
 - `ensures`: checked against all explicit returns and implicit tail return.
 - `invariant`: checked on struct construction through synthesized helper constructors.
+- calls: the arguments are checked against each `requires` clause of the called function.
 
 Diagnostics:
 
@@ -15,6 +16,7 @@ Diagnostics:
 - `E4003`: residual obligation kept for runtime assertion
 - `E4004`: statically false `invariant`
 - `E4005`: obligation discharged at compile time
+- `E4006`: a call that always breaks a `requires` clause
 
 ## Theorem Subset (Supported)
 
@@ -23,7 +25,7 @@ The static prover is intentionally small and deterministic. It supports:
 - boolean literals and `!`, `&&`, `||`
 - integer literals and range reasoning for variables
 - integer comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
-- integer arithmetic in range form: unary `-`, binary `+`, `-`
+- integer arithmetic in range form: unary `-`, binary `+`, `-`, `*`, `/`, `%`
 - path-sensitive return analysis for `ensures` over `if`-based control flow
 
 Anything outside this subset becomes `E4003` (residual runtime check), not an unsound proof.

@@ -16170,9 +16170,11 @@ fn guarded(a: Int, b: Int) -> Int requires b != 0 { a / b }
 fn main() -> Int effects { io } capabilities { io } {
     print_int(ratio(9, 3));
     print_int(guarded(9, -3));
-    print_int(ratio(1, 0));
+    print_int(whole(0));
     0
 }
+// The compiler refuses `ratio(1, 0)` itself (`E4006`).
+fn whole(b: Int) -> Int { ratio(1, b) }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0);
@@ -17813,9 +17815,9 @@ impl Acct {
         self.bal - amt
     }
 }
+fn pay(a: Acct, amt: Int) -> Int { a.withdraw(amt) }
 fn main() -> Int effects { io } capabilities { io } {
-    let a = Acct { bal: 5 };
-    print_int(a.withdraw(10));
+    print_int(pay(Acct { bal: 5 }, 10));
     0
 }
 "#;
@@ -17912,10 +17914,10 @@ impl Score[Meter] {
         self.value + bonus
     }
 }
+fn score_with(bonus: Int) -> Int { Meter { value: 10 }.score(bonus) }
 fn main() -> Int effects { io } capabilities { io } {
-    let m = Meter { value: 10 };
-    print_int(m.score(2));
-    print_int(m.score(-1));
+    print_int(score_with(2));
+    print_int(score_with(-1));
     0
 }
 "#;
@@ -17961,12 +17963,12 @@ fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
 fn exec_repeated_requires_clauses_are_all_checked() {
     let program = |call: &str| {
         format!(
-            "\nfn f(x: Int) -> Int requires x > 0 requires x < 10 {{ x }}\nfn main() -> Int {{ {call} }}\n"
+            "\nfn f(x: Int) -> Int requires x > 0 requires x < 10 {{ x }}\nfn any(x: Int) -> Int {{ f(x) }}\nfn main() -> Int {{ {call} }}\n"
         )
     };
     // The issue's program: only the first clause is false.
-    assert_contract_panic_at(&program("f(-5) + 5"), "requires", "f", "x > 0");
-    assert_contract_panic_at(&program("f(50) - 50"), "requires", "f", "x < 10");
+    assert_contract_panic_at(&program("any(-5) + 5"), "requires", "f", "x > 0");
+    assert_contract_panic_at(&program("any(50) - 50"), "requires", "f", "x < 10");
     let (code, _stdout, stderr) = compile_and_run(&program("f(5) - 5"));
     assert_eq!(code, 0, "stderr={stderr}");
 }
@@ -17996,6 +17998,7 @@ impl Counter {{
         self.value + n
     }}
 }}
+fn add(c: Counter, n: Int) -> Int {{ c.add(n) }}
 fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     let c = Counter {{ value: 1 }};
     print_int(c.add(2));
@@ -18006,8 +18009,8 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
         )
     };
     let owner = "Counter::add";
-    assert_contract_panic_at(&program("c.add(-200)"), "requires", owner, "n > -100");
-    assert_contract_panic_at(&program("c.add(20)"), "requires", owner, "n < 10");
+    assert_contract_panic_at(&program("add(c, -200)"), "requires", owner, "n > -100");
+    assert_contract_panic_at(&program("add(c, 20)"), "requires", owner, "n < 10");
     assert_contract_panic_at(&program("c.add(-50)"), "ensures", owner, "result >= 0");
     assert_contract_panic_at(&program("c.add(8)"), "ensures", owner, "result < 5");
     let (code, stdout, stderr) = compile_and_run(&program("c.add(0)"));
@@ -21907,8 +21910,10 @@ fn halve(x: UInt64) -> UInt64 requires x >= 9223372036854775808 {
     x / 2
 }
 
+fn halve_any(x: UInt64) -> UInt64 { halve(x) }
+
 fn main() -> Int {
-    let h = halve(9223372036854775807);
+    let h = halve_any(9223372036854775807);
     0
 }
 "#;
@@ -25043,7 +25048,7 @@ fn exec_a_requires_clause_does_not_use_its_right_side_early() {
     // `n != 0` holds in the body. It does not hold yet when `10 / n` runs.
     let program = |clause: &str, argument: &str| {
         let source = format!(
-            "fn f(n: Int) -> Int requires {clause} {{ 100 / n }}\nfn main() -> Int {{ f({argument}); 0 }}\n"
+            "fn f(n: Int) -> Int requires {clause} {{ 100 / n }}\nfn g(n: Int) -> Int {{ f(n) }}\nfn main() -> Int {{ g({argument}); 0 }}\n"
         );
         let (code, _, stderr) = compile_and_run(&source);
         (code, stderr)
