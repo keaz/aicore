@@ -65,6 +65,7 @@ struct FunctionSignature {
 struct FunctionSemantic {
     signature: FunctionSignature,
     effects: Vec<String>,
+    capabilities: Vec<String>,
     requires: Option<String>,
     ensures: Option<String>,
     place: Place,
@@ -204,9 +205,10 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
 }
 
 fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
-    let mut effects = function.effects.clone();
-    effects.sort();
-    effects.dedup();
+    let sorted = |names: &[String]| {
+        let names: BTreeSet<_> = names.iter().cloned().collect();
+        Vec::from_iter(names)
+    };
 
     FunctionSemantic {
         signature: FunctionSignature {
@@ -220,7 +222,8 @@ fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
                 .collect(),
             return_type: ast::return_type_text(&function.ret_type, render_type),
         },
-        effects,
+        effects: sorted(&function.effects),
+        capabilities: sorted(&function.capabilities),
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
         place: Place::Own,
@@ -354,37 +357,33 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                 }
 
                 let is_of_trait = matches!(new_function.place, Place::Trait(..));
-                let old_effects = old_function
-                    .effects
-                    .iter()
-                    .cloned()
-                    .collect::<BTreeSet<_>>();
-                let new_effects = new_function
-                    .effects
-                    .iter()
-                    .cloned()
-                    .collect::<BTreeSet<_>>();
-                let added_effects = new_effects
-                    .difference(&old_effects)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let removed_effects = old_effects
-                    .difference(&new_effects)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if !added_effects.is_empty() || !removed_effects.is_empty() {
-                    // An `impl` cannot have more effects than the trait.
+                let clauses = [
+                    (
+                        "effects_changed",
+                        &old_function.effects,
+                        &new_function.effects,
+                    ),
+                    (
+                        "capabilities_changed",
+                        &old_function.capabilities,
+                        &new_function.capabilities,
+                    ),
+                ];
+                for (kind, before, after) in clauses {
+                    let added = missing_in(before, after);
+                    let removed = missing_in(after, before);
+                    if added.is_empty() && removed.is_empty() {
+                        continue;
+                    }
+                    // An `impl` cannot have more of them than the trait.
                     push_change(
                         &mut changes,
-                        "effects_changed",
+                        kind,
                         &key,
-                        !added_effects.is_empty() || is_of_trait,
-                        Some(json!(&old_function.effects)),
-                        Some(json!(&new_function.effects)),
-                        Some(json!({
-                            "added": added_effects,
-                            "removed": removed_effects
-                        })),
+                        !added.is_empty() || is_of_trait,
+                        Some(json!(before)),
+                        Some(json!(after)),
+                        Some(json!({ "added": added, "removed": removed })),
                     );
                 }
 
@@ -434,12 +433,18 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
     }
 }
 
+/// The names of `list` that `other` does not have.
+fn missing_in<'a>(other: &[String], list: &'a [String]) -> Vec<&'a String> {
+    list.iter().filter(|name| !other.contains(name)).collect()
+}
+
 fn function_payload(function: &FunctionSemantic) -> Value {
     let mut payload = json!({
         "generics": &function.signature.generics,
         "params": &function.signature.params,
         "return": &function.signature.return_type,
         "effects": &function.effects,
+        "capabilities": &function.capabilities,
         "requires": &function.requires,
         "ensures": &function.ensures
     });

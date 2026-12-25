@@ -152,7 +152,7 @@
     {
       "module": "std.args",
       "kind": "fn",
-      "signature": "parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env }"
+      "signature": "parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } capabilities { env }"
     },
     {
       "module": "std.args",
@@ -1765,7 +1765,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "arc_new[T](value: T) -> Arc[T] effects { concurrency }",
+      "signature": "arc_new[T](value: T) -> Arc[T] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -1794,7 +1794,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "atomic_bool(initial: Bool) -> AtomicBool effects { concurrency }"
+      "signature": "atomic_bool(initial: Bool) -> AtomicBool effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1804,7 +1804,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "atomic_int(initial: Int) -> AtomicInt effects { concurrency }"
+      "signature": "atomic_int(initial: Int) -> AtomicInt effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1839,37 +1839,37 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_bytes_channel(capacity: Int) -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency }"
+      "signature": "buffered_bytes_channel(capacity: Int) -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency }"
+      "signature": "buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_channel[T](capacity: Int) -> Tuple[Sender[T], Receiver[T]] effects { concurrency }"
+      "signature": "buffered_channel[T](capacity: Int) -> Tuple[Sender[T], Receiver[T]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Tuple[Sender[T], Receiver[T]] effects { concurrency }"
+      "signature": "buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Tuple[Sender[T], Receiver[T]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "bytes_channel() -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency }"
+      "signature": "bytes_channel() -> Tuple[Sender[Bytes], Receiver[Bytes]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1884,7 +1884,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel[T]() -> Tuple[Sender[T], Receiver[T]] effects { concurrency }"
+      "signature": "channel[T]() -> Tuple[Sender[T], Receiver[T]] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1894,22 +1894,22 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
+      "signature": "channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2128,12 +2128,12 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency }"
+      "signature": "mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "new_mutex[T](value: T) -> Mutex[T] effects { concurrency }",
+      "signature": "new_mutex[T](value: T) -> Mutex[T] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -2141,7 +2141,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "new_rwlock[T](value: T) -> RwLock[T] effects { concurrency }",
+      "signature": "new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -2168,6 +2168,16 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "none_from_rwlock[T](hint: RwLock[T]) -> Option[T]"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "own_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "fn",
+      "signature": "own_delay(delay_ms: Int) -> () effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2240,7 +2250,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E }"
+      "signature": "scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2334,22 +2344,22 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
+      "signature": "spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency }"
+      "signature": "spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
+      "signature": "spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency }"
+      "signature": "spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2423,7 +2433,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E }"
+      "signature": "thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2454,7 +2464,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency }",
+      "signature": "try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -2462,27 +2472,27 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency }"
+      "signature": "try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency }"
+      "signature": "try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+      "signature": "try_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+      "signature": "try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_channel[T]() -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+      "signature": "try_channel[T]() -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2492,7 +2502,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency }",
+      "signature": "try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -2500,7 +2510,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }",
+      "signature": "try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }",
       "modes": {
         "value": "takes"
       }
@@ -2531,7 +2541,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E }"
+      "signature": "try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2562,17 +2572,17 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
+      "signature": "try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
+      "signature": "try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E }"
+      "signature": "try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2746,12 +2756,12 @@
     {
       "module": "std.config",
       "kind": "fn",
-      "signature": "load_env_prefix(prefix: String) -> Map[String, String] effects { env }"
+      "signature": "load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env }"
     },
     {
       "module": "std.config",
       "kind": "fn",
-      "signature": "load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs }"
+      "signature": "load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.config",
@@ -2884,7 +2894,7 @@
     {
       "module": "std.crypto",
       "kind": "fn",
-      "signature": "random_bytes(count: Int) -> Bytes effects { rand }"
+      "signature": "random_bytes(count: Int) -> Bytes effects { rand } capabilities { rand }"
     },
     {
       "module": "std.crypto",
@@ -3066,32 +3076,32 @@
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "all_vars() -> Vec[EnvEntry] effects { env }"
+      "signature": "all_vars() -> Vec[EnvEntry] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "arch() -> String effects { env }"
+      "signature": "arch() -> String effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "arg_at(index: Int) -> Option[String] effects { env }"
+      "signature": "arg_at(index: Int) -> Option[String] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "arg_count() -> Int effects { env }"
+      "signature": "arg_count() -> Int effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "args() -> Vec[String] effects { env }"
+      "signature": "args() -> Vec[String] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "cwd() -> Result[String, EnvError] effects { env, fs }"
+      "signature": "cwd() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }"
     },
     {
       "module": "std.env",
@@ -3111,42 +3121,42 @@
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "exit(code: Int32) -> () effects { env }"
+      "signature": "exit(code: Int32) -> () effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "get(key: String) -> Result[String, EnvError] effects { env }"
+      "signature": "get(key: String) -> Result[String, EnvError] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "home_dir() -> Result[String, EnvError] effects { env, fs }"
+      "signature": "home_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "os_name() -> String effects { env }"
+      "signature": "os_name() -> String effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "remove(key: String) -> Result[Bool, EnvError] effects { env }"
+      "signature": "remove(key: String) -> Result[Bool, EnvError] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "set(key: String, value: String) -> Result[Bool, EnvError] effects { env }"
+      "signature": "set(key: String, value: String) -> Result[Bool, EnvError] effects { env } capabilities { env }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs }"
+      "signature": "set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs } capabilities { env, fs }"
     },
     {
       "module": "std.env",
       "kind": "fn",
-      "signature": "temp_dir() -> Result[String, EnvError] effects { env, fs }"
+      "signature": "temp_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }"
     },
     {
       "module": "std.env",
@@ -3386,32 +3396,32 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }"
+      "signature": "append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_append_bytes(path: String, content: Bytes, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time }"
+      "signature": "async_append_bytes(path: String, content: Bytes, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_append_bytes_submit(path: String, content: Bytes) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency }"
+      "signature": "async_append_bytes_submit(path: String, content: Bytes) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_append_text(path: String, content: String, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time }"
+      "signature": "async_append_text(path: String, content: String, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_append_text_submit(path: String, content: String) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency }"
+      "signature": "async_append_text_submit(path: String, content: String) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
@@ -3446,32 +3456,32 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] effects { fs, concurrency, time }"
+      "signature": "async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_read_bytes_submit(path: String) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency }"
+      "signature": "async_read_bytes_submit(path: String) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] effects { fs, concurrency, time }"
+      "signature": "async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_read_text_submit(path: String) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency }"
+      "signature": "async_read_text_submit(path: String) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency }"
+      "signature": "async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_shutdown() -> Result[Bool, FsError] effects { concurrency }"
+      "signature": "async_shutdown() -> Result[Bool, FsError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.fs",
@@ -3521,42 +3531,42 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_write_bytes(path: String, content: Bytes, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time }"
+      "signature": "async_write_bytes(path: String, content: Bytes, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_write_bytes_submit(path: String, content: Bytes) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency }"
+      "signature": "async_write_bytes_submit(path: String, content: Bytes) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_write_text(path: String, content: String, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time }"
+      "signature": "async_write_text(path: String, content: String, timeout_ms: Int) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "async_write_text_submit(path: String, content: String) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency }"
+      "signature": "async_write_text_submit(path: String, content: String) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "delete(path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "exists(path: String) -> Bool effects { fs }"
+      "signature": "exists(path: String) -> Bool effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
@@ -3645,122 +3655,122 @@
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "list_dir(path: String) -> Result[Vec[String], FsError] effects { fs }"
+      "signature": "list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "metadata(path: String) -> Result[FsMetadata, FsError] effects { fs }"
+      "signature": "metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "mkdir(path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "mkdir_all(path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "open_append(path: String) -> Result[FileHandle, FsError] effects { fs }"
+      "signature": "open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "open_read(path: String) -> Result[FileHandle, FsError] effects { fs }"
+      "signature": "open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "open_write(path: String) -> Result[FileHandle, FsError] effects { fs }"
+      "signature": "open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "read_bytes(path: String) -> Result[Bytes, FsError] effects { fs }"
+      "signature": "read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "read_symlink(path: String) -> Result[String, FsError] effects { fs }"
+      "signature": "read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "read_text(path: String) -> Result[String, FsError] effects { fs }"
+      "signature": "read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "rmdir(path: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs }"
+      "signature": "set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_append_bytes(path: String, content: Bytes) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_append_bytes(path: String, content: Bytes) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_append_text(path: String, content: String) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_append_text(path: String, content: String) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_read_bytes(path: String) -> Result[Task[Result[Bytes, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_read_bytes(path: String) -> Result[Task[Result[Bytes, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_read_text(path: String) -> Result[Task[Result[String, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_read_text(path: String) -> Result[Task[Result[String, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_write_bytes(path: String, content: Bytes) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_write_bytes(path: String, content: Bytes) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "spawn_write_text(path: String, content: String) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency }"
+      "signature": "spawn_write_text(path: String, content: String) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "temp_dir(prefix: String) -> Result[String, FsError] effects { fs }"
+      "signature": "temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "temp_file(prefix: String) -> Result[String, FsError] effects { fs }"
+      "signature": "temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs }"
+      "signature": "walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }"
+      "signature": "write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
       "kind": "fn",
-      "signature": "write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }"
+      "signature": "write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.fs",
@@ -4228,7 +4238,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "listen(addr: String) -> Result[TcpListener, ServerError] effects { net }"
+      "signature": "listen(addr: String) -> Result[TcpListener, ServerError] effects { net } capabilities { net }"
     },
     {
       "module": "std.http_server",
@@ -4507,7 +4517,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_reader(reader: Reader) -> Result[Bool, IoError] effects { io }",
+      "signature": "close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } capabilities { io }",
       "modes": {
         "reader": "takes"
       }
@@ -4515,17 +4525,17 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_stderr_writer() -> Result[Bool, IoError] effects { io }"
+      "signature": "close_stderr_writer() -> Result[Bool, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_stdout_writer() -> Result[Bool, IoError] effects { io }"
+      "signature": "close_stdout_writer() -> Result[Bool, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "close_writer(writer: Writer) -> Result[Bool, IoError] effects { io }",
+      "signature": "close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io }",
       "modes": {
         "writer": "takes"
       }
@@ -4538,12 +4548,12 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "eprint_int(x: Int) -> () effects { io }"
+      "signature": "eprint_int(x: Int) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "eprint_str(x: String) -> () effects { io }"
+      "signature": "eprint_str(x: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
@@ -4553,42 +4563,42 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "file_appender(path: String) -> Result[Writer, IoError] effects { fs }"
+      "signature": "file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "file_reader(path: String) -> Result[Reader, IoError] effects { fs }"
+      "signature": "file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "file_writer(path: String) -> Result[Writer, IoError] effects { fs }"
+      "signature": "file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stderr() -> () effects { io }"
+      "signature": "flush_stderr() -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stderr_stream() -> Result[Bool, IoError] effects { io }"
+      "signature": "flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stdout() -> () effects { io }"
+      "signature": "flush_stdout() -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stdout_stream() -> Result[Bool, IoError] effects { io }"
+      "signature": "flush_stdout_stream() -> Result[Bool, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io }",
+      "signature": "flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io }",
       "modes": {
         "writer": "borrows"
       }
@@ -4641,7 +4651,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io }"
+      "signature": "install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
@@ -4766,12 +4776,12 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io }"
+      "signature": "mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
@@ -4786,37 +4796,37 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "print_bool(x: Bool) -> () effects { io }"
+      "signature": "print_bool(x: Bool) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "print_float(x: Float) -> () effects { io }"
+      "signature": "print_float(x: Float) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "print_int(x: Int) -> () effects { io }"
+      "signature": "print_int(x: Int) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "print_str(x: String) -> () effects { io }"
+      "signature": "print_str(x: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "println_bool(x: Bool) -> () effects { io }"
+      "signature": "println_bool(x: Bool) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "println_int(x: Int) -> () effects { io }"
+      "signature": "println_int(x: Int) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "println_str(x: String) -> () effects { io }"
+      "signature": "println_str(x: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
@@ -4826,27 +4836,27 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "prompt(message: String) -> Result[String, IoError] effects { io }"
+      "signature": "prompt(message: String) -> Result[String, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_char() -> Result[String, IoError] effects { io }"
+      "signature": "read_char() -> Result[String, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_int() -> Result[Int, IoError] effects { io }"
+      "signature": "read_int() -> Result[Int, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_line() -> Result[String, IoError] effects { io }"
+      "signature": "read_line() -> Result[String, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_stream(reader: Reader) -> Result[String, IoError] effects { io }",
+      "signature": "read_stream(reader: Reader) -> Result[String, IoError] effects { io } capabilities { io }",
       "modes": {
         "reader": "borrows"
       }
@@ -4854,7 +4864,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io }",
+      "signature": "read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io } capabilities { io }",
       "modes": {
         "reader": "borrows"
       }
@@ -4877,7 +4887,7 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io }",
+      "signature": "stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } capabilities { io }",
       "modes": {
         "reader": "borrows",
         "writer": "borrows"
@@ -4886,12 +4896,12 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net }"
+      "signature": "tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } capabilities { net }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net }"
+      "signature": "tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net } capabilities { net }"
     },
     {
       "module": "std.io",
@@ -4925,17 +4935,17 @@
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_stderr_stream(content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_stdout_stream(content: String) -> Result[Int, IoError] effects { io }"
+      "signature": "write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io }"
     },
     {
       "module": "std.io",
       "kind": "fn",
-      "signature": "write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io }",
+      "signature": "write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io } capabilities { io }",
       "modes": {
         "writer": "borrows"
       }
@@ -5512,17 +5522,17 @@
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "debug(message: String) -> () effects { io }"
+      "signature": "debug(message: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "error(message: String) -> () effects { io }"
+      "signature": "error(message: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "info(message: String) -> () effects { io }"
+      "signature": "info(message: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
@@ -5532,22 +5542,22 @@
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "log(level: LogLevel, message: String) -> () effects { io }"
+      "signature": "log(level: LogLevel, message: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "set_json_output(enabled: Bool) -> () effects { io }"
+      "signature": "set_json_output(enabled: Bool) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "set_level(level: LogLevel) -> () effects { io }"
+      "signature": "set_level(level: LogLevel) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.log",
       "kind": "fn",
-      "signature": "warn(message: String) -> () effects { io }"
+      "signature": "warn(message: String) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.map",
@@ -6171,17 +6181,17 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }"
+      "signature": "async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }"
+      "signature": "async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "async_shutdown() -> Result[Bool, NetError] effects { net, concurrency }"
+      "signature": "async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.net",
@@ -6284,17 +6294,17 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "dns_lookup(host: String) -> Result[String, NetError] effects { net }"
+      "signature": "dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }"
+      "signature": "dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "dns_reverse(addr: String) -> Result[String, NetError] effects { net }"
+      "signature": "dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
@@ -6400,12 +6410,12 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }"
+      "signature": "tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }"
+      "signature": "tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
@@ -6506,12 +6516,12 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }"
+      "signature": "tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net }"
+      "signature": "tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
@@ -7061,12 +7071,12 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }"
+      "signature": "udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net }"
+      "signature": "udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } capabilities { net }"
     },
     {
       "module": "std.net",
@@ -7103,7 +7113,7 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }",
+      "signature": "udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net }",
       "modes": {
         "socket": "borrows"
       }
@@ -7578,7 +7588,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "new_pool[T, effect E](config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Result[Pool[T], PoolError] effects { concurrency, E }"
+      "signature": "new_pool[T, effect E](config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Result[Pool[T], PoolError] effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.pool",
@@ -7620,7 +7630,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_manager_loop[T, effect E](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Int effects { concurrency, E }"
+      "signature": "pool_manager_loop[T, effect E](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Int effects { concurrency, E } capabilities { concurrency }"
     },
     {
       "module": "std.pool",
@@ -7889,7 +7899,7 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "current_pid() -> Result[UInt32, ProcError] effects { proc }"
+      "signature": "current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { proc }"
     },
     {
       "module": "std.proc",
@@ -7910,12 +7920,12 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env }"
+      "signature": "pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env }"
+      "signature": "pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
@@ -7950,22 +7960,22 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "run(command: String) -> Result[ProcResult, ProcError] effects { proc, env }"
+      "signature": "run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env }"
+      "signature": "run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env }"
+      "signature": "run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }"
+      "signature": "spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
@@ -8033,37 +8043,37 @@
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "random_bool() -> Bool effects { rand }"
+      "signature": "random_bool() -> Bool effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "random_int() -> Int effects { rand }"
+      "signature": "random_int() -> Int effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }"
+      "signature": "random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }"
+      "signature": "secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "secure_int() -> Result[Int, RandError] effects { rand }"
+      "signature": "secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }"
+      "signature": "secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand }"
     },
     {
       "module": "std.rand",
       "kind": "fn",
-      "signature": "seed(seed_value: Int) -> () effects { rand }"
+      "signature": "seed(seed_value: Int) -> () effects { rand } capabilities { rand }"
     },
     {
       "module": "std.range",
@@ -8288,7 +8298,7 @@
     {
       "module": "std.retry",
       "kind": "fn",
-      "signature": "delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects { rand }"
+      "signature": "delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects { rand } capabilities { rand }"
     },
     {
       "module": "std.retry",
@@ -8318,7 +8328,7 @@
     {
       "module": "std.retry",
       "kind": "fn",
-      "signature": "retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E }"
+      "signature": "retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } capabilities { rand, time }"
     },
     {
       "module": "std.retry",
@@ -8538,12 +8548,12 @@
     {
       "module": "std.signal",
       "kind": "fn",
-      "signature": "register(signal: Signal) -> Result[Bool, SignalError] effects { proc }"
+      "signature": "register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabilities { proc }"
     },
     {
       "module": "std.signal",
       "kind": "fn",
-      "signature": "register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc }"
+      "signature": "register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } capabilities { proc }"
     },
     {
       "module": "std.signal",
@@ -8558,7 +8568,7 @@
     {
       "module": "std.signal",
       "kind": "fn",
-      "signature": "wait_for_signal() -> Result[Signal, SignalError] effects { proc }"
+      "signature": "wait_for_signal() -> Result[Signal, SignalError] effects { proc } capabilities { proc }"
     },
     {
       "module": "std.string",
@@ -9070,12 +9080,12 @@
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "property_choices(gen: Ref[Gen]) -> () effects { io }"
+      "signature": "property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io }"
     },
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "property_value[T](value: T) -> () effects { io }",
+      "signature": "property_value[T](value: T) -> () effects { io } capabilities { io }",
       "modes": {
         "value": "borrows"
       }
@@ -9288,7 +9298,7 @@
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "deadline_after_ms(timeout_ms: Int) -> Int effects { time }"
+      "signature": "deadline_after_ms(timeout_ms: Int) -> Int effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
@@ -9343,17 +9353,32 @@
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "monotonic_ms() -> Int effects { time }"
+      "signature": "monotonic_ms() -> Int effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "now() -> Int effects { time }"
+      "signature": "now() -> Int effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "now_ms() -> Int effects { time }"
+      "signature": "now_ms() -> Int effects { time } capabilities { time }"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
+      "signature": "own_deadline(timeout_ms: Int) -> Int effects { time }"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
+      "signature": "own_pause() -> () effects { time }"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
+      "signature": "own_time_left(deadline_ms: Int) -> Int effects { time }"
     },
     {
       "module": "std.time",
@@ -9378,17 +9403,17 @@
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "remaining_ms(deadline_ms: Int) -> Int effects { time }"
+      "signature": "remaining_ms(deadline_ms: Int) -> Int effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "sleep_ms(ms: Int) -> () effects { time }"
+      "signature": "sleep_ms(ms: Int) -> () effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "sleep_until(deadline_ms: Int) -> () effects { time }"
+      "signature": "sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
@@ -9398,7 +9423,7 @@
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "timeout_expired(deadline_ms: Int) -> Bool effects { time }"
+      "signature": "timeout_expired(deadline_ms: Int) -> Bool effects { time } capabilities { time }"
     },
     {
       "module": "std.time",
@@ -9803,12 +9828,12 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.tls",
@@ -9829,7 +9854,7 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency }"
+      "signature": "tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } capabilities { concurrency, net }"
     },
     {
       "module": "std.tls",
@@ -9900,7 +9925,7 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }"
+      "signature": "tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net }"
     },
     {
       "module": "std.tls",

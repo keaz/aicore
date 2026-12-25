@@ -591,19 +591,19 @@ fn render_function_signature(func: &ast::Function) -> String {
         .map(|param| format!("{}: {}", param.name, render_type(&param.ty)))
         .collect::<Vec<_>>()
         .join(", ");
-    let effects = if func.effects.is_empty() {
-        String::new()
-    } else {
-        format!(" effects {{ {} }}", func.effects.join(", "))
+    let clause = |word: &str, names: &[String]| match names.is_empty() {
+        true => String::new(),
+        false => format!(" {word} {{ {} }}", names.join(", ")),
     };
     format!(
-        "{}{}({}) -> {}{}{}",
+        "{}{}({}) -> {}{}{}{}",
         func.name,
         generics,
         params,
         ast::return_type_text(&func.ret_type, render_type),
         render_where_clause(&func.generics),
-        effects
+        clause("effects", &func.effects),
+        clause("capabilities", &func.capabilities)
     )
 }
 

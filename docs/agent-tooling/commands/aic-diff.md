@@ -45,7 +45,7 @@ Common `changes[].kind` values:
 - `generics_changed`
 - `params_changed`
 - `return_changed`
-- `effects_changed`
+- `effects_changed`, `capabilities_changed`
 - `requires_changed`
 - `ensures_changed`
 - `default_changed`: a method of a trait has a default body now, or no more
@@ -76,9 +76,9 @@ Contract-classification detail values:
 
 - `function_removed`: breaking
 - `params_changed` / `return_changed` / `generics_changed`: breaking
-- `effects_changed`:
-  - adding required effects is treated as breaking
-  - removing effects is non-breaking
+- `effects_changed`, `capabilities_changed`:
+  - an added effect or capability is breaking, because the callers need it too
+  - a removed one is non-breaking
 - `requires_changed`:
   - adding/changing preconditions is breaking
   - removing preconditions is non-breaking
@@ -89,7 +89,7 @@ Contract-classification detail values:
 - In a trait, a change counts for the callers and for the types with an `impl`:
   - a new method, constant or type is breaking, except with a default body or value: each `impl` needs it
   - `default_changed` is breaking when the default is gone
-  - `effects_changed` is always breaking, because an `impl` cannot have more effects than the trait
+  - `effects_changed` and `capabilities_changed` are always breaking, because an `impl` cannot have more than the trait
   - `requires_changed` and `ensures_changed` are always breaking: an `impl` cannot require more than the trait, and it has to fulfill each `ensures` clause
 - In an `impl` of a trait, a method or constant that is gone is non-breaking: the default of the trait takes its place
 - `constant_value_changed`: non-breaking, except when the trait has no value any more

@@ -478,6 +478,29 @@ impl Stack[Int] { fn total(self) -> Float64 { 0.0 } }
     }
 
     #[test]
+    fn capabilities_are_compared_like_effects() {
+        assert_changes(
+            r#"
+trait Source { fn next(self: Self) -> Bool effects { fs } capabilities { fs }; }
+fn copy(p: String) -> Bool effects { fs, io } capabilities { io, fs } { true }
+fn less(p: String) -> Bool effects { fs } capabilities { fs } { true }
+fn more(p: String) -> Bool effects { fs } { true }
+"#,
+            r#"
+trait Source { fn next(self: Self) -> Bool effects { fs }; }
+fn copy(p: String) -> Bool effects { io, fs } capabilities { fs, io } { true }
+fn less(p: String) -> Bool effects { fs } { true }
+fn more(p: String) -> Bool effects { fs } capabilities { fs } { true }
+"#,
+            &[
+                ("capabilities_changed", "Source::next", true),
+                ("capabilities_changed", "less", false),
+                ("capabilities_changed", "more", true),
+            ],
+        );
+    }
+
+    #[test]
     fn the_effects_in_a_function_type_are_a_part_of_it() {
         assert_changes(
             r#"

@@ -86,6 +86,7 @@ fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
             ("generics_changed", "normalize", true),
             ("params_changed", "normalize", true),
             ("effects_changed", "normalize", true),
+            ("capabilities_changed", "normalize", true),
             ("requires_changed", "normalize", true),
             ("function_added", "parse_number", false),
         ]
