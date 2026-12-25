@@ -1,0 +1,12 @@
+module user_effects.audit;
+
+import std.io;
+
+/// Leaves a line that an auditor reads later.
+pub effect audit;
+
+// The function prints, so it has `io` too: a declared effect does not include
+// another one.
+pub fn record(what: String) -> () effects { audit, io } capabilities { audit, io } {
+    println_str(f"audit: {what}");
+}

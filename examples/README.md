@@ -8,6 +8,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/traits_and_dispatch_tour.aic` - traits, impls, and dispatch patterns
 - `core/core_traits.aic` - `==` on structs and enums, and `impl`s of `Ord`, `Display`, `Debug`, `Eq`, `Hash` and `Clone`; `core/core_traits_invalid.aic` shows the errors
 - `core/constant_memory.aic` - a long-running loop over strings, vectors, structs and closures in constant memory
+- `core/user_effects/` - a project that declares the effects `db` and `audit` in two modules; `src/main_invalid.aic` shows the errors
 - `core/borrowed_parameters.aic` - functions that only read their parameters, called in a long loop, next to functions that take them
 - `core/borrowing_loops.aic` - loops, patterns, names and closures that only read a value, next to those that keep a part of it
 - `core/await_in_expressions.aic` - `await` next to another `await`, in a struct and list literal and in the text of a string, and a `match` whose arms all return

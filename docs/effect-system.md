@@ -22,10 +22,11 @@ Rules:
 - Async callees follow the same rule; `await` does not erase effect obligations.
 - Result propagation `?` preserves the effects of its operand expression.
 - Standard effect set: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge` ([Effects reference](reference/effects.md#panic-and-divergence)).
+- A program can declare effects of its own: `effect db;` ([Declared effects](reference/effects.md#declared-effects)). Every rule here treats them like those of the language.
 - Capability tokens use the same names except `panic` and `diverge`, which grant no authority (`capabilities { panic }` is `E2007`).
 - `total fn` declares that a function returns for every input ([Total functions](reference/effects.md#total-functions)).
-- Effect declarations are canonicalized (sorted, deduplicated known effects) during frontend loading.
-- Capability declarations are canonicalized (sorted, deduplicated known capabilities) during frontend loading.
+- Effect declarations are canonicalized (sorted, without duplicates) during frontend loading.
+- Capability declarations are canonicalized (sorted, without duplicates) during frontend loading.
 - Unknown/duplicate effects are diagnostics.
 - Unknown/duplicate capabilities are diagnostics.
 - Interprocedural call-graph analysis computes transitive required effects.
@@ -66,6 +67,7 @@ Diagnostics:
 - `E2009`: missing capability authority for declared/transitive effects.
 - `E2010`: `extern` declaration without an `effects { ... }` clause (callers inherit extern effects; see `docs/reference/effects.md`).
 - `E2012`..`E2015`: a `total fn` breaks a totality rule (see `docs/reference/effects.md`).
+- `E2021`..`E2024`: a wrong `effect` declaration, a name of the language, an effect that callers cannot name, and one that no function has.
 
 Examples:
 

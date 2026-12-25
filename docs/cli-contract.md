@@ -123,10 +123,10 @@ Stable `context` flags include:
 Stable `query` flags include:
 
 - `--project <path>` (project root used for deterministic workspace symbol indexing)
-- `--kind <kind>` (`function|struct|enum|variant|trait|impl|module`)
+- `--kind <kind>` (`function|struct|enum|variant|trait|impl|module|effect`)
 - `--name <pattern>` (exact or wildcard symbol-name filter)
 - `--module <pattern>` (exact or wildcard module-name filter)
-- `--effects <effect[,effect...]>` (comma-delimited effect filter; all listed effects must be present)
+- `--effects <effect[,effect...]>` (comma-delimited effect filter; all listed effects must be present; `db` also finds an effect with a path, such as `storage.db`)
 - `--has-contract` (matches symbols with any published contract clause)
 - `--has-invariant` (struct-contract filter; rejected with non-struct `--kind`)
 - `--generic-over <type_param>` (match symbols declaring the named generic parameter)
@@ -363,10 +363,13 @@ of `std` or a dependency):
 - `current_capabilities`
 - `required_capabilities`
 - `missing_capabilities`
+- `missing_imports` (modules that declare a missing effect and that the file does not import; missing when there are none)
 - `reason` (effect-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 - `capability_reason` (capability-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 
-`panic` and `diverge` need no capability, so only the effect fields name them.
+`panic` and `diverge` need no capability, so only the effect fields name them. A
+[declared effect](reference/effects.md#declared-effects) has the name that is right in the file of the
+function: `db`, or `storage.db` when the file sees two effects `db`.
 
 Exit behavior:
 
@@ -542,11 +545,13 @@ JSON payload:
 - `depth`
 - optional `limit`
 - `signature` (top-level target signature mirror for agent convenience)
-- `target` (`name`, `kind`, `signature`, optional `module`, optional `parameters[]` as in `aic query`)
-- `dependencies[]` (`name`, `kind`, `signature`, optional `module`, `relation`, `distance`, optional contracts/effects/capabilities/`parameters[]`)
+- `target` (`name`, `kind`, `signature`, optional `module`, optional `parameters[]` as in `aic query`, optional `doc`)
+- `dependencies[]` (`name`, `kind`, `signature`, optional `module`, `relation`, `distance`, optional contracts/effects/capabilities/`parameters[]`/`doc`)
 - `callers[]` (`name`, `signature`, optional `module`, `distance`)
 - `contracts` (`requires`, `ensures`, `invariant`)
 - `related_tests[]`
+
+A declared effect of the target is a dependency with the relation `effect`, and `doc` is its `///` text. `--for "effect db"` shows the effect itself.
 
 When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
 

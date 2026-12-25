@@ -1,0 +1,37 @@
+module user_effects.main_invalid;
+
+import user_effects.storage;
+
+// `E2022`: `net` is an effect of the language.
+effect net;
+
+effect cache;
+
+// `E2023`: another module can call it, but cannot name the private `cache`.
+pub fn cached_total() -> Int effects { cache } capabilities { cache } {
+    40
+}
+
+// `E2001`: the call needs `db`.
+fn report() -> Int {
+    open_orders().sum()
+}
+
+// `E2009`: the effect is there, the capability is not.
+fn total() -> Int effects { db } {
+    open_orders().sum()
+}
+
+// `E2003`: no module declares it. The help names the effects that this file sees.
+fn typo() -> Int effects { dbs } capabilities { db } {
+    1
+}
+
+// `E2102`: the module `user_effects.audit` declares it, and the import is missing.
+fn audited() -> Int effects { audit } capabilities { audit } {
+    2
+}
+
+fn main() -> Int {
+    0
+}

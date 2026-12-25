@@ -616,6 +616,12 @@ Notes:
 - **5.1** `safe_div(10, 0)` against `requires b != 0` passes `aic check` today and fails only at run time. z3 runs as a program of its own, and only with `aic check --solver`, so there is no cargo feature. A proof of the solver never removes a run-time check.
 - **5.2** Unblocks `total` functions from 2.3.
 - **5.6** Using a function that has effects as a value reports `E1283` today.
+- **5.7** A program declares effects of its own: `pub effect db;`. [Effects](../reference/effects.md#declared-effects) has the rules.
+  - *Decisions:* an effect belongs to its module, so equal names in two modules are two effects, and a caller imports the module of the effect. It needs the capability with its name. It does not include other effects, and the names of the language are taken (`E2022`). A function cannot be more visible than its effects (`E2023`).
+  - *Checks:* the names in the clauses of methods and of trait methods are now checked too (`E2003`, `E2004`, `E2007`, `E2008`); before, a misspelt effect there passed `aic check`.
+  - *Tools:* the fixes write the name that is right in the file and add the import; rename, hover, `aic context`, `aic doc`, `aic query --kind effect`, `aic suggest-effects`, `aic testgen` and the semantic diff know declared effects.
+  - *Limit:* methods need no `capabilities`, as before; 5.9 decides on that.
+  - Codes `E2021` to `E2024`. Example `examples/core/user_effects/` (prints 42 last; `src/main_invalid.aic` shows the errors).
 - **5.9** Until this lands, `capabilities { }` must repeat `effects { }` (`E2009`).
 
 5.1, 5.6, 5.7 and the 5.9 ADR can start any time after Wave 0.

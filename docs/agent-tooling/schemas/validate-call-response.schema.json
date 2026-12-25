@@ -65,7 +65,8 @@
         "variant",
         "trait",
         "impl",
-        "module"
+        "module",
+        "effect"
       ]
     },
     "location": {

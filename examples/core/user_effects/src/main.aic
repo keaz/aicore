@@ -1,0 +1,22 @@
+module user_effects.main;
+
+import std.io;
+import user_effects.audit;
+import user_effects.storage;
+
+// The effects say what a call touches: `total_of_orders` can use the database,
+// and nothing else. `aic check` holds it to that.
+fn total_of_orders(orders: Orders) -> Int effects { db } capabilities { db } {
+    orders.sum()
+}
+
+// No effects: it cannot use the database, the audit log or the screen.
+fn with_fee(total: Int) -> Int {
+    total + 2
+}
+
+fn main() -> Int effects { audit, db, io } capabilities { audit, db, io } {
+    let orders = open_orders().add(21);
+    print_int(with_fee(total_of_orders(orders)));
+    0
+}

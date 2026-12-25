@@ -11,6 +11,7 @@ aic diff --semantic examples/e7/semantic_diff_v1.aic examples/e7/semantic_diff_v
 Output is deterministic JSON:
 
 - `changes[]` entries with `kind`, `module`, `function`, `breaking`
+- for a [declared effect](../reference/effects.md#declared-effects) that other modules can name, `effect` instead of `function`; the kinds are `effect_added`, `effect_removed` (breaking, also when it becomes private) and `effect_visibility_changed` (breaking when it is no longer `pub`)
 - `summary.breaking`
 - `summary.non_breaking`
 

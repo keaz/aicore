@@ -1,0 +1,3 @@
+[package]
+name = "user_effects"
+main = "src/main.aic"

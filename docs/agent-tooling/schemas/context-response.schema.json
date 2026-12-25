@@ -68,7 +68,8 @@
         "variant",
         "trait",
         "impl",
-        "module"
+        "module",
+        "effect"
       ]
     },
     "parameter_mode": {
@@ -128,6 +129,10 @@
         "signature": {
           "type": "string"
         },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
         "module": {
           "type": [
             "string",
@@ -163,6 +168,10 @@
         "signature": {
           "type": "string"
         },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
         "module": {
           "type": [
             "string",
@@ -173,7 +182,8 @@
           "type": "string",
           "enum": [
             "signature_type",
-            "call"
+            "call",
+            "effect"
           ]
         },
         "distance": {

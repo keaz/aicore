@@ -17,6 +17,14 @@
     ],
     "description": "Async function declaration"
   },
+  "Effect declaration": {
+    "prefix": "effect",
+    "body": [
+      "/// ${2:What a function with this effect touches.}",
+      "effect ${1:name};"
+    ],
+    "description": "Declaration of an effect of the program"
+  },
   "Struct definition": {
     "prefix": "struct",
     "body": [

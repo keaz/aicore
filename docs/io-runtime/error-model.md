@@ -9,7 +9,7 @@ Use `aic check --json` for machine-readable diagnostics.
 | Code | Meaning | Typical cause | Suggested remediation |
 |---|---|---|---|
 | `E2001` | undeclared effect usage | called effectful API from function missing `effects { ... }` | add required effects on the enclosing function |
-| `E2003` | unknown effect declaration | typo in effect name | use known taxonomy: `io, fs, net, time, rand, env, proc, concurrency` |
+| `E2003` | unknown effect declaration | typo in effect name | use an effect of the language (`io, fs, net, time, rand, env, proc, concurrency`), or declare it: `effect db;` |
 | `E2004` | duplicate effect declaration | same effect listed twice | remove duplicates; canonical order is auto-normalized |
 | `E2005` | transitive effect path missing | indirect calls reach effectful leaf | add effect on top-level caller or split pure/effectful paths |
 | `E2006` | resource protocol violation | operation on closed/consumed resource handle | reorder lifecycle calls or allocate a fresh handle before reuse |

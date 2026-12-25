@@ -4,7 +4,7 @@ This guide defines capability authority for effects and the protocol checker beh
 
 ## Capability Tokens
 
-Supported capability tokens are fixed and machine-checkable:
+The capability tokens of the language:
 
 - `io`
 - `fs`
@@ -14,6 +14,8 @@ Supported capability tokens are fixed and machine-checkable:
 - `env`
 - `proc`
 - `concurrency`
+
+Each effect that a program declares (`effect db;`) is a capability token too: see [Declared effects](reference/effects.md#declared-effects).
 
 Use them in function signatures:
 

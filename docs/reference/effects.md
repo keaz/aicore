@@ -2,15 +2,16 @@
 
 See also: [Expressions](./expressions.md), [Contracts](./contracts.md), [Modules](./modules.md)
 
-This page documents declared effect syntax and enforcement. The Rust compiler implements it: `src/effects.rs` (names), `src/typecheck.rs` (rules) and `src/totality.rs` (loop and recursion facts). The frozen self-host checker does not know `panic`, `diverge` or `total`.
+This page documents declared effect syntax and enforcement. The Rust compiler implements it: `src/effects.rs` and `src/type_names/effects.rs` (names), `src/typecheck.rs` (rules) and `src/totality.rs` (loop and recursion facts). The frozen self-host checker does not know `panic`, `diverge`, `total` or declared effects.
 
 ## Grammar
 
 ```ebnf
 effects_clause  = "effects" "{" effect_name ("," effect_name)* ","? "}" ;
 capabilities_clause = "capabilities" "{" capability_name ("," capability_name)* ","? "}" ;
-effect_name     = ident ;
-capability_name = ident ;
+effect_name     = module_path ;   (* `io`, `db`, or with the module: `storage.db` *)
+capability_name = module_path ;
+effect_decl     = "effect" ident ";" ;
 
 fn_decl         = "total"? "unsafe"? "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
 async_fn_decl   = "async" "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
@@ -21,20 +22,20 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 ## Semantics and Rules
 
 - Functions are pure by default when no `effects { ... }` clause is present.
-- Known effects are fixed by `KNOWN_EFFECTS`:
+- The effects of the language are fixed by `KNOWN_EFFECTS`. A program can add [its own](#declared-effects).
   - `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`
   - the control effects `panic` and `diverge` (see [Panic and divergence](#panic-and-divergence))
 - Frontend normalization canonicalizes effect signatures:
   - unknown effect names are rejected
   - duplicate effect names are rejected
-  - accepted effect sets are sorted deterministically
+  - accepted effect sets are sorted by name, and equal names by module
 - Frontend normalization canonicalizes capability signatures:
   - unknown capability names are rejected
   - duplicate capability names are rejected
   - accepted capability sets are sorted deterministically
 - Direct-call rule: callee declared effects must be a subset of caller declared effects.
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
-- Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`).
+- Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`). A method needs the effects, but no `capabilities`: only free functions and the default bodies of trait methods are checked for them.
 - Contract purity rule: `requires`, `ensures`, and struct `invariant` expressions are pure contexts; effectful calls inside them are rejected.
 - Async does not bypass effect accounting:
   - calling `async fn` still contributes the callee effect set
@@ -48,7 +49,58 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - `FileHandle`: `file_read_line`, `file_write_str`, terminal `file_close`
   - TCP/UDP/process handles (`TcpStream`, `UdpSocket`, `ProcHandle`): terminal lifecycle via `tcp_close`, `udp_close`, `wait`, `kill`
   - async net operation handles: terminal wait via `async_wait_int` / `async_wait_string`
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, and `E2012`..`E2015` for [total functions](#total-functions).
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), and `E2021`..`E2024` for [declared effects](#declared-effects).
+
+## Declared effects
+
+The effects of the language say which part of the system a function touches. A program can declare effects of its own for what matters to it, such as its database, its payments or its audit log (VERIFY-T8, #493):
+
+```aic
+import std.io;
+
+/// Reads or changes the rows of the order database.
+effect db;
+
+fn count_orders() -> Int effects { db } capabilities { db } { 40 }
+
+// E2001 without `db`: the caller of `report` sees that it reads the database.
+fn report() -> Int effects { db } capabilities { db } { count_orders() + 2 }
+
+fn main() -> Int effects { db, io } capabilities { db, io } {
+    print_int(report());
+    0
+}
+```
+
+- `effect db;` stands at the top level of a file, with `pub` or `pub(crate)` before it if needed. It has a name and nothing else (`E2021`). `effect` is a word of the language only there, so a function or a variable can have the name `effect`.
+- Every rule on this page treats a declared effect like one of the language: `E2001`, `E2005`, contracts (`E2002`), `extern` functions, methods and trait methods. It is allowed in a `total fn`, because it does not say how control leaves a function.
+- It needs the capability with its name: `capabilities { db }` (`E2009`).
+- A declared effect does not include another one. A function that writes to the database over the network has `effects { db, net }`. The effect `db` alone says that a function touches the database, and `aic check` does not know how.
+- The compiler cannot see on its own that a function has a declared effect. It comes from the clauses of the functions that do the work: give them `effects { db }`, and the rules carry it to every caller.
+- The names of the language cannot be declared again (`E2022`). Two declarations of one name in a module are `E1100`. Effects have a namespace of their own, so a function or a type can have the name of an effect.
+
+### Effects and modules
+
+An effect belongs to the module that declares it, and its name follows the rules of other items ([Modules](./modules.md)):
+
+- Without a modifier only its module can name it. `pub(crate) effect db;` is for the modules of the package, and `pub effect db;` for all.
+- Another module imports the module of the effect and writes the short name, or a path: `effects { db }`, `effects { storage.db }`, `effects { app.storage.db }`. Without the import the name is `E2102`, and the fix adds the import.
+- Two modules can declare effects with one name. They are two effects: `billing.db` does not allow a call that needs `storage.db`. When a module sees both, the short name is `E2104`, and a path tells them apart. The own declaration of a module goes before an imported one. `aic` prints an effect with its module when the program has several with that name.
+- Whoever can call a function must be able to write its effects. So a function that is more visible than one of its effects is `E2023`: a `pub fn` with a private effect, for example. This counts for free functions, `extern` functions, `pub` methods, and the methods of a `pub` trait. The fix changes the declaration of the effect.
+- That holds over packages too. If `app` depends on `a`, and `a` on `b`, a function of `a` can have an effect of `b`. `app` can `import` the module of `b` that declares it, without `b` in its own manifest.
+- The fixes for `E2001`, `E2005` and `E2009` write the name that is right in the file, and add the import when it is missing.
+
+```aic error=E2023
+effect cache;
+
+pub fn cached_total() -> Int effects { cache } capabilities { cache } { 40 }
+
+fn main() -> Int { 0 }
+```
+
+`aic check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `aic doc`, `aic context` and the hover of the language server show it at every function with the effect.
+
+`examples/core/user_effects/` is a runnable project with two effects in two modules; its `src/main_invalid.aic` shows the errors.
 
 ## Foreign (`extern`) functions
 

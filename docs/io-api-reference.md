@@ -55,6 +55,8 @@ Known effects (from `KNOWN_EFFECTS` in `src/effects.rs`):
 - `proc`
 - `concurrency`
 
+A program can add its own with `effect db;` ([Declared effects](reference/effects.md#declared-effects)).
+
 Typechecking enforces direct and transitive effect declarations (`E2001`, `E2005`).
 
 ## Runtime Error Mapping

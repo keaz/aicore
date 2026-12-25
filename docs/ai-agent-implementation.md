@@ -105,8 +105,8 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 
 ### Effects
 
-- Canonical pass: `normalize_effect_declarations(program, file)` in `src/effects.rs`
-- Known taxonomy: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, plus the control effects `panic` and `diverge` (`effects::CONTROL_EFFECTS`, no capability; see "Panic, Divergence and Total Functions" below)
+- Canonical pass: `effects::normalize(program)` in `src/effects.rs`, after `type_names::separate` has checked the names
+- Known taxonomy: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, plus the control effects `panic` and `diverge` (`effects::CONTROL_EFFECTS`, no capability; see "Panic, Divergence and Total Functions" below), plus the effects that a program declares (see "User-declared Effects" below)
 - Diagnostics:
   - unknown effect: `E2003`
   - duplicate declaration: `E2004`
@@ -1690,6 +1690,18 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Std: closure-free `Option`/`Result` methods are `total fn` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`); everything backed by an intrinsic stays non-total.
 - Not included: `unwrap`/`expect` (they need caller-location panics), termination measures (`decreases`, VERIFY-T4 #490), call-site `requires` verification (VERIFY-T3 #489). Self-host compiler: not required (frozen, see `docs/selfhost/scope-decision.md`).
 - Verification: `typecheck::total_function_tests` (8 tests), `totality::tests`, `effects::tests::control_effects_are_known_effects_but_not_capabilities` and `add_effect_to_signature_inserts_once`, parser tests `parses_total_functions_and_methods` and `reports_total_on_declarations_that_cannot_be_total`, formatter test `total_modifier_round_trips`, execution test `exec_total_functions_and_control_effects_run`, catalog rows `E1371`, `E2012`-`E2015`, examples `examples/core/total_functions.aic` (run, prints 42) and `examples/core/total_functions_invalid.aic` (check fails with `E2012,E2013,E2014,E2015`).
+
+## User-declared Effects (VERIFY-T8, #493)
+
+- Language surface and rules: `docs/reference/effects.md` ("Declared effects"). `effect db;` is `Item::Effect(EffectDef)` in the AST and the IR. `Item::functions()` gives the functions of every kind of item, for a pass that needs all effect clauses.
+- Parser (`src/parser/effects.rs`): `effect` is a word only before a name at the start of an item. A wrong form is `E2021`. A name in a clause can have a path, and the clause keeps it as one string (`"storage.db"`).
+- Names: `src/type_names/effects.rs` resolves the names of every clause, in functions, methods, trait methods and `extern` functions, together with those of types (`Group::Effects`). It reports `E2003`, `E2004`, `E2007`, `E2008`, `E2022`, `E2023`, `E2102` and `E2104`. After it an effect has one canonical name in `front.ir`: `db`, or `separate_name(db, module)` when several modules declare it. `front.ast` keeps what the file has. So a comparison of effects is a comparison of strings, and no later pass looks at modules.
+- `effects::normalize` then drops names that nothing declares, sorts (`effects::order`: the name, then the module) and removes duplicates. The checker needs no other change, because effects were sets of strings before.
+- Never print a canonical name: `Diagnostic` and `type_names::shown` turn it into `billing.db`. Text that goes into a file has to be right for that file: `EffectIndex::names_in` (`src/effect_names.rs`) gives the short name or a path, and the imports that are missing. The fixes of `E2001`, `E2005` and `E2009` (`src/typecheck/effect_names.rs`) and `aic suggest-effects` use it. `import_fix` (`src/import_fix.rs`) is the edit that adds an import.
+- `src/effect_docs.rs` finds the declarations, with their `///` text, behind the effects of a function. Hover, `aic context` and `aic doc` use it.
+- Tools: `src/lsp/effects.rs` (completion between the braces of a clause, hover), `src/lsp_names.rs` (rename and definition), `src/unused_analysis.rs` (`E2024`; an import that only an effect needs is used), `src/semantic_diff.rs` (`effect_added`, `effect_removed`, `effect_visibility_changed`), `src/testgen.rs` (copies the declaration into the generated module), `effects::every_effect_clause` (the functions around a test get the effects of the test).
+- `aic check` of a method asks for no `capabilities`, only for the effects. That is as before, and #497 decides on it.
+- Verification: `tests/user_effects_tests.rs`, the unit tests in `src/effects.rs`, `src/effect_names.rs`, `src/lsp/effects.rs` and `src/semantic_diff.rs`, `a_rename_of_an_effect_covers_every_clause` (`src/lsp_names.rs`), `lsp_knows_declared_effects` (`tests/lsp_smoke_tests.rs`), catalog rows `E2021`-`E2024`, and the project `examples/core/user_effects/` (prints 42 last; `src/main_invalid.aic` shows the errors).
 
 ## Indexing, List Literals and Std Method Syntax (SYNTAX-T8, #455)
 

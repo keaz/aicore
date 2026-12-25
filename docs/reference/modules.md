@@ -14,7 +14,7 @@ module_path      = ident ("." ident)* ;
 qualified_call   = module_ref "." ident "(" arg_list? ")" ;
 module_ref       = module_path | ident ;   (* the full path `util.math`, or its last segment `math` when no other import ends in it *)
 unqualified_call = ident "(" arg_list? ")" ;
-visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `struct`, `enum`, `trait`, `impl` *)
+visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `struct`, `enum`, `trait`, `impl`, `effect` *)
 ```
 
 ## Semantics and Rules
@@ -46,9 +46,10 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - value namespace: functions
   - type namespace: structs/enums/traits (equal names in two modules: see below)
   - module namespace: import aliases/full module paths
+  - effect namespace: `effect` declarations. A name in `effects { .. }` and `capabilities { .. }` is looked up only there: see [Effects and modules](./effects.md#effects-and-modules)
 - Within one module and namespace, duplicate declarations are rejected (`E1100`). Methods of traits are not duplicates: see [Methods with equal names](#methods-with-equal-names).
 - A type has at most one `impl` of a trait with the same type arguments, over all modules of the program and its packages: a second `impl T[A]` is `E1105`, and two generic ones that fit one type are `E1351`. See [Overlaps](./generics.md#overlaps).
-- Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. Std modules are exempt.
+- Visibility: items (`fn`, `struct`, `enum`, `trait`, `impl`, `effect`) are private by default. Another module can use only items marked `pub` or `pub(crate)`; using a private item of another module is `E2102`. Std modules are exempt.
   - `pub` items are visible from every package.
   - `pub(crate)` items are visible from every module of the package that declares them, and from no other package. Using a `pub(crate)` function, method, struct, enum (its type or a variant, also in a pattern), trait (a bound, an `impl`, `dyn`, or a call of one of its methods) or field from another package is `E2102`, for example ``symbol 'dep.main.secret' is `pub(crate)` in package 'dep' and not accessible from package 'app'``. Mark the item `pub` to export it.
   - Private items follow the same rules one level lower: every use of the list above from another module is `E2102`, for example `type 'account.Entry' is private and not accessible from this module`.
@@ -159,7 +160,7 @@ fn main() -> Int { 0 }
 - `E2101`: non-entry module missing `module` declaration
 - `E2102`: symbol not visible: a private item of another module, a `pub(crate)` item of another package, or a function of a module that is not directly imported
 - `E2103`: import cycle detected
-- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait or constant that two imports declare
+- `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait, constant or effect that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
 - `E2127` (warning): the installed std does not belong to the compiler

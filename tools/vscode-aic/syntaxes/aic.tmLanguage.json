@@ -25,6 +25,9 @@
       "include": "#declaration-module-import"
     },
     {
+      "include": "#declaration-effect"
+    },
+    {
       "include": "#keywords"
     },
     {
@@ -194,6 +197,21 @@
             },
             "2": {
               "name": "entity.name.namespace.aic"
+            }
+          }
+        }
+      ]
+    },
+    "declaration-effect": {
+      "patterns": [
+        {
+          "match": "\\b(effect)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=;)",
+          "captures": {
+            "1": {
+              "name": "storage.type.aic"
+            },
+            "2": {
+              "name": "entity.name.type.effect.aic"
             }
           }
         }
