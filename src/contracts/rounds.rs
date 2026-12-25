@@ -100,6 +100,7 @@ pub(super) struct Scope<'p> {
     paths: BTreeMap<ir::NodeId, i128>,
     /// The structs with an `invariant`.
     with_invariant: BTreeSet<&'p str>,
+    program: &'p ir::Program,
 }
 
 impl<'p> Scope<'p> {
@@ -146,6 +147,7 @@ impl<'p> Scope<'p> {
             fields: fields.collect(),
             constants,
             paths: paths.collect(),
+            program,
         }
     }
 
@@ -155,6 +157,17 @@ impl<'p> Scope<'p> {
 
     fn type_name(&self, id: ir::TypeId) -> Option<&str> {
         self.types.type_name(id)
+    }
+
+    /// The type of `expr`, if it is an integer.
+    fn integer_type(&self, expr: &ir::Expr) -> Option<IntKind> {
+        // A later use can give a literal another type.
+        let is_literal = matches!(expr.kind, ir::ExprKind::Int(..));
+        let hint = self.program.expr_type_hints.get(&expr.node);
+        match hint.filter(|_| is_literal) {
+            Some(name) => IntKind::from_type_name(name),
+            None => self.program.integer_types.get(&expr.node).copied(),
+        }
     }
 }
 
@@ -231,6 +244,9 @@ fn place(expr: &ir::Expr) -> Option<(&str, Vec<ir::PlaceProjection>)> {
 /// What is known about a value.
 #[derive(Debug, Clone, PartialEq)]
 enum Known {
+    /// An integer, and the type of the place with it. The type comes from a declaration
+    /// or from the type checker, and never from the value: a small type fits into a place
+    /// for a larger one.
     Int(Sum, Option<IntKind>),
     /// A value of another type, by its number in [`Walk::atoms`].
     Data(Atom),
@@ -245,21 +261,13 @@ impl Known {
         }
     }
 
-    /// The value where a number has the type `kind`, if that is known.
+    /// The value at a place where a number has the type `kind`.
     fn with_kind(self, kind: Option<IntKind>) -> Self {
         match self {
-            Known::Int(sum, known) => Known::Int(sum, kind.or(known)),
+            Known::Int(sum, _) => Known::Int(sum, kind),
             value => value,
         }
     }
-}
-
-/// The type of the numbers that can be at one place. A literal has none of its own, and a
-/// small number can be at a place for larger ones, so two types say nothing.
-fn common_kind(kinds: impl Iterator<Item = Option<IntKind>>) -> Option<IntKind> {
-    let mut kinds = kinds.flatten();
-    let first = kinds.next()?;
-    kinds.all(|kind| kind == first).then_some(first)
 }
 
 #[derive(Debug, Clone)]
@@ -452,6 +460,8 @@ impl<'p> Walk<'p, '_> {
             ir::PlaceProjection::Field { name, .. } => {
                 let inner = self.part(way, value, name);
                 let inner = self.with_part(way, &inner, path, part);
+                let field = self.field_type(ty.as_deref().unwrap_or_default(), name);
+                let inner = inner.with_kind(field.as_deref().and_then(IntKind::from_type_name));
                 self.parts.insert((changed, name.clone()), inner);
                 self.origins.insert(changed, (*atom, name.clone()));
             }
@@ -480,11 +490,11 @@ impl<'p> Walk<'p, '_> {
             all.facts = all.facts.common(&way.facts);
             if value != other {
                 value = match (&value, &other) {
-                    (Known::Int(..), Known::Int(..)) => {
-                        let kind = common_kind([value.kind(), other.kind()].into_iter());
+                    (Known::Int(_, kind), Known::Int(_, other)) => {
+                        let kind = kind.filter(|kind| *other == Some(*kind));
                         self.any_int(&mut all, kind)
                     }
-                    _ => self.any_like(&mut all, &value),
+                    _ => Known::Nothing,
                 };
             }
             for index in 0..all.locals.len() {
@@ -529,20 +539,11 @@ impl<'p> Walk<'p, '_> {
                     false => self.expr(way, expr),
                 };
                 let ty = ty.and_then(|ty| self.scope.type_name(ty));
-                let is_number = |(_, value): &(Way, Known)| matches!(value, Known::Int(..));
-                let kinds = || values.iter().map(|(_, value)| value.kind());
-                let kind = match ty {
-                    Some(ty) => IntKind::from_type_name(ty),
-                    // A literal is an `Int` when nothing else says what it is.
-                    None if values.iter().all(is_number) && kinds().all(|it| it.is_none()) => {
-                        Some(IntKind::INT)
-                    }
-                    None => common_kind(kinds()),
-                };
                 let bound = values.into_iter().map(|(mut way, value)| {
-                    let value = match value {
-                        Known::Nothing => self.any(&mut way, ty),
-                        value => value.with_kind(kind),
+                    let value = match (value, ty) {
+                        (Known::Nothing, _) => self.any(&mut way, ty),
+                        (value, Some(ty)) => value.with_kind(IntKind::from_type_name(ty)),
+                        (value, None) => value,
                     };
                     self.bind(&mut way, name, value, *mutable);
                     way
@@ -601,7 +602,8 @@ impl<'p> Walk<'p, '_> {
                     };
                 }
                 self.ask_operation(way, Operation::Change(node), op, &before, &value);
-                self.calculate(way, op, before, value)
+                let kind = before.kind();
+                self.calculate(way, op, kind, before, value)
             }
         };
         let value = match path.is_empty() {
@@ -709,6 +711,14 @@ impl<'p> Walk<'p, '_> {
     }
 
     fn expr(&mut self, way: Way, expr: &'p ir::Expr) -> Values<Known> {
+        let kind = self.scope.integer_type(expr);
+        let ends = self.ends(way, expr).into_iter();
+        ends.map(|(way, value)| (way, value.with_kind(kind)))
+            .collect()
+    }
+
+    fn ends(&mut self, way: Way, expr: &'p ir::Expr) -> Values<Known> {
+        let kind = self.scope.integer_type(expr);
         let value = match &expr.kind {
             ir::ExprKind::Int(value, _) => match i128::try_from(*value) {
                 Ok(value) => Known::Int(Sum::number(value), None),
@@ -746,7 +756,7 @@ impl<'p> Walk<'p, '_> {
                     for (mut way, rhs) in self.expr(way, rhs) {
                         let operation = Operation::Value(expr.node);
                         self.ask_operation(&way, operation, *op, &lhs, &rhs);
-                        let value = self.calculate(&mut way, *op, lhs.clone(), rhs);
+                        let value = self.calculate(&mut way, *op, kind, lhs.clone(), rhs);
                         ends.push((way, value));
                     }
                 }
@@ -761,7 +771,7 @@ impl<'p> Walk<'p, '_> {
                 let values = values.map(|(mut way, value)| {
                     let operation = Operation::Value(expr.node);
                     self.ask_operation(&way, operation, BinOp::Sub, &zero, &value);
-                    let value = self.calculate(&mut way, BinOp::Sub, zero.clone(), value);
+                    let value = self.calculate(&mut way, BinOp::Sub, kind, zero.clone(), value);
                     (way, value)
                 });
                 return values.collect();
@@ -991,7 +1001,8 @@ impl<'p> Walk<'p, '_> {
                     let value = match values.first() {
                         Some(value) if is_step => {
                             let one = Known::Int(Sum::number(1), None);
-                            self.calculate(&mut way, BinOp::Add, value.clone(), one)
+                            let kind = value.kind();
+                            self.calculate(&mut way, BinOp::Add, kind, value.clone(), one)
                         }
                         // A cast keeps the number.
                         Some(value) if cast.is_some() => value
@@ -1566,28 +1577,27 @@ impl<'p> Walk<'p, '_> {
         [has_divisor, fits]
     }
 
-    /// The result of `lhs op rhs`.
-    fn calculate(&mut self, way: &mut Way, op: BinOp, lhs: Known, rhs: Known) -> Known {
+    /// The result of `lhs op rhs`, where both sides and the result have the type `kind`.
+    fn calculate(
+        &mut self,
+        way: &mut Way,
+        op: BinOp,
+        kind: Option<IntKind>,
+        lhs: Known,
+        rhs: Known,
+    ) -> Known {
         if self.is_strict {
-            let kind = common_kind([lhs.kind(), rhs.kind()].into_iter());
             let is_safe = kind.map(|kind| self.is_safe(way, op, kind, &lhs, &rhs));
             if is_safe != Some([true, true]) {
                 self.trap(way);
             }
         }
-        let (lhs, rhs) = match (lhs, rhs) {
-            (Known::Int(lhs, left), Known::Int(rhs, right)) => {
-                let kind = common_kind([left, right].into_iter());
-                ((lhs, kind), (rhs, kind))
-            }
-            // Both sides have the same type.
-            (Known::Int(_, kind @ Some(_)), Known::Nothing)
-            | (Known::Nothing, Known::Int(_, kind @ Some(_))) => {
-                return self.any_int(way, kind);
-            }
-            _ => return Known::Nothing,
+        let (Known::Int(a, _), Known::Int(b, _)) = (lhs, rhs) else {
+            return match kind {
+                Some(_) => self.any_int(way, kind),
+                None => Known::Nothing,
+            };
         };
-        let ((a, kind), (b, _)) = (lhs, rhs);
         let exact = match (op, a.as_number(), b.as_number()) {
             (BinOp::Add, _, _) => a.plus(1, &b),
             (BinOp::Sub, _, _) => a.plus(-1, &b),

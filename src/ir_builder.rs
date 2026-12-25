@@ -142,6 +142,7 @@ fn build_items(
         types: builder.types,
         generic_instantiations: Vec::new(),
         expr_type_hints: Default::default(),
+        integer_types: Default::default(),
         types_with_effects: Default::default(),
         call_type_args: Default::default(),
         value_symbols: Default::default(),

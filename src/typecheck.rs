@@ -6,6 +6,7 @@ use crate::ast::{
     decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, ItemBound,
     Visibility, DEREF_FIELD, DISCARD_BINDING,
 };
+use crate::const_eval::IntKind;
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::derive::Derives;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
@@ -220,6 +221,30 @@ pub struct TypecheckOutput {
     pub(crate) first_check: Option<drop_effects::FirstCheck>,
     /// Type aliases by name: their type parameters and their target.
     pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
+}
+
+impl TypecheckOutput {
+    /// The type of each expression that is an integer.
+    pub(crate) fn integer_types(&self) -> BTreeMap<ir::NodeId, IntKind> {
+        let plain = self.plain_expr_types.iter();
+        let plain = plain.map(|(node, name)| (*node, *name));
+        let mut types = plain
+            .filter_map(|(node, name)| Some((node, IntKind::from_type_name(name)?)))
+            .collect::<BTreeMap<_, _>>();
+        for (node, name) in &self.expr_types {
+            match (types.contains_key(node), IntKind::from_type_name(name)) {
+                (false, Some(kind)) => {
+                    types.insert(*node, kind);
+                }
+                // The checker saw the expression twice, with two types.
+                (true, _) if name != "<?>" => {
+                    types.remove(node);
+                }
+                _ => {}
+            }
+        }
+        types
+    }
 }
 
 /// A use of a function that is not a plain call in the body of a function.

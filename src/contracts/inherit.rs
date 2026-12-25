@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{clone_expr, head_of, names, old, IdAlloc, SourceFiles};
 use crate::ast::BinOp;
+use crate::const_eval::IntKind;
 use crate::ir;
 use crate::ir_builder::rename_types_of_path;
 use crate::projection::with_names;
@@ -472,9 +473,13 @@ impl<'p> Copies<'p> {
     ) {
         if let Some(ty) = self.checked.expr_types.get(&original) {
             let ty = self.type_with(ty, types);
+            let integer = IntKind::from_type_name(&ty).map(|kind| (node, kind));
+            self.program.integer_types.extend(integer);
             self.checked.expr_types.insert(node, ty);
         }
         if let Some(ty) = self.plain_types.get(&original) {
+            let integer = IntKind::from_type_name(ty).map(|kind| (node, kind));
+            self.program.integer_types.extend(integer);
             self.checked.plain_expr_types.push((node, *ty));
         }
         if let Some(hint) = self.checked.expr_type_hints.get(&original) {

@@ -49,6 +49,12 @@ fn kind(message: String) -> String {
 fn stop(message: String) -> Int effects { io, panic } capabilities { io } { panic(message); 0 }
 "#;
 
+/// A `UInt8` that the compiler does not know. An `Int` can get this value, and is still an
+/// `Int`: 1 less than 0 is -1.
+const BYTE: &str = "
+fn byte(n: Int) -> UInt8 { let small: UInt8 = if n > 1 { 3 } else { 0 }; small }
+";
+
 #[derive(Clone, Copy, PartialEq)]
 struct Type {
     name: &'static str,
@@ -208,7 +214,7 @@ impl Source<'_> {
 
     fn statement(&mut self) -> String {
         let place = self.random.pick(&["i", "j"]);
-        match self.random.below(12) {
+        match self.random.below(14) {
             0 | 1 => format!("{place} += {};", 1 + self.random.below(3)),
             2 => format!("{place} -= {};", 1 + self.random.below(2)),
             3 => format!("{place} = {};", self.value()),
@@ -229,6 +235,13 @@ impl Source<'_> {
                 format!("if {condition} {{ {place} += 1; }} else {{ {other} -= 1; }};")
             }
             10 => format!("for _ in 0..2 {{ {place} += 1; }};"),
+            // Without a change of `place` on the other way.
+            11 | 12 if self.ty.name == "Int" => {
+                let (condition, small) = (self.condition(), self.name());
+                format!(
+                    "let k = if {condition} {{ byte({small}) }} else {{ {place} + 1 }}; {place} = k - 1;"
+                )
+            }
             _ => {
                 let ty = self.ty.name;
                 format!("let k: {ty} = {}; {place} = k;", self.value())
@@ -613,7 +626,7 @@ fn verdicts(
     with_solver: bool,
 ) -> (Vec<Verdict>, BTreeSet<String>) {
     let functions = cases.iter().filter(|case| is_there(case)).map(Case::real);
-    let source = functions.collect::<String>() + "fn main() -> Int { 0 }\n";
+    let source = functions.collect::<String>() + BYTE + "fn main() -> Int { 0 }\n";
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("loops.aic");
     std::fs::write(&file, &source).expect("write source");
@@ -656,7 +669,7 @@ fn runs(
     examples: &[(String, [String; 2])],
 ) -> BTreeMap<String, Runs> {
     let effects = "effects { io, panic } capabilities { io }";
-    let mut source = PRELUDE.to_string();
+    let mut source = format!("{PRELUDE}{BYTE}");
     for Type { name, values, .. } in TYPES {
         writeln!(source, "fn values_{name}() -> Vec[{name}] {{ [{values}] }}").unwrap();
     }
@@ -932,7 +945,7 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
     let file = dir.path().join("after.aic");
     let check = |cases: &[&AfterLoop], with_solver| {
         let source = cases.iter().map(|case| case.real()).collect::<String>();
-        let source = source + "fn main() -> Int { 0 }\n";
+        let source = source + BYTE + "fn main() -> Int { 0 }\n";
         std::fs::write(&file, &source).expect("write source");
         let mut front = run_frontend(&file).expect("frontend");
         if with_solver {
@@ -964,7 +977,7 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
     let good = cases.iter().filter(good).collect::<Vec<_>>();
     let (source, diagnostics) = check(&good, with_solver);
 
-    let mut runs = PRELUDE.to_string();
+    let mut runs = format!("{PRELUDE}{BYTE}");
     for Type { name, values, .. } in TYPES {
         writeln!(runs, "fn values_{name}() -> Vec[{name}] {{ [{values}] }}").unwrap();
     }
@@ -1036,6 +1049,113 @@ fn a_proof_after_a_loop_knows_the_ways_out_of_it() {
 fn a_proof_of_the_solver_after_a_loop_knows_the_ways_out_of_it() {
     let [invariants, ensures] = check_clauses_after_loops(true);
     assert!(invariants >= 50 && ensures >= 30, "{invariants} {ensures}");
+}
+
+/// A value of a small type can be at a place for a larger one. What is true for each value
+/// of the small type says nothing about the place.
+#[test]
+fn a_place_for_a_large_type_can_have_a_value_of_a_small_one() {
+    // The function has `n: UInt8`, which is 0, and `m: Int`, which is 3.
+    let cases = [
+        (
+            "let x = if m == 3 { n } else { m }; let y = x - 1;",
+            "m != 3 || y >= 0",
+        ),
+        (
+            "let x = match m { 3 => n, _ => m }; let y = x - 1;",
+            "m != 3 || y >= 0",
+        ),
+        (
+            "let x = loop { if m == 3 { break n; }; break m; }; let y = x - 1;",
+            "m != 3 || y >= 0",
+        ),
+        ("let y: Int = (if m == 3 { n } else { n }) - 1;", "y >= 0"),
+        ("let y: Int = (match m { 3 => n, _ => n }) - 1;", "y >= 0"),
+        (
+            "let y = -(if m == 3 { n + 1 } else { m });",
+            "m != 3 || y >= 0",
+        ),
+        (
+            "let y = ((if m == 3 { n } else { m }) - 4) / 2;",
+            "m != 3 || y >= 0",
+        ),
+        (
+            "let y = (if m == 3 { n + 1 } else { m }) << 9;",
+            "m != 3 || y <= 255",
+        ),
+        (
+            "let x = if m == 3 { n + 99 } else { m }; let y = x * x;",
+            "m != 3 || y <= 255",
+        ),
+        (
+            "let mut y = if m == 3 { n } else { m }; y -= 1;",
+            "m != 3 || y >= 0",
+        ),
+        ("let mut y = m; y = n; y -= 1;", "y >= 0"),
+        ("let mut y = xs[0]; y = n; y -= 1;", "y >= 0"),
+        (
+            "let mut y = if m == 3 { n } else { m }; for _ in 0..2 { y = y - 5; };",
+            "m != 3 || y >= 0",
+        ),
+        (
+            "let mut b = Pair { v: m, w: m }; b.v = n; let y = b.v - 1;",
+            "y >= 0",
+        ),
+        ("let b = Pair { v: n, w: m }; let y = b.v - 1;", "y >= 0"),
+        (
+            "let b: Same[Int] = Same { v: n }; let y = b.v - 1;",
+            "y >= 0",
+        ),
+        ("let y = second(m, n) - 1;", "y >= 0"),
+        (
+            "let g = |k: Int| -> Int { if k == 0 { n } else { k } }; let y = g(0) - 1;",
+            "y >= 0",
+        ),
+        (
+            "let o: Option[Int] = Some(n); let y = match o { Some(x) => x - 1, None => 0 };",
+            "y >= 0",
+        ),
+    ];
+    let mut source = "import std.io;
+import std.panic;
+import std.vec;
+struct Pair { v: Int, w: Int }
+struct Same[T] { v: T }
+fn second[T](a: T, b: T) -> T { b }
+"
+    .to_string();
+    let mut calls = String::new();
+    for (index, (code, invariant)) in cases.iter().enumerate() {
+        writeln!(
+            source,
+            "fn f{index}(n: UInt8, m: Int, xs: Vec[Int]) -> Int {{ {code} let mut i = 0; \
+             while i < 1 invariant {invariant} {{ i += 1; }}; y }}"
+        )
+        .unwrap();
+        writeln!(
+            calls,
+            "    println_str(match panic.catch(|| -> Int {{ f{index}(0, 3, [4]) }}) {{ \
+             Ok(y) => f\"{index}: {{y}}\", Err(info) => f\"{index}: {{info.message}}\" }});"
+        )
+        .unwrap();
+    }
+    source += &format!(
+        "fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{\n{calls}    0\n}}\n"
+    );
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("small.aic");
+    std::fs::write(&file, &source).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .output();
+    let output = output.expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lines = stdout.lines().collect::<Vec<_>>();
+    let expected = (0..cases.len()).map(|index| {
+        format!("{index}: contract_violation{{kind:loop_invariant,owner:f{index}}}: loop_invariant failed in f{index}")
+    });
+    assert_eq!(lines, expected.collect::<Vec<_>>(), "{output:?}");
 }
 
 #[test]

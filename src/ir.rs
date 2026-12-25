@@ -104,6 +104,11 @@ pub struct Program {
     /// tools need them. Not part of the serialized IR.
     #[serde(skip)]
     pub types_with_effects: BTreeMap<TypeId, String>,
+    /// The type of each expression that is an integer. A value of a smaller type can be
+    /// at a place for a larger one, so the parts of an expression do not tell its type.
+    /// Filled by the driver after type checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub integer_types: BTreeMap<NodeId, crate::const_eval::IntKind>,
     /// The type arguments that the checker chose for each call of a generic
     /// function, by the node of the call. The types of the arguments and of
     /// the result do not always name them (`none_of::[Int](3)`). Filled by the

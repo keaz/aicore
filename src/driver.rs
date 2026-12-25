@@ -288,6 +288,7 @@ fn run_frontend_passes(
                 types: Vec::new(),
                 generic_instantiations: Vec::new(),
                 expr_type_hints: Default::default(),
+                integer_types: Default::default(),
                 types_with_effects: Default::default(),
                 call_type_args: Default::default(),
                 value_symbols: Default::default(),
@@ -581,6 +582,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
         &checked.let_types_from_later_use,
     );
     ir.expr_type_hints = checked.expr_type_hints.clone();
+    ir.integer_types = checked.integer_types();
     ir.call_type_args = checked.call_type_args.clone();
     ir.core_impls = checked.core_impls.clone();
     ir.value_symbols = checked.value_symbols.clone();
