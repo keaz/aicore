@@ -751,7 +751,7 @@ void aic_rt_string_replace(
     }
     if (from_len == 0) {
         size_t kept = (size_t)s_len;
-    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, kept), kept);
+        aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, kept), kept);
         return;
     }
 
