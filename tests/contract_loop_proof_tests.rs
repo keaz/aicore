@@ -1104,9 +1104,16 @@ fn a_total_function_without_an_error_does_not_panic() {
             false => format!("struct Met{index} {{ n: {ty}, m: {ty} }} invariant {clause}"),
         };
         let requires = requires.unwrap_or_default();
+        let body = format!("if {first} {{ {one} }} else {{ {other} }}");
+        // Sometimes `b` comes from a pattern, and only its conditions are known.
+        let body = match random.below(4) {
+            0 => format!("match Some(b) {{ Some(b) => {{ {body} }}, None => a }}"),
+            1 => format!("match Some(b) {{ Some(b @ 0..=3) => {{ {body} }}, _ => a }}"),
+            _ => body,
+        };
         let function = format!(
             "{met}\ntotal fn f{index}(a: {ty}, b: {ty}) -> {ty}{requires} \
-             {{ if {first} {{ {one} }} else {{ {other} }} }}\n"
+             {{ {body} }}\n"
         );
         functions.push((index, ty, requires, function));
     }

@@ -230,7 +230,7 @@ pub struct TypecheckOutput {
 }
 
 impl TypecheckOutput {
-    /// The type of each expression that is an integer.
+    /// The type of each expression, and of each name in a pattern, that is an integer.
     pub(crate) fn integer_types(&self) -> BTreeMap<ir::NodeId, IntKind> {
         let plain = self.plain_expr_types.iter();
         let plain = plain.map(|(node, name)| (*node, *name));
@@ -13507,6 +13507,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Records the type of a name in a pattern for [`TypecheckOutput::integer_types`].
+    fn note_integer_name(&mut self, pattern: &ir::Pattern, ty: &str) {
+        if IntKind::from_type_name(ty).is_none() {
+            return;
+        }
+        match plain_type_name(ty) {
+            Some(name) => self.plain_expr_types.push((pattern.node, name)),
+            None => {
+                self.expr_types.insert(pattern.node, ty.to_string());
+            }
+        }
+    }
+
     fn check_pattern(
         &mut self,
         pattern: &ir::Pattern,
@@ -13573,6 +13586,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 locals.insert(name.clone(), scrutinee_ty.to_string());
+                self.note_integer_name(pattern, &normalized_scrutinee_ty);
             }
             ir::PatternKind::Int(v, ..) => {
                 if parse_integer_kind(&normalized_scrutinee_ty).is_none() {
@@ -13656,6 +13670,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 locals.insert(name.clone(), scrutinee_ty.to_string());
+                self.note_integer_name(pattern, &normalized_scrutinee_ty);
                 self.check_pattern(inner, scrutinee_ty, locals, bound_names);
             }
             ir::PatternKind::Bool(_v) => {

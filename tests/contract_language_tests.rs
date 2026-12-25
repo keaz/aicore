@@ -1658,3 +1658,77 @@ fn a_total_function_needs_a_proof_for_the_clauses_of_others() {
                     cannot prove this here | f(n - 2)";
     assert_messages(recursion, &[expected]);
 }
+
+/// Functions with integers from patterns.
+const FROM_PATTERNS: &str = "
+type Port = Int where 1 <= self && self <= 65535;
+struct Has { n: Option[Int] }
+enum Of { One(Int), Two(Int, UInt8), Named { a: Int }, Other }
+total fn half(n: Int) -> Int requires n >= 0 { n / 2 }
+";
+
+#[test]
+fn a_proof_knows_the_conditions_of_a_name_from_a_pattern() {
+    let items = format!(
+        "{FROM_PATTERNS}
+total fn guard(n: Option[Int]) -> Int {{ match n {{ Some(x) if x >= 0 => half(x), _ => 0 }} }}
+total fn in_arm(n: Option[Int]) -> Int {{
+    match n {{ Some(x) => {{ if x < 0 {{ 0 }} else {{ half(x) }} }}, None => 0 }}
+}}
+total fn of_type(n: Option[UInt8]) -> Int {{ match n {{ Some(x) => half(x), None => 0 }} }}
+total fn variants(e: Of) -> Int {{
+    match e {{
+        One(x) if x > 3 => half(x), Two(_, b) => half(b), Named {{ a: y }} if y > 0 => half(y),
+        _ => 0,
+    }}
+}}
+total fn whole(n: Option[Int]) -> Int {{
+    match n {{ Some(x @ 1..=5) => half(x), Some(x @ 7) => half(x), _ => 0 }}
+}}
+total fn if_let(n: Option[Int]) -> Int {{
+    if let Some(x) = n {{ if x > 2 {{ half(x) }} else {{ 0 }} }} else {{ 1 }}
+}}
+total fn port(n: Option[Int]) -> Option[Port] {{
+    match n {{ Some(x) if x > 0 && x < 100 => Some(Port(x)), _ => None }}
+}}
+total fn field(h: Has) -> Int {{ match h.n {{ Some(x) if x >= 0 => half(x), _ => 0 }} }}
+total fn either(n: Result[Int, Int]) -> Int {{
+    match n {{ Ok(x) | Err(x) => if x >= 0 {{ half(x) }} else {{ 0 }} }}
+}}
+total fn inner(n: Option[Option[Int]]) -> Int {{
+    match n {{ Some(Some(x)) if x >= 0 => half(x), _ => 0 }}
+}}"
+    );
+    assert_messages(&items, &[]);
+    let body = "
+println_str(f\"{guard(Some(9))} {guard(Some(-9))} {in_arm(Some(8))} {of_type(Some(255))}\");
+println_str(f\"{variants(One(8))} {variants(Two(1, 9))} {variants(Named { a: 7 })}\");
+println_str(f\"{whole(Some(5))} {whole(Some(7))} {if_let(Some(6))} {port(Some(50)).is_some()}\");
+println_str(f\"{field(Has { n: Some(4) })} {either(Err(12))} {inner(Some(Some(6)))}\");";
+    assert_prints(&items, body, &["4 0 4 127", "4 4 3", "2 3 3 true", "2 6 3"]);
+}
+
+#[test]
+fn a_name_from_a_pattern_can_have_any_value() {
+    let bodies = [
+        "match n { Some(x) => half(x), None => 0 }",
+        "match n { Some(x) if x > -2 => half(x), _ => 0 }",
+        "match n { Some(x) if x > 0 => 1, Some(x) => half(x), None => 0 }",
+        "match n { Some(x @ -1..=5) => half(x), _ => 0 }",
+        "match n { Some(x @ (1 | -1)) => half(x), _ => 0 }",
+        // Another pattern of the `|` can be the one that fits.
+        "match r { Ok(x @ 1..=5) | Err(x) => half(x), _ => 0 }",
+        "match r { Err(x) | Ok(x @ 1..=5) => half(x), _ => 0 }",
+        // The two names `x` have different values.
+        "match (n, r) { (Some(x), Ok(y)) if y > 0 => half(x), _ => 0 }",
+        "{ if let Some(x) = n { if x > 0 { return match Some(-5) { Some(x) => half(x), None => 0 }; }; }; 0 }",
+    ];
+    for body in bodies {
+        let source = format!(
+            "{FROM_PATTERNS}total fn f(n: Option[Int], r: Result[Int, Int]) -> Int {{ {body} }}"
+        );
+        let expected = "E2015 total function 'f' may panic: 'half' requires `n >= 0`, and the \
+                        compiler cannot prove this here | half(x)";
+        assert_messages(&source, &[expected]);
+    }
+}

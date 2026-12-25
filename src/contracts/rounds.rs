@@ -1028,7 +1028,7 @@ impl<'p> Walk<'p, '_> {
                     let (fitting, other) = self.fitting_ways(way, &arm.pattern, &value);
                     next.extend(other);
                     for mut way in fitting {
-                        self.bind_pattern(&mut way, &arm.pattern, &value);
+                        self.bind_pattern(&mut way, &arm.pattern, &value, true);
                         let Some(guard) = &arm.guard else {
                             taken.push(way);
                             continue;
@@ -1081,31 +1081,54 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    fn bind_pattern(&mut self, way: &mut Way, pattern: &ir::Pattern, value: &Known) {
+    /// Binds the names in `pattern`, which fits `value`. `is_only` is false in one of the
+    /// patterns of an `|`, where another one can be the one that fits.
+    fn bind_pattern(&mut self, way: &mut Way, pattern: &ir::Pattern, value: &Known, is_only: bool) {
         match &pattern.kind {
-            ir::PatternKind::Var(name) => self.bind(way, name, value.clone(), false),
-            ir::PatternKind::Binding { name, pattern } => {
-                self.bind(way, name, value.clone(), false);
-                self.bind_pattern(way, pattern, value);
+            ir::PatternKind::Var(name) => {
+                let value = self.named(way, pattern, value);
+                self.bind(way, name, value, false);
+            }
+            ir::PatternKind::Binding { name, pattern: of } => {
+                let named = self.named(way, pattern, value);
+                self.bind(way, name, named.clone(), false);
+                if *value == Known::Nothing && is_only {
+                    // Nobody has asked yet what the pattern says about this value.
+                    let (mut fitting, _) = self.fitting_ways(way.clone(), of, &named);
+                    if let (Some(fitting), true) = (fitting.pop(), fitting.is_empty()) {
+                        way.facts = fitting.facts;
+                    }
+                }
+                self.bind_pattern(way, of, &named, is_only);
             }
             ir::PatternKind::Struct { fields, .. } => {
                 for field in fields {
                     let part = self.part(way, value, &field.name);
-                    self.bind_pattern(way, &field.pattern, &part);
+                    self.bind_pattern(way, &field.pattern, &part, is_only);
                 }
             }
             ir::PatternKind::Variant { args, .. } => {
                 for pattern in args {
-                    self.bind_pattern(way, pattern, &Known::Nothing);
+                    self.bind_pattern(way, pattern, &Known::Nothing, is_only);
                 }
             }
             // Each pattern binds the same names.
             ir::PatternKind::Or { patterns } => {
                 if let Some(pattern) = patterns.first() {
-                    self.bind_pattern(way, pattern, &Known::Nothing);
+                    self.bind_pattern(way, pattern, &Known::Nothing, false);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The value of the name that `pattern` binds to `value`: any integer of its type when
+    /// nothing is known.
+    fn named(&mut self, way: &mut Way, pattern: &ir::Pattern, value: &Known) -> Known {
+        let kind = self.scope.program.integer_types.get(&pattern.node);
+        match (value, kind) {
+            (Known::Nothing, Some(kind)) => self.any_int(way, Some(*kind)),
+            _ => value.clone(),
         }
     }
 
