@@ -1,12 +1,19 @@
-use std::collections::{BTreeMap, VecDeque};
+//! `aic test` for functions with `#[property]`.
+//!
+//! The program makes the values of its parameters: `Arbitrary` of `std.testing` turns
+//! choices, which are numbers, into a value of any type. This file only chooses a seed for
+//! each run. When the property fails, the program prints the choices of that run, and
+//! [`Shrinker`] looks for a shorter list with smaller numbers that still fails. So it needs
+//! to know nothing about the types, and a smaller value keeps what its generator promises.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Map, Number, Value};
-
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::driver::{has_errors, run_frontend_with_options};
 use crate::effects::every_effect_clause;
 use crate::project_root::package_cache_root;
@@ -17,7 +24,11 @@ use crate::work_dir::WorkDir;
 
 const PROPERTY_CATEGORY: &str = "property-test";
 const DEFAULT_ITERATIONS: usize = 100;
-const MAX_SHRINK_PASSES: usize = 32;
+/// How often a failing property runs again to find a smaller counterexample. Most need
+/// about 100 runs, and lists of structs with texts up to 800.
+const MAX_SHRINK_RUNS: usize = 2000;
+/// The line before each text that `testing.property_choices` and `property_value` print.
+const REPORT_MARKER: &str = "aic-property\n";
 
 fn env_truthy(name: &str, default: bool) -> bool {
     let Some(raw) = std::env::var_os(name) else {
@@ -46,17 +57,16 @@ struct PropertyCase {
 #[derive(Debug, Clone)]
 struct PropertyParam {
     name: String,
-    ty: PropertyType,
+    /// The type as the program writes it.
+    ty: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PropertyType {
-    Int,
-    Float,
-    Bool,
-    String,
-    Vec(Box<PropertyType>),
-    Option(Box<PropertyType>),
+/// The values of one run.
+#[derive(Debug, Clone)]
+struct PropertyValues {
+    /// The choices that make them.
+    choices: Vec<u64>,
+    texts: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -224,23 +234,26 @@ fn run_property_case(
     let binary = compile_property_case(&case.file, &transformed, recorder)?;
 
     let case_seed = compute_case_seed(seed, &case.file, &case.name);
-    let mut rng = Lcg64::new(case_seed);
 
     for iteration in 0..case.iterations {
-        let args = generate_argument_object(&case.params, &mut rng);
-        let iter_seed = case_seed.wrapping_add(iteration as u64);
-        match run_property_binary(&binary.program, &args, iter_seed) {
-            Ok(()) => continue,
-            Err(first_failure) => {
-                let shrunk = shrink_counterexample(&binary.program, case, &args, iter_seed)?;
-                let counterexample = serde_json::to_string(&args)?;
-                let shrunk_value = serde_json::to_string(&shrunk)?;
-                anyhow::bail!(
-                    "iteration={iteration} seed={iter_seed} counterexample={counterexample} shrunk={shrunk_value} failure={}",
-                    format_failure(&first_failure)
-                );
-            }
-        }
+        let run = PropertyRun {
+            program: &binary.program,
+            seed: case_seed.wrapping_add(iteration as u64),
+            arguments: case.params.len(),
+        };
+        let from_seed = run.seed_text();
+        let Err(failure) = run.check(&from_seed) else {
+            continue;
+        };
+        let found = run.values(&from_seed);
+        let shrunk = found.as_ref().map(|found| run.shrink(found));
+        anyhow::bail!(
+            "iteration={iteration} seed={} counterexample={} shrunk={} failure={}",
+            run.seed,
+            render_values(&case.params, found.as_ref()),
+            render_values(&case.params, shrunk.as_ref()),
+            format_failure(&failure)
+        );
     }
 
     Ok(format!(
@@ -261,7 +274,10 @@ fn compile_property_case(
 
     let front = run_frontend_with_options(&test_file, frontend_options(recorder))?;
     if has_errors(&front.diagnostics) {
-        anyhow::bail!("property test typecheck failed: {:#?}", front.diagnostics);
+        anyhow::bail!(
+            "property test typecheck failed: {}",
+            render_errors(&front.diagnostics)
+        );
     }
 
     let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", recorder)?;
@@ -278,49 +294,146 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
     Ok(WorkDir::create_in(&parent, prefix)?)
 }
 
-fn run_property_binary(
-    program: &TestProgram,
-    args: &Value,
+/// The runs of the program with one seed.
+struct PropertyRun<'a> {
+    program: &'a TestProgram,
     seed: u64,
-) -> Result<(), PropertyRunFailure> {
-    let args_json = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
+    /// The number of parameters of the property.
+    arguments: usize,
+}
 
-    let mut command = program.command();
-    command.env("AIC_PROP_ARGS_JSON", args_json);
-    command.env("AIC_TEST_MODE", "1");
-    command.env("AIC_TEST_SEED", seed.to_string());
-    if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
-        command.env("AIC_TEST_TIME_MS", "1767225600000");
-    }
-    let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
-    if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
-        command.env("AIC_TEST_NO_REAL_IO", "1");
-    }
-    if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
-        command.env("AIC_TEST_IO_CAPTURE", "1");
-    }
-    if no_real_io_enabled {
-        if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
-            command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
-        }
-        if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
-            command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
-        }
+impl PropertyRun<'_> {
+    /// What `testing.gen_from_text` reads as the seed.
+    fn seed_text(&self) -> String {
+        format!("seed {}", self.seed as i64)
     }
 
-    match program.output(&mut command) {
-        Ok(output) if output.status.success() => Ok(()),
-        Ok(output) => Err(PropertyRunFailure {
-            status_code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-        }),
-        Err(err) => Err(PropertyRunFailure {
-            status_code: None,
-            stdout: String::new(),
-            stderr: err.to_string(),
-        }),
+    /// Runs the property with the choices that `source` stands for.
+    fn check(&self, source: &str) -> Result<(), PropertyRunFailure> {
+        self.output(source, false).map(|_| ())
     }
+
+    /// The values that the property gets for `source`. `None` when the generators fail.
+    fn values(&self, source: &str) -> Option<PropertyValues> {
+        read_values(&self.output(source, true).ok()?, self.arguments)
+    }
+
+    fn shrink(&self, found: &PropertyValues) -> PropertyValues {
+        let mut best = found.clone();
+        let shrinker = Shrinker::new(&found.choices, |choices: &[u64]| {
+            let source = choices_text(choices);
+            self.check(&source).err()?;
+            best = self.values(&source)?;
+            Some(best.choices.clone())
+        });
+        let choices = shrinker.run();
+        // The last failing list was not always a simpler one.
+        self.values(&choices_text(&choices)).unwrap_or(best)
+    }
+
+    /// The bytes on the standard output of a run without a failure.
+    fn output(&self, source: &str, only_values: bool) -> Result<Vec<u8>, PropertyRunFailure> {
+        let mut command = self.program.command();
+        command.env("AIC_PROP_SOURCE", source);
+        if only_values {
+            command.env("AIC_PROP_VALUES", "1");
+        }
+        command.env("AIC_TEST_MODE", "1");
+        command.env("AIC_TEST_SEED", self.seed.to_string());
+        if std::env::var_os("AIC_TEST_TIME_MS").is_none() {
+            command.env("AIC_TEST_TIME_MS", "1767225600000");
+        }
+        let no_real_io_enabled = env_truthy("AIC_TEST_NO_REAL_IO", true);
+        if std::env::var_os("AIC_TEST_NO_REAL_IO").is_none() {
+            command.env("AIC_TEST_NO_REAL_IO", "1");
+        }
+        if std::env::var_os("AIC_TEST_IO_CAPTURE").is_none() {
+            command.env("AIC_TEST_IO_CAPTURE", "1");
+        }
+        if no_real_io_enabled {
+            if std::env::var_os("AIC_SANDBOX_DIAGNOSTIC_JSON").is_none() {
+                command.env("AIC_SANDBOX_DIAGNOSTIC_JSON", "1");
+            }
+            if std::env::var_os("AIC_SANDBOX_PROFILE").is_none() {
+                command.env("AIC_SANDBOX_PROFILE", "mock-isolation");
+            }
+        }
+
+        match self.program.output(&mut command) {
+            Ok(output) if output.status.success() => Ok(output.stdout),
+            Ok(output) => Err(PropertyRunFailure {
+                status_code: output.status.code(),
+                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            }),
+            Err(err) => Err(PropertyRunFailure {
+                status_code: None,
+                stdout: String::new(),
+                stderr: err.to_string(),
+            }),
+        }
+    }
+}
+
+/// The choices as `testing.gen_from_text` reads them: an `Int` has the same 64 bits.
+fn choices_text(choices: &[u64]) -> String {
+    let numbers: Vec<_> = choices.iter().map(|it| (*it as i64).to_string()).collect();
+    numbers.join(" ")
+}
+
+/// Reads what `testing.property_choices` and then `count` calls of `testing.property_value`
+/// print. A `drop` method can print more before and after each of them.
+fn read_values(stdout: &[u8], count: usize) -> Option<PropertyValues> {
+    let mut rest = stdout;
+    let choices = std::str::from_utf8(next_report(&mut rest)?).ok()?;
+    let choices = choices.split_whitespace().map(|it| it.parse::<i64>().ok());
+    let choices = choices
+        .map(|it| it.map(|it| it as u64))
+        .collect::<Option<_>>()?;
+    let mut texts = Vec::new();
+    for _ in 0..count {
+        let size = std::str::from_utf8(next_report(&mut rest)?).ok()?;
+        let (text, after) = rest.split_at_checked(size.parse().ok()?)?;
+        texts.push(String::from_utf8_lossy(text).into_owned());
+        rest = after;
+    }
+    Some(PropertyValues { choices, texts })
+}
+
+/// The line after the next [`REPORT_MARKER`]. `rest` goes to the line after it.
+fn next_report<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let marker = REPORT_MARKER.as_bytes();
+    let start = rest.windows(marker.len()).position(|it| it == marker)?;
+    let after = &rest[start + marker.len()..];
+    let end = after.iter().position(|byte| *byte == b'\n')?;
+    *rest = &after[end + 1..];
+    Some(&after[..end])
+}
+
+/// `{count: 3, name: "a"}`.
+fn render_values(params: &[PropertyParam], values: Option<&PropertyValues>) -> String {
+    let Some(values) = values else {
+        return "<no values: a generator fails>".to_string();
+    };
+    let shown = params.iter().zip(&values.texts);
+    let shown: Vec<_> = shown
+        .map(|(param, text)| format!("{}: {}", param.name, truncate_text(text, 2000)))
+        .collect();
+    format!("{{{}}}", shown.join(", "))
+}
+
+fn render_errors(diagnostics: &[Diagnostic]) -> String {
+    let errors = diagnostics
+        .iter()
+        .filter(|it| it.severity == Severity::Error);
+    let errors: Vec<_> = errors
+        .map(|error| {
+            let help = error.help.iter().map(|help| format!("; help: {help}"));
+            let help: String = help.collect();
+            format!("error[{}]: {}{help}", error.code, error.message)
+        })
+        .collect();
+    errors.join("\n")
 }
 
 fn format_failure(failure: &PropertyRunFailure) -> String {
@@ -348,229 +461,117 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn shrink_counterexample(
-    program: &TestProgram,
-    case: &PropertyCase,
-    original: &Value,
-    seed: u64,
-) -> anyhow::Result<Value> {
-    let mut current = original.clone();
+/// Looks for the simplest list of choices that `still_fails`, which returns the choices
+/// that a run really used, or `None` when the property holds. A shorter list is simpler,
+/// and so is a smaller number at the first place where two lists differ.
+struct Shrinker<F> {
+    best: Vec<u64>,
+    tried: BTreeSet<Vec<u64>>,
+    runs_left: usize,
+    still_fails: F,
+}
 
-    for _ in 0..MAX_SHRINK_PASSES {
-        let mut changed = false;
+impl<F: FnMut(&[u64]) -> Option<Vec<u64>>> Shrinker<F> {
+    fn new(choices: &[u64], still_fails: F) -> Self {
+        Self {
+            best: without_end_zeros(choices.to_vec()),
+            tried: BTreeSet::new(),
+            runs_left: MAX_SHRINK_RUNS,
+            still_fails,
+        }
+    }
 
-        for param in &case.params {
-            let current_value = current.get(&param.name).cloned().unwrap_or(Value::Null);
-            let candidates = shrink_candidates(&param.ty, &current_value);
-            for candidate in candidates {
-                let mut next = current.clone();
-                if let Some(map) = next.as_object_mut() {
-                    map.insert(param.name.clone(), candidate);
-                } else {
-                    anyhow::bail!("property arguments must be a JSON object");
-                }
+    fn run(mut self) -> Vec<u64> {
+        loop {
+            let before = self.best.clone();
+            self.change_blocks(|list, block| {
+                list.drain(block);
+            });
+            self.lower_numbers();
+            if self.best == before {
+                // Only numbers that have to change together are left. Before, this pass
+                // would take many runs and find little.
+                self.change_blocks(|list, block| list[block].fill(0));
+            }
+            if self.best == before || self.runs_left == 0 {
+                return self.best;
+            }
+        }
+    }
 
-                if run_property_binary(program, &next, seed).is_err() {
-                    current = next;
-                    changed = true;
+    /// Whether the property still fails with `list`, which is the best one then.
+    fn try_list(&mut self, list: Vec<u64>) -> bool {
+        let list = without_end_zeros(list);
+        if self.runs_left == 0 || !self.is_simpler(&list) || !self.tried.insert(list.clone()) {
+            return false;
+        }
+        self.runs_left -= 1;
+        let used = (self.still_fails)(&list).map(without_end_zeros);
+        // A shorter list can lead to other parts, which need more numbers.
+        let Some(used) = used.filter(|used| self.is_simpler(used)) else {
+            return false;
+        };
+        self.best = used;
+        true
+    }
+
+    fn is_simpler(&self, list: &[u64]) -> bool {
+        (list.len(), list) < (self.best.len(), &self.best)
+    }
+
+    /// Tries `change` with the big blocks first, and from the end of the list, because the
+    /// first numbers say what the later ones mean. An item of a list can have any number of
+    /// choices, so the small sizes that are no power of two come last.
+    fn change_blocks(&mut self, change: impl Fn(&mut Vec<u64>, std::ops::Range<usize>)) {
+        let biggest = self.best.len().next_power_of_two();
+        let halves = std::iter::successors(Some(biggest), |size| Some(size / 2));
+        for size in halves.take_while(|size| *size > 0).chain([3, 5, 6, 7]) {
+            let step = if size <= 8 { 1 } else { size };
+            let mut end = self.best.len();
+            while end >= size {
+                let mut list = self.best.clone();
+                change(&mut list, end - size..end);
+                end = match self.try_list(list) {
+                    true => end.min(self.best.len()),
+                    false => end - step.min(end),
+                };
+                if end == 0 {
                     break;
                 }
             }
         }
-
-        if !changed {
-            break;
-        }
     }
 
-    Ok(current)
-}
-
-fn shrink_candidates(ty: &PropertyType, value: &Value) -> Vec<Value> {
-    match ty {
-        PropertyType::Int => shrink_int_candidates(value),
-        PropertyType::Float => shrink_float_candidates(value),
-        PropertyType::Bool => shrink_bool_candidates(value),
-        PropertyType::String => shrink_string_candidates(value),
-        PropertyType::Vec(inner) => shrink_vec_candidates(inner, value),
-        PropertyType::Option(inner) => shrink_option_candidates(inner, value),
-    }
-}
-
-fn shrink_int_candidates(value: &Value) -> Vec<Value> {
-    let Some(current) = value.as_i64() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    push_unique(&mut out, Value::Number(Number::from(0)));
-    push_unique(&mut out, Value::Number(Number::from(current / 2)));
-    let step = if current > 0 {
-        current.saturating_sub(1)
-    } else {
-        current.saturating_add(1)
-    };
-    push_unique(&mut out, Value::Number(Number::from(step)));
-    if current != 0 {
-        push_unique(&mut out, Value::Number(Number::from(current.signum())));
-    }
-    out.retain(|candidate| candidate != value);
-    out
-}
-
-fn shrink_float_candidates(value: &Value) -> Vec<Value> {
-    let Some(current) = value.as_f64() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    push_unique_float(&mut out, 0.0);
-    push_unique_float(&mut out, current / 2.0);
-    if current > 0.0 {
-        push_unique_float(&mut out, 1.0);
-    } else if current < 0.0 {
-        push_unique_float(&mut out, -1.0);
-    }
-    out.retain(|candidate| candidate != value);
-    out
-}
-
-fn shrink_bool_candidates(value: &Value) -> Vec<Value> {
-    match value.as_bool() {
-        Some(true) => vec![Value::Bool(false)],
-        _ => Vec::new(),
-    }
-}
-
-fn shrink_string_candidates(value: &Value) -> Vec<Value> {
-    let Some(current) = value.as_str() else {
-        return Vec::new();
-    };
-    if current.is_empty() {
-        return Vec::new();
-    }
-
-    let chars = current.chars().collect::<Vec<_>>();
-    let half = chars.iter().take(chars.len() / 2).collect::<String>();
-    let first = chars.first().map(|ch| ch.to_string()).unwrap_or_default();
-
-    let mut out = Vec::new();
-    push_unique(&mut out, Value::String(String::new()));
-    if !half.is_empty() {
-        push_unique(&mut out, Value::String(half));
-    }
-    push_unique(&mut out, Value::String(first));
-    out.retain(|candidate| candidate != value);
-    out
-}
-
-fn shrink_vec_candidates(inner: &PropertyType, value: &Value) -> Vec<Value> {
-    let Some(current) = value.as_array() else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-
-    if !current.is_empty() {
-        push_unique(&mut out, Value::Array(Vec::new()));
-
-        let half_len = current.len() / 2;
-        if half_len > 0 {
-            push_unique(&mut out, Value::Array(current[..half_len].to_vec()));
-        }
-
-        push_unique(
-            &mut out,
-            Value::Array(current[..current.len() - 1].to_vec()),
-        );
-    }
-
-    for (index, element) in current.iter().enumerate() {
-        for shrunk in shrink_candidates(inner, element) {
-            let mut next = current.to_vec();
-            next[index] = shrunk;
-            push_unique(&mut out, Value::Array(next));
-        }
-    }
-
-    out.retain(|candidate| candidate != value);
-    out
-}
-
-fn shrink_option_candidates(inner: &PropertyType, value: &Value) -> Vec<Value> {
-    if value.is_null() {
-        return Vec::new();
-    }
-
-    let mut out = Vec::new();
-    push_unique(&mut out, Value::Null);
-    for shrunk in shrink_candidates(inner, value) {
-        push_unique(&mut out, shrunk);
-    }
-    out.retain(|candidate| candidate != value);
-    out
-}
-
-fn push_unique(values: &mut Vec<Value>, candidate: Value) {
-    if !values.iter().any(|current| current == &candidate) {
-        values.push(candidate);
-    }
-}
-
-fn push_unique_float(values: &mut Vec<Value>, candidate: f64) {
-    if !candidate.is_finite() {
-        return;
-    }
-    let Some(number) = Number::from_f64(candidate) else {
-        return;
-    };
-    push_unique(values, Value::Number(number));
-}
-
-fn generate_argument_object(params: &[PropertyParam], rng: &mut Lcg64) -> Value {
-    let mut out = Map::new();
-    for param in params {
-        out.insert(param.name.clone(), generate_value(&param.ty, rng, 0));
-    }
-    Value::Object(out)
-}
-
-fn generate_value(ty: &PropertyType, rng: &mut Lcg64, depth: usize) -> Value {
-    match ty {
-        PropertyType::Int => Value::Number(Number::from(rng.range_i64(-100, 100))),
-        PropertyType::Float => {
-            let numerator = rng.range_i64(-10_000, 10_000) as f64;
-            let denominator = rng.range_i64(1, 100) as f64;
-            let value = numerator / denominator;
-            Value::Number(Number::from_f64(value).unwrap_or_else(|| Number::from(0)))
-        }
-        PropertyType::Bool => Value::Bool(rng.next_bool()),
-        PropertyType::String => Value::String(generate_ascii_string(rng)),
-        PropertyType::Vec(inner) => {
-            let max_len = if depth >= 4 { 2 } else { 4 };
-            let len = rng.range_i64(0, max_len) as usize;
-            let mut values = Vec::with_capacity(len);
-            for _ in 0..len {
-                values.push(generate_value(inner, rng, depth + 1));
+    /// Looks for the smallest number at each place: 0, or the end of a binary search.
+    fn lower_numbers(&mut self) {
+        let mut at = 0;
+        while at < self.best.len() {
+            let mut holds_with = None;
+            while let Some(fails_with) = self.best.get(at).copied() {
+                let next = match holds_with {
+                    None => 0,
+                    Some(low) => low + (fails_with - low) / 2,
+                };
+                if next >= fails_with || holds_with == Some(next) {
+                    break;
+                }
+                let mut list = self.best.clone();
+                list[at] = next;
+                if !self.try_list(list) {
+                    holds_with = Some(next);
+                }
             }
-            Value::Array(values)
-        }
-        PropertyType::Option(inner) => {
-            if rng.next_bool() {
-                Value::Null
-            } else {
-                generate_value(inner, rng, depth + 1)
-            }
+            at += 1;
         }
     }
 }
 
-fn generate_ascii_string(rng: &mut Lcg64) -> String {
-    let len = rng.range_i64(0, 12) as usize;
-    let mut out = String::with_capacity(len);
-    for _ in 0..len {
-        let code = rng.range_i64(32, 126) as u8;
-        out.push(char::from(code));
+/// After the end of the list all choices are 0.
+fn without_end_zeros(mut choices: Vec<u64>) -> Vec<u64> {
+    while choices.last() == Some(&0) {
+        choices.pop();
     }
-    out
+    choices
 }
 
 fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
@@ -580,17 +581,11 @@ fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
         let TestKind::Property { iterations } = test.kind else {
             continue;
         };
-        let typed_params = parse_property_parameters(&test.signature).and_then(|params| {
+        let typed_params = parse_property_parameters(&test.signature).map(|params| {
+            let params = params.into_iter();
             params
-                .into_iter()
-                .map(|(name, raw_ty)| match parse_property_type(&raw_ty) {
-                    Ok(ty) => Ok(PropertyParam { name, ty }),
-                    Err(err) => Err(format!(
-                        "unsupported property parameter type `{raw_ty}` in `{}`: {err}",
-                        test.name
-                    )),
-                })
-                .collect::<Result<Vec<_>, _>>()
+                .map(|(name, ty)| PropertyParam { name, ty })
+                .collect()
         });
         let (params, discovery_error) = match typed_params {
             Ok(params) => (params, None),
@@ -667,53 +662,6 @@ fn parse_property_parameters(signature: &str) -> Result<Vec<(String, String)>, S
     Ok(params)
 }
 
-fn parse_property_type(raw: &str) -> anyhow::Result<PropertyType> {
-    let trimmed = raw.trim();
-    match trimmed {
-        "Int" => return Ok(PropertyType::Int),
-        "Float" | "Float64" => return Ok(PropertyType::Float),
-        "Bool" => return Ok(PropertyType::Bool),
-        "String" => return Ok(PropertyType::String),
-        _ => {}
-    }
-
-    if let Some(inner) = strip_outer_generic(trimmed, "Vec") {
-        return Ok(PropertyType::Vec(Box::new(parse_property_type(inner)?)));
-    }
-
-    if let Some(inner) = strip_outer_generic(trimmed, "Option") {
-        return Ok(PropertyType::Option(Box::new(parse_property_type(inner)?)));
-    }
-
-    anyhow::bail!("supported types are Int, Float, Bool, String, Vec[T], Option[T]")
-}
-
-fn strip_outer_generic<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
-    let rest = raw.strip_prefix(name)?.trim_start();
-    if !rest.starts_with('[') || !rest.ends_with(']') {
-        return None;
-    }
-
-    let mut depth = 0i32;
-    for (idx, ch) in rest.char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    if idx != rest.len() - 1 {
-                        return None;
-                    }
-                    return Some(rest[1..rest.len() - 1].trim());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    None
-}
-
 fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
@@ -750,76 +698,45 @@ fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
 
 fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyhow::Result<String> {
     let tests = TestFile::new(source);
-    let runnable = tests.runnable(&["std.io", "std.env", "std.json"]);
-    let stem = sanitize_identifier(&case.name);
-    let struct_name = format!("PropertyArgs{stem}");
-    let run_name = format!("property_run_{}", stem.to_ascii_lowercase());
-    let exec_name = format!("property_exec_{}", stem.to_ascii_lowercase());
-
-    let struct_fields = case
-        .params
-        .iter()
-        .map(|param| format!("    {}: {},", param.name, render_property_type(&param.ty)))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let arg_expr = case
-        .params
-        .iter()
-        .map(|param| format!("decoded.{}", param.name))
-        .collect::<Vec<_>>()
-        .join(", ");
-
+    let runnable = tests.runnable(&["std.io", "std.env", "std.testing"]);
     let test = tests.functions().iter().find(|it| it.name == case.name);
     let every_effect = every_effect_clause(test.map_or("", |it| it.signature.as_str()));
+    let mut values = String::new();
+    for (index, PropertyParam { ty, .. }) in case.params.iter().enumerate() {
+        values.push_str(&format!(
+            "    let property_value_{index}: {ty} = testing.Arbitrary::arbitrary::[{ty}](&mut property_gen);\n"
+        ));
+    }
+    let count = case.params.len();
+    let shown = |index| format!("        testing.property_value(property_value_{index});\n");
+    let shown: String = (0..count).map(shown).collect();
+    let args: Vec<_> = (0..count)
+        .map(|it| format!("property_value_{it}"))
+        .collect();
+    let args = args.join(", ");
     Ok(format!(
-        "{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int {every_effect} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int {every_effect} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int {every_effect} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
-        runnable,
-        struct_name,
-        struct_fields,
-        exec_name,
-        struct_name,
-        case.name,
-        arg_expr,
-        run_name,
-        struct_name,
-        exec_name,
-        run_name,
+        r#"{runnable}
+fn main() -> Int {every_effect} {{
+    let property_source = match env.get("AIC_PROP_SOURCE") {{
+        Ok(text) => text,
+        Err(_) => "",
+    }};
+    let property_is_shown = match env.get("AIC_PROP_VALUES") {{
+        Ok(_) => true,
+        Err(_) => false,
+    }};
+    let mut property_gen = testing.gen_from_text(property_source);
+{values}
+    if property_is_shown {{
+        testing.property_choices(&property_gen);
+{shown}        return 0;
+    }};
+    {}({args});
+    0
+}}
+"#,
+        case.name
     ))
-}
-
-fn sanitize_identifier(raw: &str) -> String {
-    let mut out = raw
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>();
-
-    if out.is_empty() {
-        out.push('P');
-        return out;
-    }
-
-    let starts_with_letter = out
-        .chars()
-        .next()
-        .map(|ch| ch.is_ascii_alphabetic())
-        .unwrap_or(false);
-    if !starts_with_letter {
-        out.insert(0, 'P');
-    }
-
-    out
-}
-
-fn render_property_type(ty: &PropertyType) -> String {
-    match ty {
-        PropertyType::Int => "Int".to_string(),
-        PropertyType::Float => "Float".to_string(),
-        PropertyType::Bool => "Bool".to_string(),
-        PropertyType::String => "String".to_string(),
-        PropertyType::Vec(inner) => format!("Vec[{}]", render_property_type(inner)),
-        PropertyType::Option(inner) => format!("Option[{}]", render_property_type(inner)),
-    }
 }
 
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
@@ -839,43 +756,254 @@ fn is_fixture_harness_path(path: &Path) -> bool {
     })
 }
 
-#[derive(Debug, Clone)]
-struct Lcg64 {
-    state: u64,
-}
-
-impl Lcg64 {
-    fn new(seed: u64) -> Self {
-        Self {
-            state: seed ^ 0x9e3779b97f4a7c15,
-        }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1);
-        self.state
-    }
-
-    fn next_bool(&mut self) -> bool {
-        self.next_u64() & 1 == 1
-    }
-
-    fn range_i64(&mut self, min_inclusive: i64, max_inclusive: i64) -> i64 {
-        if min_inclusive >= max_inclusive {
-            return min_inclusive;
-        }
-        let span = (max_inclusive - min_inclusive + 1) as u64;
-        min_inclusive + (self.next_u64() % span) as i64
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use tempfile::tempdir;
 
-    use super::{discover_property_tests, parse_property_parameters, run_property_tests};
+    use super::{
+        discover_property_tests, parse_property_parameters, read_values, run_property_tests,
+        Shrinker, MAX_SHRINK_RUNS,
+    };
+    use crate::test_harness::HarnessReport;
+
+    fn run_file(source: &str) -> HarnessReport {
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join("properties.aic"), source).expect("write property tests");
+        run_property_tests(dir.path(), None, 7).expect("run property tests")
+    }
+
+    /// The details of the property `name`, which fails.
+    fn failure<'a>(report: &'a HarnessReport, name: &str) -> &'a str {
+        let ending = format!("::{name}");
+        let case = report.cases.iter().find(|it| it.file.ends_with(&ending));
+        let case = case.unwrap_or_else(|| panic!("no case {name}: {report:#?}"));
+        assert!(!case.passed, "{case:#?}");
+        &case.details
+    }
+
+    /// The items of a list that choices describe: 1 for one more item, then its value.
+    fn items_of(choices: &[u64]) -> (Vec<u64>, Vec<u64>) {
+        let mut left = choices.iter().copied();
+        let (mut used, mut items) = (Vec::new(), Vec::new());
+        loop {
+            let has_more = left.next().unwrap_or(0).min(1);
+            used.push(has_more);
+            if has_more == 0 {
+                return (used, items);
+            }
+            let item = left.next().unwrap_or(0).min(200);
+            used.push(item);
+            items.push(item);
+        }
+    }
+
+    #[test]
+    fn shrinking_finds_the_shortest_list_with_the_smallest_numbers() {
+        let shrink = |choices: &[u64], fails: fn(&[u64]) -> bool| {
+            let shrinker = Shrinker::new(choices, |choices: &[u64]| {
+                let (used, items) = items_of(choices);
+                fails(&items).then_some(used)
+            });
+            items_of(&shrinker.run()).1
+        };
+        let start = [1, 7, 1, 150, 1, 0, 1, 90, 1, 3, 0];
+        assert_eq!(
+            shrink(&start, |items| items.iter().any(|it| *it > 41)),
+            [42]
+        );
+        assert_eq!(shrink(&start, |items| items.len() > 2), [0, 0, 0]);
+        assert_eq!(
+            shrink(&start, |items| items.iter().sum::<u64>() > 200),
+            [111, 90]
+        );
+        assert_eq!(shrink(&start, |items| !items.is_sorted()), [1, 0]);
+        // It ends with the start when nothing simpler fails.
+        assert_eq!(
+            shrink(&start, |items| items == [7, 150, 0, 90, 3]),
+            [7, 150, 0, 90, 3]
+        );
+    }
+
+    /// A list of lines, each with a text, a size and a count, as `Arbitrary` makes them.
+    fn lines_of(choices: &[u64]) -> (Vec<u64>, Vec<(usize, u64, u64)>) {
+        let mut left = choices.iter().copied();
+        let mut used = Vec::new();
+        let mut next = |last: u64| {
+            let choice = left.next().unwrap_or(0).min(last);
+            used.push(choice);
+            choice
+        };
+        let mut lines = Vec::new();
+        while lines.len() < 8 && next(1) == 1 {
+            let mut letters = 0;
+            while letters < 12 && next(1) == 1 {
+                next(94);
+                letters += 1;
+            }
+            lines.push((letters, next(1), next(100)));
+        }
+        (used, lines)
+    }
+
+    #[test]
+    fn shrinking_ends_with_the_same_lines_for_each_start() {
+        let mut random = 1u64;
+        for start in 0..300 {
+            // Eight lines with up to 12 letters each, and two or more large ones.
+            let mut choices = Vec::new();
+            for line in 0..8 {
+                choices.push(1);
+                let mut below = |count: u64| {
+                    random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (random >> 33) % count
+                };
+                let letters = below(13);
+                for _ in 0..letters {
+                    choices.extend([1, below(95)]);
+                }
+                if letters < 12 {
+                    choices.push(0);
+                }
+                let size = if line % 4 == 1 { 1 } else { below(2) };
+                choices.extend([size, 5 + below(96)]);
+            }
+            let mut runs = 0;
+            let shrinker = Shrinker::new(&choices, |choices: &[u64]| {
+                runs += 1;
+                let (used, lines) = lines_of(choices);
+                let large = lines.iter().filter(|it| it.1 == 1 && it.2 > 4);
+                (large.count() > 1).then_some(used)
+            });
+            let lines = lines_of(&shrinker.run()).1;
+            assert_eq!(lines, [(0, 1, 5), (0, 1, 5)], "start {start}: {choices:?}");
+            assert!(runs < MAX_SHRINK_RUNS, "start {start}: {runs}");
+        }
+    }
+
+    #[test]
+    fn shrinking_changes_numbers_together() {
+        let shrinker = Shrinker::new(&[93, 93], |choices: &[u64]| {
+            let mut both = choices.to_vec();
+            both.resize(2, 0);
+            (both[0] == both[1]).then_some(both)
+        });
+        assert_eq!(shrinker.run(), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn shrinking_ends_after_a_number_of_runs() {
+        let mut runs = 0;
+        let start: Vec<u64> = (1..2000).collect();
+        let shrinker = Shrinker::new(&start, |choices: &[u64]| {
+            runs += 1;
+            (choices.len() % 7 == 3).then(|| choices.to_vec())
+        });
+        shrinker.run();
+        assert!(runs <= MAX_SHRINK_RUNS, "{runs}");
+    }
+
+    #[test]
+    fn values_can_have_any_text_and_output_around_them() {
+        let text = "a\naic-property\n9";
+        let output = "made a value\naic-property\n3 -1 0 \ndropped\naic-property\n16\n";
+        let output = format!("{output}{text}\ndropped\naic-property\n0\n\n");
+        let read = |count| read_values(output.as_bytes(), count);
+        let values = read(2).expect("values");
+        assert_eq!(values.choices, [3, u64::MAX, 0]);
+        assert_eq!(values.texts, [text, ""]);
+        assert!(read(3).is_none());
+        assert!(read_values(b"", 0).is_none());
+        assert!(read_values(b"aic-property\n1 \naic-property\n9\nab\n", 1).is_none());
+    }
+
+    #[test]
+    fn properties_get_values_of_all_types_with_arbitrary() {
+        let report = run_file(
+            r#"
+import std.iterator;
+import std.vec;
+
+#[derive(Debug, Arbitrary)]
+enum Size { Small, Large }
+
+#[derive(Debug, Arbitrary)]
+struct Line { name: String, size: Size, count: UInt8 }
+
+#[property(iterations = 20)]
+fn prop_lists_and_options(all: Vec[Int], one: Option[String], pair: (Vec[Bool], Char)) -> () {
+    assert(all.len() <= 8);
+    for item in all { assert(item >= -100 && item <= 100); };
+}
+
+#[property(iterations = 20)]
+fn prop_derived(line: Line, lines: Vec[Line], result: Result[Line, Size]) -> () {
+    assert(line.count <= 100u8);
+}
+
+#[property]
+fn prop_two_large(lines: Vec[Line]) -> () {
+    let mut large = 0;
+    for line in lines { if line.size == Large() && line.count > 4u8 { large += 1; }; };
+    assert(large < 2);
+}
+
+#[property(iterations = 400)]
+fn prop_below(a: Int, b: Option[Int]) -> () {
+    assert(a > -20 || b.unwrap_or(0) < 7);
+}
+"#,
+        );
+        assert_eq!((report.total, report.failed), (4, 2), "{report:#?}");
+        let line = "Line { name: \"\", size: Large, count: 5 }";
+        let shrunk = format!("shrunk={{lines: [{line}, {line}]}} failure=status=");
+        let details = failure(&report, "prop_two_large");
+        assert!(details.contains(&shrunk), "{details}");
+        assert!(
+            details.contains("counterexample={lines: [Line { name: "),
+            "{details}"
+        );
+        let details = failure(&report, "prop_below");
+        assert!(details.contains("shrunk={a: -20, b: Some(7)}"), "{details}");
+    }
+
+    #[test]
+    fn a_property_without_values_says_why() {
+        let report = run_file(
+            r#"
+import std.testing;
+struct Hidden { n: Int }
+impl Arbitrary[Hidden] { fn arbitrary(gen: RefMut[Gen]) -> Hidden { Hidden { n: gen.int_in(0, 9) } } }
+struct Broken { n: Int }
+impl Arbitrary[Broken] { fn arbitrary(gen: RefMut[Gen]) -> Broken { Broken { n: 1 / (gen.int_in(0, 9) * 0) } } }
+struct Plain { n: Int }
+
+#[property]
+fn prop_hidden(h: Hidden) -> () effects { panic } { assert(h.n < 3); }
+
+#[property]
+fn prop_broken(b: Broken) -> () effects { panic } { assert(true); }
+
+#[property]
+fn prop_plain(p: Plain) -> () effects { panic } { assert(true); }
+"#,
+        );
+        assert_eq!((report.total, report.failed), (3, 3), "{report:#?}");
+        let details = failure(&report, "prop_hidden");
+        assert!(details.contains("shrunk={h: <Hidden>}"), "{details}");
+        let details = failure(&report, "prop_broken");
+        assert!(
+            details.contains("counterexample=<no values: a generator fails>"),
+            "{details}"
+        );
+        let details = failure(&report, "prop_plain");
+        assert!(
+            details.starts_with("property test typecheck failed: error[E1258]"),
+            "{details}"
+        );
+        assert!(details.contains("#[derive(Arbitrary)]"), "{details}");
+    }
 
     #[test]
     fn parses_property_signature_with_supported_types() {
