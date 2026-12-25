@@ -1386,22 +1386,27 @@ fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
 /// Moves `scratch/new` to `dst`, and what was there into `scratch`.
 fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
     let new = scratch.join("new");
-    for attempt in 0..8 {
+    let mut attempt = 0;
+    loop {
         let Err(error) = fs::rename(&new, dst) else {
             return Ok(());
         };
-        let is_taken = matches!(
+        // `dst` can be gone by now, because another process does the same. So the kind
+        // of the error counts too.
+        let was_there = matches!(
             error.kind(),
             ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists
         );
-        if !is_taken && !dst.exists() {
+        if !was_there && !dst.exists() {
             return Err(error);
         }
-        // The old entry can be gone by now, because another process does the same.
+        if attempt == 8 {
+            // Each time, another process was faster. Its copy is as new as this one.
+            return Ok(());
+        }
         let _ = fs::rename(dst, scratch.join(format!("old-{attempt}")));
+        attempt += 1;
     }
-    // Each time, another process was faster. Its copy is as new as this one.
-    Ok(())
 }
 
 fn is_copied(name: &str) -> bool {
