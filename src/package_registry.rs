@@ -387,14 +387,11 @@ fn canonical_or_self(path: PathBuf) -> PathBuf {
     machine_paths::canonical_machine_path_buf(&path)
 }
 
-fn registry_root(override_root: Option<&Path>) -> Result<PathBuf, Diagnostic> {
-    if let Some(path) = override_root {
-        return Ok(canonical_or_self(path.to_path_buf()));
-    }
-
+fn registry_root() -> Result<PathBuf, Diagnostic> {
     if let Ok(path) = std::env::var(ENV_REGISTRY_ROOT) {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
+            check_is_folder(trimmed, &format!("`{ENV_REGISTRY_ROOT}`"), Path::new("."))?;
             return Ok(canonical_or_self(PathBuf::from(trimmed)));
         }
     }
@@ -412,6 +409,20 @@ fn registry_root(override_root: Option<&Path>) -> Result<PathBuf, Diagnostic> {
 
     Ok(canonical_or_self(
         PathBuf::from(home).join(".aic").join("registry"),
+    ))
+}
+
+/// Refuses an address as the place of a registry. The message names only where the
+/// address is written, because a user name or a token can be in it.
+fn check_is_folder(place: &str, written_in: &str, file: &Path) -> Result<(), Diagnostic> {
+    if !manifest::is_address(place.trim()) {
+        return Ok(());
+    }
+    Err(diag_with_help(
+        "E2116",
+        format!("{written_in} has an address, and `aic` supports only a folder as a registry"),
+        file,
+        "give the path of a folder, for example of a shared drive or of a copy of the registry",
     ))
 }
 
@@ -551,6 +562,9 @@ fn resolve_registry(
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from("."));
+            for place in std::iter::once(&entry.path).chain(&entry.mirrors) {
+                check_is_folder(place, &format!("the registry `{alias}`"), &loaded.path)?;
+            }
             let mut roots = Vec::new();
             let primary = canonical_or_self(resolve_config_path_value(&base, &entry.path));
             roots.push(primary);
@@ -579,6 +593,7 @@ fn resolve_registry(
     }
 
     if let Some(selected) = options.registry.as_deref() {
+        check_is_folder(selected, "`--registry`", Path::new("."))?;
         let root = canonical_or_self(PathBuf::from(selected));
         let portable_name = root.file_name().map_or_else(
             || "folder".to_string(),
@@ -595,7 +610,7 @@ fn resolve_registry(
         });
     }
 
-    let root = registry_root(None)?;
+    let root = registry_root()?;
     Ok(ResolvedRegistry {
         roots: vec![root],
         private: false,

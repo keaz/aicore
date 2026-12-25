@@ -70,6 +70,8 @@ aic pkg search <query> [--registry <alias-or-path>] [--registry-config aic.regis
 aic pkg install <name@requirement>... [--path <project-dir>] [--registry <alias-or-path>] [--registry-config aic.registry.json] [--token ...]
 ```
 
+A registry is a folder. `aic` does not read one from the network: an address such as `https://...` is an error (`E2116`) in `--registry`, in `AIC_PKG_REGISTRY` and in `aic.registry.json`. Use the path of a shared drive, or of a copy that another tool brings to the computer.
+
 Version requirement forms:
 
 - wildcard: `*`

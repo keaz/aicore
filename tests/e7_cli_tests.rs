@@ -7933,6 +7933,41 @@ fn pkg_private_registry_auth_and_scope_workflow() {
 }
 
 #[test]
+fn an_address_is_no_registry() {
+    // It was read as a folder, so `aic pkg search` found no packages (defect 116).
+    let project = tempdir().expect("project");
+    write_consumer_project(project.path());
+    let root = project.path().to_str().expect("path");
+    let address = "https://user:secret@example.com/registry";
+    let refused = |output: &std::process::Output, place: &str| {
+        let diag = expect_package_diagnostic(output, "E2116");
+        assert_eq!(
+            diag["message"],
+            format!("{place} has an address, and `aic` supports only a folder as a registry")
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
+    };
+
+    let search = ["pkg", "search", "util", "--json"];
+    let install = ["pkg", "install", "util", "--path", root, "--json"];
+    let publish = ["pkg", "publish", root, "--json"];
+    for command in [&search[..], &install, &publish] {
+        let output = run_aic(&[command, &["--registry", address]].concat());
+        refused(&output, "`--registry`");
+        let output = run_aic_with_env(command, &[("AIC_PKG_REGISTRY", address)]);
+        refused(&output, "`AIC_PKG_REGISTRY`");
+    }
+    for entry in [
+        format!(r#"{{ "path": "{address}" }}"#),
+        format!(r#"{{ "path": "registry", "mirrors": ["{address}"] }}"#),
+    ] {
+        let config = format!(r#"{{ "default": "main", "registries": {{ "main": {entry} }} }}"#);
+        fs::write(project.path().join("aic.registry.json"), config).expect("write config");
+        refused(&run_aic(&install), "the registry `main`");
+    }
+}
+
+#[test]
 fn pkg_mirror_fallback_and_misconfigured_credentials_are_diagnostic() {
     let primary_registry = tempdir().expect("primary");
     let mirror_registry = tempdir().expect("mirror");
