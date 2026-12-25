@@ -240,7 +240,12 @@ Notes:
   - `aic context` and `aic symbols` show the mode `changes`;
   - the functions of `std.map` and `std.set` have their marks, and all examples pass.
   - Open question, to settle before the code: how the type of a closure shows that the closure changes a captured map. The proposal recommends a control effect, like `panic`.
-- **2.10** [Proposal 2](agent-features-proposal.md#2-no-value-is-lost-in-silence). `E6008` becomes an error with an automatic fix (`found = found.push(n);`). A `Result` that nobody uses is an error too, also from a call with effects. `let _ = ..` is the only way to ignore a value on purpose. An unused variable is a warning by default.
+- **2.10** [Proposal 2](agent-features-proposal.md#2-no-value-is-lost-in-silence). `E6008` becomes an error with an automatic fix (`found = found.push(n);`). A `Result` that nobody uses is an error too, also from a call with effects. `let _ = ..` is the only way to ignore a value on purpose. An unused variable is a warning by default. Done, the issue is still open:
+  - *Rule:* the type decides, not the effects. `E6009` is each ignored `Result`, also of a method, a function value, a `dyn` value, a variable, the last expression of a loop body or a branch, and an `async` call without `await`. A call that does nothing else stays `E6008`, and a value that must be ended stays `E2025`.
+  - *Fix:* `aic diag apply-fixes` writes `v = v.push(x);` for a variable that can change and for its fields, and `*out = ..` for a `RefMut`. For a parameter, a loop variable and a captured variable, the help says what to declare. `E6009` has no fix, because only the author knows whether the error matters.
+  - *Unused variables:* `E6006` needs no flag in `aic check`, `aic diag`, the daemon and the editor. It says nothing about the parameters of a trait method, because the trait decides them.
+  - *Limits:* an ignored `Option` of a call with effects is valid, and so is a `Task` whose `Result` nobody joins. A program with an error has no `E6006`.
+  - Example `examples/core/unused_result.aic` (prints `6 numbers, 2 lines`); `unused_result_invalid.aic` shows both errors.
 - **2.11** Part (a) of [proposal 3](agent-features-proposal.md#3-contracts-are-tried-without-a-test-and-weak-ones-show-it). A clause that is true for each result, a test without a check, a check of constants and a check of a value with itself are reported. Today such a clause gets the note "discharged at compile time". Part (b), the made-up values, comes after the release.
 - **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `aic diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
 - **2.13 to 2.16** Added on 2026-12-26 by a decision of the user: the language contains only language features. The rule is in `AGENTS.md`, and [the capability boundary](service-and-p2p-capability-boundary.md#the-rule) says what may be in `std`. They remove attributes, a command and modules, so they come before the first release. Where the packages live is to be decided before 2.14.
@@ -791,9 +796,9 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
 | `E5040` | a program with TLS and no OpenSSL at build time |
-| `E6008` | warning for an unused result (no issue); an error with [#550] (2.10) |
-| `E6009` | [#550] (2.10): an unused `Result` of a call with effects |
-| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E6008` | [#550] (2.10): an unused result of a call that does nothing else |
+| `E6009` | [#550] (2.10): an ignored `Result` |
+| `E0011`+, `E1112`-`E1199`, `E2131`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 

@@ -98,7 +98,7 @@ fn main() -> Int effects { io } capabilities { io } {
 | `map.get(m, key)` | `Option[V]`: a copy of the value |
 | `map.insert(m, key, value)`, `map.remove(m, key)` | the same map; `m` has changed |
 | `map.entries(m)` | a `Vec` of entries with the fields `key` and `value`; `m` stays usable |
-| `vec.push(v, x)`, `vec.set(v, i, x)`, `vec.insert(v, i, x)`, `vec.remove_at(v, i)` | the new vector; `v` stays as it was, so write `v = vec.push(v, x);` (as a statement alone it does nothing, warning `E6008`) |
+| `vec.push(v, x)`, `vec.set(v, i, x)`, `vec.insert(v, i, x)`, `vec.remove_at(v, i)` | the new vector; `v` stays as it was, so write `v = vec.push(v, x);` (as a statement alone it does nothing, error `E6008`) |
 | `vec.pop(v)` | the vector without its last element, and not the element: read `vec.last(v)` first |
 | `vec.first(v)`, `vec.last(v)`, `vec.get(v, i)` | `Option[T]`; `v[i]` gives the element itself, and panics when there is none |
 | `vec.take_at(v, i)`, `vec.swap_remove(v, i)` | `(Option[T], Vec[T])`: the element and the rest, or `None` and the whole vector when there is no element `i` |
@@ -471,7 +471,7 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
         }
     }) else { return 1; };
     match join_value(task) {
-        Err(Panic) => { clear_panic(counter); },
+        Err(Panic) => { let _ = clear_panic(counter); },
         _ => (),
     };
     match lock(counter) {
@@ -498,8 +498,9 @@ fn start(seen: Mutex[Vec[Int]]) -> Result[Receiver[Int], ConcurrencyError] effec
     let (out, input) = try_channel::[Int]()?;
     for n in 1..4 {
         try_spawn(|| -> () {
-            record(seen, n);
-            send(out, n);
+            // Nobody waits for this task, so it ignores its errors on purpose.
+            let _ = record(seen, n);
+            let _ = send(out, n);
         })?;
     };
     Ok(input)                           // `out` ends; each task has its own copy

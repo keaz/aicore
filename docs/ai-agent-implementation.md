@@ -714,8 +714,8 @@ Diagnostics:
 ```
 
 - Runnable modes hold single-file programs (one line, `|` written as `\|`):
-  - `check`: `aic check` reports the code for the trigger.
-  - `warn-unused`: `aic check --warn-unused` reports it (unused-analysis warnings). `src/unused_analysis.rs` finds the uses through `src/type_names.rs` and the calls that the checker resolved, and an import is reported only when the program compiles without it.
+  - `check`: `aic check` reports the code for the trigger. This includes `E6006`, which `unused_analysis::unused_variables` adds after the front end in `aic check`, `aic diag`, the daemon and the language server.
+  - `warn-unused`: only `aic check --warn-unused` reports it (unused-analysis warnings). `src/unused_analysis.rs` finds the uses through `src/type_names.rs` and the calls that the checker resolved, and an import is reported only when the program compiles without it.
   - `build`: the trigger passes the checker and code generation reports the code.
   - The fix must not report the code and must have no error diagnostics at all.
 - Described modes are not run; their trigger/fix cells say how the code is produced and resolved:
@@ -724,7 +724,7 @@ Diagnostics:
   always pre-empts; the row names the code users see instead), `reserved` (never emitted),
   `retired` (no longer emitted).
 - `tests/diagnostic_catalog_tests.rs` (run by `make test-unit`) parses the table, runs every runnable
-  trigger and fix through `driver::run_frontend` (plus `unused_analysis` for `warn-unused`, plus
+  trigger and fix through `driver::run_frontend` (plus `unused_analysis` for `check` and `warn-unused`, plus
   `codegen` for `build`), and fails when:
   - a registered code has no row, a row names an unregistered code, or a code has two rows;
   - a row is malformed (wrong cell count, unknown mode, trigger/fix not one code span);
@@ -1780,12 +1780,16 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Paths with different integer types, and paths that become a `dyn` value: `converted_type_of_paths` (`src/typecheck/branch_types.rs`) chooses the type of an `if`, `match` or `loop`. The type is recorded for the expression, and code generation converts the value at the end of each path (`widen_path_value`, `store_match_arm_value`). Where a `dyn` value is expected, code generation takes the recorded type, not the expected one: `Int` and `Int8` paths first become an `Int` when `Int8` has no `impl`. A loop collects its breaks in `LoopContext::breaks` and compares them at its end.
 - Tests: `tests/number_literal_tests.rs`. Examples: `examples/core/number_literal_types.aic` and `examples/core/number_literal_out_of_range_invalid.aic` (`E1204`), `examples/core/branch_integer_types.aic`.
 
-## Unused Results (`E6008`)
+## Unused Results (`E6008`, `E6009`)
 
 - `src/typecheck/unused_results.rs` runs after the check of each function body, so it has the types and the functions that the calls mean (`call_symbols`). A default method that an `impl` inherits is not checked again.
-- The declaration of the function decides (`can_act`), not the types at the call: a function can do nothing with a value of an unbounded type parameter. A new type of the runtime that changes in place belongs in `HANDLE_TYPES` or `COUNTED_TYPES` of `src/ownership.rs`; then calls with it give no warning.
-- It says nothing about calls of trait methods through a bound or a `dyn` value, and nothing about function values.
-- Tests: `tests/unused_result_tests.rs`.
+- `Finder` walks the body and knows for each expression whether something uses its value (`Fate`). A call that does nothing else is `E6008`. Each other expression whose type is a `Result`, or an `Async` of one, is `E6009`; effects do not matter. A value with a part that must be ended (`#[must_end(..)]`) has `E2025` alone.
+- For `E6008` the declaration of the function decides (`can_act`), not the types at the call: a function can do nothing with a value of an unbounded type parameter. A new type of the runtime that changes in place belongs in `HANDLE_TYPES` or `COUNTED_TYPES` of `src/ownership.rs`; then calls with it give no error.
+- `E6008` says nothing about calls of trait methods through a bound or a `dyn` value, and nothing about function values. A `Result` of such a call is `E6009`.
+- The help and the fix of `E6008` need to know whether the first value can change. So the finder runs before the check of mutability and registers these values in `Checker::unchanged_values`. The walk in `src/typecheck/mutability.rs` meets each call and records a `Change`: assign, declare first (with the text to write), captured by a closure, or unknown. The errors are reported after both.
+- A fix is offered only for `Change::Assign`, for a place without an index. It inserts `place = ` before a statement, and it replaces the last expression of a block with an assignment and a `;`.
+- Code that a tool writes must not ignore a `Result`: `aic testgen`, `aic synthesize` and the self-host driver write `let _ = ..;`.
+- Tests: `tests/unused_result_tests.rs`. Examples: `examples/core/unused_result.aic` and `examples/core/unused_result_invalid.aic`.
 
 ## Ranges, Range Patterns and `@` Bindings (SYNTAX-T11, #458)
 

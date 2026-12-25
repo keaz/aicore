@@ -272,9 +272,10 @@ Recent core-language additions:
 - `E6003`: typed hole (`_`) warning with inferred type/context.
 - `E6004`: unused import warning with safe remove-import autofix.
 - `E6005`: unreachable/unused function warning.
-- `E6006`: unused variable warning with safe underscore-prefix autofix.
+- `E6006`: unused variable warning with safe underscore-prefix autofix; reported without a flag.
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
-- `E6008`: warning: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`).
+- `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
+- `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`).
 
 ## Check/build parity
 
@@ -422,9 +423,10 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1379` | A function declares the effect `change`. | Remove it. The parameters show what the function changes. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
-| `E6006` | Local variable is never used. | Prefix with `_` to mark intentional non-use, or remove the binding. |
+| `E6006` | Nothing reads or assigns a variable, a parameter or a name in a pattern. | Prefix with `_` to mark intentional non-use, or remove the binding. |
 | `E6007` | Historical compatibility code for the retired Windows net/TLS build guard. Current builds should not emit it after Windows parity landed. | If it appears, you are likely using stale tooling or stale generated artifacts; rebuild with the current compiler/runtime. |
 | `E6008` | The result of a call that does nothing else is not used. | Keep the new value (`v = vec.push(v, x);`), or write `let _ = f(x);`. |
+| `E6009` | A statement ignores a `Result`. | Return the error with `?`, handle it with `match`, or write `let _ = f(x);` to ignore it on purpose. |
 
 ## Change policy
 

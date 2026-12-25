@@ -42,6 +42,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/branch_integer_types.aic` - paths of `if`, `match` and `loop` with integers of different types, which meet in the widest one
 - `core/enum_without_variants.aic` - an enum without values as the error type of an operation that cannot fail, and `match` without arms
 - `core/number_literal_types.aic` - number literals that take the type of their context or of the value beside them; `core/number_literal_out_of_range_invalid.aic` shows one that does not fit
+- `core/unused_result.aic` - a new value goes back into its variable, a field or a `RefMut`, and each `Result` is returned, handled, or ignored on purpose; `core/unused_result_invalid.aic` shows the errors `E6008` and `E6009`
 - `core/async_trait_methods.aic` - async trait methods through generic and dyn dispatch
 - `io/async_nested_futures.aic` - nested async futures suspending through filesystem submit awaits
 - `core/effects_capabilities_patterns_tour.aic` - effects, capabilities, and pattern matching

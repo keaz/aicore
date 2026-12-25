@@ -1032,7 +1032,7 @@ Check mode behavior:
 - text (default)
 - `--json` (conforms to `docs/diagnostics.schema.json`)
 - `--sarif` (SARIF 2.1.0 structure)
-- `--warn-unused` (opt-in warnings for unused imports, unreachable/unused functions, and unused variables of the entry file; see `docs/examples/unused-warnings-workflow.md`)
+- `--warn-unused` (opt-in warnings for unused imports, unreachable/unused functions, effects that no function has and `capabilities` clauses that are too large, in the entry file; see `docs/examples/unused-warnings-workflow.md`). Unused variables of the entry file (`E6006`) are a warning without the flag.
 - `aic check --show-holes` emits typed-hole inference JSON:
   - `{"holes":[{"line":<line>,"inferred":"<type>","context":"..."}]}`
 
@@ -1076,7 +1076,8 @@ aic diag apply-fixes <file-or-workspace> --warn-unused --json
 - `applied_count` is the number of edits written (apply) or that apply would write (dry-run); it is `0` when a conflict stops the run. `skipped[]` lists every error and warning the run does not fix, with `skipped_count` entries, each with `code`, `message`, `file`, `start`, `end` and a `reason`: `no-fix` (no machine-applicable fix), `unsafe-fix` (the code's fixes are not applied automatically) or `conflict`. Notes are not listed.
 - `ok` is `false` when an edit conflicts, or when the input has errors and the run applies no edit; the exit code is then `1`. Clean or warning-only input with nothing to apply is `ok: true`.
 - The text form prints `diag apply-fixes (mode=<mode>): <applied> applied, <skipped> skipped, <conflicts> conflicts`, one `apply` line per edit, and one `skip <code> (<reason>): <message>` line per skipped diagnostic on stderr.
-- `--warn-unused` extends fix planning with unused-import and unused-variable safe edits.
+- `--warn-unused` extends fix planning with the safe edits for unused imports and for `capabilities` clauses that are too large. The edits for unused variables need no flag.
+- A new value that a statement throws away (`E6008`) gets a fix that keeps it, `v = v.push(x);`, when the first value of the call is a variable that can change, or a field of one. An ignored `Result` (`E6009`) has no fix, because only the author knows whether the error matters.
 - Missing declared effects diagnostics (`E2001`, `E2005`) include deterministic suggested fixes that add/update function `effects { ... }` declarations.
 - "Did you mean" fixes: an unknown variable (`E1208`), call target (`E1218`), field or method (`E1228`) gets a fix that replaces the name with the closest visible name (edit distance) or with the std name for a common guess (`println` -> `println_str`/`println_int`, `Vec::new` -> `vec.new_vec`, `s.to_uppercase()` -> `s.to_upper()`, `n.to_string()` -> `int_to_string(n)`). When the replacement lives in a std module that is not imported, a second edit inserts `import <module>;` after the last import. Imports inserted at the same offset are merged into one edit. The suggestion rules are in `src/suggest.rs`.
 - Missing imports: `E1300` (IO call without `std.io`), `E1301` (`len` without `std.string`), `E1304` (indexing, slicing, range or list literal without its std module), `E1313` (std type without its module) and `E2102` (a module that is not directly imported, or a function that exactly one module defines) carry a fix that inserts `import <module>;` after the last import.

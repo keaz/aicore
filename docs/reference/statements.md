@@ -77,7 +77,17 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
 - `return expr` directly before a block's closing `}` may omit the `;`; it is then the block's tail expression (see `return_expr` in [Expressions](./expressions.md)).
 - Statements after a diverging statement (`return ...;`, `panic(...);`, `break;`, `continue;`) are unreachable, and a block that ends with one has the bottom type, so it satisfies any expected type.
 - Expression statements evaluate side effects and discard values. An expression that ends in a block (`if`, `match`, `while`, `loop`, `for`, `{ ... }`, `unsafe { ... }`) needs no `;` when more statements follow; directly before the closing `}` it is the block's tail.
-- A statement that only throws away a result is a warning (`E6008`). `vec.push(v, x);` changes nothing, because a `Vec` is a value and `push` returns the new one; write `v = vec.push(v, x);`. The same holds for the last value of a loop body and for the branches of an `if` or `match` whose value nothing uses. Write `let _ = f(x);` to throw a result away on purpose. There is no warning when the call can do something else:
+- <a id="ignored-results"></a>A statement that ignores a `Result` is an error (`E6009`), because nobody would see that the call failed. Only the type counts, so the rule also holds for a method, a function value, a variable (`r;`) and an `async` call without `await`. There are three ways to go on:
+
+  | Code | Meaning |
+  |---|---|
+  | `fs.write_text(path, text)?;` | returns the error to the caller, in a function that returns a `Result` |
+  | `match fs.write_text(path, text) { Ok(_) => .., Err(err) => .. }` | handles the error here |
+  | `let _ = fs.write_text(path, text);` | ignores the error on purpose |
+
+  A value that must be ended has its own error (`E2025`, see [Memory](./memory.md#values-that-must-be-ended)). An ignored `Option` of a call with effects is valid.
+- A statement that only throws away a new value is an error too (`E6008`). `v.push(x);` changes nothing, because a `Vec` is a value and `push` returns the new one. `aic diag apply-fixes` writes `v = v.push(x);`, when `v` is a variable that can change, or a field of one. For `out: RefMut[Vec[Int]]` it writes `*out = out.push(x);`, and for a field behind `&mut self` it writes `self.items = self.items.push(x);`.
+- Both rules hold for the last value of a loop body too, and for the branches of an `if` or `match` whose value nothing uses. Write `let _ = f(x);` to throw a value away on purpose. There is no `E6008` when the call can do something else:
   - the function declares an effect, or is `async`, `unsafe` or `extern`;
   - a parameter is a `RefMut`, a function value, a `dyn` value, or has a type parameter with a bound that is no core trait;
   - a parameter is an object that changes in place, or contains one: `Map`, `Set`, `ByteBuffer`, a lock, a channel. So `map.insert(m, k, v);` is right as it is;

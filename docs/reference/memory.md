@@ -794,7 +794,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Discarded values
 
-`let _ = expr;` binds no name, so its value has no scope to wait for. It is a temporary and is cleaned up at the end of the statement. An expression statement (`f();`) and the parts that `_` skips in a destructuring `let` (`let (a, _) = f();`) follow the same rules. `let _` keeps nothing, so it moves nothing:
+`let _ = expr;` binds no name, so its value has no scope to wait for. It is a temporary and is cleaned up at the end of the statement. An expression statement (`f();`, which [must not ignore a `Result`](./statements.md#ignored-results)) and the parts that `_` skips in a destructuring `let` (`let (a, _) = f();`) follow the same rules. `let _` keeps nothing, so it moves nothing:
 
 | Statement | Cleanup |
 |---|---|
