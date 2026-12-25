@@ -800,6 +800,244 @@ fn assert_counts(verdicts: &[Verdict], least: &[(&str, &str, usize)]) {
     }
 }
 
+/// A loop that a `break` can leave, and two clauses about the values after it. On the way
+/// of the `break`, neither the condition is false nor has the invariant to be true.
+struct AfterLoop {
+    case: Case,
+    /// The invariant of a second loop, which does not change `i` and `j`.
+    invariant: String,
+    /// About `result`, which is `i`.
+    ensures: String,
+}
+
+fn random_after_loop(random: &mut Random, index: usize) -> AfterLoop {
+    let mut case = random_loop(random, index);
+    case.name = format!("after{index}");
+    let (names, ty) = (&["i", "j", "a", "b"], case.ty);
+    let mut source = Source { random, ty, names };
+    if source.random.below(5) > 0 {
+        let change = match source.random.below(3) {
+            0 => source.statement(),
+            _ => String::new(),
+        };
+        let condition = source.condition();
+        let leave = format!("if {condition} {{ {change} break; }};");
+        case.body = match source.random.below(2) {
+            0 => format!("{leave} {}", case.body),
+            _ => format!("{} {leave}", case.body),
+        };
+    }
+    let (condition, _) = case.condition.as_ref().unwrap();
+    let likely = (case.invariants.iter())
+        .cloned()
+        .chain([format!("!({condition})"), format!("({condition})")])
+        .collect::<Vec<_>>();
+    let mut clause = |names: &'static [&'static str]| {
+        source.names = names;
+        match source.random.below(4) {
+            0 => source.condition(),
+            _ => likely[source.random.below(likely.len())].clone(),
+        }
+    };
+    let invariant = clause(names);
+    // The locals have no name there.
+    let ensures = loop {
+        let ensures = clause(&["i", "a", "b"]);
+        let words = ensures.split(|it: char| !it.is_alphanumeric());
+        if words.clone().all(|word| word != "j") {
+            break ensures;
+        }
+    };
+    AfterLoop {
+        case,
+        invariant,
+        ensures,
+    }
+}
+
+impl AfterLoop {
+    /// The first loop with its clauses, before `end`.
+    fn function(&self, name: &str, ensures: &str, end: &str) -> String {
+        let real = self.case.real();
+        let (head, loops) = real.split_once(" -> String").unwrap();
+        let (requires, body) = loops.split_once(" { ").unwrap();
+        let (body, _) = body.rsplit_once(" f\"").unwrap();
+        let (_, arguments) = head.split_once('(').unwrap();
+        let ty = self.case.ty.name;
+        format!("fn {name}({arguments} -> {ty}{requires}{ensures} {{ {body} {end} }}\n")
+    }
+
+    /// The function with both clauses.
+    fn real(&self) -> String {
+        let ensures = self.ensures.replace('i', "result");
+        let second = format!(
+            "let mut once = 0; while once < 1 invariant {} {{ once += 1; }}; i",
+            self.invariant
+        );
+        let ensures = format!(" ensures {ensures}");
+        self.function(&self.case.name, &ensures, &second)
+    }
+
+    /// A function that prints whether each clause is true after the first loop.
+    fn probe(&self) -> String {
+        let Self {
+            case,
+            invariant,
+            ensures,
+        } = self;
+        let (name, ty) = (&case.name, case.ty.name);
+        let end = format!(
+            r#"let x = i; let y = j;
+            let first = check(panic.catch(|| -> Bool {{ invariant_{name}(a, b, x, y) }}));
+            let second = check(panic.catch(|| -> Bool {{ ensures_{name}(a, b, x) }}));
+            println_str(f"seen {name} {{first}} {{second}} {{(a as Int)}} {{(b as Int)}}"); i"#
+        );
+        let function = self.function(&format!("probe_{name}"), "", &end);
+        // A loop without a measure can have no end.
+        let body = format!("{{ {} }}", case.body);
+        let limited = format!(
+            "{{ rounds += 1; if rounds > {ROUNDS} {{ panic(\"deep\"); }}; {} }}",
+            case.body
+        );
+        let function = function.replacen(&body, &limited, 1);
+        let function = function.replacen("{ let mut i:", "{ let mut rounds = 0; let mut i:", 1);
+        assert!(function.contains("rounds = 0") && function.contains("rounds += 1"));
+        let function = function.replacen(
+            &format!("-> {ty}"),
+            &format!("-> {ty} effects {{ io, panic }} capabilities {{ io }}"),
+            1,
+        );
+        let requires = case.requires.as_deref().unwrap_or("true");
+        format!(
+            r#"fn requires_{name}(a: {ty}, b: {ty}) -> Bool {{ {requires} }}
+fn invariant_{name}(a: {ty}, b: {ty}, i: {ty}, j: {ty}) -> Bool {{ {invariant} }}
+fn ensures_{name}(a: {ty}, b: {ty}, i: {ty}) -> Bool {{ {ensures} }}
+{function}fn all_{name}() -> () effects {{ io, panic }} capabilities {{ io }} {{
+    for a in values_{ty}() {{ for b in values_{ty}() {{
+        if requires_{name}(a, b) {{ let _ = panic.catch(|| -> {ty} {{ probe_{name}(a, b) }}); }};
+    }}; }};
+}}
+"#
+        )
+    }
+}
+
+/// Compares the verdicts about the clauses after a loop with real runs. Gives the number
+/// of proofs after a loop with a `break`: of an invariant, and of an `ensures` clause.
+fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
+    let mut random = Random(0x4900);
+    let cases = (0..LOOPS).map(|index| random_after_loop(&mut random, index));
+    let cases = cases.collect::<Vec<_>>();
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("after.aic");
+    let check = |cases: &[&AfterLoop], with_solver| {
+        let source = cases.iter().map(|case| case.real()).collect::<String>();
+        let source = source + "fn main() -> Int { 0 }\n";
+        std::fs::write(&file, &source).expect("write source");
+        let mut front = run_frontend(&file).expect("frontend");
+        if with_solver {
+            check_with_solver(&mut front);
+        }
+        (source, front.diagnostics)
+    };
+    let name_at = |source: &str, at: usize| {
+        let line = source[..at].lines().last().unwrap_or_default();
+        let name = line.trim_start_matches("fn ").split('(').next();
+        name.unwrap_or_default().to_string()
+    };
+
+    // The solver runs only for a program without an error.
+    let (source, diagnostics) = check(&cases.iter().collect::<Vec<_>>(), false);
+    let errors = diagnostics.iter().filter(|it| it.is_error());
+    let errors = errors.map(|it| {
+        assert!(
+            matches!(
+                it.code.as_str(),
+                "E4001" | "E4002" | "E4006" | "E4007" | "E4012" | "E4013"
+            ),
+            "{it:?}"
+        );
+        name_at(&source, it.spans[0].start)
+    });
+    let errors = errors.collect::<BTreeSet<_>>();
+    let good = |case: &&AfterLoop| !errors.contains(&case.case.name);
+    let good = cases.iter().filter(good).collect::<Vec<_>>();
+    let (source, diagnostics) = check(&good, with_solver);
+
+    let mut runs = PRELUDE.to_string();
+    for Type { name, values, .. } in TYPES {
+        writeln!(runs, "fn values_{name}() -> Vec[{name}] {{ [{values}] }}").unwrap();
+    }
+    runs.extend(good.iter().map(|case| case.probe()));
+    runs.push_str("fn main() -> Int effects { io, panic } capabilities { io } {\n");
+    runs.extend(
+        good.iter()
+            .map(|it| format!("    all_{}();\n", it.case.name)),
+    );
+    runs.push_str("    0\n}\n");
+    std::fs::write(&file, &runs).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .output();
+    let output = output.expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let errors = stdout.lines().filter(|line| line.starts_with("error"));
+    let errors = errors.take(20).collect::<Vec<_>>().join("\n");
+    assert!(output.status.success(), "{errors}");
+    let mut wrong_at = BTreeMap::<(String, bool), String>::new();
+    for line in stdout.lines().filter(|line| line.starts_with("seen ")) {
+        let words = line.split(' ').collect::<Vec<_>>();
+        let (invariant, ensures) = (words[2], words[3]);
+        // The function ends at an invariant that is not true, and never gets to `ensures`.
+        let failed = match invariant {
+            "1" if ensures == "1" => continue,
+            "1" => true,
+            _ => false,
+        };
+        wrong_at.insert((words[1].to_string(), failed), line.to_string());
+    }
+
+    let mut proofs = [0; 2];
+    let mut wrong = Vec::new();
+    for diagnostic in diagnostics.iter().filter(|it| it.code == "E4005") {
+        let at = diagnostic.spans[0].start;
+        let name = name_at(&source, at);
+        let line = source[..at].lines().last().unwrap();
+        let is_ensures = line.ends_with(" ensures ");
+        // A proof of the invariant after a pass counts on the check before the first one.
+        let is_second =
+            line.contains("while once < 1") && !diagnostic.message.contains("after each pass");
+        if !is_ensures && !is_second {
+            continue;
+        }
+        let case = good.iter().find(|case| case.case.name == name).unwrap();
+        if case.case.body.contains("break") {
+            proofs[usize::from(is_ensures)] += 1;
+        }
+        if let Some(run) = wrong_at.get(&(name, is_ensures)) {
+            wrong.push(format!("{run}: {diagnostic:?}\n    {}", case.real()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    // The clauses that nothing proves are wrong in some runs.
+    assert!(wrong_at.len() > 50, "{}", wrong_at.len());
+    proofs
+}
+
+#[test]
+fn a_proof_after_a_loop_knows_the_ways_out_of_it() {
+    let [invariants, ensures] = check_clauses_after_loops(false);
+    assert!(invariants >= 40 && ensures >= 4, "{invariants} {ensures}");
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn a_proof_of_the_solver_after_a_loop_knows_the_ways_out_of_it() {
+    let [invariants, ensures] = check_clauses_after_loops(true);
+    assert!(invariants >= 50 && ensures >= 30, "{invariants} {ensures}");
+}
+
 #[test]
 fn verdicts_about_loops_agree_with_real_runs() {
     let cases = random_cases();

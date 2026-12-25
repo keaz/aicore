@@ -3,6 +3,7 @@
 //! `tests/contract_loop_proof_tests.rs` compares the proofs about loops and recursion
 //! with real runs. `tests/contract_solver_tests.rs` has the tests with `z3`.
 
+use std::collections::BTreeSet;
 use std::process::{Command, Output};
 
 use aicore::diagnostics::Severity;
@@ -22,13 +23,23 @@ fn aic(args: &[&str], source: &str) -> Output {
 }
 
 /// Runs the statements `body` in `main`, with the functions `items`. Gives the lines that
-/// they print, and the last line of a panic.
+/// they print, and the last line of a panic. A leak is an error.
 fn run(items: &str, body: &str) -> (Vec<String>, Option<String>) {
-    let source = format!(
-        "import std.io;\nimport std.panic;\nimport std.range;\nimport std.string;\nimport std.vec;\n{items}\n\
-         fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{body}\n0\n}}\n"
-    );
-    let output = aic(&["run"], &source);
+    run_in(
+        "fn main() -> Int effects { io } capabilities { io }",
+        items,
+        body,
+    )
+}
+
+/// The same, with the head `main` of the function.
+fn run_in(main: &str, items: &str, body: &str) -> (Vec<String>, Option<String>) {
+    let imports = [
+        "io", "iterator", "panic", "range", "string", "traits", "vec",
+    ];
+    let imports = imports.map(|module| format!("import std.{module};\n"));
+    let source = format!("{}{items}\n{main} {{\n{body}\n0\n}}\n", imports.concat());
+    let output = aic(&["run", "--check-leaks"], &source);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     // A caught panic writes its message too.
@@ -88,6 +99,33 @@ fn diagnostics(source: &str, severities: &[Severity]) -> Vec<String> {
         format!("{} {} | {text}", it.code, it.message)
     });
     texts.collect()
+}
+
+/// Runs each case in one program with `items`. A case is a name, an expression of type
+/// `Int`, and its value or the end of the message of its panic.
+fn assert_outcomes(items: &str, cases: &[(&str, &str)]) {
+    let say = "fn say(r: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
+    println_str(match r { Ok(n) => f\"{n}\", Err(e) => e.message })
+}";
+    let calls = cases.iter();
+    let calls = calls.map(|(call, _)| format!("say(panic.catch(|| -> Int {{ {call} }}));"));
+    let body = calls.collect::<Vec<_>>().join("\n");
+    let (lines, panic) = run(&format!("{items}\n{say}"), &body);
+    assert_eq!(panic, None);
+    assert_eq!(lines.len(), cases.len(), "{lines:#?}");
+    for ((call, expected), line) in cases.iter().zip(&lines) {
+        assert!(line.ends_with(expected), "{call}: {line}");
+    }
+}
+
+/// The help texts of the errors with the code `code`.
+fn help_of(source: &str, code: &str) -> Vec<String> {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, format!("{source}\nfn main() -> Int {{ 0 }}\n")).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    let found = front.diagnostics.iter().filter(|it| it.code == code);
+    found.flat_map(|it| it.help.clone()).collect()
 }
 
 fn assert_messages(source: &str, expected: &[&str]) {
@@ -189,6 +227,238 @@ fn h(n: Int) -> Int ensures old(n) { n }",
 }
 
 #[test]
+fn old_shows_what_to_write_for_one_element() {
+    let source = "import std.traits;
+import std.vec;
+struct Row { cells: Vec[Int] }
+trait Drop[T] { fn drop(self: T) -> (); }
+struct Lone { k: Int }
+impl Drop[Lone] { fn drop(self: Lone) -> () { } }
+struct Sheet { rows: Vec[Row], lone: Vec[Lone] }
+fn a(xs: RefMut[Vec[Int]]) -> Int ensures forall i in 0..2 { xs[i] == old(xs[i]) } { 1 }
+fn b(xs: Vec[Int]) -> Int ensures forall i in 0..2 { old(xs[i + 1]) > 0 } { 1 }
+impl Sheet {
+    fn c(&mut self) -> () ensures forall i in 0..2 { old(self.rows[i].cells[0]) > 0 } { }
+    fn d(&mut self) -> () ensures forall i in 0..2 { old(self.lone[i].k) > 0 } { }
+}
+fn e(o: Option[Int]) -> Int ensures match o { Some(v) => old(v) > 0, None => true } { 1 }
+fn f(xs: Vec[Int]) -> Int ensures xs.all(|x| old(x) > 0) { 1 }";
+    let help = help_of(source, "E4010").join("\n");
+    let expected = [
+        "`old(*xs)[i]`",
+        "`old(xs)[i + 1]`",
+        "`old(self.rows)[i].cells[0]`",
+        "`old(self.lone.clone())[i].k`",
+        "take the old value that `v` comes from",
+        "take the old value that `x` comes from",
+    ];
+    for text in expected {
+        assert!(help.contains(text), "no {text} in:\n{help}");
+    }
+}
+
+/// The forms that the help of `E4010` shows. A second owner of a vector that changes is
+/// where memory gets lost.
+#[test]
+fn the_old_value_of_a_whole_vector_is_a_copy() {
+    let items = r#"
+fn double(xs: RefMut[Vec[Int]]) -> Int
+    ensures forall i in 0..xs.len() { xs[i] == old(xs.clone())[i] * 2 }
+{
+    let mut ys = *xs;
+    for i in 0..ys.len() { ys = vec.set(ys, i, ys[i] * 2); }
+    *xs = ys;
+    ys.len()
+}
+fn first(xs: RefMut[Vec[Int]]) -> Int ensures old(*xs)[0] == result {
+    let first = xs[0];
+    *xs = vec.set(*xs, 0, 77);
+    first
+}
+fn grow(xs: RefMut[Vec[String]], early: Bool) -> Int
+    ensures forall i in 0..old(xs.len()) { xs[i] == old(xs.clone())[i] }
+{
+    if early { return 0; }
+    *xs = xs.push("new");
+    xs.len()
+}
+fn broken(xs: RefMut[Vec[String]]) -> Int
+    ensures forall i in 0..old(xs.len()) { xs[i] == old(xs.clone())[i] }
+{
+    *xs = vec.set(*xs, 1, f"b{xs.len()}");
+    1
+}
+struct Bag { items: Vec[Int] }
+impl Bag {
+    fn bump(&mut self) -> ()
+        ensures forall i in 0..self.items.len() { self.items[i] == old(self.items)[i] + 1 }
+    {
+        for i in 0..self.items.len() { self.items = vec.set(self.items, i, self.items[i] + 1); }
+    }
+}
+"#;
+    let texts = r#"let mut t = [f"x{1}", f"y{2}"];"#;
+    assert_outcomes(
+        items,
+        &[
+            ("let mut a = [1, 2, 3]; double(&mut a) * 10 + a[2]", "36"),
+            ("let mut a = [5, 2]; first(&mut a) * 100 + a[0]", "577"),
+            (&format!("{texts} grow(&mut t, true) + t.len()"), "2"),
+            (&format!("{texts} grow(&mut t, false) + t.len()"), "6"),
+            (
+                &format!("{texts} broken(&mut t)"),
+                "ensures failed in broken for `i` = 1",
+            ),
+            (
+                "let mut b = Bag { items: [3, 4] }; b.bump(); b.items[1]",
+                "5",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn each_way_out_of_a_function_compares_with_the_old_value() {
+    let items = r#"
+struct Count { count: Int, name: String }
+impl Count {
+    fn up(&mut self, n: Int) -> Int
+        ensures self.count == old(self.count) + n && result == old(self.count)
+    {
+        let before = self.count;
+        if n == 1 { self.count += 1; return before; }
+        if n == 13 { return before; }
+        self.count += n;
+        before
+    }
+    fn take(&mut self, n: Option[Int]) -> Option[Int]
+        ensures self.count == old(self.count) || self.count == old(self.count) + 7
+    {
+        self.name = self.name + "x";
+        let n = n?;
+        self.count += n;
+        Some(n)
+    }
+}
+fn add(x: RefMut[Int], n: Option[Int]) -> Option[Int] ensures *x == old(*x) + 2 {
+    *x += 1;
+    let n = n?;
+    *x += n;
+    Some(n)
+}
+fn or_zero(n: Option[Int]) -> Int { match n { Some(n) => n, None => 0 } }
+"#;
+    let count = "let mut c = Count { count: 1, name: f\"n{1}\" };";
+    let with = |rest: &str| format!("{count} {rest}");
+    assert_outcomes(
+        items,
+        &[
+            (&with("c.up(1) * 10 + c.count"), "12"),
+            (&with("c.up(4) * 10 + c.count"), "15"),
+            (&with("c.up(13)"), "ensures failed in Count::up"),
+            (&with("or_zero(c.take(None)) + c.count"), "1"),
+            (&with("or_zero(c.take(Some(7))) + c.count"), "15"),
+            (
+                &with("or_zero(c.take(Some(8)))"),
+                "ensures failed in Count::take",
+            ),
+            ("let mut x = 3; or_zero(add(&mut x, Some(1))) + x", "6"),
+            (
+                "let mut x = 3; or_zero(add(&mut x, None))",
+                "ensures failed in add",
+            ),
+        ],
+    );
+}
+
+/// A parameter of an `async fn` is a value, so `old` has the value from the call, also
+/// after an `await`.
+#[test]
+fn an_async_function_has_old_values() {
+    let items = r#"
+struct Count { count: Int, name: String }
+impl Count {
+    async fn later(self: Count, n: Int) -> Int
+        ensures result == old(self.count) + n && old(self.name) == "n1"
+    {
+        if n == 3 { return 4; }
+        await wait(n) + self.count
+    }
+}
+async fn wait(n: Int) -> Int { n }
+async fn add(x: Int, n: Option[Int]) -> Option[Int]
+    ensures match result { Some(r) => r == old(x + 1) + 3, None => old(x) == 3 }
+{
+    let mut y = await wait(x);
+    y += n?;
+    Some(y)
+}
+fn or_zero(n: Option[Int]) -> Int { match n { Some(n) => n, None => 0 } }
+"#;
+    let main =
+        "async fn main() -> Int effects { io, concurrency } capabilities { io, concurrency }";
+    let count = "let c = Count { count: 1, name: f\"n{1}\" };";
+    let right = "println_int(await c.later(3)); println_int(or_zero(await add(3, None)));
+println_int(or_zero(await add(3, Some(4))));";
+    let (lines, panic) = run_in(main, items, &format!("{count} {right}"));
+    assert_eq!((lines.join(" ").as_str(), panic), ("4 0 7", None));
+    let wrong = [
+        (
+            "println_int(or_zero(await add(4, None)));",
+            "ensures failed in add",
+        ),
+        (
+            "println_int(or_zero(await add(4, Some(1))));",
+            "ensures failed in add",
+        ),
+        (
+            "let c = Count { count: 1, name: f\"m{1}\" }; println_int(await c.later(2));",
+            "ensures failed in Count::later",
+        ),
+    ];
+    for (body, expected) in wrong {
+        let (_, panic) = run_in(main, items, body);
+        let panic = panic.unwrap_or_default();
+        assert!(panic.ends_with(expected), "{body}: {panic}");
+    }
+}
+
+/// Before #490, `old(n)` in such a clause called the function of the program.
+#[test]
+fn a_function_named_old_cannot_stand_in_a_clause() {
+    let message = "E4010 `old` in an `ensures` clause is the value from before the call, \
+                   and not the function `old` of this program | old";
+    let hidden = "E4010 `old` in an `ensures` clause is the value from before the call, \
+                  and not the parameter `old` | old";
+    let source = "fn old(n: Int) -> Int { n * 100 }
+fn a(n: Int) -> Int ensures old(n) == 1 { 1 }
+fn b(n: Int) -> Int requires old(n) > 0 { old(n) }
+trait T[S] { fn m(self: S, n: Int) -> Int ensures result > old(n); }";
+    let found = diagnostics(source, &[Severity::Error]);
+    let of_old = found.iter().filter(|it| it.starts_with("E4010 "));
+    let of_old = of_old.collect::<Vec<_>>();
+    assert_eq!(of_old.len(), 2, "{found:#?}");
+    assert!(
+        of_old.iter().all(|it| it.starts_with(message)),
+        "{found:#?}"
+    );
+    let help = help_of(source, "E4010");
+    assert!(
+        help.iter().all(|it| it.contains("another name")),
+        "{help:?}"
+    );
+    let source = "fn a(old: Fn(Int) -> Int, n: Int) -> Int ensures old(n) == result { n }";
+    let found = diagnostics(source, &[Severity::Error]);
+    assert!(found.iter().any(|it| it.starts_with(hidden)), "{found:#?}");
+    // A number with this name cannot be called, so nobody can mean it.
+    assert_prints(
+        "fn a(old: Int) -> Int ensures old(old) == result { old }",
+        "println_int(a(4));",
+        &["4"],
+    );
+}
+
+#[test]
 fn a_proof_knows_the_old_value_of_what_cannot_change() {
     let source = "fn f(n: Int) -> Int requires n > 3 ensures old(n) > 2 ensures old(n + 1) > 2 { n }
 struct Acct { bal: Int }
@@ -278,6 +548,143 @@ match forall i in 0..3 { i < 9 } { true => println_int(1), false => println_int(
             ("same([1, 2, 4]);", "ensures", "same"),
         ],
     );
+}
+
+/// The panic of a clause names the element that breaks it.
+#[test]
+fn a_panic_names_the_value_that_a_quantifier_stops_at() {
+    let items = r#"
+#[derive(Debug)]
+struct Row { cells: Vec[Int] } invariant forall c in cells { c != 13 }
+struct Plain { n: Int, name: String }
+trait Drop[T] { fn drop(self: T) -> (); }
+struct Lone { k: Int, name: String }
+impl Drop[Lone] { fn drop(self: Lone) -> () { } }
+fn a(xs: Vec[Int]) -> Int requires forall x in xs { x > 0 } { 1 }
+fn b(n: Int, k: Int) -> Int ensures result == 1 && forall i in 0..n { i != k } { 1 }
+fn c(n: Int, k: Int) -> Int requires exists i in 0..n { i == k } { 1 }
+fn d(n: Int, k: Int) -> Int requires !exists i in 0..=n { i == k } { 1 }
+fn e(rows: Vec[Row]) -> Int
+    requires forall i in 0..rows.len() { rows[i].cells.len() > 0 && forall c in rows[i].cells { c < 10 } }
+{ 1 }
+fn f(names: Vec[String]) -> Int requires forall name in names { name != "a\n{b}" } { 1 }
+fn g(xs: Vec[Int], k: Int) -> Int requires k > 5 || forall x in xs { x > 0 } { 1 }
+fn h(ps: Vec[Plain]) -> Int requires forall p in ps { p.n > 0 } { 1 }
+fn k(xs: Vec[Int], k: Int) -> Int requires forall x in xs { x > 0 } == (k > 0) { 1 }
+fn short(s: String) -> Bool { s.len() < 4 }
+fn m(xs: Vec[Vec[String]], k: Bool) -> Int
+    requires if k { forall x in xs { forall y in x { short(y) } } } else { !exists x in xs { x.len() == 1 } }
+{ 1 }
+fn o(xs: Vec[Option[String]]) -> Int
+    requires !exists x in xs { match x { Some(s) => short(s), None => false } }
+{ 1 }
+fn l(ps: Vec[Lone]) -> Int ensures forall p in ps { p.k > 1 } { 1 }
+fn r(rows: Vec[Row]) -> Int ensures forall row in rows { row.cells.len() > 1 } { 1 }
+fn t[T](xs: Vec[Option[T]], n: Int) -> Int ensures forall x in xs { n > 0 } { 1 }
+fn u(n: Int) -> Int requires forall _ in 0..n { n < 3 } { 1 }
+fn w(n: Int) -> Int { let mut i = 0; while i < n invariant forall k in 0..i { k < 2 } { i += 1; } i }
+fn id(n: Int) -> Int { n }
+"#;
+    assert_outcomes(
+        items,
+        &[
+            ("a([3, -4, -5])", "requires failed in a for `x` = -4"),
+            ("b(4, 3)", "ensures failed in b for `i` = 3"),
+            // No single value is wrong here.
+            ("c(id(4), 7)", "requires failed in c"),
+            ("d(id(4), 4)", "requires failed in d for `i` = 4"),
+            (
+                "e([Row { cells: [1] }, Row { cells: [2, 30] }])",
+                "requires failed in e for `i` = 1, `c` = 30",
+            ),
+            (
+                "e([Row { cells: [1] }, Row { cells: [] }])",
+                "requires failed in e for `i` = 1",
+            ),
+            (
+                "f([f\"x{1}\", string.repeat(\"a\\n\", 1) + \"{b}\"])",
+                r#"requires failed in f for `name` = "a\n{b}""#,
+            ),
+            // The right side runs only when it decides.
+            ("g([1, -1], id(3))", "requires failed in g for `x` = -1"),
+            ("k([1, -1], id(3))", "requires failed in k"),
+            (
+                "m([[f\"a{1}\"], [f\"b{1}\", f\"abc{2}\"]], true)",
+                r#"requires failed in m for `x` = ["b1", "abc2"], `y` = "abc2""#,
+            ),
+            (
+                "m([[f\"a{1}\"]], false)",
+                "requires failed in m for `x` = [\"a1\"]",
+            ),
+            (
+                "o([Some(f\"a{1}\"), None])",
+                "requires failed in o for `x` = Some(\"a1\")",
+            ),
+            (
+                "h([Plain { n: 0, name: f\"q{1}\" }])",
+                "requires failed in h for `p` = <Plain>",
+            ),
+            (
+                "l([Lone { k: 2, name: f\"q{1}\" }, Lone { k: 1, name: f\"r{1}\" }])",
+                "ensures failed in l for `p` = <Lone>",
+            ),
+            (
+                "r([Row { cells: [1, 2] }, Row { cells: [5] }])",
+                "ensures failed in r for `row` = Row { cells: [5] }",
+            ),
+            (
+                "Row { cells: [1, id(13)] }.cells.len()",
+                "invariant failed in Row for `c` = 13",
+            ),
+            (
+                "t([Some(f\"a{1}\")], 0)",
+                "ensures failed in t for `x` = Some(\"a1\")",
+            ),
+            ("u(id(4))", "requires failed in u"),
+            ("w(9)", "loop_invariant failed in w for `k` = 2"),
+            ("w(2) + a([1, 2]) + d(id(4), 5) + c(id(4), 2)", "5"),
+        ],
+    );
+}
+
+#[test]
+fn a_quantifier_in_a_clause_has_no_effects() {
+    let source = "import std.io;
+import std.iterator;
+import std.vec;
+struct Loud { n: Int }
+impl Iterator[Loud] {
+    type Item = Int;
+    fn next(self: Loud) -> IterStep[Int, Loud] effects { io } capabilities { io } {
+        println_int(self.n);
+        IterStep { item: None, iter: self }
+    }
+}
+fn log(n: Int) -> Bool effects { io } capabilities { io } { println_int(n); n > 1 }
+fn all(n: Int) -> Vec[Int] effects { io } capabilities { io } { println_int(n); [n] }
+fn a(x: Loud) -> Int ensures forall i in x { i > 0 } { 1 }
+fn b(n: Int, f: Fn(Int) -> Bool effects { io }) -> Int ensures forall i in 0..n { f(i) } { 1 }
+fn c(n: Int) -> Int requires forall i in 0..n { log(i) } { 1 }
+fn d(n: Int) -> Int requires exists i in all(n) { i > 0 } { 1 }
+struct S { n: Int } invariant forall i in 0..n { log(i) }
+fn e(n: Int) -> Int { let mut i = 0; while i < n invariant exists k in 0..n { log(k) } { i += 1; } i }
+fn f(xs: RefMut[Vec[Int]]) -> Int requires forall i in 0..2 { *xs = [i]; true } { 1 }";
+    let found = diagnostics(source, &[Severity::Error]);
+    let next = "E1108 method 'Iterator.next' does not match trait signature: \
+                it has effects that the trait does not declare: io";
+    assert!(found.iter().any(|it| it.starts_with(next)), "{found:#?}");
+    let impure = found.iter().filter(|it| it.starts_with("E2002 "));
+    let places = impure.map(|it| it.rsplit_once(" | ").expect("a place").1);
+    let places = places.collect::<BTreeSet<_>>();
+    let expected = [
+        "forall i in x { i > 0 }",
+        "f(i)",
+        "log(i)",
+        "all(n)",
+        "log(k)",
+        "*xs = [i];",
+    ];
+    assert_eq!(places, BTreeSet::from(expected), "{found:#?}");
 }
 
 #[test]
@@ -622,6 +1029,43 @@ trait T { fn d(self) -> Int decreases 1; }",
 }
 
 #[test]
+fn a_measure_is_one_number() {
+    let source =
+        "fn f(n: Int, m: Int) -> Int decreases (n, m) { if n <= 0 { 0 } else { f(n - 1, m) } }
+fn g(n: Int) -> Int { let mut i = n; while i > 0 decreases (i, 1) { i -= 1; } i }";
+    assert_messages(
+        source,
+        &[
+            "E4011 the measure after `decreases` must have type Int | (n, m)",
+            "E4011 the measure after `decreases` must have type Int | (i, 1)",
+        ],
+    );
+    for help in help_of(source, "E4011") {
+        assert!(help.contains("a measure is one Int"), "{help}");
+    }
+}
+
+#[test]
+fn a_method_of_an_impl_can_have_a_measure() {
+    let items =
+        "trait Walk[T] { fn walk(self: T, n: Int) -> Int; fn stay(self: T, n: Int) -> Int; }
+struct A { k: Int }
+impl Walk[A] {
+    fn walk(self: A, n: Int) -> Int decreases n { if n <= 0 { self.k } else { self.walk(n - 1) } }
+    fn stay(self: A, n: Int) -> Int decreases n { if n == -1 { 0 } else { self.stay(next(n)) } }
+}
+fn next(n: Int) -> Int { if n == 3 { 3 } else { n - 1 } }";
+    assert_outcomes(
+        items,
+        &[
+            ("A { k: 5 }.walk(4)", "5"),
+            ("A { k: 5 }.stay(2)", "0"),
+            ("A { k: 5 }.stay(4)", "decreases failed in A::stay"),
+        ],
+    );
+}
+
+#[test]
 fn a_clause_of_a_loop_only_reads() {
     assert_messages(
         "import std.io;
@@ -701,6 +1145,55 @@ fn a_total_function_needs_a_proof_for_each_clause() {
     for (function, message) in cases {
         assert_messages(function, &[message]);
     }
+}
+
+/// A call that does not name its function says nothing about how a function ends.
+#[test]
+fn a_total_function_cannot_hide_a_call_of_itself() {
+    let holder = "struct Holder { f: Fn(Int) -> Int }";
+    let step = "trait Step[T] { fn step(self: T, n: Int) -> Int; }
+struct A { k: Int }
+impl Step[A] { fn step(self: A, n: Int) -> Int { go(self, n) } }";
+    let cases = [
+        (
+            holder,
+            "total fn go(h: Holder, n: Int) -> Int requires n >= 0 decreases n \
+             { if n == 0 { 0 } else { (h.f)(n) } }",
+        ),
+        (
+            holder,
+            "total fn go(h: Holder, n: Int) -> Int { let g = h.f; g(n) }",
+        ),
+        ("", "total fn go(f: Fn(Int) -> Int, n: Int) -> Int { f(n) }"),
+        (
+            "trait Step { fn step(self: Self, n: Int) -> Int; }",
+            "total fn go(s: dyn Step, n: Int) -> Int { s.step(n) }",
+        ),
+        (
+            step,
+            "total fn go[T: Step](s: T, n: Int) -> Int { s.step(n) }",
+        ),
+        (
+            "",
+            "total fn go(n: Int) -> Int { let f = |k: Int| -> Int { go(k) }; f(n) }",
+        ),
+        ("", "total fn go(n: Int) -> Int { let f = go; f(n) }"),
+        (
+            "import std.vec;",
+            "total fn go(xs: Vec[Int], n: Int) -> Int { if xs.all(|x| go(xs, x) > 0) { 1 } else { 2 } }",
+        ),
+    ];
+    for (items, function) in cases {
+        let found = diagnostics(&format!("{items}\n{function}"), &[Severity::Error]);
+        let is_refused = |it: &String| it.starts_with("E2013 ") || it.starts_with("E2014 ");
+        assert!(found.iter().any(is_refused), "{function}: {found:#?}");
+    }
+    let source = "trait Step[T] { total fn step(self: T, n: Int) -> Int; }";
+    let found = diagnostics(source, &[Severity::Error]);
+    assert!(
+        found.iter().any(|it| it.starts_with("E1371 ")),
+        "{found:#?}"
+    );
 }
 
 #[test]
@@ -823,6 +1316,75 @@ fn main() -> Int effects { io } capabilities { io } {
         stderr.contains("contract_violation{kind:ensures,owner:Small::add}"),
         "{stderr}"
     );
+}
+
+/// The clauses of the trait have the bound variables `i` and `x`, and the `impl` blocks
+/// have parameters and locals with these names.
+#[test]
+fn a_clause_of_a_trait_keeps_its_own_names() {
+    let items = "trait Tank<OF> {
+    fn left(self: Self) -> Int;
+    fn add(self: Self, more: Int, xs: Vec[Int]) -> Int
+        requires forall x in xs { x > more }
+        ensures old(more) + old(self.left()) <= result
+        ensures forall i in 0..3 { i < more + 5 && result >= more - i }
+            && exists x in 0..9 { x == more };
+    fn twice(self: Self, more: Int, limit: Int) -> Int
+        ensures forall i in 0..limit { i < more } && result == old(more + self.left()) * 2
+    { (more + self.left()) * 2 }
+}
+struct Plain { n: Int }
+impl Tank[Plain] {
+    fn left(self: Plain) -> Int { self.n }
+    fn add(self: Plain, i: Int, x: Vec[Int]) -> Int { i + self.n + x.len() }
+}
+struct Bad { n: Int }
+impl Tank[Bad] {
+    fn left(self: Bad) -> Int { self.n }
+    fn add(self: Bad, x: Int, result: Vec[Int]) -> Int {
+        let more = 100;
+        if x == 4 { return x + self.n - 1; }
+        x + self.n
+    }
+    fn twice(self: Bad, i: Int, more: Int) -> Int { if i == 6 { 0 } else { (i + self.n) * 2 } }
+}";
+    // A trait with a type parameter has no `dyn` values, and only such a trait is a bound.
+    let ways = [("", "t: dyn Tank"), ("[Self]", "t: T")];
+    for (of, param) in ways {
+        let generics = if of.is_empty() { "" } else { "[T: Tank]" };
+        let items = format!(
+            "{}
+fn add{generics}({param}, n: Int) -> Int requires n < 9 {{ t.add(n, [9]) }}
+fn twice{generics}({param}, n: Int, limit: Int) -> Int {{ t.twice(n, limit) }}",
+            items.replace("<OF>", of)
+        );
+        assert_outcomes(
+            &items,
+            &[
+                ("Plain { n: 1 }.add(3, [4, 5])", "6"),
+                ("add(Plain { n: 1 }, 3)", "5"),
+                ("add(Bad { n: 1 }, 5)", "6"),
+                ("Bad { n: 1 }.add(4, [9])", "ensures failed in Bad::add"),
+                ("add(Bad { n: 1 }, 4)", "ensures failed in Bad::add"),
+                (
+                    "let xs = [9, 3, 1]; Plain { n: 1 }.add(3, xs)",
+                    "requires failed in Plain::add for `x` = 3",
+                ),
+                // The default body, and one of an `impl`.
+                ("Plain { n: 1 }.twice(4, 3)", "10"),
+                ("twice(Plain { n: 1 }, 4, 3)", "10"),
+                (
+                    "twice(Plain { n: 1 }, 2, 5)",
+                    "ensures failed in Tank::twice for `i` = 2",
+                ),
+                (
+                    "Bad { n: 1 }.twice(2, 5)",
+                    "ensures failed in Bad::twice for `i` = 2",
+                ),
+                ("twice(Bad { n: 1 }, 6, 3)", "ensures failed in Bad::twice"),
+            ],
+        );
+    }
 }
 
 #[test]
