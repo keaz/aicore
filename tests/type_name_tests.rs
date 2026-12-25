@@ -326,7 +326,12 @@ fn declared_types(program: &ast::Program) -> impl Iterator<Item = &str> {
 
 fn aic_files(dir: &Path, files: &mut Vec<PathBuf>, extension: &str) {
     for entry in fs::read_dir(dir).expect("read folder") {
-        let path = entry.expect("entry").path();
+        let entry = entry.expect("entry");
+        // Tests that run at the same time change caches such as `.aic-cache`.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
         if path.is_dir() {
             aic_files(&path, files, extension);
         } else if path.extension().is_some_and(|found| found == extension) {
