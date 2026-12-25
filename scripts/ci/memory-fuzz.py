@@ -65,6 +65,8 @@ ADDRESS = ("--asan",)
 # again with this flag. In a build without the sanitizer, this is a failure.
 CLANG_CRASH = b"error in backend"
 CLANG_RETRY_FLAG = "-O1"
+# That build takes about four times as long.
+CLANG_RETRY_TIMEOUT_SECONDS = 4 * TIMEOUT_SECONDS
 
 RECORD = re.compile(
     r'^.*(?:"code":"(?:memory_error|memory_leak|open_handle)_detected"|ERROR: AddressSanitizer).*$',
@@ -119,13 +121,16 @@ class Runner:
             file = scratch / "case.aic"
             file.write_text(source, encoding="utf-8")
             env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}
+            timeout = TIMEOUT_SECONDS
             try:
-                result = self.run_file(file, flags, env)
+                result = self.run_file(file, flags, env, timeout)
                 if flags == ADDRESS and CLANG_CRASH in result.stderr:
                     self.retried.add(source)
-                    result = self.run_file(file, flags, env | {"AIC_CLANG_LAST_FLAG": CLANG_RETRY_FLAG})
+                    timeout = CLANG_RETRY_TIMEOUT_SECONDS
+                    env["AIC_CLANG_LAST_FLAG"] = CLANG_RETRY_FLAG
+                    result = self.run_file(file, flags, env, timeout)
             except subprocess.TimeoutExpired:
-                return Run(-1, {}, f"no result after {TIMEOUT_SECONDS} s")
+                return Run(-1, {}, f"no result after {timeout} s")
         stdout = result.stdout.decode("utf-8", "replace")
         stderr = result.stderr.decode("utf-8", "replace")
         error = RECORD.search(stderr)
@@ -137,10 +142,10 @@ class Runner:
             run.error += f" (exit code {run.code})"
         return run
 
-    def run_file(self, file: Path, flags: tuple[str, ...], env: dict[str, str]):
+    def run_file(self, file: Path, flags: tuple[str, ...], env: dict[str, str], timeout: int):
         return examples.run_aic(
             self.aic, "run", str(file), *flags,
-            scratch=file.parent, timeout=TIMEOUT_SECONDS, env=env,
+            scratch=file.parent, timeout=timeout, env=env,
         )
 
     def judge(self, cases: list[Case], prelude: str = PRELUDE) -> Problem | None:
