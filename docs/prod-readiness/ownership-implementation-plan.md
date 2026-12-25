@@ -10,7 +10,7 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 
 | # | Item | Issue | Size | Needs | Changes programs? |
 |---|---|---|---|---|---|
-| 3.2 | Moves, last-use transfer, moves of handles | [#471], done locally | L | done first, as planned | no further change |
+| 3.2 | Moves, last-use transfer, moves of handles | [#471], done | L | done first, as planned | no further change |
 | 3.6 | Ownership summaries for all data, share report | MEM-T7, needs issue | M | 3.2 | no |
 | 3.7 | Types with `Drop` have one owner | MEM-T8, needs issue | M | 3.6 | yes: a copy of a `Drop` value is `E1277` |
 | 3.8 | Borrowed parameters in generated code | MEM-T9, needs issue | L | 3.6, 3.7 | no |
@@ -270,19 +270,19 @@ The issue stays as it is, with these decisions and additions:
 
 **Codes.** `E1340` and `E1341`. **Examples.** `examples/core/drop_on_panic.aic`, `catch_panic.aic`, `catch_many_panics.aic`, `catch_panic_invalid.aic`, `catch_panic_reference_invalid.aic`, `examples/io/http_server_panic.aic`.
 
-**Status.** Done locally (not pushed), in three parts.
+**Status.** Done, in three parts.
 
-1. *Unwinding, `drop` on panic, `main` and tasks:* done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`.
+1. *Unwinding, `drop` on panic, `main` and tasks:* done.
    - *Which calls become `invoke`:* a call that a panic can leave, in a function that owns something at that point. The code generator writes down where each function starts and stops to own a value, and `src/codegen/unwind.rs` follows this through the blocks.
    - *What a landing pad releases:* all that the function owns at the call, the newest value first. Two calls with the same list share the code.
    - *Where a panic ends:* in a task, whose `join_value` then returns `Panic`, or in `main`, which ends the program with exit code 1. `drop` methods run in both cases.
    - *A panic in `drop`* does not keep the other values from their end. During another panic it ends the process.
-2. *A boundary for the program:* done locally (not pushed) on the same branch: a function that catches a panic, marked mutexes, and the leak test with 10,000 panics (`examples/core/catch_many_panics.aic`). Decided on 2026-12-24:
+2. *A boundary for the program:* done: a function that catches a panic, marked mutexes, and the leak test with 10,000 panics (`examples/core/catch_many_panics.aic`). Decided on 2026-12-24:
    - `std.panic` gets `fn catch[T](body: Fn() -> T) -> Result[T, PanicInfo]` with the effects of `body`, and `struct PanicInfo { message: String, line: Int, column: Int }`.
    - `E1340`: `body` captures a `RefMut`, or a value that holds one. The caller would see through it a value that the panic left half changed. Without it, nobody outside can see such a value: `body` owns all else that it captures, and the panic releases it.
    - `E1341`: `body` assigns to a captured variable, or changes it through `&mut self`. It replaces `E1289` there, so one line never gets both.
    - `lock` of a marked mutex returns `Err(Panic)`, and `clear_panic` removes the mark. A `RwLock` has the same rule, with `clear_rwlock_panic`.
-3. *`std.http_server`:* done locally (not pushed) on the same branch.
+3. *`std.http_server`:* done.
    - `serve_requests(conn, max_bytes, timeout_ms, handler)` answers the requests of one connection, with one boundary for each. The program keeps its loop for new connections, its tasks and its way to stop, so `std` decides none of them.
    - After a panic the client gets status 500 with an empty body and `connection: close`. `async_serve` does the same.
    - `serve_requests` follows the rules of HTTP for a connection: requests that come together, `connection: close` and `keep-alive`, HTTP/1.0, idle clients.

@@ -288,24 +288,24 @@ All items can run in parallel.
 
 | Item | Issue | State |
 |---|---|---|
-| 2b.1 | [#504] | Done locally (not pushed); `700fc44` on branch `claude/corr-t14-repeated-contracts-b35624`; see the note below. |
-| 2b.2 | [#505] | Done locally (not pushed); `aad6e1b` on branch `claude/corr-t15-pub-crate-boundary-eeddb8`; see the note below. |
-| 2b.3 | [#506] | Done locally (not pushed); `9fded4c` on branch `claude/parity-t5-closure-bindings-d04a16`; see the note below. |
-| 2b.4 | [#507] | Done locally (not pushed); `30b6546` on branch `claude/parity-t6-fstring-let-61197a`; see the note below. |
-| 2b.5 | [#508] | Done locally (not pushed); `6f8510a` on branch `claude/parity-t7-generic-int-width-ad4bfb`; see the note below. |
-| 2b.6 | [#509] | Done locally (not pushed); `3083264` on branch `claude/parity-t8-buf-write-literal-02b52e`; see the note below. |
-| 2b.7 | [#510] | Done locally (not pushed); `90d32e0` on branch `claude/parity-t9-unit-values-8a888f`; see the note below. |
-| 2b.8 | [#511] | Done locally (not pushed); `ffb9616` on branch `claude/festive-napier-3c504c`; see the note below. |
-| 2b.9 | [#512] | Done locally (not pushed); `be03b6c` on branch `claude/infallible-cray-87f16f`; see the note below. |
-| 2b.10 | [#513] | Done locally (not pushed); `5570c1b` on branch `claude/strange-dhawan-86d03a`; see the note below. |
-| 2b.11 | [#514] | Done locally (not pushed); `caa218d` on branch `claude/gracious-jemison-18425d`; see the note below. |
-| 2b.12 | [#515] | Done locally (not pushed); `296691d` on branch `claude/optimistic-cori-024892`; see the note below. |
-| 2b.13 | [#516] | Done locally (not pushed); `5cb649d` on branch `claude/syntax-t17-big-int-literals-9149bc`; see the note below. |
-| 2b.14 | [#517] | Done locally (not pushed); `f233fad` on branch `claude/syntax-t18-import-last-segment-b592dc`; see the note below. |
-| 2b.15 | [#518] | Done locally (not pushed); `7770325` on branch `claude/syntax-t19-char-u8-ranges-510cb7`; see the note below. |
-| 2b.16 | [#519] | Done locally (not pushed); `3c20e18` on branch `claude/syntax-t20-underscore-discard-e4c254`; see the note below. |
-| 2b.17 | [#520] | Done locally (not pushed); `676af82` on branch `claude/syntax-t21-parser-gaps-3eb76a`; see the note below. |
-| 2b.18 | [#521] | Done locally (not pushed); `2ca414e` on branch `claude/rel-t10-relative-entry-paths-77a7ec`; see the note below. |
+| 2b.1 | [#504] | Done, issue closed on 2026-12-25; `700fc44`; see the note below. |
+| 2b.2 | [#505] | Done, issue closed on 2026-12-25; `aad6e1b`; see the note below. |
+| 2b.3 | [#506] | Done, issue closed on 2026-12-25; `9fded4c`; see the note below. |
+| 2b.4 | [#507] | Done, issue closed on 2026-12-25; `30b6546`; see the note below. |
+| 2b.5 | [#508] | Done, issue closed on 2026-12-25; `6f8510a`; see the note below. |
+| 2b.6 | [#509] | Done, issue closed on 2026-12-25; `3083264`; see the note below. |
+| 2b.7 | [#510] | Done, issue closed on 2026-12-25; `90d32e0`; see the note below. |
+| 2b.8 | [#511] | Done, issue closed on 2026-12-25; `ffb9616`; see the note below. |
+| 2b.9 | [#512] | Done, issue closed on 2026-12-25; `be03b6c`; see the note below. |
+| 2b.10 | [#513] | Done, issue closed on 2026-12-25; `5570c1b`; see the note below. |
+| 2b.11 | [#514] | Done, issue closed on 2026-12-25; `caa218d`; see the note below. |
+| 2b.12 | [#515] | Done, issue closed on 2026-12-25; `296691d`; see the note below. |
+| 2b.13 | [#516] | Done, issue closed on 2026-12-25; `5cb649d`; see the note below. |
+| 2b.14 | [#517] | Done, issue closed on 2026-12-25; `f233fad`; see the note below. |
+| 2b.15 | [#518] | Done, issue closed on 2026-12-25; `7770325`; see the note below. |
+| 2b.16 | [#519] | Done, issue closed on 2026-12-25; `3c20e18`; see the note below. |
+| 2b.17 | [#520] | Done, issue closed on 2026-12-25; `676af82`; see the note below. |
+| 2b.18 | [#521] | Done, issue closed on 2026-12-25; `2ca414e`; see the note below. |
 
 - **2b.1** Repeated `requires` / `ensures` clauses mean "and" (conjunction, not a diagnostic). The parser folds them into one `&&` chain in source order and records the clause count on `ast::Function` / `ir::Function`, so every pass sees all clauses. The formatter prints the clauses as written, `E1200`/`E1201` and `E4001`-`E4005` are reported per clause, and each clause the verifier cannot discharge becomes its own runtime assert, so the first false clause panics at its own location. `aic symbols` and `aic testgen` quote the clauses joined with `&&`. Free functions and impl methods are covered. No new diagnostic codes. Examples `examples/core/repeated_contract_clauses.aic` and `examples/core/repeated_contract_clause_violation.aic` (run-fail).
 
@@ -391,21 +391,21 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 
 | Item | Issue | State |
 |---|---|---|
-| 3.1 | [#470] | Done locally (not pushed); `99fccc2` and `cbe6af5` on branch `claude/mem-t2-heap-release-a93e2d`; see the note below. |
-| 3.2 | [#471] | Done locally (not pushed); `bd241e5` to `1531bce` on branch `claude/mem-t3-moves-last-use-6dd6bd`; see the note below. |
-| 3.3 | [#473] | Done locally (not pushed); on branch `claude/mem-lane-b-ownership-7fc30e`. `Box[T]` holds one value on the heap, and types can contain themselves through it; see the note below. |
-| 3.4 | [#472] | Done locally (not pushed); on branches `claude/mem-lane-b-ownership-7fc30e` and `claude/mem-lane-b-part2`. `*r` reads and writes the value behind a reference, a borrow ends at its last use, and a reference cannot leave the function that made it; see the note below. |
-| 3.5 | [#474] | Done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`: a panic runs `drop` methods and closes handles, and ends only its task. `panic.catch` lets a program go on after it, and a lock that a panic opened is marked. A request whose handler panics gets status 500, and the server goes on. On Windows and WebAssembly a panic still ends the program; this stays a limit, decided on 2026-12-24. See the status in the [ownership implementation plan](ownership-implementation-plan.md#35-474-panic-boundary). |
-| 3.6 | MEM-T7, no issue yet | Done locally (not pushed); `0a72939` on branch `claude/mem-t7-ownership-shares-fb659c`. It changes no program and no generated code; see the note below. |
-| 3.7 | MEM-T8, no issue yet | Done locally (not pushed); `b38b042` on branch `claude/mem-t8-drop-one-owner-71c231`. A copy of a value with a `drop` method is an error now; see the note below. |
-| 3.8 | MEM-T9, no issue yet | Done locally (not pushed); two commits on branch `claude/mem-t9-borrowed-params-2641fc`. A call of a function that only reads its argument changes no count; see the note below. |
-| 3.9 | MEM-T10, no issue yet | Done locally (not pushed); on branch `claude/mem-lane-b-ownership-7fc30e`. A name for a part of a value, a pattern binding, an item of a `for` loop and a capture of a closure that nothing keeps change no count while they are only read. The gates of 3.13 pass on it, with 100,000 random programs; see the note below. |
-| 3.10 | MEM-T11, no issue yet | Done locally (not pushed) on branch `claude/mem-lane-c-tools-fd77b7`. The tools show what a function does with its parameters, and `E1277` shows the line that keeps the value; see the note below. |
-| 3.12 | MEM-T13, no issue yet | Done locally (not pushed); on branch `claude/focused-visvesvaraya-2b8138`. Several threads can use every table of the runtime at the same time; see the note below. |
-| 3.13 | MEM-T14, no issue yet | Done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`. The gates pass in `make ci`, and 100,000 random programs passed on macOS on 2026-12-24. Open: the first nightly run and the first run on Linux, which need a push. See the note below. |
-| 3.14 | MEM-T15, no issue yet | Done locally (not pushed) on branch `claude/mem-lane-c-tools-fd77b7`. A program that has no memory or no stack left ends with a message, and `vec.try_reserve` returns an error for a size from outside. The tests for `NULL` that only a failed allocation made necessary are gone from `part03.c` to `part05.c` too. See the note below. |
-| 3.15 | MEM-T16, no issue yet | Done locally (not pushed) on branch `claude/focused-visvesvaraya-2b8138`. Channels, locks, tasks, atomics, thread-locals, pools, sockets, processes and routers close themselves, and none of them has a fixed limit; see the note below. |
-| 3.16 | MEM-T17, no issue yet | Done locally (not pushed) on branch `claude/mem-lane-c-tools-fd77b7`. `vec.take_at` and `vec.swap_remove` take a value of any type out of a vector, and a vector that lost most of its items gives its memory back; see the note below. |
+| 3.1 | [#470] | Done, issue closed on 2026-12-25; `99fccc2` and `cbe6af5`; see the note below. |
+| 3.2 | [#471] | Done, issue closed on 2026-12-25; `bd241e5` to `1531bce`; see the note below. |
+| 3.3 | [#473] | Done, issue closed on 2026-12-25. `Box[T]` holds one value on the heap, and types can contain themselves through it; see the note below. |
+| 3.4 | [#472] | Done, issue closed on 2026-12-25. `*r` reads and writes the value behind a reference, a borrow ends at its last use, and a reference cannot leave the function that made it; see the note below. |
+| 3.5 | [#474] | Done, issue closed on 2026-12-25: a panic runs `drop` methods and closes handles, and ends only its task. `panic.catch` lets a program go on after it, and a lock that a panic opened is marked. A request whose handler panics gets status 500, and the server goes on. On Windows and WebAssembly a panic still ends the program; this stays a limit, decided on 2026-12-24. See the status in the [ownership implementation plan](ownership-implementation-plan.md#35-474-panic-boundary). |
+| 3.6 | MEM-T7, no issue yet | Done, on `main`; `0a72939`. It changes no program and no generated code; see the note below. |
+| 3.7 | MEM-T8, no issue yet | Done, on `main`; `b38b042`. A copy of a value with a `drop` method is an error now; see the note below. |
+| 3.8 | MEM-T9, no issue yet | Done, on `main`; two commits. A call of a function that only reads its argument changes no count; see the note below. |
+| 3.9 | MEM-T10, no issue yet | Done, on `main`. A name for a part of a value, a pattern binding, an item of a `for` loop and a capture of a closure that nothing keeps change no count while they are only read. The gates of 3.13 pass on it, with 100,000 random programs; see the note below. |
+| 3.10 | MEM-T11, no issue yet | Done, on `main`. The tools show what a function does with its parameters, and `E1277` shows the line that keeps the value; see the note below. |
+| 3.12 | MEM-T13, no issue yet | Done, on `main`. Several threads can use every table of the runtime at the same time; see the note below. |
+| 3.13 | MEM-T14, no issue yet | Done, on `main`. The gates pass in `make ci`, and 100,000 random programs passed on macOS on 2026-12-24. The gates also pass on Linux. Open: the first complete nightly run (3.17). See the note below. |
+| 3.14 | MEM-T15, no issue yet | Done, on `main`. A program that has no memory or no stack left ends with a message, and `vec.try_reserve` returns an error for a size from outside. The tests for `NULL` that only a failed allocation made necessary are gone from `part03.c` to `part05.c` too. See the note below. |
+| 3.15 | MEM-T16, no issue yet | Done, on `main`. Channels, locks, tasks, atomics, thread-locals, pools, sockets, processes and routers close themselves, and none of them has a fixed limit; see the note below. |
+| 3.16 | MEM-T17, no issue yet | Done, on `main`. `vec.take_at` and `vec.swap_remove` take a value of any type out of a vector, and a vector that lost most of its items gives its memory back; see the note below. |
 | 3.17 | MEM-T18, no issue yet | In progress: the soak test, the speed gate, the test with AI agents (27 of 27 tasks right) and the limits in `docs/reference/memory.md` are done. The workflows run all gates on Linux, in a job of its own for each push, which passed for the first time on 2026-12-25. Open are the baseline of the speed gate for Linux and seven full green runs of the nightly tests, on GitHub or on a local machine; see the status in the [ownership implementation plan](ownership-implementation-plan.md#317-mem-t18-production-gate). |
 
 - **3.1** Heap memory is freed. `String`, `Bytes`, `Vec` buffers, closure environments, `dyn` boxes, and everything that contains them follow ADR 0001: a copy adds a reference, a change copies storage that another value still uses, and the last copy frees it. This covers locals, parameters, temporaries, expression statements, `let _`, overwritten bindings and fields, the parts that a destructuring `let` skips, `for` items, captures, collection elements, values stored in `Map`, `Set`, channels, mutexes, `RwLock`, `Arc` and thread-locals, async frames, and every early exit. A workload of 1,000,000 passes over strings and vectors peaks at the same heap size as one of 1,000 passes (about 1.5 KB). `Drop` of a type without handles runs once, for the last copy; types with handles keep the single-owner rule. `make examples-leak-check` (new, part of `make ci`, about 30 s) runs every example with leak, double-release and use-after-free detection.
@@ -523,6 +523,8 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 | 4.8 | Explicit error conversion for `?` | [#485] | S | Wave 0 |
 | 4.9 | Native concurrency payloads | [#484] | M | 3.7, 3.9 |
 
+Done, issues closed on 2026-12-25: 4.1, 4.2, 4.3, 4.4, 4.7, 4.8 and 4.9.
+
 Notes:
 
 - **4.1** `std.traits` declares `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`. The operators use `Eq` and `Ord`, `f"{x}"` uses `Display`, and `vec.contains` and `vec.index_of` use `Eq`. The types of the language and of `std` have the traits by a rule of the compiler. [Core Traits](../reference/core-traits.md) has the table and the reasons.
@@ -625,9 +627,11 @@ Notes:
 | 5.8 | Typestate and unforgeable handles | [#495] | L | 3.2 |
 | 5.9 | Capabilities as values | [#497] | L | Wave 0 (ADR first) |
 
+Done, issues closed on 2026-12-25: 5.1 and 5.7.
+
 Notes:
 
-- **5.1** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
+- **5.1** Done, issue closed on 2026-12-25:
   - *In each `aic check` and `aic build`:* several `requires` clauses that are never true together are `E4001`, and a call that always breaks a clause is `E4006`: `safe_div(10, 0)` against `requires b != 0` passed `aic check` before and failed only at run time.
   - *With `aic check --solver`:* the program `z3` (version 5.5.0, or `E4009`) gets the clauses and calls that are still open. A clause is proved (`E4005`), broken with an example (`E4007` for a call, `E4008` for a result or an invariant), or it stays open (`E4003`) with the reason. It knows integers, `Bool`, structs, tuples, enums, `match`, `?`, `mut` names, loops over a range, and small functions behind a call.
   - *No false error:* the compiler runs the function with the arguments of each example before it reports it. *No lost check:* a proof by the solver removes no check at run time. The table is in `docs/reference/contracts.md`.
