@@ -31,13 +31,16 @@ pub(crate) fn is_test(attrs: &[ast::Attribute]) -> bool {
     names.any(|name| matches!(name, "test" | "property"))
 }
 
-/// Takes the tests out of `program`. The result says whether it had some.
+/// Takes the tests out of `program`, but not those of the module `kept`. The result says
+/// whether it took some.
 pub(crate) fn leave_out(
     program: &mut ast::Program,
     item_modules: &mut ItemModules,
     imports: &Imports,
+    kept: Option<&Option<Vec<String>>>,
 ) -> bool {
-    let tests = tests(program, item_modules, imports);
+    let mut tests = tests(program, item_modules, imports);
+    tests.retain(|index, _| kept != Some(&item_modules[*index]));
     let mut index = 0;
     program.items.retain(|_| {
         index += 1;
@@ -49,6 +52,23 @@ pub(crate) fn leave_out(
         !tests.contains_key(&(index - 1))
     });
     !tests.is_empty()
+}
+
+/// The names of the tests in the text of a file that another function of it names, so they
+/// are functions like the others.
+pub(crate) fn named_tests(source: &str) -> BTreeSet<String> {
+    let Some(program) = parser::parse(source, "").0 else {
+        return BTreeSet::new();
+    };
+    let tests = tests(&program, &vec![None; program.items.len()], &Imports::new());
+    let items = program.items.iter().enumerate();
+    let named = items.filter_map(|(index, item)| match item {
+        ast::Item::Function(it) if is_test(&it.attrs) && !tests.contains_key(&index) => {
+            Some(it.name.clone())
+        }
+        _ => None,
+    });
+    named.collect()
 }
 
 /// The indices of the tests that no other function names, each with the names that the

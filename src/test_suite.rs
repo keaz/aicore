@@ -4,8 +4,9 @@
 //! runner compiles the file one time and starts the program one time for each test. A
 //! panic, a time limit or an `exit` ends only the process of its own test.
 //!
-//! An error in one test must not stop the others, so the program leaves out each test with
-//! an error. An error at another place is the result of all tests.
+//! The builder first checks the file with the rules of `aic check`, so both commands report
+//! the same errors (#544). An error in one test must not stop the others, so the program
+//! leaves out each test with an error. An error at another place is the result of all tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,9 +17,11 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 use crate::codegen::EditedSource;
-use crate::diagnostics::Diagnostic;
-use crate::driver::{has_errors, run_frontend_without_tests};
+use crate::diagnostics::{attach_positions, Diagnostic};
+use crate::driver::{has_errors, run_frontend_on_text, FrontendOutput, Tests};
 use crate::effects::every_effect_clause;
+use crate::package_loader::Sources;
+use crate::program_tests::named_tests;
 use crate::project_root::package_cache_root;
 use crate::test_functions::TestFile;
 use crate::test_jobs::run_all;
@@ -80,7 +83,8 @@ pub(crate) enum BuildError {
 struct Suite {
     program: TestProgram,
     text: String,
-    work: WorkDir,
+    /// The folder of the program, which is there as long as this value.
+    _work: WorkDir,
 }
 
 /// The program of a file, for one of its tests.
@@ -106,10 +110,6 @@ impl CaseProgram {
     pub(crate) fn text(&self) -> &str {
         &self.suite.text
     }
-
-    pub(crate) fn folder(&self) -> &Path {
-        self.suite.work.path()
-    }
 }
 
 /// Builds the programs for `cases`, which are tests of the file. The results have the
@@ -125,11 +125,12 @@ pub(crate) fn build(
             return cases.iter().map(|_| Err(error.clone())).collect();
         }
     };
+    let tests = TestFile::of_file(&source, options.file, options.settings.frontend_options());
     let mut builder = Builder {
-        tests: TestFile::of_file(&source, options.file, options.settings.frontend_options()),
+        broken: tests.not_callable(&options.file.to_string_lossy()),
+        tests,
         cases,
         options,
-        broken: BTreeMap::new(),
         results: cases.iter().map(|_| None).collect(),
     };
     builder.build();
@@ -164,7 +165,8 @@ impl Builder<'_> {
     /// Builds the program, without the tests that have an error.
     fn build(&mut self) {
         let mut group = (0..self.cases.len()).collect::<Vec<_>>();
-        let mut left_out = BTreeSet::new();
+        let mut left_out: BTreeSet<_> = self.broken.keys().copied().collect();
+        self.finish_broken(&mut group);
         while !group.is_empty() {
             match self.attempt(&group, &left_out) {
                 Ok(suite) => {
@@ -182,25 +184,36 @@ impl Builder<'_> {
                 Err(Fault::InTests(errors)) => {
                     left_out.extend(errors.keys());
                     self.broken.extend(errors);
-                    group.retain(|case| {
-                        let errors = self.errors_of(self.cases[*case].function);
-                        let is_right = errors.is_none();
-                        if let Some(errors) = errors {
-                            self.results[*case] = Some(Err(BuildError::Diagnostics(errors)));
-                        }
-                        is_right
-                    });
+                    self.finish_broken(&mut group);
                 }
             }
         }
     }
 
+    /// Takes the cases of the broken functions out of `group`.
+    fn finish_broken(&mut self, group: &mut Vec<usize>) {
+        group.retain(|case| {
+            let errors = self.errors_of(self.cases[*case].function);
+            let is_right = errors.is_none();
+            if let Some(errors) = errors {
+                self.results[*case] = Some(Err(BuildError::Diagnostics(errors)));
+            }
+            is_right
+        });
+    }
+
     /// The errors of the test `function`, and of the tests that it calls.
     fn errors_of(&self, function: usize) -> Option<Vec<Diagnostic>> {
         let mut errors = self.broken.get(&function)?.clone();
-        for (other, of_other) in &self.broken {
-            if *other != function && self.tests.names(function, *other) {
-                errors.extend(of_other.iter().cloned());
+        let mut found = vec![function];
+        let mut next = 0;
+        while let Some(&caller) = found.get(next) {
+            next += 1;
+            for (other, of_other) in &self.broken {
+                if !found.contains(other) && self.tests.names(caller, *other) {
+                    found.push(*other);
+                    errors.extend(of_other.iter().cloned());
+                }
             }
         }
         Some(errors)
@@ -209,7 +222,10 @@ impl Builder<'_> {
     /// Builds the program for the cases of `group` without the functions `left_out`.
     fn attempt(&self, group: &[usize], left_out: &BTreeSet<usize>) -> Result<Suite, Fault> {
         let other = |error: String| Fault::Elsewhere(BuildError::Other(error));
-        let (program, calls) = self.program(group, left_out);
+        let checked = self.tests.checkable(left_out);
+        self.load(&checked, &[], left_out, Tests::OfEntry)?;
+        let named = named_tests(&checked.text);
+        let (program, calls) = self.program(group, left_out, &named);
         let options = self.options;
         let work = harness_folder(options.file, options.folder);
         let mut work = work.map_err(|error| other(error.to_string()))?;
@@ -218,23 +234,7 @@ impl Builder<'_> {
         }
         let file = work.path().join("test_case.aic");
         fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
-        let frontend = options.settings.frontend_options();
-        let front = run_frontend_without_tests(&file, frontend);
-        let front = front.map_err(|error| other(error.to_string()))?;
-        if has_errors(&front.diagnostics) {
-            let mut found: BTreeMap<usize, Vec<Diagnostic>> = BTreeMap::new();
-            for diagnostic in &front.diagnostics {
-                let function = self.function_at(diagnostic, &file, &program, &calls);
-                if let Some(function) = function.filter(|it| !left_out.contains(it)) {
-                    found.entry(function).or_default().push(diagnostic.clone());
-                }
-            }
-            found.retain(|_, diagnostics| has_errors(diagnostics));
-            return Err(match found.is_empty() {
-                true => Fault::Elsewhere(BuildError::Diagnostics(front.diagnostics)),
-                false => Fault::InTests(found),
-            });
-        }
+        let front = self.load(&program, &calls, left_out, Tests::LeftOut)?;
         let runtime = work.path().join("cases.c");
         fs::write(&runtime, SELECTED_RUNTIME).map_err(|error| other(error.to_string()))?;
         let compiled = TestProgram::compile(
@@ -249,8 +249,74 @@ impl Builder<'_> {
         Ok(Suite {
             program: compiled.map_err(|error| other(error.to_string()))?,
             text: program.text,
-            work,
+            _work: work,
         })
+    }
+
+    /// The program with `source` in the place of the text of the file. So it imports the
+    /// same modules, and an error gets its position in the file.
+    fn load(
+        &self,
+        source: &EditedSource,
+        calls: &[(Range<usize>, usize)],
+        left_out: &BTreeSet<usize>,
+        tests: Tests,
+    ) -> Result<FrontendOutput, Fault> {
+        let SuiteOptions { file, settings, .. } = self.options;
+        let front = run_frontend_on_text(file, &source.text, settings.frontend_options(), tests);
+        let front =
+            front.map_err(|error| Fault::Elsewhere(BuildError::Other(error.to_string())))?;
+        if !has_errors(&front.diagnostics) {
+            return Ok(front);
+        }
+        let mut in_tests: BTreeMap<usize, Vec<Diagnostic>> = BTreeMap::new();
+        let mut elsewhere = Vec::new();
+        let errors = front.diagnostics.into_iter();
+        for mut error in errors.filter(Diagnostic::is_error) {
+            let function = self.function_at(&error, &front.file, source, calls);
+            self.move_to_file(&mut error, &front.file, source);
+            // A test that is left out is unknown. Its own errors say why.
+            let start = error.spans.first().filter(|it| it.file == front.file);
+            let unknown = start.and_then(|it| self.tests.named_at(it.start));
+            let unknown = unknown.filter(|it| left_out.contains(it));
+            let errors = match unknown {
+                Some(test) if function.is_none() => self.errors_of(test).unwrap_or_default(),
+                Some(_) => Vec::new(),
+                None => vec![error],
+            };
+            match function {
+                Some(function) => in_tests.entry(function).or_default().extend(errors),
+                None => elsewhere.extend(errors),
+            }
+        }
+        Err(match in_tests.is_empty() {
+            true => Fault::Elsewhere(BuildError::Diagnostics(elsewhere)),
+            false => Fault::InTests(in_tests),
+        })
+    }
+
+    /// Gives the spans in `source` their places in the file. Text of the runner has none.
+    fn move_to_file(&self, error: &mut Diagnostic, file: &str, source: &EditedSource) {
+        error.spans.retain_mut(|span| {
+            if span.file != file {
+                return true;
+            }
+            // The error can be that the file ends.
+            let is_end = span.start == source.text.len();
+            let end = is_end.then_some(self.tests.source().len());
+            let Some(start) = source.original_offset(span.start).or(end) else {
+                return false;
+            };
+            span.start = start;
+            let end = source.original_offset(span.end);
+            span.end = end.unwrap_or(self.tests.source().len()).max(start);
+            (span.start_line, span.start_column) = (None, None);
+            (span.end_line, span.end_column) = (None, None);
+            true
+        });
+        let text = self.tests.source().to_string();
+        let sources = Sources::from([(PathBuf::from(file), text)]);
+        attach_positions(error.spans.iter_mut(), &sources);
     }
 
     /// The text of the program, and where `main` calls each function.
@@ -258,8 +324,10 @@ impl Builder<'_> {
         &self,
         group: &[usize],
         left_out: &BTreeSet<usize>,
+        named: &BTreeSet<String>,
     ) -> (EditedSource, Vec<(Range<usize>, usize)>) {
-        let mut program = self.tests.runnable(self.options.imports, left_out);
+        let imports = self.options.imports;
+        let mut program = self.tests.runnable(imports, left_out, named);
         let functions = group.iter().map(|case| self.cases[*case].function);
         let signatures = functions.map(|it| self.tests.functions()[it].signature.as_str());
         program.text.push_str(&format!(
@@ -283,17 +351,11 @@ impl Builder<'_> {
     fn function_at(
         &self,
         diagnostic: &Diagnostic,
-        file: &Path,
+        file: &str,
         program: &EditedSource,
         calls: &[(Range<usize>, usize)],
     ) -> Option<usize> {
-        let span = diagnostic.spans.first()?;
-        // In a project the compiler gives the whole path, also when `file` is a relative one.
-        let is_file = Path::new(&span.file) == file
-            || fs::canonicalize(&span.file).ok()? == fs::canonicalize(file).ok()?;
-        if !is_file {
-            return None;
-        }
+        let span = diagnostic.spans.first().filter(|it| it.file == file)?;
         let call = calls.iter().find(|(range, _)| range.contains(&span.start));
         if let Some((_, function)) = call {
             return Some(*function);
@@ -444,9 +506,9 @@ fn wrong_type() -> () requires match 1 { 1 => true, _ => false } {
                 ("wrong_type", Err(&["expected type 'Int', found 'String'"])),
                 (
                     "calls_a_wrong_test",
-                    Err(&["wrong_type", "expected type 'Int', found 'String'"]),
+                    Err(&["expected type 'Int', found 'String'"]),
                 ),
-                ("has_a_parameter", Err(&["has_a_parameter"])),
+                ("has_a_parameter", Err(&["on a function with parameters"])),
                 ("breaks_a_contract", Err(&["'half' requires `n > 1`"])),
                 ("may_break_a_contract", Ok(0)),
                 ("no_expression", Err(&["expression"])),
@@ -465,6 +527,14 @@ fn wrong_type() -> () requires match 1 { 1 => true, _ => false } {
 #[test] fn third() { assert_eq(3, 3); }
 ",
             &[("first", error), ("second", error), ("third", error)],
+        );
+        // A function that is no test needs the first test.
+        assert_programs(
+            "#[test] fn used() -> () effects { panic } { let n: Int = \"text\"; }
+fn helper() -> () effects { panic } { used(); }
+#[test] fn other() { assert_eq(1, 1); }
+",
+            &[("used", error), ("other", error)],
         );
     }
 
@@ -508,7 +578,7 @@ fn stays() -> () { assert(true); }
             broken: BTreeMap::new(),
             results: Vec::new(),
         };
-        let (program, calls) = builder.program(&[0, 2], &BTreeSet::from([1]));
+        let (program, calls) = builder.program(&[0, 2], &BTreeSet::from([1]), &BTreeSet::new());
         let text = &program.text;
         assert!(
             !text.contains("#[test]") && !text.contains("left_out"),

@@ -409,7 +409,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1373` | `#[no_share]` on something that is not a function with a body. | Move it before a function or method; it takes no arguments. |
 | `E1374` | The `drop` method of a `Drop` implementation is called. | Put the local into a block of its own for an earlier end, or move the work into a method with another name that the program and `drop` can both call. |
 | `E1375` | `Drop` is implemented for a type that cannot have a `drop` method. | Put the value into a struct of the program and implement `Drop` for the struct. |
-| `E1376` | An attribute would do nothing. | Correct the name (the help names the nearest one), or move the attribute of a test before a function that is not `async` and not in an `impl` block. |
+| `E1376` | An attribute would do nothing. | Correct the name (the help names the nearest one), or move the attribute of a test before a function that is not `async` and not in an `impl` block. Write `#[property]` for a function with parameters. |
 | `E1377` | A struct literal in a head (`for`, `if let`, `while let`, ..) has no parentheses. | Write `for tag in (User { tags: [1] }).tags { .. }`. |
 | `E1378` | A function changes a `Map` or `Set` of its caller, and its signature does not say so. | When the caller should see the change, take a `RefMut` (`&mut self`) and call with `&mut`, or return the changed value. When it should not, work on a new map. For a whole project of older code, run `aic migrate`. |
 | `E1379` | A function declares the effect `change`. | Remove it. The parameters show what the function changes. |

@@ -13,8 +13,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::diagnostics::{Diagnostic, Severity};
-use crate::driver::run_frontend_with_options;
+use crate::diagnostics::Severity;
+use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
@@ -293,10 +293,10 @@ fn build_programs(
     let programs = programs.into_iter().map(|program| {
         program.map_err(|error| {
             let details = match error {
-                BuildError::Diagnostics(diagnostics) => format!(
-                    "property test typecheck failed: {}",
-                    render_errors(&diagnostics)
-                ),
+                BuildError::Diagnostics(errors) => {
+                    let errors = diagnostics_pretty(&errors);
+                    format!("property test typecheck failed: {}", errors.trim_end())
+                }
                 BuildError::Other(error) => error,
             };
             let stderr = String::new();
@@ -326,11 +326,9 @@ fn debug_hint(
     if functions.is_empty() {
         return None;
     }
-    // The other properties of the program can look for a hint at the same time.
-    let name = format!("property_hint_{}.aic", case.function);
-    let file = program.folder().join(name);
-    fs::write(&file, format!("{}{functions}", program.text())).ok()?;
-    let front = run_frontend_with_options(&file, settings.frontend_options()).ok()?;
+    let text = format!("{}{functions}", program.text());
+    let options = settings.frontend_options();
+    let front = run_frontend_on_text(&case.file, &text, options, Tests::LeftOut).ok()?;
     let mut errors = { front.diagnostics.iter() }.filter(|it| it.severity == Severity::Error);
     let reason = errors.find_map(|it| it.help.first())?;
     Some(format!("no `Debug` shows a value: {reason}"))
@@ -462,20 +460,6 @@ fn render_values(params: &[PropertyParam], values: Option<&PropertyValues>) -> S
         .map(|(param, text)| format!("{}: {}", param.name, truncate_text(text, MAX_SHOWN_CHARS)))
         .collect();
     format!("{{{}}}", shown.join(", "))
-}
-
-fn render_errors(diagnostics: &[Diagnostic]) -> String {
-    let errors = diagnostics
-        .iter()
-        .filter(|it| it.severity == Severity::Error);
-    let errors: Vec<_> = errors
-        .map(|error| {
-            let help = error.help.iter().map(|help| format!("; help: {help}"));
-            let help: String = help.collect();
-            format!("error[{}]: {}{help}", error.code, error.message)
-        })
-        .collect();
-    errors.join("\n")
 }
 
 fn format_failure(failure: &PropertyRunFailure) -> String {

@@ -5,21 +5,20 @@ Use `aic test` to run fixture categories plus source-local attribute/property te
 ## Attribute tests
 
 Import `std.testing` for `assert`, `assert_eq`, `assert_ne`, their `_msg`
-forms and `fail`. Declare `effects { panic }` so the file also passes
-`aic check`:
+forms and `fail`:
 
 ```aic
 import std.testing;
 
 #[test]
-fn test_addition() -> () effects { panic } {
+fn test_addition() -> () {
     assert_eq(1 + 1, 2);
     assert(true);
 }
 
 #[test]
 #[should_panic]
-fn test_division_by_zero() -> () effects { panic } {
+fn test_division_by_zero() -> () {
     assert_eq(1, 2);
 }
 ```
@@ -35,7 +34,10 @@ AICore panic: assertion failed: assert_eq
 
 See `docs/std-api/testing.md`. The tests of a file that does not import
 `std.testing` get a plain `assert` / `assert_eq` / `assert_ne` (no values in the
-report). `aic check` accepts them in a test, and in no other function.
+report). No other function has them: `aic check` and `aic test` report `E1218`
+for a helper that calls `assert` without the import, and `aic diag apply-fixes`
+adds it (`examples/agent/fixable_test_helper.aic`). Both commands report the same
+errors for a file, at the same places.
 
 `aic testgen` writes such tests for a function, a struct or an enum: see
 [output modes](../cli-contract.md#aic-testgen-output-modes) and the project
@@ -53,8 +55,8 @@ cargo run --quiet --bin aic -- test examples/test/program_with_tests.aic
 ```
 
 `aic test` runs each function of a file that has `#[test]`. The function is not
-`async` and not in an `impl` block, and `#[should_panic]` needs `#[test]` next
-to it. Line breaks, comments and other attributes between them do not matter.
+`async` and not in an `impl` block, and has no parameters (`#[property]` is for
+those). `#[should_panic]` needs `#[test]` next to it. Line breaks, comments and other attributes between them do not matter.
 Anywhere else these attributes, like an unknown one (`#[tset]`), are `E1376`:
 `aic check` refuses the file, and `aic test` has a failed case
 `<file>::<attributes>`.

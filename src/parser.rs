@@ -997,6 +997,30 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `aic test` calls a `#[test]` function without arguments.
+    fn validate_test_parameters(
+        &mut self,
+        attrs: &[Attribute],
+        params: &[Param],
+        generics: &[GenericParam],
+    ) {
+        let (what, help) = match (params, generics) {
+            ([], []) => return,
+            ([], _) => (
+                "type parameters",
+                "write the type for each of them: `aic test` cannot choose one",
+            ),
+            _ => (
+                "parameters",
+                "write `#[property]` for a function that `aic test` calls with many values",
+            ),
+        };
+        for attr in attrs.iter().filter(|attr| attr.name == "test") {
+            let message = format!("`#[test]` on a function with {what}");
+            self.report_attribute_without_effect(attr, message, help);
+        }
+    }
+
     /// Reports `E1358` for a `#[derive(..)]` that is not a list of known traits before
     /// a struct or an enum.
     fn validate_derives(&mut self, attrs: &[Attribute], target: AttributeTarget) {
@@ -1435,6 +1459,10 @@ impl<'a> Parser<'a> {
             "expected '(' after function name",
         )?;
         let params = self.parse_params(allow_self_receiver)?;
+        // The attribute of a method or of an `async fn` has another error already.
+        if !allow_self_receiver && !is_async {
+            self.validate_test_parameters(&attrs, &params, &generics);
+        }
         let ret_type = match is_test(&attrs) && self.at_end_of_signature() {
             true => TypeExpr {
                 kind: TypeKind::Unit,
@@ -7005,6 +7033,8 @@ impl<'a> Parser<'a> {
                         | TokenKind::KwEnum
                         | TokenKind::KwTrait
                         | TokenKind::KwImpl
+                        // An attribute belongs to the next item.
+                        | TokenKind::Hash
                 )
             }) || self.at_newtype_declaration()
             {

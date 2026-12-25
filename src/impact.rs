@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::ast::{self, Visibility};
-use crate::attr_test_runner::{check_test_file, has_test_functions};
 use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::ir;
@@ -483,18 +482,13 @@ impl OtherFiles {
         self.files = rest;
         let any = !selected.is_empty();
         let mut loaded = BTreeSet::new();
-        for (path, text) in selected {
+        for (path, _) in selected {
             if loaded.contains(&canonical_machine_path(&path)) {
                 continue;
             }
             let label = path.strip_prefix(project_dir(&self.root)).unwrap_or(&path);
             let label = label.to_string_lossy().replace('\\', "/");
-            let front = if has_test_functions(&text) {
-                check_test_file(&path, &text, self.options)
-            } else {
-                run_frontend_with_options(&path, self.options)
-            };
-            let Ok(front) = front else {
+            let Ok(front) = run_frontend_with_options(&path, self.options) else {
                 self.broken.push(label);
                 continue;
             };
@@ -517,8 +511,8 @@ fn loaded_files(front: &FrontendOutput) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether the checker can have missed calls because of this error. `aic test`
-/// adds the effects of a test itself.
+/// Whether the checker can have missed calls because of this error. A missing effect
+/// hides none.
 fn hides_calls(diagnostic: &Diagnostic) -> bool {
     diagnostic.is_error() && !matches!(diagnostic.code.as_str(), "E2001" | "E2009")
 }

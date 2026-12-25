@@ -3,7 +3,7 @@
 //! The tokens say what a test is. So line breaks, comments and strings do not
 //! matter, and a file with a syntax error keeps its tests: they fail with it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -24,6 +24,8 @@ pub(crate) struct TestFunction {
     pub(crate) kind: TestKind,
     /// From `fn` to the last token before the body, without comments.
     pub(crate) signature: String,
+    /// It is no `#[test]` with parameters or type parameters (`E1376`).
+    pub(crate) is_callable: bool,
     /// The function in the file, with its attributes.
     pub(crate) range: Range<usize>,
 }
@@ -38,6 +40,8 @@ struct Edit {
     start: usize,
     end: usize,
     text: String,
+    /// The position in [`TestFile::functions`] of the test that gets an effect.
+    effect_of: Option<usize>,
 }
 
 pub(crate) struct TestFile<'a> {
@@ -108,6 +112,11 @@ impl<'a> TestFile<'a> {
         file
     }
 
+    /// The text of the file.
+    pub(crate) fn source(&self) -> &str {
+        self.source
+    }
+
     pub(crate) fn functions(&self) -> &[TestFunction] {
         &self.functions
     }
@@ -145,6 +154,7 @@ impl<'a> TestFile<'a> {
                 start: span.start,
                 end: span.end,
                 text: PROGRAM_MAIN.to_string(),
+                effect_of: None,
             }));
         }
     }
@@ -153,37 +163,56 @@ impl<'a> TestFile<'a> {
     /// the tests, except those that can panic, with the effects of the assertions,
     /// and with another name for its own `main`. It has none of the tests `left_out`, and
     /// no attribute that does nothing: `aic test` reports each of these as one failure.
-    pub(crate) fn runnable(&self, imports: &[&str], left_out: &BTreeSet<usize>) -> EditedSource {
-        let left_out = left_out.iter().map(|it| &self.functions[*it].range);
-        let left_out = left_out.map(|range| Edit {
-            start: range.start,
-            end: range.end,
-            // The other lines keep their numbers.
-            text: "\n".repeat(self.source[range.clone()].matches('\n').count()),
-        });
-        let mut left_out = left_out.collect::<Vec<_>>();
-        for error in attribute_errors(self.source, "") {
-            let Some(span) = error.spans.first() else {
-                continue;
-            };
-            let (start, end) = (span.start, span.end);
-            let mut others = self.edits.iter().chain(&left_out);
-            if !others.any(|it| it.start < end && start < it.end) {
-                let text = self.blank(start, end);
-                left_out.push(Edit { start, end, text });
-            }
-        }
-        let is_left_out = |edit: &&Edit| {
-            let mut ranges = left_out.iter();
+    /// The tests with one of the names `unchanged` have only the effects that they declare.
+    pub(crate) fn runnable(
+        &self,
+        imports: &[&str],
+        left_out: &BTreeSet<usize>,
+        unchanged: &BTreeSet<String>,
+    ) -> EditedSource {
+        let removed = self.removed(left_out);
+        let is_unchanged = |edit: &&Edit| {
+            let test = edit.effect_of.map(|it| &self.functions[it].name);
+            test.is_some_and(|name| unchanged.contains(name))
+        };
+        let is_removed = |edit: &&Edit| {
+            let mut ranges = removed.iter();
             ranges.any(|it| it.start <= edit.start && edit.end <= it.end)
         };
-        let edits = self.edits.iter().filter(|edit| !is_left_out(edit));
-        self.with_assertions(imports, edits.chain(&left_out))
+        let edits = self.edits.iter();
+        let edits = edits.filter(|edit| !is_removed(edit) && !is_unchanged(edit));
+        self.with_assertions(imports, edits.chain(&removed))
     }
 
-    /// The file with the assertions that a test can call.
-    pub(crate) fn checkable(&self) -> String {
-        self.with_assertions(&["std.io"], [].iter()).text
+    /// The file as the user wrote it, without the tests `left_out` and without attributes
+    /// that do nothing.
+    pub(crate) fn checkable(&self, left_out: &BTreeSet<usize>) -> EditedSource {
+        let mut edits = self.removed(left_out);
+        edits.sort_by_key(|edit| edit.start);
+        let edits = edits
+            .iter()
+            .map(|edit| (edit.start..edit.end, edit.text.as_str()));
+        EditedSource::new(self.source, &edits.collect::<Vec<_>>())
+    }
+
+    /// Spaces for the tests `left_out` and for each attribute that does nothing.
+    fn removed(&self, left_out: &BTreeSet<usize>) -> Vec<Edit> {
+        let left_out = left_out.iter().map(|it| self.functions[*it].range.clone());
+        let errors = attribute_errors(self.source, "");
+        let attributes = errors.iter().flat_map(|error| error.spans.first());
+        let mut removed: Vec<Edit> = Vec::new();
+        for Range { start, end } in left_out.chain(attributes.map(|span| span.start..span.end)) {
+            if !removed.iter().any(|it| it.start < end && start < it.end) {
+                let text = self.blank(start, end);
+                removed.push(Edit {
+                    start,
+                    end,
+                    text,
+                    effect_of: None,
+                });
+            }
+        }
+        removed
     }
 
     fn kind(&self, index: usize) -> &TokenKind {
@@ -246,14 +275,22 @@ impl<'a> TestFile<'a> {
         let is_kept = kind == TestKind::Test { should_panic: true };
         for TestAttribute { start, end, .. } in attributes.iter().filter(|_| !is_kept) {
             let text = self.blank(*start, *end);
-            let (start, end) = (*start, *end);
-            self.edits.push(Edit { start, end, text });
+            self.edits.push(Edit {
+                start: *start,
+                end: *end,
+                text,
+                effect_of: None,
+            });
         }
+        let after_name = (self.kind(index + 2), self.kind(index + 3));
+        let is_callable = matches!(kind, TestKind::Property { .. })
+            || matches!(after_name, (TokenKind::LParen, TokenKind::RParen));
         let (body, signature) = self.read_signature(index);
         self.functions.push(TestFunction {
             name,
             kind,
             signature,
+            is_callable,
             range: self.tokens[first].span.start..self.function_end(body),
         });
         body
@@ -278,6 +315,33 @@ impl<'a> TestFile<'a> {
             index += 1;
         }
         self.source.len()
+    }
+
+    /// The errors of the tests that nothing can call. The error of the attribute says why.
+    pub(crate) fn not_callable(&self, file: &str) -> BTreeMap<usize, Vec<Diagnostic>> {
+        let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for error in attribute_errors(self.source, file) {
+            let start = error.spans.first().map_or(0, |span| span.start);
+            let mut functions = self.functions.iter();
+            let function = functions.position(|it| it.range.contains(&start) && !it.is_callable);
+            if let Some(function) = function {
+                found.entry(function).or_default().push(error);
+            }
+        }
+        found
+    }
+
+    /// Which of the tests has the name that is at `offset`.
+    pub(crate) fn named_at(&self, offset: usize) -> Option<usize> {
+        let index = self.tokens.partition_point(|it| it.span.start < offset);
+        let token = self
+            .tokens
+            .get(index)
+            .filter(|it| it.span.start == offset)?;
+        let TokenKind::Ident(name) = &token.kind else {
+            return None;
+        };
+        self.functions.iter().position(|it| it.name == *name)
     }
 
     /// Whether the text of the test at `index` has the name of the test at `other`.
@@ -365,16 +429,18 @@ impl<'a> TestFile<'a> {
         }
 
         let end_of = |index: usize| self.tokens[index - 1].span.end;
-        let mut insert = |at: usize, text: &str| {
-            self.edits.push(Edit {
-                start: at,
-                end: at,
-                text: text.to_string(),
-            });
+        let edit = |at: usize, text: &str, effect_of| Edit {
+            start: at,
+            end: at,
+            text: text.to_string(),
+            effect_of,
         };
         if let (false, Some(parameters_end)) = (has_result, parameters_end) {
-            insert(end_of(parameters_end + 1), " -> ()");
+            let result = edit(end_of(parameters_end + 1), " -> ()", None);
+            self.edits.push(result);
         }
+        let function = self.functions.len();
+        let mut insert = |at, text| self.edits.push(edit(at, text, Some(function)));
         // Assertions panic, so every test function has `panic`.
         match effects {
             None => insert(

@@ -16,9 +16,8 @@ use serde::Serialize;
 use self::render::Home;
 use self::strategies::{accepted_call, enum_suite, function_suite, struct_suite, Suite};
 use self::target::{Item, Target};
-use crate::attr_test_runner::check_test_file;
 use crate::diagnostics::Diagnostic;
-use crate::driver::FrontendOptions;
+use crate::driver::{run_frontend_on_text, FrontendOptions, Tests};
 use crate::formatter::format_source;
 use crate::ir;
 use crate::machine_paths::normalize_separators_path;
@@ -380,7 +379,7 @@ impl Generator<'_> {
     /// The errors of a program or a test file with the text `source`, as if it was the
     /// file `file`.
     fn errors(&self, file: &Path, source: &str) -> anyhow::Result<Vec<Diagnostic>> {
-        let front = check_test_file(file, source, FrontendOptions::default())?;
+        let front = run_frontend_on_text(file, source, FrontendOptions::default(), Tests::Checked)?;
         let errors = front.diagnostics.into_iter().filter(|it| it.is_error());
         Ok(errors.collect())
     }

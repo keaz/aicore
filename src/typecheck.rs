@@ -61,6 +61,7 @@ mod std_fields;
 mod struct_values;
 mod supertraits;
 mod trait_methods;
+mod unknown_names;
 mod unused_results;
 
 use bound_calls::BoundCall;
@@ -2599,6 +2600,10 @@ impl<'a> Checker<'a> {
             self.file,
             callee.span,
         );
+        if let Some(diag) = self.with_testing_import(diag.clone(), rendered_path) {
+            self.diagnostics.push(diag);
+            return;
+        }
         let written = self
             .span_text(callee.span)
             .map(|text| text.to_string())
@@ -8109,7 +8114,13 @@ impl<'a> Checker<'a> {
                                     callee.span,
                                 );
                                 self.diagnostics.push(diagnostic);
-                                return "<?>".to_string();
+                                return self.check_args_of_unknown(
+                                    args,
+                                    locals,
+                                    allowed_effects,
+                                    ctx,
+                                    contract_mode,
+                                );
                             }
                         }
                         self.diagnostics.push(
@@ -8124,7 +8135,13 @@ impl<'a> Checker<'a> {
                             )
                             .with_help("add an explicit import for that module"),
                         );
-                        return "<?>".to_string();
+                        return self.check_args_of_unknown(
+                            args,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                     };
 
                     if !self.module_is_imported_in_current_scope(&module) {
@@ -8137,7 +8154,13 @@ impl<'a> Checker<'a> {
                         .with_help(format!("add `import {};`", module));
                         let diagnostic = self.with_missing_import_fix(diagnostic, &module);
                         self.diagnostics.push(diagnostic);
-                        return "<?>".to_string();
+                        return self.check_args_of_unknown(
+                            args,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                     }
 
                     let has_symbol = self
@@ -8170,7 +8193,13 @@ impl<'a> Checker<'a> {
                             diag = Self::with_did_you_mean(diag, &name, &suggested, range);
                         }
                         self.diagnostics.push(diag);
-                        return "<?>".to_string();
+                        return self.check_args_of_unknown(
+                            args,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                     }
 
                     if let Some(info) = self
@@ -8188,7 +8217,13 @@ impl<'a> Checker<'a> {
                                 callee.span,
                             );
                             self.diagnostics.push(diagnostic);
-                            return "<?>".to_string();
+                            return self.check_args_of_unknown(
+                                args,
+                                locals,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
                         }
                     }
 
@@ -8221,7 +8256,13 @@ impl<'a> Checker<'a> {
                                     callee.span,
                                 );
                                 self.diagnostics.push(diagnostic);
-                                return "<?>".to_string();
+                                return self.check_args_of_unknown(
+                                    args,
+                                    locals,
+                                    allowed_effects,
+                                    ctx,
+                                    contract_mode,
+                                );
                             }
 
                             let import_hint = modules
@@ -8245,7 +8286,13 @@ impl<'a> Checker<'a> {
                                 diagnostic = self.with_missing_import_fix(diagnostic, module);
                             }
                             self.diagnostics.push(diagnostic);
-                            return "<?>".to_string();
+                            return self.check_args_of_unknown(
+                                args,
+                                locals,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
                         }
                     }
 
@@ -8293,7 +8340,13 @@ impl<'a> Checker<'a> {
                             )
                             .with_help("qualify the call (for example `module.symbol(...)`)"),
                         );
-                        return "<?>".to_string();
+                        return self.check_args_of_unknown(
+                            args,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                        );
                     }
 
                     if visible_candidate_modules.len() == 1 {
@@ -9611,7 +9664,7 @@ impl<'a> Checker<'a> {
                 }
 
                 self.report_unknown_callable(&rendered_path, callee, args, locals);
-                "<?>".to_string()
+                self.check_args_of_unknown(args, locals, allowed_effects, ctx, contract_mode)
             }
             ir::ExprKind::Closure {
                 params,
@@ -12011,7 +12064,7 @@ impl<'a> Checker<'a> {
             );
         }
         self.report_unknown_method(base, field, args, &receiver_ty, call_expr);
-        "<?>".to_string()
+        self.check_args_of_unknown(args, locals, allowed_effects, ctx, contract_mode)
     }
 
     /// `s.f(x)` or `(s.f)(x)` where the struct has no method `f` but a

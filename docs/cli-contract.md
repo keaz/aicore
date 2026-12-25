@@ -305,8 +305,12 @@ Test programs:
 - `aic test` compiles one program for the `#[test]` functions of a file, and one for its `#[property]`
   functions. It starts the program one time for each test. So a panic, a time limit, a mock, `exit` or a
   changed environment variable affects one test only.
+- Before it compiles a program, `aic test` checks the file with the rules of `aic check`. The `details`
+  of a test that fails with an error of the compiler have the code, the message, the place in the file and
+  the help, as `aic check` prints them.
 - A test with an error of the compiler fails with it, and the other tests of the file run. A test that
-  calls it fails too. An error outside of the tests is the result of each test in the file.
+  calls it fails too. An error outside of the tests is the result of each test in the file. An error in a
+  test of an imported module is the result of that test only.
 
 Tests in the other commands, for the functions with `#[test]` or `#[property]` in all modules:
 

@@ -70,20 +70,20 @@ and `assert_ne`. They take values of every type that `==` compares, and report
 only `assert_eq failed: left != right`. A function of the file, or of a module
 of the project that the file imports, goes before the plain one with its name.
 
-`aic test` gives each test the effect `panic`, and a test without an `effects`
-or a `capabilities` clause `io` too. A test needs no `-> ()`. `aic check` does
-the same, with one difference: there only the tests have the plain assertions. A
-function that a test calls is a part of the program that `aic build` makes, so
-it has none (`E1218`). Import `std.testing` in a file with such a function.
+`aic check` and `aic test` have the same rules, and report the same errors at the
+same places of the file:
 
-Two limits of positions:
+- Each test has the effect `panic`, and without an `effects` or a `capabilities`
+  clause `io` too. It declares every other effect as any function does.
+- A test needs no `-> ()`.
+- Only the tests have the plain assertions. A function that a test calls is a
+  part of the program that `aic build` makes, so `assert` in it is `E1218`
+  without an import. `aic diag apply-fixes` adds `import std.testing;`.
+- A file imports what it uses, also in its tests: `println_str` needs
+  `import std.io;`.
 
-- `aic test` checks a copy of the test file with its own code added. An error
-  of the check, such as a wrong type, names this temporary file, and its
-  position is the one in the copy. `aic check` on the test file gives the
-  position in the file.
-- A failed `assert` that the test calls through a function value
-  (`let check = assert; check(false)`) has no position.
+A failed `assert` that the test calls through a function value
+(`let check = assert; check(false)`) has no position.
 
 ## Property tests
 

@@ -1,0 +1,19 @@
+module examples.agent.fixable_test_helper;
+
+// Only the tests have `assert` without an import. One run of `aic diag apply-fixes` adds
+// `import std.testing;` for the helper. Then `aic check` and `aic test` pass.
+
+/// The price in cents with a discount in percent.
+fn discounted(price: Int, percent: Int) -> Int requires 0 <= percent && percent <= 100 {
+    price - price * percent / 100
+}
+
+fn assert_not_higher(price: Int, percent: Int) -> () effects { panic } {
+    assert(discounted(price, percent) <= price);
+}
+
+#[test]
+fn test_discounts() -> () {
+    assert_not_higher(1999, 25);
+    assert_eq(discounted(200, 50), 100);
+}

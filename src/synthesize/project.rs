@@ -15,8 +15,7 @@ use super::{
     ParsedSpec, TypeIndex,
 };
 use crate::ast;
-use crate::attr_test_runner::check_test_file;
-use crate::driver::{FrontendOptions, FrontendOutput};
+use crate::driver::{run_frontend_on_text, FrontendOptions, FrontendOutput, Tests};
 use crate::formatter::format_source;
 use crate::scaffold;
 use crate::testgen::{contract_arguments, error_text, ContractArguments};
@@ -170,7 +169,7 @@ pub(super) fn module_line(name: &str) -> String {
 fn check(project_root: &Path, source: &str) -> anyhow::Result<FrontendOutput> {
     // The file does not have to exist: its folder says what it can import.
     let file = project_root.join("synthesize.aic");
-    let front = check_test_file(&file, source, FrontendOptions::default())?;
+    let front = run_frontend_on_text(&file, source, FrontendOptions::default(), Tests::Checked)?;
     match front.diagnostics.iter().any(|it| it.is_error()) {
         true => {
             let error = error_text(&front.diagnostics);

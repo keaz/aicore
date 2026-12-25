@@ -251,9 +251,25 @@ pub fn run_frontend_without_tests(
     run_frontend_with_tests(path, options, &ON_DISK, Tests::LeftOut)
 }
 
+/// Runs the frontend for `text` in the place of the text of `file`, which does not have to
+/// exist: its folder says what the text can import.
+pub(crate) fn run_frontend_on_text(
+    file: &Path,
+    text: &str,
+    options: FrontendOptions,
+    tests: Tests,
+) -> anyhow::Result<FrontendOutput> {
+    let file = machine_paths::canonical_machine_path_buf(file);
+    let sources = Sources::from([(file.clone(), text.to_string())]);
+    run_frontend_with_tests(&file, options, &sources, tests)
+}
+
+/// The test functions that stay in the program.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tests {
+pub(crate) enum Tests {
     Checked,
+    /// Only those of the entry module are checked.
+    OfEntry,
     LeftOut,
 }
 
@@ -371,8 +387,10 @@ fn run_frontend_passes(
         });
     };
     let mut item_modules = load.item_modules.clone();
-    let had_tests = tests == Tests::LeftOut
-        && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports);
+    let entry = ast.module.as_ref().map(|module| module.path.clone());
+    let kept = (tests == Tests::OfEntry).then_some(&entry);
+    let had_tests = tests != Tests::Checked
+        && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports, kept);
 
     let ir_build_started = Instant::now();
     let modules = type_names::Modules {

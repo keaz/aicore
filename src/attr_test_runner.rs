@@ -4,15 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::diagnostics::Diagnostic;
-use crate::driver::{
-    diagnostics_pretty, run_frontend_with_options, FrontendOptions, FrontendOutput,
-};
+use crate::driver::diagnostics_pretty;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::RunSettings;
-use crate::test_suite::{
-    self, harness_folder, run_files, BuildError, Case, CaseProgram, SuiteOptions,
-};
+use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
 /// The case of a file with attributes that do nothing.
@@ -170,7 +166,10 @@ fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase>
     let errors = attribute_errors(source, &file.to_string_lossy());
     let errors = (!errors.is_empty()).then(|| case(ATTRIBUTES_CASE, 0, false, errors));
     let tests = TestFile::new(source);
+    // The case with the errors of the attributes has theirs.
+    let not_callable = tests.not_callable("");
     let tests = tests.functions().iter().enumerate();
+    let tests = tests.filter(|(index, _)| !not_callable.contains_key(index));
     let tests = tests.filter_map(|(index, test)| match test.kind {
         TestKind::Test { should_panic } => Some(case(&test.name, index, should_panic, Vec::new())),
         TestKind::Property { .. } => None,
@@ -199,8 +198,9 @@ fn build_programs(
     let programs = programs.into_iter().map(|program| {
         program.map_err(|error| {
             Err(match error {
-                BuildError::Diagnostics(diagnostics) => {
-                    format!("attribute test typecheck failed: {diagnostics:#?}")
+                BuildError::Diagnostics(errors) => {
+                    let errors = diagnostics_pretty(&errors);
+                    format!("attribute test typecheck failed: {}", errors.trim_end())
                 }
                 BuildError::Other(error) => error,
             })
@@ -262,25 +262,6 @@ fn run_attribute_case(
     Ok("passed".to_string())
 }
 
-/// Whether `aic test` runs functions of a file with this text.
-pub(crate) fn has_test_functions(source: &str) -> bool {
-    !TestFile::new(source).functions().is_empty()
-}
-
-/// Checks a test file with the assertions of the test runner in place, so that
-/// calls in their arguments are known. The attributes of the tests stay.
-pub(crate) fn check_test_file(
-    file: &Path,
-    source: &str,
-    options: FrontendOptions,
-) -> anyhow::Result<FrontendOutput> {
-    let work = harness_folder(file, "aicore-test-check")?;
-    let test_file = work.path().join("test_case.aic");
-    let tests = TestFile::of_file(source, file, options);
-    fs::write(&test_file, tests.checkable())?;
-    run_frontend_with_options(&test_file, options)
-}
-
 fn is_fixture_harness_path(path: &Path) -> bool {
     path.components().any(|component| {
         let name = component.as_os_str();
@@ -320,7 +301,7 @@ fn test_fails() -> () { assert_eq(1, 2); }
     fn a_panic_in_a_test_has_the_position_in_its_file() {
         let dir = tempdir().expect("tempdir");
         let source = r#"module panics;
-import std.vec;
+import std.io;
 
 /// The file has an assertion of its own.
 fn assert(cond: Bool) -> () effects { panic } {
@@ -355,7 +336,7 @@ impl Eq[Pair] {
     fn eq(self: Pair, other: Pair) -> Bool { let same = self.a == other.a; same || early(self.a) }
 }
 fn early(n: Int) -> Bool { let z = n - n; n / (z + 1) < 0 }
-fn below_5(n: Int) -> Int effects { panic } { assert(n < 5); n }
+fn below_5(n: Int) -> Int { let z = 1 / (5 - n); n }
 fn call(check: Fn(Bool) -> () effects { panic }) -> () effects { panic } { check(false); }
 fn main() -> Int { let z = 0; 2 / z }
 #[test] fn first_line() -> () { let _ = zero(); }
@@ -363,7 +344,7 @@ fn main() -> Int { let z = 0; 2 / z }
 #[test] fn on_one_line() -> () { let a = 1; assert(a > 1); }
 #[test] fn generic() -> () { assert(true); assert_ne("a", "a"); }
 #[test] fn with_eq() -> () { assert_eq(Pair { a: below_5(1) }, Pair { a: 2 }); }
-#[test] fn argument() -> () { assert_eq(below_5(1), below_5(9)); }
+#[test] fn argument() -> () { assert_eq(below_5(1), below_5(5)); }
 #[test] fn function_value() -> () { assert(true); call(assert); }
 "#;
         fs::write(dir.path().join("panics.aic"), source).expect("write tests");
@@ -374,7 +355,7 @@ fn main() -> Int { let z = 0; 2 / z }
             ("on_one_line", " at 12:45: assert failed"),
             ("generic", " at 13:44: assert_ne failed"),
             ("with_eq", " at 14:30: assert_eq failed"),
-            ("argument", " at 7:47: assert failed"),
+            ("argument", " at 7:37: division_by_zero"),
             // The function value does not know who calls it.
             ("function_value", ": assert failed"),
         ];
