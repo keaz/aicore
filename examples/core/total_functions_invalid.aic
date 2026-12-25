@@ -34,6 +34,15 @@ total fn add(a: Int, b: Int) -> Int {
     a + b
 }
 
+total fn half(n: Int) -> Int requires n > 1 {
+    n / 2
+}
+
+// E2015: nothing says that `n` is above 1.
+total fn calls_with_any_number(n: Int) -> Int {
+    half(n)
+}
+
 fn main() -> Int {
     0
 }

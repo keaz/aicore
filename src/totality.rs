@@ -23,23 +23,26 @@ pub(crate) const RANGE_CUR_PREFIX: &str = "aic_for_range_cur_";
 const RANGE_END_PREFIX: &str = "aic_for_range_end_";
 const RANGE_DONE_PREFIX: &str = "aic_for_range_done_";
 
-/// An operation on integers that can panic.
+/// Code that can panic: an operation on integers, or one with a check at run time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Operation {
     /// By the node of the expression.
     Value(ir::NodeId),
     /// `place op= value`, by the node of the value.
     Change(ir::NodeId),
+    /// A call of a function that checks its `requires` clauses, or a new struct with an
+    /// `invariant`, by the node of the expression.
+    Checked(ir::NodeId),
 }
 
-/// An operation in a total function that the ranges of its operands do not settle.
+/// An operation in a total function that perhaps can panic, from its types and ranges.
 /// `contracts::operations` looks at it again.
 #[derive(Debug, Clone)]
 pub struct OpenOperation {
     pub function: ir::SymbolId,
     pub operation: Operation,
-    /// The type of the operands and of the result.
-    pub kind: crate::const_eval::IntKind,
+    /// The type of the operands and of the result, for an operation on integers.
+    pub kind: Option<crate::const_eval::IntKind>,
     pub span: crate::span::Span,
     /// The message of the error about it.
     pub message: String,

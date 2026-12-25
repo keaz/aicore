@@ -867,7 +867,7 @@ struct Checker<'a> {
     /// The generic calls without a complete type, by node.
     open_calls: BTreeMap<ir::NodeId, OpenCall>,
     /// Totality facts of every function and method, by symbol.
-    total_fns: BTreeMap<ir::SymbolId, TotalFnFacts>,
+    total_fns: BTreeMap<ir::SymbolId, TotalFnFacts<'a>>,
     /// The functions that only give a result, for `unused_results`.
     functions_without_effects: BTreeMap<ir::SymbolId, &'a ir::Function>,
     /// Names of functions and methods by symbol, for recursion messages.
@@ -885,11 +885,11 @@ struct Checker<'a> {
 
 /// What the checker knows about a function for `total` checks.
 #[derive(Debug, Clone, Copy)]
-struct TotalFnFacts {
+struct TotalFnFacts<'a> {
     is_total: bool,
-    /// Its `requires` stays a run-time check (see
+    /// Its `requires` clauses, if they stay a run-time check (see
     /// `contracts::requires_checked_at_runtime`).
-    runtime_requires: bool,
+    runtime_requires: Option<&'a ir::Expr>,
     /// It has a `decreases` clause, which `contracts::measures` looks at.
     has_measure: bool,
 }
@@ -7273,9 +7273,7 @@ impl<'a> Checker<'a> {
         if !contract_mode && self.total_active() {
             match &expr.kind {
                 ir::ExprKind::Call { callee, .. } => self.classify_total_call(expr, callee, &ty),
-                ir::ExprKind::StructInit { name, .. } => {
-                    self.check_total_struct_init(name, expr.span)
-                }
+                ir::ExprKind::StructInit { name, .. } => self.check_total_struct_init(name, expr),
                 _ => {}
             }
         }
@@ -18797,7 +18795,7 @@ impl Checker<'_> {
     /// E2015 for an operation that `contracts::operations` looks at again.
     fn report_total_operation(
         &mut self,
-        (operation, kind): (Operation, crate::const_eval::IntKind),
+        (operation, kind): (Operation, Option<crate::const_eval::IntKind>),
         span: crate::span::Span,
         message: String,
         help: &str,
@@ -18927,11 +18925,18 @@ impl Checker<'_> {
         {
             return;
         }
-        self.check_total_target(sig, rendered, expr.span);
+        self.check_total_target(sig, rendered, expr.span, Some(expr.node));
     }
 
-    /// A function that a total function runs at `span`.
-    fn check_total_target(&mut self, sig: &FnSig, rendered: &str, span: crate::span::Span) {
+    /// A function that a total function runs at `span`, by the call `node` if the program
+    /// has one.
+    fn check_total_target(
+        &mut self,
+        sig: &FnSig,
+        rendered: &str,
+        span: crate::span::Span,
+        node: Option<ir::NodeId>,
+    ) {
         let Some(total) = self.total.as_ref() else {
             return;
         };
@@ -18979,14 +18984,16 @@ impl Checker<'_> {
                     file: self.file.to_string(),
                     span,
                 });
-                if facts.runtime_requires {
-                    self.report_total_trap(
+                if let Some(requires) = facts.runtime_requires {
+                    let message = format!(
+                        "'{rendered}' requires `{}`, and the compiler cannot prove this here",
+                        crate::contracts::text::expr(requires)
+                    );
+                    self.report_total_check(
+                        node,
                         span,
-                        format!(
-                            "'{}' checks its `requires` clause at run time and panics when the call does not satisfy it",
-                            rendered
-                        ),
-                        "the check stays, also when each call is right; call a function that returns an `Option` or a `Result` instead of a `requires` clause, or remove `total`",
+                        message,
+                        "test the condition before the call, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
                     );
                 }
             }
@@ -19060,7 +19067,7 @@ impl Checker<'_> {
             }
             let strukt = &self.struct_candidates(name)[0];
             if self.visible_struct_info(strukt).is_some() {
-                self.check_total_struct_init(strukt, expr.span);
+                self.check_total_struct_init(strukt, expr);
                 return;
             }
         }
@@ -19073,19 +19080,47 @@ impl Checker<'_> {
     }
 
     /// Constructing a struct whose `invariant` is checked at run time.
-    fn check_total_struct_init(&mut self, name: &str, span: crate::span::Span) {
+    fn check_total_struct_init(&mut self, name: &str, expr: &ir::Expr) {
         let base = name.rsplit("::").next().unwrap_or(name);
-        if !self.invariant_structs.contains(base) {
+        let program = self.program;
+        let made = program.items.iter().find_map(|item| match item {
+            ir::Item::Struct(def) if base_type_name(&def.name) == base => {
+                Some((def, def.invariant.as_ref()?))
+            }
+            _ => None,
+        });
+        let Some((def, invariant)) = made else {
             return;
-        }
-        self.report_total_trap(
-            span,
-            format!(
-                "constructing '{}' checks its `invariant` at run time and panics when it does not hold",
-                base
-            ),
-            "construct the value in a function that is not `total`, or remove the invariant",
+        };
+        let text = crate::contracts::text::expr(invariant);
+        let message = format!(
+            "a value of '{base}' has to fulfill `{}`, and the compiler cannot prove this here",
+            crate::contracts::text::in_type(def, text)
         );
+        self.report_total_check(
+            Some(expr.node),
+            expr.span,
+            message,
+            "test the condition before, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
+        );
+    }
+
+    /// E2015 for clauses that are checked at run time where `node` runs. The prover looks at
+    /// them again, when the program has the node.
+    fn report_total_check(
+        &mut self,
+        node: Option<ir::NodeId>,
+        span: crate::span::Span,
+        message: String,
+        help: &str,
+    ) {
+        match node {
+            Some(node) => {
+                let operation = (Operation::Checked(node), None);
+                self.report_total_operation(operation, span, message, help, None);
+            }
+            None => self.report_total_trap(span, message, help),
+        }
     }
 
     /// A `&mut self` call checks the invariants of the structs around its
@@ -19195,8 +19230,9 @@ impl Checker<'_> {
             BinOp::Sub => "sub",
             _ => "mul",
         };
+        let (operation, kind) = operation;
         self.report_total_operation(
-            operation,
+            (operation, Some(kind)),
             span,
             format!(
                 "integer `{}{}` can overflow '{}'",
@@ -19238,7 +19274,7 @@ impl Checker<'_> {
         );
         if !fact.excludes_zero() {
             self.report_total_operation(
-                (operation, kind),
+                (operation, Some(kind)),
                 span,
                 format!("integer `{symbol}{suffix}` panics when the divisor is zero"),
                 &format!(
@@ -19261,7 +19297,7 @@ impl Checker<'_> {
             );
         if dividend_can_be_min {
             let (message, help) = overflow;
-            self.report_total_operation((operation, kind), span, message, &help, None);
+            self.report_total_operation((operation, Some(kind)), span, message, &help, None);
         }
     }
 
@@ -19287,7 +19323,7 @@ impl Checker<'_> {
             });
         if !proven {
             self.report_total_operation(
-                (Operation::Value(expr.node), kind),
+                (Operation::Value(expr.node), Some(kind)),
                 expr.span,
                 format!("integer negation can overflow '{}' (negating its minimum value)", ty),
                 "use `wrapping_neg`, `checked_neg` or `saturating_neg`, or bound the operand with `requires`",
@@ -19461,10 +19497,12 @@ impl Checker<'_> {
 }
 
 /// Totality facts of every function and impl method, by symbol.
-fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, TotalFnFacts> {
+fn collect_total_fn_facts<'a>(
+    program: &'a ir::Program,
+) -> BTreeMap<ir::SymbolId, TotalFnFacts<'a>> {
     let mut facts = BTreeMap::new();
     let of_traits = crate::contracts::TraitContracts::of(program).of_methods();
-    let mut add = |func: &ir::Function| {
+    let mut add = |func: &'a ir::Function| {
         // Without a clause of its own, a method has those of the trait.
         let of_trait = of_traits.get(&func.symbol).copied();
         let checked = of_trait.filter(|_| func.requires.is_none()).unwrap_or(func);
@@ -19472,10 +19510,9 @@ fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, Total
             func.symbol,
             TotalFnFacts {
                 is_total: func.is_total && !func.is_extern && !func.is_intrinsic && !func.is_async,
-                runtime_requires: crate::contracts::requires_checked_at_runtime(
-                    checked,
-                    &program.types,
-                ),
+                runtime_requires: checked.requires.as_ref().filter(|_| {
+                    crate::contracts::requires_checked_at_runtime(checked, &program.types)
+                }),
                 has_measure: crate::loop_clauses::measure(&func.body).is_some(),
             },
         );

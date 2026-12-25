@@ -59,6 +59,10 @@ pub(super) enum Question {
     Divisor(Operation),
     /// The result of an operation in a `total` function fits into its type.
     Fits(Operation),
+    /// The clauses that the code at this node has to fulfill are true and cannot panic:
+    /// the `requires` clauses of a called function, or the `invariant` of a new struct.
+    /// Only for the nodes of [`Operation::Checked`].
+    Met(ir::NodeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +107,7 @@ pub(super) struct Scope<'p> {
     constants: BTreeMap<String, Option<i128>>,
     paths: BTreeMap<ir::NodeId, i128>,
     /// The structs with an `invariant`.
-    with_invariant: BTreeSet<&'p str>,
+    with_invariant: BTreeMap<&'p str, &'p ir::StructDef>,
     program: &'p ir::Program,
 }
 
@@ -132,7 +136,7 @@ impl<'p> Scope<'p> {
         });
         let types = program.types.iter();
         let with_invariant = program.items.iter().filter_map(|item| match item {
-            ir::Item::Struct(def) if def.invariant.is_some() => Some(def.name.as_str()),
+            ir::Item::Struct(def) if def.invariant.is_some() => Some((def.name.as_str(), def)),
             _ => None,
         });
         let mut functions = functions(program)
@@ -153,6 +157,13 @@ impl<'p> Scope<'p> {
             paths: paths.collect(),
             program,
         }
+    }
+
+    /// The same program with other declarations for some functions.
+    pub(super) fn with(mut self, functions: &'p BTreeMap<ir::SymbolId, ir::Function>) -> Self {
+        let functions = functions.iter().map(|(symbol, func)| (*symbol, func));
+        self.functions.extend(functions);
+        self
     }
 
     pub(super) fn function(&self, symbol: ir::SymbolId) -> Option<&'p ir::Function> {
@@ -193,7 +204,7 @@ pub(super) fn examine<'p>(
     scope: &Scope<'p>,
     func: &'p ir::Function,
     cycle: &BTreeSet<ir::SymbolId>,
-    operations: &BTreeMap<Operation, IntKind>,
+    operations: &BTreeMap<Operation, Option<IntKind>>,
 ) -> Answers {
     walked(scope, func, cycle, operations).answers
 }
@@ -202,7 +213,7 @@ fn walked<'p, 'c>(
     scope: &'c Scope<'p>,
     func: &'p ir::Function,
     cycle: &'c BTreeSet<ir::SymbolId>,
-    operations: &'c BTreeMap<Operation, IntKind>,
+    operations: &'c BTreeMap<Operation, Option<IntKind>>,
 ) -> Walk<'p, 'c> {
     let mut changed = BTreeSet::new();
     changes_in_closures(&func.body, scope, &mut changed);
@@ -336,7 +347,7 @@ struct Walk<'p, 'c> {
     /// The name of the measure of the function.
     own: Option<&'p str>,
     /// The operations to look at, with the types of their operands.
-    operations: &'c BTreeMap<Operation, IntKind>,
+    operations: &'c BTreeMap<Operation, Option<IntKind>>,
     /// The type of each value that is not an integer, and `None` for an integer.
     atoms: Vec<Option<String>>,
     /// The types of the integers.
@@ -885,7 +896,7 @@ impl<'p> Walk<'p, '_> {
             }
             ir::ExprKind::StructInit { name, fields } => {
                 let values = self.exprs(way, fields.iter().map(|(_, value, _)| value));
-                let values = values.into_iter().map(|(way, values)| {
+                let values = values.into_iter().map(|(mut way, values)| {
                     let made = self.atom(Some(name));
                     for ((field, _, _), value) in fields.iter().zip(values) {
                         let ty = self.field_type(name, field);
@@ -893,8 +904,9 @@ impl<'p> Walk<'p, '_> {
                         let value = value.with_kind(kind);
                         self.parts.insert((made, field.clone()), value);
                     }
-                    if self.scope.with_invariant.contains(name.as_str()) {
+                    if let Some(def) = self.scope.with_invariant.get(name.as_str()) {
                         self.trap(&way);
+                        self.answer_invariant_of(&mut way, expr.node, def, made);
                     }
                     (way, Known::Data(made))
                 });
@@ -1143,6 +1155,10 @@ impl<'p> Walk<'p, '_> {
             if self.cycle.contains(&callee.symbol) {
                 self.answer_call(&way, node, callee, &values);
             }
+            if self.is_checked(node) {
+                let entry = self.enter(&way, callee, &values);
+                self.answer_clauses(entry, node, &callee.requires_clauses());
+            }
             if changes_receiver(callee) {
                 self.trap(&way);
                 self.change_receiver(&mut way, name);
@@ -1327,6 +1343,62 @@ impl<'p> Walk<'p, '_> {
         for (way, value) in self.strictly(entry, measure.value) {
             self.answer_smaller(&way, question, &value, &own, true);
         }
+    }
+
+    /// Whether the question about the clauses at `node` needs an answer.
+    fn is_checked(&self, node: ir::NodeId) -> bool {
+        self.silent == 0 && self.operations.contains_key(&Operation::Checked(node))
+    }
+
+    /// Asks whether the code at `node`, which makes the value `made`, fulfills the
+    /// invariant of `def`.
+    fn answer_invariant_of(
+        &mut self,
+        way: &mut Way,
+        node: ir::NodeId,
+        def: &'p ir::StructDef,
+        made: Atom,
+    ) {
+        if !self.is_checked(node) {
+            return;
+        }
+        let mut locals = Vec::new();
+        for field in &def.fields {
+            let key = (made, field.name.clone());
+            let default = field.default_value.as_ref();
+            if let Some(default) = default.filter(|_| !self.parts.contains_key(&key)) {
+                let mut values = self.expr(Way::default(), default);
+                let value = values.pop().filter(|_| values.is_empty());
+                if let Some((_, value @ Known::Int(..))) = value {
+                    self.parts.insert(key, value);
+                }
+            }
+            locals.push(Local {
+                name: Some(field.name.clone()),
+                value: self.part(way, &Known::Data(made), &field.name),
+                can_change: false,
+            });
+        }
+        let entry = Way {
+            locals,
+            facts: way.facts.clone(),
+        };
+        self.answer_clauses(entry, node, &def.invariant.iter().collect::<Vec<_>>());
+    }
+
+    /// Asks whether `clauses`, which the code at `node` has to fulfill, are true on a way
+    /// into them.
+    fn answer_clauses(&mut self, entry: Way, node: ir::NodeId, clauses: &[&'p ir::Expr]) {
+        // The clauses have no questions of their own here.
+        self.silent += 1;
+        let mut ways = vec![entry];
+        for clause in clauses {
+            for way in &ways {
+                self.answer_invariant(way, clause, Question::Met(node));
+            }
+            ways = self.when(ways, clause, true);
+        }
+        self.silent -= 1;
     }
 
     /// Answers `question` with "`value` is smaller than `before`", and with `before` is not
@@ -1621,7 +1693,7 @@ impl<'p> Walk<'p, '_> {
         if self.silent > 0 || self.is_strict {
             return;
         }
-        let Some(kind) = self.operations.get(&operation).copied() else {
+        let Some(kind) = self.operations.get(&operation).copied().flatten() else {
             return;
         };
         let questions = [Question::Divisor(operation), Question::Fits(operation)];

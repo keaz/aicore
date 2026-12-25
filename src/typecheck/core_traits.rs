@@ -483,7 +483,7 @@ impl Checker<'_> {
 
     fn check_total_core_method(&mut self, method: &str, span: crate::span::Span) {
         if let Some(sig) = self.functions.get(method).cloned() {
-            self.check_total_target(&sig, method, span);
+            self.check_total_target(&sig, method, span, None);
         }
     }
 

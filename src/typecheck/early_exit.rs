@@ -248,7 +248,7 @@ impl Checker<'_> {
             (self.total.as_mut()).is_some_and(|total| total.classified_calls.insert(expr.node));
         match sig {
             _ if !is_new => {}
-            Some(sig) => self.check_total_target(&sig, METHOD, expr.span),
+            Some(sig) => self.check_total_target(&sig, METHOD, expr.span, None),
             None => self.report_total_noncallee(expr.span, METHOD),
         }
     }

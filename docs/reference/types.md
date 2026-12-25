@@ -134,6 +134,7 @@ fn main() -> Int { Port(0) }
 ```
 
 - A constant can have such a type: `const HTTP: Port = Port(80);`. `aic check` computes the condition, and a false one is `E1317`.
+- A `total` function can use `Port(n)` where the compiler proves the condition, for example after `if n < 1 || n > 65535 { return None; }`. See [Total functions](./effects.md#total-functions).
 - [JSON](./json.md) has the bare value, `80`. Reading a value that breaks the condition gives `Err(InvalidInput)`.
 - Nothing changes the number inside of a `Port`. `port.0 = 0`, `&mut port.0` and a `&mut self` method of `Int` are `E1368`. Give the variable a new value: `port = Port(port + 1);`.
 

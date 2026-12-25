@@ -34,6 +34,30 @@ total fn average(a: Int, b: Int) -> Int {
     a / 2 + b / 2
 }
 
+// A total function may call one with a `requires` clause where the compiler
+// proves the clause: here, the condition says it.
+total fn half(n: Int) -> Int requires n > 1 {
+    n / 2
+}
+
+total fn half_or_zero(n: Int) -> Int {
+    if n > 1 {
+        half(n)
+    } else {
+        0
+    }
+}
+
+// The same holds for a value with a condition: `Port(n)` cannot fail there.
+type Port = Int where 1 <= self && self <= 65535;
+
+total fn port_or_http(n: Int) -> Port {
+    if n < 1 || n > 65535 {
+        return Port(80);
+    };
+    Port(n)
+}
+
 // The closure-free `Option` methods are total.
 total fn pick(value: Option[Int]) -> Int {
     clamp(value.unwrap_or(0), 0, 9)
@@ -62,5 +86,8 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     print_int(score(Some(15)));
     print_int(checked_score(Some(3)));
     print_int(average(50, 34));
+    if half_or_zero(9) != 4 || port_or_http(0) != 80 || port_or_http(443) != 443 {
+        panic("a total function is wrong");
+    };
     0
 }

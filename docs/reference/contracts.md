@@ -444,7 +444,7 @@ Only the interval verifier and the proofs about loops and recursion remove a che
 - A proof about one call says nothing about the other callers. The check in the function is for all of them, also for calls through a function value.
 - The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
-So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`.
+So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant`, when the compiler proves the clause at this place. There, the check stays and cannot fail.
 
 ## Diagnostic mapping
 

@@ -1501,3 +1501,158 @@ impl Up[S] {
         "{errors:?}"
     );
 }
+
+/// Functions and types with clauses that total functions have to fulfill.
+const CHECKED: &str = "
+const LIMIT: Int = 100;
+type Port = Int where 1 <= self && self <= 65535;
+newtype Percent = Int where 0 <= self && self <= 100;
+struct Pos { n: Int } invariant n > 0
+struct Both(Int, Int) invariant self.0 != self.1;
+struct Pair[T] { value: T, n: Int } invariant n > 0
+struct Preset { n: Int, m: Int = 0, k: Int = LIMIT + 1 } invariant n > 0 && m >= 0 && k > n
+total fn half(n: Int) -> Int requires n > 1 { n / 2 }
+total fn digit(n: Int) -> Int requires n >= 0 requires n < 10 { n }
+total fn after(n: Int) -> Int requires n + 1 > 0 { 1 }
+total fn small(x: Int) -> Int ensures result >= 2 && result <= 100 {
+    if x < 2 { 2 } else if x > 100 { 100 } else { x }
+}
+impl Pos { total fn less(self, by: Int) -> Int requires by >= 0 && by <= 10 { by } }
+trait Step[T] { fn step(self: T, n: Int) -> Int requires n >= 1 && n < LIMIT; }
+struct S { have: Int }
+impl Step[S] { total fn step(self: S, k: Int) -> Int { k + 1 } }
+";
+
+#[test]
+fn a_total_function_can_do_what_it_proves_the_clauses_for() {
+    let items = format!(
+        "{CHECKED}
+total fn down(n: Int) -> Int requires n >= 0 decreases n {{ if n == 0 {{ 0 }} else {{ down(n - 1) }} }}
+total fn even(n: Int) -> Bool requires n >= 0 decreases n {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}
+total fn odd(n: Int) -> Bool requires n >= 0 decreases n {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}
+total fn number() -> Int {{ if half(4) == 2 {{ digit(9) }} else {{ 0 }} }}
+total fn on_a_way(n: Int) -> Int {{ if n > 3 {{ half(n) }} else {{ 0 }} }}
+total fn after_return(n: Int) -> Int {{ if n < 0 || n >= 10 {{ return 0; }}; digit(n) }}
+total fn from_caller(n: Int) -> Int requires n > 5 {{ half(n) }}
+total fn on_each_way(n: Int) -> Int {{ half(match n {{ 7 => n, _ => LIMIT }}) }}
+total fn promised(n: Int) -> Int {{ half(small(n)) }}
+total fn pos(n: Int) -> Pos {{ if n > 0 {{ Pos {{ n: n }} }} else {{ Pos {{ n: 1 }} }} }}
+total fn port(n: Int) -> Option[Port] {{ if n < 1 || n > 65535 {{ None }} else {{ Some(Port(n)) }} }}
+total fn percent(n: Int) -> Percent {{ Percent(small(n)) }}
+total fn both(a: Int, b: Int) -> Both {{ if a == b {{ Both(0, 1) }} else {{ Both(a, b) }} }}
+total fn pair(n: Int) -> Pair[Bool] {{ Pair {{ value: true, n: small(n) }} }}
+total fn preset(n: Int) -> Preset {{ if n > 0 && n < 50 {{ Preset {{ n: n }} }} else {{ Preset {{ n: 1, m: 3 }} }} }}
+total fn of_method(p: Pos) -> Int {{ p.less(3) }}
+total fn of_trait(s: S) -> Int {{ s.step(5) }}
+total fn sum(n: Int) -> Int requires n >= 0 && n < LIMIT {{
+    let mut i = 0; let mut s = 0;
+    while i < n invariant i >= 0 decreases n - i {{ i += 1; s = s.saturating_add(half(i + 1)); }};
+    for k in 0..n {{ s = s.saturating_add(half(k + 2)); }};
+    s
+}}"
+    );
+    assert_messages(&items, &[]);
+    let body = "
+println_str(f\"{down(5)} {even(4)} {number()} {on_a_way(9)} {on_a_way(1)} {after_return(4)}\");
+println_str(f\"{after_return(10)} {from_caller(6)} {on_each_way(1)} {promised(-5)} {pos(-3).n}\");
+println_str(f\"{port(80).is_some()} {port(0).is_some()} {percent(200).0} {both(3, 3).1} {pair(0).n}\");
+println_str(f\"{preset(7).k} {preset(70).m} {of_method(pos(1))} {of_trait(S { have: 1 })} {sum(4)}\");";
+    let expected = [
+        "0 true 9 4 0 4",
+        "0 3 50 1 1",
+        "true false 100 1 2",
+        "101 3 3 6 12",
+    ];
+    assert_prints(&items, body, &expected);
+}
+
+#[test]
+fn a_total_function_needs_a_proof_for_the_clauses_of_others() {
+    let cases = [
+        ("Int { half(n) }", "'half' requires `n > 1`", "half(n)"),
+        ("Int { half(1) }", "'half' requires `n > 1`", "half(1)"),
+        (
+            "Int { if n > 0 { half(n) } else { 0 } }",
+            "'half' requires `n > 1`",
+            "half(n)",
+        ),
+        (
+            "Int { let mut k = 5; k = n; half(k) }",
+            "'half' requires `n > 1`",
+            "half(k)",
+        ),
+        (
+            "Int { half(if n > 5 { n } else { 1 }) }",
+            "'half' requires `n > 1`",
+            "half(if n > 5 { n } else { 1 })",
+        ),
+        // Only one of the two clauses is true.
+        (
+            "Int { if n >= 0 { digit(n) } else { 0 } }",
+            "'digit' requires `(n >= 0) && (n < 10)`",
+            "digit(n)",
+        ),
+        // The clause itself can overflow.
+        (
+            "Int { after(if n > 1 { n } else { 1 }) }",
+            "'after' requires `(n + 1) > 0`",
+            "after(if n > 1 { n } else { 1 })",
+        ),
+        // The type of the argument is `Int`, so the `UInt8` says nothing about it.
+        (
+            "Int { let small: UInt8 = 0; digit((if n == 3 { small } else { n })) }",
+            "'digit' requires `(n >= 0) && (n < 10)`",
+            "digit((if n == 3 { small } else { n }))",
+        ),
+        (
+            "Pos { Pos { n: n } }",
+            "a value of 'Pos' has to fulfill `n > 0`",
+            "Pos { n: n }",
+        ),
+        (
+            "Port { Port(n) }",
+            "a value of 'Port' has to fulfill `(1 <= self) && (self <= 65535)`",
+            "Port(n)",
+        ),
+        (
+            "Both { Both(n, 4) }",
+            "a value of 'Both' has to fulfill `self.0 != self.1`",
+            "Both(n, 4)",
+        ),
+        (
+            "Pair[Int] { Pair { value: 5, n: n } }",
+            "a value of 'Pair' has to fulfill `n > 0`",
+            "Pair { value: 5, n: n }",
+        ),
+        // The value of `k` is 101 without a value in the program.
+        (
+            "Preset { if n > 0 { Preset { n: n } } else { Preset { n: 1 } } }",
+            "a value of 'Preset' has to fulfill `((n > 0) && (m >= 0)) && (k > n)`",
+            "Preset { n: n }",
+        ),
+        (
+            "Int { Pos { n: 1 }.less(n) }",
+            "'Pos::less' requires `(by >= 0) && (by <= 10)`",
+            "Pos { n: 1 }.less(n)",
+        ),
+        (
+            "Int { S { have: 1 }.step(n) }",
+            "'S::step' requires `(n >= 1) && (n < LIMIT)`",
+            "S { have: 1 }.step(n)",
+        ),
+    ];
+    for (rest, message, text) in cases {
+        let source = format!("{CHECKED}total fn f(n: Int) -> {rest}");
+        let expected = format!(
+            "E2015 total function 'f' may panic: {message}, and the compiler cannot prove this \
+             here | {text}"
+        );
+        assert_messages(&source, &[&expected]);
+    }
+    let recursion = "total fn f(n: Int) -> Int requires n >= 0 decreases n {
+    if n == 0 { 0 } else { f(n - 2) }
+}";
+    let expected = "E2015 total function 'f' may panic: 'f' requires `n >= 0`, and the compiler \
+                    cannot prove this here | f(n - 2)";
+    assert_messages(recursion, &[expected]);
+}

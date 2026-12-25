@@ -1051,6 +1051,167 @@ fn a_proof_of_the_solver_after_a_loop_knows_the_ways_out_of_it() {
     assert!(invariants >= 50 && ensures >= 30, "{invariants} {ensures}");
 }
 
+/// A total function that calls one with a `requires` clause, or makes a struct with an
+/// `invariant`, has no error only when neither can panic. The test makes random functions
+/// and runs each one with all pairs of some values.
+#[test]
+fn a_total_function_without_an_error_does_not_panic() {
+    const FUNCTIONS: usize = 400;
+    let mut random = Random(0x4901);
+    let mut functions = Vec::new();
+    for index in 0..FUNCTIONS {
+        let ty = TYPES[[0, 0, 1, 2][random.below(4)]];
+        let clause = Source {
+            random: &mut random,
+            ty,
+            names: &["n", "m"],
+        }
+        .condition();
+        let names = &["a", "b"];
+        let mut source = Source {
+            random: &mut random,
+            ty,
+            names,
+        };
+        let conditions = [source.condition(), source.condition()];
+        let values = [(); 4].map(|()| match source.random.below(3) {
+            0 => source.literal(),
+            _ => source.name().to_string(),
+        });
+        // Often the condition is the clause, with the arguments in the place of its names.
+        let same = clause.replace('n', &format!("({})", values[0]));
+        let same = same.replace('m', &format!("({})", values[1]));
+        let first = match source.random.below(3) {
+            0 => conditions[0].clone(),
+            1 => same,
+            _ => format!("{same} && {}", conditions[0]),
+        };
+        let requires = source.requires().map(|it| format!(" requires {it}"));
+        let is_call = source.random.below(2) == 0;
+        let make = |n: &str, m: &str| match is_call {
+            true => format!("met{index}({n}, {m})"),
+            false => format!("Met{index} {{ n: {n}, m: {m} }}.n"),
+        };
+        let (one, two) = (make(&values[0], &values[1]), make(&values[2], &values[3]));
+        let other = match source.random.below(3) {
+            0 => format!("if {} {{ {two} }} else {{ a }}", conditions[1]),
+            _ => "b".to_string(),
+        };
+        let ty = ty.name;
+        let met = match is_call {
+            true => {
+                format!("total fn met{index}(n: {ty}, m: {ty}) -> {ty} requires {clause} {{ n }}")
+            }
+            false => format!("struct Met{index} {{ n: {ty}, m: {ty} }} invariant {clause}"),
+        };
+        let requires = requires.unwrap_or_default();
+        let function = format!(
+            "{met}\ntotal fn f{index}(a: {ty}, b: {ty}) -> {ty}{requires} \
+             {{ if {first} {{ {one} }} else {{ {other} }} }}\n"
+        );
+        functions.push((index, ty, requires, function));
+    }
+
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("total.aic");
+    let mut open = BTreeSet::new();
+    let mut wrong = BTreeSet::new();
+    // The compiler looks for calls that always break a clause only without other errors.
+    for _ in 0..2 {
+        let mut source = String::new();
+        for (index, .., text) in &functions {
+            if !wrong.contains(index) {
+                source += &match open.contains(index) {
+                    true => text.replace("total fn", "fn"),
+                    false => text.clone(),
+                };
+            }
+        }
+        source += "fn main() -> Int { 0 }\n";
+        std::fs::write(&file, &source).expect("write source");
+        let front = run_frontend(&file).expect("frontend");
+        for diagnostic in front.diagnostics.iter().filter(|it| it.is_error()) {
+            let line = source[..diagnostic.spans[0].start].lines().last().unwrap();
+            let name = line.split(['(', ' ']).find(|word| {
+                let number = word.trim_start_matches(['m', 'e', 't', 'M', 'f']);
+                number.len() < word.len() && number.parse::<usize>().is_ok()
+            });
+            let name = name.unwrap_or_else(|| panic!("{line} {diagnostic:?}"));
+            let index = name.trim_start_matches(|it: char| !it.is_ascii_digit());
+            let index = index.parse::<usize>().unwrap();
+            match diagnostic.code.as_str() {
+                // The run without `total` shows whether it panics.
+                "E2015" if name.starts_with('f') => open.insert(index),
+                "E2015" | "E4001" | "E4004" | "E4006" => wrong.insert(index),
+                _ => panic!("{line} {diagnostic:?}"),
+            };
+        }
+    }
+
+    let mut runs = PRELUDE.to_string();
+    for Type { name, values, .. } in TYPES {
+        writeln!(runs, "fn values_{name}() -> Vec[{name}] {{ [{values}] }}").unwrap();
+    }
+    let mut calls = String::new();
+    for (index, ty, requires, function) in &functions {
+        if wrong.contains(index) {
+            continue;
+        }
+        let function = match open.contains(index) {
+            true => function.replace("total fn", "fn"),
+            false => function.clone(),
+        };
+        let requires = requires.strip_prefix(" requires ").unwrap_or("true");
+        write!(
+            runs,
+            r#"{function}fn all{index}() -> () effects {{ io, panic }} capabilities {{ io }} {{
+    for a in values_{ty}() {{ for b in values_{ty}() {{
+        if panic.catch(|| -> Bool {{ {requires} }}).unwrap_or(false) {{
+            if panic.catch(|| -> {ty} {{ f{index}(a, b) }}).is_err() {{ println_str("panic {index}"); return; }};
+        }};
+    }}; }};
+}}
+"#
+        )
+        .unwrap();
+        writeln!(calls, "    all{index}();").unwrap();
+    }
+    write!(
+        runs,
+        "fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{\n{calls}    0\n}}\n"
+    )
+    .unwrap();
+    std::fs::write(&file, &runs).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .output();
+    let output = output.expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let errors = stdout.lines().filter(|line| line.starts_with("error"));
+    let errors = errors.take(20).collect::<Vec<_>>().join("\n");
+    assert!(output.status.success(), "{errors}");
+    let panics = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("panic "));
+    let panics = panics.map(|index| index.parse::<usize>().unwrap());
+    let panics = panics.collect::<BTreeSet<_>>();
+    let false_proofs = panics.difference(&open).map(|index| &functions[*index].3);
+    let false_proofs = false_proofs.collect::<Vec<_>>();
+    assert!(false_proofs.is_empty(), "{false_proofs:#?}");
+    let proved = FUNCTIONS - open.union(&wrong).count();
+    let open_with_panic = panics.len();
+    println!(
+        "proved {proved}, open {}, with a panic {open_with_panic}, wrong {}",
+        open.len(),
+        wrong.len()
+    );
+    assert!(
+        proved >= 100 && open_with_panic >= 50,
+        "{proved} {open_with_panic}"
+    );
+}
+
 /// A value of a small type can be at a place for a larger one. What is true for each value
 /// of the small type says nothing about the place.
 #[test]
