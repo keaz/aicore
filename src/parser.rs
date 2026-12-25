@@ -5815,10 +5815,7 @@ impl<'a> Parser<'a> {
 
     /// Parses the expression between two braces. `offset` is its place in the file.
     fn parse_template_expr_fragment(&mut self, expr_src: &str, offset: usize) -> Option<Expr> {
-        let (mut tokens, lex_diags) = lex_template_expression(expr_src, self.file);
-        for diag in lex_diags {
-            self.diagnostics.push(Self::shift_diagnostic(diag, offset));
-        }
+        let (mut tokens, mut lex_diags) = lex_template_expression(expr_src, self.file);
         for token in &mut tokens {
             token.span = Span::new(token.span.start + offset, token.span.end + offset);
         }
@@ -5831,6 +5828,8 @@ impl<'a> Parser<'a> {
         let expr = parser.parse_expr();
         if expr.is_some() && parser.at_kind(|k| matches!(k, TokenKind::Colon)) {
             let colon = parser.current_span().start - offset;
+            // The text behind the colon is no code: `10f` in `:.10f` is no wrong number.
+            lex_diags.retain(|diag| diag.spans.iter().any(|span| span.start < colon));
             let help = format_specifier_help(&expr_src[..colon], &expr_src[colon + 1..]);
             let span = Span::new(offset + colon, offset + expr_src.trim_end().len());
             let message = "an f-string has no format specifiers";
@@ -5851,6 +5850,9 @@ impl<'a> Parser<'a> {
             });
         }
 
+        for diag in lex_diags {
+            self.diagnostics.push(Self::shift_diagnostic(diag, offset));
+        }
         self.diagnostics.extend(parser.diagnostics);
         self.for_counter = parser.for_counter;
         self.tuple_binding_counter = parser.tuple_binding_counter;
@@ -10100,6 +10102,7 @@ fn main() -> String {
                 "`string.float_to_fixed(x, 2)`",
             ),
             ("x:", ":", "`string.float_to_fixed(x, 2)`"),
+            ("x:#x", ":#x", "`string.float_to_fixed(x, 2)`"),
         ] {
             let src = format!("fn text(x: Float) -> String {{\n    f\"é {{{inside}}} m\"\n}}\n");
             let (_, diagnostics) = parse(&src, "test.aic");
