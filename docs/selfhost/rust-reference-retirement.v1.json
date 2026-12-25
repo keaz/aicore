@@ -161,6 +161,7 @@
         "src/typecheck/impl_checks.rs",
         "src/typecheck/impl_match.rs",
         "src/typecheck/impl_signatures.rs",
+        "src/typecheck/json_types.rs",
         "src/typecheck/map_elements.rs",
         "src/typecheck/module_values.rs",
         "src/typecheck/mutability.rs",

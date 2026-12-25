@@ -256,7 +256,7 @@ impl Checker<'_> {
     }
 
     /// The parts of `ty` with its type arguments in place of the parameters.
-    fn applied_parts(
+    pub(super) fn applied_parts(
         &self,
         ty: &str,
         generics: &[String],

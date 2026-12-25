@@ -1,9 +1,34 @@
-//! What `std.json` makes from a text: no object with a key that is there twice.
+//! What `std.json` makes from a text: no handles (`E1319`), and no
+//! object with a key that is there twice.
 //! `std.config.load_json` reads its files this way.
 
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::process::Command;
 
+use aicore::ast::{Item, TypeKind};
+use aicore::driver::{run_frontend, run_on_compiler_stack};
+use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
+
+/// The messages with `E1319` for `source`, which has no other error.
+fn json_errors(source: &str) -> Vec<String> {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write source");
+    let front = run_on_compiler_stack("json types", move || run_frontend(&file));
+    let found = front
+        .expect("start the checker")
+        .expect("run the checker")
+        .diagnostics;
+    let errors = found.into_iter().filter(|it| it.is_error());
+    errors
+        .map(|error| {
+            assert_eq!(error.code, "E1319", "{error:?}\n{source}");
+            error.message
+        })
+        .collect()
+}
 
 /// Runs `source`, also with a report of leaked memory.
 fn assert_lines(source: &str, expected: &[&str]) {
@@ -23,6 +48,280 @@ fn assert_lines(source: &str, expected: &[&str]) {
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines, expected, "stderr={stderr}");
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
+}
+
+/// The types of `std` whose number names something that the runtime or the
+/// system keeps.
+const HANDLES: &[&str] = &[
+    "std.buffer.ByteBuffer",
+    "std.concurrent.Arc",
+    "std.concurrent.AtomicBool",
+    "std.concurrent.AtomicInt",
+    "std.concurrent.IntChannel",
+    "std.concurrent.IntMutex",
+    "std.concurrent.IntRwLock",
+    "std.concurrent.Mutex",
+    "std.concurrent.MutexGuard",
+    "std.concurrent.Receiver",
+    "std.concurrent.RwLock",
+    "std.concurrent.Scope",
+    "std.concurrent.Sender",
+    "std.concurrent.Task",
+    "std.concurrent.ThreadLocal",
+    "std.fs.AsyncFsBoolOp",
+    "std.fs.AsyncFsBytesOp",
+    "std.fs.AsyncFsTextOp",
+    "std.fs.FileHandle",
+    "std.http_server.ResponseBodyWriter",
+    "std.map.Map",
+    "std.net.AsyncIntOp",
+    "std.net.AsyncStringOp",
+    "std.net.TcpListener",
+    "std.net.TcpStream",
+    "std.net.UdpSocket",
+    "std.pool.Pool",
+    "std.pool.PooledConn",
+    "std.proc.ProcHandle",
+    "std.router.Router",
+    "std.tls.TlsStream",
+];
+
+/// The types of `std` with a number that is only a number: a count, an index, a
+/// limit, a time or a position.
+const NUMBERS: &[&str] = &[
+    "std.concurrent.IntChannelSelection",
+    "std.concurrent.IntChannelSelectionU32",
+    "std.concurrent.IntTaskSelection",
+    "std.concurrent.IntTaskSelectionU32",
+    "std.fs.FsAsyncBoolSelection",
+    "std.fs.FsAsyncBytesSelection",
+    "std.fs.FsAsyncRuntimePressure",
+    "std.fs.FsAsyncTextSelection",
+    "std.fs.FsMetadata",
+    "std.http.HttpResponse",
+    "std.http.HttpResponseView",
+    "std.http_server.RequestBodyReader",
+    "std.http_server.RequestHead",
+    "std.http_server.Response",
+    "std.http_server.ResponseView",
+    "std.io.TcpReader",
+    "std.iterator.EnumerateState",
+    "std.iterator.EnumeratedValue",
+    "std.iterator.SkipState",
+    "std.iterator.TakeState",
+    "std.net.AsyncIntSelection",
+    "std.net.AsyncIntSelectionU32",
+    "std.net.AsyncRuntimePressure",
+    "std.net.AsyncRuntimePressureU32",
+    "std.net.AsyncStringSelection",
+    "std.net.AsyncStringSelectionU32",
+    "std.panic.PanicInfo",
+    "std.pool.PoolConfig",
+    "std.pool.PoolEntry",
+    "std.pool.PoolLink",
+    "std.pool.PoolState",
+    "std.pool.PoolStats",
+    "std.pool.ReleaseReq",
+    "std.proc.ProcOutput",
+    "std.proc.RunOptions",
+    "std.regex.Regex",
+    "std.regex.RegexMatch",
+    "std.retry.RetryConfig",
+    "std.retry.RetryResult",
+    "std.router.RouteMatch",
+    "std.time.DateTime",
+    "std.tls.TlsAsyncIntSelection",
+    "std.tls.TlsAsyncIntSelectionU32",
+    "std.tls.TlsAsyncStringSelection",
+    "std.tls.TlsAsyncStringSelectionU32",
+    "std.url.Url",
+    "std.vec.IndexedValue",
+];
+
+struct StdStruct {
+    module: String,
+    name: String,
+    type_params: usize,
+    has_number: bool,
+}
+
+/// The structs that the modules of `std` declare. Without `Vec` and `Box`,
+/// which the compiler knows by name.
+fn std_structs() -> Vec<StdStruct> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let mut structs = Vec::new();
+    for entry in std::fs::read_dir(root).expect("read std") {
+        let path = entry.expect("entry of std").path();
+        if path.extension().is_none_or(|it| it != "aic") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("read a module of std");
+        let (program, _) = aicore::parser::parse(&source, &path.to_string_lossy());
+        let program = program.expect("parse a module of std");
+        let module = program.module.expect("name of a module of std").path;
+        for item in program.items {
+            let Item::Struct(it) = item else { continue };
+            if matches!(it.name.as_str(), "Vec" | "Box") {
+                continue;
+            }
+            let has_number = it.fields.iter().any(|field| match &field.ty.kind {
+                TypeKind::Named { name, .. } => {
+                    name.contains("Int") && !name.contains("Big") || name.ends_with("U32")
+                }
+                _ => false,
+            });
+            structs.push(StdStruct {
+                module: module.join("."),
+                name: it.name,
+                type_params: it.generics.len(),
+                has_number,
+            });
+        }
+    }
+    structs
+}
+
+/// A type of `std` with a number is in one of the two lists above. So whoever
+/// adds a type decides whether it stands for a handle, and the checker has to
+/// agree.
+#[test]
+fn every_handle_of_std_is_known_and_has_no_json_form() {
+    let mut handles = BTreeSet::new();
+    let mut undecided = Vec::new();
+    for it in std_structs() {
+        let full = format!("{}.{}", it.module, it.name);
+        let is_handle = HANDLES.contains(&full.as_str());
+        if it.has_number && !is_handle && !NUMBERS.contains(&full.as_str()) {
+            undecided.push(full.clone());
+        }
+        let args = vec!["Int"; it.type_params].join(", ");
+        let ty = match it.type_params {
+            0 => it.name.clone(),
+            _ => format!("{}[{args}]", it.name),
+        };
+        let module = &it.module;
+        let source = format!(
+            "import std.json;\nimport {module};\n\
+             fn form(marker: Option[{ty}]) -> Result[String, JsonError] {{ schema(marker) }}\n\
+             fn main() -> Int {{ 0 }}\n"
+        );
+        let errors = json_errors(&source);
+        // A type that only contains a handle or a `Vec` says so.
+        if errors.iter().any(|it| !it.contains("which contains")) {
+            handles.insert(full);
+        }
+    }
+    assert_eq!(undecided, Vec::<String>::new(), "a handle or a number?");
+    let expected: BTreeSet<_> = HANDLES.iter().map(|it| it.to_string()).collect();
+    assert_eq!(handles, expected);
+
+    // `Async` is no struct, and a `Set` contains a `Map`.
+    for name in HANDLE_TYPES.iter().chain(COUNTED_TYPES) {
+        let is_listed = HANDLES
+            .iter()
+            .any(|it| it.rsplit('.').next() == Some(*name));
+        assert!(is_listed || ["Async", "Set"].contains(name), "{name}");
+    }
+}
+
+const PLACES: &str = r#"
+import std.box;
+import std.fs;
+import std.json;
+import std.map;
+
+type Ages = Map[String, Int];
+struct Conf { name: String, file: FileHandle }
+struct Holder[T] { value: T }
+enum Source { Empty, Open(FileHandle), Nested(Holder[Conf]) }
+
+fn load[T](text: String, marker: Option[T]) -> Result[T, JsonError] {
+    decode_with(parse(text)?, marker)
+}
+
+fn load_pair[A, B](text: String, marker: Option[(A, B)]) -> Bool {
+    match load(text, marker) { Ok(_) => true, Err(_) => false }
+}
+
+impl[T] Holder[T] {
+    fn text(self: Holder[T]) -> String {
+        match encode(self.value) { Ok(value) => value.raw, Err(_) => "" }
+    }
+}
+"#;
+
+#[test]
+fn a_handle_is_refused_at_each_place() {
+    let bad = [
+        ("Ages", "found 'Map[String, Int]'"),
+        ("Conf", "found 'Conf', which contains 'FileHandle'"),
+        ("Holder[Ages]", "which contains 'Map[String, Int]'"),
+        ("Source", "found 'Source', which contains 'FileHandle'"),
+        ("Holder[Option[Conf]]", "which contains 'FileHandle'"),
+        ("Result[Int, Ages]", "which contains 'Map[String, Int]'"),
+        ("(Int, (Bool, Ages))", "which contains 'Map[String, Int]'"),
+        ("Box[Conf]", "which contains 'FileHandle'"),
+    ];
+    for (ty, expected) in bad {
+        let source = format!(
+            "{PLACES}\n\
+             fn write(value: {ty}) -> Bool {{ match encode(value) {{ Ok(_) => true, Err(_) => false }} }}\n\
+             fn read(marker: Option[{ty}]) -> Bool {{ match decode_with(object_empty(), marker) {{ Ok(_) => true, Err(_) => false }} }}\n\
+             fn show(marker: Option[{ty}]) -> Bool {{ match schema(marker) {{ Ok(_) => true, Err(_) => false }} }}\n\
+             fn main() -> Int {{ 0 }}\n"
+        );
+        let errors = json_errors(&source);
+        assert_eq!(errors.len(), 3, "{ty}: {errors:#?}");
+        for (error, function) in errors.iter().zip(["encode", "decode_with", "schema"]) {
+            assert!(error.contains(&format!("'{function}' needs")), "{error}");
+            assert!(error.contains(expected), "{ty}: {error}");
+        }
+    }
+    // The type parameter gets the type later.
+    for (call, expected) in [
+        (
+            "let marker: Option[Ages] = None(); let it = load(\"{}\", marker);",
+            "'load' needs",
+        ),
+        (
+            "let marker: Option[(Int, Conf)] = None(); let it = load_pair(\"{}\", marker);",
+            "'load_pair' needs",
+        ),
+        (
+            "let ages: Ages = map.new_map(); let it = (Holder { value: ages }).text();",
+            "'text' needs",
+        ),
+    ] {
+        let source = format!("{PLACES}\nfn main() -> Int {{ {call} 0 }}\n");
+        let errors = json_errors(&source);
+        assert_eq!(errors.len(), 1, "{call}: {errors:#?}");
+        assert!(errors[0].contains(expected), "{errors:#?}");
+    }
+}
+
+/// A field of a program's own struct is only a number, whatever its name is.
+#[test]
+fn a_struct_of_the_program_can_have_a_field_with_the_name_handle() {
+    let source = r#"
+import std.io;
+import std.json;
+
+struct Door { handle: Int }
+
+fn main() -> Int effects { io } capabilities { io } {
+    match encode(Door { handle: 3 }) { Ok(value) => println_str(value.raw), Err(_) => () };
+    let marker: Option[Door] = None();
+    match parse("{\"handle\": 9}") {
+        Ok(value) => match decode_with(value, marker) {
+            Ok(door) => println_int(door.handle),
+            Err(_) => println_str("error"),
+        },
+        Err(_) => println_str("error"),
+    };
+    0
+}
+"#;
+    assert_lines(source, &["{\"handle\":3}", "9"]);
 }
 
 const SHOW: &str = r#"

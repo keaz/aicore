@@ -102,6 +102,7 @@ Notes:
 
 - `decode_with` and `schema` use `Option[T]` markers to disambiguate target types in the current IR/codegen model.
 - Marker value is typically `None()` with an explicit marker type annotation.
+- A type with a function value, a `dyn` value, an `Async` value, a `Vec` or a `std` type that stands for a resource (`Map`, `FileHandle`, ...) in it has no JSON form (`E1319`).
 
 ### Derived wire format
 

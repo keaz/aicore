@@ -225,6 +225,7 @@ Notes:
 - `std.time.now` is compatibility API and intentionally deprecated in policy metadata.
 - `std.fs` public APIs delegate to runtime intrinsic wrappers (`aic_fs_*_intrinsic`) and should not be replaced with constant placeholders.
 - `std.config` composes file + JSON + env capabilities for app config loading (`load_json`, `load_env_prefix`, `get_or_default`, `require`).
+- Types without a JSON form (`E1319`) are in `src/typecheck/json_types.rs`. A new type of `std` with a number goes into one of the two lists of `tests/json_types_tests.rs`: it stands for a handle, or its number is only a number. A handle type has a field with the name `handle`, which the rule looks for.
 - The runtime functions for strings hand over a text with its length (`aic_rt_write_text_out`). `aic_rt_write_string_out` measures a C string, which ends at the first NUL byte, so it is only for texts that cannot have one.
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
 - `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
@@ -281,6 +282,7 @@ Notes:
   - `examples/data/config_json.aic`
   - `examples/data/serde_models.aic`
   - `examples/data/serde_negative_cases.aic`
+  - `examples/data/json_handles_invalid.aic`
   - `examples/data/http_types.aic`
   - `examples/data/audit_timestamps.aic`
   - `examples/data/ingest_transform_emit.aic`

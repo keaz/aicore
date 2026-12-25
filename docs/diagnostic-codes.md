@@ -139,7 +139,7 @@ Recent core-language additions:
 - `E1316`: constants that depend on each other in a cycle.
 - `E1317`: a const initializer or struct field default without a compile-time value: division or modulo by zero, an integer result that overflows the declared type, or a shift by a negative amount or at least the bit width.
 - `E1318`: a type alias that expands to itself, directly or through other aliases or type arguments.
-- `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value or `Vec`.
+- `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value, `Vec`, or a type of `std` that stands for a resource (`Map`, `FileHandle`, `Task`, ...). The rule for the last ones is structural: a struct of `std` with a field `handle` (`src/typecheck/json_types.rs`).
 - `E1320`: integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals and whose result does not fit its type (`let b: UInt8 = 200 + 100;`). At run time the same overflow traps (see `docs/reference/integer-arithmetic.md`); a `const` initializer or field default reports `E1317` instead.
 - `E1321`: misuse of an integer overflow-policy method (`wrapping_*`, `checked_*`, `saturating_*`): a float receiver, an operand of another integer type, a method that does not exist (`wrapping_div`, `wrapping_rem`, `saturating_div`, `saturating_rem`), or `saturating_neg` on an unsigned type.
 - `E1322`: a Rust-style macro call `name!(..)` (`println!`, `format!`, `vec!`, `assert!`). AICore has no macros; the fix removes the `!` and the help names the std function to call.
@@ -338,7 +338,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1316` | Cyclic const dependency. | Give one constant in the cycle an initializer that does not refer back. |
 | `E1317` | Const initializer or field default has no compile-time value. | Avoid division by zero and keep the result in the declared type's range. |
 | `E1318` | Cyclic type alias. | Make one alias in the cycle name a concrete type. |
-| `E1319` | JSON serialization of a type that contains a function, `dyn`, `Async` or `Vec` value. | Serialize plain data; keep closures, handles and vectors out of encoded types, and encode the elements of a vector one by one. |
+| `E1319` | JSON serialization of a type that contains a function, `dyn`, `Async` or `Vec` value, or a `std` type that stands for a resource. | Serialize plain data; keep closures, handles and vectors out of encoded types, and encode the elements of a vector one by one. |
 | `E1320` | Integer arithmetic on literals always overflows its type. | Use a wider type, or an explicit `wrapping_*`, `checked_*` or `saturating_*` method. |
 | `E1321` | Invalid integer overflow-policy method call. | Call it on an integer, with an operand of the same type; use `checked_div` / `checked_rem` for division. |
 | `E1322` | Macro call `name!(..)`. | Call the function without `!` (`println!` -> `println_str`, `format!` -> `f"..{x}.."` interpolation). |
