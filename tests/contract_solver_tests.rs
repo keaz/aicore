@@ -108,7 +108,7 @@ fn clauses_that_need_more_than_intervals_are_proved() {
         "fn f(n: Int) -> Int { if n != 0 && div(8, n) > 1 { 1 } else { 0 } }",
         "fn f(n: Int) -> Int requires n >= 0 { let mut s = 0; for i in 0..n { s += pos(i); } s }",
         "fn f(n: Int) -> Int requires n >= 0 { let mut s = 0; for i in 0..=n { s += pos(i) + div(s, i + 1); } s }",
-        "fn f(n: Int) -> Int requires n >= 0 { let mut i = n; while i > 0 { pos(i - 1); i -= 1; } 0 }",
+        "fn f(n: Int) -> Int requires n >= 0 { let mut i = n; while i > 0 { let _ = pos(i - 1); i -= 1; } 0 }",
         "fn f(n: Int) -> Int requires n >= 0 ensures result >= 0 { if n == 0 { 0 } else { f(n - 1) + 1 } }",
         "fn f(n: Int) -> Int requires n < LIMIT { small(n) }",
         "fn f(n: Int) -> Int { second(n, n * n + 1) }",
