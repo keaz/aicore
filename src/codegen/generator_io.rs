@@ -22,6 +22,7 @@ impl<'a> Generator<'a> {
             "flush_stdout" | "aic_io_flush_stdout_intrinsic" => "flush_stdout",
             "flush_stderr" | "aic_io_flush_stderr_intrinsic" => "flush_stderr",
             "aic_io_is_terminal_intrinsic" => "io_is_terminal",
+            "aic_io_read_chunk_intrinsic" => "io_read_chunk",
             "aic_io_write_stdout_intrinsic" => "io_write_stdout",
             "aic_io_write_stderr_intrinsic" => "io_write_stderr",
             "aic_io_file_read_line_intrinsic" => "io_file_read_line",
@@ -91,6 +92,11 @@ impl<'a> Generator<'a> {
             "println_bool" if self.sig_matches_shape(name, &["Bool"], "()") => Some(
                 self.gen_io_bool_void_call("aic_rt_println_bool", args, "println_bool", span, fctx),
             ),
+            "io_read_chunk"
+                if self.sig_matches_shape(name, &["Int"], "Result[String, IoError]") =>
+            {
+                Some(self.gen_io_read_chunk_call(name, args, span, fctx))
+            }
             "io_is_terminal" if self.sig_matches_shape(name, &["Int"], "Bool") => {
                 Some(self.gen_io_is_terminal_call(args, span, fctx))
             }
@@ -536,14 +542,24 @@ impl<'a> Generator<'a> {
         mapped
     }
 
+    /// The same mapping as `from_net_error` in `std.io`: a timeout (4) and a closed
+    /// connection (8) are the end of the input.
     pub(super) fn map_net_err_to_io_code(&mut self, net_err: &str, fctx: &mut FnCtx) -> String {
         let is_timeout = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp eq i64 {}, 4", is_timeout, net_err));
+        let is_closed = self.new_temp();
+        fctx.lines
+            .push(format!("  {} = icmp eq i64 {}, 8", is_closed, net_err));
+        let is_end = self.new_temp();
+        fctx.lines.push(format!(
+            "  {} = or i1 {}, {}",
+            is_end, is_timeout, is_closed
+        ));
         let mapped_non_invalid = self.new_temp();
         fctx.lines.push(format!(
             "  {} = select i1 {}, i64 1, i64 3",
-            mapped_non_invalid, is_timeout
+            mapped_non_invalid, is_end
         ));
         let is_invalid = self.new_temp();
         fctx.lines
@@ -1014,6 +1030,54 @@ impl<'a> Generator<'a> {
             ty: LType::Unit,
             repr: None,
         })
+    }
+
+    fn gen_io_read_chunk_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [file] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "aic_io_read_chunk_intrinsic expects one argument",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let file = self.gen_expr(file, fctx)?;
+        if file.ty != LType::Int {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                "aic_io_read_chunk_intrinsic expects Int",
+                self.file,
+                args[0].span,
+            ));
+            return None;
+        }
+        let out_ptr_slot = self.new_temp();
+        let out_len_slot = self.new_temp();
+        fctx.lines.push(format!("  {out_ptr_slot} = alloca i8*"));
+        fctx.lines.push(format!("  {out_len_slot} = alloca i64"));
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {err} = call i64 @aic_rt_io_read_chunk(i64 {}, i8** {out_ptr_slot}, i64* {out_len_slot})",
+            file.repr.unwrap_or_else(|| "0".to_string())
+        ));
+        let payload = self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)?;
+        let Some(result_ty) = self.fn_sig(name).map(|sig| sig.ret.clone()) else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5012",
+                format!("unknown function '{name}' in codegen"),
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        self.wrap_io_result(&result_ty, payload, &err, span, fctx)
     }
 
     fn gen_io_is_terminal_call(

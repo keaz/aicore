@@ -1910,6 +1910,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_io_println_str_intrinsic",
     "aic_io_prompt_intrinsic",
     "aic_io_read_char_intrinsic",
+    "aic_io_read_chunk_intrinsic",
     "aic_io_read_int_intrinsic",
     "aic_io_read_line_intrinsic",
     "aic_io_tcp_close_intrinsic",

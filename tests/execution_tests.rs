@@ -4156,6 +4156,96 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+#[test]
+fn exec_stream_copy_copies_until_the_end_of_the_input() {
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("main.aic");
+    let program = r#"
+import std.fs;
+import std.io;
+import std.net;
+import std.string;
+import std.vec;
+
+fn show(result: Result[Int, IoError]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(count) => println_int(count),
+        Err(error) => println_str(io.io_error_name(error)),
+    }
+}
+
+fn copy_file(from: String, to: String) -> () effects { fs, io } capabilities { fs, io } {
+    match io.file_reader(from) {
+        Ok(reader) => match io.file_writer(to) {
+            Ok(writer) => show(io.stream_copy(reader, writer)),
+            Err(_) => println_str("no writer"),
+        },
+        Err(_) => println_str("no reader"),
+    }
+}
+
+fn copy_connection() -> Result[Int, NetError] effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(net.tcp_local_addr(listener)?, 1000)?;
+    let server = net.tcp_accept(listener, 1000)?;
+    show(io.write_stream(io.tcp_writer(client), "first\nsecond\n"));
+    net.tcp_close(client)?;
+    show(io.stream_copy(io.tcp_reader(server, 4, 1000), io.stdout_writer()));
+    Ok(0)
+}
+
+fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concurrency, env, fs, io, net } {
+    show(io.stream_copy(io.stdin_reader(), io.stdout_writer()));
+    show(io.stream_copy(io.stdin_reader(), io.stdout_writer()));
+    let _ = io.install_mock_reader(io.mock_reader_from_lines(["one", "", "two"]));
+    show(io.stream_copy(io.stdin_reader(), io.stdout_writer()));
+
+    let large = string.repeat("0123456789\r\n\0\n\n", 20000);
+    let _ = fs.write_text("large.txt", large);
+    let _ = fs.write_text("empty.txt", "");
+    copy_file("large.txt", "copy.txt");
+    copy_file("empty.txt", "empty-copy.txt");
+    match fs.open_write("written.txt") {
+        Ok(file) => show(io.stream_copy(ReadFile(file), io.stdout_writer())),
+        Err(_) => println_str("no file"),
+    };
+    if copy_connection().is_err() { println_str("no connection"); };
+
+    let mapped = io.from_net_error_with_context(Timeout(), "call the server");
+    println_str(io.error_chain(io.with_context(mapped, "load the page")));
+    println_str(io.io_error_name(io.io_error(mapped)));
+    0
+}
+"#;
+    std::fs::write(&source, program).expect("write source");
+    let mut child = Command::new(support::aic())
+        .args(["run", "main.aic"])
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run");
+    let mut input = child.stdin.take().expect("stdin");
+    input.write_all(b"a\r\n\n\0b").expect("write input");
+    drop(input);
+    let output = child.wait_with_output().expect("wait");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "a\r\n\n\0b6\n0\none\n\ntwo8\n300000\n0\nio.Io\n13\n\
+         first\nsecond\n13\n\
+         call the server -> net.Timeout -> io.EndOfInput -> load the page\nio.EndOfInput\n"
+    );
+    let read = |name: &str| std::fs::read(dir.path().join(name)).expect(name);
+    assert!(
+        read("large.txt") == read("copy.txt"),
+        "the copy is not equal"
+    );
+    assert_eq!(read("large.txt").len(), 300_000);
+    assert_eq!(read("empty-copy.txt"), b"");
+}
+
 /// A pipe is no terminal, and each stream has its own answer. Python opens the
 /// pseudo-terminal, because `std` of Rust has no function for one.
 #[cfg(unix)]

@@ -4813,6 +4813,11 @@
     {
       "module": "std.io",
       "kind": "fn",
+      "signature": "aic_io_read_chunk_intrinsic(file: Int) -> Result[String, IoError] effects { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
       "signature": "aic_io_read_int_intrinsic() -> Result[Int, IoError] effects { io }"
     },
     {
@@ -9748,7 +9753,17 @@
     {
       "module": "std.testing",
       "kind": "fn",
+      "signature": "aic_arbitrary_float_in(gen: RefMut[Gen], first: Float64, low: Float64, high: Float64) -> Float64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
       "signature": "aic_arbitrary_int(gen: RefMut[Gen], bits: UInt64, is_signed: Bool) -> Int"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_int_in(gen: RefMut[Gen], first: Int, ups: UInt64, downs: UInt64) -> Int"
     },
     {
       "module": "std.testing",
@@ -9787,6 +9802,11 @@
       "module": "std.testing",
       "kind": "fn",
       "signature": "aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_wide_in(gen: RefMut[Gen], first: UInt128, ups: UInt128, downs: UInt128) -> UInt128"
     },
     {
       "module": "std.testing",

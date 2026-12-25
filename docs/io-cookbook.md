@@ -45,7 +45,7 @@ References:
 
 ## 2b. Buffered Copy With `stream_copy`
 
-Use `std.io.stream_copy` when you want to move bytes between a reader and writer without hand-rolling the loop.
+Use `std.io.stream_copy` when you want to move bytes between a reader and writer without hand-rolling the loop. It copies until the end of the input and returns the number of bytes. The bytes stay as they are, with their line ends. For a TCP reader the input ends when the other side closes the connection, or sends nothing for `timeout_ms`.
 
 ```aic
 import std.io;

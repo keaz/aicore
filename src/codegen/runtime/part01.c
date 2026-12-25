@@ -3315,6 +3315,25 @@ static int64_t aic_rt_mock_read_line(char** out_ptr, int64_t* out_len) {
     return result;
 }
 
+/* The rest of the mocked input, with its line ends. Returns 1 when no input is left. */
+static int64_t aic_rt_mock_read_rest(char** out_ptr, int64_t* out_len) {
+    (void)pthread_mutex_lock(&aic_rt_mock_lock);
+    aic_rt_mock_load_stdin_from_env_locked();
+    int64_t result = 1;
+    if (aic_rt_mock_stdin_data != NULL && aic_rt_mock_stdin_offset < aic_rt_mock_stdin_len) {
+        size_t len = aic_rt_mock_stdin_len - aic_rt_mock_stdin_offset;
+        char* rest = (char*)malloc(len + 1);
+        memcpy(rest, aic_rt_mock_stdin_data + aic_rt_mock_stdin_offset, len);
+        rest[len] = '\0';
+        aic_rt_mock_stdin_offset = aic_rt_mock_stdin_len;
+        *out_ptr = rest;
+        *out_len = (int64_t)len;
+        result = 0;
+    }
+    (void)pthread_mutex_unlock(&aic_rt_mock_lock);
+    return result;
+}
+
 int64_t aic_rt_mock_io_take_stdout(char** out_ptr, int64_t* out_len) {
     return aic_rt_mock_take_buffer(&aic_rt_mock_stdout, out_ptr, out_len);
 }

@@ -562,6 +562,65 @@ int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_le
     return result;
 }
 
+/* The next bytes of an open file, or of the standard input when `file` is negative. The
+ * bytes stay as they are, with their line ends. Returns 1 at the end of the input. */
+int64_t aic_rt_io_read_chunk(int64_t file, char** out_ptr, int64_t* out_len) {
+    enum { CHUNK = 64 * 1024 };
+    *out_ptr = NULL;
+    *out_len = 0;
+    AicFsFileSlot* slot = NULL;
+    FILE* stream = stdin;
+    if (file >= 0) {
+        if (aic_rt_fs_file_refused(file, "stream_copy") != 0) {
+            return 3;
+        }
+        slot = aic_rt_fs_file_enter(file);
+        if (slot == NULL) {
+            return 2;
+        }
+        stream = slot->file;
+    } else {
+        int64_t mock_rc = aic_rt_mock_read_rest(out_ptr, out_len);
+        if (mock_rc != 1) {
+            return mock_rc;
+        }
+        if (aic_rt_mock_no_real_io()) {
+            return 1;
+        }
+    }
+    char* bytes = (char*)malloc(CHUNK + 1);
+    size_t len = 0;
+    aic_rt_file_lock(stream);
+    if (slot != NULL) {
+        len = fread(bytes, 1, CHUNK, stream);
+    } else {
+        /* A person or a pipe can stop after a line, so a line does not wait for more. */
+        int ch = EOF;
+        while (len < CHUNK && (ch = fgetc(stream)) != EOF) {
+            bytes[len++] = (char)ch;
+            if (ch == '\n') {
+                break;
+            }
+        }
+    }
+    int failed = len == 0 && ferror(stream);
+    if (failed) {
+        clearerr(stream);
+    }
+    aic_rt_file_unlock(stream);
+    if (slot != NULL) {
+        (void)aic_rt_fs_file_leave(slot);
+    }
+    if (len == 0) {
+        free(bytes);
+        return failed ? 3 : 1;
+    }
+    bytes[len] = '\0';
+    *out_ptr = bytes;
+    *out_len = (int64_t)len;
+    return 0;
+}
+
 int64_t aic_rt_fs_file_write_str(
     int64_t handle,
     const char* content_ptr,

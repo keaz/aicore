@@ -133,7 +133,7 @@ Notes:
 - Existing `Result[..., IoError]` APIs are unchanged; context chaining is opt-in via `from_*_error_with_context(...)`.
 - Context chain format is append-only and flattened as text (for example: `open config -> fs.NotFound -> io.EndOfInput -> bootstrap`).
 - Reader/writer coverage is broader than the top-level print/read helpers: `Reader`, `Writer`, `MockReader`, `MockWriter`, `TcpReader`, `file_reader`, `file_writer`, `file_appender`, `tcp_connect_reader`, `tcp_connect_writer`, `read_stream`, `read_stream_optional`, `write_stream`, `flush_stream`, `close_reader`, `close_writer`, and `stream_copy` are part of the current surface.
-- The mock APIs are intended for deterministic tests and agent fixtures, while `stream_copy` is the stable adapter for reader-to-writer piping.
+- The mock APIs are intended for deterministic tests and agent fixtures, while `stream_copy` is the stable adapter for reader-to-writer piping. It copies all of the input, with its line ends.
 
 ## `std.error_context`
 

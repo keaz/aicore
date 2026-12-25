@@ -612,6 +612,9 @@ intrinsic fn aic_io_println_bool_intrinsic(x: Bool) -> () effects { io };
 /// None. The answer for another number is `false`.
 intrinsic fn aic_io_is_terminal_intrinsic(stream: Int) -> Bool effects { io };
 
+/// The next bytes of an open file, or of the standard input when `file` is negative.
+intrinsic fn aic_io_read_chunk_intrinsic(file: Int) -> Result[String, IoError] effects { io };
+
 /// `aic_io_flush_stdout_intrinsic` in `std.io`.
 ///
 /// ## Example
@@ -931,8 +934,12 @@ fn io_error_context(error: IoError, context: String) -> IoErrorContext {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn with_context(context: IoErrorContext, next_context: String) -> IoErrorContext {
-    let _next_context = next_context;
-    context
+    let chain = f"{context.chain} -> {next_context}";
+    IoErrorContext {
+        error: context.error,
+        context: next_context,
+        chain: chain,
+    }
 }
 
 /// `error_chain` in `std.io`.
@@ -1073,10 +1080,12 @@ fn io_error(context: IoErrorContext) -> IoError {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn mapped_error_with_context(mapped: IoError, context: String, source: String) -> IoErrorContext {
-    let _source = source;
-    let mapped_name = io_error_name(mapped);
-    let base = io_error_context(mapped, context);
-    with_context(base, mapped_name)
+    let chain = f"{context} -> {source} -> {io_error_name(mapped)}";
+    IoErrorContext {
+        error: mapped,
+        context: context,
+        chain: chain,
+    }
 }
 
 /// `from_fs_error_with_context` in `std.io`.
@@ -1627,12 +1636,23 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } capabilities { io } {
-    match read_stream_optional(reader) {
-        Ok(next) => match next {
-            Some(chunk) => write_stream(writer, chunk),
-            None => io_ok_int_zero(),
-        },
-        Err(err) => io_err_int_result_with(err),
+    let mut copied = 0;
+    loop {
+        let chunk = match reader {
+            ReadStdin => aic_io_read_chunk_intrinsic(-1),
+            ReadFile(file) => aic_io_read_chunk_intrinsic(file.handle),
+            ReadTcp(state) => aic_io_tcp_recv_intrinsic(state.stream.handle, state.max_bytes, state.timeout_ms),
+        };
+        match chunk {
+            Ok(bytes) => match write_stream(writer, bytes) {
+                Ok(written) => { copied = copied + written; },
+                Err(err) => return io_err_int_result_with(err),
+            },
+            Err(err) => match err {
+                EndOfInput => return io_ok_int(copied),
+                _ => return io_err_int_result_with(err),
+            },
+        };
     }
 }
 
