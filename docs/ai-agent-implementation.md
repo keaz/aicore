@@ -290,6 +290,7 @@ Notes:
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
 - `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
 - `std.crypto` provides runtime-backed primitives for MD5/SHA-256/HMAC/PBKDF2 plus hex/base64 encoding, secure random bytes, and constant-time byte comparison.
+- `aic_rt_sha256_transform` in `src/codegen/runtime/part01.c` has two versions: with the instructions of an Apple processor and as a loop. `AIC_RT_SHA256_PORTABLE` selects the loop, so a test on a Mac covers both. The crypto functions do not use OpenSSL, because a program without TLS does not need it.
 - `std.crypto` runtime error mapping is stable (`InvalidInput`, `UnsupportedAlgorithm`, `Internal`) and exercised by positive + negative execution tests.
 - `std.option` and `std.result` expose inherent enum methods:
   - `Option`: `is_some`, `is_none`, `unwrap_or`, `unwrap_or_else`, `map`, `map_or`, `and_then`, `or`, `or_else`, `filter`, `zip`, `ok_or`, `ok_or_else`

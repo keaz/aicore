@@ -1217,6 +1217,7 @@ Notes:
 - `random_bytes` reads the operating system's secure generator (the same source as `std.rand.secure_bytes`) and never falls back to the pseudo-random generator; it returns empty `Bytes` when the source fails. Use `rand.secure_bytes` to get the error instead.
 - `secure_eq` is byte-oriented and intended for secret comparisons.
 - `hex_decode`, `base64_decode`, and `pbkdf2_sha256` return typed `CryptoError` variants instead of panicking.
+- `pbkdf2_sha256` is slow by design. 600,000 iterations take about 0.1 seconds with `-O2` on an Apple processor, whose instructions for SHA-256 it uses. Other processors take about 4 times as long, and a build with `-O0` 2 to 4 times as long as one with `-O2`.
 - Reference flow for Postgres MD5 + SCRAM derivations: `examples/crypto/pg_scram_auth.aic`.
 - End-to-end secure replay template: `examples/io/postgres_tls_scram_reference.aic`.
 

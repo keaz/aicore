@@ -3577,6 +3577,51 @@ int main(void) {
 }
 
 #[test]
+fn pbkdf2_has_the_right_result_with_and_without_instructions_for_sha256() {
+    // The lengths are at the ends of the blocks of SHA-256 and of the derived key.
+    // The expected value is the SHA-256 of the 960 keys that `hashlib.pbkdf2_hmac` of
+    // Python gives for them.
+    const HARNESS: &str = r#"#include "runtime.c"
+static void fill(unsigned char* out, size_t len) {
+    for (size_t i = 0; i < len; ++i) out[i] = (unsigned char)(i * 7 + len);
+}
+int main(void) {
+    static const size_t passwords[] = {0, 1, 63, 64, 65, 200};
+    static const size_t salts[] = {0, 1, 51, 52, 59, 60, 61, 128};
+    static const uint64_t iterations[] = {1, 2, 3, 50};
+    static const size_t keys[] = {1, 31, 32, 33, 100};
+    unsigned char password[200], salt[128], key[100], digest[32];
+    AicRtSha256Ctx all;
+    aic_rt_sha256_init(&all);
+    for (int p = 0; p < 6; ++p) for (int s = 0; s < 8; ++s)
+        for (int i = 0; i < 4; ++i) for (int k = 0; k < 5; ++k) {
+            fill(password, passwords[p]);
+            fill(salt, salts[s]);
+            if (!aic_rt_crypto_pbkdf2_sha256_bytes(
+                    password, passwords[p], salt, salts[s], iterations[i], keys[k], key)) return 2;
+            aic_rt_sha256_update(&all, key, keys[k]);
+        }
+    aic_rt_sha256_final(&all, digest);
+    for (int i = 0; i < 32; ++i) printf("%02x", digest[i]);
+    return 0;
+}
+"#;
+    for define in ["", "#define AIC_RT_SHA256_PORTABLE 1\n"] {
+        let dir = tempdir().expect("tempdir");
+        build_runtime_harness(dir.path(), &format!("{define}{HARNESS}"));
+        let output = std::process::Command::new(dir.path().join("harness"))
+            .output()
+            .expect("run harness");
+        assert!(output.status.success(), "{define}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2daf5f9a9de159c399904c45d287be8ecafb9d4e6fb3e3f6ac147fa63502f65a",
+            "{define}"
+        );
+    }
+}
+
+#[test]
 fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
     // One thread opens and closes objects in one slot. Three threads use its
     // handles, which are often closed already. Such a use must not touch the

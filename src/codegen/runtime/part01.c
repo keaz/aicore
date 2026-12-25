@@ -8507,7 +8507,7 @@ static uint32_t aic_rt_crypto_rotl32(uint32_t x, uint32_t n) {
     return (x << n) | (x >> (32U - n));
 }
 
-static uint32_t aic_rt_crypto_rotr32(uint32_t x, uint32_t n) {
+static AIC_RT_INLINE uint32_t aic_rt_crypto_rotr32(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32U - n));
 }
 
@@ -8698,31 +8698,72 @@ static void aic_rt_md5_final(AicRtMd5Ctx* ctx, unsigned char digest[16]) {
     }
 }
 
-static uint32_t aic_rt_sha256_ch(uint32_t x, uint32_t y, uint32_t z) {
+// One block of SHA-256. A Mac with an Apple processor uses its instructions for it, which
+// are 4 times faster than the loop at -O2, and 8 times at -O0.
+#if defined(__aarch64__) && defined(__ARM_FEATURE_SHA2) && !defined(AIC_RT_SHA256_PORTABLE)
+typedef uint32_t AicRtU32x4 __attribute__((vector_size(16)));
+
+// Each `asm` is one instruction. `arm_neon.h` has functions for them, but each build
+// would read this large file.
+static void aic_rt_sha256_transform(uint32_t state[8], const unsigned char data[64]) {
+    AicRtU32x4 abcd;
+    AicRtU32x4 efgh;
+    AicRtU32x4 m[4];
+    memcpy(&abcd, state, 16);
+    memcpy(&efgh, state + 4, 16);
+    for (size_t i = 0; i < 4; ++i) {
+        memcpy(&m[i], data + i * 16, 16);
+        __asm__("rev32 %0.16b, %0.16b" : "+w"(m[i]));
+    }
+
+    AicRtU32x4 abcd_before = abcd;
+    AicRtU32x4 efgh_before = efgh;
+    for (size_t i = 0; i < 16; ++i) {
+        AicRtU32x4 k;
+        memcpy(&k, aic_rt_sha256_k + i * 4, 16);
+        AicRtU32x4 words = m[i % 4] + k;
+        if (i < 12) {
+            // The four words that come 16 words later take the place of these.
+            __asm__("sha256su0 %0.4s, %1.4s" : "+w"(m[i % 4]) : "w"(m[(i + 1) % 4]));
+            __asm__("sha256su1 %0.4s, %1.4s, %2.4s"
+                    : "+w"(m[i % 4])
+                    : "w"(m[(i + 2) % 4]), "w"(m[(i + 3) % 4]));
+        }
+        AicRtU32x4 abcd_of_round = abcd;
+        __asm__("sha256h %q0, %q1, %2.4s" : "+w"(abcd) : "w"(efgh), "w"(words));
+        __asm__("sha256h2 %q0, %q1, %2.4s" : "+w"(efgh) : "w"(abcd_of_round), "w"(words));
+    }
+    abcd += abcd_before;
+    efgh += efgh_before;
+    memcpy(state, &abcd, 16);
+    memcpy(state + 4, &efgh, 16);
+}
+#else
+static AIC_RT_INLINE uint32_t aic_rt_sha256_ch(uint32_t x, uint32_t y, uint32_t z) {
     return (x & y) ^ ((~x) & z);
 }
 
-static uint32_t aic_rt_sha256_maj(uint32_t x, uint32_t y, uint32_t z) {
+static AIC_RT_INLINE uint32_t aic_rt_sha256_maj(uint32_t x, uint32_t y, uint32_t z) {
     return (x & y) ^ (x & z) ^ (y & z);
 }
 
-static uint32_t aic_rt_sha256_ep0(uint32_t x) {
+static AIC_RT_INLINE uint32_t aic_rt_sha256_ep0(uint32_t x) {
     return aic_rt_crypto_rotr32(x, 2U) ^ aic_rt_crypto_rotr32(x, 13U) ^ aic_rt_crypto_rotr32(x, 22U);
 }
 
-static uint32_t aic_rt_sha256_ep1(uint32_t x) {
+static AIC_RT_INLINE uint32_t aic_rt_sha256_ep1(uint32_t x) {
     return aic_rt_crypto_rotr32(x, 6U) ^ aic_rt_crypto_rotr32(x, 11U) ^ aic_rt_crypto_rotr32(x, 25U);
 }
 
-static uint32_t aic_rt_sha256_sig0(uint32_t x) {
+static AIC_RT_INLINE uint32_t aic_rt_sha256_sig0(uint32_t x) {
     return aic_rt_crypto_rotr32(x, 7U) ^ aic_rt_crypto_rotr32(x, 18U) ^ (x >> 3U);
 }
 
-static uint32_t aic_rt_sha256_sig1(uint32_t x) {
+static AIC_RT_INLINE uint32_t aic_rt_sha256_sig1(uint32_t x) {
     return aic_rt_crypto_rotr32(x, 17U) ^ aic_rt_crypto_rotr32(x, 19U) ^ (x >> 10U);
 }
 
-static void aic_rt_sha256_transform(AicRtSha256Ctx* ctx, const unsigned char data[64]) {
+static void aic_rt_sha256_transform(uint32_t state[8], const unsigned char data[64]) {
     uint32_t m[64];
     for (size_t i = 0; i < 16; ++i) {
         m[i] = ((uint32_t)data[i * 4] << 24)
@@ -8734,14 +8775,14 @@ static void aic_rt_sha256_transform(AicRtSha256Ctx* ctx, const unsigned char dat
         m[i] = aic_rt_sha256_sig1(m[i - 2]) + m[i - 7] + aic_rt_sha256_sig0(m[i - 15]) + m[i - 16];
     }
 
-    uint32_t a = ctx->state[0];
-    uint32_t b = ctx->state[1];
-    uint32_t c = ctx->state[2];
-    uint32_t d = ctx->state[3];
-    uint32_t e = ctx->state[4];
-    uint32_t f = ctx->state[5];
-    uint32_t g = ctx->state[6];
-    uint32_t h = ctx->state[7];
+    uint32_t a = state[0];
+    uint32_t b = state[1];
+    uint32_t c = state[2];
+    uint32_t d = state[3];
+    uint32_t e = state[4];
+    uint32_t f = state[5];
+    uint32_t g = state[6];
+    uint32_t h = state[7];
 
     for (size_t i = 0; i < 64; ++i) {
         uint32_t t1 = h + aic_rt_sha256_ep1(e) + aic_rt_sha256_ch(e, f, g) + aic_rt_sha256_k[i] + m[i];
@@ -8756,14 +8797,24 @@ static void aic_rt_sha256_transform(AicRtSha256Ctx* ctx, const unsigned char dat
         a = t1 + t2;
     }
 
-    ctx->state[0] += a;
-    ctx->state[1] += b;
-    ctx->state[2] += c;
-    ctx->state[3] += d;
-    ctx->state[4] += e;
-    ctx->state[5] += f;
-    ctx->state[6] += g;
-    ctx->state[7] += h;
+    state[0] += a;
+    state[1] += b;
+    state[2] += c;
+    state[3] += d;
+    state[4] += e;
+    state[5] += f;
+    state[6] += g;
+    state[7] += h;
+}
+#endif
+
+static void aic_rt_sha256_write_state(const uint32_t state[8], unsigned char out[32]) {
+    for (size_t i = 0; i < 8; ++i) {
+        out[i * 4] = (unsigned char)(state[i] >> 24);
+        out[i * 4 + 1] = (unsigned char)(state[i] >> 16);
+        out[i * 4 + 2] = (unsigned char)(state[i] >> 8);
+        out[i * 4 + 3] = (unsigned char)state[i];
+    }
 }
 
 static void aic_rt_sha256_init(AicRtSha256Ctx* ctx) {
@@ -8784,7 +8835,7 @@ static void aic_rt_sha256_update(AicRtSha256Ctx* ctx, const unsigned char* data,
         ctx->data[ctx->datalen] = data[i];
         ctx->datalen += 1;
         if (ctx->datalen == 64) {
-            aic_rt_sha256_transform(ctx, ctx->data);
+            aic_rt_sha256_transform(ctx->state, ctx->data);
             ctx->bitlen += 512;
             ctx->datalen = 0;
         }
@@ -8798,7 +8849,7 @@ static void aic_rt_sha256_final(AicRtSha256Ctx* ctx, unsigned char digest[32]) {
         while (i < 64) {
             ctx->data[i++] = 0;
         }
-        aic_rt_sha256_transform(ctx, ctx->data);
+        aic_rt_sha256_transform(ctx->state, ctx->data);
         i = 0;
     }
     while (i < 56) {
@@ -8814,18 +8865,61 @@ static void aic_rt_sha256_final(AicRtSha256Ctx* ctx, unsigned char digest[32]) {
     ctx->data[58] = (unsigned char)((ctx->bitlen >> 40) & 0xFFU);
     ctx->data[57] = (unsigned char)((ctx->bitlen >> 48) & 0xFFU);
     ctx->data[56] = (unsigned char)((ctx->bitlen >> 56) & 0xFFU);
-    aic_rt_sha256_transform(ctx, ctx->data);
+    aic_rt_sha256_transform(ctx->state, ctx->data);
 
-    for (i = 0; i < 4; ++i) {
-        digest[i] = (unsigned char)((ctx->state[0] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 4] = (unsigned char)((ctx->state[1] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 8] = (unsigned char)((ctx->state[2] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 12] = (unsigned char)((ctx->state[3] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 16] = (unsigned char)((ctx->state[4] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 20] = (unsigned char)((ctx->state[5] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 24] = (unsigned char)((ctx->state[6] >> (24 - i * 8)) & 0xFFU);
-        digest[i + 28] = (unsigned char)((ctx->state[7] >> (24 - i * 8)) & 0xFFU);
+    aic_rt_sha256_write_state(ctx->state, digest);
+}
+
+// The two hashes of an HMAC after the block of the key. This part is the same for each
+// message with this key.
+typedef struct {
+    AicRtSha256Ctx inner;
+    AicRtSha256Ctx outer;
+} AicRtHmacSha256Key;
+
+static void aic_rt_hmac_sha256_key(
+    AicRtHmacSha256Key* out,
+    const unsigned char* key,
+    size_t key_len
+) {
+    unsigned char block[64] = {0};
+    if (key_len > 64) {
+        AicRtSha256Ctx kctx;
+        aic_rt_sha256_init(&kctx);
+        aic_rt_sha256_update(&kctx, key, key_len);
+        aic_rt_sha256_final(&kctx, block);
+    } else if (key_len > 0) {
+        memcpy(block, key, key_len);
     }
+
+    for (size_t i = 0; i < 64; ++i) {
+        block[i] ^= 0x36;
+    }
+    aic_rt_sha256_init(&out->inner);
+    aic_rt_sha256_update(&out->inner, block, 64);
+    for (size_t i = 0; i < 64; ++i) {
+        block[i] ^= 0x36 ^ 0x5c;
+    }
+    aic_rt_sha256_init(&out->outer);
+    aic_rt_sha256_update(&out->outer, block, 64);
+}
+
+static void aic_rt_hmac_sha256(
+    const AicRtHmacSha256Key* key,
+    const unsigned char* data,
+    size_t data_len,
+    unsigned char out[32]
+) {
+    unsigned char digest[32];
+    AicRtSha256Ctx ctx = key->inner;
+    if (data_len > 0 && data != NULL) {
+        aic_rt_sha256_update(&ctx, data, data_len);
+    }
+    aic_rt_sha256_final(&ctx, digest);
+
+    ctx = key->outer;
+    aic_rt_sha256_update(&ctx, digest, 32);
+    aic_rt_sha256_final(&ctx, out);
 }
 
 static void aic_rt_crypto_hmac_sha256_bytes(
@@ -8835,44 +8929,9 @@ static void aic_rt_crypto_hmac_sha256_bytes(
     size_t data_len,
     unsigned char out[32]
 ) {
-    unsigned char k_ipad[64];
-    unsigned char k_opad[64];
-    unsigned char key_block[32];
-    const unsigned char* use_key = key;
-    size_t use_len = key_len;
-
-    if (key_len > 64) {
-        AicRtSha256Ctx kctx;
-        aic_rt_sha256_init(&kctx);
-        aic_rt_sha256_update(&kctx, key, key_len);
-        aic_rt_sha256_final(&kctx, key_block);
-        use_key = key_block;
-        use_len = 32;
-    }
-
-    for (size_t i = 0; i < 64; ++i) {
-        k_ipad[i] = 0x36;
-        k_opad[i] = 0x5c;
-    }
-    for (size_t i = 0; i < use_len; ++i) {
-        k_ipad[i] ^= use_key[i];
-        k_opad[i] ^= use_key[i];
-    }
-
-    unsigned char inner[32];
-    AicRtSha256Ctx ictx;
-    aic_rt_sha256_init(&ictx);
-    aic_rt_sha256_update(&ictx, k_ipad, 64);
-    if (data_len > 0 && data != NULL) {
-        aic_rt_sha256_update(&ictx, data, data_len);
-    }
-    aic_rt_sha256_final(&ictx, inner);
-
-    AicRtSha256Ctx octx;
-    aic_rt_sha256_init(&octx);
-    aic_rt_sha256_update(&octx, k_opad, 64);
-    aic_rt_sha256_update(&octx, inner, 32);
-    aic_rt_sha256_final(&octx, out);
+    AicRtHmacSha256Key state;
+    aic_rt_hmac_sha256_key(&state, key, key_len);
+    aic_rt_hmac_sha256(&state, data, data_len, out);
 }
 
 static int aic_rt_crypto_pbkdf2_sha256_bytes(
@@ -8880,7 +8939,7 @@ static int aic_rt_crypto_pbkdf2_sha256_bytes(
     size_t password_len,
     const unsigned char* salt,
     size_t salt_len,
-    uint32_t iterations,
+    uint64_t iterations,
     size_t dk_len,
     unsigned char* out
 ) {
@@ -8900,20 +8959,39 @@ static int aic_rt_crypto_pbkdf2_sha256_bytes(
         memcpy(salt_block, salt, salt_len);
     }
 
+    AicRtHmacSha256Key key;
+    aic_rt_hmac_sha256_key(&key, password, password_len);
+
+    // The last block of both hashes: a digest of 32 bytes, and the end of a message
+    // with 96 bytes (768 bits), because the block of the key comes before it.
+    unsigned char last[64] = {0};
+    last[32] = 0x80;
+    last[62] = 768 >> 8;
+    last[63] = 768 & 0xFF;
+
     for (size_t block = 1; block <= blocks; ++block) {
         salt_block[salt_len] = (unsigned char)((block >> 24) & 0xFFU);
         salt_block[salt_len + 1] = (unsigned char)((block >> 16) & 0xFFU);
         salt_block[salt_len + 2] = (unsigned char)((block >> 8) & 0xFFU);
         salt_block[salt_len + 3] = (unsigned char)(block & 0xFFU);
 
-        unsigned char u[32];
-        unsigned char t[32];
-        aic_rt_crypto_hmac_sha256_bytes(password, password_len, salt_block, salt_len + 4, u);
-        memcpy(t, u, 32);
+        uint64_t t[4];
+        aic_rt_hmac_sha256(&key, salt_block, salt_len + 4, last);
+        memcpy(t, last, 32);
 
-        for (uint32_t i = 1; i < iterations; ++i) {
-            aic_rt_crypto_hmac_sha256_bytes(password, password_len, u, 32, u);
-            for (size_t j = 0; j < 32; ++j) {
+        // The same HMAC with two blocks for each round.
+        for (uint64_t i = 1; i < iterations; ++i) {
+            uint32_t state[8];
+            memcpy(state, key.inner.state, 32);
+            aic_rt_sha256_transform(state, last);
+            aic_rt_sha256_write_state(state, last);
+            memcpy(state, key.outer.state, 32);
+            aic_rt_sha256_transform(state, last);
+            aic_rt_sha256_write_state(state, last);
+
+            uint64_t u[4];
+            memcpy(u, last, 32);
+            for (size_t j = 0; j < 4; ++j) {
                 t[j] ^= u[j];
             }
         }
@@ -9125,7 +9203,7 @@ int64_t aic_rt_crypto_pbkdf2_sha256(
             (size_t)password_len,
             (const unsigned char*)salt_ptr,
             (size_t)salt_len,
-            (uint32_t)iterations,
+            (uint64_t)iterations,
             out_n,
             derived
         )) {
